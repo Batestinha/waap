@@ -1,0 +1,41 @@
+{
+  "name": "wa-group-management-bot",
+  "version": "0.1.0",
+  "description": "A TypeScript whatsapp-web.js group-management bot MVP with scoped permissions, flows, jobs, and integrations.",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx src/app.ts",
+    "lint": "tsc --noEmit",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate deploy",
+    "prisma:migrate:dev": "prisma migrate dev",
+    "start": "node dist/app.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "worker": "tsx src/jobs/processors.ts"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.0.0",
+    "@prisma/client": "^6.9.0",
+    "bullmq": "^5.56.0",
+    "fastify": "^5.3.3",
+    "ics": "^3.8.1",
+    "ioredis": "^5.6.1",
+    "pino": "^9.7.0",
+    "qrcode-terminal": "^0.12.0",
+    "whatsapp-web.js": "^1.31.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "prisma": "^6.9.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.2"
+  }
+}

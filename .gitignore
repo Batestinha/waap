@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+
+node_modules/
+dist/
+coverage/
+.vitest/
+
+.wwebjs_auth/
+.wwebjs_cache/
+media-storage/
+
+*.log
+.DS_Store
+
+prisma/dev.db
