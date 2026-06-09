@@ -1,0 +1,592 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SubownerStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum OtpPurpose {
+  NEW_SUBOWNER
+}
+
+enum ScopeKind {
+  GLOBAL
+  COMMUNITY_LIKE
+  GROUP_BUNDLE
+  STANDALONE_GROUP
+  SINGLE_GROUP
+}
+
+enum EnrollmentStatus {
+  DISCOVERED
+  ENROLLED
+  IGNORED
+  LEFT
+}
+
+enum ManagementMode {
+  OBSERVE
+  ASSIST
+  MANAGE
+}
+
+enum PermissionEffect {
+  ALLOW
+  DENY
+}
+
+enum FlowSessionStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum PollSelectionRule {
+  SINGLE
+  MULTIPLE
+}
+
+enum PollStatus {
+  OPEN
+  CLOSED
+  CANCELLED
+  FINALIZED
+}
+
+enum EventStatus {
+  DRAFT
+  ACTIVE
+  CANCELLED
+}
+
+enum PiwigoAuthMode {
+  API_KEY
+  SESSION_LOGIN
+}
+
+enum PiwigoLinkStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum PiwigoUploadStatus {
+  STAGED
+  UPLOADING
+  UPLOADED
+  FAILED
+  DUPLICATE
+}
+
+enum ModerationActionStatus {
+  PENDING
+  CONFIRMED
+  APPLIED
+  FAILED
+  CANCELLED
+}
+
+enum OutboxStatus {
+  PENDING
+  RETRYING
+  SENT
+  FAILED
+}
+
+enum JobRecordStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model BotInstance {
+  id          String    @id
+  boundWid    String?   @unique
+  createdAt   DateTime  @default(now())
+  firstSeenAt DateTime?
+  lastReadyAt DateTime?
+}
+
+model WaIdentity {
+  id                       String               @id @default(cuid())
+  wid                      String               @unique
+  displayName              String?
+  firstSeenAt              DateTime             @default(now())
+  lastSeenAt               DateTime             @default(now())
+  subowner                 Subowner?
+  subownersGranted         Subowner[]           @relation("SubownerGrantedBy")
+  otpTokensCreated         OtpToken[]           @relation("OtpCreatedBy")
+  otpTokensClaimed         OtpToken[]           @relation("OtpClaimedBy")
+  scopesCreated            Scope[]              @relation("ScopeCreatedBy")
+  pollsCreated             PollRecord[]         @relation("PollCreatedBy")
+  eventsCreated            EventRecord[]        @relation("EventCreatedBy")
+  roleAssignments          RoleAssignment[]     @relation("RoleAssignedTo")
+  roleAssignmentsGranted   RoleAssignment[]     @relation("RoleGrantedBy")
+  permissionOverrides      PermissionOverride[]
+  tags                     Tag[]                @relation("TagAssignedTo")
+  tagsAssigned             Tag[]                @relation("TagAssignedBy")
+  piwigoLinks              PiwigoLink[]
+  piwigoUploads            PiwigoUpload[]
+  moderationActions        ModerationAction[]   @relation("ModerationActor")
+  moderationActionsTarget  ModerationAction[]   @relation("ModerationTarget")
+  auditLogs                AuditLog[]           @relation("AuditActor")
+
+  @@index([lastSeenAt])
+}
+
+model Subowner {
+  id                  String         @id @default(cuid())
+  identityId          String         @unique
+  grantedByIdentityId String?
+  status              SubownerStatus @default(ACTIVE)
+  createdAt           DateTime       @default(now())
+  revokedAt           DateTime?
+  identity            WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  grantedBy           WaIdentity?    @relation("SubownerGrantedBy", fields: [grantedByIdentityId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OtpToken {
+  id                  String      @id @default(cuid())
+  codeHash            String
+  purpose             OtpPurpose
+  createdByIdentityId String
+  expiresAt           DateTime
+  maxAttempts         Int         @default(5)
+  attempts            Int         @default(0)
+  claimedByIdentityId String?
+  consumedAt          DateTime?
+  createdAt           DateTime    @default(now())
+  createdBy           WaIdentity  @relation("OtpCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: Restrict)
+  claimedBy           WaIdentity? @relation("OtpClaimedBy", fields: [claimedByIdentityId], references: [id], onDelete: SetNull)
+
+  @@index([purpose, expiresAt])
+  @@index([consumedAt])
+}
+
+model Scope {
+  id                  String            @id @default(cuid())
+  parentScopeId       String?
+  kind                ScopeKind
+  name                String
+  createdByIdentityId String?
+  createdAt           DateTime          @default(now())
+  parent              Scope?            @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
+  children            Scope[]           @relation("ScopeTree")
+  createdBy           WaIdentity?       @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
+  groups              ScopeGroup[]
+  featureInstances    FeatureInstance[]
+  roleAssignments     RoleAssignment[]
+  permissionOverrides PermissionOverride[]
+  tags                Tag[]
+  flowSessions        FlowSession[]
+  polls               PollRecord[]
+  events              EventRecord[]
+  calendarFeeds       CalendarFeed[]
+  piwigoInstances     PiwigoInstance[]
+  piwigoUploads       PiwigoUpload[]
+  moderationActions   ModerationAction[]
+  auditLogs           AuditLog[]
+
+  @@index([parentScopeId])
+  @@index([kind])
+}
+
+model GroupRegistry {
+  id                    String                    @id @default(cuid())
+  chatId                String                    @unique
+  displayName           String
+  enrollmentStatus      EnrollmentStatus          @default(DISCOVERED)
+  managementMode        ManagementMode            @default(OBSERVE)
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+  scopes                ScopeGroup[]
+  capabilitySnapshots   GroupCapabilitySnapshot[]
+  events                EventRecord[]
+  piwigoUploads         PiwigoUpload[]
+  moderationActions     ModerationAction[]
+  auditLogs             AuditLog[]
+
+  @@index([enrollmentStatus])
+  @@index([managementMode])
+}
+
+model ScopeGroup {
+  id      String        @id @default(cuid())
+  scopeId String
+  groupId String
+  scope   Scope         @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  group   GroupRegistry @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([scopeId, groupId])
+  @@index([groupId])
+}
+
+model GroupCapabilitySnapshot {
+  id                  String        @id @default(cuid())
+  groupId             String
+  botIsMember         Boolean       @default(false)
+  botIsAdmin          Boolean       @default(false)
+  canSend             Boolean       @default(false)
+  canChangeInfo       Boolean       @default(false)
+  canAddMembers       Boolean       @default(false)
+  canRemoveMembers    Boolean       @default(false)
+  canPromoteDemote    Boolean       @default(false)
+  checkedAt           DateTime      @default(now())
+  group               GroupRegistry @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, checkedAt])
+}
+
+model FeatureDefinition {
+  id          String @id @default(cuid())
+  featureId   String
+  version     String
+  description String
+
+  @@unique([featureId, version])
+}
+
+model FeatureInstance {
+  id          String   @id @default(cuid())
+  featureId   String
+  scopeId     String
+  enabled     Boolean  @default(false)
+  configJson  Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  scope       Scope    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+
+  @@unique([featureId, scopeId])
+  @@index([scopeId, enabled])
+}
+
+model Role {
+  id              String           @id @default(cuid())
+  name            String           @unique
+  description     String
+  builtIn         Boolean          @default(false)
+  permissions     RolePermission[]
+  assignments     RoleAssignment[]
+}
+
+model Permission {
+  id              String               @id @default(cuid())
+  action          String               @unique
+  description     String
+  rolePermissions RolePermission[]
+  overrides       PermissionOverride[]
+}
+
+model RolePermission {
+  id           String           @id @default(cuid())
+  roleId       String
+  permissionId String
+  effect       PermissionEffect
+  role         Role             @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission       @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([permissionId])
+}
+
+model RoleAssignment {
+  id                  String      @id @default(cuid())
+  identityId          String
+  roleId              String
+  scopeId             String
+  grantedByIdentityId String?
+  expiresAt           DateTime?
+  createdAt           DateTime    @default(now())
+  revokedAt           DateTime?
+  identity            WaIdentity  @relation("RoleAssignedTo", fields: [identityId], references: [id], onDelete: Cascade)
+  role                Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  scope               Scope       @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  grantedBy           WaIdentity? @relation("RoleGrantedBy", fields: [grantedByIdentityId], references: [id], onDelete: SetNull)
+
+  @@index([identityId, scopeId])
+  @@index([roleId, scopeId])
+  @@index([revokedAt, expiresAt])
+}
+
+model PermissionOverride {
+  id           String           @id @default(cuid())
+  identityId   String
+  permissionId String
+  scopeId      String
+  effect       PermissionEffect
+  expiresAt    DateTime?
+  createdAt    DateTime         @default(now())
+  identity     WaIdentity       @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  permission   Permission       @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  scope        Scope            @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+
+  @@unique([identityId, permissionId, scopeId])
+  @@index([scopeId, effect])
+}
+
+model Tag {
+  id                   String      @id @default(cuid())
+  identityId           String
+  scopeId              String
+  key                  String
+  value                String
+  assignedByIdentityId String?
+  expiresAt            DateTime?
+  createdAt            DateTime    @default(now())
+  identity             WaIdentity  @relation("TagAssignedTo", fields: [identityId], references: [id], onDelete: Cascade)
+  scope                Scope       @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  assignedBy           WaIdentity? @relation("TagAssignedBy", fields: [assignedByIdentityId], references: [id], onDelete: SetNull)
+
+  @@index([scopeId, key, value])
+  @@index([identityId, scopeId])
+}
+
+model FlowSession {
+  id           String            @id @default(cuid())
+  flowType     String
+  chatId       String
+  scopeId      String?
+  identityId   String
+  stateJson    Json              @default("{}")
+  status       FlowSessionStatus @default(ACTIVE)
+  expiresAt    DateTime
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  scope        Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  menuOptions  MenuOption[]
+
+  @@index([chatId, identityId, status])
+  @@index([expiresAt])
+}
+
+model MenuOption {
+  id            String      @id @default(cuid())
+  flowSessionId String
+  optionNumber  Int
+  label         String
+  valueJson     Json
+  createdAt     DateTime    @default(now())
+  flowSession   FlowSession @relation(fields: [flowSessionId], references: [id], onDelete: Cascade)
+
+  @@unique([flowSessionId, optionNumber])
+}
+
+model WaMessage {
+  id          String    @id @default(cuid())
+  waMsgId     String    @unique
+  chatId      String
+  authorWid   String?
+  fromMe      Boolean   @default(false)
+  timestamp   DateTime
+  messageType String
+  bodyHash    String?
+  hasMedia    Boolean   @default(false)
+  quotedMsgId String?
+  pollId      String?
+  processedAt DateTime?
+
+  @@index([chatId, timestamp])
+  @@index([authorWid, timestamp])
+  @@index([processedAt])
+}
+
+model WaPollVote {
+  id                    String   @id @default(cuid())
+  pollWaMsgId           String
+  voterWid              String
+  selectedOptionIdsJson Json
+  updatedAt             DateTime @updatedAt
+
+  @@unique([pollWaMsgId, voterWid])
+  @@index([voterWid])
+}
+
+model PollRecord {
+  id                  String            @id @default(cuid())
+  waMsgId             String?           @unique
+  chatId              String
+  scopeId             String?
+  createdByIdentityId String
+  question            String
+  optionsJson         Json
+  selectionRule       PollSelectionRule @default(SINGLE)
+  closesAt            DateTime?
+  status              PollStatus        @default(OPEN)
+  resultJson          Json?
+  createdAt           DateTime          @default(now())
+  scope               Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  createdBy           WaIdentity        @relation("PollCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: Restrict)
+  events              EventRecord[]
+
+  @@index([chatId, status])
+  @@index([scopeId, status])
+  @@index([closesAt])
+}
+
+model EventRecord {
+  id                  String        @id @default(cuid())
+  scopeId             String?
+  groupId             String?
+  title               String
+  description         String?
+  location            String?
+  startsAt            DateTime
+  endsAt              DateTime?
+  timezone            String
+  sourcePollId        String?
+  status              EventStatus   @default(DRAFT)
+  createdByIdentityId String
+  createdAt           DateTime      @default(now())
+  scope               Scope?        @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  group               GroupRegistry? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  sourcePoll          PollRecord?   @relation(fields: [sourcePollId], references: [id], onDelete: SetNull)
+  createdBy           WaIdentity    @relation("EventCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: Restrict)
+
+  @@index([scopeId, startsAt])
+  @@index([groupId, startsAt])
+  @@index([status])
+}
+
+model CalendarFeed {
+  id        String    @id @default(cuid())
+  scopeId   String
+  tokenHash String    @unique
+  enabled   Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+  scope     Scope     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+
+  @@index([scopeId, enabled])
+}
+
+model PiwigoInstance {
+  id                 String         @id @default(cuid())
+  scopeId            String
+  baseUrl            String
+  displayName        String
+  authMode           PiwigoAuthMode @default(API_KEY)
+  encryptedSecretRef String?
+  createdAt          DateTime       @default(now())
+  scope              Scope          @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  links              PiwigoLink[]
+
+  @@index([scopeId])
+}
+
+model PiwigoLink {
+  id                 String           @id @default(cuid())
+  identityId         String
+  piwigoInstanceId   String
+  piwigoUsername     String
+  status             PiwigoLinkStatus @default(ACTIVE)
+  encryptedSecretRef String?
+  createdAt          DateTime         @default(now())
+  revokedAt          DateTime?
+  identity           WaIdentity       @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  piwigoInstance     PiwigoInstance   @relation(fields: [piwigoInstanceId], references: [id], onDelete: Cascade)
+
+  @@unique([identityId, piwigoInstanceId])
+  @@index([status])
+}
+
+model PiwigoUpload {
+  id               String             @id @default(cuid())
+  identityId       String
+  scopeId          String?
+  groupId          String?
+  waMsgId          String?
+  sha256           String
+  originalFilename String?
+  mimeType         String
+  sizeBytes        BigInt
+  albumId          String?
+  piwigoImageId    String?
+  status           PiwigoUploadStatus @default(STAGED)
+  errorMessage     String?
+  createdAt        DateTime           @default(now())
+  identity         WaIdentity         @relation(fields: [identityId], references: [id], onDelete: Restrict)
+  scope            Scope?             @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  group            GroupRegistry?     @relation(fields: [groupId], references: [id], onDelete: SetNull)
+
+  @@unique([scopeId, sha256])
+  @@index([identityId, createdAt])
+  @@index([status])
+}
+
+model ModerationAction {
+  id               String                 @id @default(cuid())
+  scopeId          String?
+  groupId          String?
+  actorIdentityId  String
+  targetIdentityId String?
+  action           String
+  reason           String?
+  status           ModerationActionStatus @default(PENDING)
+  createdAt        DateTime               @default(now())
+  scope            Scope?                 @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  group            GroupRegistry?         @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  actor            WaIdentity             @relation("ModerationActor", fields: [actorIdentityId], references: [id], onDelete: Restrict)
+  target           WaIdentity?            @relation("ModerationTarget", fields: [targetIdentityId], references: [id], onDelete: SetNull)
+
+  @@index([scopeId, createdAt])
+  @@index([groupId, createdAt])
+  @@index([targetIdentityId])
+}
+
+model OutboxMessage {
+  id          String       @id @default(cuid())
+  dedupeKey   String       @unique
+  chatId      String
+  payloadJson Json
+  status      OutboxStatus @default(PENDING)
+  attempts    Int          @default(0)
+  lastError   String?
+  createdAt   DateTime     @default(now())
+  sentAt      DateTime?
+
+  @@index([status, createdAt])
+  @@index([chatId, createdAt])
+}
+
+model JobRecord {
+  id          String          @id @default(cuid())
+  type        String
+  payloadJson Json
+  status      JobRecordStatus @default(PENDING)
+  attempts    Int             @default(0)
+  lastError   String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([type, status])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id              String         @id @default(cuid())
+  actorIdentityId String?
+  scopeId         String?
+  groupId         String?
+  action          String
+  targetJson      Json?
+  metadataJson    Json?
+  createdAt       DateTime       @default(now())
+  actor           WaIdentity?    @relation("AuditActor", fields: [actorIdentityId], references: [id], onDelete: SetNull)
+  scope           Scope?         @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  group           GroupRegistry? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+
+  @@index([actorIdentityId, createdAt])
+  @@index([scopeId, createdAt])
+  @@index([action, createdAt])
+}
