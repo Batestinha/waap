@@ -29,6 +29,7 @@ import { registerModerationCommands } from './features/moderation/commands';
 import { TagManager } from './features/tags/tagManager';
 import { registerTagCommands } from './features/tags/commands';
 import { IdentityAccessService } from './authz/accessPlanes';
+import { KnownAccountService } from './authz/knownAccounts';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -51,6 +52,7 @@ async function main(): Promise<void> {
   const moderationManager = new ModerationManager();
   const tagManager = new TagManager();
   const identityAccess = new IdentityAccessService();
+  const knownAccounts = new KnownAccountService();
 
   registerHelpCommand(router);
   registerOwnerCommands(router, ownerManager);
@@ -100,6 +102,8 @@ async function main(): Promise<void> {
         return;
       }
 
+      const normalizedBody = message.body.trim().toLowerCase();
+      const isHelpRequest = normalizedBody === '/help' || normalizedBody.startsWith('/help ');
       const claimCode = parseBareClaim(message);
       if (message.context === 'private' && !(await identityAccess.mayReceivePrivateMessage(message.senderWid))) {
         if (await ownerManager.hasAcceptedNewOwnerSession(message.senderWid)) {
@@ -107,7 +111,9 @@ async function main(): Promise<void> {
           await transport.sendText(message.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
           return;
         }
-        if (message.body.trim().toLowerCase() !== '/om new-owner') {
+        if (isHelpRequest && (await knownAccounts.classify({ wid: message.senderWid, transport })).known) {
+          // Let known accounts reach help in PM without opening other private commands.
+        } else if (normalizedBody !== '/om new-owner') {
           return;
         }
       }

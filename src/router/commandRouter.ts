@@ -28,13 +28,24 @@ export interface RoutedCommandResult extends CommandResult {
   metadata: ResolvedCommandMetadata;
 }
 
+export interface RegisteredCommand {
+  namespace: string;
+  subcommand: string;
+  metadata: ResolvedCommandMetadata;
+  registrationOrder: number;
+}
+
 interface CommandRegistration {
+  namespace: string;
+  subcommand: string;
   metadata: ResolvedCommandMetadata;
   handler: CommandHandler;
+  registrationOrder: number;
 }
 
 export class CommandRouter {
   private readonly handlers = new Map<string, CommandRegistration>();
+  private registrationSequence = 0;
 
   constructor(private readonly guard: CommandGuard = new CommandGuard()) {}
 
@@ -52,9 +63,24 @@ export class CommandRouter {
       throw new Error(`Missing handler for ${namespace}:${subcommand}`);
     }
     this.handlers.set(commandKey(namespace, subcommand), {
+      namespace: namespace.toLowerCase(),
+      subcommand: subcommand.toLowerCase(),
       metadata: resolveCommandMetadata(metadata),
-      handler
+      handler,
+      registrationOrder: this.registrationSequence
     });
+    this.registrationSequence += 1;
+  }
+
+  listCommands(): RegisteredCommand[] {
+    return [...this.handlers.values()]
+      .map((registration) => ({
+        namespace: registration.namespace,
+        subcommand: registration.subcommand,
+        metadata: registration.metadata,
+        registrationOrder: registration.registrationOrder
+      }))
+      .sort((left, right) => left.registrationOrder - right.registrationOrder);
   }
 
   async route(context: CommandContext): Promise<RoutedCommandResult> {

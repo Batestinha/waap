@@ -7,6 +7,7 @@ import {
 } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { IdentityRepository } from '../features/ownerManager/identityRepository';
+import type { GroupParticipant } from '../wa/transportTypes';
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
 
@@ -22,6 +23,7 @@ const GROUP_ADMIN_ROLES = new Set([
 const GROUP_MEMBER_ROLES = new Set(['trusted_member', 'member']);
 
 const GROUP_ADMIN_PERMISSION_PREFIXES = ['group.', 'feature.', 'permission.', 'mod.', 'tag.'];
+const MANAGED_GROUP_SOURCE_KINDS = [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER];
 
 export class IdentityAccessService {
   private readonly identities: IdentityRepository;
@@ -167,6 +169,53 @@ export class IdentityAccessService {
     });
   }
 
+  async syncManagedGroupParticipants(chatId: string, participants: GroupParticipant[]): Promise<number> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: { chatId },
+      include: { scopes: true }
+    });
+    if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
+      return 0;
+    }
+
+    const scopeId = group.scopes[0]?.scopeId;
+    const currentIdentityIds: string[] = [];
+    for (const participant of participants) {
+      const identity = await this.identities.ensureIdentity(participant.wid, participant.displayName);
+      currentIdentityIds.push(identity.id);
+      const isAdmin = participant.isAdmin || participant.isSuperAdmin;
+      await this.rememberAccessRecord({
+        identityId: identity.id,
+        plane: isAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER,
+        sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
+        groupId: group.id,
+        scopeId: scopeId ?? undefined
+      });
+      await this.db.identityAccessRecord.updateMany({
+        where: {
+          identityId: identity.id,
+          groupId: group.id,
+          scopeId: scopeId ?? null,
+          sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_MEMBER : KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
+          active: true
+        },
+        data: { active: false, lastSeenAt: new Date() }
+      });
+    }
+
+    await this.db.identityAccessRecord.updateMany({
+      where: {
+        groupId: group.id,
+        sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
+        active: true,
+        identityId: { notIn: currentIdentityIds }
+      },
+      data: { active: false, lastSeenAt: new Date() }
+    });
+
+    return participants.length;
+  }
+
   async rememberBotAdmin(input: {
     wid: string;
     sourceKind: typeof KnownAccessSourceKind.OWNER | typeof KnownAccessSourceKind.SUBOWNER;
@@ -202,6 +251,36 @@ export class IdentityAccessService {
       sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT,
       sourceId: input.sourceId,
       scopeId: input.scopeId
+    });
+  }
+
+  async deactivateBotAdmin(input: { wid: string; sourceKind: typeof KnownAccessSourceKind.SUBOWNER }): Promise<void> {
+    const identity = await this.db.waIdentity.findUnique({ where: { wid: input.wid } });
+    if (!identity) {
+      return;
+    }
+    await this.db.identityAccessRecord.updateMany({
+      where: {
+        identityId: identity.id,
+        plane: KnownAccessPlane.BOT_ADMIN,
+        sourceKind: input.sourceKind,
+        active: true
+      },
+      data: { active: false, lastSeenAt: new Date() }
+    });
+  }
+
+  async deactivateRoleAccess(sourceIds: string[]): Promise<void> {
+    if (sourceIds.length === 0) {
+      return;
+    }
+    await this.db.identityAccessRecord.updateMany({
+      where: {
+        sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT,
+        sourceId: { in: sourceIds },
+        active: true
+      },
+      data: { active: false, lastSeenAt: new Date() }
     });
   }
 

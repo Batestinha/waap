@@ -6,7 +6,14 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
-    auditAction: 'subowner.list'
+    auditAction: 'subowner.list',
+    help: {
+      family: 'Subowners',
+      familyOrder: 30,
+      order: 10,
+      usage: '/so list',
+      description: 'List active subowners.'
+    }
   }, async ({ message }) => {
     await subownerManager.assertSubowner(message.senderWid);
     const subowners = await subownerManager.listSubowners();
@@ -26,7 +33,14 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
     auditAction: 'subowner.revoked',
-    dangerous: true
+    dangerous: true,
+    help: {
+      family: 'Subowners',
+      familyOrder: 30,
+      order: 20,
+      usage: '/so revoke @user [CONFIRM]',
+      description: 'Revoke a subowner through subowner controls.'
+    }
   }, async ({ message, command }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const confirmed = command.args.some((arg) => arg.toUpperCase() === 'CONFIRM');
@@ -45,7 +59,14 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
-    auditAction: 'subowner.audit'
+    auditAction: 'subowner.audit',
+    help: {
+      family: 'Subowners',
+      familyOrder: 30,
+      order: 30,
+      usage: '/so audit',
+      description: 'Show recent subowner audit activity.'
+    }
   }, async ({ message }) => {
     await subownerManager.assertSubowner(message.senderWid);
     const rows = await subownerManager.recentAudit();

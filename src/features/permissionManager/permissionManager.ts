@@ -124,15 +124,22 @@ export class PermissionManager {
     if (!target || !role) {
       return 0;
     }
-    const updated = await this.db.roleAssignment.updateMany({
+    const assignments = await this.db.roleAssignment.findMany({
       where: {
         identityId: target.id,
         roleId: role.id,
         scopeId,
         revokedAt: null
       },
+      select: { id: true }
+    });
+    const updated = await this.db.roleAssignment.updateMany({
+      where: {
+        id: { in: assignments.map((assignment) => assignment.id) }
+      },
       data: { revokedAt: new Date() }
     });
+    await this.access.deactivateRoleAccess(assignments.map((assignment) => assignment.id));
     await this.audit.record({
       actorIdentityId: actor.id,
       scopeId,

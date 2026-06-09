@@ -8,7 +8,15 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     plane: 'system',
     interaction: 'private_same_chat',
     auditAction: 'owner.new_owner_session.requested',
-    dangerous: true
+    dangerous: true,
+    help: {
+      family: 'Owner onboarding',
+      familyOrder: 10,
+      order: 10,
+      usage: '/om new-owner',
+      description: 'Ask the owner to approve a new subowner OTP session.',
+      knownTypes: ['bot_admin', 'bot_group', 'bot_contact']
+    }
   }, async ({ message, transport }) => {
     if (!(await transport.isKnownContact(message.senderWid))) {
       return { handled: true, response: { kind: 'none' } };
@@ -32,7 +40,14 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
     auditAction: 'owner.new_owner_session.accepted',
-    dangerous: true
+    dangerous: true,
+    help: {
+      family: 'Owner management',
+      familyOrder: 20,
+      order: 10,
+      usage: '/om accept sessionId',
+      description: 'Approve a pending subowner OTP session.'
+    }
   }, async ({ message, command, transport }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
@@ -52,7 +67,14 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
     auditAction: 'owner.new_owner_session.refused',
-    dangerous: true
+    dangerous: true,
+    help: {
+      family: 'Owner management',
+      familyOrder: 20,
+      order: 20,
+      usage: '/om refuse sessionId',
+      description: 'Refuse a pending subowner OTP session.'
+    }
   }, async ({ message, command, transport }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
@@ -71,7 +93,14 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
     auditAction: 'owner.new_owner_session.blocked',
-    dangerous: true
+    dangerous: true,
+    help: {
+      family: 'Owner management',
+      familyOrder: 20,
+      order: 30,
+      usage: '/om block sessionId',
+      description: 'Block a pending subowner OTP requester.'
+    }
   }, async ({ message, command, transport }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
@@ -89,7 +118,14 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
-    auditAction: 'owner.list'
+    auditAction: 'owner.list',
+    help: {
+      family: 'Owner management',
+      familyOrder: 20,
+      order: 40,
+      usage: '/om list',
+      description: 'List active subowners and owner-auth sessions.'
+    }
   }, async () => {
     const rows = await ownerManager.listOwnerState();
     return { handled: true, text: rows.length ? rows.join('\n') : 'No active subowners or owner authentication sessions.' };
@@ -100,7 +136,14 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
     auditAction: 'owner.subowner.revoked',
-    dangerous: true
+    dangerous: true,
+    help: {
+      family: 'Owner management',
+      familyOrder: 20,
+      order: 50,
+      usage: '/om revoke @user',
+      description: 'Revoke an active subowner.'
+    }
   }, async ({ message, command }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {

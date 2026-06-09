@@ -1,8 +1,9 @@
-import type { PrismaClient } from '@prisma/client';
+import { KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { IdentityRepository } from '../ownerManager/identityRepository';
+import { IdentityAccessService } from '../../authz/accessPlanes';
 
 export interface RevokeSubownerResult {
   ok: boolean;
@@ -11,12 +12,14 @@ export interface RevokeSubownerResult {
 
 export class SubownerManager {
   private readonly identities: IdentityRepository;
+  private readonly access: IdentityAccessService;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db)
   ) {
     this.identities = new IdentityRepository(db);
+    this.access = new IdentityAccessService(db);
   }
 
   async isActiveSubowner(wid: string): Promise<boolean> {
@@ -75,6 +78,7 @@ export class SubownerManager {
         revokedAt: new Date()
       }
     });
+    await this.access.deactivateBotAdmin({ wid: targetWid, sourceKind: KnownAccessSourceKind.SUBOWNER });
     await this.audit.record({
       actorIdentityId: revoker.id,
       action: 'subowner.revoked',

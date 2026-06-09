@@ -76,6 +76,8 @@ On startup the app prints a WhatsApp Web QR code. Scan it with the dedicated bot
 - `/mod warn`, `/mod remove`, `/mod revoke-invite`, `/mod lock`, `/mod unlock`, `/mod info-lock`, `/mod approve-join`, `/mod reject-join`
 - `/tag list`, `/tag assign`, `/tag revoke`, `/tag search`
 
+`/help` may be invoked by any known account in private chat, or from a managed group. The bot always continues the help conversation in private chat with the caller. Help output is grouped by command family, sends one message per family, and keeps numbering continuous across those messages. The list is filtered by the caller's known type and access planes; bot contacts currently see only `/om new-owner`.
+
 ## Command Planes And Conversations
 
 Commands are classified by two independent concepts:
@@ -87,15 +89,23 @@ Bot administration commands are private-chat oriented and require a bot-admin ac
 
 Interaction profiles are named clearly in code, such as `private_same_chat`, `group_same_chat`, `group_private_continuation`, and `group_ack_private_continuation`. For example, `/event plan` starts from a managed group, acknowledges in the group, and continues the planning flow privately with the caller while retaining the original group scope.
 
-## Known Users And Access Planes
+## Known Accounts And Access Planes
 
-The bot maintains `WaIdentity` rows plus `IdentityAccessRecord` provenance for accounts it knows. Access planes are:
+Known type is the outer account classification. If an account is not known, it has no access planes. Stronger known types supersede weaker ones when an account qualifies for more than one:
+
+- `bot_admin`: accounts with direct administrative relationship to the bot, such as the bound owner and active subowners.
+- `bot_group`: accounts in groups the bot manages, with or without group privileges.
+- `bot_contact`: accounts in the bot account's WhatsApp contact list that are not bot-admin or bot-group accounts.
+
+Access planes describe the command surfaces a known account may use:
 
 - `BOT_ADMIN`: the bound bot account/owner and active subowners.
 - `GROUP_ADMIN`: group or scope administrators, moderators, managers, and WhatsApp group admins recorded from managed groups.
 - `GROUP_MEMBER`: accounts passively observed as members of enrolled managed groups, or granted member-like scoped roles.
 
-Unknown private messages are silent by default. The exception is `/om new-owner`, which may be sent by a known WhatsApp contact even if that account has no existing bot relationship and is not in a managed group.
+Managed-group participant records are refreshed from participant snapshots when groups are enrolled, checked, or used for help, and stale managed-group records are deactivated when members leave or admin/member state changes. Subowner and role revokes deactivate their access provenance. Bot-contact status is checked live through the WhatsApp transport contact list.
+
+Unknown private messages are silent by default. The exceptions are `/help` for known accounts and `/om new-owner`, which may be sent by a known WhatsApp contact even if that account has no existing bot relationship and is not in a managed group.
 
 ## Owner And Subowners
 

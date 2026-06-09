@@ -25,7 +25,14 @@ export function registerPollCommands(router: CommandRouter, polls: PollManager):
     interaction: 'group_same_chat',
     requiredAccessPlane: 'group_member',
     featureId: 'polls.core',
-    permission: 'poll.create'
+    permission: 'poll.create',
+    help: {
+      family: 'Polls',
+      familyOrder: 80,
+      order: 10,
+      usage: '/poll create Question | Option A | Option B [--closes=60]',
+      description: 'Create a poll in the current managed group.'
+    }
   }, async ({ message, command, transport, scopeId }) => {
     const parsed = parsePollCreate(command.rawArgs.replace(/^create\s*/, ''));
     if (!parsed) {
@@ -51,7 +58,14 @@ export function registerPollCommands(router: CommandRouter, polls: PollManager):
     requiredAccessPlane: 'group_admin',
     featureId: 'polls.core',
     permission: 'poll.close',
-    dangerous: true
+    dangerous: true,
+    help: {
+      family: 'Polls',
+      familyOrder: 80,
+      order: 20,
+      usage: '/poll close pollId',
+      description: 'Close an active poll.'
+    }
   }, async ({ command }) => {
     const pollId = command.args[0];
     if (!pollId) {
@@ -66,7 +80,14 @@ export function registerPollCommands(router: CommandRouter, polls: PollManager):
     interaction: 'group_same_chat',
     requiredAccessPlane: 'group_member',
     featureId: 'polls.core',
-    permission: 'poll.read_results'
+    permission: 'poll.read_results',
+    help: {
+      family: 'Polls',
+      familyOrder: 80,
+      order: 30,
+      usage: '/poll results pollId',
+      description: 'Show recorded poll results.'
+    }
   }, async ({ command }) => {
     const pollId = command.args[0];
     if (!pollId) {
@@ -82,7 +103,14 @@ export function registerPollCommands(router: CommandRouter, polls: PollManager):
     requiredAccessPlane: 'group_admin',
     featureId: 'polls.core',
     permission: 'poll.cancel',
-    dangerous: true
+    dangerous: true,
+    help: {
+      family: 'Polls',
+      familyOrder: 80,
+      order: 40,
+      usage: '/poll cancel pollId',
+      description: 'Cancel a poll.'
+    }
   }, async ({ command }) => {
     const pollId = command.args[0];
     if (!pollId) {

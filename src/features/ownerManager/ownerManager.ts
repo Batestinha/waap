@@ -383,6 +383,7 @@ export class OwnerManager {
       where: { identityId: target.id },
       data: { status: 'REVOKED', revokedAt: new Date() }
     });
+    await this.access.deactivateBotAdmin({ wid: targetWid, sourceKind: KnownAccessSourceKind.SUBOWNER });
     await this.audit.record({
       action: 'owner.subowner.revoked',
       targetJson: { targetWid }

@@ -139,15 +139,6 @@ export class GroupManager {
 
   async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter): Promise<number> {
     const participants = await transport.getGroupParticipants(chatId);
-    for (const participant of participants) {
-      await this.access.rememberManagedGroupParticipant({
-        wid: participant.wid,
-        displayName: participant.displayName,
-        chatId,
-        isAdmin: participant.isAdmin,
-        isSuperAdmin: participant.isSuperAdmin
-      });
-    }
-    return participants.length;
+    return this.access.syncManagedGroupParticipants(chatId, participants);
   }
 }

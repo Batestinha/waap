@@ -1,29 +1,234 @@
-import type { CommandRouter } from './commandRouter';
+import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma';
+import { IdentityAccessService, type AccessPlane } from '../authz/accessPlanes';
+import { KnownAccountService, type KnownAccountClassification, type KnownAccountType } from '../authz/knownAccounts';
+import type { CommandContext, CommandResult, CommandRouter, RegisteredCommand } from './commandRouter';
 
-const ADMIN_COMMANDS = [
-  '/om new-subowner',
-  '/so list|revoke|audit',
-  '/gm discover|add-group|new-scope|attach|detach|mode|health|leave',
-  '/fm list|enable|disable|config|status|test|explain',
-  '/pm roles|grant|revoke|matrix|who-can|why|simulate'
-];
+interface HelpVisibility {
+  classification: KnownAccountClassification;
+  accessPlanes: AccessPlane[];
+  unavailableReason?: string | undefined;
+}
 
-const GROUP_COMMANDS = [
-  '/poll create|close|results|cancel',
-  '/event plan|create|list|cancel|calendar|export-ics',
-  '/gallery link|unlink|status|upload|albums|approve',
-  '/mod warn|remove|revoke-invite|lock|unlock|info-lock|approve-join|reject-join',
-  '/tag list|assign|revoke|search'
-];
+export interface HelpCommandOptions {
+  db?: PrismaClient | undefined;
+  access?: IdentityAccessService | undefined;
+  knownAccounts?: KnownAccountService | undefined;
+}
 
-const SYSTEM_COMMANDS = [
-  '/claim 123456789',
-  '/whoami'
-];
+export function registerHelpCommand(router: CommandRouter, options: HelpCommandOptions = {}): void {
+  const helper = new HelpCommand(router, options);
+  router.register('help', '*', {
+    plane: 'system',
+    invocation: 'either',
+    conversation: 'private_chat',
+    help: {
+      family: 'System',
+      familyOrder: 0,
+      order: 10,
+      usage: '/help',
+      description: 'Show the commands available to your current access plane.',
+      hidden: true
+    }
+  }, async (context) => helper.handle(context));
+}
 
-export function registerHelpCommand(router: CommandRouter): void {
-  router.register('help', '*', { plane: 'system', interaction: 'either_same_chat' }, async () => ({
-    handled: true,
-    text: ['Bot administration', ...ADMIN_COMMANDS, '', 'Group operations', ...GROUP_COMMANDS, '', 'System', ...SYSTEM_COMMANDS].join('\n')
-  }));
+export function buildHelpMessages(
+  commands: RegisteredCommand[],
+  audience: { knownType?: KnownAccountType | undefined; accessPlanes: AccessPlane[] }
+): string[] {
+  const visibleCommands = commands
+    .filter((command) => isCommandVisibleInHelp(command, audience))
+    .sort(compareHelpCommands);
+
+  if (visibleCommands.length === 0) {
+    return ['Help\nNo commands are available for your current access plane.'];
+  }
+
+  const messages: string[] = [];
+  let currentFamily = '';
+  let currentLines: string[] = [];
+  let entryNumber = 1;
+
+  for (const command of visibleCommands) {
+    const help = command.metadata.help;
+    if (!help) {
+      continue;
+    }
+
+    if (help.family !== currentFamily) {
+      if (currentLines.length > 0) {
+        messages.push([currentFamily, ...currentLines].join('\n'));
+      }
+      currentFamily = help.family;
+      currentLines = [];
+    }
+
+    const dangerousSuffix = command.metadata.dangerous ? ' [dangerous]' : '';
+    currentLines.push(`${entryNumber}. ${help.usage ?? formatCommand(command)} - ${help.description}${dangerousSuffix}`);
+    entryNumber += 1;
+  }
+
+  if (currentLines.length > 0) {
+    messages.push([currentFamily, ...currentLines].join('\n'));
+  }
+
+  return messages;
+}
+
+function isCommandVisibleInHelp(
+  command: RegisteredCommand,
+  audience: { knownType?: KnownAccountType | undefined; accessPlanes: AccessPlane[] }
+): boolean {
+  const help = command.metadata.help;
+  if (!help || help.hidden) {
+    return false;
+  }
+
+  if (help.knownTypes) {
+    return audience.knownType ? help.knownTypes.includes(audience.knownType) : false;
+  }
+
+  if (audience.knownType === 'bot_contact') {
+    return false;
+  }
+
+  const { accessPlanes } = audience;
+  const hasBotAdmin = accessPlanes.includes('bot_admin');
+  const hasGroupAdmin = accessPlanes.includes('group_admin');
+  const hasGroupMember = hasGroupAdmin || accessPlanes.includes('group_member');
+
+  if (command.metadata.plane === 'system') {
+    return true;
+  }
+
+  switch (command.metadata.requiredAccessPlane) {
+    case 'bot_admin':
+      return hasBotAdmin;
+    case 'group_admin':
+      return hasGroupAdmin;
+    case 'group_member':
+      return hasGroupMember;
+    case undefined:
+      return command.metadata.plane === 'bot_admin' ? hasBotAdmin : hasGroupMember;
+  }
+}
+
+function compareHelpCommands(left: RegisteredCommand, right: RegisteredCommand): number {
+  const leftHelp = left.metadata.help;
+  const rightHelp = right.metadata.help;
+  if (!leftHelp || !rightHelp) {
+    return left.registrationOrder - right.registrationOrder;
+  }
+
+  return (
+    (leftHelp.familyOrder ?? Number.MAX_SAFE_INTEGER) - (rightHelp.familyOrder ?? Number.MAX_SAFE_INTEGER) ||
+    leftHelp.family.localeCompare(rightHelp.family) ||
+    (leftHelp.order ?? left.registrationOrder) - (rightHelp.order ?? right.registrationOrder) ||
+    left.registrationOrder - right.registrationOrder
+  );
+}
+
+function formatCommand(command: RegisteredCommand): string {
+  return command.subcommand === '*' ? `/${command.namespace}` : `/${command.namespace} ${command.subcommand}`;
+}
+
+class HelpCommand {
+  private readonly db: PrismaClient;
+  private readonly access: IdentityAccessService;
+  private readonly knownAccounts: KnownAccountService;
+
+  constructor(
+    private readonly router: CommandRouter,
+    options: HelpCommandOptions
+  ) {
+    this.db = options.db ?? prisma;
+    this.access = options.access ?? new IdentityAccessService(this.db);
+    this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access);
+  }
+
+  async handle(context: CommandContext): Promise<CommandResult> {
+    const visibility = await this.resolveVisibility(context);
+    if (!visibility.classification.known) {
+      return { handled: true, response: { kind: 'none' } };
+    }
+
+    if (visibility.unavailableReason) {
+      return { handled: true, text: visibility.unavailableReason };
+    }
+
+    const messages = buildHelpMessages(this.router.listCommands(), {
+      knownType: visibility.classification.type,
+      accessPlanes: visibility.accessPlanes
+    });
+    return {
+      handled: true,
+      response: {
+        kind: 'multi',
+        responses: messages.map((text) => ({ kind: 'text', text }))
+      }
+    };
+  }
+
+  private async resolveVisibility(context: CommandContext): Promise<HelpVisibility> {
+    if (context.message.context === 'private') {
+      const classification = await this.knownAccounts.classify({
+        wid: context.message.senderWid,
+        transport: context.transport
+      });
+      return {
+        classification,
+        accessPlanes: classification.accessPlanes
+      };
+    }
+
+    const group = await this.db.groupRegistry.findUnique({
+      where: { chatId: context.message.chatId },
+      include: { scopes: { take: 1 } }
+    });
+
+    if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
+      const classification = await this.knownAccounts.classify({
+        wid: context.message.senderWid,
+        transport: context.transport
+      });
+      return {
+        classification,
+        accessPlanes: [],
+        unavailableReason: classification.known
+          ? 'Help from group chat is only available in managed groups. Send /help here in private chat.'
+          : undefined
+      };
+    }
+
+    await this.rememberGroupCaller(context);
+
+    const scopeId = group.scopes[0]?.scopeId;
+    const classification = await this.knownAccounts.classify({
+      wid: context.message.senderWid,
+      transport: context.transport,
+      groupId: group.id,
+      ...(scopeId ? { scopeId } : {})
+    });
+
+    return {
+      classification,
+      accessPlanes: classification.accessPlanes
+    };
+  }
+
+  private async rememberGroupCaller(context: CommandContext): Promise<void> {
+    try {
+      const participants = await context.transport.getGroupParticipants(context.message.chatId);
+      await this.access.syncManagedGroupParticipants(context.message.chatId, participants);
+      return;
+    } catch {
+      // Fall back to recording the caller as a managed-group member when participant lookup is unavailable.
+    }
+
+    await this.access.rememberManagedGroupParticipant({
+      wid: context.message.senderWid,
+      chatId: context.message.chatId
+    });
+  }
 }

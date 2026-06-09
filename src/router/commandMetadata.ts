@@ -1,4 +1,5 @@
 import type { AccessPlane } from '../authz/accessPlanes';
+import type { KnownAccountType } from '../authz/knownAccounts';
 
 export type CommandPlane = 'bot_admin' | 'group_operation' | 'system';
 export type InvocationMode = 'private_only' | 'group_only' | 'either';
@@ -20,6 +21,16 @@ export type InteractionProfileId =
 export interface InteractionProfile {
   invocation: InvocationMode;
   conversation: ConversationMode;
+}
+
+export interface CommandHelpMetadata {
+  family: string;
+  description: string;
+  usage?: string | undefined;
+  order?: number | undefined;
+  familyOrder?: number | undefined;
+  knownTypes?: KnownAccountType[] | undefined;
+  hidden?: boolean | undefined;
 }
 
 export const INTERACTION_PROFILES: Record<InteractionProfileId, InteractionProfile> = {
@@ -61,6 +72,7 @@ export interface CommandMetadata {
   requiredBotCapabilities?: string[] | undefined;
   auditAction?: string | undefined;
   dangerous?: boolean | undefined;
+  help?: CommandHelpMetadata | undefined;
 }
 
 export interface ResolvedCommandMetadata extends Omit<CommandMetadata, 'interaction'> {
