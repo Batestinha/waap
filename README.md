@@ -42,7 +42,7 @@ npm run dev
 
 ## Environment
 
-Required values are documented in `.env.example`: database, Redis, bot instance ID, WhatsApp auth strategy, local auth path, app base URL, calendar token pepper, local secret encryption key, media storage directory, log level, Piwigo defaults, and `ENABLE_WHATSAPP_RUNTIME`.
+Required values are documented in `.env.example`: database, Redis, bot instance ID, WhatsApp auth strategy, local auth path, WhatsApp link method, app base URL, calendar token pepper, local secret encryption key, media storage directory, log level, Piwigo defaults, and `ENABLE_WHATSAPP_RUNTIME`.
 
 Mock transport is the default:
 
@@ -56,9 +56,11 @@ Real WhatsApp runtime:
 ENABLE_WHATSAPP_RUNTIME=true
 WA_AUTH_STRATEGY=local
 WA_LOCAL_AUTH_PATH=.wwebjs_auth
+WA_LINK_METHOD=pairing_code
+WA_PAIRING_PHONE_NUMBER=12025550108
 ```
 
-On startup the app prints a WhatsApp Web QR code. Scan it with the dedicated bot account. The first successful ready event binds `BotInstance.boundWid`; future sessions must match unless `ALLOW_WA_REBIND_IN_DEV=true` in development.
+On startup the app requests a WhatsApp pairing code by default. Enter the logged code from the dedicated bot account's linked-devices screen. To use QR linking instead, set `WA_LINK_METHOD=qr`; the app will print a WhatsApp Web QR code. The first successful ready event binds `BotInstance.boundWid`; future sessions must match unless `ALLOW_WA_REBIND_IN_DEV=true` in development.
 
 ## Commands
 
@@ -192,7 +194,7 @@ Tests use mock transports and mocked HTTP responses. They do not require a live 
 
 - Config validation fails: compare `.env` with `.env.example`.
 - Prisma engine cache fails in restricted environments: scripts set `XDG_CACHE_HOME=.cache`.
-- WhatsApp QR never appears: confirm `ENABLE_WHATSAPP_RUNTIME=true`, browser dependencies, and a valid LocalAuth path.
+- WhatsApp pairing code never appears: confirm `ENABLE_WHATSAPP_RUNTIME=true`, `WA_LINK_METHOD=pairing_code`, `WA_PAIRING_PHONE_NUMBER` in international symbol-free format, browser dependencies, and a valid LocalAuth path. For QR linking, set `WA_LINK_METHOD=qr`.
 - Owner mismatch on startup: use the originally bound bot account, or set `ALLOW_WA_REBIND_IN_DEV=true` only in development.
 - Calendar feed 404: generate a new feed and confirm the token was not revoked.
 

@@ -14,7 +14,7 @@ export function createWhatsappClient(config: AppConfig): unknown {
     throw new Error('RemoteAuth is intentionally not wired for the MVP. Add a transport-local implementation first.');
   }
 
-  return new wwebjs.Client({
+  const clientOptions: Record<string, unknown> = {
     authStrategy: new wwebjs.LocalAuth({
       clientId: config.BOT_INSTANCE_ID,
       dataPath: config.WA_LOCAL_AUTH_PATH
@@ -22,5 +22,22 @@ export function createWhatsappClient(config: AppConfig): unknown {
     puppeteer: {
       headless: true
     }
-  });
+  };
+
+  if (config.WA_LINK_METHOD === 'pairing_code') {
+    const phoneNumber = config.WA_PAIRING_PHONE_NUMBER.trim();
+    if (!phoneNumber) {
+      throw new Error('WA_PAIRING_PHONE_NUMBER is required when WA_LINK_METHOD=pairing_code.');
+    }
+    if (!/^\d+$/.test(phoneNumber)) {
+      throw new Error('WA_PAIRING_PHONE_NUMBER must use international symbol-free digits, for example 12025550108.');
+    }
+    clientOptions.pairWithPhoneNumber = {
+      phoneNumber,
+      showNotification: config.WA_PAIRING_CODE_SHOW_NOTIFICATION,
+      intervalMs: config.WA_PAIRING_CODE_INTERVAL_MS
+    };
+  }
+
+  return new wwebjs.Client(clientOptions);
 }

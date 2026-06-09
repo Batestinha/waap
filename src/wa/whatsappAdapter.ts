@@ -53,6 +53,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       logger.info('WhatsApp QR received. Scan it with the dedicated bot account.');
     });
 
+    this.client.on('code', (code: string) => {
+      logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated bot account linked-devices screen.');
+    });
+
     this.client.on('authenticated', () => {
       logger.info('WhatsApp client authenticated');
     });
