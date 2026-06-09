@@ -21,6 +21,8 @@ import { PollManager } from './features/polls/pollManager';
 import { registerPollCommands } from './features/polls/commands';
 import { EventManager } from './features/events/eventManager';
 import { registerEventCommands } from './features/events/commands';
+import { GalleryManager } from './features/gallery/galleryManager';
+import { registerGalleryCommands } from './features/gallery/commands';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -39,6 +41,7 @@ async function main(): Promise<void> {
   const flowEngine = new FlowEngine(transport);
   const pollManager = new PollManager();
   const eventManager = new EventManager();
+  const galleryManager = new GalleryManager(config);
 
   registerOwnerCommands(router, ownerManager);
   registerSubownerCommands(router, subownerManager);
@@ -52,6 +55,12 @@ async function main(): Promise<void> {
     calendar,
     permissions: permissionManager,
     flowEngine
+  });
+  registerGalleryCommands({
+    router,
+    gallery: galleryManager,
+    permissions: permissionManager,
+    config
   });
 
   await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
