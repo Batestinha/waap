@@ -29,19 +29,33 @@ export function registerEventCommands(input: {
   permissions: PermissionManager;
   flowEngine?: FlowEngine | undefined;
 }): void {
-  input.router.register('event', 'plan', async ({ message, scopeId }) => {
+  input.router.register('event', 'plan', {
+    plane: 'group_operation',
+    interaction: 'group_ack_private_continuation',
+    requiredAccessPlane: 'group_member',
+    featureId: 'events.core',
+    permission: 'event.create'
+  }, async ({ message, scopeId }) => {
     if (!input.flowEngine) {
       return { handled: true, text: 'Flow engine is not available.' };
     }
     await input.flowEngine.startFlow({
       definition: buildEventPlanFlow(),
       message,
-      scopeId
+      scopeId,
+      conversationChatId: message.senderWid,
+      conversationContext: 'private'
     });
-    return { handled: true };
+    return { handled: true, text: 'I sent you a private message to continue event planning.' };
   });
 
-  input.router.register('event', 'create', async ({ message, command, scopeId }) => {
+  input.router.register('event', 'create', {
+    plane: 'group_operation',
+    interaction: 'group_same_chat',
+    requiredAccessPlane: 'group_admin',
+    featureId: 'events.core',
+    permission: 'event.create'
+  }, async ({ message, command, scopeId }) => {
     const parsed = parseEventCreate(command.rawArgs);
     if (!parsed || Number.isNaN(parsed.startsAt.getTime())) {
       return { handled: true, text: 'Usage: /event create Title | 2026-06-09T18:00:00Z | 2026-06-09T19:00:00Z | UTC | Location' };
@@ -58,7 +72,12 @@ export function registerEventCommands(input: {
     return { handled: true, text: `Event created: ${eventId}` };
   });
 
-  input.router.register('event', 'list', async ({ scopeId }) => {
+  input.router.register('event', 'list', {
+    plane: 'group_operation',
+    interaction: 'group_same_chat',
+    requiredAccessPlane: 'group_member',
+    featureId: 'events.core'
+  }, async ({ scopeId }) => {
     const events = await input.events.listEvents(scopeId);
     return {
       handled: true,
@@ -66,7 +85,14 @@ export function registerEventCommands(input: {
     };
   });
 
-  input.router.register('event', 'cancel', async ({ message, command }) => {
+  input.router.register('event', 'cancel', {
+    plane: 'group_operation',
+    interaction: 'group_same_chat',
+    requiredAccessPlane: 'group_admin',
+    featureId: 'events.core',
+    permission: 'event.cancel',
+    dangerous: true
+  }, async ({ message, command }) => {
     const eventId = command.args[0];
     if (!eventId) {
       return { handled: true, text: 'Usage: /event cancel eventId' };
@@ -75,13 +101,25 @@ export function registerEventCommands(input: {
     return { handled: true, text: `Event cancelled: ${eventId}` };
   });
 
-  input.router.register('event', 'calendar', async ({ message, scopeId }) => {
+  input.router.register('event', 'calendar', {
+    plane: 'group_operation',
+    interaction: 'group_same_chat',
+    requiredAccessPlane: 'group_member',
+    featureId: 'events.core',
+    permission: 'event.export_ics'
+  }, async ({ message, scopeId }) => {
     const effectiveScopeId = scopeId ?? (await input.permissions.ensureGlobalScope(message.senderWid));
     const feed = await input.calendar.createScopeFeed(effectiveScopeId);
     return { handled: true, text: `Calendar feed created:\n${feed.url}` };
   });
 
-  input.router.register('event', 'export-ics', async ({ message, scopeId }) => {
+  input.router.register('event', 'export-ics', {
+    plane: 'group_operation',
+    interaction: 'group_same_chat',
+    requiredAccessPlane: 'group_member',
+    featureId: 'events.core',
+    permission: 'event.export_ics'
+  }, async ({ message, scopeId }) => {
     const effectiveScopeId = scopeId ?? (await input.permissions.ensureGlobalScope(message.senderWid));
     const feed = await input.calendar.createScopeFeed(effectiveScopeId);
     return { handled: true, text: `Subscribe to this ICS feed:\n${feed.url}` };

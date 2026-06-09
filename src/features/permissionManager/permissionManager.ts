@@ -5,10 +5,12 @@ import { IdentityRepository } from '../ownerManager/identityRepository';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { PolicyEngine } from '../../authz/policyEngine';
+import { IdentityAccessService } from '../../authz/accessPlanes';
 
 export class PermissionManager {
   private readonly identities: IdentityRepository;
   private readonly policy: PolicyEngine;
+  private readonly access: IdentityAccessService;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -16,6 +18,7 @@ export class PermissionManager {
   ) {
     this.identities = new IdentityRepository(db);
     this.policy = new PolicyEngine(db);
+    this.access = new IdentityAccessService(db);
   }
 
   async seedDefaults(): Promise<void> {
@@ -89,13 +92,19 @@ export class PermissionManager {
       this.db.role.findUniqueOrThrow({ where: { name: input.roleName } })
     ]);
 
-    await this.db.roleAssignment.create({
+    const assignment = await this.db.roleAssignment.create({
       data: {
         identityId: target.id,
         roleId: role.id,
         scopeId,
         grantedByIdentityId: actor.id
       }
+    });
+    await this.access.rememberRoleAccess({
+      wid: input.targetWid,
+      roleName: input.roleName,
+      scopeId,
+      sourceId: assignment.id
     });
     await this.audit.record({
       actorIdentityId: actor.id,

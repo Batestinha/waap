@@ -21,6 +21,8 @@ export class FlowEngine {
     definition: FlowDefinition;
     message: NormalizedMessage;
     scopeId?: string | undefined;
+    conversationChatId?: string | undefined;
+    conversationContext?: 'private' | 'group' | undefined;
   }): Promise<string> {
     assertContext(input.definition, input.message);
     this.register(input.definition);
@@ -36,7 +38,11 @@ export class FlowEngine {
 
     const data: Prisma.FlowSessionUncheckedCreateInput = {
       flowType: input.definition.flowType,
-      chatId: input.message.chatId,
+      chatId: input.conversationChatId ?? input.message.chatId,
+      originChatId: input.message.chatId,
+      originContext: input.message.context === 'private' ? 'PRIVATE' : 'GROUP',
+      conversationChatId: input.conversationChatId ?? input.message.chatId,
+      conversationContext: (input.conversationContext ?? input.message.context) === 'private' ? 'PRIVATE' : 'GROUP',
       identityId: input.message.senderWid,
       stateJson: state as unknown as Prisma.InputJsonValue,
       expiresAt: new Date(Date.now() + input.definition.timeoutMinutes * 60_000),
@@ -45,7 +51,7 @@ export class FlowEngine {
     const session = await this.db.flowSession.create({ data });
 
     await this.replaceMenuOptions(session.id, step);
-    await this.sendStep(input.message.chatId, step);
+    await this.sendStep(input.conversationChatId ?? input.message.chatId, step);
     return session.id;
   }
 

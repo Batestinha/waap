@@ -57,10 +57,21 @@ export interface ScheduledEventInput {
   timezone: string;
 }
 
+export interface PollVoteSelection {
+  id?: string | undefined;
+  name?: string | undefined;
+  number?: number | undefined;
+}
+
 export interface PollVoteUpdate {
   pollWaMsgId: string;
+  pollChatId?: string | undefined;
   voterWid: string;
+  selectedOptions: PollVoteSelection[];
   selectedOptionIds: string[];
+  selectedOptionNames: string[];
+  selectedOptionNumbers: number[];
+  interactedAt?: Date | undefined;
 }
 
 export interface NormalizedMessage {
@@ -100,6 +111,7 @@ export interface TransportAdapter {
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
   getCurrentBotWid(): Promise<string>;
   getKnownGroups(): Promise<KnownGroup[]>;
+  isKnownContact(wid: string): Promise<boolean>;
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
@@ -164,6 +176,10 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async getKnownGroups(): Promise<KnownGroup[]> {
     return this.groups;
+  }
+
+  async isKnownContact(): Promise<boolean> {
+    return true;
   }
 
   async getGroupParticipants(): Promise<GroupParticipant[]> {

@@ -10,6 +10,7 @@ export interface PolicySnapshot {
   requiredBotCapability?: string | undefined;
   botCapabilityOk?: boolean | undefined;
   actorRoles: string[];
+  actorIsOwner?: boolean | undefined;
   actorIsSubowner?: boolean | undefined;
   actorPermissionEffects: Array<'ALLOW' | 'DENY'>;
   rolePermissionEffects: Array<'ALLOW' | 'DENY'>;
@@ -51,6 +52,7 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
   }
 
   const hasAllow =
+    snapshot.actorIsOwner ||
     snapshot.actorIsSubowner ||
     snapshot.actorPermissionEffects.includes('ALLOW') ||
     snapshot.rolePermissionEffects.includes('ALLOW');
@@ -93,7 +95,7 @@ export class PolicyEngine {
       return { allowed: false, reasons: [`Unknown permission action: ${input.action}.`] };
     }
 
-    const [featureInstance, overrides, assignments, target] = await Promise.all([
+    const [featureInstance, overrides, assignments, target, ownerBinding] = await Promise.all([
       input.featureId
         ? this.db.featureInstance.findUnique({
             where: { featureId_scopeId: { featureId: input.featureId, scopeId: input.scopeId } }
@@ -140,6 +142,8 @@ export class PolicyEngine {
             }
           })
         : Promise.resolve(null)
+      ,
+      this.db.botInstance.findFirst({ where: { boundWid: input.actorWid } })
     ]);
 
     return evaluatePolicySnapshot({
@@ -150,6 +154,7 @@ export class PolicyEngine {
       requiredBotCapability: input.requiredBotCapability,
       botCapabilityOk: input.botCapabilityOk,
       actorRoles: assignments.map((assignment) => assignment.role.name),
+      actorIsOwner: Boolean(ownerBinding),
       actorIsSubowner: actor.subowner?.status === 'ACTIVE',
       actorPermissionEffects: overrides.map((override) => override.effect),
       rolePermissionEffects: assignments.flatMap((assignment) =>

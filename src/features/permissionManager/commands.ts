@@ -2,18 +2,26 @@ import type { CommandRouter } from '../../router/commandRouter';
 import type { PermissionManager } from './permissionManager';
 
 export function registerPermissionCommands(router: CommandRouter, permissions: PermissionManager): void {
-  router.register('whoami', '*', async ({ message, scopeId }) => ({
+  router.register('whoami', '*', { plane: 'system', interaction: 'either_same_chat' }, async ({ message, scopeId }) => ({
     handled: true,
     text: `wid=${message.senderWid}\nchat=${message.chatId}\ncontext=${message.context}\nscope=${scopeId ?? 'global'}`
   }));
 
-  router.register('pm', 'roles', async () => {
+  const admin = {
+    plane: 'bot_admin' as const,
+    interaction: 'private_same_chat' as const,
+    requiredAccessPlane: 'bot_admin' as const,
+    featureId: 'permissions.core',
+    auditAction: 'permission.admin'
+  };
+
+  router.register('pm', 'roles', admin, async () => {
     await permissions.seedDefaults();
     const roles = await permissions.listRoles();
     return { handled: true, text: roles.map((role) => `${role.name}: ${role.description}`).join('\n') };
   });
 
-  router.register('pm', 'grant', async ({ message, command, scopeId }) => {
+  router.register('pm', 'grant', { ...admin, permission: 'permission.grant', dangerous: true }, async ({ message, command, scopeId }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const roleName = command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
     if (!targetWid || !roleName) {
@@ -28,7 +36,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     return { handled: true, text: `Granted ${roleName} to ${targetWid}.` };
   });
 
-  router.register('pm', 'revoke', async ({ message, command, scopeId }) => {
+  router.register('pm', 'revoke', { ...admin, permission: 'permission.revoke', dangerous: true }, async ({ message, command, scopeId }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const roleName = command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
     if (!targetWid || !roleName) {
@@ -43,12 +51,12 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     return { handled: true, text: `Revoked ${count} assignment(s).` };
   });
 
-  router.register('pm', 'matrix', async () => {
+  router.register('pm', 'matrix', { ...admin, permission: 'permission.inspect' }, async () => {
     await permissions.seedDefaults();
     return { handled: true, text: await permissions.permissionMatrix() };
   });
 
-  router.register('pm', 'who-can', async ({ command, scopeId }) => {
+  router.register('pm', 'who-can', { ...admin, permission: 'permission.inspect' }, async ({ command, scopeId }) => {
     const action = command.args[0];
     if (!action) {
       return { handled: true, text: 'Usage: /pm who-can permission.action' };
@@ -57,7 +65,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     return { handled: true, text: rows.length > 0 ? rows.join('\n') : `No assignments grant ${action}.` };
   });
 
-  router.register('pm', 'why', async ({ message, command, scopeId }) => {
+  router.register('pm', 'why', { ...admin, permission: 'permission.inspect' }, async ({ message, command, scopeId }) => {
     const targetWid = command.mentions[0];
     const action = command.args[0];
     if (!action) {
@@ -66,7 +74,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     return { handled: true, text: await permissions.why(message.senderWid, action, scopeId, targetWid) };
   });
 
-  router.register('pm', 'simulate', async ({ message, command, scopeId }) => {
+  router.register('pm', 'simulate', { ...admin, permission: 'permission.inspect' }, async ({ message, command, scopeId }) => {
     const targetWid = command.mentions[0];
     const action = command.args[0];
     if (!action) {

@@ -1,5 +1,6 @@
 import { parseIncomingMessage } from './commandParser';
 import type { CommandRouter } from './commandRouter';
+import { dispatchCommandResponse } from './responseDispatcher';
 import type { NormalizedMessage, TransportAdapter } from '../wa/transportTypes';
 
 export interface ActiveFlowLookup {
@@ -33,7 +34,10 @@ export async function routeReplyOrCommand(input: {
     scopeId: input.scopeId
   });
 
-  if (result.text) {
-    await input.transport.sendText(input.message.chatId, result.text);
-  }
+  await dispatchCommandResponse({
+    message: input.message,
+    metadata: result.metadata,
+    response: result.response,
+    transport: input.transport
+  });
 }

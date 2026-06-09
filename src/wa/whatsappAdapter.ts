@@ -2,13 +2,13 @@ import type { AppConfig } from '../config';
 import { logger } from '../logger';
 import { createWhatsappClient } from './clientFactory';
 import { normalizeWhatsAppMessage } from './normalizer';
+import { normalizePollVote } from './pollVoteNormalizer';
 import type {
   DownloadedMedia,
   GroupCapabilities,
   GroupParticipant,
   KnownGroup,
   OutboundSendResult,
-  PollVoteUpdate,
   ScheduledEventInput,
   SendPollConfig,
   SendTextOptions,
@@ -24,6 +24,7 @@ type WhatsappClientLike = {
   sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
   getChats(): Promise<any[]>;
   getChatById(chatId: string): Promise<any>;
+  getContactById?(contactId: string): Promise<any>;
   info?: {
     wid?: {
       _serialized?: string;
@@ -96,11 +97,12 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const wwebjs = require('whatsapp-web.js') as { Poll?: new (...args: any[]) => unknown };
+    const numberedOptions = numberPollOptions(options);
     const pollContent = wwebjs.Poll
-      ? new wwebjs.Poll(question, options, {
+      ? new wwebjs.Poll(question, numberedOptions, {
           allowMultipleAnswers: config?.allowMultipleAnswers
         })
-      : `${question}\n\n${options.map((option, index) => `${index + 1}) ${option}`).join('\n')}`;
+      : `${question}\n\n${numberedOptions.join('\n')}`;
     const sent = await this.requireClient().sendMessage(chatId, pollContent);
     return { messageId: sent?.id?._serialized };
   }
@@ -151,6 +153,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         displayName: chat.name ?? 'Unnamed group'
       }))
       .filter((group) => group.chatId.length > 0);
+  }
+
+  async isKnownContact(wid: string): Promise<boolean> {
+    if (!this.requireClient().getContactById) {
+      return false;
+    }
+    const contact = await this.requireClient().getContactById?.(wid);
+    return Boolean(contact?.isMyContact || contact?.isMe);
   }
 
   async getGroupParticipants(chatId: string): Promise<GroupParticipant[]> {
@@ -216,12 +226,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 }
 
-function normalizePollVote(vote: any): PollVoteUpdate | null {
-  const pollWaMsgId = vote?.parentMessage?.id?._serialized ?? vote?.pollCreationMessageKey?._serialized;
-  const voterWid = vote?.sender?.id?._serialized ?? vote?.voter ?? vote?.sender;
-  const selectedOptionIds = vote?.selectedOptions?.map((option: any) => String(option.id ?? option)) ?? [];
-  if (!pollWaMsgId || !voterWid) {
-    return null;
-  }
-  return { pollWaMsgId, voterWid, selectedOptionIds };
+function numberPollOptions(options: string[]): string[] {
+  return options.map((option, index) => {
+    const trimmed = option.trim();
+    return /^\d+[).:-]\s+/.test(trimmed) ? trimmed : `${index + 1}) ${trimmed}`;
+  });
 }

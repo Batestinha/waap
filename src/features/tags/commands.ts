@@ -15,14 +15,25 @@ export function registerTagCommands(input: {
   tags: TagManager;
   permissions: PermissionManager;
 }): void {
-  input.router.register('tag', 'list', async ({ message, command, scopeId }) => {
+  const groupMember = {
+    plane: 'group_operation' as const,
+    interaction: 'group_same_chat' as const,
+    requiredAccessPlane: 'group_member' as const,
+    featureId: 'tags.core'
+  };
+  const groupAdmin = {
+    ...groupMember,
+    requiredAccessPlane: 'group_admin' as const
+  };
+
+  input.router.register('tag', 'list', groupMember, async ({ message, command, scopeId }) => {
     const targetWid = command.mentions[0] ?? command.args[0] ?? message.senderWid;
     const effectiveScopeId = scopeId ?? (await input.permissions.ensureGlobalScope(message.senderWid));
     const tags = await input.tags.list(targetWid, effectiveScopeId);
     return { handled: true, text: tags.length > 0 ? tags.join('\n') : 'No tags.' };
   });
 
-  input.router.register('tag', 'assign', async ({ message, command, scopeId }) => {
+  input.router.register('tag', 'assign', { ...groupAdmin, permission: 'tag.assign' }, async ({ message, command, scopeId }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const kvArg = command.args.find((arg) => arg.includes('='));
     const kv = kvArg ? parseKeyValue(kvArg) : null;
@@ -40,7 +51,7 @@ export function registerTagCommands(input: {
     return { handled: true, text: `Tag assigned: ${kv.key}=${kv.value}` };
   });
 
-  input.router.register('tag', 'revoke', async ({ message, command, scopeId }) => {
+  input.router.register('tag', 'revoke', { ...groupAdmin, permission: 'tag.revoke', dangerous: true }, async ({ message, command, scopeId }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const key = command.args.find((arg) => arg !== targetWid && !arg.includes('@'));
     if (!targetWid || !key) {
@@ -56,7 +67,7 @@ export function registerTagCommands(input: {
     return { handled: true, text: `Revoked ${count} tag(s).` };
   });
 
-  input.router.register('tag', 'search', async ({ message, command, scopeId }) => {
+  input.router.register('tag', 'search', groupAdmin, async ({ message, command, scopeId }) => {
     const kv = command.args[0] ? parseKeyValue(command.args[0]) : null;
     if (!kv) {
       return { handled: true, text: 'Usage: /tag search key=value' };

@@ -20,7 +20,13 @@ function parsePollCreate(rawArgs: string): { question: string; options: string[]
 }
 
 export function registerPollCommands(router: CommandRouter, polls: PollManager): void {
-  router.register('poll', 'create', async ({ message, command, transport, scopeId }) => {
+  router.register('poll', 'create', {
+    plane: 'group_operation',
+    interaction: 'group_same_chat',
+    requiredAccessPlane: 'group_member',
+    featureId: 'polls.core',
+    permission: 'poll.create'
+  }, async ({ message, command, transport, scopeId }) => {
     const parsed = parsePollCreate(command.rawArgs.replace(/^create\s*/, ''));
     if (!parsed) {
       return { handled: true, text: 'Usage: /poll create Question | Option A | Option B [--closes=60]' };
@@ -39,7 +45,14 @@ export function registerPollCommands(router: CommandRouter, polls: PollManager):
     return { handled: true, text: `Poll created: ${pollId}` };
   });
 
-  router.register('poll', 'close', async ({ command }) => {
+  router.register('poll', 'close', {
+    plane: 'group_operation',
+    interaction: 'group_same_chat',
+    requiredAccessPlane: 'group_admin',
+    featureId: 'polls.core',
+    permission: 'poll.close',
+    dangerous: true
+  }, async ({ command }) => {
     const pollId = command.args[0];
     if (!pollId) {
       return { handled: true, text: 'Usage: /poll close pollId' };
@@ -48,7 +61,13 @@ export function registerPollCommands(router: CommandRouter, polls: PollManager):
     return { handled: true, text: `Poll closed: ${pollId}` };
   });
 
-  router.register('poll', 'results', async ({ command }) => {
+  router.register('poll', 'results', {
+    plane: 'group_operation',
+    interaction: 'group_same_chat',
+    requiredAccessPlane: 'group_member',
+    featureId: 'polls.core',
+    permission: 'poll.read_results'
+  }, async ({ command }) => {
     const pollId = command.args[0];
     if (!pollId) {
       return { handled: true, text: 'Usage: /poll results pollId' };
@@ -57,7 +76,14 @@ export function registerPollCommands(router: CommandRouter, polls: PollManager):
     return { handled: true, text: Object.keys(results).length > 0 ? JSON.stringify(results, null, 2) : 'No vote results recorded yet. Manual result entry is a TODO fallback.' };
   });
 
-  router.register('poll', 'cancel', async ({ command }) => {
+  router.register('poll', 'cancel', {
+    plane: 'group_operation',
+    interaction: 'group_same_chat',
+    requiredAccessPlane: 'group_admin',
+    featureId: 'polls.core',
+    permission: 'poll.cancel',
+    dangerous: true
+  }, async ({ command }) => {
     const pollId = command.args[0];
     if (!pollId) {
       return { handled: true, text: 'Usage: /poll cancel pollId' };

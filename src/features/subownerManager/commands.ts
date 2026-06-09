@@ -2,7 +2,12 @@ import type { CommandRouter } from '../../router/commandRouter';
 import type { SubownerManager } from './subownerManager';
 
 export function registerSubownerCommands(router: CommandRouter, subownerManager: SubownerManager): void {
-  router.register('so', 'list', async ({ message }) => {
+  router.register('so', 'list', {
+    plane: 'bot_admin',
+    interaction: 'private_same_chat',
+    requiredAccessPlane: 'bot_admin',
+    auditAction: 'subowner.list'
+  }, async ({ message }) => {
     await subownerManager.assertSubowner(message.senderWid);
     const subowners = await subownerManager.listSubowners();
     if (subowners.length === 0) {
@@ -16,7 +21,13 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     };
   });
 
-  router.register('so', 'revoke', async ({ message, command }) => {
+  router.register('so', 'revoke', {
+    plane: 'bot_admin',
+    interaction: 'private_same_chat',
+    requiredAccessPlane: 'bot_admin',
+    auditAction: 'subowner.revoked',
+    dangerous: true
+  }, async ({ message, command }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const confirmed = command.args.some((arg) => arg.toUpperCase() === 'CONFIRM');
     if (!targetWid) {
@@ -30,7 +41,12 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     };
   });
 
-  router.register('so', 'audit', async ({ message }) => {
+  router.register('so', 'audit', {
+    plane: 'bot_admin',
+    interaction: 'private_same_chat',
+    requiredAccessPlane: 'bot_admin',
+    auditAction: 'subowner.audit'
+  }, async ({ message }) => {
     await subownerManager.assertSubowner(message.senderWid);
     const rows = await subownerManager.recentAudit();
     if (rows.length === 0) {

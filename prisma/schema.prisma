@@ -16,6 +16,16 @@ enum OtpPurpose {
   NEW_SUBOWNER
 }
 
+enum OwnerOtpSessionStatus {
+  ACTIVE
+  ACCEPTED
+  COMPLETED
+  REFUSED
+  BLOCKED
+  EXPIRED
+  FAILED
+}
+
 enum ScopeKind {
   GLOBAL
   COMMUNITY_LIKE
@@ -47,6 +57,11 @@ enum FlowSessionStatus {
   COMPLETED
   CANCELLED
   EXPIRED
+}
+
+enum ChatContext {
+  PRIVATE
+  GROUP
 }
 
 enum PollSelectionRule {
@@ -107,6 +122,22 @@ enum JobRecordStatus {
   FAILED
 }
 
+enum KnownAccessPlane {
+  BOT_ADMIN
+  GROUP_ADMIN
+  GROUP_MEMBER
+}
+
+enum KnownAccessSourceKind {
+  OWNER
+  SUBOWNER
+  ROLE_ASSIGNMENT
+  PERMISSION_OVERRIDE
+  MANAGED_GROUP_MEMBER
+  MANAGED_GROUP_ADMIN
+  MANUAL
+}
+
 model BotInstance {
   id          String    @id
   boundWid    String?   @unique
@@ -125,6 +156,7 @@ model WaIdentity {
   subownersGranted         Subowner[]           @relation("SubownerGrantedBy")
   otpTokensCreated         OtpToken[]           @relation("OtpCreatedBy")
   otpTokensClaimed         OtpToken[]           @relation("OtpClaimedBy")
+  ownerOtpSessions         OwnerOtpSession[]
   scopesCreated            Scope[]              @relation("ScopeCreatedBy")
   pollsCreated             PollRecord[]         @relation("PollCreatedBy")
   eventsCreated            EventRecord[]        @relation("EventCreatedBy")
@@ -138,8 +170,28 @@ model WaIdentity {
   moderationActions        ModerationAction[]   @relation("ModerationActor")
   moderationActionsTarget  ModerationAction[]   @relation("ModerationTarget")
   auditLogs                AuditLog[]           @relation("AuditActor")
+  accessRecords            IdentityAccessRecord[]
 
   @@index([lastSeenAt])
+}
+
+model OwnerOtpSession {
+  id                  String                @id @default(cuid())
+  requesterIdentityId String
+  status              OwnerOtpSessionStatus @default(ACTIVE)
+  purpose             OtpPurpose
+  otpHash             String?
+  decisionPollWaMsgId String?
+  attempts            Int                   @default(0)
+  maxAttempts         Int                   @default(3)
+  expiresAt           DateTime
+  acceptedAt          DateTime?
+  completedAt         DateTime?
+  createdAt           DateTime              @default(now())
+  requester           WaIdentity            @relation(fields: [requesterIdentityId], references: [id], onDelete: Cascade)
+
+  @@index([requesterIdentityId, status, expiresAt])
+  @@index([status, expiresAt])
 }
 
 model Subowner {
@@ -197,6 +249,7 @@ model Scope {
   piwigoUploads       PiwigoUpload[]
   moderationActions   ModerationAction[]
   auditLogs           AuditLog[]
+  accessRecords       IdentityAccessRecord[]
 
   @@index([parentScopeId])
   @@index([kind])
@@ -216,9 +269,31 @@ model GroupRegistry {
   piwigoUploads         PiwigoUpload[]
   moderationActions     ModerationAction[]
   auditLogs             AuditLog[]
+  accessRecords         IdentityAccessRecord[]
 
   @@index([enrollmentStatus])
   @@index([managementMode])
+}
+
+model IdentityAccessRecord {
+  id          String                @id @default(cuid())
+  identityId  String
+  plane       KnownAccessPlane
+  sourceKind  KnownAccessSourceKind
+  sourceId    String?
+  scopeId     String?
+  groupId     String?
+  active      Boolean               @default(true)
+  firstSeenAt DateTime              @default(now())
+  lastSeenAt  DateTime              @default(now())
+  identity    WaIdentity            @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  scope       Scope?                @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  group       GroupRegistry?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
+
+  @@index([identityId, plane, active])
+  @@index([scopeId, plane, active])
+  @@index([groupId, plane, active])
+  @@index([sourceKind, active])
 }
 
 model ScopeGroup {
@@ -353,18 +428,22 @@ model Tag {
 }
 
 model FlowSession {
-  id           String            @id @default(cuid())
-  flowType     String
-  chatId       String
-  scopeId      String?
-  identityId   String
-  stateJson    Json              @default("{}")
-  status       FlowSessionStatus @default(ACTIVE)
-  expiresAt    DateTime
-  createdAt    DateTime          @default(now())
-  updatedAt    DateTime          @updatedAt
-  scope        Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
-  menuOptions  MenuOption[]
+  id                  String            @id @default(cuid())
+  flowType            String
+  chatId              String
+  originChatId        String?
+  originContext       ChatContext?
+  conversationChatId  String?
+  conversationContext ChatContext?
+  scopeId             String?
+  identityId          String
+  stateJson           Json              @default("{}")
+  status              FlowSessionStatus @default(ACTIVE)
+  expiresAt           DateTime
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  scope               Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  menuOptions         MenuOption[]
 
   @@index([chatId, identityId, status])
   @@index([expiresAt])

@@ -28,6 +28,7 @@ import { ModerationManager } from './features/moderation/moderationManager';
 import { registerModerationCommands } from './features/moderation/commands';
 import { TagManager } from './features/tags/tagManager';
 import { registerTagCommands } from './features/tags/commands';
+import { IdentityAccessService } from './authz/accessPlanes';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -49,6 +50,7 @@ async function main(): Promise<void> {
   const galleryManager = new GalleryManager(config);
   const moderationManager = new ModerationManager();
   const tagManager = new TagManager();
+  const identityAccess = new IdentityAccessService();
 
   registerHelpCommand(router);
   registerOwnerCommands(router, ownerManager);
@@ -91,8 +93,33 @@ async function main(): Promise<void> {
       await featureManager.syncDefinitions();
     },
     onMessage: async (message) => {
+      const ownerWid = await ownerManager.getOwnerWid();
+      const ownerSelfMessage =
+        message.fromMe && message.context === 'private' && ownerWid === message.senderWid && message.chatId === message.senderWid;
+      if (message.fromMe && !ownerSelfMessage) {
+        return;
+      }
+
       const claimCode = parseBareClaim(message);
-      if (claimCode) {
+      if (message.context === 'private' && !(await identityAccess.mayReceivePrivateMessage(message.senderWid))) {
+        if (await ownerManager.hasAcceptedNewOwnerSession(message.senderWid)) {
+          const result = await ownerManager.claimSubowner(claimCode ?? message.body, message.senderWid, true);
+          await transport.sendText(message.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
+          return;
+        }
+        if (message.body.trim().toLowerCase() !== '/om new-owner') {
+          return;
+        }
+      }
+
+      if (message.context === 'group') {
+        await identityAccess.rememberManagedGroupParticipant({
+          wid: message.senderWid,
+          chatId: message.chatId
+        });
+      }
+
+      if (claimCode && await ownerManager.hasAcceptedNewOwnerSession(message.senderWid)) {
         const result = await ownerManager.claimSubowner(claimCode, message.senderWid, true);
         await transport.sendText(message.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
         return;
@@ -105,6 +132,9 @@ async function main(): Promise<void> {
       });
     },
     onPollVote: async (vote) => {
+      if (await ownerManager.handleDecisionPollVote(vote, transport)) {
+        return;
+      }
       await pollManager.recordVote(vote);
     }
   });

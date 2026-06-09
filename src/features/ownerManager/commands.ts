@@ -4,25 +4,117 @@ import { isOtpCode } from './otp';
 import type { OwnerManager } from './ownerManager';
 
 export function registerOwnerCommands(router: CommandRouter, ownerManager: OwnerManager): void {
-  router.register('om', 'new-subowner', async ({ message, transport }) => {
-    const otp = await ownerManager.createSubownerOtp(message.senderWid);
+  router.register('om', 'new-owner', {
+    plane: 'system',
+    interaction: 'private_same_chat',
+    auditAction: 'owner.new_owner_session.requested',
+    dangerous: true
+  }, async ({ message, transport }) => {
+    if (!(await transport.isKnownContact(message.senderWid))) {
+      return { handled: true, response: { kind: 'none' } };
+    }
     const ownerWid = await ownerManager.getOwnerWid();
     if (!ownerWid) {
       return { handled: true, text: 'Owner account is not bound yet.' };
     }
-
-    await transport.sendText(
+    const session = await ownerManager.requestNewOwnerSession(message.senderWid);
+    const poll = await transport.sendPoll(
       ownerWid,
-      `Subowner claim OTP: ${otp.code}\nExpires at: ${otp.expiresAt.toISOString()}\nShare it only with the intended subowner.`
+      `New subowner authentication session started by ${message.senderWid}\nSession: ${session.sessionId}`,
+      ['Accept', 'Refuse', 'Block']
     );
-
-    return {
-      handled: true,
-      text: message.context === 'private' ? 'Subowner OTP generated.' : 'Subowner OTP sent to the owner account.'
-    };
+    await ownerManager.attachDecisionPoll(session.sessionId, poll.messageId);
+    return { handled: true, text: 'Request sent to the owner for approval.' };
   });
 
-  router.register('claim', '*', async ({ message, command, transport }) => {
+  router.register('om', 'accept', {
+    plane: 'bot_admin',
+    interaction: 'private_same_chat',
+    requiredAccessPlane: 'bot_admin',
+    auditAction: 'owner.new_owner_session.accepted',
+    dangerous: true
+  }, async ({ message, command, transport }) => {
+    const sessionId = command.args[0];
+    if (!sessionId) {
+      return { handled: true, text: 'Usage: /om accept sessionId' };
+    }
+    const accepted = await ownerManager.acceptNewOwnerSession(message.senderWid, sessionId);
+    if (!accepted) {
+      return { handled: true, text: 'No active session matched that ID.' };
+    }
+    await transport.sendText(accepted.requesterWid, 'Ok, send OTP.');
+    await transport.sendText(message.chatId, `OTP for ${accepted.requesterWid}: ${accepted.code}\nExpires at ${accepted.expiresAt.toISOString()}.`);
+    return { handled: true };
+  });
+
+  router.register('om', 'refuse', {
+    plane: 'bot_admin',
+    interaction: 'private_same_chat',
+    requiredAccessPlane: 'bot_admin',
+    auditAction: 'owner.new_owner_session.refused',
+    dangerous: true
+  }, async ({ message, command, transport }) => {
+    const sessionId = command.args[0];
+    if (!sessionId) {
+      return { handled: true, text: 'Usage: /om refuse sessionId' };
+    }
+    const requesterWid = await ownerManager.refuseNewOwnerSession(message.senderWid, sessionId);
+    if (!requesterWid) {
+      return { handled: true, text: 'No active session matched that ID.' };
+    }
+    await transport.sendText(requesterWid, 'New owner request refused.');
+    return { handled: true, text: `Refused ${requesterWid}.` };
+  });
+
+  router.register('om', 'block', {
+    plane: 'bot_admin',
+    interaction: 'private_same_chat',
+    requiredAccessPlane: 'bot_admin',
+    auditAction: 'owner.new_owner_session.blocked',
+    dangerous: true
+  }, async ({ message, command, transport }) => {
+    const sessionId = command.args[0];
+    if (!sessionId) {
+      return { handled: true, text: 'Usage: /om block sessionId' };
+    }
+    const requesterWid = await ownerManager.blockNewOwnerSession(message.senderWid, sessionId);
+    if (!requesterWid) {
+      return { handled: true, text: 'No active session matched that ID.' };
+    }
+    await transport.sendText(requesterWid, 'New owner request blocked.');
+    return { handled: true, text: `Blocked ${requesterWid}.` };
+  });
+
+  router.register('om', 'list', {
+    plane: 'bot_admin',
+    interaction: 'private_same_chat',
+    requiredAccessPlane: 'bot_admin',
+    auditAction: 'owner.list'
+  }, async () => {
+    const rows = await ownerManager.listOwnerState();
+    return { handled: true, text: rows.length ? rows.join('\n') : 'No active subowners or owner authentication sessions.' };
+  });
+
+  router.register('om', 'revoke', {
+    plane: 'bot_admin',
+    interaction: 'private_same_chat',
+    requiredAccessPlane: 'bot_admin',
+    auditAction: 'owner.subowner.revoked',
+    dangerous: true
+  }, async ({ message, command }) => {
+    const targetWid = command.mentions[0] ?? command.args[0];
+    if (!targetWid) {
+      return { handled: true, text: 'Usage: /om revoke @user' };
+    }
+    const revoked = await ownerManager.revokeSubownerByOwner(message.senderWid, targetWid);
+    return { handled: true, text: revoked ? `Revoked ${targetWid}.` : 'Target is not an active subowner.' };
+  });
+
+  router.register('claim', '*', {
+    plane: 'system',
+    interaction: 'private_same_chat',
+    auditAction: 'subowner.claim.attempt'
+  }, async ({ message, command, transport }) => {
     const code = command.subcommand ?? command.args[0];
     const result = await ownerManager.claimSubowner(code ?? '', message.senderWid, message.context === 'private');
     if (!result.ok) {
@@ -39,5 +131,12 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
 
 export function parseBareClaim(message: NormalizedMessage): string | null {
   const body = message.body.trim();
-  return message.context === 'private' && isOtpCode(body) ? body : null;
+  if (message.context !== 'private') {
+    return null;
+  }
+  if (isOtpCode(body)) {
+    return body;
+  }
+  const claimMatch = body.match(/^\/claim\s+(\d{9})$/i);
+  return claimMatch?.[1] ?? null;
 }

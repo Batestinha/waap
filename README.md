@@ -64,7 +64,7 @@ On startup the app prints a WhatsApp Web QR code. Scan it with the dedicated bot
 
 - `/help`
 - `/whoami`
-- `/om new-subowner`
+- `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om list`, `/om revoke`
 - `/claim 123456789` or a bare `123456789` in private chat
 - `/so list`, `/so revoke`, `/so audit`
 - `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm health`, `/gm leave`
@@ -76,13 +76,42 @@ On startup the app prints a WhatsApp Web QR code. Scan it with the dedicated bot
 - `/mod warn`, `/mod remove`, `/mod revoke-invite`, `/mod lock`, `/mod unlock`, `/mod info-lock`, `/mod approve-join`, `/mod reject-join`
 - `/tag list`, `/tag assign`, `/tag revoke`, `/tag search`
 
+## Command Planes And Conversations
+
+Commands are classified by two independent concepts:
+
+- Command plane: `bot_admin`, `group_operation`, or `system`.
+- Interaction profile: where the command may be invoked and where the bot continues the conversation.
+
+Bot administration commands are private-chat oriented and require a bot-admin access plane unless explicitly marked as system onboarding. Group operation commands are group-chat oriented, require a managed group scope, and require either group-member or group-admin access depending on the action.
+
+Interaction profiles are named clearly in code, such as `private_same_chat`, `group_same_chat`, `group_private_continuation`, and `group_ack_private_continuation`. For example, `/event plan` starts from a managed group, acknowledges in the group, and continues the planning flow privately with the caller while retaining the original group scope.
+
+## Known Users And Access Planes
+
+The bot maintains `WaIdentity` rows plus `IdentityAccessRecord` provenance for accounts it knows. Access planes are:
+
+- `BOT_ADMIN`: the bound bot account/owner and active subowners.
+- `GROUP_ADMIN`: group or scope administrators, moderators, managers, and WhatsApp group admins recorded from managed groups.
+- `GROUP_MEMBER`: accounts passively observed as members of enrolled managed groups, or granted member-like scoped roles.
+
+Unknown private messages are silent by default. The exception is `/om new-owner`, which may be sent by a known WhatsApp contact even if that account has no existing bot relationship and is not in a managed group.
+
 ## Owner And Subowners
 
-The bound WhatsApp account is the inherent owner. Its only owner-manager command is `/om new-subowner`, which creates a secure 9-digit OTP, stores only an HMAC hash, expires quickly, limits attempts, sends the OTP privately to the owner account, and audits creation.
+The bound WhatsApp account is the inherent owner and bot-admin. Owner-manager commands are administrative private-chat commands.
 
-A second account claims subowner status by privately messaging `/claim 123456789` or `123456789`. Claims are rejected in groups. Successful claims create a `Subowner`, consume the OTP, audit the claim, and notify the claimant and owner.
+Subowner onboarding is an owner-approved authentication session:
 
-Subowners can run `/so list`, `/so revoke`, and `/so audit`. Self-revocation is blocked unless the user is the last subowner and explicitly confirms. Quorum-based revocation is marked as a TODO.
+1. A known WhatsApp contact sends `/om new-owner` to the bot.
+2. The bot creates a 5-minute `OwnerOtpSession` with 3 allowed OTP attempts.
+3. The bot sends its bound owner account a poll titled `New subowner authentication session started by <wid>` with `Accept`, `Refuse`, and `Block` options. The deterministic controls are `/om accept sessionId`, `/om refuse sessionId`, and `/om block sessionId`.
+4. On accept, the bot tells the caller `Ok, send OTP` and sends the generated OTP to the owner self-chat.
+5. If the caller replies with the correct OTP before expiry and within the attempt limit, the caller becomes an active subowner.
+
+Use `/om list` to list active subowners and active owner-auth sessions. Use `/om revoke <wid>` to revoke an active subowner.
+
+Subowners can also run `/so list`, `/so revoke`, and `/so audit`. Self-revocation is blocked unless the user is the last subowner and explicitly confirms. Quorum-based revocation is marked as a TODO.
 
 ## Groups And Scopes
 
@@ -99,6 +128,8 @@ RBAC roles include `subowner`, `scope_admin`, `group_sudoer`, `event_manager`, `
 ## Polls, Events, And Calendar
 
 Poll records are stored in the database, sent through the adapter when supported, and vote updates are ingested into `WaPollVote`. Poll finalization has a BullMQ job type; manual result entry remains a TODO fallback.
+
+All poll options are numbered at send time, including both user-facing polls and bot infrastructure polls. Legitimate polls remain mutable and are recorded as vote state. Bot infrastructure polls, such as owner authentication approval, are one-shot choice surfaces: the first consumed decision locks the action, later visual changes to the WhatsApp poll are ignored, and the bot replies directly to the poll message with `You chose option N` or `You chose options N, M`.
 
 `/event plan` starts a poll/text-backed planning flow. `/event calendar` and `/event export-ics` create secret-token ICS feeds. Subscribe to:
 

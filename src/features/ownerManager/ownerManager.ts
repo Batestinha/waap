@@ -1,17 +1,24 @@
-import { OtpPurpose, type PrismaClient } from '@prisma/client';
+import { KnownAccessSourceKind, OtpPurpose, OwnerOtpSessionStatus, type PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../../config';
 import { prisma } from '../../db/prisma';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { generateOtpCode, hashOtpCode, isOtpCode, otpHashMatches } from './otp';
 import { IdentityRepository } from './identityRepository';
+import { IdentityAccessService } from '../../authz/accessPlanes';
+import type { PollVoteUpdate, TransportAdapter } from '../../wa/transportTypes';
 
-const DEFAULT_OTP_MINUTES = 10;
-const DEFAULT_MAX_ATTEMPTS = 5;
+const SESSION_MINUTES = 5;
+const SESSION_MAX_ATTEMPTS = 3;
 
-export interface CreatedSubownerOtp {
-  code: string;
+export interface OwnerAuthSessionRequest {
+  sessionId: string;
+  requesterWid: string;
   expiresAt: Date;
+}
+
+export interface OwnerAcceptedSession extends OwnerAuthSessionRequest {
+  code: string;
 }
 
 export interface ClaimSubownerResult {
@@ -23,6 +30,7 @@ export interface ClaimSubownerResult {
 
 export class OwnerManager {
   private readonly identities: IdentityRepository;
+  private readonly access: IdentityAccessService;
 
   constructor(
     private readonly config: AppConfig,
@@ -30,6 +38,7 @@ export class OwnerManager {
     private readonly audit: AuditLogger = new PrismaAuditLogger(db)
   ) {
     this.identities = new IdentityRepository(db);
+    this.access = new IdentityAccessService(db);
   }
 
   async handleBotReady(botWid: string): Promise<void> {
@@ -38,10 +47,9 @@ export class OwnerManager {
     }
 
     await this.identities.ensureIdentity(botWid);
+    await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });
     const now = new Date();
-    const existing = await this.db.botInstance.findUnique({
-      where: { id: this.config.BOT_INSTANCE_ID }
-    });
+    const existing = await this.db.botInstance.findUnique({ where: { id: this.config.BOT_INSTANCE_ID } });
 
     if (!existing) {
       await this.db.botInstance.create({
@@ -90,9 +98,7 @@ export class OwnerManager {
   }
 
   async getOwnerWid(): Promise<string | null> {
-    const instance = await this.db.botInstance.findUnique({
-      where: { id: this.config.BOT_INSTANCE_ID }
-    });
+    const instance = await this.db.botInstance.findUnique({ where: { id: this.config.BOT_INSTANCE_ID } });
     return instance?.boundWid ?? null;
   }
 
@@ -103,29 +109,153 @@ export class OwnerManager {
     }
   }
 
-  async createSubownerOtp(requesterWid: string): Promise<CreatedSubownerOtp> {
-    await this.assertBoundOwner(requesterWid);
+  async requestNewOwnerSession(requesterWid: string): Promise<OwnerAuthSessionRequest> {
     const requester = await this.identities.ensureIdentity(requesterWid);
-    const code = generateOtpCode();
-    const expiresAt = new Date(Date.now() + DEFAULT_OTP_MINUTES * 60_000);
-
-    await this.db.otpToken.create({
+    const expiresAt = new Date(Date.now() + SESSION_MINUTES * 60_000);
+    const session = await this.db.ownerOtpSession.create({
       data: {
-        codeHash: hashOtpCode(code, this.config.SECRET_ENCRYPTION_KEY),
+        requesterIdentityId: requester.id,
         purpose: OtpPurpose.NEW_SUBOWNER,
-        createdByIdentityId: requester.id,
         expiresAt,
-        maxAttempts: DEFAULT_MAX_ATTEMPTS
+        maxAttempts: SESSION_MAX_ATTEMPTS
       }
     });
-
     await this.audit.record({
       actorIdentityId: requester.id,
-      action: 'owner.subowner_otp.created',
-      metadataJson: { expiresAt, maxAttempts: DEFAULT_MAX_ATTEMPTS }
+      action: 'owner.new_owner_session.requested',
+      targetJson: { sessionId: session.id, requesterWid },
+      metadataJson: { expiresAt, maxAttempts: SESSION_MAX_ATTEMPTS }
     });
+    return { sessionId: session.id, requesterWid, expiresAt };
+  }
 
-    return { code, expiresAt };
+  async attachDecisionPoll(sessionId: string, pollMessageId?: string): Promise<void> {
+    if (!pollMessageId) {
+      return;
+    }
+    await this.db.ownerOtpSession.update({
+      where: { id: sessionId },
+      data: { decisionPollWaMsgId: pollMessageId }
+    });
+  }
+
+  async acceptNewOwnerSession(ownerWid: string, sessionId: string): Promise<OwnerAcceptedSession | null> {
+    await this.assertBoundOwner(ownerWid);
+    const session = await this.activeRequestedSession(sessionId);
+    if (!session) {
+      return null;
+    }
+    const code = generateOtpCode();
+    await this.db.ownerOtpSession.update({
+      where: { id: session.id },
+      data: {
+        status: OwnerOtpSessionStatus.ACCEPTED,
+        otpHash: hashOtpCode(code, this.config.SECRET_ENCRYPTION_KEY),
+        acceptedAt: new Date()
+      }
+    });
+    await this.audit.record({
+      action: 'owner.new_owner_session.accepted',
+      targetJson: { sessionId, requesterWid: session.requester.wid }
+    });
+    return { sessionId, requesterWid: session.requester.wid, expiresAt: session.expiresAt, code };
+  }
+
+  async refuseNewOwnerSession(ownerWid: string, sessionId: string): Promise<string | null> {
+    await this.assertBoundOwner(ownerWid);
+    const session = await this.activeRequestedSession(sessionId);
+    if (!session) {
+      return null;
+    }
+    await this.db.ownerOtpSession.update({
+      where: { id: session.id },
+      data: { status: OwnerOtpSessionStatus.REFUSED, completedAt: new Date() }
+    });
+    return session.requester.wid;
+  }
+
+  async blockNewOwnerSession(ownerWid: string, sessionId: string): Promise<string | null> {
+    await this.assertBoundOwner(ownerWid);
+    const session = await this.activeRequestedSession(sessionId);
+    if (!session) {
+      return null;
+    }
+    await this.db.ownerOtpSession.update({
+      where: { id: session.id },
+      data: { status: OwnerOtpSessionStatus.BLOCKED, completedAt: new Date() }
+    });
+    return session.requester.wid;
+  }
+
+  async handleDecisionPollVote(vote: PollVoteUpdate, transport: TransportAdapter): Promise<boolean> {
+    const session = await this.db.ownerOtpSession.findFirst({
+      where: {
+        decisionPollWaMsgId: vote.pollWaMsgId
+      },
+      include: { requester: true }
+    });
+    if (!session) {
+      return false;
+    }
+    if (session.status !== OwnerOtpSessionStatus.ACTIVE) {
+      return true;
+    }
+
+    const ownerWid = await this.getOwnerWid();
+    if (!ownerWid || vote.voterWid !== ownerWid) {
+      return true;
+    }
+
+    const selectedNumber = vote.selectedOptionNumbers[0];
+    const selected = stripPollOptionNumber(vote.selectedOptionNames[0] ?? '').toLowerCase();
+    if (selected === 'accept') {
+      const accepted = await this.acceptNewOwnerSession(ownerWid, session.id);
+      if (accepted) {
+        await transport.sendText(ownerWid, formatInfrastructurePollReceipt(vote.selectedOptionNumbers), {
+          quotedMessageId: vote.pollWaMsgId
+        });
+        await transport.sendText(accepted.requesterWid, 'Ok, send OTP.');
+        await transport.sendText(ownerWid, `OTP for ${accepted.requesterWid}: ${accepted.code}\nExpires at ${accepted.expiresAt.toISOString()}.`);
+      }
+      return true;
+    }
+    if (selected === 'refuse') {
+      const requesterWid = await this.refuseNewOwnerSession(ownerWid, session.id);
+      if (requesterWid) {
+        await transport.sendText(ownerWid, formatInfrastructurePollReceipt(selectedNumber ? [selectedNumber] : []), {
+          quotedMessageId: vote.pollWaMsgId
+        });
+        await transport.sendText(requesterWid, 'New owner request refused.');
+      }
+      return true;
+    }
+    if (selected === 'block') {
+      const requesterWid = await this.blockNewOwnerSession(ownerWid, session.id);
+      if (requesterWid) {
+        await transport.sendText(ownerWid, formatInfrastructurePollReceipt(selectedNumber ? [selectedNumber] : []), {
+          quotedMessageId: vote.pollWaMsgId
+        });
+        await transport.sendText(requesterWid, 'New owner request blocked.');
+      }
+      return true;
+    }
+    return true;
+  }
+
+  async hasAcceptedNewOwnerSession(requesterWid: string): Promise<boolean> {
+    const requester = await this.db.waIdentity.findUnique({ where: { wid: requesterWid } });
+    if (!requester) {
+      return false;
+    }
+    return Boolean(
+      await this.db.ownerOtpSession.findFirst({
+        where: {
+          requesterIdentityId: requester.id,
+          status: OwnerOtpSessionStatus.ACCEPTED,
+          expiresAt: { gt: new Date() }
+        }
+      })
+    );
   }
 
   async claimSubowner(codeInput: string, claimantWid: string, isPrivateChat: boolean): Promise<ClaimSubownerResult> {
@@ -137,45 +267,66 @@ export class OwnerManager {
       return { ok: false, reason: 'Claim code must be a 9-digit OTP.' };
     }
 
-    const codeHash = hashOtpCode(code, this.config.SECRET_ENCRYPTION_KEY);
-    const now = new Date();
-    const candidates = await this.db.otpToken.findMany({
+    const claimant = await this.identities.ensureIdentity(claimantWid);
+    const session = await this.db.ownerOtpSession.findFirst({
       where: {
-        purpose: OtpPurpose.NEW_SUBOWNER,
-        consumedAt: null,
-        expiresAt: { gt: now }
+        requesterIdentityId: claimant.id,
+        status: OwnerOtpSessionStatus.ACCEPTED,
+        expiresAt: { gt: new Date() },
+        otpHash: { not: null }
       },
       orderBy: { createdAt: 'desc' }
     });
-
-    const token = candidates.find((candidate) => otpHashMatches(candidate.codeHash, codeHash));
-    if (!token) {
-      return { ok: false, reason: 'No active claim token matched that OTP.' };
+    if (!session?.otpHash) {
+      return { ok: false, reason: 'No accepted owner authentication session is active.' };
     }
 
-    if (token.attempts >= token.maxAttempts) {
-      return { ok: false, reason: 'That claim token has exceeded its attempt limit.' };
+    if (session.attempts >= session.maxAttempts) {
+      await this.db.ownerOtpSession.update({
+        where: { id: session.id },
+        data: { status: OwnerOtpSessionStatus.FAILED }
+      });
+      return { ok: false, reason: 'That authentication session has exceeded its attempt limit.' };
     }
 
-    const claimant = await this.identities.ensureIdentity(claimantWid);
-    await this.db.$transaction(async (tx) => {
-      await tx.otpToken.update({
-        where: { id: token.id },
+    if (!otpHashMatches(session.otpHash, hashOtpCode(code, this.config.SECRET_ENCRYPTION_KEY))) {
+      const attempts = session.attempts + 1;
+      await this.db.ownerOtpSession.update({
+        where: { id: session.id },
         data: {
           attempts: { increment: 1 },
-          claimedByIdentityId: claimant.id,
-          consumedAt: now
+          status: attempts >= session.maxAttempts ? OwnerOtpSessionStatus.FAILED : OwnerOtpSessionStatus.ACCEPTED
+        }
+      });
+      return {
+        ok: false,
+        reason:
+          attempts >= session.maxAttempts
+            ? 'Authentication failed; attempt limit reached.'
+            : `Incorrect OTP. ${session.maxAttempts - attempts} attempt(s) remaining.`
+      };
+    }
+
+    const ownerWid = await this.getOwnerWid();
+    const ownerIdentity = ownerWid ? await this.identities.ensureIdentity(ownerWid) : null;
+    await this.db.$transaction(async (tx) => {
+      await tx.ownerOtpSession.update({
+        where: { id: session.id },
+        data: {
+          attempts: { increment: 1 },
+          status: OwnerOtpSessionStatus.COMPLETED,
+          completedAt: new Date()
         }
       });
       await tx.subowner.upsert({
         where: { identityId: claimant.id },
         create: {
           identityId: claimant.id,
-          grantedByIdentityId: token.createdByIdentityId,
+          grantedByIdentityId: ownerIdentity?.id ?? null,
           status: 'ACTIVE'
         },
         update: {
-          grantedByIdentityId: token.createdByIdentityId,
+          grantedByIdentityId: ownerIdentity?.id ?? null,
           status: 'ACTIVE',
           revokedAt: null
         }
@@ -184,16 +335,88 @@ export class OwnerManager {
         data: {
           actorIdentityId: claimant.id,
           action: 'subowner.claimed',
-          targetJson: { tokenId: token.id }
+          targetJson: { sessionId: session.id }
         }
       });
     });
 
-    const ownerWid = await this.getOwnerWid();
+    await this.access.rememberBotAdmin({
+      wid: claimantWid,
+      sourceKind: KnownAccessSourceKind.SUBOWNER,
+      sourceId: session.id
+    });
+
     return {
       ok: true,
       claimantIdentityId: claimant.id,
       ...(ownerWid ? { ownerWid } : {})
     };
   }
+
+  async listOwnerState(): Promise<string[]> {
+    const [subowners, sessions] = await Promise.all([
+      this.db.subowner.findMany({
+        where: { status: 'ACTIVE' },
+        include: { identity: true },
+        orderBy: { createdAt: 'asc' }
+      }),
+      this.db.ownerOtpSession.findMany({
+        where: { status: { in: [OwnerOtpSessionStatus.ACTIVE, OwnerOtpSessionStatus.ACCEPTED] } },
+        include: { requester: true },
+        orderBy: { createdAt: 'desc' },
+        take: 20
+      })
+    ]);
+    return [
+      ...subowners.map((row) => `subowner ${row.identity.wid} since ${row.createdAt.toISOString()}`),
+      ...sessions.map((row) => `session ${row.id} ${row.status} requester=${row.requester.wid} expires=${row.expiresAt.toISOString()}`)
+    ];
+  }
+
+  async revokeSubownerByOwner(ownerWid: string, targetWid: string): Promise<boolean> {
+    await this.assertBoundOwner(ownerWid);
+    const target = await this.db.waIdentity.findUnique({ where: { wid: targetWid }, include: { subowner: true } });
+    if (!target?.subowner || target.subowner.status !== 'ACTIVE') {
+      return false;
+    }
+    await this.db.subowner.update({
+      where: { identityId: target.id },
+      data: { status: 'REVOKED', revokedAt: new Date() }
+    });
+    await this.audit.record({
+      action: 'owner.subowner.revoked',
+      targetJson: { targetWid }
+    });
+    return true;
+  }
+
+  private async activeRequestedSession(sessionId: string) {
+    const session = await this.db.ownerOtpSession.findUnique({
+      where: { id: sessionId },
+      include: { requester: true }
+    });
+    if (!session || session.status !== OwnerOtpSessionStatus.ACTIVE) {
+      return null;
+    }
+    if (session.expiresAt < new Date()) {
+      await this.db.ownerOtpSession.update({
+        where: { id: session.id },
+        data: { status: OwnerOtpSessionStatus.EXPIRED }
+      });
+      return null;
+    }
+    return session;
+  }
+}
+
+function stripPollOptionNumber(name: string): string {
+  return name.trim().replace(/^\d+[).:-]\s+/, '');
+}
+
+function formatInfrastructurePollReceipt(optionNumbers: number[]): string {
+  const unique = [...new Set(optionNumbers)].sort((a, b) => a - b);
+  if (unique.length === 0) {
+    return 'No option selected.';
+  }
+  return unique.length === 1 ? `You chose option ${unique[0]}.` : `You chose options ${unique.join(', ')}.`;
 }

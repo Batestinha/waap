@@ -9,7 +9,25 @@ export function registerGalleryCommands(input: {
   permissions: PermissionManager;
   config: AppConfig;
 }): void {
-  input.router.register('gallery', 'link', async ({ message, command, scopeId }) => {
+  const admin = {
+    plane: 'bot_admin' as const,
+    interaction: 'private_same_chat' as const,
+    requiredAccessPlane: 'bot_admin' as const,
+    featureId: 'gallery.piwigo',
+    auditAction: 'gallery.admin'
+  };
+  const groupMember = {
+    plane: 'group_operation' as const,
+    interaction: 'group_same_chat' as const,
+    requiredAccessPlane: 'group_member' as const,
+    featureId: 'gallery.piwigo'
+  };
+  const groupAdmin = {
+    ...groupMember,
+    requiredAccessPlane: 'group_admin' as const
+  };
+
+  input.router.register('gallery', 'link', { ...admin, permission: 'gallery.link_account' }, async ({ message, command, scopeId }) => {
     const username = command.args[0];
     const secret = command.args[1];
     if (!username || !secret) {
@@ -25,24 +43,24 @@ export function registerGalleryCommands(input: {
     return { handled: true, text: 'Piwigo account linked. Secret was stored encrypted and will not be echoed.' };
   });
 
-  input.router.register('gallery', 'unlink', async ({ message, scopeId }) => {
+  input.router.register('gallery', 'unlink', { ...admin, permission: 'gallery.link_account', dangerous: true }, async ({ message, scopeId }) => {
     const effectiveScopeId = scopeId ?? (await input.permissions.ensureGlobalScope(message.senderWid));
     const count = await input.gallery.unlinkAccount(message.senderWid, effectiveScopeId);
     return { handled: true, text: `Revoked ${count} gallery link(s).` };
   });
 
-  input.router.register('gallery', 'status', async ({ message, scopeId }) => {
+  input.router.register('gallery', 'status', admin, async ({ message, scopeId }) => {
     const effectiveScopeId = scopeId ?? (await input.permissions.ensureGlobalScope(message.senderWid));
     return { handled: true, text: await input.gallery.status(message.senderWid, effectiveScopeId) };
   });
 
-  input.router.register('gallery', 'albums', async ({ message, scopeId }) => {
+  input.router.register('gallery', 'albums', { ...groupMember, permission: 'gallery.upload' }, async ({ message, scopeId }) => {
     const effectiveScopeId = scopeId ?? (await input.permissions.ensureGlobalScope(message.senderWid));
     const albums = await input.gallery.albums(effectiveScopeId);
     return { handled: true, text: albums.length > 0 ? albums.join('\n') : 'No Piwigo albums returned.' };
   });
 
-  input.router.register('gallery', 'upload', async ({ message, command, transport, scopeId }) => {
+  input.router.register('gallery', 'upload', { ...groupMember, permission: 'gallery.upload' }, async ({ message, command, transport, scopeId }) => {
     if (!message.hasMedia) {
       return {
         handled: true,
@@ -60,7 +78,7 @@ export function registerGalleryCommands(input: {
     return { handled: true, text: `Upload staged: ${uploadId}. Album menu and metadata prompts are TODOs in this MVP skeleton.` };
   });
 
-  input.router.register('gallery', 'approve', async ({ command }) => {
+  input.router.register('gallery', 'approve', { ...groupAdmin, permission: 'gallery.approve', dangerous: true }, async ({ command }) => {
     const uploadId = command.args[0];
     if (!uploadId) {
       return { handled: true, text: 'Usage: /gallery approve uploadId' };

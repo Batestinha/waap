@@ -2,17 +2,20 @@ import { EnrollmentStatus, ManagementMode, ScopeKind, type PrismaClient } from '
 import { prisma } from '../../db/prisma';
 import type { KnownGroup, TransportAdapter } from '../../wa/transportTypes';
 import { IdentityRepository } from '../ownerManager/identityRepository';
+import { IdentityAccessService } from '../../authz/accessPlanes';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 
 export class GroupManager {
   private readonly identities: IdentityRepository;
+  private readonly access: IdentityAccessService;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db)
   ) {
     this.identities = new IdentityRepository(db);
+    this.access = new IdentityAccessService(db);
   }
 
   async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
@@ -115,6 +118,7 @@ export class GroupManager {
 
   async health(chatId: string, transport: TransportAdapter): Promise<string> {
     const capabilities = await transport.getGroupCapabilities(chatId);
+    await this.syncCurrentGroupMembers(chatId, transport);
     const group = await this.db.groupRegistry.findUnique({ where: { chatId } });
     if (group) {
       await this.db.groupCapabilitySnapshot.create({
@@ -131,5 +135,19 @@ export class GroupManager {
       where: { chatId },
       data: { enrollmentStatus: EnrollmentStatus.LEFT }
     });
+  }
+
+  async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter): Promise<number> {
+    const participants = await transport.getGroupParticipants(chatId);
+    for (const participant of participants) {
+      await this.access.rememberManagedGroupParticipant({
+        wid: participant.wid,
+        displayName: participant.displayName,
+        chatId,
+        isAdmin: participant.isAdmin,
+        isSuperAdmin: participant.isSuperAdmin
+      });
+    }
+    return participants.length;
   }
 }

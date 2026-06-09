@@ -28,12 +28,20 @@ function coerceValue(value: string): unknown {
 }
 
 export function registerFeatureCommands(router: CommandRouter, features: FeatureManager, permissions: PermissionManager): void {
-  router.register('fm', 'list', async () => ({
+  const admin = {
+    plane: 'bot_admin' as const,
+    interaction: 'private_same_chat' as const,
+    requiredAccessPlane: 'bot_admin' as const,
+    featureId: 'features.core',
+    auditAction: 'feature.admin'
+  };
+
+  router.register('fm', 'list', admin, async () => ({
     handled: true,
     text: features.listManifests().map((manifest) => `${manifest.featureId}: ${manifest.description}`).join('\n')
   }));
 
-  router.register('fm', 'enable', async ({ command, message, scopeId }) => {
+  router.register('fm', 'enable', { ...admin, permission: 'feature.enable', dangerous: true }, async ({ command, message, scopeId }) => {
     const featureId = command.args[0];
     if (!featureId) {
       return { handled: true, text: 'Usage: /fm enable feature.id' };
@@ -43,7 +51,7 @@ export function registerFeatureCommands(router: CommandRouter, features: Feature
     return { handled: true, text: `Enabled ${featureId} in scope ${effectiveScopeId}.` };
   });
 
-  router.register('fm', 'disable', async ({ command, message, scopeId }) => {
+  router.register('fm', 'disable', { ...admin, permission: 'feature.enable', dangerous: true }, async ({ command, message, scopeId }) => {
     const featureId = command.args[0];
     if (!featureId) {
       return { handled: true, text: 'Usage: /fm disable feature.id' };
@@ -53,7 +61,7 @@ export function registerFeatureCommands(router: CommandRouter, features: Feature
     return { handled: true, text: `Disabled ${featureId} in scope ${effectiveScopeId}.` };
   });
 
-  router.register('fm', 'config', async ({ command, message, scopeId }) => {
+  router.register('fm', 'config', { ...admin, permission: 'feature.configure' }, async ({ command, message, scopeId }) => {
     const featureId = command.args[0];
     if (!featureId) {
       return { handled: true, text: 'Usage: /fm config feature.id key=value ...' };
@@ -63,7 +71,7 @@ export function registerFeatureCommands(router: CommandRouter, features: Feature
     return { handled: true, text: `Configured ${featureId} in scope ${effectiveScopeId}.` };
   });
 
-  router.register('fm', 'status', async ({ command, message, scopeId }) => {
+  router.register('fm', 'status', admin, async ({ command, message, scopeId }) => {
     const featureId = command.args[0];
     if (!featureId) {
       return { handled: true, text: 'Usage: /fm status feature.id' };
@@ -72,12 +80,12 @@ export function registerFeatureCommands(router: CommandRouter, features: Feature
     return { handled: true, text: await features.status(featureId, effectiveScopeId) };
   });
 
-  router.register('fm', 'test', async ({ command }) => {
+  router.register('fm', 'test', admin, async ({ command }) => {
     const featureId = command.args[0];
     return { handled: true, text: featureId ? features.explain(featureId) : 'Usage: /fm test feature.id' };
   });
 
-  router.register('fm', 'explain', async ({ command }) => {
+  router.register('fm', 'explain', admin, async ({ command }) => {
     const featureId = command.args[0];
     return { handled: true, text: featureId ? features.explain(featureId) : 'Usage: /fm explain feature.id' };
   });

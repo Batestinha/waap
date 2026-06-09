@@ -1,0 +1,257 @@
+import {
+  EnrollmentStatus,
+  KnownAccessPlane,
+  KnownAccessSourceKind,
+  PermissionEffect,
+  type PrismaClient
+} from '@prisma/client';
+import { prisma } from '../db/prisma';
+import { IdentityRepository } from '../features/ownerManager/identityRepository';
+
+export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
+
+const GROUP_ADMIN_ROLES = new Set([
+  'scope_admin',
+  'group_sudoer',
+  'event_manager',
+  'gallery_curator',
+  'poll_manager',
+  'moderator'
+]);
+
+const GROUP_MEMBER_ROLES = new Set(['trusted_member', 'member']);
+
+const GROUP_ADMIN_PERMISSION_PREFIXES = ['group.', 'feature.', 'permission.', 'mod.', 'tag.'];
+
+export class IdentityAccessService {
+  private readonly identities: IdentityRepository;
+
+  constructor(private readonly db: PrismaClient = prisma) {
+    this.identities = new IdentityRepository(db);
+  }
+
+  async isDirectlyKnown(wid: string): Promise<boolean> {
+    const planes = await this.getAccessPlanes({ wid });
+    return planes.includes('bot_admin') || planes.includes('group_admin');
+  }
+
+  async mayReceivePrivateMessage(wid: string): Promise<boolean> {
+    return this.isDirectlyKnown(wid);
+  }
+
+  async hasPlane(input: { wid: string; plane: AccessPlane; scopeId?: string | undefined; groupId?: string | undefined }): Promise<boolean> {
+    const planes = await this.getAccessPlanes(input);
+    return planes.includes(input.plane);
+  }
+
+  async getAccessPlanes(input: {
+    wid: string;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+  }): Promise<AccessPlane[]> {
+    const planes = new Set<AccessPlane>();
+    const identity = await this.db.waIdentity.findUnique({
+      where: { wid: input.wid },
+      include: { subowner: true }
+    });
+
+    const boundOwner = await this.db.botInstance.findFirst({ where: { boundWid: input.wid } });
+    if (boundOwner || identity?.subowner?.status === 'ACTIVE') {
+      planes.add('bot_admin');
+    }
+
+    if (!identity) {
+      return [...planes];
+    }
+
+    const now = new Date();
+    const roleAssignments = await this.db.roleAssignment.findMany({
+      where: {
+        identityId: identity.id,
+        revokedAt: null,
+        ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
+      },
+      include: { role: true }
+    });
+
+    if (roleAssignments.some((assignment) => GROUP_ADMIN_ROLES.has(assignment.role.name))) {
+      planes.add('group_admin');
+    }
+    if (roleAssignments.some((assignment) => GROUP_MEMBER_ROLES.has(assignment.role.name))) {
+      planes.add('group_member');
+    }
+
+    const adminOverride = await this.db.permissionOverride.findFirst({
+      where: {
+        identityId: identity.id,
+        effect: PermissionEffect.ALLOW,
+        ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        permission: {
+          OR: GROUP_ADMIN_PERMISSION_PREFIXES.map((prefix) => ({ action: { startsWith: prefix } }))
+        }
+      }
+    });
+    if (adminOverride) {
+      planes.add('group_admin');
+    }
+
+    const accessRecords = await this.db.identityAccessRecord.findMany({
+      where: {
+        identityId: identity.id,
+        active: true,
+        ...(input.scopeId ? { OR: [{ scopeId: input.scopeId }, { scopeId: null }] } : {}),
+        ...(input.groupId ? { OR: [{ groupId: input.groupId }, { groupId: null }] } : {})
+      }
+    });
+    for (const record of accessRecords) {
+      planes.add(fromDbPlane(record.plane));
+    }
+
+    return [...planes];
+  }
+
+  async rememberManagedGroupParticipant(input: {
+    wid: string;
+    displayName?: string | undefined;
+    chatId: string;
+    isAdmin?: boolean | undefined;
+    isSuperAdmin?: boolean | undefined;
+  }): Promise<void> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: { chatId: input.chatId },
+      include: { scopes: true }
+    });
+    if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
+      return;
+    }
+
+    const identity = await this.identities.ensureIdentity(input.wid, input.displayName);
+    const sourceKind =
+      input.isAdmin || input.isSuperAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER;
+    const plane = input.isAdmin || input.isSuperAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER;
+    const scopeId = group.scopes[0]?.scopeId;
+
+    const existing = await this.db.identityAccessRecord.findFirst({
+      where: {
+        identityId: identity.id,
+        plane,
+        sourceKind,
+        groupId: group.id,
+        scopeId: scopeId ?? null
+      }
+    });
+
+    if (existing) {
+      await this.db.identityAccessRecord.update({
+        where: { id: existing.id },
+        data: {
+          active: true,
+          lastSeenAt: new Date()
+        }
+      });
+      return;
+    }
+
+    await this.db.identityAccessRecord.create({
+      data: {
+        identityId: identity.id,
+        plane,
+        sourceKind,
+        groupId: group.id,
+        scopeId: scopeId ?? null,
+        active: true,
+        lastSeenAt: new Date()
+      }
+    });
+  }
+
+  async rememberBotAdmin(input: {
+    wid: string;
+    sourceKind: typeof KnownAccessSourceKind.OWNER | typeof KnownAccessSourceKind.SUBOWNER;
+    sourceId?: string | undefined;
+  }): Promise<void> {
+    const identity = await this.identities.ensureIdentity(input.wid);
+    await this.rememberAccessRecord({
+      identityId: identity.id,
+      plane: KnownAccessPlane.BOT_ADMIN,
+      sourceKind: input.sourceKind,
+      sourceId: input.sourceId
+    });
+  }
+
+  async rememberRoleAccess(input: {
+    wid: string;
+    roleName: string;
+    scopeId: string;
+    sourceId?: string | undefined;
+  }): Promise<void> {
+    const identity = await this.identities.ensureIdentity(input.wid);
+    const plane = GROUP_ADMIN_ROLES.has(input.roleName)
+      ? KnownAccessPlane.GROUP_ADMIN
+      : GROUP_MEMBER_ROLES.has(input.roleName)
+        ? KnownAccessPlane.GROUP_MEMBER
+        : undefined;
+    if (!plane) {
+      return;
+    }
+    await this.rememberAccessRecord({
+      identityId: identity.id,
+      plane,
+      sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT,
+      sourceId: input.sourceId,
+      scopeId: input.scopeId
+    });
+  }
+
+  private async rememberAccessRecord(input: {
+    identityId: string;
+    plane: KnownAccessPlane;
+    sourceKind: KnownAccessSourceKind;
+    sourceId?: string | undefined;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+  }): Promise<void> {
+    const existing = await this.db.identityAccessRecord.findFirst({
+      where: {
+        identityId: input.identityId,
+        plane: input.plane,
+        sourceKind: input.sourceKind,
+        sourceId: input.sourceId ?? null,
+        scopeId: input.scopeId ?? null,
+        groupId: input.groupId ?? null
+      }
+    });
+    if (existing) {
+      await this.db.identityAccessRecord.update({
+        where: { id: existing.id },
+        data: { active: true, lastSeenAt: new Date() }
+      });
+      return;
+    }
+    await this.db.identityAccessRecord.create({
+      data: {
+        identityId: input.identityId,
+        plane: input.plane,
+        sourceKind: input.sourceKind,
+        sourceId: input.sourceId ?? null,
+        scopeId: input.scopeId ?? null,
+        groupId: input.groupId ?? null,
+        active: true,
+        lastSeenAt: new Date()
+      }
+    });
+  }
+}
+
+function fromDbPlane(plane: KnownAccessPlane): AccessPlane {
+  switch (plane) {
+    case KnownAccessPlane.BOT_ADMIN:
+      return 'bot_admin';
+    case KnownAccessPlane.GROUP_ADMIN:
+      return 'group_admin';
+    case KnownAccessPlane.GROUP_MEMBER:
+      return 'group_member';
+  }
+}

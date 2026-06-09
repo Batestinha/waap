@@ -1,5 +1,13 @@
 import type { ParsedCommand } from './commandParser';
 import type { NormalizedMessage, TransportAdapter } from '../wa/transportTypes';
+import { CommandGuard } from './commandGuard';
+import {
+  resolveCommandMetadata,
+  SYSTEM_SAME_CHAT,
+  type CommandMetadata,
+  type ResolvedCommandMetadata
+} from './commandMetadata';
+import type { CommandResponse } from './responseDispatcher';
 
 export interface CommandContext {
   message: NormalizedMessage;
@@ -11,31 +19,76 @@ export interface CommandContext {
 export interface CommandResult {
   handled: boolean;
   text?: string;
+  response?: CommandResponse | undefined;
 }
 
 export type CommandHandler = (context: CommandContext) => Promise<CommandResult>;
 
-export class CommandRouter {
-  private readonly handlers = new Map<string, CommandHandler>();
+export interface RoutedCommandResult extends CommandResult {
+  metadata: ResolvedCommandMetadata;
+}
 
-  register(namespace: string, subcommand: string | '*', handler: CommandHandler): void {
-    this.handlers.set(commandKey(namespace, subcommand), handler);
+interface CommandRegistration {
+  metadata: ResolvedCommandMetadata;
+  handler: CommandHandler;
+}
+
+export class CommandRouter {
+  private readonly handlers = new Map<string, CommandRegistration>();
+
+  constructor(private readonly guard: CommandGuard = new CommandGuard()) {}
+
+  register(namespace: string, subcommand: string | '*', handler: CommandHandler): void;
+  register(namespace: string, subcommand: string | '*', metadata: CommandMetadata, handler: CommandHandler): void;
+  register(
+    namespace: string,
+    subcommand: string | '*',
+    metadataOrHandler: CommandMetadata | CommandHandler,
+    maybeHandler?: CommandHandler
+  ): void {
+    const metadata = typeof metadataOrHandler === 'function' ? SYSTEM_SAME_CHAT : metadataOrHandler;
+    const handler = typeof metadataOrHandler === 'function' ? metadataOrHandler : maybeHandler;
+    if (!handler) {
+      throw new Error(`Missing handler for ${namespace}:${subcommand}`);
+    }
+    this.handlers.set(commandKey(namespace, subcommand), {
+      metadata: resolveCommandMetadata(metadata),
+      handler
+    });
   }
 
-  async route(context: CommandContext): Promise<CommandResult> {
+  async route(context: CommandContext): Promise<RoutedCommandResult> {
     const { namespace, subcommand } = context.command;
-    const handler =
+    const registration =
       (subcommand ? this.handlers.get(commandKey(namespace, subcommand)) : undefined) ??
       this.handlers.get(commandKey(namespace, '*'));
 
-    if (!handler) {
+    if (!registration) {
       return {
+        metadata: resolveCommandMetadata(SYSTEM_SAME_CHAT),
         handled: false,
-        text: `Unknown command. Try /help.`
+        response: { kind: 'text', text: 'Unknown command. Try /help.' }
       };
     }
 
-    return handler(context);
+    const decision = await this.guard.authorize(context, registration.metadata);
+    if (!decision.allowed) {
+      return {
+        metadata: registration.metadata,
+        handled: true,
+        response: decision.silent ? { kind: 'none' } : { kind: 'text', text: decision.reason ?? 'Not authorized.' }
+      };
+    }
+
+    const result = await registration.handler({
+      ...context,
+      scopeId: context.scopeId ?? decision.scopeId
+    });
+    return {
+      ...result,
+      metadata: registration.metadata,
+      response: result.response ?? (result.text ? { kind: 'text', text: result.text } : undefined)
+    };
   }
 }
 
