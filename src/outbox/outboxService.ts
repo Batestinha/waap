@@ -1,0 +1,68 @@
+import { OutboxStatus, Prisma, type PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma';
+import type { TransportAdapter } from '../wa/transportTypes';
+
+export type OutboxPayload =
+  | { kind: 'text'; text: string }
+  | { kind: 'poll'; question: string; options: string[] };
+
+const OUTBOX_SEND_DELAY_MS = 750;
+
+export class OutboxService {
+  constructor(private readonly db: PrismaClient = prisma) {}
+
+  async enqueue(input: { dedupeKey: string; chatId: string; payload: OutboxPayload }): Promise<string> {
+    const row = await this.db.outboxMessage.upsert({
+      where: { dedupeKey: input.dedupeKey },
+      create: {
+        dedupeKey: input.dedupeKey,
+        chatId: input.chatId,
+        payloadJson: input.payload as unknown as Prisma.InputJsonValue,
+        status: OutboxStatus.PENDING
+      },
+      update: {}
+    });
+    return row.id;
+  }
+
+  async sendPending(transport: TransportAdapter, limit = 25): Promise<number> {
+    const rows = await this.db.outboxMessage.findMany({
+      where: { status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] } },
+      orderBy: { createdAt: 'asc' },
+      take: limit
+    });
+    let sent = 0;
+    for (const row of rows) {
+      try {
+        const payload = row.payloadJson as OutboxPayload;
+        if (payload.kind === 'text') {
+          await transport.sendText(row.chatId, payload.text);
+        } else if (payload.kind === 'poll') {
+          await transport.sendPoll(row.chatId, payload.question, payload.options);
+        }
+        await this.db.outboxMessage.update({
+          where: { id: row.id },
+          data: { status: OutboxStatus.SENT, sentAt: new Date(), lastError: null }
+        });
+        sent += 1;
+        await sleep(OUTBOX_SEND_DELAY_MS);
+      } catch (error) {
+        await this.db.outboxMessage.update({
+          where: { id: row.id },
+          data: {
+            status: row.attempts >= 4 ? OutboxStatus.FAILED : OutboxStatus.RETRYING,
+            attempts: { increment: 1 },
+            lastError: error instanceof Error ? error.message : String(error)
+          }
+        });
+      }
+    }
+    return sent;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}

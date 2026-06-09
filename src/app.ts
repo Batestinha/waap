@@ -6,6 +6,7 @@ import { WhatsappWebJsAdapter } from './wa/whatsappAdapter';
 import { MockTransportAdapter, type TransportAdapter } from './wa/transportTypes';
 import { CommandRouter } from './router/commandRouter';
 import { routeReplyOrCommand } from './router/replyRouter';
+import { registerHelpCommand } from './router/help';
 import { OwnerManager } from './features/ownerManager/ownerManager';
 import { registerOwnerCommands, parseBareClaim } from './features/ownerManager/commands';
 import { SubownerManager } from './features/subownerManager/subownerManager';
@@ -23,6 +24,10 @@ import { EventManager } from './features/events/eventManager';
 import { registerEventCommands } from './features/events/commands';
 import { GalleryManager } from './features/gallery/galleryManager';
 import { registerGalleryCommands } from './features/gallery/commands';
+import { ModerationManager } from './features/moderation/moderationManager';
+import { registerModerationCommands } from './features/moderation/commands';
+import { TagManager } from './features/tags/tagManager';
+import { registerTagCommands } from './features/tags/commands';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -42,7 +47,10 @@ async function main(): Promise<void> {
   const pollManager = new PollManager();
   const eventManager = new EventManager();
   const galleryManager = new GalleryManager(config);
+  const moderationManager = new ModerationManager();
+  const tagManager = new TagManager();
 
+  registerHelpCommand(router);
   registerOwnerCommands(router, ownerManager);
   registerSubownerCommands(router, subownerManager);
   registerPermissionCommands(router, permissionManager);
@@ -61,6 +69,16 @@ async function main(): Promise<void> {
     gallery: galleryManager,
     permissions: permissionManager,
     config
+  });
+  registerModerationCommands({
+    router,
+    moderation: moderationManager,
+    permissions: permissionManager
+  });
+  registerTagCommands({
+    router,
+    tags: tagManager,
+    permissions: permissionManager
   });
 
   await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
