@@ -157,6 +157,8 @@ model WaIdentity {
   otpTokensCreated         OtpToken[]           @relation("OtpCreatedBy")
   otpTokensClaimed         OtpToken[]           @relation("OtpClaimedBy")
   ownerOtpSessions         OwnerOtpSession[]
+  ownerOnboardingBlocks    OwnerOnboardingBlock[] @relation("OwnerOnboardingBlocked")
+  ownerOnboardingBlocksIssued OwnerOnboardingBlock[] @relation("OwnerOnboardingBlockedBy")
   scopesCreated            Scope[]              @relation("ScopeCreatedBy")
   pollsCreated             PollRecord[]         @relation("PollCreatedBy")
   eventsCreated            EventRecord[]        @relation("EventCreatedBy")
@@ -189,9 +191,41 @@ model OwnerOtpSession {
   completedAt         DateTime?
   createdAt           DateTime              @default(now())
   requester           WaIdentity            @relation(fields: [requesterIdentityId], references: [id], onDelete: Cascade)
+  onboardingBlocks    OwnerOnboardingBlock[]
+  decisionPolls       OwnerOtpDecisionPoll[]
 
   @@index([requesterIdentityId, status, expiresAt])
   @@index([status, expiresAt])
+}
+
+model OwnerOtpDecisionPoll {
+  id           String          @id @default(cuid())
+  sessionId    String
+  pollWaMsgId  String          @unique
+  recipientWid String
+  createdAt    DateTime        @default(now())
+  session      OwnerOtpSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([recipientWid])
+}
+
+model OwnerOnboardingBlock {
+  id                  String           @id @default(cuid())
+  identityId          String           @unique
+  blockedByIdentityId String?
+  sessionId           String?
+  reason              String?
+  active              Boolean          @default(true)
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  identity            WaIdentity       @relation("OwnerOnboardingBlocked", fields: [identityId], references: [id], onDelete: Cascade)
+  blockedBy           WaIdentity?      @relation("OwnerOnboardingBlockedBy", fields: [blockedByIdentityId], references: [id], onDelete: SetNull)
+  session             OwnerOtpSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@index([active, createdAt])
+  @@index([blockedByIdentityId])
+  @@index([sessionId])
 }
 
 model Subowner {

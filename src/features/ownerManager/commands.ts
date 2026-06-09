@@ -25,14 +25,35 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     if (!ownerWid) {
       return { handled: true, text: 'Owner account is not bound yet.' };
     }
-    const session = await ownerManager.requestNewOwnerSession(message.senderWid);
-    const poll = await transport.sendPoll(
-      ownerWid,
-      `New subowner authentication session started by ${message.senderWid}\nSession: ${session.sessionId}`,
-      ['Accept', 'Refuse', 'Block']
-    );
-    await ownerManager.attachDecisionPoll(session.sessionId, poll.messageId);
-    return { handled: true, text: 'Request sent to the owner for approval.' };
+    const result = await ownerManager.requestNewOwnerSession(message.senderWid);
+    if (result.status === 'blocked') {
+      return { handled: true, text: 'Owner onboarding is blocked for this account.' };
+    }
+    if (result.status === 'duplicate') {
+      return {
+        handled: true,
+        text: `An owner authentication session is already active. Session: ${result.session.sessionId}\nExpires at ${result.session.expiresAt.toISOString()}.`
+      };
+    }
+    if (result.status === 'cooldown') {
+      return {
+        handled: true,
+        text: `Please wait before requesting another owner authentication session. Try again after ${result.retryAfter.toISOString()}.`
+      };
+    }
+
+    const { session } = result;
+    const ownerRecipients = await ownerManager.listOwnerDecisionRecipientWids();
+    for (const recipientWid of ownerRecipients) {
+      const poll = await transport.sendPoll(
+        recipientWid,
+        `New subowner authentication session started by ${message.senderWid}\nSession: ${session.sessionId}`,
+        ['Approve', 'Refuse', 'Block'],
+        { allowMultipleAnswers: false }
+      );
+      await ownerManager.attachDecisionPoll(session.sessionId, recipientWid, poll.messageId);
+    }
+    return { handled: true, text: 'Request sent to the owners for approval.' };
   });
 
   router.register('om', 'accept', {
@@ -57,9 +78,8 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     if (!accepted) {
       return { handled: true, text: 'No active session matched that ID.' };
     }
-    await transport.sendText(accepted.requesterWid, 'Ok, send OTP.');
-    await transport.sendText(message.chatId, `OTP for ${accepted.requesterWid}: ${accepted.code}\nExpires at ${accepted.expiresAt.toISOString()}.`);
-    return { handled: true };
+    await transport.sendText(accepted.requesterWid, `OTP: ${accepted.code}\nExpires at ${accepted.expiresAt.toISOString()}.`);
+    return { handled: true, text: `Approved ${accepted.requesterWid}. OTP sent to requester.` };
   });
 
   router.register('om', 'refuse', {
@@ -112,6 +132,27 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     }
     await transport.sendText(requesterWid, 'New owner request blocked.');
     return { handled: true, text: `Blocked ${requesterWid}.` };
+  });
+
+  router.register('om', 'unblock', {
+    plane: 'bot_admin',
+    interaction: 'private_same_chat',
+    requiredAccessPlane: 'bot_admin',
+    auditAction: 'owner.new_owner_requester.unblocked',
+    help: {
+      family: 'Owner management',
+      familyOrder: 20,
+      order: 35,
+      usage: '/om unblock @user',
+      description: 'Allow a blocked account to request owner onboarding again.'
+    }
+  }, async ({ message, command }) => {
+    const targetWid = command.mentions[0] ?? command.args[0];
+    if (!targetWid) {
+      return { handled: true, text: 'Usage: /om unblock @user' };
+    }
+    const unblocked = await ownerManager.unblockNewOwnerRequester(message.senderWid, targetWid);
+    return { handled: true, text: unblocked ? `Unblocked ${targetWid}.` : 'Target is not blocked for owner onboarding.' };
   });
 
   router.register('om', 'list', {

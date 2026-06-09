@@ -65,7 +65,7 @@ On startup the app prints a WhatsApp Web QR code. Scan it with the dedicated bot
 - `/help`
 - `/whoami`
 - `/am me`, `/am inspect`, `/am sources`, `/am explain`, `/am list`, `/am refresh`, `/am refresh-contacts`
-- `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om list`, `/om revoke`
+- `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om unblock`, `/om list`, `/om revoke`
 - `/claim 123456789` or a bare `123456789` in private chat
 - `/so list`, `/so revoke`, `/so audit`
 - `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm health`, `/gm leave`
@@ -117,12 +117,15 @@ The bound WhatsApp account is the inherent owner and bot-admin. Owner-manager co
 Subowner onboarding is an owner-approved authentication session:
 
 1. A known WhatsApp contact sends `/om new-owner` to the bot.
-2. The bot creates a 5-minute `OwnerOtpSession` with 3 allowed OTP attempts.
-3. The bot sends its bound owner account a poll titled `New subowner authentication session started by <wid>` with `Accept`, `Refuse`, and `Block` options. The deterministic controls are `/om accept sessionId`, `/om refuse sessionId`, and `/om block sessionId`.
-4. On accept, the bot tells the caller `Ok, send OTP` and sends the generated OTP to the owner self-chat.
-5. If the caller replies with the correct OTP before expiry and within the attempt limit, the caller becomes an active subowner.
+2. The bot creates a 5-minute `OwnerOtpSession` with 3 allowed OTP attempts unless the requester is blocked, already has an active session, or is inside the per-account request cooldown.
+3. The bot sends the bound owner account and all active subowners a non-multi infrastructure poll titled `New subowner authentication session started by <wid>` with `Approve`, `Refuse`, and `Block` options. The deterministic controls are `/om accept sessionId`, `/om refuse sessionId`, and `/om block sessionId`.
+4. The first valid bound-owner or active-subowner poll decision locks the session. Later visual changes to any copy of the poll are ignored. The bot replies to all owner recipients with the locked choice.
+5. On approve, the bot sends the generated OTP directly to the requester.
+6. If the caller replies with the correct OTP before expiry and within the attempt limit, the caller becomes an active subowner.
 
-Use `/om list` to list active subowners and active owner-auth sessions. Use `/om revoke <wid>` to revoke an active subowner.
+`Block` durably blocks future owner-onboarding requests from that requester until `/om unblock <wid>` is used. Repeated `/om new-owner` attempts from the same requester are deduped while a session is active and throttled for 15 minutes after each owner-facing request.
+
+Use `/om list` to list active subowners, active owner-auth sessions, and blocked onboarding requesters. Use `/om revoke <wid>` to revoke an active subowner.
 
 Subowners can also run `/so list`, `/so revoke`, and `/so audit`. Self-revocation is blocked unless the user is the last subowner and explicitly confirms. Quorum-based revocation is marked as a TODO.
 
@@ -142,7 +145,7 @@ RBAC roles include `subowner`, `scope_admin`, `group_sudoer`, `event_manager`, `
 
 Poll records are stored in the database, sent through the adapter when supported, and vote updates are ingested into `WaPollVote`. Poll finalization has a BullMQ job type; manual result entry remains a TODO fallback.
 
-All poll options are numbered at send time, including both user-facing polls and bot infrastructure polls. Legitimate polls remain mutable and are recorded as vote state. Bot infrastructure polls, such as owner authentication approval, are one-shot choice surfaces: the first consumed decision locks the action, later visual changes to the WhatsApp poll are ignored, and the bot replies directly to the poll message with `You chose option N` or `You chose options N, M`.
+All poll options are numbered at send time, including both user-facing polls and bot infrastructure polls. Legitimate polls remain mutable and are recorded as vote state. Bot infrastructure polls, such as owner authentication approval, are one-shot choice surfaces: the first consumed decision locks the action, later visual changes to the WhatsApp poll are ignored, and the bot announces the locked choice to the affected owner recipients.
 
 `/event plan` starts a poll/text-backed planning flow. `/event calendar` and `/event export-ics` create secret-token ICS feeds. Subscribe to:
 
