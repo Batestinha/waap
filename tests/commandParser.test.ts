@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { parseCommand, parseIncomingMessage } from '../src/router/commandParser';
+import type { NormalizedMessage } from '../src/wa/transportTypes';
+
+function message(body: string): NormalizedMessage {
+  return {
+    id: 'msg-1',
+    chatId: 'chat@g.us',
+    authorWid: 'user@c.us',
+    senderWid: 'user@c.us',
+    fromMe: false,
+    timestamp: new Date(),
+    type: 'chat',
+    body,
+    hasMedia: false,
+    mentionedWids: ['target@c.us'],
+    context: 'group'
+  };
+}
+
+describe('command parser', () => {
+  it('parses namespace, subcommand, args, mentions, and raw body', () => {
+    const parsed = parseCommand('/pm grant @target scope_admin', ['target@c.us']);
+    expect(parsed).toEqual({
+      namespace: 'pm',
+      subcommand: 'grant',
+      args: ['@target', 'scope_admin'],
+      rawArgs: 'grant @target scope_admin',
+      mentions: ['target@c.us'],
+      rawBody: '/pm grant @target scope_admin'
+    });
+  });
+
+  it('supports quoted arguments', () => {
+    const parsed = parseCommand('/event create "Family Dinner" "2026-06-09T18:00:00Z"');
+    expect(parsed?.args).toEqual(['Family Dinner', '2026-06-09T18:00:00Z']);
+  });
+
+  it('routes active flow replies before commands', () => {
+    const parsed = parseIncomingMessage(message('/help'), { hasActiveFlow: true });
+    expect(parsed.type).toBe('flow_input');
+    if (parsed.type === 'flow_input') {
+      expect(parsed.input).toBe('/help');
+    }
+  });
+
+  it('returns text for non-command messages', () => {
+    expect(parseIncomingMessage(message('hello')).type).toBe('text');
+  });
+});
