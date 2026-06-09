@@ -1,0 +1,44 @@
+import type { CommandRouter } from '../../router/commandRouter';
+import type { SubownerManager } from './subownerManager';
+
+export function registerSubownerCommands(router: CommandRouter, subownerManager: SubownerManager): void {
+  router.register('so', 'list', async ({ message }) => {
+    await subownerManager.assertSubowner(message.senderWid);
+    const subowners = await subownerManager.listSubowners();
+    if (subowners.length === 0) {
+      return { handled: true, text: 'No active subowners.' };
+    }
+    return {
+      handled: true,
+      text: subowners
+        .map((subowner, index) => `${index + 1}) ${subowner.displayName ?? subowner.wid} (${subowner.wid})`)
+        .join('\n')
+    };
+  });
+
+  router.register('so', 'revoke', async ({ message, command }) => {
+    const targetWid = command.mentions[0] ?? command.args[0];
+    const confirmed = command.args.some((arg) => arg.toUpperCase() === 'CONFIRM');
+    if (!targetWid) {
+      return { handled: true, text: 'Usage: /so revoke @user [CONFIRM]' };
+    }
+
+    const result = await subownerManager.revokeSubowner(message.senderWid, targetWid, confirmed);
+    return {
+      handled: true,
+      text: result.ok ? `Subowner revoked: ${targetWid}` : result.reason ?? 'Subowner revoke failed.'
+    };
+  });
+
+  router.register('so', 'audit', async ({ message }) => {
+    await subownerManager.assertSubowner(message.senderWid);
+    const rows = await subownerManager.recentAudit();
+    if (rows.length === 0) {
+      return { handled: true, text: 'No subowner audit entries yet.' };
+    }
+    return {
+      handled: true,
+      text: rows.map((row) => `${row.createdAt.toISOString()} ${row.action} actor=${row.actorWid ?? 'system'}`).join('\n')
+    };
+  });
+}
