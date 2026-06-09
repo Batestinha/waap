@@ -1,10 +1,10 @@
 # WhatsApp Group Management Bot
 
-This repository is a reproducible TypeScript/Node.js MVP for a WhatsApp group-management bot built around `whatsapp-web.js`, Prisma, PostgreSQL, Redis/BullMQ, Fastify, and Vitest.
+A reproducible TypeScript/Node.js MVP for a WhatsApp group-management bot. It uses `whatsapp-web.js` behind a thin transport adapter, Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for health and calendar feeds, Zod for config validation, Pino logging, and Vitest tests.
 
-## Important Disclaimer
+## Disclaimer
 
-`whatsapp-web.js` is unofficial WhatsApp Web automation. Using it may violate WhatsApp platform rules and can result in account limitations or loss of access. This project does not implement ban evasion, anti-detection behavior, contact scraping, spam, or mass unsolicited messaging. Use a dedicated account and understand the risk before enabling the real WhatsApp runtime.
+`whatsapp-web.js` is unofficial WhatsApp Web automation. Using it may violate WhatsApp platform rules and can result in rate limits, account limitations, or loss of access. This project intentionally does not implement ban evasion, anti-detection behavior, contact scraping, spam, or mass unsolicited messaging. Use a dedicated bot account and understand the risk before enabling the real WhatsApp runtime.
 
 ## Architecture
 
@@ -21,11 +21,13 @@ WhatsApp Adapter
   -> Outbox
 ```
 
-The WhatsApp adapter is intentionally thin. Domain logic lives behind transport interfaces so another chat adapter can replace `whatsapp-web.js` later.
+Business logic lives outside the WhatsApp adapter. Feature modules depend on `TransportAdapter`, not on `whatsapp-web.js`, so another chat transport can replace it later.
 
-## Quick Start
+## Clean Setup
 
 ```bash
+git clone <repo-url>
+cd whatsapp-web.js
 cp .env.example .env
 docker compose up -d postgres redis
 npm install
@@ -36,6 +38,131 @@ npm run typecheck
 npm run dev
 ```
 
-Mock mode is enabled by default with `ENABLE_WHATSAPP_RUNTIME=false`, so local development and tests do not require a live WhatsApp session.
+`npm install` skips Puppeteer browser download through `.npmrc`. For real WhatsApp runtime, provide a compatible browser environment for `whatsapp-web.js`.
 
-Further setup and command documentation will be expanded as the MVP modules are added.
+## Environment
+
+Required values are documented in `.env.example`: database, Redis, bot instance ID, WhatsApp auth strategy, local auth path, app base URL, calendar token pepper, local secret encryption key, media storage directory, log level, Piwigo defaults, and `ENABLE_WHATSAPP_RUNTIME`.
+
+Mock transport is the default:
+
+```env
+ENABLE_WHATSAPP_RUNTIME=false
+```
+
+Real WhatsApp runtime:
+
+```env
+ENABLE_WHATSAPP_RUNTIME=true
+WA_AUTH_STRATEGY=local
+WA_LOCAL_AUTH_PATH=.wwebjs_auth
+```
+
+On startup the app prints a WhatsApp Web QR code. Scan it with the dedicated bot account. The first successful ready event binds `BotInstance.boundWid`; future sessions must match unless `ALLOW_WA_REBIND_IN_DEV=true` in development.
+
+## Commands
+
+- `/help`
+- `/whoami`
+- `/om new-subowner`
+- `/claim 123456789` or a bare `123456789` in private chat
+- `/so list`, `/so revoke`, `/so audit`
+- `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm health`, `/gm leave`
+- `/fm list`, `/fm enable`, `/fm disable`, `/fm config`, `/fm status`, `/fm test`, `/fm explain`
+- `/pm roles`, `/pm grant`, `/pm revoke`, `/pm matrix`, `/pm who-can`, `/pm why`, `/pm simulate`
+- `/poll create`, `/poll close`, `/poll results`, `/poll cancel`
+- `/event plan`, `/event create`, `/event list`, `/event cancel`, `/event calendar`, `/event export-ics`
+- `/gallery link`, `/gallery unlink`, `/gallery status`, `/gallery upload`, `/gallery albums`, `/gallery approve`
+- `/mod warn`, `/mod remove`, `/mod revoke-invite`, `/mod lock`, `/mod unlock`, `/mod info-lock`, `/mod approve-join`, `/mod reject-join`
+- `/tag list`, `/tag assign`, `/tag revoke`, `/tag search`
+
+## Owner And Subowners
+
+The bound WhatsApp account is the inherent owner. Its only owner-manager command is `/om new-subowner`, which creates a secure 9-digit OTP, stores only an HMAC hash, expires quickly, limits attempts, sends the OTP privately to the owner account, and audits creation.
+
+A second account claims subowner status by privately messaging `/claim 123456789` or `123456789`. Claims are rejected in groups. Successful claims create a `Subowner`, consume the OTP, audit the claim, and notify the claimant and owner.
+
+Subowners can run `/so list`, `/so revoke`, and `/so audit`. Self-revocation is blocked unless the user is the last subowner and explicitly confirms. Quorum-based revocation is marked as a TODO.
+
+## Groups And Scopes
+
+Groups are modeled as logical scopes, not as hard dependencies on WhatsApp Communities. Supported scope kinds are `GLOBAL`, `COMMUNITY_LIKE`, `GROUP_BUNDLE`, `STANDALONE_GROUP`, and `SINGLE_GROUP`.
+
+Use `/gm discover` to cache adapter-known groups, `/gm add-group` from a group to enroll it, `/gm health` to snapshot bot capabilities, and `/gm mode OBSERVE|ASSIST|MANAGE` to set management posture.
+
+## Features And Permissions
+
+Each feature has a manifest declaring ID, version, commands, required permissions, required bot capabilities, config schema, dangerous actions, and jobs. Feature config is direct-scope in the MVP; full scope-tree inheritance is a TODO.
+
+RBAC roles include `subowner`, `scope_admin`, `group_sudoer`, `event_manager`, `gallery_curator`, `poll_manager`, `moderator`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including feature state, permissions, bot capability, and role hierarchy.
+
+## Polls, Events, And Calendar
+
+Poll records are stored in the database, sent through the adapter when supported, and vote updates are ingested into `WaPollVote`. Poll finalization has a BullMQ job type; manual result entry remains a TODO fallback.
+
+`/event plan` starts a poll/text-backed planning flow. `/event calendar` and `/event export-ics` create secret-token ICS feeds. Subscribe to:
+
+```text
+/calendar/scope/:token.ics
+/calendar/group/:token.ics
+```
+
+Calendar feeds do not expose WhatsApp phone numbers.
+
+## Piwigo
+
+Configure `PIWIGO_DEFAULT_BASE_URL` and `PIWIGO_DEFAULT_AUTH_MODE`. `/gallery link` stores user Piwigo credentials through a local encrypted placeholder using `SECRET_ENCRYPTION_KEY`; production deployments should replace this with KMS or Vault.
+
+Uploads should be sent as WhatsApp documents, not photos/videos, to preserve received bytes. The MVP stages media locally, computes SHA-256, detects duplicates, records upload status, and includes TODOs for the full album/metadata/upload worker flow.
+
+## Moderation And Tags
+
+Moderation commands are bot-mediated sudo-style actions. Dangerous actions require typing `CONFIRM`, are rate-limited in process, check bot group capabilities, enforce role hierarchy, and audit actions. Warning is fully stored in DB; remove/lock/unlock/revoke-invite call adapter methods.
+
+Tags are bot-owned scoped metadata with assignment, revocation, search, expiry fields, and audit trail.
+
+## Jobs And Outbox
+
+BullMQ job types are `poll.finalize`, `calendar.regenerate`, `piwigo.upload`, `outbox.send`, and `group.capabilityCheck`. Run workers separately:
+
+```bash
+npm run worker
+```
+
+The outbox stores outbound payloads before sending, deduplicates by key, marks sent only after transport success, retries transient failures, and delays between sends to reduce duplicate or bursty output.
+
+## Testing
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+```
+
+Tests use mock transports and mocked HTTP responses. They do not require a live WhatsApp session or real Piwigo server.
+
+## Troubleshooting
+
+- Config validation fails: compare `.env` with `.env.example`.
+- Prisma engine cache fails in restricted environments: scripts set `XDG_CACHE_HOME=.cache`.
+- WhatsApp QR never appears: confirm `ENABLE_WHATSAPP_RUNTIME=true`, browser dependencies, and a valid LocalAuth path.
+- Owner mismatch on startup: use the originally bound bot account, or set `ALLOW_WA_REBIND_IN_DEV=true` only in development.
+- Calendar feed 404: generate a new feed and confirm the token was not revoked.
+
+## Backup And Reproducibility
+
+Back up PostgreSQL, `.wwebjs_auth` if using LocalAuth, `media-storage`, and encrypted secret material. Keep Prisma migrations in Git. A future clone should be able to install, migrate, test, and start from the committed files plus `.env`.
+
+## Security Notes
+
+Do not paste secrets into group chats. Rotate `SECRET_ENCRYPTION_KEY` carefully because local encrypted secret refs depend on it. Keep calendar tokens private. Run the bot account with the minimum WhatsApp group privileges needed. Review audit logs for owner, permission, moderation, tag, poll, event, and gallery changes.
+
+## Roadmap
+
+- Full scope-tree feature config inheritance.
+- Production KMS/Vault secret provider.
+- Complete Piwigo upload worker with staged-file lookup.
+- Poll finalization policies: plurality, top N, quorum, creator tiebreak, manual finalize.
+- Quorum-based subowner revocation.
+- Adapter support for scheduled WhatsApp events and join approvals when stable APIs exist.
+- Persistent distributed rate limits for dangerous actions.

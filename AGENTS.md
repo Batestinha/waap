@@ -23,6 +23,8 @@ This is a TypeScript/Node.js WhatsApp group-management bot MVP. It uses `whatsap
 - Keep command handlers small and delegate domain behavior to services.
 - Audit sensitive or administrative actions.
 - Rate-limit outbound messages and dangerous actions.
+- Use the transport interface for all chat sends, polls, media downloads, documents, and group operations.
+- Keep tests free of live WhatsApp and real Piwigo dependencies.
 
 ## Adding A Feature Module
 
@@ -32,6 +34,7 @@ This is a TypeScript/Node.js WhatsApp group-management bot MVP. It uses `whatsap
 4. Add policy checks before state changes or transport operations.
 5. Add tests for parser, authorization, flow, and manifest behavior.
 6. Update `README.md` when commands or setup change.
+7. Register commands in `src/app.ts` only after the service is typechecked.
 
 ## Adding A Prisma Migration
 
