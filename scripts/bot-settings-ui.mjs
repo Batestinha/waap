@@ -535,6 +535,16 @@ function renderPage() {
     const statusNode = document.querySelector('#status');
     const messageNode = document.querySelector('#message');
     const logsNode = document.querySelector('#logs');
+    let hasUnsavedChanges = false;
+
+    for (const field of Object.values(fields)) {
+      field.addEventListener('input', () => {
+        hasUnsavedChanges = true;
+      });
+      field.addEventListener('change', () => {
+        hasUnsavedChanges = true;
+      });
+    }
 
     function readForm() {
       return {
@@ -546,13 +556,21 @@ function renderPage() {
       };
     }
 
-    function applyState(state) {
-      const settings = state.settings;
+    function applySettings(settings) {
       fields.enableWhatsappRuntime.checked = settings.enableWhatsappRuntime;
       fields.waLinkMethod.value = settings.waLinkMethod;
       fields.waPairingPhoneNumber.value = settings.waPairingPhoneNumber;
       fields.waPairingCodeShowNotification.checked = settings.waPairingCodeShowNotification;
       fields.waPairingCodeIntervalMs.value = settings.waPairingCodeIntervalMs;
+      hasUnsavedChanges = false;
+    }
+
+    function applyState(state, options = {}) {
+      const settings = state.settings;
+      const syncSettings = options.syncSettings ?? !hasUnsavedChanges;
+      if (syncSettings) {
+        applySettings(settings);
+      }
       statusNode.textContent = state.bot.running ? 'Running' : 'Stopped';
       statusNode.classList.toggle('running', state.bot.running);
       logsNode.textContent = state.logs || '';
@@ -579,7 +597,7 @@ function renderPage() {
     async function act(path, label) {
       messageNode.textContent = '';
       try {
-        applyState(await request(path, 'POST', readForm()));
+        applyState(await request(path, 'POST', readForm()), { syncSettings: true });
         messageNode.textContent = label;
       } catch (error) {
         messageNode.textContent = error.message;
