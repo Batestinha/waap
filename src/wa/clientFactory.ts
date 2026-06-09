@@ -25,12 +25,9 @@ export function createWhatsappClient(config: AppConfig): unknown {
   };
 
   if (config.WA_LINK_METHOD === 'pairing_code') {
-    const phoneNumber = config.WA_PAIRING_PHONE_NUMBER.trim();
+    const phoneNumber = normalizePairingPhoneNumber(config.WA_PAIRING_PHONE_NUMBER);
     if (!phoneNumber) {
       throw new Error('WA_PAIRING_PHONE_NUMBER is required when WA_LINK_METHOD=pairing_code.');
-    }
-    if (!/^\d+$/.test(phoneNumber)) {
-      throw new Error('WA_PAIRING_PHONE_NUMBER must use international symbol-free digits, for example 12025550108.');
     }
     clientOptions.pairWithPhoneNumber = {
       phoneNumber,
@@ -40,4 +37,8 @@ export function createWhatsappClient(config: AppConfig): unknown {
   }
 
   return new wwebjs.Client(clientOptions);
+}
+
+export function normalizePairingPhoneNumber(raw: string): string {
+  return raw.replace(/\D/g, '');
 }

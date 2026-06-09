@@ -114,16 +114,14 @@ function normalizeSettings(input) {
     waPairingCodeShowNotification: input.waPairingCodeShowNotification !== false,
     waPairingCodeIntervalMs: parsePositiveInt(input.waPairingCodeIntervalMs, 180000)
   };
+  const normalizedPhoneNumber = normalizePhoneNumber(settings.waPairingPhoneNumber);
 
   if (
     settings.enableWhatsappRuntime &&
     settings.waLinkMethod === 'pairing_code' &&
-    !settings.waPairingPhoneNumber
+    !normalizedPhoneNumber
   ) {
     throw new Error('WA_PAIRING_PHONE_NUMBER is required when WhatsApp runtime uses pairing code login.');
-  }
-  if (settings.waPairingPhoneNumber && !/^\d+$/.test(settings.waPairingPhoneNumber)) {
-    throw new Error('WA_PAIRING_PHONE_NUMBER must use international symbol-free digits, for example 12025550108.');
   }
 
   return settings;
@@ -251,6 +249,10 @@ function parseBoolean(value, fallback) {
 function parsePositiveInt(value, fallback) {
   const parsed = Number.parseInt(String(value ?? ''), 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function normalizePhoneNumber(raw) {
+  return raw.replace(/\D/g, '');
 }
 
 function appendLog(message) {
@@ -499,7 +501,7 @@ function renderPage() {
         </label>
         <label>
           Pairing phone
-          <input id="waPairingPhoneNumber" inputmode="numeric" autocomplete="off" placeholder="12025550108">
+          <input id="waPairingPhoneNumber" inputmode="tel" autocomplete="tel" placeholder="+351 912 345 678">
         </label>
         <label class="check">
           <input id="waPairingCodeShowNotification" type="checkbox">
