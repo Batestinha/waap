@@ -62,6 +62,14 @@ WA_PAIRING_PHONE_NUMBER=12025550108
 
 On startup the app requests a WhatsApp pairing code by default. Enter the logged code from the dedicated bot account's linked-devices screen. To use QR linking instead, set `WA_LINK_METHOD=qr`; the app will print a WhatsApp Web QR code. The first successful ready event binds `BotInstance.boundWid`; future sessions must match unless `ALLOW_WA_REBIND_IN_DEV=true` in development.
 
+For a small local settings UI that can toggle `ENABLE_WHATSAPP_RUNTIME`, configure pairing/QR login, and start or stop the dev bot process, run:
+
+```bash
+npm run bot:settings
+```
+
+The wrapper opens `http://127.0.0.1:3100/` by default, writes the runtime settings to `.env`, and starts the bot through `npm run dev`.
+
 ## Commands
 
 - `/help`

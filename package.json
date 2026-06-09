@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "bot:settings": "node scripts/bot-settings-ui.mjs",
     "dev": "tsx src/app.ts",
     "lint": "tsc --noEmit",
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",
