@@ -4,7 +4,7 @@ A reproducible TypeScript/Node.js MVP for a WhatsApp group-management bot. It us
 
 ## Disclaimer
 
-`whatsapp-web.js` is unofficial WhatsApp Web automation. Using it may violate WhatsApp platform rules and can result in rate limits, account limitations, or loss of access. This project intentionally does not implement ban evasion, anti-detection behavior, contact scraping, spam, or mass unsolicited messaging. Use a dedicated bot account and understand the risk before enabling the real WhatsApp runtime.
+`whatsapp-web.js` is unofficial WhatsApp Web automation. Using it may violate WhatsApp platform rules and can result in rate limits, account limitations, or loss of access. This project intentionally does not implement ban evasion, anti-detection behavior, spam, or mass unsolicited messaging. Access inventory can read the bot account's current contact list for bot-admin inspection and onboarding authorization. Use a dedicated bot account and understand the risk before enabling the real WhatsApp runtime.
 
 ## Architecture
 
@@ -64,6 +64,7 @@ On startup the app prints a WhatsApp Web QR code. Scan it with the dedicated bot
 
 - `/help`
 - `/whoami`
+- `/am me`, `/am inspect`, `/am sources`, `/am explain`, `/am list`, `/am refresh`, `/am refresh-contacts`
 - `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om list`, `/om revoke`
 - `/claim 123456789` or a bare `123456789` in private chat
 - `/so list`, `/so revoke`, `/so audit`
@@ -105,7 +106,9 @@ Access planes describe the command surfaces a known account may use:
 
 Managed-group participant records are refreshed from participant snapshots when groups are enrolled, checked, or used for help, and stale managed-group records are deactivated when members leave or admin/member state changes. Subowner and role revokes deactivate their access provenance. Bot-contact status is checked live through the WhatsApp transport contact list.
 
-Unknown private messages are silent by default. The exceptions are `/help` for known accounts and `/om new-owner`, which may be sent by a known WhatsApp contact even if that account has no existing bot relationship and is not in a managed group.
+Unknown private messages are silent by default. Known non-admin private senders may reach system and audience-gated commands, but bot-contact accounts are limited to `/help` and `/om new-owner`. `/om new-owner` may be sent by a known WhatsApp contact even if that account has no existing bot relationship and is not in a managed group.
+
+Use `/am me` or `/whoami` to inspect your own known type and access planes. Bot admins can use `/am inspect <wid>`, `/am sources <wid>`, `/am explain <wid> [scopeId]`, `/am list known-type bot-admin|bot-group|bot-contact`, `/am list access-plane bot-admin|group-admin|group-member [scopeId]`, and `/am refresh-contacts`. Group admins can run `/am refresh group` from a managed group to refresh participant and group-admin state.
 
 ## Owner And Subowners
 

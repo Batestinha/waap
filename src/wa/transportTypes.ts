@@ -31,6 +31,11 @@ export interface KnownGroup {
   displayName: string;
 }
 
+export interface KnownContact {
+  wid: string;
+  displayName?: string | undefined;
+}
+
 export interface GroupParticipant {
   wid: string;
   displayName?: string;
@@ -111,6 +116,7 @@ export interface TransportAdapter {
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
   getCurrentBotWid(): Promise<string>;
   getKnownGroups(): Promise<KnownGroup[]>;
+  getKnownContacts(): Promise<KnownContact[]>;
   isKnownContact(wid: string): Promise<boolean>;
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
@@ -127,7 +133,8 @@ export class MockTransportAdapter implements TransportAdapter {
 
   constructor(
     private readonly botWid = 'bot@mock',
-    private readonly groups: KnownGroup[] = []
+    private readonly groups: KnownGroup[] = [],
+    private readonly contacts: KnownContact[] = []
   ) {}
 
   get sentMessages(): ReadonlyArray<{ chatId: string; kind: string; payload: unknown }> {
@@ -178,8 +185,12 @@ export class MockTransportAdapter implements TransportAdapter {
     return this.groups;
   }
 
-  async isKnownContact(): Promise<boolean> {
-    return true;
+  async getKnownContacts(): Promise<KnownContact[]> {
+    return this.contacts;
+  }
+
+  async isKnownContact(wid: string): Promise<boolean> {
+    return wid === this.botWid || this.contacts.some((contact) => contact.wid === wid);
   }
 
   async getGroupParticipants(): Promise<GroupParticipant[]> {

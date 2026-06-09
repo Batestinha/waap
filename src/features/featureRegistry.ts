@@ -28,11 +28,31 @@ export const FEATURE_MANIFESTS: FeatureManifest[] = [
     featureId: 'permissions.core',
     version: '0.1.0',
     description: 'Scoped RBAC roles, permissions, overrides, and explanations.',
-    commands: ['/pm roles', '/pm grant', '/pm revoke', '/pm matrix', '/pm who-can', '/pm why', '/pm simulate', '/whoami'],
+    commands: ['/pm roles', '/pm grant', '/pm revoke', '/pm matrix', '/pm who-can', '/pm why', '/pm simulate'],
     requiredPermissions: ['permission.grant', 'permission.revoke', 'permission.inspect'],
     requiredBotCapabilities: [],
     configSchema: z.object({}),
     dangerousActions: ['/pm grant', '/pm revoke'],
+    backgroundJobs: []
+  }),
+  validateFeatureManifest({
+    featureId: 'access.core',
+    version: '0.1.0',
+    description: 'Known account classification, access-plane inspection, and access sync.',
+    commands: [
+      '/whoami',
+      '/am me',
+      '/am inspect',
+      '/am sources',
+      '/am explain',
+      '/am list',
+      '/am refresh',
+      '/am refresh-contacts'
+    ],
+    requiredPermissions: ['permission.inspect'],
+    requiredBotCapabilities: ['isKnownContact', 'getKnownContacts', 'getGroupParticipants'],
+    configSchema: z.object({}),
+    dangerousActions: [],
     backgroundJobs: []
   }),
   validateFeatureManifest({

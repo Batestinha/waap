@@ -13,6 +13,8 @@ import { SubownerManager } from './features/subownerManager/subownerManager';
 import { registerSubownerCommands } from './features/subownerManager/commands';
 import { PermissionManager } from './features/permissionManager/permissionManager';
 import { registerPermissionCommands } from './features/permissionManager/commands';
+import { AccessManager } from './features/accessManager/accessManager';
+import { registerAccessCommands } from './features/accessManager/commands';
 import { GroupManager } from './features/groupManager/groupManager';
 import { registerGroupCommands } from './features/groupManager/commands';
 import { FeatureManager } from './features/featureManager/featureManager';
@@ -43,6 +45,7 @@ async function main(): Promise<void> {
   const ownerManager = new OwnerManager(config);
   const subownerManager = new SubownerManager();
   const permissionManager = new PermissionManager();
+  const accessManager = new AccessManager();
   const groupManager = new GroupManager();
   const featureManager = new FeatureManager();
   const flowEngine = new FlowEngine(transport);
@@ -57,6 +60,7 @@ async function main(): Promise<void> {
   registerHelpCommand(router);
   registerOwnerCommands(router, ownerManager);
   registerSubownerCommands(router, subownerManager);
+  registerAccessCommands(router, accessManager);
   registerPermissionCommands(router, permissionManager);
   registerGroupCommands(router, groupManager);
   registerFeatureCommands(router, featureManager, permissionManager);
@@ -103,7 +107,6 @@ async function main(): Promise<void> {
       }
 
       const normalizedBody = message.body.trim().toLowerCase();
-      const isHelpRequest = normalizedBody === '/help' || normalizedBody.startsWith('/help ');
       const claimCode = parseBareClaim(message);
       if (message.context === 'private' && !(await identityAccess.mayReceivePrivateMessage(message.senderWid))) {
         if (await ownerManager.hasAcceptedNewOwnerSession(message.senderWid)) {
@@ -111,9 +114,13 @@ async function main(): Promise<void> {
           await transport.sendText(message.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
           return;
         }
-        if (isHelpRequest && (await knownAccounts.classify({ wid: message.senderWid, transport })).known) {
-          // Let known accounts reach help in PM without opening other private commands.
-        } else if (normalizedBody !== '/om new-owner') {
+        const classification = await knownAccounts.classify({ wid: message.senderWid, transport });
+        if (!classification.known) {
+          return;
+        }
+        const isHelpRequest = normalizedBody === '/help' || normalizedBody.startsWith('/help ');
+        const isOwnerOnboardingRequest = normalizedBody === '/om new-owner' || normalizedBody.startsWith('/om new-owner ');
+        if (classification.type === 'bot_contact' && !isHelpRequest && !isOwnerOnboardingRequest) {
           return;
         }
       }

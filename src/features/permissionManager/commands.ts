@@ -2,22 +2,6 @@ import type { CommandRouter } from '../../router/commandRouter';
 import type { PermissionManager } from './permissionManager';
 
 export function registerPermissionCommands(router: CommandRouter, permissions: PermissionManager): void {
-  router.register('whoami', '*', {
-    plane: 'system',
-    interaction: 'either_same_chat',
-    help: {
-      family: 'System',
-      familyOrder: 40,
-      order: 10,
-      usage: '/whoami',
-      description: 'Show your WhatsApp ID, chat, context, and scope.',
-      knownTypes: ['bot_admin', 'bot_group']
-    }
-  }, async ({ message, scopeId }) => ({
-    handled: true,
-    text: `wid=${message.senderWid}\nchat=${message.chatId}\ncontext=${message.context}\nscope=${scopeId ?? 'global'}`
-  }));
-
   const admin = {
     plane: 'bot_admin' as const,
     interaction: 'private_same_chat' as const,

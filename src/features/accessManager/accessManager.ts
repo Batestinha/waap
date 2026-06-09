@@ -1,0 +1,396 @@
+import {
+  KnownAccessPlane,
+  KnownAccessSourceKind,
+  PermissionEffect,
+  type PrismaClient
+} from '@prisma/client';
+import { prisma } from '../../db/prisma';
+import { IdentityAccessService, type AccessPlane } from '../../authz/accessPlanes';
+import { KnownAccountService, type KnownAccountType } from '../../authz/knownAccounts';
+import type { TransportAdapter } from '../../wa/transportTypes';
+
+export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
+export const ACCESS_PLANES = ['bot_admin', 'group_admin', 'group_member'] as const;
+
+export type KnownTypeFilter = (typeof KNOWN_TYPES)[number];
+export type AccessPlaneFilter = (typeof ACCESS_PLANES)[number];
+
+const GROUP_ACCESS_PLANES = [KnownAccessPlane.GROUP_ADMIN, KnownAccessPlane.GROUP_MEMBER];
+const MANAGED_GROUP_SOURCES = [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER];
+const GROUP_ADMIN_PERMISSION_PREFIXES = ['group.', 'feature.', 'permission.', 'mod.', 'tag.'];
+
+export interface AccessProfileInput {
+  wid: string;
+  transport?: TransportAdapter | undefined;
+  scopeId?: string | undefined;
+  groupId?: string | undefined;
+}
+
+export interface AccessProfile {
+  wid: string;
+  displayName?: string | null | undefined;
+  known: boolean;
+  strongestKnownType?: KnownAccountType | undefined;
+  knownTypes: KnownAccountType[];
+  accessPlanes: AccessPlane[];
+  isBotContact: boolean;
+}
+
+export class AccessManager {
+  private readonly access: IdentityAccessService;
+  private readonly knownAccounts: KnownAccountService;
+
+  constructor(private readonly db: PrismaClient = prisma) {
+    this.access = new IdentityAccessService(db);
+    this.knownAccounts = new KnownAccountService(db, this.access);
+  }
+
+  async profile(input: AccessProfileInput): Promise<AccessProfile> {
+    const [identity, classification, isBotContact] = await Promise.all([
+      this.db.waIdentity.findUnique({ where: { wid: input.wid } }),
+      this.knownAccounts.classify(input),
+      input.transport ? input.transport.isKnownContact(input.wid) : Promise.resolve(false)
+    ]);
+
+    const knownTypes: KnownAccountType[] = [];
+    if (classification.accessPlanes.includes('bot_admin')) {
+      knownTypes.push('bot_admin');
+    }
+    if (await this.hasBotGroupRelationship(input.wid, classification.accessPlanes, input.groupId)) {
+      knownTypes.push('bot_group');
+    }
+    if (isBotContact) {
+      knownTypes.push('bot_contact');
+    }
+
+    return {
+      wid: input.wid,
+      displayName: identity?.displayName,
+      known: classification.known,
+      strongestKnownType: classification.type,
+      knownTypes,
+      accessPlanes: classification.accessPlanes,
+      isBotContact
+    };
+  }
+
+  async formatProfile(input: AccessProfileInput): Promise<string> {
+    return formatProfile(await this.profile(input));
+  }
+
+  async explain(input: AccessProfileInput): Promise<string> {
+    const profile = await this.profile(input);
+    const sources = await this.sourceLines(input.wid);
+    return [
+      formatProfile(profile),
+      'precedence=bot_admin > bot_group > bot_contact',
+      sources.length > 0 ? ['sources:', ...sources.map((line) => `- ${line}`)].join('\n') : 'sources=none'
+    ].join('\n');
+  }
+
+  async sourceLines(wid: string): Promise<string[]> {
+    const identity = await this.db.waIdentity.findUnique({
+      where: { wid },
+      include: {
+        subowner: true,
+        accessRecords: {
+          include: { scope: true, group: true },
+          orderBy: [{ active: 'desc' }, { lastSeenAt: 'desc' }]
+        },
+        roleAssignments: {
+          include: { role: true, scope: true },
+          orderBy: { createdAt: 'desc' }
+        },
+        permissionOverrides: {
+          include: { permission: true, scope: true },
+          orderBy: { createdAt: 'desc' }
+        }
+      }
+    });
+
+    if (!identity) {
+      return [];
+    }
+
+    const lines: string[] = [];
+    const owner = await this.db.botInstance.findFirst({ where: { boundWid: wid } });
+    if (owner) {
+      lines.push(`active bot_admin via owner botInstance=${owner.id}`);
+    }
+    if (identity.subowner) {
+      lines.push(`${identity.subowner.status === 'ACTIVE' ? 'active' : 'inactive'} bot_admin via subowner since=${identity.subowner.createdAt.toISOString()}`);
+    }
+
+    for (const record of identity.accessRecords) {
+      lines.push(
+        [
+          record.active ? 'active' : 'inactive',
+          fromDbPlane(record.plane),
+          `via ${formatSourceKind(record.sourceKind)}`,
+          record.sourceId ? `source=${record.sourceId}` : undefined,
+          record.scope ? `scope=${record.scope.name}(${record.scope.id})` : record.scopeId ? `scope=${record.scopeId}` : undefined,
+          record.group ? `group=${record.group.displayName}(${record.group.chatId})` : record.groupId ? `group=${record.groupId}` : undefined,
+          `lastSeen=${record.lastSeenAt.toISOString()}`
+        ].filter(Boolean).join(' ')
+      );
+    }
+
+    const now = new Date();
+    for (const assignment of identity.roleAssignments) {
+      const active = !assignment.revokedAt && (!assignment.expiresAt || assignment.expiresAt > now);
+      lines.push(
+        [
+          active ? 'active' : 'inactive',
+          `role=${assignment.role.name}`,
+          `scope=${assignment.scope.name}(${assignment.scope.id})`,
+          assignment.expiresAt ? `expires=${assignment.expiresAt.toISOString()}` : undefined
+        ].filter(Boolean).join(' ')
+      );
+    }
+
+    for (const override of identity.permissionOverrides) {
+      const active = !override.expiresAt || override.expiresAt > now;
+      lines.push(
+        [
+          active ? 'active' : 'inactive',
+          `override=${override.effect.toLowerCase()}`,
+          `permission=${override.permission.action}`,
+          `scope=${override.scope.name}(${override.scope.id})`,
+          override.expiresAt ? `expires=${override.expiresAt.toISOString()}` : undefined
+        ].filter(Boolean).join(' ')
+      );
+    }
+
+    return [...new Set(lines)];
+  }
+
+  async listKnownType(type: KnownTypeFilter, transport: TransportAdapter): Promise<string[]> {
+    const candidates = await this.knownTypeCandidates(type, transport);
+    const rows: string[] = [];
+    for (const candidate of candidates) {
+      const profile = await this.profile({ wid: candidate.wid, transport });
+      if (profile.strongestKnownType === type) {
+        rows.push(formatAccountRow(profile));
+      }
+    }
+    return [...new Set(rows)].sort();
+  }
+
+  async listAccessPlane(plane: AccessPlaneFilter, scopeId?: string | undefined): Promise<string[]> {
+    const identities = await this.accessPlaneIdentities(plane, scopeId);
+    const rows = identities.map((identity) => {
+      const label = identity.displayName ? `${identity.displayName} ` : '';
+      return `${label}${identity.wid}`;
+    });
+    return [...new Set(rows)].sort();
+  }
+
+  async refreshGroup(chatId: string, transport: TransportAdapter): Promise<number> {
+    const participants = await transport.getGroupParticipants(chatId);
+    return this.access.syncManagedGroupParticipants(chatId, participants);
+  }
+
+  async refreshContacts(transport: TransportAdapter): Promise<number> {
+    const contacts = await transport.getKnownContacts();
+    return contacts.length;
+  }
+
+  private async knownTypeCandidates(type: KnownTypeFilter, transport: TransportAdapter): Promise<Array<{ wid: string }>> {
+    if (type === 'bot_contact') {
+      return (await transport.getKnownContacts()).map((contact) => ({ wid: contact.wid }));
+    }
+
+    if (type === 'bot_admin') {
+      const [owners, subowners, records] = await Promise.all([
+        this.db.botInstance.findMany({
+          where: { boundWid: { not: null } },
+          select: { boundWid: true }
+        }),
+        this.db.subowner.findMany({
+          where: { status: 'ACTIVE' },
+          include: { identity: true }
+        }),
+        this.db.identityAccessRecord.findMany({
+          where: { active: true, plane: KnownAccessPlane.BOT_ADMIN },
+          include: { identity: true }
+        })
+      ]);
+      return [
+        ...owners.flatMap((owner) => owner.boundWid ? [{ wid: owner.boundWid }] : []),
+        ...subowners.map((subowner) => ({ wid: subowner.identity.wid })),
+        ...records.map((record) => ({ wid: record.identity.wid }))
+      ];
+    }
+
+    const [records, overrides] = await Promise.all([
+      this.db.identityAccessRecord.findMany({
+        where: {
+          active: true,
+          OR: [
+            { plane: { in: GROUP_ACCESS_PLANES } },
+            { sourceKind: { in: MANAGED_GROUP_SOURCES } }
+          ]
+        },
+        include: { identity: true }
+      }),
+      this.db.permissionOverride.findMany({
+        where: {
+          effect: PermissionEffect.ALLOW,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+          permission: {
+            OR: GROUP_ADMIN_PERMISSION_PREFIXES.map((prefix) => ({ action: { startsWith: prefix } }))
+          }
+        },
+        include: { identity: true }
+      })
+    ]);
+    return [
+      ...records.map((record) => ({ wid: record.identity.wid })),
+      ...overrides.map((override) => ({ wid: override.identity.wid }))
+    ];
+  }
+
+  private async accessPlaneIdentities(plane: AccessPlaneFilter, scopeId?: string | undefined): Promise<Array<{ wid: string; displayName: string | null }>> {
+    const dbPlane = toDbPlane(plane);
+    const byAccessRecord = await this.db.waIdentity.findMany({
+      where: {
+        accessRecords: {
+          some: {
+            active: true,
+            plane: dbPlane,
+            ...(scopeId ? { OR: [{ scopeId }, { scopeId: null }] } : {})
+          }
+        }
+      },
+      select: { wid: true, displayName: true }
+    });
+
+    if (plane !== 'bot_admin') {
+      const byOverride = plane === 'group_admin'
+        ? await this.db.waIdentity.findMany({
+            where: {
+              permissionOverrides: {
+                some: {
+                  effect: PermissionEffect.ALLOW,
+                  ...(scopeId ? { scopeId } : {}),
+                  OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+                  permission: {
+                    OR: GROUP_ADMIN_PERMISSION_PREFIXES.map((prefix) => ({ action: { startsWith: prefix } }))
+                  }
+                }
+              }
+            },
+            select: { wid: true, displayName: true }
+          })
+        : [];
+      return [...byAccessRecord, ...byOverride];
+    }
+
+    const [owners, subowners] = await Promise.all([
+      this.db.botInstance.findMany({
+        where: { boundWid: { not: null } },
+        select: { boundWid: true }
+      }),
+      this.db.subowner.findMany({
+        where: { status: 'ACTIVE' },
+        include: { identity: true }
+      })
+    ]);
+
+    return [
+      ...byAccessRecord,
+      ...owners.flatMap((owner) => owner.boundWid ? [{ wid: owner.boundWid, displayName: null }] : []),
+      ...subowners.map((subowner) => ({
+        wid: subowner.identity.wid,
+        displayName: subowner.identity.displayName
+      }))
+    ];
+  }
+
+  private async hasBotGroupRelationship(wid: string, accessPlanes: AccessPlane[], groupId?: string | undefined): Promise<boolean> {
+    if (accessPlanes.includes('group_admin') || accessPlanes.includes('group_member')) {
+      return true;
+    }
+
+    const identity = await this.db.waIdentity.findUnique({ where: { wid } });
+    if (!identity) {
+      return false;
+    }
+
+    return Boolean(
+      await this.db.identityAccessRecord.findFirst({
+        where: {
+          identityId: identity.id,
+          active: true,
+          sourceKind: { in: MANAGED_GROUP_SOURCES },
+          ...(groupId ? { groupId } : {})
+        }
+      })
+    );
+  }
+}
+
+export function normalizeKnownType(value: string | undefined): KnownTypeFilter | null {
+  const normalized = normalizeToken(value);
+  return isKnownType(normalized) ? normalized : null;
+}
+
+export function normalizeAccessPlane(value: string | undefined): AccessPlaneFilter | null {
+  const normalized = normalizeToken(value);
+  return isAccessPlane(normalized) ? normalized : null;
+}
+
+export function formatProfile(profile: AccessProfile): string {
+  return [
+    `wid=${profile.wid}`,
+    profile.displayName ? `displayName=${profile.displayName}` : undefined,
+    `known=${profile.known}`,
+    `strongestKnownType=${profile.strongestKnownType ?? 'none'}`,
+    `knownTypes=${profile.knownTypes.length > 0 ? profile.knownTypes.join(',') : 'none'}`,
+    `accessPlanes=${profile.accessPlanes.length > 0 ? profile.accessPlanes.join(',') : 'none'}`,
+    `botContact=${profile.isBotContact}`
+  ].filter(Boolean).join('\n');
+}
+
+function formatAccountRow(profile: AccessProfile): string {
+  const label = profile.displayName ? `${profile.displayName} ` : '';
+  return `${label}${profile.wid} planes=${profile.accessPlanes.join(',') || 'none'}`;
+}
+
+function normalizeToken(value: string | undefined): string {
+  return value?.trim().toLowerCase().replace(/-/g, '_') ?? '';
+}
+
+function isKnownType(value: string): value is KnownTypeFilter {
+  return KNOWN_TYPES.includes(value as KnownTypeFilter);
+}
+
+function isAccessPlane(value: string): value is AccessPlaneFilter {
+  return ACCESS_PLANES.includes(value as AccessPlaneFilter);
+}
+
+function toDbPlane(plane: AccessPlaneFilter): KnownAccessPlane {
+  switch (plane) {
+    case 'bot_admin':
+      return KnownAccessPlane.BOT_ADMIN;
+    case 'group_admin':
+      return KnownAccessPlane.GROUP_ADMIN;
+    case 'group_member':
+      return KnownAccessPlane.GROUP_MEMBER;
+  }
+}
+
+function fromDbPlane(plane: KnownAccessPlane): AccessPlane {
+  switch (plane) {
+    case KnownAccessPlane.BOT_ADMIN:
+      return 'bot_admin';
+    case KnownAccessPlane.GROUP_ADMIN:
+      return 'group_admin';
+    case KnownAccessPlane.GROUP_MEMBER:
+      return 'group_member';
+  }
+}
+
+function formatSourceKind(sourceKind: KnownAccessSourceKind): string {
+  return sourceKind.toLowerCase();
+}

@@ -7,6 +7,7 @@ import type {
   DownloadedMedia,
   GroupCapabilities,
   GroupParticipant,
+  KnownContact,
   KnownGroup,
   OutboundSendResult,
   ScheduledEventInput,
@@ -23,6 +24,7 @@ type WhatsappClientLike = {
   on(event: string, listener: (...args: any[]) => void): void;
   sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
   getChats(): Promise<any[]>;
+  getContacts?(): Promise<any[]>;
   getChatById(chatId: string): Promise<any>;
   getContactById?(contactId: string): Promise<any>;
   info?: {
@@ -153,6 +155,23 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         displayName: chat.name ?? 'Unnamed group'
       }))
       .filter((group) => group.chatId.length > 0);
+  }
+
+  async getKnownContacts(): Promise<KnownContact[]> {
+    if (!this.requireClient().getContacts) {
+      return [];
+    }
+    const contacts = await this.requireClient().getContacts?.();
+    if (!contacts) {
+      return [];
+    }
+    return contacts
+      .filter((contact) => Boolean(contact.isMyContact || contact.isMe))
+      .map((contact) => ({
+        wid: contact.id?._serialized ?? contact.id?.user ?? '',
+        displayName: contact.name ?? contact.pushname
+      }))
+      .filter((contact) => contact.wid.length > 0);
   }
 
   async isKnownContact(wid: string): Promise<boolean> {
