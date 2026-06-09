@@ -1,0 +1,89 @@
+import { loadConfig } from './config';
+import { logger } from './logger';
+import { CalendarService } from './calendar/calendarService';
+import { createServer } from './server';
+import { WhatsappWebJsAdapter } from './wa/whatsappAdapter';
+import { MockTransportAdapter, type TransportAdapter } from './wa/transportTypes';
+import { CommandRouter } from './router/commandRouter';
+import { routeReplyOrCommand } from './router/replyRouter';
+import { OwnerManager } from './features/ownerManager/ownerManager';
+import { registerOwnerCommands, parseBareClaim } from './features/ownerManager/commands';
+import { SubownerManager } from './features/subownerManager/subownerManager';
+import { registerSubownerCommands } from './features/subownerManager/commands';
+import { PermissionManager } from './features/permissionManager/permissionManager';
+import { registerPermissionCommands } from './features/permissionManager/commands';
+import { GroupManager } from './features/groupManager/groupManager';
+import { registerGroupCommands } from './features/groupManager/commands';
+import { FeatureManager } from './features/featureManager/featureManager';
+import { registerFeatureCommands } from './features/featureManager/commands';
+import { FlowEngine } from './flows/flowEngine';
+import { PollManager } from './features/polls/pollManager';
+import { registerPollCommands } from './features/polls/commands';
+import { EventManager } from './features/events/eventManager';
+import { registerEventCommands } from './features/events/commands';
+
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const transport: TransportAdapter = config.ENABLE_WHATSAPP_RUNTIME
+    ? new WhatsappWebJsAdapter(config)
+    : new MockTransportAdapter('bot@mock', [{ chatId: 'dev-group@g.us', displayName: 'Dev Group' }]);
+
+  const calendar = new CalendarService(config);
+  const server = createServer({ config, calendar });
+  const router = new CommandRouter();
+  const ownerManager = new OwnerManager(config);
+  const subownerManager = new SubownerManager();
+  const permissionManager = new PermissionManager();
+  const groupManager = new GroupManager();
+  const featureManager = new FeatureManager();
+  const flowEngine = new FlowEngine(transport);
+  const pollManager = new PollManager();
+  const eventManager = new EventManager();
+
+  registerOwnerCommands(router, ownerManager);
+  registerSubownerCommands(router, subownerManager);
+  registerPermissionCommands(router, permissionManager);
+  registerGroupCommands(router, groupManager);
+  registerFeatureCommands(router, featureManager, permissionManager);
+  registerPollCommands(router, pollManager);
+  registerEventCommands({
+    router,
+    events: eventManager,
+    calendar,
+    permissions: permissionManager,
+    flowEngine
+  });
+
+  await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
+  logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');
+
+  await transport.start({
+    onReady: async (botWid) => {
+      await ownerManager.handleBotReady(botWid);
+      await permissionManager.seedDefaults();
+      await featureManager.syncDefinitions();
+    },
+    onMessage: async (message) => {
+      const claimCode = parseBareClaim(message);
+      if (claimCode) {
+        const result = await ownerManager.claimSubowner(claimCode, message.senderWid, true);
+        await transport.sendText(message.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
+        return;
+      }
+      await routeReplyOrCommand({
+        message,
+        commandRouter: router,
+        flowLookup: flowEngine,
+        transport
+      });
+    },
+    onPollVote: async (vote) => {
+      await pollManager.recordVote(vote);
+    }
+  });
+}
+
+void main().catch((error) => {
+  logger.error({ error }, 'Application failed');
+  process.exitCode = 1;
+});
