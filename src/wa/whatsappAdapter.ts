@@ -1,0 +1,227 @@
+import type { AppConfig } from '../config';
+import { logger } from '../logger';
+import { createWhatsappClient } from './clientFactory';
+import { normalizeWhatsAppMessage } from './normalizer';
+import type {
+  DownloadedMedia,
+  GroupCapabilities,
+  GroupParticipant,
+  KnownGroup,
+  OutboundSendResult,
+  PollVoteUpdate,
+  ScheduledEventInput,
+  SendPollConfig,
+  SendTextOptions,
+  TransportAdapter,
+  TransportEventHandlers,
+  TransportFile
+} from './transportTypes';
+
+type WhatsappClientLike = {
+  initialize(): Promise<void>;
+  destroy(): Promise<void>;
+  on(event: string, listener: (...args: any[]) => void): void;
+  sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
+  getChats(): Promise<any[]>;
+  getChatById(chatId: string): Promise<any>;
+  info?: {
+    wid?: {
+      _serialized?: string;
+      user?: string;
+    };
+  };
+};
+
+export class WhatsappWebJsAdapter implements TransportAdapter {
+  private client: WhatsappClientLike | undefined;
+  private handlers: TransportEventHandlers = {};
+  private readonly messageCache = new Map<string, any>();
+
+  constructor(private readonly config: AppConfig) {}
+
+  async start(handlers: TransportEventHandlers): Promise<void> {
+    this.handlers = handlers;
+    this.client = createWhatsappClient(this.config) as WhatsappClientLike;
+
+    this.client.on('qr', (qr: string) => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const qrcode = require('qrcode-terminal') as { generate(value: string, options?: Record<string, unknown>): void };
+      qrcode.generate(qr, { small: true });
+      logger.info('WhatsApp QR received. Scan it with the dedicated bot account.');
+    });
+
+    this.client.on('authenticated', () => {
+      logger.info('WhatsApp client authenticated');
+    });
+
+    this.client.on('ready', async () => {
+      const botWid = await this.getCurrentBotWid();
+      logger.info({ botWid }, 'WhatsApp client ready');
+      await this.handlers.onReady?.(botWid);
+    });
+
+    this.client.on('disconnected', async (reason: string) => {
+      logger.warn({ reason }, 'WhatsApp client disconnected');
+      await this.handlers.onDisconnected?.(reason);
+    });
+
+    this.client.on('message', async (message: any) => {
+      const normalized = normalizeWhatsAppMessage(message);
+      this.messageCache.set(normalized.id, message);
+      await this.handlers.onMessage?.(normalized);
+    });
+
+    this.client.on('vote_update', async (vote: any) => {
+      const normalizedVote = normalizePollVote(vote);
+      if (normalizedVote) {
+        await this.handlers.onPollVote?.(normalizedVote);
+      }
+    });
+
+    await this.client.initialize();
+  }
+
+  async stop(): Promise<void> {
+    await this.client?.destroy();
+    this.client = undefined;
+  }
+
+  async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
+    const sent = await this.requireClient().sendMessage(chatId, text, {
+      quotedMessageId: options?.quotedMessageId
+    });
+    return { messageId: sent?.id?._serialized };
+  }
+
+  async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const wwebjs = require('whatsapp-web.js') as { Poll?: new (...args: any[]) => unknown };
+    const pollContent = wwebjs.Poll
+      ? new wwebjs.Poll(question, options, {
+          allowMultipleAnswers: config?.allowMultipleAnswers
+        })
+      : `${question}\n\n${options.map((option, index) => `${index + 1}) ${option}`).join('\n')}`;
+    const sent = await this.requireClient().sendMessage(chatId, pollContent);
+    return { messageId: sent?.id?._serialized };
+  }
+
+  async sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult> {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const wwebjs = require('whatsapp-web.js') as {
+      MessageMedia: new (mimeType: string, data: string, filename?: string) => unknown;
+    };
+    if (!file.buffer) {
+      throw new Error('sendDocument currently requires an in-memory buffer. File path support can be added in the adapter.');
+    }
+    const media = new wwebjs.MessageMedia(file.mimeType, file.buffer.toString('base64'), file.filename);
+    const sent = await this.requireClient().sendMessage(chatId, media, {
+      sendMediaAsDocument: true,
+      quotedMessageId: options?.quotedMessageId
+    });
+    return { messageId: sent?.id?._serialized };
+  }
+
+  async downloadMedia(messageId: string): Promise<DownloadedMedia | null> {
+    const message = this.messageCache.get(messageId);
+    if (!message?.downloadMedia) {
+      return null;
+    }
+    const media = await message.downloadMedia();
+    if (!media?.data || !media.mimetype) {
+      return null;
+    }
+    return {
+      filename: media.filename,
+      mimeType: media.mimetype,
+      buffer: Buffer.from(media.data, 'base64')
+    };
+  }
+
+  async getCurrentBotWid(): Promise<string> {
+    const wid = this.requireClient().info?.wid;
+    return wid?._serialized ?? (wid?.user ? `${wid.user}@c.us` : '');
+  }
+
+  async getKnownGroups(): Promise<KnownGroup[]> {
+    const chats = await this.requireClient().getChats();
+    return chats
+      .filter((chat) => Boolean(chat.isGroup))
+      .map((chat) => ({
+        chatId: chat.id?._serialized ?? chat.id?.id ?? '',
+        displayName: chat.name ?? 'Unnamed group'
+      }))
+      .filter((group) => group.chatId.length > 0);
+  }
+
+  async getGroupParticipants(chatId: string): Promise<GroupParticipant[]> {
+    const chat = await this.requireClient().getChatById(chatId);
+    return (chat.participants ?? []).map((participant: any) => ({
+      wid: participant.id?._serialized ?? participant.id?.user ?? '',
+      displayName: participant.name,
+      isAdmin: Boolean(participant.isAdmin),
+      isSuperAdmin: Boolean(participant.isSuperAdmin)
+    }));
+  }
+
+  async getGroupCapabilities(chatId: string): Promise<GroupCapabilities> {
+    const botWid = await this.getCurrentBotWid();
+    const participants = await this.getGroupParticipants(chatId);
+    const botParticipant = participants.find((participant) => participant.wid === botWid);
+    const botIsAdmin = Boolean(botParticipant?.isAdmin || botParticipant?.isSuperAdmin);
+
+    return {
+      botIsMember: Boolean(botParticipant),
+      botIsAdmin,
+      canSend: Boolean(botParticipant),
+      canChangeInfo: botIsAdmin,
+      canAddMembers: botIsAdmin,
+      canRemoveMembers: botIsAdmin,
+      canPromoteDemote: botIsAdmin
+    };
+  }
+
+  async removeParticipant(chatId: string, participantWid: string): Promise<void> {
+    const chat = await this.requireClient().getChatById(chatId);
+    await chat.removeParticipants([participantWid]);
+  }
+
+  async setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    const chat = await this.requireClient().getChatById(chatId);
+    await chat.setMessagesAdminsOnly(enabled);
+  }
+
+  async setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    const chat = await this.requireClient().getChatById(chatId);
+    await chat.setInfoAdminsOnly(enabled);
+  }
+
+  async revokeGroupInvite(chatId: string): Promise<string | null> {
+    const chat = await this.requireClient().getChatById(chatId);
+    if (!chat.revokeInvite) {
+      return null;
+    }
+    return chat.revokeInvite();
+  }
+
+  async sendScheduledEvent(_chatId: string, _event: ScheduledEventInput): Promise<OutboundSendResult | null> {
+    // TODO: Wire this once whatsapp-web.js exposes stable scheduled-event support.
+    return null;
+  }
+
+  private requireClient(): WhatsappClientLike {
+    if (!this.client) {
+      throw new Error('WhatsApp client has not been started');
+    }
+    return this.client;
+  }
+}
+
+function normalizePollVote(vote: any): PollVoteUpdate | null {
+  const pollWaMsgId = vote?.parentMessage?.id?._serialized ?? vote?.pollCreationMessageKey?._serialized;
+  const voterWid = vote?.sender?.id?._serialized ?? vote?.voter ?? vote?.sender;
+  const selectedOptionIds = vote?.selectedOptions?.map((option: any) => String(option.id ?? option)) ?? [];
+  if (!pollWaMsgId || !voterWid) {
+    return null;
+  }
+  return { pollWaMsgId, voterWid, selectedOptionIds };
+}
