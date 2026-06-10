@@ -248,8 +248,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (!this.requireClient().getContactById) {
       return false;
     }
-    const contact = await this.requireClient().getContactById?.(wid);
-    return Boolean(contact?.isMyContact || contact?.isMe);
+    try {
+      const contact = await this.requireClient().getContactById?.(wid);
+      return Boolean(contact?.isMyContact || contact?.isMe);
+    } catch (error) {
+      logger.debug({ error, wid }, 'Unable to resolve WhatsApp contact');
+      return false;
+    }
   }
 
   async getGroupParticipants(chatId: string): Promise<GroupParticipant[]> {

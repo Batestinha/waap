@@ -129,6 +129,25 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('treats failed contact lookups as not known contacts', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getContactByIdResult = new Error('lookup failed');
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const loggerDebug = vi.spyOn(logger, 'debug').mockImplementation(() => undefined);
+
+    try {
+      await adapter.start({});
+
+      await expect(adapter.isKnownContact('user@lid')).resolves.toBe(false);
+      expect(loggerDebug).toHaveBeenCalledWith(
+        { error: fake.client.getContactByIdResult, wid: 'user@lid' },
+        'Unable to resolve WhatsApp contact'
+      );
+    } finally {
+      loggerDebug.mockRestore();
+    }
+  });
+
   it('validates poll content from runtime poll limits when they are exposed', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -198,6 +217,7 @@ class FakeWhatsappClient {
   readonly listeners = new Map<string, (...args: any[]) => unknown>();
   readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown> }> = [];
   readonly info = { wid: { _serialized: 'owner@c.us' } };
+  getContactByIdResult: unknown = { isMyContact: true };
   readonly pupPage = {
     evaluate: async <T>(pageFunction: () => T | Promise<T>): Promise<T> => pageFunction()
   };
@@ -229,6 +249,13 @@ class FakeWhatsappClient {
 
   async getChatById(): Promise<unknown> {
     return { participants: [] };
+  }
+
+  async getContactById(): Promise<unknown> {
+    if (this.getContactByIdResult instanceof Error) {
+      throw this.getContactByIdResult;
+    }
+    return this.getContactByIdResult;
   }
 }
 
