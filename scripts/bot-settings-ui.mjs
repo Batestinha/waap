@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,6 +10,8 @@ const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..');
 const envPath = path.join(repoRoot, '.env');
 const exampleEnvPath = path.join(repoRoot, '.env.example');
+const logDir = path.join(repoRoot, 'logs');
+const logPath = process.env.BOT_SETTINGS_LOG_PATH || path.join(logDir, 'bot-settings.log');
 const host = process.env.BOT_SETTINGS_HOST || '127.0.0.1';
 const port = Number.parseInt(process.env.BOT_SETTINGS_PORT || '3100', 10);
 const maxBodyBytes = 64 * 1024;
@@ -93,6 +95,7 @@ function currentState() {
       startedAt: botStartedAt,
       exit: botExit
     },
+    logPath,
     logs: logs.join('')
   };
 }
@@ -288,8 +291,20 @@ function normalizePhoneNumber(raw) {
 function appendLog(message) {
   const text = message.endsWith('\n') ? message : `${message}\n`;
   logs.push(text);
+  appendDiskLog(text);
   while (logs.length > logLimit) {
     logs.shift();
+  }
+}
+
+function appendDiskLog(text) {
+  try {
+    mkdirSync(path.dirname(logPath), { recursive: true });
+    appendFileSync(logPath, text, 'utf8');
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    const fallback = `[settings-ui] failed to write log file ${logPath}: ${detail}\n`;
+    logs.push(fallback);
   }
 }
 
