@@ -9,6 +9,7 @@ import { IdentityAccessService, type AccessPlane } from '../../authz/accessPlane
 import { KnownAccountService, type KnownAccountType } from '../../authz/knownAccounts';
 import type { TransportAdapter } from '../../wa/transportTypes';
 import { UserLabelService, formatUserLabel } from '../../identity/userLabel';
+import { IdentityResolver } from '../../identity/identityResolver';
 
 export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
 export const ACCESS_PLANES = ['bot_admin', 'group_admin', 'group_member'] as const;
@@ -42,16 +43,18 @@ export class AccessManager {
   private readonly access: IdentityAccessService;
   private readonly knownAccounts: KnownAccountService;
   private readonly userLabels: UserLabelService;
+  private readonly identityResolver: IdentityResolver;
 
   constructor(private readonly db: PrismaClient = prisma) {
     this.access = new IdentityAccessService(db);
     this.knownAccounts = new KnownAccountService(db, this.access);
     this.userLabels = new UserLabelService(db);
+    this.identityResolver = new IdentityResolver(db);
   }
 
   async profile(input: AccessProfileInput): Promise<AccessProfile> {
     const [identity, classification, isBotContact] = await Promise.all([
-      this.db.waIdentity.findUnique({ where: { wid: input.wid } }),
+      this.identityResolver.findByWid(input.wid),
       this.knownAccounts.classify(input),
       input.transport ? input.transport.isKnownContact(input.wid) : Promise.resolve(false)
     ]);
@@ -98,31 +101,36 @@ export class AccessManager {
   }
 
   async sourceLines(wid: string): Promise<string[]> {
-    const identity = await this.db.waIdentity.findUnique({
-      where: { wid },
-      include: {
-        subowner: true,
-        accessRecords: {
-          include: { scope: true, group: true },
-          orderBy: [{ active: 'desc' }, { lastSeenAt: 'desc' }]
-        },
-        roleAssignments: {
-          include: { role: true, scope: true },
-          orderBy: { createdAt: 'desc' }
-        },
-        permissionOverrides: {
-          include: { permission: true, scope: true },
-          orderBy: { createdAt: 'desc' }
-        }
-      }
-    });
+    const identityBase = await this.identityResolver.findByWid(wid);
+    const identity = identityBase
+      ? await this.db.waIdentity.findUnique({
+          where: { id: identityBase.id },
+          include: {
+            subowner: true,
+            aliases: { select: { wid: true } },
+            accessRecords: {
+              include: { scope: true, group: true },
+              orderBy: [{ active: 'desc' }, { lastSeenAt: 'desc' }]
+            },
+            roleAssignments: {
+              include: { role: true, scope: true },
+              orderBy: { createdAt: 'desc' }
+            },
+            permissionOverrides: {
+              include: { permission: true, scope: true },
+              orderBy: { createdAt: 'desc' }
+            }
+          }
+        })
+      : null;
 
     if (!identity) {
       return [];
     }
 
     const lines: string[] = [];
-    const owner = await this.db.botInstance.findFirst({ where: { boundWid: wid } });
+    const candidateWids = [...new Set([wid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])];
+    const owner = await this.db.botInstance.findFirst({ where: { boundWid: { in: candidateWids } } });
     if (owner) {
       lines.push(`active bot_admin via owner botInstance=${owner.id}`);
     }
@@ -320,7 +328,7 @@ export class AccessManager {
       return true;
     }
 
-    const identity = await this.db.waIdentity.findUnique({ where: { wid } });
+    const identity = await this.identityResolver.findByWid(wid);
     if (!identity) {
       return false;
     }

@@ -1,7 +1,7 @@
 import { KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { TransportAdapter } from '../wa/transportTypes';
-import { IdentityRepository } from '../features/ownerManager/identityRepository';
+import { IdentityResolver } from '../identity/identityResolver';
 import { IdentityAccessService, type AccessPlane } from './accessPlanes';
 
 export type KnownAccountType = 'bot_admin' | 'bot_group' | 'bot_contact';
@@ -14,14 +14,14 @@ export interface KnownAccountClassification {
 
 export class KnownAccountService {
   private readonly access: IdentityAccessService;
-  private readonly identities: IdentityRepository;
+  private readonly identityResolver: IdentityResolver;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     access?: IdentityAccessService
   ) {
     this.access = access ?? new IdentityAccessService(db);
-    this.identities = new IdentityRepository(db);
+    this.identityResolver = new IdentityResolver(db);
   }
 
   async classify(input: {
@@ -56,7 +56,7 @@ export class KnownAccountService {
   }
 
   private async hasManagedGroupRecord(wid: string, groupId?: string | undefined): Promise<boolean> {
-    const identity = await this.identities.findByWid(wid);
+    const identity = await this.identityResolver.findByWid(wid);
     if (!identity) {
       return false;
     }

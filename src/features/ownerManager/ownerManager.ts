@@ -10,6 +10,7 @@ import type { TransportAdapter } from '../../wa/transportTypes';
 import type { DecisionPollLock } from '../decisionPolls/decisionPollManager';
 import { formatUserLabel } from '../../identity/userLabel';
 import { actorIdentityWids, type ActorIdentityRef } from '../../identity/messageActor';
+import { IdentityResolver } from '../../identity/identityResolver';
 
 const SESSION_MINUTES = 5;
 const SESSION_MAX_ATTEMPTS = 3;
@@ -42,6 +43,7 @@ export interface ClaimSubownerResult {
 
 export class OwnerManager {
   private readonly identities: IdentityRepository;
+  private readonly identityResolver: IdentityResolver;
   private readonly access: IdentityAccessService;
 
   constructor(
@@ -50,6 +52,7 @@ export class OwnerManager {
     private readonly audit: AuditLogger = new PrismaAuditLogger(db)
   ) {
     this.identities = new IdentityRepository(db);
+    this.identityResolver = new IdentityResolver(db);
     this.access = new IdentityAccessService(db);
   }
 
@@ -140,7 +143,7 @@ export class OwnerManager {
 
   async assertBoundOwner(actor: ActorIdentityRef): Promise<void> {
     const ownerWid = await this.getOwnerWid();
-    if (!ownerWid || !(await this.actorWidsMatchStoredWid(actorIdentityWids(actor), ownerWid))) {
+    if (!ownerWid || !(await this.identityResolver.matches(actor, ownerWid))) {
       throw new Error('Only the bound owner account can run this owner-manager command.');
     }
   }
@@ -148,7 +151,7 @@ export class OwnerManager {
   async assertOwnerActor(actor: ActorIdentityRef): Promise<string> {
     const wids = actorIdentityWids(actor);
     const ownerWid = await this.getOwnerWid();
-    if (ownerWid && await this.actorWidsMatchStoredWid(wids, ownerWid)) {
+    if (ownerWid && await this.identityResolver.matches(actor, ownerWid)) {
       return ownerWid;
     }
 
@@ -166,23 +169,6 @@ export class OwnerManager {
     }
 
     throw new Error('Only the bound owner account or active subowners can run this owner-manager command.');
-  }
-
-  private async actorWidsMatchStoredWid(actorWids: string[], storedWid: string): Promise<boolean> {
-    if (actorWids.includes(storedWid)) {
-      return true;
-    }
-    const storedIdentity = await this.identities.findByWid(storedWid);
-    if (!storedIdentity) {
-      return false;
-    }
-    for (const actorWid of actorWids) {
-      const actorIdentity = await this.identities.findByWid(actorWid);
-      if (actorIdentity?.id === storedIdentity.id) {
-        return true;
-      }
-    }
-    return false;
   }
 
   async listOwnerDecisionRecipientWids(): Promise<string[]> {

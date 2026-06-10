@@ -40,6 +40,7 @@ import { registerTagCommands } from './features/tags/commands';
 import { IdentityAccessService } from './authz/accessPlanes';
 import { KnownAccountService, type KnownAccountClassification } from './authz/knownAccounts';
 import { actorMatchesWid, messageWithActor, resolveMessageActor } from './identity/messageActor';
+import { IdentityResolver } from './identity/identityResolver';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -67,6 +68,7 @@ async function main(): Promise<void> {
   const moderationManager = new ModerationManager();
   const tagManager = new TagManager();
   const identityAccess = new IdentityAccessService();
+  const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
   let botJobWorker: ReturnType<typeof createBotJobWorker> | undefined;
 
@@ -177,7 +179,7 @@ async function main(): Promise<void> {
         actorMessage.fromMe &&
         actorMessage.context === 'private' &&
         actorMatchesWid(actor, ownerWid) &&
-        (message.chatId === message.senderWid || message.chatId === ownerWid);
+        (message.chatId === message.senderWid || await identityResolver.matches(message.chatId, ownerWid));
       if (await observePrivateDecisionPollReply(actorMessage)) {
         return;
       }

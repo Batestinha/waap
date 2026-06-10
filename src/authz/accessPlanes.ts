@@ -7,6 +7,7 @@ import {
 } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { IdentityRepository } from '../features/ownerManager/identityRepository';
+import { IdentityResolver } from '../identity/identityResolver';
 import type { GroupParticipant } from '../wa/transportTypes';
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
@@ -27,9 +28,11 @@ const MANAGED_GROUP_SOURCE_KINDS = [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, K
 
 export class IdentityAccessService {
   private readonly identities: IdentityRepository;
+  private readonly identityResolver: IdentityResolver;
 
   constructor(private readonly db: PrismaClient = prisma) {
     this.identities = new IdentityRepository(db);
+    this.identityResolver = new IdentityResolver(db);
   }
 
   async isDirectlyKnown(wid: string): Promise<boolean> {
@@ -52,7 +55,7 @@ export class IdentityAccessService {
     groupId?: string | undefined;
   }): Promise<AccessPlane[]> {
     const planes = new Set<AccessPlane>();
-    const identityBase = await this.identities.findByWid(input.wid);
+    const identityBase = await this.identityResolver.findByWid(input.wid);
     const identity = identityBase
       ? await this.db.waIdentity.findUnique({
           where: { id: identityBase.id },
@@ -277,7 +280,7 @@ export class IdentityAccessService {
   }
 
   async deactivateBotAdmin(input: { wid: string; sourceKind: typeof KnownAccessSourceKind.SUBOWNER }): Promise<void> {
-    const identity = await this.identities.findByWid(input.wid);
+    const identity = await this.identityResolver.findByWid(input.wid);
     if (!identity) {
       return;
     }

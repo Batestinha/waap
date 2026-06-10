@@ -4,19 +4,22 @@ import { IdentityRepository } from '../ownerManager/identityRepository';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { formatUserLabel } from '../../identity/userLabel';
+import { IdentityResolver } from '../../identity/identityResolver';
 
 export class TagManager {
   private readonly identities: IdentityRepository;
+  private readonly identityResolver: IdentityResolver;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db)
   ) {
     this.identities = new IdentityRepository(db);
+    this.identityResolver = new IdentityResolver(db);
   }
 
   async list(targetWid: string, scopeId: string): Promise<string[]> {
-    const target = await this.db.waIdentity.findUnique({ where: { wid: targetWid } });
+    const target = await this.identityResolver.findByWid(targetWid);
     if (!target) {
       return [];
     }
@@ -63,7 +66,7 @@ export class TagManager {
   async revoke(input: { actorWid: string; targetWid: string; scopeId: string; key: string }): Promise<number> {
     const [actor, target] = await Promise.all([
       this.identities.ensureIdentity(input.actorWid),
-      this.db.waIdentity.findUnique({ where: { wid: input.targetWid } })
+      this.identityResolver.findByWid(input.targetWid)
     ]);
     if (!target) {
       return 0;

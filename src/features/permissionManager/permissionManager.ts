@@ -7,9 +7,11 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import { PolicyEngine } from '../../authz/policyEngine';
 import { IdentityAccessService } from '../../authz/accessPlanes';
 import { formatUserLabel } from '../../identity/userLabel';
+import { IdentityResolver } from '../../identity/identityResolver';
 
 export class PermissionManager {
   private readonly identities: IdentityRepository;
+  private readonly identityResolver: IdentityResolver;
   private readonly policy: PolicyEngine;
   private readonly access: IdentityAccessService;
 
@@ -18,6 +20,7 @@ export class PermissionManager {
     private readonly audit: AuditLogger = new PrismaAuditLogger(db)
   ) {
     this.identities = new IdentityRepository(db);
+    this.identityResolver = new IdentityResolver(db);
     this.policy = new PolicyEngine(db);
     this.access = new IdentityAccessService(db);
   }
@@ -119,7 +122,7 @@ export class PermissionManager {
     const scopeId = input.scopeId ?? (await this.ensureGlobalScope(input.actorWid));
     const [actor, target, role] = await Promise.all([
       this.identities.ensureIdentity(input.actorWid),
-      this.db.waIdentity.findUnique({ where: { wid: input.targetWid } }),
+      this.identityResolver.findByWid(input.targetWid),
       this.db.role.findUnique({ where: { name: input.roleName } })
     ]);
     if (!target || !role) {

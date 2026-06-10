@@ -4,6 +4,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { IdentityRepository } from '../ownerManager/identityRepository';
 import { IdentityAccessService } from '../../authz/accessPlanes';
+import { IdentityResolver } from '../../identity/identityResolver';
 
 export interface RevokeSubownerResult {
   ok: boolean;
@@ -12,6 +13,7 @@ export interface RevokeSubownerResult {
 
 export class SubownerManager {
   private readonly identities: IdentityRepository;
+  private readonly identityResolver: IdentityResolver;
   private readonly access: IdentityAccessService;
 
   constructor(
@@ -19,14 +21,18 @@ export class SubownerManager {
     private readonly audit: AuditLogger = new PrismaAuditLogger(db)
   ) {
     this.identities = new IdentityRepository(db);
+    this.identityResolver = new IdentityResolver(db);
     this.access = new IdentityAccessService(db);
   }
 
   async isActiveSubowner(wid: string): Promise<boolean> {
-    const identity = await this.db.waIdentity.findUnique({
-      where: { wid },
-      include: { subowner: true }
-    });
+    const identityBase = await this.identityResolver.findByWid(wid);
+    const identity = identityBase
+      ? await this.db.waIdentity.findUnique({
+          where: { id: identityBase.id },
+          include: { subowner: true }
+        })
+      : null;
     return identity?.subowner?.status === 'ACTIVE';
   }
 
@@ -52,17 +58,20 @@ export class SubownerManager {
   async revokeSubowner(revokerWid: string, targetWid: string, confirmed: boolean): Promise<RevokeSubownerResult> {
     await this.assertSubowner(revokerWid);
     const revoker = await this.identities.ensureIdentity(revokerWid);
-    const target = await this.db.waIdentity.findUnique({
-      where: { wid: targetWid },
-      include: { subowner: true }
-    });
+    const targetBase = await this.identityResolver.findByWid(targetWid);
+    const target = targetBase
+      ? await this.db.waIdentity.findUnique({
+          where: { id: targetBase.id },
+          include: { subowner: true }
+        })
+      : null;
 
     if (!target?.subowner || target.subowner.status !== 'ACTIVE') {
       return { ok: false, reason: 'Target is not an active subowner.' };
     }
 
     const activeCount = await this.db.subowner.count({ where: { status: 'ACTIVE' } });
-    const isSelf = revokerWid === targetWid;
+    const isSelf = await this.identityResolver.matches(revokerWid, targetWid);
     if (isSelf && activeCount > 1) {
       return { ok: false, reason: 'A subowner cannot revoke themselves while other subowners exist.' };
     }

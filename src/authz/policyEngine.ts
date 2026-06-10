@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { canActorTarget } from './roleHierarchy';
-import { IdentityRepository } from '../features/ownerManager/identityRepository';
+import { IdentityResolver } from '../identity/identityResolver';
 
 export interface PolicySnapshot {
   actorWid: string;
@@ -69,10 +69,10 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
 }
 
 export class PolicyEngine {
-  private readonly identities: IdentityRepository;
+  private readonly identityResolver: IdentityResolver;
 
   constructor(private readonly db: PrismaClient = prisma) {
-    this.identities = new IdentityRepository(db);
+    this.identityResolver = new IdentityResolver(db);
   }
 
   async explain(input: {
@@ -84,7 +84,7 @@ export class PolicyEngine {
     botCapabilityOk?: boolean | undefined;
     targetWid?: string | undefined;
   }): Promise<PolicyDecision> {
-    const actorBase = await this.identities.findByWid(input.actorWid);
+    const actorBase = await this.identityResolver.findByWid(input.actorWid);
     const actor = actorBase
       ? await this.db.waIdentity.findUnique({
           where: { id: actorBase.id },
@@ -104,7 +104,7 @@ export class PolicyEngine {
     }
 
     const actorWids = unique([input.actorWid, actor.wid, ...actor.aliases.map((alias) => alias.wid)]);
-    const targetBase = input.targetWid ? await this.identities.findByWid(input.targetWid) : null;
+    const targetBase = input.targetWid ? await this.identityResolver.findByWid(input.targetWid) : null;
 
     const [featureInstance, overrides, assignments, target, ownerBinding] = await Promise.all([
       input.featureId
