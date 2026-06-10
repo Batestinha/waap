@@ -147,7 +147,7 @@ Use `/gm discover` to cache adapter-known groups, `/gm add-group` from a group t
 
 ## Features And Permissions
 
-Each feature has a manifest declaring ID, version, commands, required permissions, required bot capabilities, config schema, dangerous actions, and jobs. Feature config is direct-scope in the MVP; full scope-tree inheritance is a TODO.
+Each feature has a manifest declaring ID, version, commands, required permissions, required bot capabilities, config schema, dangerous actions, and jobs. Feature config inherits through the scope tree from parent to child, with more specific scopes overriding parent keys.
 
 RBAC roles include `subowner`, `scope_admin`, `group_sudoer`, `event_manager`, `gallery_curator`, `poll_manager`, `moderator`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including feature state, permissions, bot capability, and role hierarchy.
 
@@ -225,7 +225,6 @@ Do not paste secrets into group chats. Rotate `SECRET_ENCRYPTION_KEY` carefully 
 
 ## Roadmap
 
-- Full scope-tree feature config inheritance.
 - Production KMS/Vault secret provider.
 - Complete Piwigo upload worker with staged-file lookup.
 - Poll finalization policies: plurality, top N, quorum, creator tiebreak, manual finalize.
