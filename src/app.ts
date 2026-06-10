@@ -7,7 +7,7 @@ import { MockTransportAdapter, type TransportAdapter } from './wa/transportTypes
 import { CommandRouter } from './router/commandRouter';
 import { routeReplyOrCommand } from './router/replyRouter';
 import { registerHelpCommand } from './router/help';
-import { OwnerManager } from './features/ownerManager/ownerManager';
+import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from './features/ownerManager/ownerManager';
 import { registerOwnerCommands, parseBareClaim } from './features/ownerManager/commands';
 import { SubownerManager } from './features/subownerManager/subownerManager';
 import { registerSubownerCommands } from './features/subownerManager/commands';
@@ -22,7 +22,8 @@ import { registerFeatureCommands } from './features/featureManager/commands';
 import { FlowEngine } from './flows/flowEngine';
 import { PollManager } from './features/polls/pollManager';
 import { registerPollCommands } from './features/polls/commands';
-import { DecisionPollManager } from './features/decisionPolls/decisionPollManager';
+import { DecisionPollManager, type DecisionPollLock } from './features/decisionPolls/decisionPollManager';
+import { DecisionPollLockDispatcher } from './features/decisionPolls/decisionPollLockDispatcher';
 import { EventManager } from './features/events/eventManager';
 import { registerEventCommands } from './features/events/commands';
 import { GalleryManager } from './features/gallery/galleryManager';
@@ -52,6 +53,7 @@ async function main(): Promise<void> {
   const flowEngine = new FlowEngine(transport);
   const pollManager = new PollManager();
   const decisionPollManager = new DecisionPollManager();
+  const decisionPollLocks = new DecisionPollLockDispatcher();
   const eventManager = new EventManager();
   const galleryManager = new GalleryManager(config);
   const moderationManager = new ModerationManager();
@@ -59,8 +61,28 @@ async function main(): Promise<void> {
   const identityAccess = new IdentityAccessService();
   const knownAccounts = new KnownAccountService();
 
+  const dispatchDecisionPollLock = async (
+    lock: DecisionPollLock,
+    activeTransport: TransportAdapter = transport
+  ): Promise<boolean> => {
+    const handled = await decisionPollLocks.dispatch(lock, activeTransport);
+    if (!handled) {
+      logger.warn({
+        decisionPollId: lock.decisionPollId,
+        purpose: lock.purpose,
+        subjectType: lock.subjectType,
+        subjectId: lock.subjectId
+      }, 'No decision poll lock handler registered');
+    }
+    return handled;
+  };
+
+  decisionPollLocks.register(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
+    ownerManager.handleDecisionPollLock(lock, activeTransport)
+  );
+
   registerHelpCommand(router);
-  registerOwnerCommands(router, ownerManager, decisionPollManager);
+  registerOwnerCommands(router, ownerManager, decisionPollManager, dispatchDecisionPollLock);
   registerSubownerCommands(router, subownerManager);
   registerAccessCommands(router, accessManager);
   registerPermissionCommands(router, permissionManager);
@@ -144,9 +166,7 @@ async function main(): Promise<void> {
         commandRouter: router,
         flowLookup: flowEngine,
         decisionPolls: decisionPollManager,
-        onDecisionPollLock: async (lock) => {
-          await ownerManager.handleDecisionPollLock(lock, transport);
-        },
+        onDecisionPollLock: dispatchDecisionPollLock,
         transport
       });
     },
@@ -154,7 +174,7 @@ async function main(): Promise<void> {
       const decision = await decisionPollManager.observeVote(vote, transport);
       if (decision.handled) {
         if (decision.locked) {
-          await ownerManager.handleDecisionPollLock(decision.lock, transport);
+          await dispatchDecisionPollLock(decision.lock);
         }
         return;
       }

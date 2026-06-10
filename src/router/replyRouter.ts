@@ -14,7 +14,7 @@ export async function routeReplyOrCommand(input: {
   commandRouter: CommandRouter;
   flowLookup?: ActiveFlowLookup;
   decisionPolls?: DecisionPollManager | undefined;
-  onDecisionPollLock?: ((lock: DecisionPollLock) => Promise<void> | void) | undefined;
+  onDecisionPollLock?: ((lock: DecisionPollLock) => Promise<unknown> | unknown) | undefined;
   transport: TransportAdapter;
   scopeId?: string | undefined;
 }): Promise<void> {

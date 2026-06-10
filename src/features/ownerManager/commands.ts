@@ -2,13 +2,15 @@ import { PollSelectionRule } from '@prisma/client';
 import type { CommandRouter } from '../../router/commandRouter';
 import type { NormalizedMessage, TransportAdapter } from '../../wa/transportTypes';
 import type { DecisionPollManager } from '../decisionPolls/decisionPollManager';
+import type { DecisionPollLockHandler } from '../decisionPolls/decisionPollLockDispatcher';
 import { isOtpCode } from './otp';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, type OwnerManager } from './ownerManager';
 
 export function registerOwnerCommands(
   router: CommandRouter,
   ownerManager: OwnerManager,
-  decisionPolls: DecisionPollManager
+  decisionPolls: DecisionPollManager,
+  onDecisionPollLock: DecisionPollLockHandler
 ): void {
   router.register('om', 'new-owner', {
     plane: 'system',
@@ -108,7 +110,7 @@ export function registerOwnerCommands(
     if (!result.locked) {
       return { handled: true, text: 'That owner authentication session is no longer awaiting a decision.' };
     }
-    await ownerManager.handleDecisionPollLock(result.lock, transport);
+    await onDecisionPollLock(result.lock, transport);
     return { handled: true, text: 'Approved. OTP sent to requester.' };
   });
 
@@ -144,7 +146,7 @@ export function registerOwnerCommands(
     if (!result.locked) {
       return { handled: true, text: 'That owner authentication session is no longer awaiting a decision.' };
     }
-    await ownerManager.handleDecisionPollLock(result.lock, transport);
+    await onDecisionPollLock(result.lock, transport);
     return { handled: true, text: 'Refused.' };
   });
 
@@ -180,7 +182,7 @@ export function registerOwnerCommands(
     if (!result.locked) {
       return { handled: true, text: 'That owner authentication session is no longer awaiting a decision.' };
     }
-    await ownerManager.handleDecisionPollLock(result.lock, transport);
+    await onDecisionPollLock(result.lock, transport);
     return { handled: true, text: 'Blocked.' };
   });
 

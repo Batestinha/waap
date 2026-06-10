@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { PollSelectionRule } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { CommandRouter } from '../src/router/commandRouter';
+import { parseCommand } from '../src/router/commandParser';
 import {
   buildOwnerDecisionPollQuestion,
-  formatOwnerOnboardingRequester
+  formatOwnerOnboardingRequester,
+  registerOwnerCommands
 } from '../src/features/ownerManager/commands';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
 
@@ -45,6 +49,48 @@ describe('owner manager commands', () => {
         'If the poll choice is not detected, reply /om accept session-1, /om refuse session-1, or /om block session-1.'
       ].join('\n')
     );
+  });
+
+  it('routes deterministic owner decisions through the generic decision lock sink', async () => {
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: true })
+    } as never);
+    const transport = new MockTransportAdapter();
+    const lock = {
+      decisionPollId: 'decision-poll-1',
+      purpose: 'owner.onboarding',
+      subjectType: 'OwnerOtpSession',
+      subjectId: 'session-1',
+      voterWid: 'owner@c.us',
+      selectedOptions: [{ id: 'approve', label: 'Approve', number: 1 }],
+      selectionRule: PollSelectionRule.SINGLE
+    };
+    const decisionPolls = {
+      lockBySubject: vi.fn().mockResolvedValue({ handled: true, locked: true, lock })
+    };
+    const lockSink = vi.fn().mockResolvedValue(true);
+
+    registerOwnerCommands(router, {} as never, decisionPolls as never, lockSink);
+
+    const command = parseCommand('/om accept session-1');
+    if (!command) {
+      throw new Error('expected command');
+    }
+    await router.route({
+      message: messageFor('owner@c.us'),
+      command,
+      transport
+    });
+
+    expect(decisionPolls.lockBySubject).toHaveBeenCalledWith({
+      purpose: 'owner.onboarding',
+      subjectId: 'session-1',
+      voterWid: 'owner@c.us',
+      optionIds: ['approve'],
+      transport,
+      source: 'command'
+    });
+    expect(lockSink).toHaveBeenCalledWith(lock, transport);
   });
 });
 
