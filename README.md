@@ -231,6 +231,14 @@ npm run deps:update
 
 The updater exits without changes when dependencies are current. When updates are available, it creates a backup first, then runs `npm install <package>@<wanted>` for each reported package so `package.json` and `package-lock.json` stay in sync. Review and test the resulting diff before deploying.
 
+Run automatic dependency update checks as a separate supervised process:
+
+```bash
+npm run deps:update:scheduler
+```
+
+The dependency update scheduler checks on startup by default, then every `DEPENDENCY_UPDATE_INTERVAL_MINUTES`. It uses the same updater path, so any detected update is preceded by a successful backup.
+
 ## Testing
 
 ```bash
