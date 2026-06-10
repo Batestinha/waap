@@ -1,5 +1,5 @@
 import type { CommandRouter } from '../../router/commandRouter';
-import type { NormalizedMessage } from '../../wa/transportTypes';
+import type { NormalizedMessage, TransportAdapter } from '../../wa/transportTypes';
 import { isOtpCode } from './otp';
 import type { OwnerManager } from './ownerManager';
 
@@ -44,10 +44,16 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
 
     const { session } = result;
     const ownerRecipients = await ownerManager.listOwnerDecisionRecipientWids();
+    const requesterLabel = await formatOwnerOnboardingRequester(message, transport);
+    const pollQuestion = buildOwnerDecisionPollQuestion({
+      requesterLabel,
+      requesterWid: message.senderWid,
+      sessionId: session.sessionId
+    });
     for (const recipientWid of ownerRecipients) {
       const poll = await transport.sendPoll(
         recipientWid,
-        `New subowner authentication session started by ${message.senderWid}\nSession: ${session.sessionId}`,
+        pollQuestion,
         ['Approve', 'Refuse', 'Block'],
         { allowMultipleAnswers: false }
       );
@@ -223,4 +229,56 @@ export function parseBareClaim(message: NormalizedMessage): string | null {
   }
   const claimMatch = body.match(/^\/claim\s+(\d{9})$/i);
   return claimMatch?.[1] ?? null;
+}
+
+export async function formatOwnerOnboardingRequester(
+  message: NormalizedMessage,
+  transport: Pick<TransportAdapter, 'getKnownContacts'>
+): Promise<string> {
+  const phoneNumber = phoneNumberFromWid(message.senderWid);
+  const contact = (await transport.getKnownContacts()).find((row) => row.wid === message.senderWid);
+  const displayName = cleanDisplayName(contact?.displayName) ?? cleanDisplayName(notifyNameFromRawMessage(message.raw));
+  if (!displayName) {
+    return phoneNumber ?? message.senderWid;
+  }
+  return `"${displayName}"(${phoneNumber ?? message.senderWid})`;
+}
+
+export function buildOwnerDecisionPollQuestion(input: {
+  requesterLabel: string;
+  requesterWid: string;
+  sessionId: string;
+}): string {
+  return [
+    `New subowner authentication session started by ${input.requesterLabel} (wid=${input.requesterWid}; session=${input.sessionId})`,
+    `If the poll choice is not detected, reply /om accept ${input.sessionId}, /om refuse ${input.sessionId}, or /om block ${input.sessionId}.`
+  ].join('\n');
+}
+
+function phoneNumberFromWid(wid: string): string | null {
+  const user = wid.split('@')[0];
+  return user && /^\d+$/.test(user) ? `+${user}` : null;
+}
+
+function cleanDisplayName(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return trimmed.replace(/"/g, "'");
+}
+
+function notifyNameFromRawMessage(raw: unknown): string | undefined {
+  const rawMessage = raw as {
+    notifyName?: string;
+    _data?: {
+      notifyName?: string;
+      pushName?: string;
+      verifiedName?: string;
+    };
+  } | null | undefined;
+  return rawMessage?._data?.notifyName ?? rawMessage?.notifyName ?? rawMessage?._data?.pushName ?? rawMessage?._data?.verifiedName;
 }
