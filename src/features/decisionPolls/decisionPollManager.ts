@@ -17,8 +17,6 @@ const CONTINUATION_POLL_TITLE = '⬇️';
 const DECISION_POLL_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
 const DECISION_POLL_MESSAGE_KIND_POLL = 'poll';
 const DECISION_POLL_MESSAGE_KIND_TEXT = 'text';
-export const WA_POLL_TITLE_CHARACTER_LIMIT = 255;
-export const WA_POLL_OPTION_CHARACTER_LIMIT = 100;
 
 export type DecisionPollOptionInput = string | {
   id: string;
@@ -116,10 +114,9 @@ export class DecisionPollManager {
     const messageIds: string[] = [];
     const pollMessageIds: string[] = [];
     const optionChunks = chunkOptions(normalized.options, normalized.maxOptionsPerPoll);
-    const promptRequiresText = normalized.question.length > WA_POLL_TITLE_CHARACTER_LIMIT;
-    const entriesRequireText = normalized.options.some((option) =>
-      renderPollOption(option).length > WA_POLL_OPTION_CHARACTER_LIMIT
-    );
+    const pollContent = await transport.validatePollContent(normalized.question, normalized.options.map(renderPollOption));
+    const promptRequiresText = !pollContent.titleFits;
+    const entriesRequireText = !pollContent.optionsFit;
     for (const recipientWid of normalized.recipientWids) {
       const useTextEntries = entriesRequireText;
       if (promptRequiresText || useTextEntries) {

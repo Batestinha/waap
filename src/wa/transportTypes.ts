@@ -13,6 +13,17 @@ export interface SendPollConfig {
   messageSecret?: Uint8Array;
 }
 
+export interface PollCharacterLimits {
+  titleMaxCharacters?: number | undefined;
+  optionMaxCharacters?: number | undefined;
+}
+
+export interface PollContentValidation {
+  titleFits: boolean;
+  optionsFit: boolean;
+  limits?: PollCharacterLimits | undefined;
+}
+
 export interface TransportFile {
   filename: string;
   mimeType: string;
@@ -112,6 +123,7 @@ export interface TransportAdapter {
     options: string[],
     config?: SendPollConfig
   ): Promise<OutboundSendResult>;
+  validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
   getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
@@ -136,7 +148,8 @@ export class MockTransportAdapter implements TransportAdapter {
   constructor(
     private readonly botWid = 'bot@mock',
     private readonly groups: KnownGroup[] = [],
-    private readonly contacts: KnownContact[] = []
+    private readonly contacts: KnownContact[] = [],
+    private readonly pollLimits: PollCharacterLimits = {}
   ) {}
 
   get sentMessages(): ReadonlyArray<{ chatId: string; kind: string; payload: unknown }> {
@@ -173,6 +186,14 @@ export class MockTransportAdapter implements TransportAdapter {
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
     this.sent.push({ chatId, kind: 'poll', payload: { question, options, config } });
     return { messageId: `mock-poll-${this.sent.length}` };
+  }
+
+  async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
+    return {
+      titleFits: fitsCharacterLimit(question, this.pollLimits.titleMaxCharacters),
+      optionsFit: options.every((option) => fitsCharacterLimit(option, this.pollLimits.optionMaxCharacters)),
+      limits: this.pollLimits
+    };
   }
 
   async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
@@ -241,4 +262,8 @@ export class MockTransportAdapter implements TransportAdapter {
     this.sent.push({ chatId, kind: 'scheduledEvent', payload: event });
     return { messageId: `mock-event-${this.sent.length}` };
   }
+}
+
+function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
+  return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
 }

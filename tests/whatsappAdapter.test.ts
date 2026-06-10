@@ -74,11 +74,44 @@ describe('WhatsappWebJsAdapter', () => {
       body: '/help'
     }));
   });
+
+  it('validates poll content from runtime poll limits when they are exposed', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    (globalThis as Record<string, unknown>).Store = {
+      PollComposer: {
+        pollNameMaxCharacters: 5,
+        pollOptionMaxCharacters: 8
+      }
+    };
+
+    try {
+      await adapter.start({});
+
+      await expect(adapter.validatePollContent('short', ['1) ok'])).resolves.toMatchObject({
+        titleFits: true,
+        optionsFit: true,
+        limits: {
+          titleMaxCharacters: 5,
+          optionMaxCharacters: 8
+        }
+      });
+      await expect(adapter.validatePollContent('too long', ['1) definitely too long'])).resolves.toMatchObject({
+        titleFits: false,
+        optionsFit: false
+      });
+    } finally {
+      delete (globalThis as Record<string, unknown>).Store;
+    }
+  });
 });
 
 class FakeWhatsappClient {
   readonly listeners = new Map<string, (...args: any[]) => unknown>();
   readonly info = { wid: { _serialized: 'owner@c.us' } };
+  readonly pupPage = {
+    evaluate: async <T>(pageFunction: () => T | Promise<T>): Promise<T> => pageFunction()
+  };
 
   on(event: string, listener: (...args: any[]) => unknown): void {
     this.listeners.set(event, listener);

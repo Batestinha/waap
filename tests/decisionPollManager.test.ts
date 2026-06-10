@@ -1,12 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DecisionPollStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AuditLogger, AuditRecordInput } from '../src/audit/auditLog';
-import {
-  DecisionPollManager,
-  WA_POLL_OPTION_CHARACTER_LIMIT,
-  WA_POLL_TITLE_CHARACTER_LIMIT
-} from '../src/features/decisionPolls/decisionPollManager';
+import { DecisionPollManager } from '../src/features/decisionPolls/decisionPollManager';
 import { MockTransportAdapter, type PollVoteUpdate } from '../src/wa/transportTypes';
+
+const TEST_POLL_TITLE_CHARACTER_LIMIT = 16;
+const TEST_POLL_OPTION_CHARACTER_LIMIT = 12;
 
 describe('DecisionPollManager', () => {
   it('numbers entries and splits continuation polls with the down-arrow title when a prompt exceeds the per-poll option limit', async () => {
@@ -135,8 +134,10 @@ describe('DecisionPollManager', () => {
 
   it('sends long prompts as text and uses the down-arrow title for the first poll title', async () => {
     const fixture = createDecisionPollFixture();
-    const transport = new MockTransportAdapter();
-    const longQuestion = 'Q'.repeat(WA_POLL_TITLE_CHARACTER_LIMIT + 1);
+    const transport = new MockTransportAdapter('bot@mock', [], [], {
+      titleMaxCharacters: TEST_POLL_TITLE_CHARACTER_LIMIT
+    });
+    const longQuestion = 'Q'.repeat(TEST_POLL_TITLE_CHARACTER_LIMIT + 1);
 
     const prompt = await fixture.manager.prompt({
       purpose: 'test.decision',
@@ -167,8 +168,10 @@ describe('DecisionPollManager', () => {
 
   it('sends long entries as a numbered text message that can receive quoted replies', async () => {
     const fixture = createDecisionPollFixture();
-    const transport = new MockTransportAdapter();
-    const longLabel = 'A'.repeat(WA_POLL_OPTION_CHARACTER_LIMIT + 1);
+    const transport = new MockTransportAdapter('bot@mock', [], [], {
+      optionMaxCharacters: TEST_POLL_OPTION_CHARACTER_LIMIT
+    });
+    const longLabel = 'A'.repeat(TEST_POLL_OPTION_CHARACTER_LIMIT + 1);
 
     const prompt = await fixture.manager.prompt({
       purpose: 'test.decision',
@@ -226,8 +229,10 @@ describe('DecisionPollManager', () => {
 
   it('accepts quoted replies to a separately sent question message', async () => {
     const fixture = createDecisionPollFixture();
-    const transport = new MockTransportAdapter();
-    const longLabel = 'A'.repeat(WA_POLL_OPTION_CHARACTER_LIMIT + 1);
+    const transport = new MockTransportAdapter('bot@mock', [], [], {
+      optionMaxCharacters: TEST_POLL_OPTION_CHARACTER_LIMIT
+    });
+    const longLabel = 'A'.repeat(TEST_POLL_OPTION_CHARACTER_LIMIT + 1);
 
     await fixture.manager.prompt({
       purpose: 'test.decision',

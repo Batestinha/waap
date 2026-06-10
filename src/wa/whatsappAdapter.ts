@@ -10,6 +10,8 @@ import type {
   KnownContact,
   KnownGroup,
   OutboundSendResult,
+  PollCharacterLimits,
+  PollContentValidation,
   PollVoteUpdate,
   ScheduledEventInput,
   SendPollConfig,
@@ -29,6 +31,9 @@ type WhatsappClientLike = {
   getChatById(chatId: string): Promise<any>;
   getContactById?(contactId: string): Promise<any>;
   getPollVotes?(messageId: string): Promise<any[]>;
+  pupPage?: {
+    evaluate<T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T>;
+  };
   info?: {
     wid?: {
       _serialized?: string;
@@ -41,6 +46,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private client: WhatsappClientLike | undefined;
   private handlers: TransportEventHandlers = {};
   private readonly messageCache = new Map<string, any>();
+  private pollCharacterLimits: PollCharacterLimits | undefined;
 
   constructor(private readonly config: AppConfig) {}
 
@@ -121,6 +127,15 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       : `${question}\n\n${numberedOptions.join('\n')}`;
     const sent = await this.requireClient().sendMessage(chatId, pollContent);
     return { messageId: sent?.id?._serialized };
+  }
+
+  async validatePollContent(question: string, options: string[]): Promise<PollContentValidation> {
+    const limits = await this.getPollCharacterLimits();
+    return {
+      titleFits: fitsCharacterLimit(question, limits.titleMaxCharacters),
+      optionsFit: options.every((option) => fitsCharacterLimit(option, limits.optionMaxCharacters)),
+      limits
+    };
   }
 
   async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
@@ -271,6 +286,99 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
     return this.client;
   }
+
+  private async getPollCharacterLimits(): Promise<PollCharacterLimits> {
+    if (this.pollCharacterLimits) {
+      return this.pollCharacterLimits;
+    }
+
+    this.pollCharacterLimits = await this.detectPollCharacterLimits();
+    return this.pollCharacterLimits;
+  }
+
+  private async detectPollCharacterLimits(): Promise<PollCharacterLimits> {
+    const page = this.requireClient().pupPage;
+    if (!page?.evaluate) {
+      return {};
+    }
+
+    try {
+      const detected = await page.evaluate(() => {
+        const roots = [
+          (globalThis as Record<string, any>).Store,
+          (globalThis as Record<string, any>).WWebJS
+        ].filter(Boolean);
+        const titleNumbers: number[] = [];
+        const optionNumbers: number[] = [];
+        const visited = new Set<unknown>();
+
+        const visit = (value: unknown, path: string, depth: number): void => {
+          if (!value || depth > 5 || visited.has(value)) {
+            return;
+          }
+          if (typeof value !== 'object' && typeof value !== 'function') {
+            return;
+          }
+          visited.add(value);
+
+          for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+            const keyPath = `${path}.${key}`;
+            const normalized = keyPath.toLowerCase();
+            if (
+              typeof child === 'number' &&
+              Number.isSafeInteger(child) &&
+              child > 0 &&
+              child < 10_000 &&
+              normalized.includes('poll') &&
+              /(max|limit|length|chars?|characters?)/.test(normalized)
+            ) {
+              if (/(title|name|question)/.test(normalized)) {
+                titleNumbers.push(child);
+              }
+              if (/(option|choice|answer)/.test(normalized)) {
+                optionNumbers.push(child);
+              }
+            }
+            if (
+              child &&
+              (typeof child === 'object' || typeof child === 'function') &&
+              (normalized.includes('poll') || path.toLowerCase().includes('poll'))
+            ) {
+              visit(child, keyPath, depth + 1);
+            }
+          }
+        };
+
+        for (const root of roots) {
+          visit(root, 'root', 0);
+        }
+
+        const pickSmallest = (values: number[]): number | undefined =>
+          values.length > 0 ? Math.min(...values) : undefined;
+
+        return {
+          titleMaxCharacters: pickSmallest(titleNumbers),
+          optionMaxCharacters: pickSmallest(optionNumbers)
+        };
+      });
+
+      return compactPollCharacterLimits(detected);
+    } catch (error) {
+      logger.warn({ error }, 'Unable to detect WhatsApp poll character limits');
+      return {};
+    }
+  }
+}
+
+function compactPollCharacterLimits(value: PollCharacterLimits): PollCharacterLimits {
+  return {
+    ...(typeof value.titleMaxCharacters === 'number' ? { titleMaxCharacters: value.titleMaxCharacters } : {}),
+    ...(typeof value.optionMaxCharacters === 'number' ? { optionMaxCharacters: value.optionMaxCharacters } : {})
+  };
+}
+
+function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
+  return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
 }
 
 function numberPollOptions(options: string[]): string[] {
