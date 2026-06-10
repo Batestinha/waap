@@ -9,8 +9,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "backup": "node scripts/backup.mjs",
+    "backup:scheduler": "node scripts/backup-scheduler.mjs",
     "bot:settings": "node scripts/bot-settings-ui.mjs",
     "dev": "tsx src/app.ts",
+    "deps:update": "node scripts/update-dependencies.mjs",
     "lint": "tsc --noEmit",
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",
     "prisma:migrate": "XDG_CACHE_HOME=.cache prisma migrate deploy",

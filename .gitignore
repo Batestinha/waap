@@ -11,6 +11,7 @@ coverage/
 .wwebjs_auth/
 .wwebjs_cache/
 media-storage/
+backups/
 
 *.log
 .DS_Store

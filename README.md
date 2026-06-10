@@ -197,6 +197,40 @@ npm run worker
 
 The outbox stores outbound payloads before sending, deduplicates by key, marks sent only after transport success, retries transient failures, and delays between sends to reduce duplicate or bursty output.
 
+## Backups And Dependency Updates
+
+Create an on-demand backup:
+
+```bash
+npm run backup
+```
+
+Backups are written to `BACKUP_DIR` as timestamped `.tar.gz` archives. Each archive contains a `pg_dump` SQL export, a manifest, and the configured local runtime paths. By default those paths are `.env`, `.wwebjs_auth`, and `media-storage`. Configure:
+
+```env
+BACKUP_DIR=./backups
+BACKUP_INTERVAL_MINUTES=1440
+BACKUP_RUN_ON_START=true
+BACKUP_RETENTION_COUNT=14
+BACKUP_INCLUDE_PATHS=.env,.wwebjs_auth,media-storage
+```
+
+Run periodic automatic backups as a separate supervised process:
+
+```bash
+npm run backup:scheduler
+```
+
+The scheduler creates a backup on startup by default, then every `BACKUP_INTERVAL_MINUTES`. It prunes old archives after each successful backup according to `BACKUP_RETENTION_COUNT`. Production deployments should run this script through systemd, Docker, or the host process supervisor used for the app and worker.
+
+To automatically apply dependency updates when `npm outdated` reports available wanted versions:
+
+```bash
+npm run deps:update
+```
+
+The updater exits without changes when dependencies are current. When updates are available, it creates a backup first, then runs `npm install <package>@<wanted>` for each reported package so `package.json` and `package-lock.json` stay in sync. Review and test the resulting diff before deploying.
+
 ## Testing
 
 ```bash
@@ -215,9 +249,9 @@ Tests use mock transports and mocked HTTP responses. They do not require a live 
 - Owner mismatch on startup: use the originally bound bot account, or set `ALLOW_WA_REBIND_IN_DEV=true` only in development. Development databases previously bound to `bot@mock` are automatically rebound on the first real WhatsApp startup.
 - Calendar feed 404: generate a new feed and confirm the token was not revoked.
 
-## Backup And Reproducibility
+## Reproducibility
 
-Back up PostgreSQL, `.wwebjs_auth` if using LocalAuth, `media-storage`, and encrypted secret material. Keep Prisma migrations in Git. A future clone should be able to install, migrate, test, and start from the committed files plus `.env`.
+Keep Prisma migrations in Git. A future clone should be able to install, migrate, test, restore the latest backup archive, and start from the committed files plus `.env`.
 
 ## Security Notes
 

@@ -1,0 +1,189 @@
+#!/usr/bin/env node
+import 'dotenv/config';
+
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const DEFAULT_BACKUP_DIR = './backups';
+const DEFAULT_RETENTION_COUNT = 14;
+const DEFAULT_INCLUDE_PATHS = '.env,.wwebjs_auth,media-storage';
+
+function parseArgs(argv) {
+  const args = {
+    reason: 'manual',
+    includeDatabase: true
+  };
+
+  for (const arg of argv) {
+    if (arg === '--skip-db') {
+      args.includeDatabase = false;
+      continue;
+    }
+
+    const [key, value] = arg.split('=', 2);
+    if (key === '--reason' && value) {
+      args.reason = value;
+    }
+  }
+
+  return args;
+}
+
+function timestamp() {
+  return new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-');
+}
+
+function integerEnv(name, fallback) {
+  const value = process.env[name];
+  if (!value) {
+    return fallback;
+  }
+
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new Error(`${name} must be a non-negative integer`);
+  }
+
+  return parsed;
+}
+
+function splitList(value) {
+  return value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function run(name, args, options = {}) {
+  const result = spawnSync(name, args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    ...options
+  });
+
+  if (result.error) {
+    throw result.error;
+  }
+
+  if (result.status !== 0) {
+    const stderr = result.stderr?.trim();
+    throw new Error(`${name} ${args.join(' ')} failed${stderr ? `: ${stderr}` : ''}`);
+  }
+
+  return result;
+}
+
+function copyIfPresent(sourcePath, targetRoot, copiedPaths) {
+  const absoluteSource = resolve(sourcePath);
+
+  if (!existsSync(absoluteSource)) {
+    return;
+  }
+
+  const targetPath = join(targetRoot, basename(sourcePath));
+  cpSync(absoluteSource, targetPath, {
+    recursive: true,
+    dereference: false,
+    errorOnExist: false,
+    force: true,
+    preserveTimestamps: true
+  });
+  copiedPaths.push(sourcePath);
+}
+
+function createDatabaseDump(targetPath) {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) {
+    throw new Error('DATABASE_URL is required for database backups');
+  }
+
+  const result = run('pg_dump', ['--format=plain', '--no-owner', '--no-privileges', databaseUrl]);
+  writeFileSync(targetPath, result.stdout);
+}
+
+function createArchive(sourceDir, archivePath) {
+  mkdirSync(dirname(archivePath), { recursive: true });
+  run('tar', ['-czf', archivePath, '-C', dirname(sourceDir), basename(sourceDir)]);
+}
+
+function pruneBackups(backupRoot, keepCount) {
+  if (keepCount === 0 || !existsSync(backupRoot)) {
+    return [];
+  }
+
+  const archives = readdirSync(backupRoot)
+    .filter((entry) => entry.startsWith('backup-') && entry.endsWith('.tar.gz'))
+    .map((entry) => {
+      const path = join(backupRoot, entry);
+      return { path, mtimeMs: statSync(path).mtimeMs };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  const removed = archives.slice(keepCount);
+  for (const archive of removed) {
+    rmSync(archive.path);
+  }
+
+  return removed.map((archive) => archive.path);
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const backupRoot = resolve(process.env.BACKUP_DIR || DEFAULT_BACKUP_DIR);
+  const retentionCount = integerEnv('BACKUP_RETENTION_COUNT', DEFAULT_RETENTION_COUNT);
+  const includePaths = splitList(process.env.BACKUP_INCLUDE_PATHS || DEFAULT_INCLUDE_PATHS);
+
+  mkdirSync(backupRoot, { recursive: true });
+
+  const backupId = `backup-${timestamp()}`;
+  const stagingDir = join(backupRoot, `${backupId}.staging`);
+  const archivePath = join(backupRoot, `${backupId}.tar.gz`);
+  const copiedPaths = [];
+
+  mkdirSync(stagingDir, { recursive: true });
+
+  try {
+    if (args.includeDatabase) {
+      createDatabaseDump(join(stagingDir, 'database.sql'));
+    }
+
+    for (const includePath of includePaths) {
+      copyIfPresent(includePath, stagingDir, copiedPaths);
+    }
+
+    writeFileSync(
+      join(stagingDir, 'manifest.json'),
+      `${JSON.stringify(
+        {
+          backupId,
+          createdAt: new Date().toISOString(),
+          reason: args.reason,
+          includeDatabase: args.includeDatabase,
+          copiedPaths,
+          nodeVersion: process.version
+        },
+        null,
+        2
+      )}\n`
+    );
+
+    createArchive(stagingDir, archivePath);
+  } finally {
+    rmSync(stagingDir, { recursive: true, force: true });
+  }
+
+  const pruned = pruneBackups(backupRoot, retentionCount);
+  console.log(
+    JSON.stringify(
+      {
+        archivePath,
+        pruned
+      },
+      null,
+      2
+    )
+  );
+}
+
+main();
