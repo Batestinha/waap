@@ -3,6 +3,11 @@ import type { MessageActor } from '../../identity/messageActor';
 
 export type LocalePreferenceSubjectKind = 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
 
+export interface LanguagePackScope {
+  kind: LocalePreferenceSubjectKind;
+  subjectId: string;
+}
+
 export type MessageValue = string | number | boolean | Date | null | undefined;
 export type MessageParams = Record<string, MessageValue>;
 export type MessageCatalog = Record<string, string>;
@@ -34,4 +39,5 @@ export interface ResolvedLocale {
   locale: string;
   source: LocalePreferenceSubjectKind | 'DEFAULT';
   subjectId?: string | undefined;
+  languagePackScopes: LanguagePackScope[];
 }

@@ -9,6 +9,7 @@ import {
 import type {
   LanguagePackDefinition,
   LanguagePackManifest,
+  LanguagePackScope,
   LocalePreferenceSubjectKind,
   LocaleResolutionContext,
   MessageCatalog,
@@ -29,6 +30,8 @@ interface LocalePreferenceRecord {
 }
 
 interface InstalledPackRecord {
+  scopeKind: LocalePreferenceSubjectKind;
+  scopeId: string;
   packId: string;
   version: string;
   locale: string;
@@ -37,10 +40,15 @@ interface InstalledPackRecord {
   enabled: boolean;
 }
 
+const GLOBAL_LANGUAGE_PACK_SCOPE: LanguagePackScope = {
+  kind: 'GLOBAL',
+  subjectId: 'global'
+};
+
 export class I18nService {
-  private readonly catalogs = new Map<string, Map<string, string>>();
-  private readonly localeFallbackByLocale = new Map<string, string>();
-  private readonly installedLocaleNames = new Map<string, string>();
+  private readonly catalogs = new Map<string, Map<string, Map<string, string>>>();
+  private readonly localeFallbackByScopeLocale = new Map<string, string>();
+  private readonly installedLocaleNamesByScopeLocale = new Map<string, string>();
   private readonly defaultCatalogs: Array<{ locale: string; namespace: string; catalog: MessageCatalog }> = [];
   private readonly defaultLocale: string;
 
@@ -59,13 +67,20 @@ export class I18nService {
   }
 
   registerCatalog(locale: string, namespace: string, catalog: MessageCatalog): void {
+    this.registerScopedCatalog(GLOBAL_LANGUAGE_PACK_SCOPE, locale, namespace, catalog);
+  }
+
+  registerScopedCatalog(scope: LanguagePackScope, locale: string, namespace: string, catalog: MessageCatalog): void {
+    const normalizedScope = normalizeLanguagePackScope(scope);
     const normalizedLocale = normalizeLocale(locale);
-    const localeCatalog = this.catalogs.get(normalizedLocale) ?? new Map<string, string>();
+    const scopeCatalogs = this.catalogs.get(scopeKey(normalizedScope)) ?? new Map<string, Map<string, string>>();
+    const localeCatalog = scopeCatalogs.get(normalizedLocale) ?? new Map<string, string>();
     for (const [key, value] of Object.entries(catalog)) {
       const fullKey = key.startsWith(`${namespace}.`) ? key : `${namespace}.${key}`;
       localeCatalog.set(fullKey, value);
     }
-    this.catalogs.set(normalizedLocale, localeCatalog);
+    scopeCatalogs.set(normalizedLocale, localeCatalog);
+    this.catalogs.set(scopeKey(normalizedScope), scopeCatalogs);
   }
 
   registerDefaultCatalog(locale: string, namespace: string, catalog: MessageCatalog): void {
@@ -80,10 +95,11 @@ export class I18nService {
         catalog
       });
     }
-    this.registerCatalog(normalizedLocale, namespace, catalog);
+    this.registerScopedCatalog(GLOBAL_LANGUAGE_PACK_SCOPE, normalizedLocale, namespace, catalog);
   }
 
-  registerLanguagePack(pack: LanguagePackDefinition): void {
+  registerLanguagePack(pack: LanguagePackDefinition, scope: LanguagePackScope = GLOBAL_LANGUAGE_PACK_SCOPE): void {
+    const normalizedScope = normalizeLanguagePackScope(scope);
     const manifest = languagePackManifestSchema.parse(pack.manifest);
     const catalogs = languagePackCatalogsSchema.parse(pack.catalogs);
     for (const namespace of manifest.namespaces) {
@@ -91,11 +107,11 @@ export class I18nService {
       if (!catalog) {
         throw new Error(`Language pack ${manifest.packId} is missing catalog ${namespace}.`);
       }
-      this.registerCatalog(manifest.locale, namespace, catalog);
+      this.registerScopedCatalog(normalizedScope, manifest.locale, namespace, catalog);
     }
-    this.installedLocaleNames.set(manifest.locale, manifest.displayName);
+    this.installedLocaleNamesByScopeLocale.set(scopedLocaleKey(normalizedScope, manifest.locale), manifest.displayName);
     if (manifest.fallbackLocale) {
-      this.localeFallbackByLocale.set(manifest.locale, manifest.fallbackLocale);
+      this.localeFallbackByScopeLocale.set(scopedLocaleKey(normalizedScope, manifest.locale), manifest.fallbackLocale);
     }
   }
 
@@ -112,30 +128,41 @@ export class I18nService {
         manifest: languagePackManifestSchema.parse(pack.manifestJson),
         catalogs: languagePackCatalogsSchema.parse(pack.catalogsJson),
         ...(pack.source ? { source: pack.source } : {})
+      }, {
+        kind: pack.scopeKind as LocalePreferenceSubjectKind,
+        subjectId: pack.scopeId
       });
     }
   }
 
   async reloadInstalledLanguagePacks(): Promise<void> {
     this.catalogs.clear();
-    this.localeFallbackByLocale.clear();
-    this.installedLocaleNames.clear();
+    this.localeFallbackByScopeLocale.clear();
+    this.installedLocaleNamesByScopeLocale.clear();
     this.registerDefaults();
     await this.loadInstalledLanguagePacks();
   }
 
-  async installFromDirectory(sourcePath: string): Promise<LanguagePackManifest> {
+  async installFromDirectory(
+    sourcePath: string,
+    scope: LanguagePackScope = GLOBAL_LANGUAGE_PACK_SCOPE
+  ): Promise<LanguagePackManifest> {
     const db = this.requireDb();
+    const normalizedScope = normalizeLanguagePackScope(scope);
     const definition = await readLanguagePackDirectory(sourcePath);
     await db.languagePackInstallation.upsert({
       where: {
-        packId_version_locale: {
+        scopeKind_scopeId_packId_version_locale: {
+          scopeKind: normalizedScope.kind,
+          scopeId: normalizedScope.subjectId,
           packId: definition.manifest.packId,
           version: definition.manifest.version,
           locale: definition.manifest.locale
         }
       },
       create: {
+        scopeKind: normalizedScope.kind,
+        scopeId: normalizedScope.subjectId,
         packId: definition.manifest.packId,
         version: definition.manifest.version,
         locale: definition.manifest.locale,
@@ -153,7 +180,7 @@ export class I18nService {
         catalogsJson: toJsonInput(definition.catalogs)
       }
     });
-    this.registerLanguagePack(definition);
+    this.registerLanguagePack(definition, normalizedScope);
     return definition.manifest;
   }
 
@@ -161,24 +188,42 @@ export class I18nService {
     return (await readLanguagePackDirectory(sourcePath)).manifest;
   }
 
-  async setPackLocaleEnabled(locale: string, enabled: boolean): Promise<number> {
+  async setPackLocaleEnabled(
+    locale: string,
+    enabled: boolean,
+    scope: LanguagePackScope = GLOBAL_LANGUAGE_PACK_SCOPE
+  ): Promise<number> {
+    const normalizedScope = normalizeLanguagePackScope(scope);
     const normalizedLocale = normalizeLocale(locale);
     const updated = await this.requireDb().languagePackInstallation.updateMany({
-      where: { locale: normalizedLocale },
+      where: {
+        scopeKind: normalizedScope.kind,
+        scopeId: normalizedScope.subjectId,
+        locale: normalizedLocale
+      },
       data: { enabled }
     });
     await this.reloadInstalledLanguagePacks();
     return updated.count;
   }
 
-  async listInstalledPacks(): Promise<InstalledPackRecord[]> {
+  async listInstalledPacks(scope?: LanguagePackScope | undefined): Promise<InstalledPackRecord[]> {
     if (!this.options.db) {
       return [];
     }
+    const normalizedScope = scope ? normalizeLanguagePackScope(scope) : undefined;
     const packs = await this.options.db.languagePackInstallation.findMany({
-      orderBy: [{ locale: 'asc' }, { packId: 'asc' }, { version: 'asc' }]
+      ...(normalizedScope ? {
+        where: {
+          scopeKind: normalizedScope.kind,
+          scopeId: normalizedScope.subjectId
+        }
+      } : {}),
+      orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }, { version: 'asc' }]
     });
     return packs.map((pack) => ({
+      scopeKind: pack.scopeKind as LocalePreferenceSubjectKind,
+      scopeId: pack.scopeId,
       packId: pack.packId,
       version: pack.version,
       locale: pack.locale,
@@ -188,12 +233,29 @@ export class I18nService {
     }));
   }
 
-  installedLocales(): string[] {
-    return [...this.catalogs.keys()].sort();
+  installedLocales(scopes?: LanguagePackScope[] | undefined): string[] {
+    const localeSet = new Set<string>();
+    for (const scope of this.scopeCandidates(scopes)) {
+      const scopeCatalogs = this.catalogs.get(scopeKey(scope));
+      if (!scopeCatalogs) {
+        continue;
+      }
+      for (const locale of scopeCatalogs.keys()) {
+        localeSet.add(locale);
+      }
+    }
+    return [...localeSet].sort();
   }
 
-  hasLocale(locale: string): boolean {
-    return this.catalogs.has(normalizeLocale(locale));
+  hasLocale(locale: string, scopes?: LanguagePackScope[] | undefined): boolean {
+    const normalizedLocale = normalizeLocale(locale);
+    return this.scopeCandidates(scopes).some((scope) =>
+      this.catalogs.get(scopeKey(scope))?.has(normalizedLocale) ?? false
+    );
+  }
+
+  hasLocaleForSubject(subjectKind: LocalePreferenceSubjectKind, subjectId: string, locale: string): boolean {
+    return this.hasLocale(locale, this.scopeCandidatesForSubject(subjectKind, subjectId));
   }
 
   async setLocalePreference(
@@ -202,8 +264,8 @@ export class I18nService {
     locale: string
   ): Promise<void> {
     const normalizedLocale = normalizeLocale(locale);
-    if (!this.hasLocale(normalizedLocale)) {
-      throw new Error(`Locale ${normalizedLocale} is not installed or built in.`);
+    if (!this.hasLocaleForSubject(subjectKind, subjectId, normalizedLocale)) {
+      throw new Error(`Locale ${normalizedLocale} is not available for ${subjectKind}:${subjectId}.`);
     }
     await this.requireDb().localePreference.upsert({
       where: {
@@ -224,27 +286,30 @@ export class I18nService {
   }
 
   async resolveLocale(input: LocaleResolutionContext): Promise<ResolvedLocale> {
+    const languagePackScopes = this.languagePackScopesForContext(input);
     if (!this.options.db) {
-      return { locale: this.defaultLocale, source: 'DEFAULT' };
+      return { locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes };
     }
 
     const candidates = await this.preferenceCandidates(input);
     for (const candidate of candidates) {
-      if (this.hasLocale(candidate.locale)) {
+      if (this.hasLocale(candidate.locale, languagePackScopes)) {
         return {
           locale: candidate.locale,
           source: candidate.subjectKind,
-          subjectId: candidate.subjectId
+          subjectId: candidate.subjectId,
+          languagePackScopes
         };
       }
     }
 
-    return { locale: this.defaultLocale, source: 'DEFAULT' };
+    return { locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes };
   }
 
   async resolveIdentityLocale(wid: string): Promise<ResolvedLocale> {
+    const languagePackScopes = this.scopeCandidatesForSubject('IDENTITY', wid);
     if (!this.options.db) {
-      return { locale: this.defaultLocale, source: 'DEFAULT' };
+      return { locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes };
     }
 
     const identityPreference = await this.options.db.localePreference.findUnique({
@@ -255,11 +320,12 @@ export class I18nService {
         }
       }
     });
-    if (identityPreference && this.hasLocale(identityPreference.locale)) {
+    if (identityPreference && this.hasLocale(identityPreference.locale, languagePackScopes)) {
       return {
         locale: normalizeLocale(identityPreference.locale),
         source: 'IDENTITY',
-        subjectId: wid
+        subjectId: wid,
+        languagePackScopes
       };
     }
 
@@ -271,59 +337,69 @@ export class I18nService {
         }
       }
     });
-    if (globalPreference && this.hasLocale(globalPreference.locale)) {
+    if (globalPreference && this.hasLocale(globalPreference.locale, languagePackScopes)) {
       return {
         locale: normalizeLocale(globalPreference.locale),
         source: 'GLOBAL',
-        subjectId: 'global'
+        subjectId: 'global',
+        languagePackScopes
       };
     }
 
-    return { locale: this.defaultLocale, source: 'DEFAULT' };
+    return { locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes };
   }
 
   async translatorForIdentity(wid: string): Promise<TranslateFn> {
     const locale = await this.resolveIdentityLocale(wid);
-    return this.translator(locale.locale);
+    return this.translator(locale.locale, locale.languagePackScopes);
   }
 
-  translator(locale: string): TranslateFn {
+  translator(locale: string, scopes?: LanguagePackScope[] | undefined): TranslateFn {
     const normalizedLocale = normalizeLocale(locale);
-    return (key, params) => this.translate(normalizedLocale, key, params);
+    return (key, params) => this.translate(normalizedLocale, key, params, scopes);
   }
 
-  translate(locale: string, key: string, params: MessageParams = {}): string {
-    const fallbackLocale = this.localeFallbackByLocale.get(normalizeLocale(locale));
+  translate(
+    locale: string,
+    key: string,
+    params: MessageParams = {},
+    scopes?: LanguagePackScope[] | undefined
+  ): string {
+    const fallbackLocale = this.fallbackLocaleFor(locale, scopes);
     for (const candidate of localeFallbacks(locale, fallbackLocale, this.defaultLocale)) {
-      const template = this.catalogs.get(candidate)?.get(key);
-      if (template) {
-        return formatMessage(template, params);
+      for (const scope of this.scopeCandidates(scopes)) {
+        const template = this.catalogs.get(scopeKey(scope))?.get(candidate)?.get(key);
+        if (template) {
+          return formatMessage(template, params);
+        }
       }
     }
     return key;
   }
 
+  languagePackScopesForContext(input: LocaleResolutionContext): LanguagePackScope[] {
+    const scopes: LanguagePackScope[] = [];
+    if (input.message.context === 'group') {
+      scopes.push({ kind: 'GROUP', subjectId: input.message.chatId });
+      if (input.scopeId) {
+        scopes.push({ kind: 'SCOPE', subjectId: input.scopeId });
+      }
+      return uniqueScopes([...scopes, GLOBAL_LANGUAGE_PACK_SCOPE]);
+    }
+
+    const identitySubjectIds = [...new Set([...(input.actor?.aliases ?? []), input.message.senderWid])];
+    for (const subjectId of identitySubjectIds) {
+      scopes.push({ kind: 'IDENTITY', subjectId });
+    }
+    if (input.scopeId) {
+      scopes.push({ kind: 'SCOPE', subjectId: input.scopeId });
+    }
+    return uniqueScopes([...scopes, GLOBAL_LANGUAGE_PACK_SCOPE]);
+  }
+
   private async preferenceCandidates(input: LocaleResolutionContext): Promise<LocalePreferenceRecord[]> {
     const db = this.requireDb();
-    const identitySubjectIds = [...new Set([...(input.actor?.aliases ?? []), input.message.senderWid])];
     const candidates: LocalePreferenceRecord[] = [];
-
-    if (identitySubjectIds.length > 0) {
-      const rows = await db.localePreference.findMany({
-        where: {
-          subjectKind: 'IDENTITY',
-          subjectId: { in: identitySubjectIds }
-        }
-      });
-      const bySubject = new Map(rows.map((row) => [row.subjectId, row]));
-      for (const subjectId of identitySubjectIds) {
-        const row = bySubject.get(subjectId);
-        if (row) {
-          candidates.push(row as LocalePreferenceRecord);
-          break;
-        }
-      }
-    }
 
     if (input.message.context === 'group') {
       const groupPreference = await db.localePreference.findUnique({
@@ -336,6 +412,24 @@ export class I18nService {
       });
       if (groupPreference) {
         candidates.push(groupPreference as LocalePreferenceRecord);
+      }
+    } else {
+      const identitySubjectIds = [...new Set([...(input.actor?.aliases ?? []), input.message.senderWid])];
+      if (identitySubjectIds.length > 0) {
+        const rows = await db.localePreference.findMany({
+          where: {
+            subjectKind: 'IDENTITY',
+            subjectId: { in: identitySubjectIds }
+          }
+        });
+        const bySubject = new Map(rows.map((row) => [row.subjectId, row]));
+        for (const subjectId of identitySubjectIds) {
+          const row = bySubject.get(subjectId);
+          if (row) {
+            candidates.push(row as LocalePreferenceRecord);
+            break;
+          }
+        }
       }
     }
 
@@ -380,11 +474,37 @@ export class I18nService {
 
   private registerDefaults(): void {
     for (const entry of this.defaultCatalogs) {
-      this.registerCatalog(entry.locale, entry.namespace, entry.catalog);
+      this.registerScopedCatalog(GLOBAL_LANGUAGE_PACK_SCOPE, entry.locale, entry.namespace, entry.catalog);
       if (entry.locale === this.defaultLocale) {
-        this.installedLocaleNames.set(this.defaultLocale, 'English');
+        this.installedLocaleNamesByScopeLocale.set(scopedLocaleKey(GLOBAL_LANGUAGE_PACK_SCOPE, this.defaultLocale), 'English');
       }
     }
+  }
+
+  private fallbackLocaleFor(locale: string, scopes?: LanguagePackScope[] | undefined): string | undefined {
+    const normalizedLocale = normalizeLocale(locale);
+    for (const scope of this.scopeCandidates(scopes)) {
+      const fallbackLocale = this.localeFallbackByScopeLocale.get(scopedLocaleKey(scope, normalizedLocale));
+      if (fallbackLocale) {
+        return fallbackLocale;
+      }
+    }
+    return undefined;
+  }
+
+  private scopeCandidates(scopes?: LanguagePackScope[] | undefined): LanguagePackScope[] {
+    if (!scopes || scopes.length === 0) {
+      return uniqueScopes([GLOBAL_LANGUAGE_PACK_SCOPE]);
+    }
+    return uniqueScopes([...scopes.map(normalizeLanguagePackScope), GLOBAL_LANGUAGE_PACK_SCOPE]);
+  }
+
+  private scopeCandidatesForSubject(subjectKind: LocalePreferenceSubjectKind, subjectId: string): LanguagePackScope[] {
+    const normalizedScope = normalizeLanguagePackScope({ kind: subjectKind, subjectId });
+    if (normalizedScope.kind === 'GLOBAL') {
+      return [GLOBAL_LANGUAGE_PACK_SCOPE];
+    }
+    return uniqueScopes([normalizedScope, GLOBAL_LANGUAGE_PACK_SCOPE]);
   }
 }
 
@@ -403,4 +523,37 @@ function formatMessage(template: string, params: MessageParams): string {
 
 function toJsonInput(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+}
+
+function normalizeLanguagePackScope(scope: LanguagePackScope): LanguagePackScope {
+  const subjectId = scope.kind === 'GLOBAL' ? 'global' : scope.subjectId.trim();
+  if (!subjectId) {
+    throw new Error(`Language pack ${scope.kind} scope requires a subject id.`);
+  }
+  return {
+    kind: scope.kind,
+    subjectId
+  };
+}
+
+function uniqueScopes(scopes: LanguagePackScope[]): LanguagePackScope[] {
+  const seen = new Set<string>();
+  const result: LanguagePackScope[] = [];
+  for (const scope of scopes.map(normalizeLanguagePackScope)) {
+    const key = scopeKey(scope);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    result.push(scope);
+  }
+  return result;
+}
+
+function scopeKey(scope: LanguagePackScope): string {
+  return `${scope.kind}:${scope.subjectId}`;
+}
+
+function scopedLocaleKey(scope: LanguagePackScope, locale: string): string {
+  return `${scopeKey(scope)}:${normalizeLocale(locale)}`;
 }

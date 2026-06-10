@@ -1,6 +1,6 @@
 import type { CommandRouter } from '../../router/commandRouter';
 import type { I18nService } from './i18nService';
-import type { LocalePreferenceSubjectKind } from './types';
+import type { LanguagePackScope, LocalePreferenceSubjectKind } from './types';
 
 export function registerLanguageCommands(router: CommandRouter, i18n: I18nService): void {
   const admin = {
@@ -16,17 +16,22 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       familyKey: 'core.help.family.language',
       familyOrder: 55,
       order: 10,
-      usage: '/language list',
+      usage: '/language list [global|group|me|scope] [scopeId]',
       descriptionKey: 'core.help.description.languageList'
     }
-  }, async ({ t }) => {
-    const packs = await i18n.listInstalledPacks();
+  }, async ({ command, message, scopeId, t }) => {
+    const scope = resolveOptionalLanguagePackScope(command.args, 0, message.senderWid, message.chatId, message.context, scopeId);
+    if (scope?.errorKey) {
+      return { handled: true, text: t(scope.errorKey) };
+    }
+    const packs = await i18n.listInstalledPacks(scope?.scope);
     if (packs.length === 0) {
       return { handled: true, text: t('core.language.noPacks', { defaultLocale: i18n.getDefaultLocale() }) };
     }
     return {
       handled: true,
       text: packs.map((pack) => t('core.language.packLine', {
+        scope: formatLanguagePackScope({ kind: pack.scopeKind, subjectId: pack.scopeId }),
         locale: pack.locale,
         packId: pack.packId,
         version: pack.version,
@@ -43,21 +48,30 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       familyKey: 'core.help.family.language',
       familyOrder: 55,
       order: 20,
-      usage: '/language install /path/to/language-pack',
+      usage: '/language install /path/to/language-pack [global|group|me|scope] [scopeId]',
       descriptionKey: 'core.help.description.languageInstall'
     }
-  }, async ({ command, t }) => {
+  }, async ({ command, message, scopeId, t }) => {
     const sourcePath = command.args[0];
     if (!sourcePath) {
       return { handled: true, text: t('core.language.usageInstall') };
     }
-    const manifest = await i18n.installFromDirectory(sourcePath);
+    const scope = resolveOptionalLanguagePackScope(command.args, 1, message.senderWid, message.chatId, message.context, scopeId) ??
+      { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
+    if (scope.errorKey) {
+      return { handled: true, text: t(scope.errorKey) };
+    }
+    if (!scope.scope) {
+      return { handled: true, text: t('core.language.usageInstall') };
+    }
+    const manifest = await i18n.installFromDirectory(sourcePath, scope.scope);
     return {
       handled: true,
       text: t('core.language.installed', {
         packId: manifest.packId,
         version: manifest.version,
-        locale: manifest.locale
+        locale: manifest.locale,
+        scope: formatLanguagePackScope(scope.scope)
       })
     };
   });
@@ -94,16 +108,24 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       familyKey: 'core.help.family.language',
       familyOrder: 55,
       order: 40,
-      usage: '/language enable locale',
+      usage: '/language enable locale [global|group|me|scope] [scopeId]',
       descriptionKey: 'core.help.description.languageEnable'
     }
-  }, async ({ command, t }) => {
+  }, async ({ command, message, scopeId, t }) => {
     const locale = command.args[0];
     if (!locale) {
       return { handled: true, text: t('core.language.usageEnable') };
     }
-    await i18n.setPackLocaleEnabled(locale, true);
-    return { handled: true, text: t('core.language.enabled', { locale }) };
+    const scope = resolveOptionalLanguagePackScope(command.args, 1, message.senderWid, message.chatId, message.context, scopeId) ??
+      { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
+    if (scope.errorKey) {
+      return { handled: true, text: t(scope.errorKey) };
+    }
+    if (!scope.scope) {
+      return { handled: true, text: t('core.language.usageEnable') };
+    }
+    await i18n.setPackLocaleEnabled(locale, true, scope.scope);
+    return { handled: true, text: t('core.language.enabled', { locale, scope: formatLanguagePackScope(scope.scope) }) };
   });
 
   router.register('language', 'disable', {
@@ -113,16 +135,24 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
       familyKey: 'core.help.family.language',
       familyOrder: 55,
       order: 50,
-      usage: '/language disable locale',
+      usage: '/language disable locale [global|group|me|scope] [scopeId]',
       descriptionKey: 'core.help.description.languageDisable'
     }
-  }, async ({ command, t }) => {
+  }, async ({ command, message, scopeId, t }) => {
     const locale = command.args[0];
     if (!locale) {
       return { handled: true, text: t('core.language.usageDisable') };
     }
-    await i18n.setPackLocaleEnabled(locale, false);
-    return { handled: true, text: t('core.language.disabled', { locale }) };
+    const scope = resolveOptionalLanguagePackScope(command.args, 1, message.senderWid, message.chatId, message.context, scopeId) ??
+      { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
+    if (scope.errorKey) {
+      return { handled: true, text: t(scope.errorKey) };
+    }
+    if (!scope.scope) {
+      return { handled: true, text: t('core.language.usageDisable') };
+    }
+    await i18n.setPackLocaleEnabled(locale, false, scope.scope);
+    return { handled: true, text: t('core.language.disabled', { locale, scope: formatLanguagePackScope(scope.scope) }) };
   });
 
   router.register('language', 'set', {
@@ -148,7 +178,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
     if (!subject.kind || !subject.subjectId) {
       return { handled: true, text: t('core.language.usageSet') };
     }
-    if (!i18n.hasLocale(locale)) {
+    if (!i18n.hasLocaleForSubject(subject.kind, subject.subjectId, locale)) {
       return { handled: true, text: t('core.language.invalidOrUnavailableLocale', { locale }) };
     }
     await i18n.setLocalePreference(subject.kind, subject.subjectId, locale);
@@ -173,7 +203,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
     }
   }, async ({ message, actor, scopeId, t }) => {
     const locale = await i18n.resolveLocale({ message, actor, scopeId });
-    const installedLocales = i18n.installedLocales().join(', ') || t('core.language.noInstalledLocales');
+    const installedLocales = i18n.installedLocales(locale.languagePackScopes).join(', ') || t('core.language.noInstalledLocales');
     return {
       handled: true,
       text: t('core.language.status', {
@@ -211,4 +241,51 @@ function resolvePreferenceSubject(
     default:
       return {};
   }
+}
+
+function resolveOptionalLanguagePackScope(
+  args: string[],
+  targetIndex: number,
+  senderWid: string,
+  chatId: string,
+  context: string,
+  scopeId?: string | undefined
+): { scope?: LanguagePackScope | undefined; errorKey?: string | undefined } | undefined {
+  const target = args[targetIndex]?.toLowerCase();
+  if (!target) {
+    return undefined;
+  }
+  return resolveLanguagePackScope(target, senderWid, chatId, context, scopeId, args[targetIndex + 1]);
+}
+
+function resolveLanguagePackScope(
+  target: string,
+  senderWid: string,
+  chatId: string,
+  context: string,
+  scopeId?: string | undefined,
+  explicitScopeId?: string | undefined
+): { scope?: LanguagePackScope | undefined; errorKey?: string | undefined } {
+  switch (target) {
+    case 'me':
+      return { scope: { kind: 'IDENTITY', subjectId: senderWid } };
+    case 'group':
+      return context === 'group'
+        ? { scope: { kind: 'GROUP', subjectId: chatId } }
+        : { errorKey: 'core.language.groupOnly' };
+    case 'global':
+      return { scope: { kind: 'GLOBAL', subjectId: 'global' } };
+    case 'scope': {
+      const targetScopeId = explicitScopeId ?? scopeId;
+      return targetScopeId
+        ? { scope: { kind: 'SCOPE', subjectId: targetScopeId } }
+        : { errorKey: 'core.language.scopeRequired' };
+    }
+    default:
+      return { errorKey: 'core.language.usageScopeTarget' };
+  }
+}
+
+function formatLanguagePackScope(scope: LanguagePackScope): string {
+  return `${scope.kind}:${scope.subjectId}`;
 }

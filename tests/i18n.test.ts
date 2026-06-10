@@ -67,6 +67,81 @@ describe('I18nService', () => {
       subjectId: 'user@c.us'
     });
   });
+
+  it('uses the group language pack and preference for all group members', async () => {
+    const db = createI18nDb();
+    const i18n = new I18nService({ db });
+    const sourcePath = await createLanguagePack({
+      packId: 'community.pt',
+      locale: 'pt',
+      displayName: 'Portuguese',
+      catalog: {
+        'router.unknownCommand': 'Comando desconhecido.'
+      }
+    });
+
+    await i18n.installFromDirectory(sourcePath, { kind: 'GROUP', subjectId: 'group@g.us' });
+    await i18n.setLocalePreference('GROUP', 'group@g.us', 'pt');
+
+    const resolved = await i18n.resolveLocale({
+      message: message('member@c.us', 'group@g.us', 'group')
+    });
+
+    expect(resolved).toMatchObject({
+      locale: 'pt',
+      source: 'GROUP',
+      subjectId: 'group@g.us'
+    });
+    expect(i18n.translate(resolved.locale, 'core.router.unknownCommand', {}, resolved.languagePackScopes))
+      .toBe('Comando desconhecido.');
+  });
+
+  it('ignores identity language packs and preferences in groups', async () => {
+    const db = createI18nDb();
+    const i18n = new I18nService({ db });
+    const identityPackPath = await createLanguagePack({
+      packId: 'community.pt',
+      locale: 'pt',
+      displayName: 'Portuguese',
+      catalog: {
+        'router.unknownCommand': 'Comando desconhecido.'
+      }
+    });
+    const groupPackPath = await createLanguagePack({
+      packId: 'community.es',
+      locale: 'es',
+      displayName: 'Spanish',
+      catalog: {
+        'router.unknownCommand': 'Comando desconocido.'
+      }
+    });
+
+    await i18n.installFromDirectory(identityPackPath, { kind: 'IDENTITY', subjectId: 'member@c.us' });
+    await i18n.installFromDirectory(groupPackPath, { kind: 'GROUP', subjectId: 'group@g.us' });
+    await i18n.setLocalePreference('IDENTITY', 'member@c.us', 'pt');
+    await i18n.setLocalePreference('GROUP', 'group@g.us', 'es');
+
+    const privateLocale = await i18n.resolveLocale({
+      message: message('member@c.us')
+    });
+    const groupLocale = await i18n.resolveLocale({
+      message: message('member@c.us', 'group@g.us', 'group')
+    });
+
+    expect(privateLocale).toMatchObject({
+      locale: 'pt',
+      source: 'IDENTITY'
+    });
+    expect(i18n.translate(privateLocale.locale, 'core.router.unknownCommand', {}, privateLocale.languagePackScopes))
+      .toBe('Comando desconhecido.');
+    expect(groupLocale).toMatchObject({
+      locale: 'es',
+      source: 'GROUP',
+      subjectId: 'group@g.us'
+    });
+    expect(i18n.translate(groupLocale.locale, 'core.router.unknownCommand', {}, groupLocale.languagePackScopes))
+      .toBe('Comando desconocido.');
+  });
 });
 
 async function createLanguagePack(input: {
@@ -89,6 +164,8 @@ async function createLanguagePack(input: {
 
 function createI18nDb(): PrismaClient {
   const packs: Array<{
+    scopeKind: LocalePreferenceSubjectKind;
+    scopeId: string;
     packId: string;
     version: string;
     locale: string;
@@ -107,8 +184,10 @@ function createI18nDb(): PrismaClient {
   return {
     languagePackInstallation: {
       upsert: vi.fn(async ({ where, create, update }) => {
-        const key = where.packId_version_locale;
+        const key = where.scopeKind_scopeId_packId_version_locale;
         const existing = packs.find((pack) =>
+          pack.scopeKind === key.scopeKind &&
+          pack.scopeId === key.scopeId &&
           pack.packId === key.packId &&
           pack.version === key.version &&
           pack.locale === key.locale
@@ -120,14 +199,24 @@ function createI18nDb(): PrismaClient {
         packs.push(create);
         return create;
       }),
-      findMany: vi.fn(async ({ where, orderBy }: { where?: { enabled?: boolean }; orderBy?: unknown }) => {
-        const rows = where?.enabled === undefined ? packs : packs.filter((pack) => pack.enabled === where.enabled);
+      findMany: vi.fn(async ({ where, orderBy }: {
+        where?: { enabled?: boolean; scopeKind?: LocalePreferenceSubjectKind; scopeId?: string };
+        orderBy?: unknown;
+      } = {}) => {
+        const rows = packs.filter((pack) =>
+          (where?.enabled === undefined || pack.enabled === where.enabled) &&
+          (where?.scopeKind === undefined || pack.scopeKind === where.scopeKind) &&
+          (where?.scopeId === undefined || pack.scopeId === where.scopeId)
+        );
         return orderBy ? [...rows].sort((left, right) => left.locale.localeCompare(right.locale)) : rows;
       }),
-      updateMany: vi.fn(async ({ where, data }: { where: { locale: string }; data: { enabled: boolean } }) => {
+      updateMany: vi.fn(async ({ where, data }: {
+        where: { scopeKind: LocalePreferenceSubjectKind; scopeId: string; locale: string };
+        data: { enabled: boolean };
+      }) => {
         let count = 0;
         for (const pack of packs) {
-          if (pack.locale === where.locale) {
+          if (pack.scopeKind === where.scopeKind && pack.scopeId === where.scopeId && pack.locale === where.locale) {
             pack.enabled = data.enabled;
             count += 1;
           }
@@ -166,10 +255,10 @@ function createI18nDb(): PrismaClient {
   } as unknown as PrismaClient;
 }
 
-function message(senderWid: string): NormalizedMessage {
+function message(senderWid: string, chatId = senderWid, context: 'private' | 'group' = 'private'): NormalizedMessage {
   return {
     id: 'message-1',
-    chatId: senderWid,
+    chatId,
     authorWid: senderWid,
     senderWid,
     fromMe: false,
@@ -178,6 +267,6 @@ function message(senderWid: string): NormalizedMessage {
     body: '/help',
     hasMedia: false,
     mentionedWids: [],
-    context: 'private'
+    context
   };
 }

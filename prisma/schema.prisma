@@ -340,6 +340,8 @@ model PluginInstance {
 
 model LanguagePackInstallation {
   id           String   @id @default(cuid())
+  scopeKind    LocalePreferenceSubjectKind @default(GLOBAL)
+  scopeId      String   @default("global")
   packId       String
   version      String
   locale       String
@@ -351,7 +353,8 @@ model LanguagePackInstallation {
   installedAt  DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  @@unique([packId, version, locale])
+  @@unique([scopeKind, scopeId, packId, version, locale])
+  @@index([scopeKind, scopeId, locale, enabled])
   @@index([locale, enabled])
   @@index([enabled])
 }

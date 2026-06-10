@@ -108,7 +108,7 @@ export class CommandRouter {
       actor,
       scopeId: context.scopeId
     });
-    const t = this.i18n.translator(resolvedLocale.locale);
+    const t = this.i18n.translator(resolvedLocale.locale, resolvedLocale.languagePackScopes);
     const actorContext = {
       ...context,
       locale: resolvedLocale.locale,
