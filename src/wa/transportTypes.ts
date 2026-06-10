@@ -95,6 +95,7 @@ export interface NormalizedMessage {
   chatId: string;
   authorWid: string;
   senderWid: string;
+  senderDisplayName?: string | undefined;
   fromMe: boolean;
   timestamp: Date;
   type: string;

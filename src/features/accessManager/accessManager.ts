@@ -8,6 +8,7 @@ import { prisma } from '../../db/prisma';
 import { IdentityAccessService, type AccessPlane } from '../../authz/accessPlanes';
 import { KnownAccountService, type KnownAccountType } from '../../authz/knownAccounts';
 import type { TransportAdapter } from '../../wa/transportTypes';
+import { UserLabelService, formatUserLabel } from '../../identity/userLabel';
 
 export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
 export const ACCESS_PLANES = ['bot_admin', 'group_admin', 'group_member'] as const;
@@ -28,6 +29,7 @@ export interface AccessProfileInput {
 
 export interface AccessProfile {
   wid: string;
+  label: string;
   displayName?: string | null | undefined;
   known: boolean;
   strongestKnownType?: KnownAccountType | undefined;
@@ -39,10 +41,12 @@ export interface AccessProfile {
 export class AccessManager {
   private readonly access: IdentityAccessService;
   private readonly knownAccounts: KnownAccountService;
+  private readonly userLabels: UserLabelService;
 
   constructor(private readonly db: PrismaClient = prisma) {
     this.access = new IdentityAccessService(db);
     this.knownAccounts = new KnownAccountService(db, this.access);
+    this.userLabels = new UserLabelService(db);
   }
 
   async profile(input: AccessProfileInput): Promise<AccessProfile> {
@@ -65,6 +69,11 @@ export class AccessManager {
 
     return {
       wid: input.wid,
+      label: await this.userLabels.label({
+        wid: input.wid,
+        displayName: identity?.displayName,
+        transport: input.transport
+      }),
       displayName: identity?.displayName,
       known: classification.known,
       strongestKnownType: classification.type,
@@ -179,8 +188,7 @@ export class AccessManager {
   async listAccessPlane(plane: AccessPlaneFilter, scopeId?: string | undefined): Promise<string[]> {
     const identities = await this.accessPlaneIdentities(plane, scopeId);
     const rows = identities.map((identity) => {
-      const label = identity.displayName ? `${identity.displayName} ` : '';
-      return `${label}${identity.wid}`;
+      return formatUserLabel(identity.wid, identity.displayName);
     });
     return [...new Set(rows)].sort();
   }
@@ -342,8 +350,7 @@ export function normalizeAccessPlane(value: string | undefined): AccessPlaneFilt
 
 export function formatProfile(profile: AccessProfile): string {
   return [
-    `wid=${profile.wid}`,
-    profile.displayName ? `displayName=${profile.displayName}` : undefined,
+    `user=${profile.label}`,
     `known=${profile.known}`,
     `strongestKnownType=${profile.strongestKnownType ?? 'none'}`,
     `knownTypes=${profile.knownTypes.length > 0 ? profile.knownTypes.join(',') : 'none'}`,
@@ -353,8 +360,7 @@ export function formatProfile(profile: AccessProfile): string {
 }
 
 function formatAccountRow(profile: AccessProfile): string {
-  const label = profile.displayName ? `${profile.displayName} ` : '';
-  return `${label}${profile.wid} planes=${profile.accessPlanes.join(',') || 'none'}`;
+  return `${profile.label} planes=${profile.accessPlanes.join(',') || 'none'}`;
 }
 
 function normalizeToken(value: string | undefined): string {

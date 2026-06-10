@@ -198,6 +198,7 @@ async function main(): Promise<void> {
       if (message.context === 'group') {
         await identityAccess.rememberManagedGroupParticipant({
           wid: message.senderWid,
+          displayName: message.senderDisplayName,
           chatId: message.chatId
         });
       }

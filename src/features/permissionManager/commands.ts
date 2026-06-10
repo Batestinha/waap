@@ -1,7 +1,9 @@
 import type { CommandRouter } from '../../router/commandRouter';
+import { UserLabelService } from '../../identity/userLabel';
 import type { PermissionManager } from './permissionManager';
 
 export function registerPermissionCommands(router: CommandRouter, permissions: PermissionManager): void {
+  const userLabels = new UserLabelService();
   const admin = {
     plane: 'bot_admin' as const,
     interaction: 'private_same_chat' as const,
@@ -36,7 +38,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       usage: '/pm grant @user role_name',
       description: 'Grant a role in the current scope.'
     }
-  }, async ({ message, command, scopeId }) => {
+  }, async ({ message, command, transport, scopeId }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const roleName = command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
     if (!targetWid || !roleName) {
@@ -48,7 +50,8 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       roleName,
       ...(scopeId ? { scopeId } : {})
     });
-    return { handled: true, text: `Granted ${roleName} to ${targetWid}.` };
+    const targetLabel = await userLabels.label({ wid: targetWid, transport });
+    return { handled: true, text: `Granted ${roleName} to ${targetLabel}.` };
   });
 
   router.register('pm', 'revoke', {
@@ -62,7 +65,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       usage: '/pm revoke @user role_name',
       description: 'Revoke a role in the current scope.'
     }
-  }, async ({ message, command, scopeId }) => {
+  }, async ({ message, command, transport, scopeId }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const roleName = command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
     if (!targetWid || !roleName) {
@@ -74,7 +77,8 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       roleName,
       ...(scopeId ? { scopeId } : {})
     });
-    return { handled: true, text: `Revoked ${count} assignment(s).` };
+    const targetLabel = await userLabels.label({ wid: targetWid, transport });
+    return { handled: true, text: `Revoked ${count} assignment(s) for ${targetLabel}.` };
   });
 
   router.register('pm', 'matrix', {

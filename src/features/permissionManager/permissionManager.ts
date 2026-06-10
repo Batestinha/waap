@@ -6,6 +6,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { PolicyEngine } from '../../authz/policyEngine';
 import { IdentityAccessService } from '../../authz/accessPlanes';
+import { formatUserLabel } from '../../identity/userLabel';
 
 export class PermissionManager {
   private readonly identities: IdentityRepository;
@@ -191,7 +192,7 @@ export class PermissionManager {
       },
       include: { identity: true, role: true }
     });
-    return assignments.map((assignment) => `${assignment.identity.wid} via ${assignment.role.name}`);
+    return assignments.map((assignment) => `${formatUserLabel(assignment.identity.wid, assignment.identity.displayName)} via ${assignment.role.name}`);
   }
 
   async why(actorWid: string, action: string, scopeId?: string, targetWid?: string): Promise<string> {

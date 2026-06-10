@@ -229,7 +229,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const chat = await this.requireClient().getChatById(chatId);
     return (chat.participants ?? []).map((participant: any) => ({
       wid: participant.id?._serialized ?? participant.id?.user ?? '',
-      displayName: participant.name,
+      displayName: participant.name ?? participant.pushname,
       isAdmin: Boolean(participant.isAdmin),
       isSuperAdmin: Boolean(participant.isSuperAdmin)
     }));

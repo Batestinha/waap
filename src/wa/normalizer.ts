@@ -38,6 +38,7 @@ export function normalizeWhatsAppMessage(raw: RawMessageLike): NormalizedMessage
     chatId,
     authorWid,
     senderWid: authorWid,
+    senderDisplayName: cleanDisplayName(raw._data?.notifyName),
     fromMe: Boolean(raw.fromMe),
     timestamp: new Date(timestampSeconds * 1000),
     type: raw.type ?? 'unknown',
@@ -48,4 +49,12 @@ export function normalizeWhatsAppMessage(raw: RawMessageLike): NormalizedMessage
     context: inferChatContext(chatId),
     raw
   };
+}
+
+function cleanDisplayName(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }

@@ -1,7 +1,10 @@
 import type { CommandRouter } from '../../router/commandRouter';
+import { UserLabelService, formatUserLabel } from '../../identity/userLabel';
 import type { SubownerManager } from './subownerManager';
 
 export function registerSubownerCommands(router: CommandRouter, subownerManager: SubownerManager): void {
+  const userLabels = new UserLabelService();
+
   router.register('so', 'list', {
     plane: 'bot_admin',
     interaction: 'private_same_chat',
@@ -23,7 +26,7 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     return {
       handled: true,
       text: subowners
-        .map((subowner, index) => `${index + 1}) ${subowner.displayName ?? subowner.wid} (${subowner.wid})`)
+        .map((subowner, index) => `${index + 1}) ${formatUserLabel(subowner.wid, subowner.displayName)}`)
         .join('\n')
     };
   });
@@ -41,7 +44,7 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
       usage: '/so revoke @user [CONFIRM]',
       description: 'Revoke a subowner through subowner controls.'
     }
-  }, async ({ message, command }) => {
+  }, async ({ message, command, transport }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const confirmed = command.args.some((arg) => arg.toUpperCase() === 'CONFIRM');
     if (!targetWid) {
@@ -49,9 +52,10 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     }
 
     const result = await subownerManager.revokeSubowner(message.senderWid, targetWid, confirmed);
+    const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return {
       handled: true,
-      text: result.ok ? `Subowner revoked: ${targetWid}` : result.reason ?? 'Subowner revoke failed.'
+      text: result.ok ? `Subowner revoked: ${targetLabel}` : result.reason ?? 'Subowner revoke failed.'
     };
   });
 
@@ -67,15 +71,16 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
       usage: '/so audit',
       description: 'Show recent subowner audit activity.'
     }
-  }, async ({ message }) => {
+  }, async ({ message, transport }) => {
     await subownerManager.assertSubowner(message.senderWid);
     const rows = await subownerManager.recentAudit();
     if (rows.length === 0) {
       return { handled: true, text: 'No subowner audit entries yet.' };
     }
+    const labels = await userLabels.labels(rows.flatMap((row) => row.actorWid ? [row.actorWid] : []), transport);
     return {
       handled: true,
-      text: rows.map((row) => `${row.createdAt.toISOString()} ${row.action} actor=${row.actorWid ?? 'system'}`).join('\n')
+      text: rows.map((row) => `${row.createdAt.toISOString()} ${row.action} actor=${row.actorWid ? labels.get(row.actorWid) ?? row.actorWid : 'system'}`).join('\n')
     };
   });
 }

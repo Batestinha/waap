@@ -11,6 +11,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import type { PollVoteUpdate, TransportAdapter } from '../../wa/transportTypes';
 import { enqueueJob, type BotJobQueue } from '../../jobs/queue';
+import { UserLabelService, userRef } from '../../identity/userLabel';
 
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
 const CONTINUATION_POLL_TITLE = '⬇️';
@@ -88,11 +89,15 @@ interface NormalizedDecisionPollPromptInput {
 }
 
 export class DecisionPollManager {
+  private readonly userLabels: UserLabelService;
+
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly queue?: BotJobQueue | undefined
-  ) {}
+  ) {
+    this.userLabels = new UserLabelService(db);
+  }
 
   async prompt(input: DecisionPollPromptInput, transport: TransportAdapter): Promise<DecisionPollPromptResult> {
     const normalized = normalizePromptInput(input);
@@ -569,7 +574,7 @@ export class DecisionPollManager {
     if (!transport) {
       return;
     }
-    const text = renderLockNotice(lock);
+    const text = await this.userLabels.render(renderLockNotice(lock), transport);
     for (const message of firstMessageByChat(messages, lockedMessage)) {
       await transport.sendText(message.chatId, text, { quotedMessageId: message.pollWaMsgId });
     }
@@ -790,10 +795,10 @@ function buildLock(
   };
 }
 
-function renderLockNotice(lock: DecisionPollLock): string {
+function renderLockNotice(lock: DecisionPollLock) {
   const labels = lock.selectedOptions.map((option) => option.label).join(', ');
   const choiceWord = lock.selectedOptions.length === 1 ? 'choice' : 'choices';
-  return `Decision locked: ${lock.voterWid} locked ${choiceWord} ${labels}.`;
+  return ['Decision locked: ', userRef(lock.voterWid), ` locked ${choiceWord} ${labels}.`];
 }
 
 function renderPollOption(option: DecisionPollOption): string {

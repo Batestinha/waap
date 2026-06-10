@@ -8,6 +8,7 @@ import { IdentityRepository } from './identityRepository';
 import { IdentityAccessService } from '../../authz/accessPlanes';
 import type { TransportAdapter } from '../../wa/transportTypes';
 import type { DecisionPollLock } from '../decisionPolls/decisionPollManager';
+import { formatUserLabel } from '../../identity/userLabel';
 
 const SESSION_MINUTES = 5;
 const SESSION_MAX_ATTEMPTS = 3;
@@ -543,9 +544,9 @@ export class OwnerManager {
       })
     ]);
     return [
-      ...subowners.map((row) => `subowner ${row.identity.wid} since ${row.createdAt.toISOString()}`),
-      ...sessions.map((row) => `session ${row.id} ${row.status} requester=${row.requester.wid} expires=${row.expiresAt.toISOString()}`),
-      ...blocks.map((row) => `blocked ${row.identity.wid} since ${row.createdAt.toISOString()}`)
+      ...subowners.map((row) => `subowner ${formatUserLabel(row.identity.wid, row.identity.displayName)} since ${row.createdAt.toISOString()}`),
+      ...sessions.map((row) => `session ${row.id} ${row.status} requester=${formatUserLabel(row.requester.wid, row.requester.displayName)} expires=${row.expiresAt.toISOString()}`),
+      ...blocks.map((row) => `blocked ${formatUserLabel(row.identity.wid, row.identity.displayName)} since ${row.createdAt.toISOString()}`)
     ];
   }
 

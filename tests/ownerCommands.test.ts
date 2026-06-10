@@ -2,51 +2,35 @@ import { PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/router/commandRouter';
 import { parseCommand } from '../src/router/commandParser';
-import {
-  buildOwnerDecisionPollQuestion,
-  formatOwnerOnboardingRequester,
-  registerOwnerCommands
-} from '../src/features/ownerManager/commands';
+import { buildOwnerDecisionPollQuestion, registerOwnerCommands } from '../src/features/ownerManager/commands';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { formatUserLabel } from '../src/identity/userLabel';
 
 describe('owner manager commands', () => {
-  it('formats owner poll requester labels with the saved contact name first', async () => {
-    const transport = new MockTransportAdapter('bot@mock', [], [
-      { wid: '351912345678@c.us', displayName: 'Saved Contact' }
-    ]);
-
-    await expect(formatOwnerOnboardingRequester(messageFor('351912345678@c.us'), transport)).resolves.toBe(
-      '"Saved Contact"(+351912345678)'
-    );
+  it('formats user labels with display name followed by WID', () => {
+    expect(formatUserLabel('351912345678@c.us', 'Saved Contact')).toBe('Saved Contact (351912345678@c.us)');
   });
 
-  it('falls back to the WhatsApp notify name when there is no saved contact name', async () => {
-    const transport = new MockTransportAdapter();
-
-    await expect(
-      formatOwnerOnboardingRequester(messageFor('351912345678@c.us', { notifyName: 'Public Name' }), transport)
-    ).resolves.toBe('"Public Name"(+351912345678)');
+  it('falls back to phone number followed by WID when no display name is available', () => {
+    expect(formatUserLabel('351912345678@c.us')).toBe('+351912345678 (351912345678@c.us)');
   });
 
-  it('falls back to the phone number without a duplicate phone suffix', async () => {
-    const transport = new MockTransportAdapter();
-
-    await expect(formatOwnerOnboardingRequester(messageFor('351912345678@c.us'), transport)).resolves.toBe(
-      '+351912345678'
-    );
+  it('does not duplicate WID when no friendlier label is available', () => {
+    expect(formatUserLabel('user@mock')).toBe('user@mock');
+    expect(formatUserLabel('user@mock', 'user@mock')).toBe('user@mock');
   });
 
   it('includes deterministic owner commands in the decision poll question', () => {
     expect(
       buildOwnerDecisionPollQuestion({
-        requesterLabel: '"Saved Contact"(+351912345678)',
+        requesterLabel: 'Saved Contact (351912345678@c.us)',
         requesterWid: '351912345678@c.us',
         sessionId: 'session-1'
       })
     ).toBe(
       [
         'New subowner approval request',
-        'Requester: "Saved Contact"(+351912345678)',
+        'Requester: Saved Contact (351912345678@c.us)',
         'WID: 351912345678@c.us',
         'Session: session-1',
         'Fallback if poll choice is not detected: reply /om accept, /om refuse, or /om block using the session above.'

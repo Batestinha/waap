@@ -1,6 +1,7 @@
 import type { CommandRouter } from '../../router/commandRouter';
 import type { KnownAccountType } from '../../authz/knownAccounts';
 import type { CommandResponse } from '../../router/responseDispatcher';
+import { UserLabelService } from '../../identity/userLabel';
 import {
   AccessManager,
   ACCESS_PLANES,
@@ -10,6 +11,7 @@ import {
 } from './accessManager';
 
 export function registerAccessCommands(router: CommandRouter, accessManager: AccessManager): void {
+  const userLabels = new UserLabelService();
   const selfKnownTypes: KnownAccountType[] = ['bot_admin', 'bot_group'];
   const selfHelp = {
     family: 'Access',
@@ -96,15 +98,16 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
       usage: '/am sources @user|wid',
       description: 'Show access provenance for an account.'
     }
-  }, async ({ command }) => {
+  }, async ({ command, transport }) => {
     const targetWid = targetFrom(command.mentions, command.args);
     if (!targetWid) {
       return { handled: true, text: 'Usage: /am sources @user|wid' };
     }
     const rows = await accessManager.sourceLines(targetWid);
+    const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return {
       handled: true,
-      text: rows.length > 0 ? rows.join('\n') : `No access sources found for ${targetWid}.`
+      text: rows.length > 0 ? rows.join('\n') : `No access sources found for ${targetLabel}.`
     };
   });
 

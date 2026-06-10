@@ -1,8 +1,9 @@
 import { PollSelectionRule } from '@prisma/client';
 import type { CommandRouter } from '../../router/commandRouter';
-import type { NormalizedMessage, TransportAdapter } from '../../wa/transportTypes';
+import type { NormalizedMessage } from '../../wa/transportTypes';
 import type { DecisionPollManager } from '../decisionPolls/decisionPollManager';
 import type { DecisionPollLockHandler } from '../decisionPolls/decisionPollLockDispatcher';
+import { UserLabelService } from '../../identity/userLabel';
 import { isOtpCode } from './otp';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, type OwnerManager } from './ownerManager';
 
@@ -12,6 +13,8 @@ export function registerOwnerCommands(
   decisionPolls: DecisionPollManager,
   onDecisionPollLock: DecisionPollLockHandler
 ): void {
+  const userLabels = new UserLabelService();
+
   router.register('om', 'new-owner', {
     plane: 'system',
     interaction: 'private_same_chat',
@@ -52,7 +55,11 @@ export function registerOwnerCommands(
 
     const { session } = result;
     const ownerRecipients = await ownerManager.listOwnerDecisionRecipientWids();
-    const requesterLabel = await formatOwnerOnboardingRequester(message, transport);
+    const requesterLabel = await userLabels.label({
+      wid: message.senderWid,
+      displayName: message.senderDisplayName,
+      transport
+    });
     const pollQuestion = buildOwnerDecisionPollQuestion({
       requesterLabel,
       requesterWid: message.senderWid,
@@ -198,13 +205,14 @@ export function registerOwnerCommands(
       usage: '/om unblock @user',
       description: 'Allow a blocked account to request owner onboarding again.'
     }
-  }, async ({ message, command }) => {
+  }, async ({ message, command, transport }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {
       return { handled: true, text: 'Usage: /om unblock @user' };
     }
     const unblocked = await ownerManager.unblockNewOwnerRequester(message.senderWid, targetWid);
-    return { handled: true, text: unblocked ? `Unblocked ${targetWid}.` : 'Target is not blocked for owner onboarding.' };
+    const targetLabel = await userLabels.label({ wid: targetWid, transport });
+    return { handled: true, text: unblocked ? `Unblocked ${targetLabel}.` : 'Target is not blocked for owner onboarding.' };
   });
 
   router.register('om', 'list', {
@@ -237,13 +245,14 @@ export function registerOwnerCommands(
       usage: '/om revoke @user',
       description: 'Revoke an active subowner.'
     }
-  }, async ({ message, command }) => {
+  }, async ({ message, command, transport }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {
       return { handled: true, text: 'Usage: /om revoke @user' };
     }
     const revoked = await ownerManager.revokeSubownerByOwner(message.senderWid, targetWid);
-    return { handled: true, text: revoked ? `Revoked ${targetWid}.` : 'Target is not an active subowner.' };
+    const targetLabel = await userLabels.label({ wid: targetWid, transport });
+    return { handled: true, text: revoked ? `Revoked ${targetLabel}.` : 'Target is not an active subowner.' };
   });
 
   router.register('claim', '*', {
@@ -259,7 +268,12 @@ export function registerOwnerCommands(
 
     await transport.sendText(message.chatId, 'Subowner claim accepted.');
     if (result.ownerWid && result.ownerWid !== message.chatId) {
-      await transport.sendText(result.ownerWid, `A new subowner has claimed access: ${message.senderWid}`);
+      const requesterLabel = await userLabels.label({
+        wid: message.senderWid,
+        displayName: message.senderDisplayName,
+        transport
+      });
+      await transport.sendText(result.ownerWid, `A new subowner has claimed access: ${requesterLabel}`);
     }
     return { handled: true };
   });
@@ -277,19 +291,6 @@ export function parseBareClaim(message: NormalizedMessage): string | null {
   return claimMatch?.[1] ?? null;
 }
 
-export async function formatOwnerOnboardingRequester(
-  message: NormalizedMessage,
-  transport: Pick<TransportAdapter, 'getKnownContacts'>
-): Promise<string> {
-  const phoneNumber = phoneNumberFromWid(message.senderWid);
-  const contact = (await transport.getKnownContacts()).find((row) => row.wid === message.senderWid);
-  const displayName = cleanDisplayName(contact?.displayName) ?? cleanDisplayName(notifyNameFromRawMessage(message.raw));
-  if (!displayName) {
-    return phoneNumber ?? message.senderWid;
-  }
-  return `"${displayName}"(${phoneNumber ?? message.senderWid})`;
-}
-
 export function buildOwnerDecisionPollQuestion(input: {
   requesterLabel: string;
   requesterWid: string;
@@ -302,32 +303,4 @@ export function buildOwnerDecisionPollQuestion(input: {
     `Session: ${input.sessionId}`,
     'Fallback if poll choice is not detected: reply /om accept, /om refuse, or /om block using the session above.'
   ].join('\n');
-}
-
-function phoneNumberFromWid(wid: string): string | null {
-  const user = wid.split('@')[0];
-  return user && /^\d+$/.test(user) ? `+${user}` : null;
-}
-
-function cleanDisplayName(value: unknown): string | null {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  return trimmed.replace(/"/g, "'");
-}
-
-function notifyNameFromRawMessage(raw: unknown): string | undefined {
-  const rawMessage = raw as {
-    notifyName?: string;
-    _data?: {
-      notifyName?: string;
-      pushName?: string;
-      verifiedName?: string;
-    };
-  } | null | undefined;
-  return rawMessage?._data?.notifyName ?? rawMessage?.notifyName ?? rawMessage?._data?.pushName ?? rawMessage?._data?.verifiedName;
 }

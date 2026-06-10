@@ -3,6 +3,7 @@ import { prisma } from '../../db/prisma';
 import { IdentityRepository } from '../ownerManager/identityRepository';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
+import { formatUserLabel } from '../../identity/userLabel';
 
 export class TagManager {
   private readonly identities: IdentityRepository;
@@ -94,6 +95,6 @@ export class TagManager {
       include: { identity: true },
       orderBy: { createdAt: 'desc' }
     });
-    return tags.map((tag) => tag.identity.wid);
+    return tags.map((tag) => formatUserLabel(tag.identity.wid, tag.identity.displayName));
   }
 }

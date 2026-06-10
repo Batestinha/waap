@@ -2,10 +2,11 @@ import type { ConversationMode, ResolvedCommandMetadata } from './commandMetadat
 import type { NormalizedMessage, TransportAdapter } from '../wa/transportTypes';
 import type { OutboxService } from '../outbox/outboxService';
 import { enqueueJob, type BotJobQueue } from '../jobs/queue';
+import { UserLabelService, type UserFacingText } from '../identity/userLabel';
 
 export type CommandResponse =
   | { kind: 'none' }
-  | { kind: 'text'; text: string; chatId?: string | undefined }
+  | { kind: 'text'; text: UserFacingText; chatId?: string | undefined }
   | { kind: 'multi'; responses: CommandResponse[] };
 
 export async function dispatchCommandResponse(input: {
@@ -35,11 +36,12 @@ export async function dispatchCommandResponse(input: {
   }
 
   const chatId = response.chatId ?? resolveConversationChatId(input.message, input.metadata.conversation);
+  const text = await new UserLabelService().render(response.text, input.transport);
   if (input.outbox) {
     await input.outbox.enqueue({
       dedupeKey: buildDedupeKey(input.message, chatId, input.responsePath ?? '0', input.dedupeKeyPrefix),
       chatId,
-      payload: { kind: 'text', text: response.text }
+      payload: { kind: 'text', text }
     });
     if (input.queue) {
       await enqueueJob(input.queue, 'outbox.send', { limit: 25 });
@@ -47,7 +49,7 @@ export async function dispatchCommandResponse(input: {
     return;
   }
 
-  await input.transport.sendText(chatId, response.text);
+  await input.transport.sendText(chatId, text);
 }
 
 function resolveConversationChatId(message: NormalizedMessage, mode: ConversationMode): string {

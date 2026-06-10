@@ -8,6 +8,7 @@ import {
   type ResolvedCommandMetadata
 } from './commandMetadata';
 import type { CommandResponse } from './responseDispatcher';
+import type { UserFacingText } from '../identity/userLabel';
 
 export interface CommandContext {
   message: NormalizedMessage;
@@ -18,7 +19,7 @@ export interface CommandContext {
 
 export interface CommandResult {
   handled: boolean;
-  text?: string;
+  text?: UserFacingText;
   response?: CommandResponse | undefined;
 }
 

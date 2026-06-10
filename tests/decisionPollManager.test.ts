@@ -84,14 +84,16 @@ describe('DecisionPollManager', () => {
 
   it('treats quoted numeric replies as decision selections', async () => {
     const fixture = createDecisionPollFixture();
-    const transport = new MockTransportAdapter();
+    const transport = new MockTransportAdapter('bot@mock', [], [
+      { wid: '351920121402@c.us', displayName: 'Diogo Batista' }
+    ]);
 
     await fixture.manager.prompt({
       purpose: 'test.decision',
       subjectId: 'subject-1',
       question: 'Choose options',
       options: numberedOptions(12),
-      recipientWids: ['owner@c.us'],
+      recipientWids: ['351920121402@c.us'],
       selectionRule: PollSelectionRule.MULTIPLE,
       minSelections: 3,
       maxSelections: 3,
@@ -100,7 +102,7 @@ describe('DecisionPollManager', () => {
 
     const result = await fixture.manager.observeQuotedReply({
       quotedMessageId: 'mock-poll-1',
-      voterWid: 'owner@c.us',
+      voterWid: '351920121402@c.us',
       body: '2, 7 and 12',
       transport
     });
@@ -118,15 +120,15 @@ describe('DecisionPollManager', () => {
     });
     expect(fixture.decisionPolls[0]).toMatchObject({
       status: DecisionPollStatus.LOCKED,
-      lockedByWid: 'owner@c.us',
+      lockedByWid: '351920121402@c.us',
       lockedOptionIdsJson: ['o2', 'o7', 'o12'],
       lockedOptionLabelsJson: ['Option 2', 'Option 7', 'Option 12']
     });
     expect(transport.sentMessages.at(-1)).toMatchObject({
-      chatId: 'owner@c.us',
+      chatId: '351920121402@c.us',
       kind: 'text',
       payload: {
-        text: 'Decision locked: owner@c.us locked choices Option 2, Option 7, Option 12.',
+        text: 'Decision locked: Diogo Batista (351920121402@c.us) locked choices Option 2, Option 7, Option 12.',
         options: { quotedMessageId: 'mock-poll-1' }
       }
     });
