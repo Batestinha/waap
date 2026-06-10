@@ -1,19 +1,37 @@
 #!/usr/bin/env node
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  cleanupPidFile,
+  getPidFileState,
+  isAppHealthResponding,
+  parseBoolean,
+  parsePort,
+  parsePositiveInt,
+  readEnvMap as readEnvMapFile,
+  readEnvText as readEnvTextFile,
+  removePidFile,
+  resolveEnvPath,
+  resolveInstanceMetadata,
+  selectedBotEnvFile,
+  writeEnvFile,
+  writePidFile
+} from './bot-settings-lib.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..');
-const envPath = path.join(repoRoot, '.env');
+const selectedEnvFile = selectedBotEnvFile(process.env);
+const envPath = resolveEnvPath(repoRoot, process.env);
 const exampleEnvPath = path.join(repoRoot, '.env.example');
-const logDir = path.join(repoRoot, 'logs');
-const logPath = process.env.BOT_SETTINGS_LOG_PATH || path.join(logDir, 'bot-settings.log');
-const host = process.env.BOT_SETTINGS_HOST || '127.0.0.1';
-const port = Number.parseInt(process.env.BOT_SETTINGS_PORT || '3100', 10);
+const initialEnvMap = readEnvMap();
+const initialMetadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap: initialEnvMap });
+const logPath = initialMetadata.logPath;
+const host = process.env.BOT_SETTINGS_HOST || initialEnvMap.BOT_SETTINGS_HOST || '127.0.0.1';
+const port = parsePort(process.env.BOT_SETTINGS_PORT || initialEnvMap.BOT_SETTINGS_PORT, 3100);
 const maxBodyBytes = 64 * 1024;
 const logLimit = 400;
 
@@ -22,6 +40,7 @@ let botProcessLabel = null;
 let botStartedAt = null;
 let botExit = null;
 let startGeneration = 0;
+let shuttingDown = false;
 const logs = [];
 
 const editableKeys = [
@@ -39,25 +58,25 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method === 'GET' && request.url === '/api/settings') {
-      sendJson(response, 200, currentState());
+      sendJson(response, 200, await currentState());
       return;
     }
     if (request.method === 'POST' && request.url === '/api/settings') {
       const settings = normalizeSettings(await readJson(request));
       saveSettings(settings);
-      sendJson(response, 200, currentState());
+      sendJson(response, 200, await currentState());
       return;
     }
     if (request.method === 'POST' && request.url === '/api/start') {
       const settings = normalizeSettings(await readJson(request));
       saveSettings(settings);
-      startBot();
-      sendJson(response, 200, currentState());
+      await startBot();
+      sendJson(response, 200, await currentState());
       return;
     }
     if (request.method === 'POST' && request.url === '/api/stop') {
       stopBot();
-      sendJson(response, 200, currentState());
+      sendJson(response, 200, await currentState());
       return;
     }
     sendJson(response, 404, { error: 'Not found' });
@@ -69,6 +88,8 @@ const server = createServer(async (request, response) => {
 server.listen(port, host, () => {
   const url = `http://${host}:${port}/`;
   appendLog(`Settings UI: ${url}`);
+  appendLog(`Using env file: ${envPath}`);
+  appendLog(`Settings log: ${logPath}`);
   console.log(`Settings UI: ${url}`);
   if (process.env.NO_OPEN !== '1') {
     openBrowser(url);
@@ -76,26 +97,35 @@ server.listen(port, host, () => {
 });
 
 process.on('SIGINT', () => {
-  stopBot();
-  server.close(() => process.exit(0));
+  void shutdown();
 });
 
 process.on('SIGTERM', () => {
-  stopBot();
-  server.close(() => process.exit(0));
+  void shutdown();
 });
 
-function currentState() {
+async function currentState() {
+  const envMap = readEnvMap();
+  const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap });
+  const external = botProcess ? null : await findExternalBot(metadata, false);
+
   return {
     settings: loadSettings(),
     bot: {
-      running: Boolean(botProcess),
-      pid: botProcess?.pid ?? null,
-      task: botProcessLabel,
+      running: Boolean(botProcess) || Boolean(external),
+      managed: Boolean(botProcess),
+      external,
+      pid: botProcess?.pid ?? external?.pid ?? null,
+      task: botProcessLabel ?? external?.source ?? null,
       startedAt: botStartedAt,
       exit: botExit
     },
-    logPath,
+    envPath: metadata.envPath,
+    botInstanceId: metadata.botInstanceId,
+    appPort: metadata.appPort,
+    appBaseUrl: metadata.appBaseUrl,
+    logPath: metadata.logPath,
+    pidPath: metadata.pidPath,
     logs: logs.join('')
   };
 }
@@ -145,19 +175,34 @@ function saveSettings(settings) {
   appendLog('Saved WhatsApp runtime settings.');
 }
 
-function startBot() {
+async function startBot() {
   if (botProcess) {
     appendLog('Bot is already running.');
     return;
   }
 
-  const childEnv = { ...process.env, ...readEnvMap() };
+  const envMap = readEnvMap();
+  const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap });
+  const duplicate = await findExternalBot(metadata, true);
+  if (duplicate) {
+    botExit = {
+      task: 'duplicate-check',
+      code: null,
+      signal: null,
+      exitedAt: new Date().toISOString(),
+      reason: duplicate.message
+    };
+    appendLog(duplicate.message);
+    return;
+  }
+
+  const childEnv = { ...process.env, ...envMap, BOT_ENV_FILE: selectedEnvFile };
   const generation = startGeneration + 1;
   startGeneration = generation;
   botExit = null;
   botStartedAt = new Date().toISOString();
   appendLog('Applying database migrations before starting the bot.');
-  runManagedProcess('migration', ['run', 'prisma:migrate'], childEnv, generation, (code) => {
+  runManagedProcess('migration', ['run', 'prisma:migrate'], childEnv, generation, async (code) => {
     if (generation !== startGeneration) {
       botStartedAt = null;
       return;
@@ -167,18 +212,87 @@ function startBot() {
       return;
     }
     appendLog('Database migrations applied.');
+    const duplicateAfterMigration = await findExternalBot(metadata, true);
+    if (duplicateAfterMigration) {
+      botStartedAt = null;
+      botExit = {
+        task: 'duplicate-check',
+        code: null,
+        signal: null,
+        exitedAt: new Date().toISOString(),
+        reason: duplicateAfterMigration.message
+      };
+      appendLog(duplicateAfterMigration.message);
+      return;
+    }
     runManagedProcess('bot', ['run', 'dev'], childEnv, generation);
   });
 }
 
 function stopBot() {
   if (!botProcess) {
-    appendLog('Bot is not running.');
+    appendLog('No wrapper-managed bot process is running.');
     return;
   }
   appendLog(`Stopping bot process ${botProcess.pid}.`);
   startGeneration += 1;
   botProcess.kill('SIGINT');
+}
+
+async function shutdown() {
+  if (shuttingDown) {
+    return;
+  }
+  shuttingDown = true;
+  const child = botProcess;
+  if (child) {
+    stopBot();
+    await waitForProcessExit(child, 5000);
+  }
+  server.close(() => process.exit(0));
+}
+
+function waitForProcessExit(child, timeoutMs) {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+    const timeout = setTimeout(resolve, timeoutMs);
+    timeout.unref();
+    child.once('exit', () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+  });
+}
+
+async function findExternalBot(metadata, cleanStalePid) {
+  const pidState = getPidFileState(metadata.pidPath);
+  if (pidState.alive) {
+    return {
+      source: 'pid-file',
+      pid: pidState.pid,
+      port: metadata.appPort,
+      message: `Bot appears to already be running from PID file ${metadata.pidPath} (pid ${pidState.pid}). Not starting another bot.`
+    };
+  }
+
+  if (pidState.exists && cleanStalePid) {
+    removePidFile(metadata.pidPath);
+    appendLog(`Removed stale PID file ${metadata.pidPath}.`);
+  }
+
+  if (await isAppHealthResponding({ port: metadata.appPort })) {
+    return {
+      source: 'health',
+      pid: null,
+      port: metadata.appPort,
+      message: `Bot appears to already be running on APP_PORT ${metadata.appPort} (/health responded). Not starting another bot.`
+    };
+  }
+
+  return null;
 }
 
 function runManagedProcess(label, args, childEnv, generation, onExit) {
@@ -191,12 +305,24 @@ function runManagedProcess(label, args, childEnv, generation, onExit) {
   botProcess = child;
   botProcessLabel = label;
   appendLog(`Running ${label}: npm ${args.join(' ')} (pid ${child.pid}).`);
+  const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap: childEnv });
+  if (label === 'bot' && child.pid) {
+    writePidFile(metadata.pidPath, child.pid);
+    appendLog(`Wrote PID file ${metadata.pidPath}.`);
+  }
 
   child.stdout.on('data', (chunk) => appendLog(chunk.toString()));
   child.stderr.on('data', (chunk) => appendLog(chunk.toString()));
+  child.on('error', (error) => {
+    appendLog(`${label} failed to start: ${error.message}`);
+  });
   child.on('exit', (code, signal) => {
     botExit = { task: label, code, signal, exitedAt: new Date().toISOString() };
     appendLog(`${label} exited with code=${code ?? 'null'} signal=${signal ?? 'null'}.`);
+    if (label === 'bot' && child.pid) {
+      cleanupPidFile(metadata.pidPath, child.pid);
+      appendLog(`Cleaned PID file ${metadata.pidPath}.`);
+    }
     if (botProcess === child) {
       botProcess = null;
       botProcessLabel = null;
@@ -204,84 +330,23 @@ function runManagedProcess(label, args, childEnv, generation, onExit) {
     if (label === 'bot') {
       botStartedAt = null;
     }
-    onExit?.(code, signal, generation);
+    const exitResult = onExit?.(code, signal, generation);
+    if (exitResult && typeof exitResult.catch === 'function') {
+      exitResult.catch((error) => appendLog(error instanceof Error ? error.message : String(error)));
+    }
   });
 }
 
 function readEnvText() {
-  if (existsSync(envPath)) {
-    return readFileSync(envPath, 'utf8');
-  }
-  if (existsSync(exampleEnvPath)) {
-    return readFileSync(exampleEnvPath, 'utf8');
-  }
-  return '';
+  return readEnvTextFile(envPath, exampleEnvPath);
 }
 
 function readEnvMap() {
-  const map = {};
-  for (const line of readEnvText().split(/\r?\n/)) {
-    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
-    if (!match) {
-      continue;
-    }
-    map[match[1]] = unquoteEnvValue(match[2]);
-  }
-  return map;
+  return readEnvMapFile(envPath, exampleEnvPath);
 }
 
 function writeEnv(updates) {
-  const source = readEnvText();
-  const sourceLines = source ? source.split(/\r?\n/) : [];
-  const seen = new Set();
-  const lines = sourceLines.map((line) => {
-    const match = line.match(/^(\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*)=(.*)$/);
-    if (!match || !Object.prototype.hasOwnProperty.call(updates, match[2])) {
-      return line;
-    }
-    const key = match[2];
-    seen.add(key);
-    return `${match[1]}${key}${match[3]}=${quoteEnvValue(updates[key])}`;
-  });
-
-  for (const key of editableKeys) {
-    if (!seen.has(key)) {
-      lines.push(`${key}=${quoteEnvValue(updates[key])}`);
-    }
-  }
-
-  writeFileSync(envPath, `${lines.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
-}
-
-function unquoteEnvValue(value) {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
-function quoteEnvValue(value) {
-  const raw = String(value ?? '');
-  if (!raw || /^[A-Za-z0-9_./:@-]+$/.test(raw)) {
-    return raw;
-  }
-  return JSON.stringify(raw);
-}
-
-function parseBoolean(value, fallback) {
-  if (value === undefined || value === '') {
-    return fallback;
-  }
-  return ['1', 'true', 'yes', 'on'].includes(String(value).toLowerCase());
-}
-
-function parsePositiveInt(value, fallback) {
-  const parsed = Number.parseInt(String(value ?? ''), 10);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+  writeEnvFile(envPath, readEnvText(), updates, editableKeys);
 }
 
 function normalizePhoneNumber(raw) {
@@ -502,6 +567,33 @@ function renderPage() {
       color: var(--muted);
       min-height: 20px;
     }
+    .meta {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .meta div {
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .meta span {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .meta b {
+      display: block;
+      margin-top: 4px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 13px;
+      font-weight: 600;
+    }
     pre {
       margin: 0;
       min-height: 180px;
@@ -520,6 +612,7 @@ function renderPage() {
       main { width: min(100vw - 20px, 760px); margin: 20px auto; }
       header { align-items: flex-start; flex-direction: column; }
       form { grid-template-columns: 1fr; }
+      .meta { grid-template-columns: 1fr; }
       .span-2 { grid-column: auto; }
       button { flex: 1 1 120px; }
     }
@@ -532,6 +625,12 @@ function renderPage() {
       <div id="status" class="status">Stopped</div>
     </header>
     <section>
+      <div class="meta">
+        <div><span>Instance</span><b id="metaInstance"></b></div>
+        <div><span>App</span><b id="metaApp"></b></div>
+        <div><span>Env</span><b id="metaEnv"></b></div>
+        <div><span>Log</span><b id="metaLog"></b></div>
+      </div>
       <form id="settings-form">
         <label class="check span-2">
           <input id="enableWhatsappRuntime" type="checkbox">
@@ -580,6 +679,12 @@ function renderPage() {
     const statusNode = document.querySelector('#status');
     const messageNode = document.querySelector('#message');
     const logsNode = document.querySelector('#logs');
+    const metaNodes = {
+      instance: document.querySelector('#metaInstance'),
+      app: document.querySelector('#metaApp'),
+      env: document.querySelector('#metaEnv'),
+      log: document.querySelector('#metaLog')
+    };
 
     function readForm() {
       return {
@@ -605,14 +710,36 @@ function renderPage() {
       if (syncSettings) {
         applySettings(settings);
       }
-      statusNode.textContent = state.bot.running
-        ? state.bot.task === 'migration'
-          ? 'Migrating'
-          : 'Running'
-        : 'Stopped';
+      statusNode.textContent = statusText(state);
       statusNode.classList.toggle('running', state.bot.running);
+      setMeta(metaNodes.instance, state.botInstanceId);
+      setMeta(metaNodes.app, state.appBaseUrl || ('http://localhost:' + state.appPort));
+      setMeta(metaNodes.env, state.envPath);
+      setMeta(metaNodes.log, state.logPath);
       logsNode.textContent = state.logs || '';
       logsNode.scrollTop = logsNode.scrollHeight;
+    }
+
+    function statusText(state) {
+      if (!state.bot.running) {
+        return 'Stopped';
+      }
+      if (state.bot.task === 'migration') {
+        return 'Migrating';
+      }
+      if (state.bot.managed) {
+        return 'Running';
+      }
+      if (state.bot.external && state.bot.external.source === 'pid-file') {
+        return 'Running elsewhere';
+      }
+      return 'Running externally';
+    }
+
+    function setMeta(node, value) {
+      const text = String(value || '');
+      node.textContent = text;
+      node.title = text;
     }
 
     async function request(path, method = 'GET', body) {
@@ -635,8 +762,11 @@ function renderPage() {
     async function act(path, label) {
       messageNode.textContent = '';
       try {
-        applyState(await request(path, 'POST', readForm()), { syncSettings: true });
-        messageNode.textContent = label;
+        const state = await request(path, 'POST', readForm());
+        applyState(state, { syncSettings: true });
+        messageNode.textContent = path === '/api/start' && state.bot.external
+          ? state.bot.external.message || 'Already running externally.'
+          : label;
       } catch (error) {
         messageNode.textContent = error.message;
       }

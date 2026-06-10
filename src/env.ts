@@ -1,0 +1,42 @@
+import path from 'node:path';
+import dotenv from 'dotenv';
+
+export const DEFAULT_BOT_ENV_FILE = '.env';
+
+export interface LoadedRuntimeEnv {
+  env: NodeJS.ProcessEnv;
+  envFile: string;
+  envPath: string;
+}
+
+export function selectedBotEnvFile(env: NodeJS.ProcessEnv = process.env): string {
+  return env.BOT_ENV_FILE?.trim() || DEFAULT_BOT_ENV_FILE;
+}
+
+export function resolveBotEnvPath(
+  envFile: string = selectedBotEnvFile(),
+  cwd: string = process.cwd()
+): string {
+  return path.resolve(cwd, envFile);
+}
+
+export function loadRuntimeEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd()
+): LoadedRuntimeEnv {
+  const envFile = selectedBotEnvFile(env);
+  const envPath = resolveBotEnvPath(envFile, cwd);
+  const targetEnv = env === process.env ? process.env : { ...env };
+
+  dotenv.config({
+    path: envPath,
+    processEnv: targetEnv,
+    quiet: true
+  });
+
+  return {
+    env: targetEnv,
+    envFile,
+    envPath
+  };
+}

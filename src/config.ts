@@ -1,5 +1,5 @@
-import 'dotenv/config';
 import { z } from 'zod';
+import { loadRuntimeEnv } from './env';
 
 const booleanString = z
   .string()
@@ -51,7 +51,7 @@ export type AppConfig = z.infer<typeof configSchema>;
 let cachedConfig: AppConfig | undefined;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
-  cachedConfig ??= configSchema.parse(env);
+  cachedConfig ??= configSchema.parse(loadRuntimeEnv(env).env);
   return cachedConfig;
 }
 

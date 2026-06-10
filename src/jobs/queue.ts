@@ -4,6 +4,8 @@ import type { BotJob, JobType } from './jobTypes';
 
 export type BotJobQueue = Queue<BotJob, void, JobType>;
 
+const queueNamePrefix = 'bot-jobs';
+
 export function createRedisConnection(config: AppConfig): ConnectionOptions {
   const url = new URL(config.REDIS_URL);
   const db = url.pathname.length > 1 ? Number(url.pathname.slice(1)) : undefined;
@@ -18,9 +20,14 @@ export function createRedisConnection(config: AppConfig): ConnectionOptions {
 }
 
 export function createJobQueue(config: AppConfig): BotJobQueue {
-  return new Queue<BotJob>('bot-jobs', {
+  return new Queue<BotJob>(getBotQueueName(config), {
     connection: createRedisConnection(config)
   }) as BotJobQueue;
+}
+
+export function getBotQueueName(config: Pick<AppConfig, 'BOT_INSTANCE_ID'>): string {
+  const instanceId = config.BOT_INSTANCE_ID.trim().replace(/[^A-Za-z0-9_.-]+/g, '.').replace(/^\.+|\.+$/g, '');
+  return `${queueNamePrefix}.${instanceId || 'default'}`;
 }
 
 export async function enqueueJob<T extends JobType>(

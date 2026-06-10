@@ -7,7 +7,7 @@ import type { GroupManager } from '../core/groupManager/groupManager';
 import type { OutboxService } from '../outbox/outboxService';
 import type { TransportAdapter } from '../wa/transportTypes';
 import type { BotJob, JobType } from './jobTypes';
-import { createRedisConnection } from './queue';
+import { createRedisConnection, getBotQueueName } from './queue';
 
 export interface BotJobProcessorDeps {
   transport: TransportAdapter;
@@ -35,7 +35,7 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
 
 export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps): Worker<BotJob, void, JobType> {
   const worker = new Worker<BotJob, void, JobType>(
-    'bot-jobs',
+    getBotQueueName(config),
     (job) => processBotJob(job, deps),
     { connection: createRedisConnection(config) }
   );

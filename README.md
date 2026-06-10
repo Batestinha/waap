@@ -77,7 +77,13 @@ For a small local settings UI that can toggle `ENABLE_WHATSAPP_RUNTIME`, configu
 npm run bot:settings
 ```
 
-The wrapper opens `http://127.0.0.1:3100/` by default, writes the runtime settings to `.env`, applies committed Prisma migrations with `npm run prisma:migrate`, and then starts the bot through `npm run dev`.
+The wrapper opens `http://127.0.0.1:3100/` by default, writes the runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and then starts the bot through `npm run dev`. Select a per-instance env file with `BOT_ENV_FILE`, for example:
+
+```bash
+BOT_ENV_FILE=.env.bot-a npm run bot:open-settings
+```
+
+If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTINGS_HOST` may be set in the selected env file or shell environment, so multiple local wrappers can run side by side when each instance has a distinct settings port and `APP_PORT`. Wrapper logs default to `logs/<BOT_INSTANCE_ID>-settings.log`, and wrapper-managed bot processes are tracked with `tmp/<BOT_INSTANCE_ID>.pid`. Before starting a bot, the wrapper refuses duplicates when that PID is already alive or when the configured `APP_PORT` already responds on `/health`.
 
 ## Commands
 
@@ -175,6 +181,8 @@ BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, and `group.capabil
 ```bash
 npm run worker
 ```
+
+Queues are scoped by `BOT_INSTANCE_ID`, so bot instances sharing Redis do not consume each other's jobs.
 
 The outbox stores outbound payloads before sending, deduplicates by key, marks sent only after transport success, retries transient failures, and delays between sends to reduce duplicate or bursty output.
 
