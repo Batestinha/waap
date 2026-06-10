@@ -548,12 +548,14 @@ model DecisionPollMessage {
   decisionPollId String
   chatId         String
   pollWaMsgId    String       @unique
+  messageKind    String       @default("poll")
   createdAt      DateTime     @default(now())
   decisionPoll   DecisionPoll @relation(fields: [decisionPollId], references: [id], onDelete: Cascade)
   votes          DecisionPollVote[]
 
   @@index([decisionPollId])
   @@index([chatId])
+  @@index([messageKind])
 }
 
 model DecisionPollVote {

@@ -15,6 +15,8 @@ import { enqueueJob, type BotJobQueue } from '../../jobs/queue';
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
 const CONTINUATION_POLL_TITLE = '⬇️';
 const DECISION_POLL_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
+const DECISION_POLL_MESSAGE_KIND_POLL = 'poll';
+const DECISION_POLL_MESSAGE_KIND_TEXT = 'text';
 export const WA_POLL_TITLE_CHARACTER_LIMIT = 255;
 export const WA_POLL_OPTION_CHARACTER_LIMIT = 100;
 
@@ -122,7 +124,18 @@ export class DecisionPollManager {
     for (const recipientWid of normalized.recipientWids) {
       const useTextEntries = entriesRequireText || recipientWid === botWid;
       if (promptRequiresText || useTextEntries) {
-        await transport.sendText(recipientWid, normalized.question);
+        const sent = await transport.sendText(recipientWid, normalized.question);
+        if (sent.messageId) {
+          messageIds.push(sent.messageId);
+          await this.db.decisionPollMessage.create({
+            data: {
+              decisionPollId: decisionPoll.id,
+              chatId: recipientWid,
+              pollWaMsgId: sent.messageId,
+              messageKind: DECISION_POLL_MESSAGE_KIND_TEXT
+            }
+          });
+        }
       }
       if (useTextEntries) {
         const sent = await transport.sendText(recipientWid, renderNumberedEntries(normalized.options));
@@ -132,7 +145,8 @@ export class DecisionPollManager {
             data: {
               decisionPollId: decisionPoll.id,
               chatId: recipientWid,
-              pollWaMsgId: sent.messageId
+              pollWaMsgId: sent.messageId,
+              messageKind: DECISION_POLL_MESSAGE_KIND_TEXT
             }
           });
         }
@@ -154,7 +168,8 @@ export class DecisionPollManager {
           data: {
             decisionPollId: decisionPoll.id,
             chatId: recipientWid,
-            pollWaMsgId: sent.messageId
+            pollWaMsgId: sent.messageId,
+            messageKind: DECISION_POLL_MESSAGE_KIND_POLL
           }
         });
       }
@@ -253,7 +268,10 @@ export class DecisionPollManager {
 
   async reconcile(decisionPollId: string, transport: TransportAdapter): Promise<DecisionPollObservationResult[]> {
     const messages = await this.db.decisionPollMessage.findMany({
-      where: { decisionPollId },
+      where: {
+        decisionPollId,
+        messageKind: DECISION_POLL_MESSAGE_KIND_POLL
+      },
       orderBy: { createdAt: 'asc' }
     });
     const results: DecisionPollObservationResult[] = [];
@@ -294,6 +312,52 @@ export class DecisionPollManager {
       source: 'quoted_reply',
       transport: input.transport
     });
+  }
+
+  async observePlainReply(input: {
+    chatId: string;
+    voterWid: string;
+    body: string;
+    transport?: TransportAdapter | undefined;
+  }): Promise<DecisionPollObservationResult> {
+    if (!isDecisionReplyBody(input.body)) {
+      return { handled: false };
+    }
+
+    const messages = await this.db.decisionPollMessage.findMany({
+      where: {
+        chatId: input.chatId,
+        decisionPoll: {
+          status: DecisionPollStatus.OPEN
+        }
+      },
+      include: { decisionPoll: true },
+      orderBy: { createdAt: 'desc' },
+      take: 20
+    }) as DecisionPollMessageWithPoll[];
+    const seenDecisionPollIds = new Set<string>();
+    for (const message of messages) {
+      if (seenDecisionPollIds.has(message.decisionPoll.id)) {
+        continue;
+      }
+      seenDecisionPollIds.add(message.decisionPoll.id);
+      const selectedOptions = parseDecisionReply(input.body, readOptions(message.decisionPoll));
+      return this.consumeSelection({
+        decisionPoll: message.decisionPoll,
+        message,
+        voterWid: input.voterWid,
+        selectedOptions,
+        rawSelection: {
+          ids: selectedOptions.map((option) => option.id),
+          names: selectedOptions.map((option) => option.label),
+          numbers: selectedOptions.map((option) => option.number)
+        },
+        source: 'plain_reply',
+        transport: input.transport
+      });
+    }
+
+    return { handled: false };
   }
 
   private async consumeSelection(input: {
@@ -622,16 +686,24 @@ function resolveSelectedOptionsFromRaw(
 }
 
 function parseDecisionReply(body: string, options: DecisionPollOption[]): DecisionPollOption[] {
+  if (!isDecisionReplyBody(body)) {
+    return [];
+  }
   const numbers = body
-    .trim()
-    .split(/(?:\s+|[,;:/|\\+&]+|\band\b|\be\b|\by\b)+/i)
-    .map((value) => Number(value.trim()))
-    .filter((value) => Number.isSafeInteger(value) && value > 0);
+    .match(/\d+/g)
+    ?.map((value) => Number(value))
+    .filter((value) => Number.isSafeInteger(value) && value > 0) ?? [];
   return resolveSelectedOptionsFromRaw(options, {
     ids: [],
     names: [],
     numbers
   });
+}
+
+function isDecisionReplyBody(body: string): boolean {
+  const token = String.raw`\d+[).]?`;
+  const separator = String.raw`(?:\s*(?:[,;:/|\\+&]|\band\b|\be\b|\by\b)\s*|\s+)`;
+  return new RegExp(String.raw`^\s*${token}(?:${separator}${token})*\s*$`, 'i').test(body);
 }
 
 function readStringArray(value: unknown): string[] {

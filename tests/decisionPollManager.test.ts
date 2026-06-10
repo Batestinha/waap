@@ -147,7 +147,7 @@ describe('DecisionPollManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
-    expect(prompt.messageIds).toEqual(['mock-poll-2']);
+    expect(prompt.messageIds).toEqual(['mock-text-1', 'mock-poll-2']);
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
@@ -182,7 +182,7 @@ describe('DecisionPollManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
-    expect(prompt.messageIds).toEqual(['mock-text-2']);
+    expect(prompt.messageIds).toEqual(['mock-text-1', 'mock-text-2']);
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
@@ -198,7 +198,13 @@ describe('DecisionPollManager', () => {
     expect(fixture.messages).toMatchObject([
       {
         chatId: 'owner@c.us',
-        pollWaMsgId: 'mock-text-2'
+        pollWaMsgId: 'mock-text-1',
+        messageKind: 'text'
+      },
+      {
+        chatId: 'owner@c.us',
+        pollWaMsgId: 'mock-text-2',
+        messageKind: 'text'
       }
     ]);
 
@@ -218,7 +224,40 @@ describe('DecisionPollManager', () => {
     });
   });
 
-  it('uses text entries for decision polls sent to the current bot account', async () => {
+  it('accepts quoted replies to a separately sent question message', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter();
+    const longLabel = 'A'.repeat(WA_POLL_OPTION_CHARACTER_LIMIT + 1);
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: [
+        { id: 'long', label: longLabel },
+        { id: 'short', label: 'Short option' }
+      ],
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: 'mock-text-1',
+      voterWid: 'owner@c.us',
+      body: '2',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{ id: 'short', label: 'Short option', number: 2 }]
+      }
+    });
+  });
+
+  it('uses text entries for decision polls sent to the current bot account and accepts unquoted PM replies', async () => {
     const fixture = createDecisionPollFixture();
     const transport = new MockTransportAdapter('owner@c.us');
 
@@ -231,7 +270,7 @@ describe('DecisionPollManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
-    expect(prompt.messageIds).toEqual(['mock-text-2']);
+    expect(prompt.messageIds).toEqual(['mock-text-1', 'mock-text-2']);
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
@@ -245,8 +284,8 @@ describe('DecisionPollManager', () => {
       }
     ]);
 
-    const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId: 'mock-text-2',
+    const result = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
       voterWid: 'owner@c.us',
       body: '1',
       transport
@@ -373,7 +412,8 @@ function createDecisionPollFixture(queue?: unknown) {
       create: async (args: any) => {
         const row = {
           id: `decision-poll-message-${messageSequence}`,
-          createdAt: new Date('2026-06-10T00:00:00.000Z'),
+          messageKind: 'poll',
+          createdAt: new Date(Date.UTC(2026, 5, 10, 0, 0, messageSequence)),
           ...args.data
         };
         messageSequence += 1;
@@ -390,9 +430,31 @@ function createDecisionPollFixture(queue?: unknown) {
           ...(args.include?.decisionPoll ? { decisionPoll: decisionPolls.find((poll) => poll.id === row.decisionPollId) } : {})
         };
       },
-      findMany: async (args: any) => messages
-        .filter((message) => !args.where?.decisionPollId || message.decisionPollId === args.where.decisionPollId)
-        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
+      findMany: async (args: any) => {
+        const rows = messages
+          .filter((message) => {
+            const where = args.where ?? {};
+            const decisionPoll = decisionPolls.find((poll) => poll.id === message.decisionPollId);
+            return (
+              (!where.decisionPollId || message.decisionPollId === where.decisionPollId) &&
+              (!where.chatId || message.chatId === where.chatId) &&
+              (!where.messageKind || message.messageKind === where.messageKind) &&
+              (!where.decisionPoll?.status || decisionPoll?.status === where.decisionPoll.status)
+            );
+          })
+          .sort((left, right) => {
+            const direction = args.orderBy?.createdAt ?? 'asc';
+            const diff = left.createdAt.getTime() - right.createdAt.getTime();
+            return direction === 'desc' ? -diff : diff;
+          })
+          .map((message) => ({
+            ...message,
+            ...(args.include?.decisionPoll
+              ? { decisionPoll: decisionPolls.find((poll) => poll.id === message.decisionPollId) }
+              : {})
+          }));
+        return args.take ? rows.slice(0, args.take) : rows;
+      }
     },
     decisionPollVote: {
       create: async (args: any) => {

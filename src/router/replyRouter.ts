@@ -45,6 +45,24 @@ export async function routeReplyOrCommand(input: {
     return;
   }
 
+  if (parsed.type === 'text') {
+    if (input.message.context === 'private') {
+      const decision = await input.decisionPolls?.observePlainReply({
+        chatId: input.message.chatId,
+        voterWid: input.message.senderWid,
+        body: parsed.text,
+        transport: input.transport
+      });
+      if (decision?.handled) {
+        if (decision.locked) {
+          await input.onDecisionPollLock?.(decision.lock);
+        }
+        return;
+      }
+    }
+    return;
+  }
+
   if (parsed.type !== 'command') {
     return;
   }
