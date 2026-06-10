@@ -797,8 +797,7 @@ function buildLock(
 
 function renderLockNotice(lock: DecisionPollLock) {
   const labels = lock.selectedOptions.map((option) => option.label).join(', ');
-  const choiceWord = lock.selectedOptions.length === 1 ? 'choice' : 'choices';
-  return ['Decision locked: ', userRef(lock.voterWid), ` locked ${choiceWord} ${labels}.`];
+  return [userRef(lock.voterWid), ` chose '${labels}'.`];
 }
 
 function renderPollOption(option: DecisionPollOption): string {

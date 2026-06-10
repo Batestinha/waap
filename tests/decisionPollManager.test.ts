@@ -128,7 +128,7 @@ describe('DecisionPollManager', () => {
       chatId: '351920121402@c.us',
       kind: 'text',
       payload: {
-        text: 'Decision locked: Diogo Batista (351920121402@c.us) locked choices Option 2, Option 7, Option 12.',
+        text: "Diogo Batista (351920121402@c.us) chose 'Option 2, Option 7, Option 12'.",
         options: { quotedMessageId: 'mock-poll-1' }
       }
     });
