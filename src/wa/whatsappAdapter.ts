@@ -81,13 +81,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     });
 
     this.client.on('message', async (message: any) => {
-      const normalized = normalizeWhatsAppMessage(message);
+      const normalized = await this.normalizeMessage(message);
       this.messageCache.set(normalized.id, message);
       await this.handlers.onMessage?.(normalized);
     });
 
     this.client.on('message_create', async (message: any) => {
-      const normalized = normalizeWhatsAppMessage(message);
+      const normalized = await this.normalizeMessage(message);
       this.messageCache.set(normalized.id, message);
       if (normalized.fromMe) {
         await this.handlers.onMessage?.(normalized);
@@ -367,6 +367,12 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       logger.warn({ error }, 'Unable to detect WhatsApp poll character limits');
       return {};
     }
+  }
+
+  private async normalizeMessage(message: any) {
+    return normalizeWhatsAppMessage(message, {
+      currentBotWid: await this.getCurrentBotWid()
+    });
   }
 }
 

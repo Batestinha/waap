@@ -22,6 +22,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
   router.register('whoami', '*', {
     plane: 'system',
     interaction: 'either_same_chat',
+    featureId: 'access.core',
     help: {
       ...selfHelp,
       order: 10,

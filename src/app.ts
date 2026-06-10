@@ -10,6 +10,7 @@ import { routeReplyOrCommand } from './router/replyRouter';
 import { createBotJobWorker } from './jobs/botJobProcessor';
 import { createJobQueue } from './jobs/queue';
 import { registerHelpCommand } from './router/help';
+import { assertHelpCoverage } from './router/helpCoverage';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from './features/ownerManager/ownerManager';
 import { registerOwnerCommands, parseBareClaim } from './features/ownerManager/commands';
 import { SubownerManager } from './features/subownerManager/subownerManager';
@@ -22,6 +23,7 @@ import { GroupManager } from './features/groupManager/groupManager';
 import { registerGroupCommands } from './features/groupManager/commands';
 import { FeatureManager } from './features/featureManager/featureManager';
 import { registerFeatureCommands } from './features/featureManager/commands';
+import { FEATURE_MANIFESTS } from './features/featureRegistry';
 import { FlowEngine } from './flows/flowEngine';
 import { PollManager } from './features/polls/pollManager';
 import { registerPollCommands } from './features/polls/commands';
@@ -146,6 +148,7 @@ async function main(): Promise<void> {
     tags: tagManager,
     permissions: permissionManager
   });
+  assertHelpCoverage(router.listCommands(), FEATURE_MANIFESTS);
 
   await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
   logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');

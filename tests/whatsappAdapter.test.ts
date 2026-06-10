@@ -35,6 +35,30 @@ describe('WhatsappWebJsAdapter', () => {
     }));
   });
 
+  it('normalizes outgoing self messages as sent by the current bot account', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onMessage = vi.fn();
+
+    await adapter.start({ onMessage });
+    await fake.client.emit('message_create', rawMessage({
+      id: 'self-message-1',
+      from: 'owner-device@lid',
+      to: 'owner@c.us',
+      fromMe: true,
+      body: '/help'
+    }));
+
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'self-message-1',
+      chatId: 'owner@c.us',
+      senderWid: 'owner@c.us',
+      fromMe: true,
+      body: '/help',
+      context: 'private'
+    }));
+  });
+
   it('does not forward non-self message_create events', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);

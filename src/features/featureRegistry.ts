@@ -99,7 +99,16 @@ export const FEATURE_MANIFESTS: FeatureManifest[] = [
     featureId: 'moderation.core',
     version: '0.1.0',
     description: 'Bot-mediated sudo-style moderation with confirmations and audit logs.',
-    commands: ['/mod warn', '/mod remove', '/mod revoke-invite', '/mod lock', '/mod unlock', '/mod info-lock'],
+    commands: [
+      '/mod warn',
+      '/mod remove',
+      '/mod revoke-invite',
+      '/mod lock',
+      '/mod unlock',
+      '/mod info-lock',
+      '/mod approve-join',
+      '/mod reject-join'
+    ],
     requiredPermissions: ['mod.warn', 'mod.remove_member', 'mod.revoke_invite', 'mod.lock_group', 'mod.unlock_group'],
     requiredBotCapabilities: ['canRemoveMembers', 'canChangeInfo'],
     configSchema: z.object({

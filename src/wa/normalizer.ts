@@ -19,6 +19,10 @@ type RawMessageLike = {
   };
 };
 
+export interface NormalizeWhatsAppMessageOptions {
+  currentBotWid?: string | undefined;
+}
+
 export function hashMessageBody(body: string): string {
   return createHash('sha256').update(body).digest('hex');
 }
@@ -27,9 +31,12 @@ export function inferChatContext(chatId: string): ChatContext {
   return chatId.endsWith('@g.us') ? 'group' : 'private';
 }
 
-export function normalizeWhatsAppMessage(raw: RawMessageLike): NormalizedMessage {
-  const chatId = raw.from ?? raw.to ?? '';
-  const authorWid = raw.author ?? (raw.fromMe ? raw.to : raw.from) ?? '';
+export function normalizeWhatsAppMessage(
+  raw: RawMessageLike,
+  options: NormalizeWhatsAppMessageOptions = {}
+): NormalizedMessage {
+  const chatId = raw.fromMe ? raw.to ?? raw.from ?? '' : raw.from ?? raw.to ?? '';
+  const authorWid = raw.author ?? (raw.fromMe ? options.currentBotWid ?? raw.from ?? raw.to : raw.from) ?? '';
   const id = raw.id?._serialized ?? raw.id?.id ?? `${chatId}:${raw.timestamp ?? Date.now()}`;
   const timestampSeconds = raw.timestamp ?? Math.floor(Date.now() / 1000);
 

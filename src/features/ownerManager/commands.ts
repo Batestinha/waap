@@ -258,7 +258,15 @@ export function registerOwnerCommands(
   router.register('claim', '*', {
     plane: 'system',
     interaction: 'private_same_chat',
-    auditAction: 'subowner.claim.attempt'
+    auditAction: 'subowner.claim.attempt',
+    help: {
+      family: 'Owner onboarding',
+      familyOrder: 10,
+      order: 20,
+      usage: '/claim code',
+      description: 'Claim approved subowner access.',
+      hidden: true
+    }
   }, async ({ message, command, transport }) => {
     const code = command.subcommand ?? command.args[0];
     const result = await ownerManager.claimSubowner(code ?? '', message.senderWid, message.context === 'private');
