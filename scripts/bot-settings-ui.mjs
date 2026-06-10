@@ -16,8 +16,10 @@ const maxBodyBytes = 64 * 1024;
 const logLimit = 400;
 
 let botProcess = null;
+let botProcessLabel = null;
 let botStartedAt = null;
 let botExit = null;
+let startGeneration = 0;
 const logs = [];
 
 const editableKeys = [
@@ -87,6 +89,7 @@ function currentState() {
     bot: {
       running: Boolean(botProcess),
       pid: botProcess?.pid ?? null,
+      task: botProcessLabel,
       startedAt: botStartedAt,
       exit: botExit
     },
@@ -145,24 +148,23 @@ function startBot() {
     return;
   }
 
-  const command = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const childEnv = { ...process.env, ...readEnvMap() };
+  const generation = startGeneration + 1;
+  startGeneration = generation;
   botExit = null;
   botStartedAt = new Date().toISOString();
-  botProcess = spawn(command, ['run', 'dev'], {
-    cwd: repoRoot,
-    env: childEnv,
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
-  appendLog(`Starting bot with npm run dev (pid ${botProcess.pid}).`);
-
-  botProcess.stdout.on('data', (chunk) => appendLog(chunk.toString()));
-  botProcess.stderr.on('data', (chunk) => appendLog(chunk.toString()));
-  botProcess.on('exit', (code, signal) => {
-    botExit = { code, signal, exitedAt: new Date().toISOString() };
-    appendLog(`Bot exited with code=${code ?? 'null'} signal=${signal ?? 'null'}.`);
-    botProcess = null;
-    botStartedAt = null;
+  appendLog('Applying database migrations before starting the bot.');
+  runManagedProcess('migration', ['run', 'prisma:migrate'], childEnv, generation, (code) => {
+    if (generation !== startGeneration) {
+      botStartedAt = null;
+      return;
+    }
+    if (code !== 0) {
+      botStartedAt = null;
+      return;
+    }
+    appendLog('Database migrations applied.');
+    runManagedProcess('bot', ['run', 'dev'], childEnv, generation);
   });
 }
 
@@ -172,7 +174,35 @@ function stopBot() {
     return;
   }
   appendLog(`Stopping bot process ${botProcess.pid}.`);
+  startGeneration += 1;
   botProcess.kill('SIGINT');
+}
+
+function runManagedProcess(label, args, childEnv, generation, onExit) {
+  const command = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const child = spawn(command, args, {
+    cwd: repoRoot,
+    env: childEnv,
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  botProcess = child;
+  botProcessLabel = label;
+  appendLog(`Running ${label}: npm ${args.join(' ')} (pid ${child.pid}).`);
+
+  child.stdout.on('data', (chunk) => appendLog(chunk.toString()));
+  child.stderr.on('data', (chunk) => appendLog(chunk.toString()));
+  child.on('exit', (code, signal) => {
+    botExit = { task: label, code, signal, exitedAt: new Date().toISOString() };
+    appendLog(`${label} exited with code=${code ?? 'null'} signal=${signal ?? 'null'}.`);
+    if (botProcess === child) {
+      botProcess = null;
+      botProcessLabel = null;
+    }
+    if (label === 'bot') {
+      botStartedAt = null;
+    }
+    onExit?.(code, signal, generation);
+  });
 }
 
 function readEnvText() {
@@ -560,7 +590,11 @@ function renderPage() {
       if (syncSettings) {
         applySettings(settings);
       }
-      statusNode.textContent = state.bot.running ? 'Running' : 'Stopped';
+      statusNode.textContent = state.bot.running
+        ? state.bot.task === 'migration'
+          ? 'Migrating'
+          : 'Running'
+        : 'Stopped';
       statusNode.classList.toggle('running', state.bot.running);
       logsNode.textContent = state.logs || '';
       logsNode.scrollTop = logsNode.scrollHeight;
