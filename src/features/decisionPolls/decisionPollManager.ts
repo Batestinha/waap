@@ -10,8 +10,11 @@ import { prisma } from '../../db/prisma';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import type { PollVoteUpdate, TransportAdapter } from '../../wa/transportTypes';
+import { enqueueJob, type BotJobQueue } from '../../jobs/queue';
 
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
+const CONTINUATION_POLL_TITLE = '⬇️';
+const DECISION_POLL_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
 export const WA_POLL_TITLE_CHARACTER_LIMIT = 255;
 export const WA_POLL_OPTION_CHARACTER_LIMIT = 100;
 
@@ -87,7 +90,8 @@ interface NormalizedDecisionPollPromptInput {
 export class DecisionPollManager {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly audit: AuditLogger = new PrismaAuditLogger(db)
+    private readonly audit: AuditLogger = new PrismaAuditLogger(db),
+    private readonly queue?: BotJobQueue | undefined
   ) {}
 
   async prompt(input: DecisionPollPromptInput, transport: TransportAdapter): Promise<DecisionPollPromptResult> {
@@ -108,6 +112,7 @@ export class DecisionPollManager {
     });
 
     const messageIds: string[] = [];
+    const pollMessageIds: string[] = [];
     const optionChunks = chunkOptions(normalized.options, normalized.maxOptionsPerPoll);
     const promptRequiresText = normalized.question.length > WA_POLL_TITLE_CHARACTER_LIMIT;
     const entriesRequireText = normalized.options.some((option) =>
@@ -134,7 +139,7 @@ export class DecisionPollManager {
       for (const [index, options] of optionChunks.entries()) {
         const sent = await transport.sendPoll(
           recipientWid,
-          index === 0 && !promptRequiresText ? normalized.question : 'Continuation',
+          index === 0 && !promptRequiresText ? normalized.question : CONTINUATION_POLL_TITLE,
           options.map(renderPollOption),
           { allowMultipleAnswers: normalized.selectionRule === PollSelectionRule.MULTIPLE }
         );
@@ -142,6 +147,7 @@ export class DecisionPollManager {
           continue;
         }
         messageIds.push(sent.messageId);
+        pollMessageIds.push(sent.messageId);
         await this.db.decisionPollMessage.create({
           data: {
             decisionPollId: decisionPoll.id,
@@ -150,6 +156,9 @@ export class DecisionPollManager {
           }
         });
       }
+    }
+    if (pollMessageIds.length > 0) {
+      await scheduleDecisionPollReconciliation(this.queue, decisionPoll.id, normalized.expiresAt);
     }
 
     await this.audit.record({
@@ -684,6 +693,31 @@ function firstMessageByChat(messages: DecisionPollMessage[], preferred?: Decisio
     }
   }
   return [...byChat.values()];
+}
+
+async function scheduleDecisionPollReconciliation(
+  queue: BotJobQueue | undefined,
+  decisionPollId: string,
+  expiresAt?: Date | undefined
+): Promise<void> {
+  if (!queue) {
+    return;
+  }
+  const now = Date.now();
+  for (const [index, delay] of DECISION_POLL_RECONCILE_DELAYS_MS.entries()) {
+    if (expiresAt && now + delay >= expiresAt.getTime()) {
+      continue;
+    }
+    await enqueueJob(
+      queue,
+      'decisionPoll.reconcile',
+      { decisionPollId },
+      {
+        delay,
+        jobId: `decisionPoll.reconcile:${decisionPollId}:${index}`
+      }
+    );
+  }
 }
 
 function unique(values: string[]): string[] {

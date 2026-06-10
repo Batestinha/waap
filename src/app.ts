@@ -57,7 +57,7 @@ async function main(): Promise<void> {
   const featureManager = new FeatureManager();
   const flowEngine = new FlowEngine(transport);
   const pollManager = new PollManager();
-  const decisionPollManager = new DecisionPollManager();
+  const decisionPollManager = new DecisionPollManager(undefined, undefined, queue);
   const decisionPollLocks = new DecisionPollLockDispatcher();
   const eventManager = new EventManager();
   const galleryManager = new GalleryManager(config);
@@ -88,7 +88,7 @@ async function main(): Promise<void> {
   );
 
   registerHelpCommand(router);
-  registerOwnerCommands(router, ownerManager, decisionPollManager, dispatchDecisionPollLock, queue);
+  registerOwnerCommands(router, ownerManager, decisionPollManager, dispatchDecisionPollLock);
   registerSubownerCommands(router, subownerManager);
   registerAccessCommands(router, accessManager);
   registerPermissionCommands(router, permissionManager);

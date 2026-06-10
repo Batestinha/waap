@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DecisionPollStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AuditLogger, AuditRecordInput } from '../src/audit/auditLog';
 import {
@@ -9,7 +9,7 @@ import {
 import { MockTransportAdapter, type PollVoteUpdate } from '../src/wa/transportTypes';
 
 describe('DecisionPollManager', () => {
-  it('numbers entries and splits continuation polls when a prompt exceeds the per-poll option limit', async () => {
+  it('numbers entries and splits continuation polls with the down-arrow title when a prompt exceeds the per-poll option limit', async () => {
     const fixture = createDecisionPollFixture();
     const transport = new MockTransportAdapter();
 
@@ -40,7 +40,7 @@ describe('DecisionPollManager', () => {
         chatId: 'owner@c.us',
         kind: 'poll',
         payload: {
-          question: 'Continuation',
+          question: '⬇️',
           options: ['6) Option 6', '7) Option 7', '8) Option 8', '9) Option 9', '10) Option 10'],
           config: { allowMultipleAnswers: true }
         }
@@ -49,12 +49,38 @@ describe('DecisionPollManager', () => {
         chatId: 'owner@c.us',
         kind: 'poll',
         payload: {
-          question: 'Continuation',
+          question: '⬇️',
           options: ['11) Option 11', '12) Option 12'],
           config: { allowMultipleAnswers: true }
         }
       }
     ]);
+  });
+
+  it('schedules delayed reconciliation for every decision poll prompt when a queue is configured', async () => {
+    const queue = {
+      add: vi.fn().mockResolvedValue(undefined)
+    };
+    const fixture = createDecisionPollFixture(queue);
+    const transport = new MockTransportAdapter();
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    expect(queue.add).toHaveBeenCalledWith(
+      'decisionPoll.reconcile',
+      { type: 'decisionPoll.reconcile', payload: { decisionPollId: prompt.decisionPollId } },
+      expect.objectContaining({
+        delay: 5_000,
+        jobId: `decisionPoll.reconcile:${prompt.decisionPollId}:0`
+      })
+    );
   });
 
   it('treats quoted numeric replies as decision selections', async () => {
@@ -107,7 +133,7 @@ describe('DecisionPollManager', () => {
     });
   });
 
-  it('sends long prompts as text and uses Continuation for the first poll title', async () => {
+  it('sends long prompts as text and uses the down-arrow title for the first poll title', async () => {
     const fixture = createDecisionPollFixture();
     const transport = new MockTransportAdapter();
     const longQuestion = 'Q'.repeat(WA_POLL_TITLE_CHARACTER_LIMIT + 1);
@@ -132,7 +158,7 @@ describe('DecisionPollManager', () => {
         chatId: 'owner@c.us',
         kind: 'poll',
         payload: {
-          question: 'Continuation',
+          question: '⬇️',
           options: ['1) Option 1', '2) Option 2']
         }
       }
@@ -244,7 +270,7 @@ describe('DecisionPollManager', () => {
   });
 });
 
-function createDecisionPollFixture() {
+function createDecisionPollFixture(queue?: unknown) {
   const decisionPolls: any[] = [];
   const messages: any[] = [];
   const votes: any[] = [];
@@ -381,7 +407,7 @@ function createDecisionPollFixture() {
   };
 
   return {
-    manager: new DecisionPollManager(db as PrismaClient, audit),
+    manager: new DecisionPollManager(db as PrismaClient, audit, queue as never),
     decisionPolls,
     messages,
     votes,
