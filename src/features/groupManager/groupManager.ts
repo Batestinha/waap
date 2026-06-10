@@ -1,6 +1,6 @@
 import { EnrollmentStatus, ManagementMode, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import type { KnownGroup, TransportAdapter } from '../../wa/transportTypes';
+import type { GroupCapabilities, KnownGroup, TransportAdapter } from '../../wa/transportTypes';
 import { IdentityRepository } from '../ownerManager/identityRepository';
 import { IdentityAccessService } from '../../authz/accessPlanes';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -117,6 +117,13 @@ export class GroupManager {
   }
 
   async health(chatId: string, transport: TransportAdapter): Promise<string> {
+    const capabilities = await this.snapshotCapabilities(chatId, transport);
+    return Object.entries(capabilities)
+      .map(([key, value]) => `${key}=${value}`)
+      .join('\n');
+  }
+
+  async snapshotCapabilities(chatId: string, transport: TransportAdapter): Promise<GroupCapabilities> {
     const capabilities = await transport.getGroupCapabilities(chatId);
     await this.syncCurrentGroupMembers(chatId, transport);
     const group = await this.db.groupRegistry.findUnique({ where: { chatId } });
@@ -125,9 +132,7 @@ export class GroupManager {
         data: { groupId: group.id, ...capabilities }
       });
     }
-    return Object.entries(capabilities)
-      .map(([key, value]) => `${key}=${value}`)
-      .join('\n');
+    return capabilities;
   }
 
   async markLeft(chatId: string): Promise<void> {

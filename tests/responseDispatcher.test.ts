@@ -1,0 +1,71 @@
+import { describe, expect, it, vi } from 'vitest';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { dispatchCommandResponse, type CommandResponse } from '../src/router/responseDispatcher';
+import { resolveCommandMetadata } from '../src/router/commandMetadata';
+import type { OutboxService } from '../src/outbox/outboxService';
+import type { BotJobQueue } from '../src/jobs/queue';
+
+describe('dispatchCommandResponse', () => {
+  it('enqueues text replies through the outbox when provided', async () => {
+    const transport = new MockTransportAdapter();
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+    const add = vi.fn(async () => undefined);
+    const response: CommandResponse = { kind: 'text', text: 'Queued reply' };
+
+    await dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat' }),
+      response,
+      transport,
+      outbox: { enqueue } as unknown as OutboxService,
+      queue: { add } as unknown as BotJobQueue
+    });
+
+    expect(enqueue).toHaveBeenCalledWith({
+      dedupeKey: 'command-response:message-1:user@c.us:0:text',
+      chatId: 'user@c.us',
+      payload: { kind: 'text', text: 'Queued reply' }
+    });
+    expect(add).toHaveBeenCalledWith(
+      'outbox.send',
+      { type: 'outbox.send', payload: { limit: 25 } },
+      expect.objectContaining({ attempts: 3 })
+    );
+    expect(transport.sentMessages).toHaveLength(0);
+  });
+
+  it('keeps direct transport sends when no outbox is supplied', async () => {
+    const transport = new MockTransportAdapter();
+
+    await dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat' }),
+      response: { kind: 'text', text: 'Direct reply' },
+      transport
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'user@c.us',
+        kind: 'text',
+        payload: { text: 'Direct reply' }
+      }
+    ]);
+  });
+});
+
+function normalizedMessage(): NormalizedMessage {
+  return {
+    id: 'message-1',
+    chatId: 'user@c.us',
+    authorWid: 'user@c.us',
+    senderWid: 'user@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-06-10T00:00:00.000Z'),
+    type: 'chat',
+    body: '/help',
+    hasMedia: false,
+    mentionedWids: [],
+    context: 'private'
+  };
+}

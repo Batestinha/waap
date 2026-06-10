@@ -2,10 +2,13 @@ import { loadConfig } from './config';
 import { logger } from './logger';
 import { CalendarService } from './calendar/calendarService';
 import { createServer } from './server';
+import { OutboxService } from './outbox/outboxService';
 import { WhatsappWebJsAdapter } from './wa/whatsappAdapter';
 import { MockTransportAdapter, type TransportAdapter } from './wa/transportTypes';
 import { CommandRouter } from './router/commandRouter';
 import { routeReplyOrCommand } from './router/replyRouter';
+import { createBotJobWorker } from './jobs/botJobProcessor';
+import { createJobQueue } from './jobs/queue';
 import { registerHelpCommand } from './router/help';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from './features/ownerManager/ownerManager';
 import { registerOwnerCommands, parseBareClaim } from './features/ownerManager/commands';
@@ -43,6 +46,8 @@ async function main(): Promise<void> {
 
   const calendar = new CalendarService(config);
   const server = createServer({ config, calendar });
+  const queue = createJobQueue(config);
+  const outbox = new OutboxService();
   const router = new CommandRouter();
   const ownerManager = new OwnerManager(config);
   const subownerManager = new SubownerManager();
@@ -60,6 +65,7 @@ async function main(): Promise<void> {
   const tagManager = new TagManager();
   const identityAccess = new IdentityAccessService();
   const knownAccounts = new KnownAccountService();
+  let botJobWorker: ReturnType<typeof createBotJobWorker> | undefined;
 
   const dispatchDecisionPollLock = async (
     lock: DecisionPollLock,
@@ -121,6 +127,15 @@ async function main(): Promise<void> {
       await ownerManager.handleBotReady(botWid);
       await permissionManager.seedDefaults();
       await featureManager.syncDefinitions();
+      botJobWorker ??= createBotJobWorker(config, {
+        transport,
+        outbox,
+        polls: pollManager,
+        decisionPolls: decisionPollManager,
+        decisionPollLocks,
+        groups: groupManager,
+        gallery: galleryManager
+      });
     },
     onMessage: async (message) => {
       const ownerWid = await ownerManager.getOwnerWid();
@@ -167,7 +182,9 @@ async function main(): Promise<void> {
         flowLookup: flowEngine,
         decisionPolls: decisionPollManager,
         onDecisionPollLock: dispatchDecisionPollLock,
-        transport
+        transport,
+        outbox,
+        queue
       });
     },
     onPollVote: async (vote) => {
@@ -180,6 +197,17 @@ async function main(): Promise<void> {
       }
       await pollManager.recordVote(vote);
     }
+  });
+
+  process.once('SIGINT', () => {
+    void Promise.all([
+      botJobWorker?.close() ?? Promise.resolve(),
+      queue.close(),
+      transport.stop(),
+      server.close()
+    ]).finally(() => {
+      process.exit(0);
+    });
   });
 }
 

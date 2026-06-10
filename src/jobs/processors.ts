@@ -1,48 +1,58 @@
-import { Worker } from 'bullmq';
 import { loadConfig } from '../config';
 import { logger } from '../logger';
-import { createRedisConnection } from './queue';
-import type { BotJob, JobType } from './jobTypes';
+import { OutboxService } from '../outbox/outboxService';
+import { MockTransportAdapter, type TransportAdapter } from '../wa/transportTypes';
+import { WhatsappWebJsAdapter } from '../wa/whatsappAdapter';
+import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../features/ownerManager/ownerManager';
+import { PermissionManager } from '../features/permissionManager/permissionManager';
+import { FeatureManager } from '../features/featureManager/featureManager';
+import { PollManager } from '../features/polls/pollManager';
+import { DecisionPollManager } from '../features/decisionPolls/decisionPollManager';
+import { DecisionPollLockDispatcher } from '../features/decisionPolls/decisionPollLockDispatcher';
+import { GroupManager } from '../features/groupManager/groupManager';
+import { GalleryManager } from '../features/gallery/galleryManager';
+import { createBotJobWorker } from './botJobProcessor';
 
-const config = loadConfig();
-const connection = createRedisConnection(config);
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const transport: TransportAdapter = config.ENABLE_WHATSAPP_RUNTIME
+    ? new WhatsappWebJsAdapter(config)
+    : new MockTransportAdapter('bot@mock');
 
-const worker = new Worker<BotJob, void, JobType>(
-  'bot-jobs',
-  async (job) => {
-    switch (job.data.type) {
-      case 'poll.finalize':
-        logger.info({ pollId: job.data.payload.pollId }, 'poll finalization requested');
-        // TODO: Resolve PollManager with transport and finalize poll safely.
-        break;
-      case 'decisionPoll.reconcile':
-        logger.info({ decisionPollId: job.data.payload.decisionPollId }, 'decision poll reconciliation requested');
-        // TODO: Resolve DecisionPollManager with transport and reconcile WhatsApp poll readback.
-        break;
-      case 'calendar.regenerate':
-        logger.info({ scopeId: job.data.payload.scopeId }, 'calendar regeneration requested');
-        // Feeds are generated on request in the MVP.
-        break;
-      case 'piwigo.upload':
-        logger.info({ uploadId: job.data.payload.uploadId }, 'Piwigo upload requested');
-        // TODO: Load staged file and call PiwigoClient from the worker.
-        break;
-      case 'outbox.send':
-        logger.info({ limit: job.data.payload.limit }, 'outbox send requested');
-        // TODO: Inject transport adapter and call OutboxService.sendPending.
-        break;
-      case 'group.capabilityCheck':
-        logger.info({ chatId: job.data.payload.chatId }, 'group capability check requested');
-        // TODO: Inject transport adapter and persist GroupCapabilitySnapshot.
-        break;
+  const ownerManager = new OwnerManager(config);
+  const permissionManager = new PermissionManager();
+  const featureManager = new FeatureManager();
+  const decisionPollLocks = new DecisionPollLockDispatcher();
+  decisionPollLocks.register(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
+    ownerManager.handleDecisionPollLock(lock, activeTransport)
+  );
+
+  await transport.start({
+    onReady: async (botWid) => {
+      await ownerManager.handleBotReady(botWid);
+      await permissionManager.seedDefaults();
+      await featureManager.syncDefinitions();
     }
-  },
-  { connection }
-);
+  });
 
-worker.on('completed', (job) => logger.info({ jobId: job.id, name: job.name }, 'job completed'));
-worker.on('failed', (job, error) => logger.error({ jobId: job?.id, error }, 'job failed'));
+  const worker = createBotJobWorker(config, {
+    transport,
+    outbox: new OutboxService(),
+    polls: new PollManager(),
+    decisionPolls: new DecisionPollManager(),
+    decisionPollLocks,
+    groups: new GroupManager(),
+    gallery: new GalleryManager(config)
+  });
 
-process.on('SIGINT', () => {
-  void worker.close();
+  process.once('SIGINT', () => {
+    void Promise.all([worker.close(), transport.stop()]).finally(() => {
+      process.exit(0);
+    });
+  });
+}
+
+void main().catch((error) => {
+  logger.error({ error }, 'Worker failed');
+  process.exitCode = 1;
 });

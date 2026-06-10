@@ -89,6 +89,25 @@ export class PollManager {
     });
   }
 
+  async finalizePoll(pollId: string): Promise<{ pollId: string; chatId: string; results: Record<string, number> }> {
+    const poll = await this.db.pollRecord.findUniqueOrThrow({ where: { id: pollId } });
+    const results = await this.computeResults(pollId);
+    await this.db.pollRecord.update({
+      where: { id: pollId },
+      data: {
+        status: PollStatus.FINALIZED,
+        resultJson: results
+      }
+    });
+    await this.audit.record({
+      actorIdentityId: poll.createdByIdentityId,
+      scopeId: poll.scopeId ?? undefined,
+      action: 'poll.finalized',
+      targetJson: { pollId }
+    });
+    return { pollId, chatId: poll.chatId, results };
+  }
+
   async cancelPoll(pollId: string): Promise<void> {
     await this.db.pollRecord.update({
       where: { id: pollId },

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PiwigoAuthMode, PiwigoLinkStatus, PiwigoUploadStatus, Prisma, type PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../../config';
@@ -129,7 +129,60 @@ export class GalleryManager {
       where: { id: uploadId },
       data: { status: PiwigoUploadStatus.UPLOADING }
     });
-    // TODO: enqueue piwigo.upload and perform upload from the worker using the staged path.
+  }
+
+  async processUpload(uploadId: string): Promise<string> {
+    const upload = await this.db.piwigoUpload.findUniqueOrThrow({
+      where: { id: uploadId },
+      include: { identity: true }
+    });
+    if (upload.status === PiwigoUploadStatus.UPLOADED && upload.piwigoImageId) {
+      return upload.piwigoImageId;
+    }
+    if (!upload.scopeId) {
+      throw new Error('Piwigo upload requires a scope.');
+    }
+    if (!upload.albumId) {
+      throw new Error('Piwigo upload requires an album ID.');
+    }
+
+    const filename = upload.originalFilename ?? upload.sha256;
+    const stagedPath = path.join(this.config.MEDIA_STORAGE_DIR, `${upload.sha256}-${filename}`);
+
+    try {
+      await this.db.piwigoUpload.update({
+        where: { id: uploadId },
+        data: { status: PiwigoUploadStatus.UPLOADING, errorMessage: null }
+      });
+      const [client, buffer] = await Promise.all([
+        this.clientForUpload(upload.identityId, upload.scopeId),
+        readFile(stagedPath)
+      ]);
+      const result = await client.uploadImageSimple({
+        buffer,
+        filename,
+        mimeType: upload.mimeType,
+        albumId: upload.albumId
+      });
+      await this.db.piwigoUpload.update({
+        where: { id: uploadId },
+        data: {
+          status: PiwigoUploadStatus.UPLOADED,
+          piwigoImageId: result.imageId,
+          errorMessage: null
+        }
+      });
+      return result.imageId;
+    } catch (error) {
+      await this.db.piwigoUpload.update({
+        where: { id: uploadId },
+        data: {
+          status: PiwigoUploadStatus.FAILED,
+          errorMessage: error instanceof Error ? error.message : String(error)
+        }
+      });
+      throw error;
+    }
   }
 
   private async ensureInstance(scopeId: string) {
@@ -159,6 +212,25 @@ export class GalleryManager {
     return new PiwigoClient({
       baseUrl: instance.baseUrl,
       authMode: instance.authMode === PiwigoAuthMode.SESSION_LOGIN ? 'session_login' : 'api_key',
+      apiKey: instance.authMode === PiwigoAuthMode.API_KEY ? secret : undefined,
+      password: instance.authMode === PiwigoAuthMode.SESSION_LOGIN ? secret : undefined
+    });
+  }
+
+  private async clientForUpload(identityId: string, scopeId: string): Promise<PiwigoClient> {
+    const instance = await this.ensureInstance(scopeId);
+    const link = await this.db.piwigoLink.findUnique({
+      where: { identityId_piwigoInstanceId: { identityId, piwigoInstanceId: instance.id } }
+    });
+    if (link && link.status !== PiwigoLinkStatus.ACTIVE) {
+      throw new Error('Piwigo link is not active.');
+    }
+    const secretRef = link?.encryptedSecretRef ?? instance.encryptedSecretRef;
+    const secret = secretRef ? this.secrets.decryptSecret(secretRef) : undefined;
+    return new PiwigoClient({
+      baseUrl: instance.baseUrl,
+      authMode: instance.authMode === PiwigoAuthMode.SESSION_LOGIN ? 'session_login' : 'api_key',
+      username: instance.authMode === PiwigoAuthMode.SESSION_LOGIN ? link?.piwigoUsername : undefined,
       apiKey: instance.authMode === PiwigoAuthMode.API_KEY ? secret : undefined,
       password: instance.authMode === PiwigoAuthMode.SESSION_LOGIN ? secret : undefined
     });

@@ -3,6 +3,8 @@ import type { CommandRouter } from './commandRouter';
 import { dispatchCommandResponse } from './responseDispatcher';
 import type { NormalizedMessage, TransportAdapter } from '../wa/transportTypes';
 import type { DecisionPollLock, DecisionPollManager } from '../features/decisionPolls/decisionPollManager';
+import type { OutboxService } from '../outbox/outboxService';
+import type { BotJobQueue } from '../jobs/queue';
 
 export interface ActiveFlowLookup {
   hasActiveFlow(message: NormalizedMessage): Promise<boolean>;
@@ -16,6 +18,8 @@ export async function routeReplyOrCommand(input: {
   decisionPolls?: DecisionPollManager | undefined;
   onDecisionPollLock?: ((lock: DecisionPollLock) => Promise<unknown> | unknown) | undefined;
   transport: TransportAdapter;
+  outbox?: OutboxService | undefined;
+  queue?: BotJobQueue | undefined;
   scopeId?: string | undefined;
 }): Promise<void> {
   if (input.message.quotedMsgId) {
@@ -56,6 +60,8 @@ export async function routeReplyOrCommand(input: {
     message: input.message,
     metadata: result.metadata,
     response: result.response,
-    transport: input.transport
+    transport: input.transport,
+    outbox: input.outbox,
+    queue: input.queue
   });
 }

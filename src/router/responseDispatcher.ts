@@ -1,5 +1,7 @@
 import type { ConversationMode, ResolvedCommandMetadata } from './commandMetadata';
 import type { NormalizedMessage, TransportAdapter } from '../wa/transportTypes';
+import type { OutboxService } from '../outbox/outboxService';
+import { enqueueJob, type BotJobQueue } from '../jobs/queue';
 
 export type CommandResponse =
   | { kind: 'none' }
@@ -11,6 +13,10 @@ export async function dispatchCommandResponse(input: {
   metadata: ResolvedCommandMetadata;
   response?: CommandResponse | undefined;
   transport: TransportAdapter;
+  outbox?: OutboxService | undefined;
+  queue?: BotJobQueue | undefined;
+  dedupeKeyPrefix?: string | undefined;
+  responsePath?: string | undefined;
 }): Promise<void> {
   const response = input.response;
   if (!response || response.kind === 'none' || input.metadata.conversation === 'silent') {
@@ -18,16 +24,30 @@ export async function dispatchCommandResponse(input: {
   }
 
   if (response.kind === 'multi') {
-    for (const child of response.responses) {
-      await dispatchCommandResponse({ ...input, response: child });
+    for (const [index, child] of response.responses.entries()) {
+      await dispatchCommandResponse({
+        ...input,
+        response: child,
+        responsePath: input.responsePath ? `${input.responsePath}.${index}` : String(index)
+      });
     }
     return;
   }
 
-  await input.transport.sendText(
-    response.chatId ?? resolveConversationChatId(input.message, input.metadata.conversation),
-    response.text
-  );
+  const chatId = response.chatId ?? resolveConversationChatId(input.message, input.metadata.conversation);
+  if (input.outbox) {
+    await input.outbox.enqueue({
+      dedupeKey: buildDedupeKey(input.message, chatId, input.responsePath ?? '0', input.dedupeKeyPrefix),
+      chatId,
+      payload: { kind: 'text', text: response.text }
+    });
+    if (input.queue) {
+      await enqueueJob(input.queue, 'outbox.send', { limit: 25 });
+    }
+    return;
+  }
+
+  await input.transport.sendText(chatId, response.text);
 }
 
 function resolveConversationChatId(message: NormalizedMessage, mode: ConversationMode): string {
@@ -40,4 +60,13 @@ function resolveConversationChatId(message: NormalizedMessage, mode: Conversatio
     case 'silent':
       return message.chatId;
   }
+}
+
+function buildDedupeKey(
+  message: NormalizedMessage,
+  chatId: string,
+  responsePath: string,
+  prefix?: string | undefined
+): string {
+  return `${prefix ?? 'command-response'}:${message.id}:${chatId}:${responsePath}:text`;
 }
