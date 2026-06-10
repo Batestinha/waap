@@ -10,6 +10,8 @@ import { DecisionPollManager } from '../core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from '../core/decisionPolls/decisionPollLockDispatcher';
 import { GroupManager } from '../core/groupManager/groupManager';
 import { createBotJobWorker } from './botJobProcessor';
+import { createJobQueue } from './queue';
+import { recoverStartupJobs } from './startupRecovery';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -21,6 +23,9 @@ async function main(): Promise<void> {
   const permissionManager = new PermissionManager();
   const pluginManager = new PluginManager();
   const decisionPollLocks = new DecisionPollLockDispatcher();
+  const queue = createJobQueue(config);
+  const startupRecovery = await recoverStartupJobs(queue);
+  logger.info(startupRecovery, 'Startup job recovery completed');
   decisionPollLocks.register(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
     ownerManager.handleDecisionPollLock(lock, activeTransport)
   );
@@ -42,7 +47,7 @@ async function main(): Promise<void> {
   });
 
   process.once('SIGINT', () => {
-    void Promise.all([worker.close(), transport.stop()]).finally(() => {
+    void Promise.all([worker.close(), queue.close(), transport.stop()]).finally(() => {
       process.exit(0);
     });
   });

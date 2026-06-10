@@ -16,7 +16,7 @@ import { resolveActorAliases } from '../../identity/messageActor';
 
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
 const CONTINUATION_POLL_TITLE = '⬇️';
-const DECISION_POLL_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
+export const DECISION_POLL_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
 const DECISION_POLL_MESSAGE_KIND_POLL = 'poll';
 const DECISION_POLL_MESSAGE_KIND_TEXT = 'text';
 
@@ -177,7 +177,7 @@ export class DecisionPollManager {
       }
     }
     if (pollMessageIds.length > 0) {
-      await scheduleDecisionPollReconciliation(this.queue, decisionPoll.id, normalized.expiresAt);
+      await scheduleDecisionPollReconciliationJobs(this.queue, decisionPoll.id, normalized.expiresAt);
     }
 
     await this.audit.record({
@@ -835,7 +835,7 @@ function firstMessageByChat(messages: DecisionPollMessage[], preferred?: Decisio
   return [...byChat.values()];
 }
 
-async function scheduleDecisionPollReconciliation(
+export async function scheduleDecisionPollReconciliationJobs(
   queue: BotJobQueue | undefined,
   decisionPollId: string,
   expiresAt?: Date | undefined

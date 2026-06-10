@@ -8,6 +8,7 @@ import { CommandRouter } from './router/commandRouter';
 import { routeReplyOrCommand } from './router/replyRouter';
 import { createBotJobWorker } from './jobs/botJobProcessor';
 import { createJobQueue } from './jobs/queue';
+import { recoverStartupJobs } from './jobs/startupRecovery';
 import { registerHelpCommand } from './router/help';
 import { assertHelpCoverage } from './router/helpCoverage';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from './core/ownerManager/ownerManager';
@@ -39,6 +40,8 @@ async function main(): Promise<void> {
 
   const server = createServer({ config });
   const queue = createJobQueue(config);
+  const startupRecovery = await recoverStartupJobs(queue);
+  logger.info(startupRecovery, 'Startup job recovery completed');
   const outbox = new OutboxService();
   const router = new CommandRouter();
   const ownerManager = new OwnerManager(config);
