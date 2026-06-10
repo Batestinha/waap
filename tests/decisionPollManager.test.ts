@@ -218,6 +218,49 @@ describe('DecisionPollManager', () => {
     });
   });
 
+  it('uses text entries for decision polls sent to the current bot account', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter('owner@c.us');
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    expect(prompt.messageIds).toEqual(['mock-text-2']);
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: 'Choose one' }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: '1) Option 1\n2) Option 2' }
+      }
+    ]);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: 'mock-text-2',
+      voterWid: 'owner@c.us',
+      body: '1',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{ id: 'o1', label: 'Option 1', number: 1 }]
+      }
+    });
+  });
+
   it('rejects multiple choices for a single-choice decision poll', async () => {
     const fixture = createDecisionPollFixture();
     const transport = new MockTransportAdapter();
