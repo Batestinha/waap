@@ -101,6 +101,20 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 
 Language packs can be installed globally or into `group`, `me`, or `scope` targets with `/language install /path/to/pack [global|group|me|scope] [scopeId]`. Group messages resolve the group language first and do not use individual language scopes; private messages may use the sender's individual language scope before falling back to scope/global settings.
 
+Generate or sync a local language pack from the current built-in core and plugin message catalogs:
+
+```bash
+npm run language-pack:generate -- --locale pt-BR --out ./language-packs/pt-BR --pack-id community.pt-br --display-name "Portuguese (Brazil)"
+```
+
+The generator preserves existing translated values, adds newly introduced source keys, and reports obsolete keys. New keys default to empty strings; use `--mode source` to copy English source text or `--mode todo` to prefix placeholders with `[TODO locale]`. Obsolete keys are kept by default and can be pruned with `--obsolete prune` or moved into `_obsolete.json` with `--obsolete file`.
+
+To check whether a committed pack has drifted from the current source catalogs without writing files:
+
+```bash
+npm run language-pack:check -- --locale pt-BR --out ./language-packs/pt-BR
+```
+
 ## Command Planes And Conversations
 
 Commands are classified by two independent concepts:
