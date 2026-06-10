@@ -37,4 +37,20 @@ describe('poll vote normalizer', () => {
       selectedOptionNumbers: [3]
     });
   });
+
+  it('uses zero-based local option IDs as option numbers when names are absent', () => {
+    const vote = normalizePollVote({
+      parentMsgKey: { _serialized: 'poll-msg@g.us_3' },
+      voter: { _serialized: 'owner@c.us' },
+      selectedOptions: [{ localId: 0 }],
+      timestamp: 1_717_000_000
+    });
+
+    expect(vote).toMatchObject({
+      pollWaMsgId: 'poll-msg@g.us_3',
+      voterWid: 'owner@c.us',
+      selectedOptionIds: ['0'],
+      selectedOptionNumbers: [1]
+    });
+  });
 });

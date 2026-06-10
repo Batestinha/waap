@@ -1,4 +1,4 @@
-import { Queue, type ConnectionOptions } from 'bullmq';
+import { Queue, type ConnectionOptions, type JobsOptions } from 'bullmq';
 import type { AppConfig } from '../config';
 import type { BotJob, JobType } from './jobTypes';
 
@@ -26,12 +26,14 @@ export function createJobQueue(config: AppConfig): BotJobQueue {
 export async function enqueueJob<T extends JobType>(
   queue: BotJobQueue,
   type: T,
-  payload: BotJob<T>['payload']
+  payload: BotJob<T>['payload'],
+  options: JobsOptions = {}
 ): Promise<void> {
   await queue.add(type, { type, payload } as BotJob<T>, {
     attempts: 3,
     backoff: { type: 'exponential', delay: 5_000 },
     removeOnComplete: 100,
-    removeOnFail: 500
+    removeOnFail: 500,
+    ...options
   });
 }

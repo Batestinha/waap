@@ -88,7 +88,7 @@ async function main(): Promise<void> {
   );
 
   registerHelpCommand(router);
-  registerOwnerCommands(router, ownerManager, decisionPollManager, dispatchDecisionPollLock);
+  registerOwnerCommands(router, ownerManager, decisionPollManager, dispatchDecisionPollLock, queue);
   registerSubownerCommands(router, subownerManager);
   registerAccessCommands(router, accessManager);
   registerPermissionCommands(router, permissionManager);

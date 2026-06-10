@@ -1,16 +1,20 @@
 import { PollSelectionRule } from '@prisma/client';
 import type { CommandRouter } from '../../router/commandRouter';
+import { enqueueJob, type BotJobQueue } from '../../jobs/queue';
 import type { NormalizedMessage, TransportAdapter } from '../../wa/transportTypes';
 import type { DecisionPollManager } from '../decisionPolls/decisionPollManager';
 import type { DecisionPollLockHandler } from '../decisionPolls/decisionPollLockDispatcher';
 import { isOtpCode } from './otp';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, type OwnerManager } from './ownerManager';
 
+const OWNER_DECISION_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
+
 export function registerOwnerCommands(
   router: CommandRouter,
   ownerManager: OwnerManager,
   decisionPolls: DecisionPollManager,
-  onDecisionPollLock: DecisionPollLockHandler
+  onDecisionPollLock: DecisionPollLockHandler,
+  queue?: BotJobQueue | undefined
 ): void {
   router.register('om', 'new-owner', {
     plane: 'system',
@@ -58,7 +62,7 @@ export function registerOwnerCommands(
       requesterWid: message.senderWid,
       sessionId: session.sessionId
     });
-    await decisionPolls.prompt({
+    const prompt = await decisionPolls.prompt({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectType: 'OwnerOtpSession',
       subjectId: session.sessionId,
@@ -75,6 +79,9 @@ export function registerOwnerCommands(
       maxSelections: 1,
       expiresAt: session.expiresAt
     }, transport);
+    if (prompt.messageIds.length > 0) {
+      await scheduleOwnerDecisionReconciliation(queue, prompt.decisionPollId, session.expiresAt);
+    }
     return { handled: true, text: 'Request sent to the owners for approval.' };
   });
 
@@ -296,8 +303,11 @@ export function buildOwnerDecisionPollQuestion(input: {
   sessionId: string;
 }): string {
   return [
-    `New subowner authentication session started by ${input.requesterLabel} (wid=${input.requesterWid}; session=${input.sessionId})`,
-    `If the poll choice is not detected, reply /om accept ${input.sessionId}, /om refuse ${input.sessionId}, or /om block ${input.sessionId}.`
+    'New subowner authentication session',
+    `Requester: ${input.requesterLabel}`,
+    `WID: ${input.requesterWid}`,
+    `Session: ${input.sessionId}`,
+    'Fallback if poll choice is not detected: reply /om accept, /om refuse, or /om block using the session above.'
   ].join('\n');
 }
 
@@ -327,4 +337,29 @@ function notifyNameFromRawMessage(raw: unknown): string | undefined {
     };
   } | null | undefined;
   return rawMessage?._data?.notifyName ?? rawMessage?.notifyName ?? rawMessage?._data?.pushName ?? rawMessage?._data?.verifiedName;
+}
+
+async function scheduleOwnerDecisionReconciliation(
+  queue: BotJobQueue | undefined,
+  decisionPollId: string,
+  expiresAt: Date
+): Promise<void> {
+  if (!queue) {
+    return;
+  }
+  const now = Date.now();
+  for (const [index, delay] of OWNER_DECISION_RECONCILE_DELAYS_MS.entries()) {
+    if (now + delay >= expiresAt.getTime()) {
+      continue;
+    }
+    await enqueueJob(
+      queue,
+      'decisionPoll.reconcile',
+      { decisionPollId },
+      {
+        delay,
+        jobId: `decisionPoll.reconcile:${decisionPollId}:${index}`
+      }
+    );
+  }
 }

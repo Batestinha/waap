@@ -12,11 +12,15 @@ export function normalizePollVote(vote: any): PollVoteUpdate | null {
     stringFromWidLike(vote?.sender) ??
     stringFromWidLike(vote?.sender?.id) ??
     (typeof vote?.senderUserJid === 'string' ? vote.senderUserJid : undefined);
-  const selectedOptions = (Array.isArray(vote?.selectedOptions) ? vote.selectedOptions : []).map((option: any) => ({
-    id: option?.id !== undefined ? String(option.id) : option?.localId !== undefined ? String(option.localId) : undefined,
-    name: typeof option?.name === 'string' ? option.name : undefined,
-    number: typeof option?.name === 'string' ? parsePollOptionNumber(option.name) : undefined
-  }));
+  const selectedOptions = (Array.isArray(vote?.selectedOptions) ? vote.selectedOptions : []).map((option: any) => {
+    const localId = localOptionId(option);
+    const name = typeof option?.name === 'string' ? option.name : undefined;
+    return {
+      id: localId !== undefined ? String(localId) : undefined,
+      name,
+      number: name ? parsePollOptionNumber(name) : localId !== undefined ? localId + 1 : undefined
+    };
+  });
   const selectedOptionIds = selectedOptions.flatMap((option: { id?: string }) => (option.id ? [option.id] : []));
   const selectedOptionNames = selectedOptions.flatMap((option: { name?: string }) => (option.name ? [option.name] : []));
   const selectedOptionNumbers = selectedOptions.flatMap((option: { number?: number }) => (option.number ? [option.number] : []));
@@ -60,4 +64,13 @@ function parsePollOptionNumber(name: string): number | undefined {
   }
   const parsed = Number(match[1]);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function localOptionId(option: any): number | undefined {
+  const raw = option?.id ?? option?.localId;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    return undefined;
+  }
+  return parsed;
 }

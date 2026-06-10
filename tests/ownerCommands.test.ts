@@ -45,8 +45,11 @@ describe('owner manager commands', () => {
       })
     ).toBe(
       [
-        'New subowner authentication session started by "Saved Contact"(+351912345678) (wid=351912345678@c.us; session=session-1)',
-        'If the poll choice is not detected, reply /om accept session-1, /om refuse session-1, or /om block session-1.'
+        'New subowner authentication session',
+        'Requester: "Saved Contact"(+351912345678)',
+        'WID: 351912345678@c.us',
+        'Session: session-1',
+        'Fallback if poll choice is not detected: reply /om accept, /om refuse, or /om block using the session above.'
       ].join('\n')
     );
   });
@@ -91,6 +94,58 @@ describe('owner manager commands', () => {
       source: 'command'
     });
     expect(lockSink).toHaveBeenCalledWith(lock, transport);
+  });
+
+  it('schedules decision poll reconciliation after creating an owner request poll', async () => {
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: true })
+    } as never);
+    const transport = new MockTransportAdapter('bot@mock', [], [
+      { wid: 'requester@c.us', displayName: 'Requester' }
+    ]);
+    const expiresAt = new Date(Date.now() + 5 * 60_000);
+    const ownerManager = {
+      getOwnerWid: vi.fn().mockResolvedValue('owner@c.us'),
+      requestNewOwnerSession: vi.fn().mockResolvedValue({
+        status: 'created',
+        session: {
+          sessionId: 'session-1',
+          requesterWid: 'requester@c.us',
+          expiresAt
+        }
+      }),
+      listOwnerDecisionRecipientWids: vi.fn().mockResolvedValue(['owner@c.us'])
+    };
+    const decisionPolls = {
+      prompt: vi.fn().mockResolvedValue({
+        decisionPollId: 'decision-poll-1',
+        messageIds: ['poll-message-1']
+      })
+    };
+    const queue = {
+      add: vi.fn().mockResolvedValue(undefined)
+    };
+
+    registerOwnerCommands(router, ownerManager as never, decisionPolls as never, vi.fn(), queue as never);
+
+    const command = parseCommand('/om new-owner');
+    if (!command) {
+      throw new Error('expected command');
+    }
+    await router.route({
+      message: messageFor('requester@c.us'),
+      command,
+      transport
+    });
+
+    expect(queue.add).toHaveBeenCalledWith(
+      'decisionPoll.reconcile',
+      { type: 'decisionPoll.reconcile', payload: { decisionPollId: 'decision-poll-1' } },
+      expect.objectContaining({
+        delay: 5_000,
+        jobId: 'decisionPoll.reconcile:decision-poll-1:0'
+      })
+    );
   });
 });
 
