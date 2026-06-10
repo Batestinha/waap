@@ -9,7 +9,11 @@ const TEST_PLUGIN_MANIFESTS = [
     pluginId: 'example.plugin',
     kind: 'managed_group',
     version: '0.1.0',
-    description: 'Example plugin for tests.',
+    messageNamespace: 'example.plugin',
+    descriptionKey: 'example.plugin.description',
+    defaultMessages: {
+      'example.plugin.description': 'Example plugin for tests.'
+    },
     commands: ['/example run'],
     requiredPermissions: [],
     requiredBotCapabilities: [],

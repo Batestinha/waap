@@ -13,13 +13,19 @@ import type { UserFacingText } from '../identity/userLabel';
 import { messageWithActor, resolveMessageActor, type MessageActor } from '../identity/messageActor';
 import type { AuditLogger } from '../audit/auditLog';
 import { IdentityResolver } from '../identity/identityResolver';
+import { I18nService, type TranslateFn } from '../core/i18n';
 
-export interface CommandContext {
+export interface CommandRouteInput {
   message: NormalizedMessage;
   command: ParsedCommand;
   transport: TransportAdapter;
   actor?: MessageActor | undefined;
   scopeId?: string | undefined;
+}
+
+export interface CommandContext extends CommandRouteInput {
+  locale: string;
+  t: TranslateFn;
 }
 
 export interface CommandResult {
@@ -57,7 +63,8 @@ export class CommandRouter {
   constructor(
     private readonly guard: CommandGuard = new CommandGuard(),
     private readonly audit?: AuditLogger | undefined,
-    private readonly resolveAuditActor = false
+    private readonly resolveAuditActor = false,
+    private readonly i18n: I18nService = new I18nService()
   ) {}
 
   register(namespace: string, subcommand: string | '*', handler: CommandHandler): void;
@@ -94,10 +101,18 @@ export class CommandRouter {
       .sort((left, right) => left.registrationOrder - right.registrationOrder);
   }
 
-  async route(context: CommandContext): Promise<RoutedCommandResult> {
+  async route(context: CommandRouteInput): Promise<RoutedCommandResult> {
     const actor = context.actor ?? await resolveMessageActor(context.message, context.transport);
+    const resolvedLocale = await this.i18n.resolveLocale({
+      message: context.message,
+      actor,
+      scopeId: context.scopeId
+    });
+    const t = this.i18n.translator(resolvedLocale.locale);
     const actorContext = {
       ...context,
+      locale: resolvedLocale.locale,
+      t,
       actor,
       message: messageWithActor(context.message, actor)
     };
@@ -110,7 +125,7 @@ export class CommandRouter {
       return {
         metadata: resolveCommandMetadata(SYSTEM_SAME_CHAT),
         handled: false,
-        response: { kind: 'text', text: 'Unknown command. Try /help.' }
+        response: { kind: 'text', text: t('core.router.unknownCommand') }
       };
     }
 
@@ -120,7 +135,7 @@ export class CommandRouter {
       return {
         metadata: registration.metadata,
         handled: true,
-        response: decision.silent ? { kind: 'none' } : { kind: 'text', text: decision.reason ?? 'Not authorized.' }
+        response: decision.silent ? { kind: 'none' } : { kind: 'text', text: decision.reason ?? t('core.router.notAuthorized') }
       };
     }
 
@@ -147,7 +162,7 @@ export class CommandRouter {
       return {
         metadata: registration.metadata,
         handled: true,
-        response: { kind: 'text', text: 'Command failed. Check the bot logs for details.' }
+        response: { kind: 'text', text: t('core.router.commandFailed') }
       };
     }
     await this.auditCommand(registration, actorContext, context.scopeId ?? decision.scopeId, decision.groupId, 'allowed');

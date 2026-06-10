@@ -106,6 +106,13 @@ enum KnownAccessSourceKind {
   MANUAL
 }
 
+enum LocalePreferenceSubjectKind {
+  GLOBAL
+  SCOPE
+  GROUP
+  IDENTITY
+}
+
 model BotInstance {
   id          String    @id
   boundWid    String?   @unique
@@ -329,6 +336,36 @@ model PluginInstance {
 
   @@unique([pluginId, scopeId])
   @@index([scopeId, enabled])
+}
+
+model LanguagePackInstallation {
+  id           String   @id @default(cuid())
+  packId       String
+  version      String
+  locale       String
+  displayName  String
+  source       String?
+  enabled      Boolean  @default(true)
+  manifestJson Json
+  catalogsJson Json
+  installedAt  DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([packId, version, locale])
+  @@index([locale, enabled])
+  @@index([enabled])
+}
+
+model LocalePreference {
+  id          String                      @id @default(cuid())
+  subjectKind LocalePreferenceSubjectKind
+  subjectId   String
+  locale      String
+  createdAt   DateTime                    @default(now())
+  updatedAt   DateTime                    @updatedAt
+
+  @@unique([subjectKind, subjectId])
+  @@index([locale])
 }
 
 model Role {

@@ -24,8 +24,8 @@ export interface InteractionProfile {
 }
 
 export interface CommandHelpMetadata {
-  family: string;
-  description: string;
+  familyKey: string;
+  descriptionKey: string;
   usage?: string | undefined;
   order?: number | undefined;
   familyOrder?: number | undefined;

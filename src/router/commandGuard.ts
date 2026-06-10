@@ -29,10 +29,10 @@ export class CommandGuard {
 
   async authorize(context: CommandContext, metadata: ResolvedCommandMetadata): Promise<GuardDecision> {
     if (metadata.invocation === 'private_only' && context.message.context !== 'private') {
-      return { allowed: false, reason: 'Use this command in private chat.' };
+      return { allowed: false, reason: context.t('core.guard.privateOnly') };
     }
     if (metadata.invocation === 'group_only' && context.message.context !== 'group') {
-      return { allowed: false, reason: 'Use this command in a managed group.' };
+      return { allowed: false, reason: context.t('core.guard.groupOnly') };
     }
 
     if (context.message.context === 'private' && metadata.plane !== 'system') {
@@ -45,7 +45,7 @@ export class CommandGuard {
     const resolved = await this.resolveScope(context);
     if (metadata.requiresManagedGroup ?? metadata.plane === 'group_operation') {
       if (!resolved.groupId || !resolved.scopeId) {
-        return { allowed: false, reason: 'This command only works in a managed group.' };
+        return { allowed: false, reason: context.t('core.guard.managedGroupOnly') };
       }
     }
 
@@ -60,7 +60,7 @@ export class CommandGuard {
         })
       );
       if (!hasPlane) {
-        return { allowed: false, reason: 'Not authorized for this command plane.' };
+        return { allowed: false, reason: context.t('core.guard.commandPlaneUnauthorized') };
       }
     }
 
@@ -69,7 +69,7 @@ export class CommandGuard {
         where: { pluginId_scopeId: { pluginId: metadata.pluginId, scopeId } }
       });
       if (plugin && !plugin.enabled) {
-        return { allowed: false, reason: `Plugin ${metadata.pluginId} is disabled in this scope.` };
+        return { allowed: false, reason: context.t('core.guard.pluginDisabled', { pluginId: metadata.pluginId }) };
       }
     }
 
@@ -90,7 +90,7 @@ export class CommandGuard {
         firstReasons ??= decision.reasons;
       }
       if (!permissionAllowed) {
-        return { allowed: false, reason: firstReasons?.join('\n') ?? 'Not authorized.' };
+        return { allowed: false, reason: firstReasons?.join('\n') ?? context.t('core.router.notAuthorized') };
       }
     }
 
@@ -98,7 +98,7 @@ export class CommandGuard {
       const capabilities = await this.resolveBotCapabilities(context, resolved.groupId);
       for (const capability of metadata.requiredBotCapabilities) {
         if (!capabilityIsAvailable(capabilities, capability)) {
-          return { allowed: false, reason: `Bot lacks required capability: ${capability}.` };
+          return { allowed: false, reason: context.t('core.guard.botCapabilityMissing', { capability }) };
         }
       }
     }
@@ -116,7 +116,7 @@ export class CommandGuard {
           const retryAfterSeconds = Math.max(1, Math.ceil((rateLimit.retryAfterMs ?? 0) / 1000));
           return {
             allowed: false,
-            reason: `Rate limit exceeded for this action. Try again in ${retryAfterSeconds}s.`
+            reason: context.t('core.guard.rateLimitExceeded', { retryAfterSeconds })
           };
         }
         return { allowed: true, scopeId, groupId: resolved.groupId };

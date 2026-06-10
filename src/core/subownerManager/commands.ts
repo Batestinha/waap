@@ -11,17 +11,17 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     requiredAccessPlane: 'bot_admin',
     auditAction: 'subowner.list',
     help: {
-      family: 'Subowners',
+      familyKey: 'core.help.family.subowners',
       familyOrder: 30,
       order: 10,
       usage: '/so list',
-      description: 'List active subowners.'
+      descriptionKey: 'core.help.description.subownerList'
     }
-  }, async ({ message }) => {
+  }, async ({ message, t }) => {
     await subownerManager.assertSubowner(message.senderWid);
     const subowners = await subownerManager.listSubowners();
     if (subowners.length === 0) {
-      return { handled: true, text: 'No active subowners.' };
+      return { handled: true, text: t('core.subowner.noneActive') };
     }
     return {
       handled: true,
@@ -38,24 +38,24 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     auditAction: 'subowner.revoked',
     dangerous: true,
     help: {
-      family: 'Subowners',
+      familyKey: 'core.help.family.subowners',
       familyOrder: 30,
       order: 20,
       usage: '/so revoke @user [CONFIRM]',
-      description: 'Revoke a subowner through subowner controls.'
+      descriptionKey: 'core.help.description.subownerRevoke'
     }
-  }, async ({ message, command, transport }) => {
+  }, async ({ message, command, transport, t }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const confirmed = command.args.some((arg) => arg.toUpperCase() === 'CONFIRM');
     if (!targetWid) {
-      return { handled: true, text: 'Usage: /so revoke @user [CONFIRM]' };
+      return { handled: true, text: t('core.subowner.usageRevoke') };
     }
 
     const result = await subownerManager.revokeSubowner(message.senderWid, targetWid, confirmed);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return {
       handled: true,
-      text: result.ok ? `Subowner revoked: ${targetLabel}` : result.reason ?? 'Subowner revoke failed.'
+      text: result.ok ? t('core.subowner.revoked', { targetLabel }) : result.reason ?? t('core.subowner.revokeFailed')
     };
   });
 
@@ -65,22 +65,22 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     requiredAccessPlane: 'bot_admin',
     auditAction: 'subowner.audit',
     help: {
-      family: 'Subowners',
+      familyKey: 'core.help.family.subowners',
       familyOrder: 30,
       order: 30,
       usage: '/so audit',
-      description: 'Show recent subowner audit activity.'
+      descriptionKey: 'core.help.description.subownerAudit'
     }
-  }, async ({ message, transport }) => {
+  }, async ({ message, transport, t }) => {
     await subownerManager.assertSubowner(message.senderWid);
     const rows = await subownerManager.recentAudit();
     if (rows.length === 0) {
-      return { handled: true, text: 'No subowner audit entries yet.' };
+      return { handled: true, text: t('core.subowner.noAudit') };
     }
     const labels = await userLabels.labels(rows.flatMap((row) => row.actorWid ? [row.actorWid] : []), transport);
     return {
       handled: true,
-      text: rows.map((row) => `${row.createdAt.toISOString()} ${row.action} actor=${row.actorWid ? labels.get(row.actorWid) ?? row.actorWid : 'system'}`).join('\n')
+      text: rows.map((row) => `${row.createdAt.toISOString()} ${row.action} actor=${row.actorWid ? labels.get(row.actorWid) ?? row.actorWid : t('core.subowner.auditSystemActor')}`).join('\n')
     };
   });
 }

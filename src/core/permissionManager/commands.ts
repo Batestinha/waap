@@ -14,11 +14,11 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   router.register('pm', 'roles', {
     ...admin,
     help: {
-      family: 'Permissions',
+      familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 10,
       usage: '/pm roles',
-      description: 'List available roles.'
+      descriptionKey: 'core.help.description.permissionRoles'
     }
   }, async () => {
     await permissions.seedDefaults();
@@ -31,17 +31,17 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     permission: 'permission.grant',
     dangerous: true,
     help: {
-      family: 'Permissions',
+      familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 20,
       usage: '/pm grant @user role_name',
-      description: 'Grant a role in the current scope.'
+      descriptionKey: 'core.help.description.permissionGrant'
     }
-  }, async ({ message, command, transport, scopeId }) => {
+  }, async ({ message, command, transport, scopeId, t }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const roleName = command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
     if (!targetWid || !roleName) {
-      return { handled: true, text: 'Usage: /pm grant @user role_name' };
+      return { handled: true, text: t('core.permission.usageGrant') };
     }
     await permissions.grantRole({
       actorWid: message.senderWid,
@@ -50,7 +50,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       ...(scopeId ? { scopeId } : {})
     });
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
-    return { handled: true, text: `Granted ${roleName} to ${targetLabel}.` };
+    return { handled: true, text: t('core.permission.granted', { roleName, targetLabel }) };
   });
 
   router.register('pm', 'revoke', {
@@ -58,17 +58,17 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     permission: 'permission.revoke',
     dangerous: true,
     help: {
-      family: 'Permissions',
+      familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 30,
       usage: '/pm revoke @user role_name',
-      description: 'Revoke a role in the current scope.'
+      descriptionKey: 'core.help.description.permissionRevoke'
     }
-  }, async ({ message, command, transport, scopeId }) => {
+  }, async ({ message, command, transport, scopeId, t }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     const roleName = command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
     if (!targetWid || !roleName) {
-      return { handled: true, text: 'Usage: /pm revoke @user role_name' };
+      return { handled: true, text: t('core.permission.usageRevoke') };
     }
     const count = await permissions.revokeRole({
       actorWid: message.senderWid,
@@ -77,18 +77,18 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       ...(scopeId ? { scopeId } : {})
     });
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
-    return { handled: true, text: `Revoked ${count} assignment(s) for ${targetLabel}.` };
+    return { handled: true, text: t('core.permission.revoked', { count, targetLabel }) };
   });
 
   router.register('pm', 'matrix', {
     ...admin,
     permission: 'permission.inspect',
     help: {
-      family: 'Permissions',
+      familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 40,
       usage: '/pm matrix',
-      description: 'Show role-to-permission mappings.'
+      descriptionKey: 'core.help.description.permissionMatrix'
     }
   }, async () => {
     await permissions.seedDefaults();
@@ -99,36 +99,36 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     ...admin,
     permission: 'permission.inspect',
     help: {
-      family: 'Permissions',
+      familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 50,
       usage: '/pm who-can permission.action',
-      description: 'List accounts that can perform an action.'
+      descriptionKey: 'core.help.description.permissionWhoCan'
     }
-  }, async ({ command, scopeId }) => {
+  }, async ({ command, scopeId, t }) => {
     const action = command.args[0];
     if (!action) {
-      return { handled: true, text: 'Usage: /pm who-can permission.action' };
+      return { handled: true, text: t('core.permission.usageWhoCan') };
     }
     const rows = await permissions.whoCan(action, scopeId);
-    return { handled: true, text: rows.length > 0 ? rows.join('\n') : `No assignments grant ${action}.` };
+    return { handled: true, text: rows.length > 0 ? rows.join('\n') : t('core.permission.noAssignments', { action }) };
   });
 
   router.register('pm', 'why', {
     ...admin,
     permission: 'permission.inspect',
     help: {
-      family: 'Permissions',
+      familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 60,
       usage: '/pm why permission.action [@target]',
-      description: 'Explain why an action is allowed or denied.'
+      descriptionKey: 'core.help.description.permissionWhy'
     }
-  }, async ({ message, command, scopeId }) => {
+  }, async ({ message, command, scopeId, t }) => {
     const targetWid = command.mentions[0];
     const action = command.args[0];
     if (!action) {
-      return { handled: true, text: 'Usage: /pm why permission.action [@target]' };
+      return { handled: true, text: t('core.permission.usageWhy') };
     }
     return { handled: true, text: await permissions.why(message.senderWid, action, scopeId, targetWid) };
   });
@@ -137,17 +137,17 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     ...admin,
     permission: 'permission.inspect',
     help: {
-      family: 'Permissions',
+      familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 70,
       usage: '/pm simulate permission.action [@target]',
-      description: 'Simulate an authorization decision.'
+      descriptionKey: 'core.help.description.permissionSimulate'
     }
-  }, async ({ message, command, scopeId }) => {
+  }, async ({ message, command, scopeId, t }) => {
     const targetWid = command.mentions[0];
     const action = command.args[0];
     if (!action) {
-      return { handled: true, text: 'Usage: /pm simulate permission.action [@target]' };
+      return { handled: true, text: t('core.permission.usageSimulate') };
     }
     return { handled: true, text: await permissions.why(message.senderWid, action, scopeId, targetWid) };
   });

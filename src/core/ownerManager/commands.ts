@@ -5,6 +5,7 @@ import type { DecisionPollManager } from '../decisionPolls/decisionPollManager';
 import type { DecisionPollLockHandler } from '../decisionPolls/decisionPollLockDispatcher';
 import { UserLabelService } from '../../identity/userLabel';
 import { actorIdentityWids } from '../../identity/messageActor';
+import type { TranslateFn } from '../i18n';
 import { isOtpCode } from './otp';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, type OwnerManager } from './ownerManager';
 
@@ -22,35 +23,38 @@ export function registerOwnerCommands(
     auditAction: 'owner.new_owner_session.requested',
     dangerous: true,
     help: {
-      family: 'Owner onboarding',
+      familyKey: 'core.help.family.ownerOnboarding',
       familyOrder: 10,
       order: 10,
       usage: '/om new-owner',
-      description: 'Ask the owner to approve new subowner access.',
+      descriptionKey: 'core.help.description.ownerNewOwner',
       knownTypes: ['bot_admin', 'bot_group', 'bot_contact']
     }
-  }, async ({ message, transport }) => {
+  }, async ({ message, transport, t }) => {
     if (!(await transport.isKnownContact(message.senderWid))) {
       return { handled: true, response: { kind: 'none' } };
     }
     const ownerWid = await ownerManager.getOwnerWid();
     if (!ownerWid) {
-      return { handled: true, text: 'Owner account is not bound yet.' };
+      return { handled: true, text: t('core.owner.notBound') };
     }
     const result = await ownerManager.requestNewOwnerSession(message.senderWid);
     if (result.status === 'blocked') {
-      return { handled: true, text: 'Owner onboarding is blocked for this account.' };
+      return { handled: true, text: t('core.owner.onboardingBlocked') };
     }
     if (result.status === 'duplicate') {
       return {
         handled: true,
-        text: `An owner approval request is already active. Session: ${result.session.sessionId}\nExpires at ${result.session.expiresAt.toISOString()}.`
+        text: t('core.owner.duplicateRequest', {
+          sessionId: result.session.sessionId,
+          expiresAt: result.session.expiresAt
+        })
       };
     }
     if (result.status === 'cooldown') {
       return {
         handled: true,
-        text: `Please wait before requesting owner approval again. Try again after ${result.retryAfter.toISOString()}.`
+        text: t('core.owner.cooldown', { retryAfter: result.retryAfter })
       };
     }
 
@@ -64,7 +68,8 @@ export function registerOwnerCommands(
     const pollQuestion = buildOwnerDecisionPollQuestion({
       requesterLabel,
       requesterWid: message.senderWid,
-      sessionId: session.sessionId
+      sessionId: session.sessionId,
+      t
     });
     await decisionPolls.prompt({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
@@ -72,9 +77,9 @@ export function registerOwnerCommands(
       subjectId: session.sessionId,
       question: pollQuestion,
       options: [
-        { id: 'approve', label: 'Approve' },
-        { id: 'refuse', label: 'Refuse' },
-        { id: 'block', label: 'Block' }
+        { id: 'approve', label: t('core.owner.pollApprove') },
+        { id: 'refuse', label: t('core.owner.pollRefuse') },
+        { id: 'block', label: t('core.owner.pollBlock') }
       ],
       recipientWids: ownerRecipients,
       eligibleVoterWids: ownerRecipients,
@@ -83,7 +88,7 @@ export function registerOwnerCommands(
       maxSelections: 1,
       expiresAt: session.expiresAt
     }, transport);
-    return { handled: true, text: 'Request sent to the owners for approval.' };
+    return { handled: true, text: t('core.owner.requestSent') };
   });
 
   router.register('om', 'accept', {
@@ -93,16 +98,16 @@ export function registerOwnerCommands(
     auditAction: 'owner.new_owner_session.accepted',
     dangerous: true,
     help: {
-      family: 'Owner management',
+      familyKey: 'core.help.family.ownerManagement',
       familyOrder: 20,
       order: 10,
       usage: '/om accept sessionId',
-      description: 'Approve a pending subowner request.'
+      descriptionKey: 'core.help.description.ownerAccept'
     }
-  }, async ({ message, command, transport, actor }) => {
+  }, async ({ message, command, transport, actor, t }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
-      return { handled: true, text: 'Usage: /om accept sessionId' };
+      return { handled: true, text: t('core.owner.usageAccept') };
     }
     const result = await decisionPolls.lockBySubject({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
@@ -114,13 +119,13 @@ export function registerOwnerCommands(
       source: 'command'
     });
     if (!result.handled) {
-      return { handled: true, text: 'No active session matched that ID.' };
+      return { handled: true, text: t('core.owner.noActiveSession') };
     }
     if (!result.locked) {
-      return { handled: true, text: 'That owner approval request is no longer awaiting a decision.' };
+      return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision') };
     }
     await onDecisionPollLock(result.lock, transport);
-    return { handled: true, text: 'Approved. Requester is now an active subowner.' };
+    return { handled: true, text: t('core.owner.approved') };
   });
 
   router.register('om', 'refuse', {
@@ -130,16 +135,16 @@ export function registerOwnerCommands(
     auditAction: 'owner.new_owner_session.refused',
     dangerous: true,
     help: {
-      family: 'Owner management',
+      familyKey: 'core.help.family.ownerManagement',
       familyOrder: 20,
       order: 20,
       usage: '/om refuse sessionId',
-      description: 'Refuse a pending subowner request.'
+      descriptionKey: 'core.help.description.ownerRefuse'
     }
-  }, async ({ message, command, transport, actor }) => {
+  }, async ({ message, command, transport, actor, t }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
-      return { handled: true, text: 'Usage: /om refuse sessionId' };
+      return { handled: true, text: t('core.owner.usageRefuse') };
     }
     const result = await decisionPolls.lockBySubject({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
@@ -151,13 +156,13 @@ export function registerOwnerCommands(
       source: 'command'
     });
     if (!result.handled) {
-      return { handled: true, text: 'No active session matched that ID.' };
+      return { handled: true, text: t('core.owner.noActiveSession') };
     }
     if (!result.locked) {
-      return { handled: true, text: 'That owner approval request is no longer awaiting a decision.' };
+      return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision') };
     }
     await onDecisionPollLock(result.lock, transport);
-    return { handled: true, text: 'Refused.' };
+    return { handled: true, text: t('core.owner.refused') };
   });
 
   router.register('om', 'block', {
@@ -167,16 +172,16 @@ export function registerOwnerCommands(
     auditAction: 'owner.new_owner_session.blocked',
     dangerous: true,
     help: {
-      family: 'Owner management',
+      familyKey: 'core.help.family.ownerManagement',
       familyOrder: 20,
       order: 30,
       usage: '/om block sessionId',
-      description: 'Block a pending subowner requester.'
+      descriptionKey: 'core.help.description.ownerBlock'
     }
-  }, async ({ message, command, transport, actor }) => {
+  }, async ({ message, command, transport, actor, t }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
-      return { handled: true, text: 'Usage: /om block sessionId' };
+      return { handled: true, text: t('core.owner.usageBlock') };
     }
     const result = await decisionPolls.lockBySubject({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
@@ -188,13 +193,13 @@ export function registerOwnerCommands(
       source: 'command'
     });
     if (!result.handled) {
-      return { handled: true, text: 'No active session matched that ID.' };
+      return { handled: true, text: t('core.owner.noActiveSession') };
     }
     if (!result.locked) {
-      return { handled: true, text: 'That owner approval request is no longer awaiting a decision.' };
+      return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision') };
     }
     await onDecisionPollLock(result.lock, transport);
-    return { handled: true, text: 'Blocked.' };
+    return { handled: true, text: t('core.owner.blocked') };
   });
 
   router.register('om', 'unblock', {
@@ -203,20 +208,20 @@ export function registerOwnerCommands(
     requiredAccessPlane: 'bot_admin',
     auditAction: 'owner.new_owner_requester.unblocked',
     help: {
-      family: 'Owner management',
+      familyKey: 'core.help.family.ownerManagement',
       familyOrder: 20,
       order: 35,
       usage: '/om unblock @user',
-      description: 'Allow a blocked account to request owner onboarding again.'
+      descriptionKey: 'core.help.description.ownerUnblock'
     }
-  }, async ({ message, command, transport, actor }) => {
+  }, async ({ message, command, transport, actor, t }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {
-      return { handled: true, text: 'Usage: /om unblock @user' };
+      return { handled: true, text: t('core.owner.usageUnblock') };
     }
     const unblocked = await ownerManager.unblockNewOwnerRequester(actor ?? message.senderWid, targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
-    return { handled: true, text: unblocked ? `Unblocked ${targetLabel}.` : 'Target is not blocked for owner onboarding.' };
+    return { handled: true, text: unblocked ? t('core.owner.unblocked', { targetLabel }) : t('core.owner.targetNotBlocked') };
   });
 
   router.register('om', 'list', {
@@ -225,15 +230,15 @@ export function registerOwnerCommands(
     requiredAccessPlane: 'bot_admin',
     auditAction: 'owner.list',
     help: {
-      family: 'Owner management',
+      familyKey: 'core.help.family.ownerManagement',
       familyOrder: 20,
       order: 40,
       usage: '/om list',
-      description: 'List active subowners and owner approval requests.'
+      descriptionKey: 'core.help.description.ownerList'
     }
-  }, async () => {
+  }, async ({ t }) => {
     const rows = await ownerManager.listOwnerState();
-    return { handled: true, text: rows.length ? rows.join('\n') : 'No active subowners or owner approval requests.' };
+    return { handled: true, text: rows.length ? rows.join('\n') : t('core.owner.emptyState') };
   });
 
   router.register('om', 'revoke', {
@@ -243,20 +248,20 @@ export function registerOwnerCommands(
     auditAction: 'owner.subowner.revoked',
     dangerous: true,
     help: {
-      family: 'Owner management',
+      familyKey: 'core.help.family.ownerManagement',
       familyOrder: 20,
       order: 50,
       usage: '/om revoke @user',
-      description: 'Revoke an active subowner.'
+      descriptionKey: 'core.help.description.ownerRevoke'
     }
-  }, async ({ message, command, transport, actor }) => {
+  }, async ({ message, command, transport, actor, t }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {
-      return { handled: true, text: 'Usage: /om revoke @user' };
+      return { handled: true, text: t('core.owner.usageRevoke') };
     }
     const revoked = await ownerManager.revokeSubownerByOwner(actor ?? message.senderWid, targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
-    return { handled: true, text: revoked ? `Revoked ${targetLabel}.` : 'Target is not an active subowner.' };
+    return { handled: true, text: revoked ? t('core.owner.revoked', { targetLabel }) : t('core.owner.targetNotSubowner') };
   });
 
   router.register('claim', '*', {
@@ -264,28 +269,28 @@ export function registerOwnerCommands(
     interaction: 'private_same_chat',
     auditAction: 'subowner.claim.attempt',
     help: {
-      family: 'Owner onboarding',
+      familyKey: 'core.help.family.ownerOnboarding',
       familyOrder: 10,
       order: 20,
       usage: '/claim code',
-      description: 'Claim approved subowner access.',
+      descriptionKey: 'core.help.description.claim',
       hidden: true
     }
-  }, async ({ message, command, transport }) => {
+  }, async ({ message, command, transport, t }) => {
     const code = command.subcommand ?? command.args[0];
     const result = await ownerManager.claimSubowner(code ?? '', message.senderWid, message.context === 'private');
     if (!result.ok) {
-      return { handled: true, text: result.reason ?? 'Claim failed.' };
+      return { handled: true, text: result.reason ?? t('core.owner.claimFailed') };
     }
 
-    await transport.sendText(message.chatId, 'Subowner claim accepted.');
+    await transport.sendText(message.chatId, t('core.owner.claimAccepted'));
     if (result.ownerWid && result.ownerWid !== message.chatId) {
       const requesterLabel = await userLabels.label({
         wid: message.senderWid,
         displayName: message.senderDisplayName,
         transport
       });
-      await transport.sendText(result.ownerWid, `A new subowner has claimed access: ${requesterLabel}`);
+      await transport.sendText(result.ownerWid, t('core.owner.claimNotification', { requesterLabel }));
     }
     return { handled: true };
   });
@@ -307,12 +312,11 @@ export function buildOwnerDecisionPollQuestion(input: {
   requesterLabel: string;
   requesterWid: string;
   sessionId: string;
+  t: TranslateFn;
 }): string {
-  return [
-    'New subowner approval request',
-    `Requester: ${input.requesterLabel}`,
-    `WID: ${input.requesterWid}`,
-    `Session: ${input.sessionId}`,
-    'Fallback if poll choice is not detected: reply /om accept, /om refuse, or /om block using the session above.'
-  ].join('\n');
+  return input.t('core.owner.pollQuestion', {
+    requesterLabel: input.requesterLabel,
+    requesterWid: input.requesterWid,
+    sessionId: input.sessionId
+  });
 }

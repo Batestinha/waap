@@ -14,7 +14,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
   const userLabels = new UserLabelService();
   const selfKnownTypes: KnownAccountType[] = ['bot_admin', 'bot_group'];
   const selfHelp = {
-    family: 'Access',
+    familyKey: 'core.help.family.access',
     familyOrder: 45,
     knownTypes: selfKnownTypes
   };
@@ -26,7 +26,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
       ...selfHelp,
       order: 10,
       usage: '/whoami',
-      description: 'Show your WhatsApp ID and current access classification.'
+      descriptionKey: 'core.help.description.whoami'
     }
   }, async ({ message, transport, scopeId }) => {
     const text = await accessManager.formatProfile({
@@ -44,7 +44,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
       ...selfHelp,
       order: 20,
       usage: '/am me',
-      description: 'Show your known type, access planes, and contact state.'
+      descriptionKey: 'core.help.description.accessMe'
     }
   }, async ({ message, transport, scopeId }) => {
     const text = await accessManager.formatProfile({
@@ -66,16 +66,16 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
   router.register('am', 'inspect', {
     ...botAdmin,
     help: {
-      family: 'Access',
+      familyKey: 'core.help.family.access',
       familyOrder: 45,
       order: 30,
       usage: '/am inspect @user|wid',
-      description: 'Inspect an account known type and access planes.'
+      descriptionKey: 'core.help.description.accessInspect'
     }
-  }, async ({ command, transport, scopeId }) => {
+  }, async ({ command, transport, scopeId, t }) => {
     const targetWid = targetFrom(command.mentions, command.args);
     if (!targetWid) {
-      return { handled: true, text: 'Usage: /am inspect @user|wid' };
+      return { handled: true, text: t('core.access.usageInspect') };
     }
     return {
       handled: true,
@@ -90,38 +90,38 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
   router.register('am', 'sources', {
     ...botAdmin,
     help: {
-      family: 'Access',
+      familyKey: 'core.help.family.access',
       familyOrder: 45,
       order: 40,
       usage: '/am sources @user|wid',
-      description: 'Show access provenance for an account.'
+      descriptionKey: 'core.help.description.accessSources'
     }
-  }, async ({ command, transport }) => {
+  }, async ({ command, transport, t }) => {
     const targetWid = targetFrom(command.mentions, command.args);
     if (!targetWid) {
-      return { handled: true, text: 'Usage: /am sources @user|wid' };
+      return { handled: true, text: t('core.access.usageSources') };
     }
     const rows = await accessManager.sourceLines(targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return {
       handled: true,
-      text: rows.length > 0 ? rows.join('\n') : `No access sources found for ${targetLabel}.`
+      text: rows.length > 0 ? rows.join('\n') : t('core.access.noSources', { targetLabel })
     };
   });
 
   router.register('am', 'explain', {
     ...botAdmin,
     help: {
-      family: 'Access',
+      familyKey: 'core.help.family.access',
       familyOrder: 45,
       order: 50,
       usage: '/am explain @user|wid [scopeId]',
-      description: 'Explain an account access classification.'
+      descriptionKey: 'core.help.description.accessExplain'
     }
-  }, async ({ command, transport, scopeId }) => {
+  }, async ({ command, transport, scopeId, t }) => {
     const targetWid = targetFrom(command.mentions, command.args);
     if (!targetWid) {
-      return { handled: true, text: 'Usage: /am explain @user|wid [scopeId]' };
+      return { handled: true, text: t('core.access.usageExplain') };
     }
     const explicitScopeId = command.args.find((arg) => arg !== targetWid && !arg.includes('@'));
     return {
@@ -137,33 +137,33 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
   router.register('am', 'list', {
     ...botAdmin,
     help: {
-      family: 'Access',
+      familyKey: 'core.help.family.access',
       familyOrder: 45,
       order: 60,
       usage: '/am list known-type|access-plane VALUE [scopeId]',
-      description: 'List accounts by known type or access plane.'
+      descriptionKey: 'core.help.description.accessList'
     }
-  }, async ({ command, transport }) => {
+  }, async ({ command, transport, t }) => {
     const mode = command.args[0]?.toLowerCase();
     if (mode === 'known-type') {
       const knownType = normalizeKnownType(command.args[1]);
       if (!knownType) {
-        return { handled: true, text: `Usage: /am list known-type ${KNOWN_TYPES.join('|')}` };
+        return { handled: true, text: t('core.access.usageListKnownType', { knownTypes: KNOWN_TYPES.join('|') }) };
       }
       const rows = await accessManager.listKnownType(knownType, transport);
-      return { handled: true, text: rows.length > 0 ? rows.join('\n') : `No accounts classified as ${knownType}.` };
+      return { handled: true, text: rows.length > 0 ? rows.join('\n') : t('core.access.noKnownType', { knownType }) };
     }
 
     if (mode === 'access-plane') {
       const accessPlane = normalizeAccessPlane(command.args[1]);
       if (!accessPlane) {
-        return { handled: true, text: `Usage: /am list access-plane ${ACCESS_PLANES.join('|')} [scopeId]` };
+        return { handled: true, text: t('core.access.usageListAccessPlane', { accessPlanes: ACCESS_PLANES.join('|') }) };
       }
       const rows = await accessManager.listAccessPlane(accessPlane, command.args[2]);
-      return { handled: true, text: rows.length > 0 ? rows.join('\n') : `No accounts currently have ${accessPlane}.` };
+      return { handled: true, text: rows.length > 0 ? rows.join('\n') : t('core.access.noAccessPlane', { accessPlane }) };
     }
 
-    return { handled: true, text: 'Usage: /am list known-type|access-plane VALUE [scopeId]' };
+    return { handled: true, text: t('core.access.usageList') };
   });
 
   router.register('am', 'refresh', {
@@ -173,33 +173,33 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
     requiresManagedGroup: true,
     auditAction: 'access.refresh',
     help: {
-      family: 'Access',
+      familyKey: 'core.help.family.access',
       familyOrder: 45,
       order: 70,
       usage: '/am refresh group',
-      description: 'Refresh known group-member and group-admin state.'
+      descriptionKey: 'core.help.description.accessRefresh'
     }
-  }, async ({ command, message, transport }) => {
+  }, async ({ command, message, transport, t }) => {
     const target = command.args[0]?.toLowerCase();
     if (target !== 'group') {
-      return { handled: true, text: 'Usage: /am refresh group' };
+      return { handled: true, text: t('core.access.usageRefresh') };
     }
     const count = await accessManager.refreshGroup(message.chatId, transport);
-    return { handled: true, text: `Synced ${count} group participant(s).` };
+    return { handled: true, text: t('core.access.syncedGroupParticipants', { count }) };
   });
 
   router.register('am', 'refresh-contacts', {
     ...botAdmin,
     help: {
-      family: 'Access',
+      familyKey: 'core.help.family.access',
       familyOrder: 45,
       order: 80,
       usage: '/am refresh-contacts',
-      description: 'Check the live bot contact list size.'
+      descriptionKey: 'core.help.description.accessRefreshContacts'
     }
-  }, async ({ transport }) => {
+  }, async ({ transport, t }) => {
     const count = await accessManager.refreshContacts(transport);
-    return { handled: true, text: `Observed ${count} bot contact(s). Contact known-type is checked live.` };
+    return { handled: true, text: t('core.access.observedContacts', { count }) };
   });
 }
 

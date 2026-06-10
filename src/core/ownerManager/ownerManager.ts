@@ -11,6 +11,7 @@ import type { DecisionPollLock } from '../decisionPolls/decisionPollManager';
 import { formatUserLabel } from '../../identity/userLabel';
 import { actorIdentityWids, type ActorIdentityRef } from '../../identity/messageActor';
 import { IdentityResolver } from '../../identity/identityResolver';
+import { I18nService } from '../i18n';
 
 const SESSION_MINUTES = 5;
 const SESSION_MAX_ATTEMPTS = 3;
@@ -49,7 +50,8 @@ export class OwnerManager {
   constructor(
     private readonly config: AppConfig,
     private readonly db: PrismaClient = prisma,
-    private readonly audit: AuditLogger = new PrismaAuditLogger(db)
+    private readonly audit: AuditLogger = new PrismaAuditLogger(db),
+    private readonly i18n: I18nService = new I18nService()
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
@@ -372,21 +374,24 @@ export class OwnerManager {
     if (selected === 'approve') {
       const accepted = await this.acceptNewOwnerSession(lock.voterWid, lock.subjectId);
       if (accepted) {
-        await transport.sendText(accepted.requesterWid, 'Subowner request approved. You are now an active subowner.');
+        const t = await this.i18n.translatorForIdentity(accepted.requesterWid);
+        await transport.sendText(accepted.requesterWid, t('core.owner.requestApprovedNotification'));
       }
       return true;
     }
     if (selected === 'refuse') {
       const requesterWid = await this.refuseNewOwnerSession(lock.voterWid, lock.subjectId);
       if (requesterWid) {
-        await transport.sendText(requesterWid, 'New owner request refused.');
+        const t = await this.i18n.translatorForIdentity(requesterWid);
+        await transport.sendText(requesterWid, t('core.owner.requestRefusedNotification'));
       }
       return true;
     }
     if (selected === 'block') {
       const requesterWid = await this.blockNewOwnerSession(lock.voterWid, lock.subjectId);
       if (requesterWid) {
-        await transport.sendText(requesterWid, 'New owner request blocked.');
+        const t = await this.i18n.translatorForIdentity(requesterWid);
+        await transport.sendText(requesterWid, t('core.owner.requestBlockedNotification'));
       }
       return true;
     }

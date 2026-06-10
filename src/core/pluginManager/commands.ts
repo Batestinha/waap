@@ -38,15 +38,15 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   router.register('plugin', 'list', {
     ...admin,
     help: {
-      family: 'Plugins',
+      familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 10,
       usage: '/plugin list',
-      description: 'List installed operational plugins.'
+      descriptionKey: 'core.help.description.pluginList'
     }
-  }, async () => ({
+  }, async ({ t }) => ({
     handled: true,
-    text: plugins.listManifests().map((manifest) => `${manifest.pluginId}: ${manifest.description}`).join('\n')
+    text: plugins.listManifests().map((manifest) => `${manifest.pluginId}: ${plugins.describe(manifest.pluginId, t)}`).join('\n') || t('core.plugin.noneInstalled')
   }));
 
   router.register('plugin', 'enable', {
@@ -54,20 +54,20 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     permission: 'plugin.enable',
     dangerous: true,
     help: {
-      family: 'Plugins',
+      familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 20,
       usage: '/plugin enable plugin.id',
-      description: 'Enable a plugin in the current scope.'
+      descriptionKey: 'core.help.description.pluginEnable'
     }
-  }, async ({ command, message, scopeId }) => {
+  }, async ({ command, message, scopeId, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
-      return { handled: true, text: 'Usage: /plugin enable plugin.id' };
+      return { handled: true, text: t('core.plugin.usageEnable') };
     }
     const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
     await plugins.setEnabled(pluginId, effectiveScopeId, true);
-    return { handled: true, text: `Enabled ${pluginId} in scope ${effectiveScopeId}.` };
+    return { handled: true, text: t('core.plugin.enabled', { pluginId, scopeId: effectiveScopeId }) };
   });
 
   router.register('plugin', 'disable', {
@@ -75,55 +75,55 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     permission: 'plugin.enable',
     dangerous: true,
     help: {
-      family: 'Plugins',
+      familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 30,
       usage: '/plugin disable plugin.id',
-      description: 'Disable a plugin in the current scope.'
+      descriptionKey: 'core.help.description.pluginDisable'
     }
-  }, async ({ command, message, scopeId }) => {
+  }, async ({ command, message, scopeId, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
-      return { handled: true, text: 'Usage: /plugin disable plugin.id' };
+      return { handled: true, text: t('core.plugin.usageDisable') };
     }
     const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
     await plugins.setEnabled(pluginId, effectiveScopeId, false);
-    return { handled: true, text: `Disabled ${pluginId} in scope ${effectiveScopeId}.` };
+    return { handled: true, text: t('core.plugin.disabled', { pluginId, scopeId: effectiveScopeId }) };
   });
 
   router.register('plugin', 'config', {
     ...admin,
     permission: 'plugin.configure',
     help: {
-      family: 'Plugins',
+      familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 40,
       usage: '/plugin config plugin.id key=value ...',
-      description: 'Configure plugin settings in the current scope.'
+      descriptionKey: 'core.help.description.pluginConfig'
     }
-  }, async ({ command, message, scopeId }) => {
+  }, async ({ command, message, scopeId, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
-      return { handled: true, text: 'Usage: /plugin config plugin.id key=value ...' };
+      return { handled: true, text: t('core.plugin.usageConfig') };
     }
     const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
     await plugins.configure(pluginId, effectiveScopeId, parseKeyValueArgs(command.args.slice(1)));
-    return { handled: true, text: `Configured ${pluginId} in scope ${effectiveScopeId}.` };
+    return { handled: true, text: t('core.plugin.configured', { pluginId, scopeId: effectiveScopeId }) };
   });
 
   router.register('plugin', 'status', {
     ...admin,
     help: {
-      family: 'Plugins',
+      familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 50,
       usage: '/plugin status plugin.id',
-      description: 'Show plugin status for the current scope.'
+      descriptionKey: 'core.help.description.pluginStatus'
     }
-  }, async ({ command, message, scopeId }) => {
+  }, async ({ command, message, scopeId, t }) => {
     const pluginId = command.args[0];
     if (!pluginId) {
-      return { handled: true, text: 'Usage: /plugin status plugin.id' };
+      return { handled: true, text: t('core.plugin.usageStatus') };
     }
     const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
     return { handled: true, text: await plugins.status(pluginId, effectiveScopeId) };
@@ -132,28 +132,28 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   router.register('plugin', 'test', {
     ...admin,
     help: {
-      family: 'Plugins',
+      familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 60,
       usage: '/plugin test plugin.id',
-      description: 'Dry-run plugin manifest checks.'
+      descriptionKey: 'core.help.description.pluginTest'
     }
-  }, async ({ command }) => {
+  }, async ({ command, t }) => {
     const pluginId = command.args[0];
-    return { handled: true, text: pluginId ? plugins.explain(pluginId) : 'Usage: /plugin test plugin.id' };
+    return { handled: true, text: pluginId ? plugins.explain(pluginId) : t('core.plugin.usageTest') };
   });
 
   router.register('plugin', 'explain', {
     ...admin,
     help: {
-      family: 'Plugins',
+      familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 70,
       usage: '/plugin explain plugin.id',
-      description: 'Explain a plugin manifest and configuration.'
+      descriptionKey: 'core.help.description.pluginExplain'
     }
-  }, async ({ command }) => {
+  }, async ({ command, t }) => {
     const pluginId = command.args[0];
-    return { handled: true, text: pluginId ? plugins.explain(pluginId) : 'Usage: /plugin explain plugin.id' };
+    return { handled: true, text: pluginId ? plugins.explain(pluginId) : t('core.plugin.usageExplain') };
   });
 }

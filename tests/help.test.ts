@@ -4,6 +4,7 @@ import type { KnownAccountType } from '../src/authz/knownAccounts';
 import { resolveCommandMetadata, type CommandMetadata } from '../src/router/commandMetadata';
 import type { RegisteredCommand } from '../src/router/commandRouter';
 import { buildHelpMessages } from '../src/router/help';
+import type { TranslateFn } from '../src/core/i18n';
 
 function command(
   namespace: string,
@@ -24,8 +25,8 @@ const commands = [
     plane: 'system',
     interaction: 'either_same_chat',
     help: {
-      family: 'System',
-      description: 'Show help.',
+      familyKey: 'test.family.system',
+      descriptionKey: 'test.description.help',
       hidden: true
     }
   }, 0),
@@ -33,11 +34,11 @@ const commands = [
     plane: 'system',
     interaction: 'private_same_chat',
     help: {
-      family: 'Owner onboarding',
+      familyKey: 'test.family.ownerOnboarding',
       familyOrder: 10,
       order: 10,
       usage: '/om new-owner',
-      description: 'Ask the owner to approve new subowner access.',
+      descriptionKey: 'test.description.ownerNewOwner',
       knownTypes: ['bot_admin', 'bot_group', 'bot_contact']
     }
   }, 1),
@@ -45,22 +46,22 @@ const commands = [
     plane: 'bot_admin',
     requiredAccessPlane: 'bot_admin',
     help: {
-      family: 'Owner management',
+      familyKey: 'test.family.ownerManagement',
       familyOrder: 20,
       order: 10,
       usage: '/om list',
-      description: 'List owner state.'
+      descriptionKey: 'test.description.ownerList'
     }
   }, 2),
   command('whoami', '*', {
     plane: 'system',
     interaction: 'either_same_chat',
     help: {
-      family: 'Access',
+      familyKey: 'test.family.access',
       familyOrder: 45,
       order: 10,
       usage: '/whoami',
-      description: 'Show your WhatsApp ID and current access classification.',
+      descriptionKey: 'test.description.whoami',
       knownTypes: ['bot_admin', 'bot_group']
     }
   }, 3),
@@ -68,11 +69,11 @@ const commands = [
     plane: 'system',
     interaction: 'either_same_chat',
     help: {
-      family: 'Access',
+      familyKey: 'test.family.access',
       familyOrder: 45,
       order: 20,
       usage: '/am me',
-      description: 'Show your known type, access planes, and contact state.',
+      descriptionKey: 'test.description.accessMe',
       knownTypes: ['bot_admin', 'bot_group']
     }
   }, 4),
@@ -80,11 +81,11 @@ const commands = [
     plane: 'group_operation',
     requiredAccessPlane: 'group_member',
     help: {
-      family: 'Groups',
+      familyKey: 'test.family.groups',
       familyOrder: 80,
       order: 10,
       usage: '/gm health',
-      description: 'Show group health.'
+      descriptionKey: 'test.description.groupHealth'
     }
   }, 5),
   command('gm', 'leave', {
@@ -92,17 +93,36 @@ const commands = [
     requiredAccessPlane: 'group_admin',
     dangerous: true,
     help: {
-      family: 'Groups',
+      familyKey: 'test.family.groups',
       familyOrder: 80,
       order: 20,
       usage: '/gm leave',
-      description: 'Leave the managed group.'
+      descriptionKey: 'test.description.groupLeave'
     }
   }, 6)
 ];
 
+const messages: Record<string, string> = {
+  'test.family.system': 'System',
+  'test.family.ownerOnboarding': 'Owner onboarding',
+  'test.family.ownerManagement': 'Owner management',
+  'test.family.access': 'Access',
+  'test.family.groups': 'Groups',
+  'test.description.help': 'Show help.',
+  'test.description.ownerNewOwner': 'Ask the owner to approve new subowner access.',
+  'test.description.ownerList': 'List owner state.',
+  'test.description.whoami': 'Show your WhatsApp ID and current access classification.',
+  'test.description.accessMe': 'Show your known type, access planes, and contact state.',
+  'test.description.groupHealth': 'Show group health.',
+  'test.description.groupLeave': 'Leave the managed group.',
+  'core.help.noneAvailable': 'Help\nNo commands are available for your current access plane.',
+  'core.help.dangerousSuffix': ' [dangerous]'
+};
+
+const t: TranslateFn = (key) => messages[key] ?? key;
+
 function helpFor(knownType: KnownAccountType, accessPlanes: AccessPlane[]): string[] {
-  return buildHelpMessages(commands, { knownType, accessPlanes });
+  return buildHelpMessages(commands, { knownType, accessPlanes }, t);
 }
 
 describe('help renderer', () => {

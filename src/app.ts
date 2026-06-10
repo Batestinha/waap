@@ -33,6 +33,8 @@ import { actorMatchesWid, messageWithActor, resolveMessageActor } from './identi
 import { IdentityResolver } from './identity/identityResolver';
 import { MessageLedger } from './wa/messageLedger';
 import { PrismaAuditLogger } from './audit/auditLog';
+import { prisma } from './db/prisma';
+import { I18nService, registerLanguageCommands } from './core/i18n';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -45,8 +47,13 @@ async function main(): Promise<void> {
   const startupRecovery = await recoverStartupJobs(queue);
   logger.info(startupRecovery, 'Startup job recovery completed');
   const outbox = new OutboxService();
-  const router = new CommandRouter(undefined, new PrismaAuditLogger(), true);
-  const ownerManager = new OwnerManager(config);
+  const i18n = new I18nService({ db: prisma });
+  await i18n.loadInstalledLanguagePacks();
+  for (const manifest of PLUGIN_MANIFESTS) {
+    i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
+  }
+  const router = new CommandRouter(undefined, new PrismaAuditLogger(), true, i18n);
+  const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n);
   const subownerManager = new SubownerManager();
   const permissionManager = new PermissionManager();
   const accessManager = new AccessManager();
@@ -116,13 +123,15 @@ async function main(): Promise<void> {
   registerPermissionCommands(router, permissionManager);
   registerGroupCommands(router, groupManager);
   registerPluginCommands(router, pluginManager, permissionManager);
+  registerLanguageCommands(router, i18n);
   for (const plugin of DEFAULT_PLUGINS) {
     plugin.registerCommands({
       router,
       permissions: permissionManager,
       config,
       flowEngine,
-      queue
+      queue,
+      i18n
     });
   }
   assertHelpCoverage(router.listCommands(), PLUGIN_MANIFESTS);
@@ -164,7 +173,8 @@ async function main(): Promise<void> {
       if (actorMessage.context === 'private' && !(await anyActorWid(actor.aliases, (wid) => identityAccess.mayReceivePrivateMessage(wid)))) {
         if (await anyActorWid(actor.aliases, (wid) => ownerManager.hasAcceptedNewOwnerSession(wid))) {
           const result = await ownerManager.claimSubowner(claimCode ?? actorMessage.body, actorMessage.senderWid, true);
-          await transport.sendText(actorMessage.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
+          const t = await i18n.translatorForIdentity(actorMessage.senderWid);
+          await transport.sendText(actorMessage.chatId, result.ok ? t('core.owner.claimAccepted') : result.reason ?? t('core.owner.claimFailed'));
           return;
         }
         const classification = await classifyActorWids(actor.aliases, (wid) => knownAccounts.classify({ wid, transport }));
@@ -196,7 +206,8 @@ async function main(): Promise<void> {
 
       if (claimCode && await ownerManager.hasAcceptedNewOwnerSession(actorMessage.senderWid)) {
         const result = await ownerManager.claimSubowner(claimCode, actorMessage.senderWid, true);
-        await transport.sendText(actorMessage.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
+        const t = await i18n.translatorForIdentity(actorMessage.senderWid);
+        await transport.sendText(actorMessage.chatId, result.ok ? t('core.owner.claimAccepted') : result.reason ?? t('core.owner.claimFailed'));
         return;
       }
       await routeReplyOrCommand({

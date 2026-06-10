@@ -5,6 +5,7 @@ import { parseCommand } from '../src/router/commandParser';
 import { buildOwnerDecisionPollQuestion, registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
 import { formatUserLabel } from '../src/identity/userLabel';
+import { I18nService } from '../src/core/i18n';
 
 describe('owner manager commands', () => {
   it('formats user labels with display name followed by WID', () => {
@@ -25,7 +26,8 @@ describe('owner manager commands', () => {
       buildOwnerDecisionPollQuestion({
         requesterLabel: 'Saved Contact (351912345678@c.us)',
         requesterWid: '351912345678@c.us',
-        sessionId: 'session-1'
+        sessionId: 'session-1',
+        t: new I18nService().translator('en')
       })
     ).toBe(
       [

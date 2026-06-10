@@ -3,6 +3,7 @@ import type { CommandRouter } from '../router/commandRouter';
 import type { FlowEngine } from '../flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
 import type { PermissionManager } from '../core/permissionManager/permissionManager';
+import type { I18nService } from '../core/i18n';
 import type { PluginManifest } from './pluginManifest';
 
 export interface PluginCommandContext {
@@ -11,6 +12,7 @@ export interface PluginCommandContext {
   config: AppConfig;
   flowEngine: FlowEngine;
   queue: BotJobQueue;
+  i18n: I18nService;
 }
 
 export interface BotPlugin {

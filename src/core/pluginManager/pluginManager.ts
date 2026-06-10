@@ -2,6 +2,7 @@ import type { PrismaClient, Scope } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { PLUGIN_MANIFESTS } from '../../plugins/pluginRegistry';
 import type { PluginManifest } from '../../plugins/pluginManifest';
+import type { TranslateFn } from '../i18n';
 
 type ScopeConfigEntry = {
   scopeId: string;
@@ -21,10 +22,10 @@ export class PluginManager {
         create: {
           pluginId: manifest.pluginId,
           version: manifest.version,
-          description: manifest.description
+          description: this.defaultDescription(manifest)
         },
         update: {
-          description: manifest.description
+          description: this.defaultDescription(manifest)
         }
       });
     }
@@ -32,6 +33,14 @@ export class PluginManager {
 
   listManifests(): PluginManifest[] {
     return this.manifests;
+  }
+
+  describe(pluginId: string, t?: TranslateFn | undefined): string {
+    const manifest = this.getManifest(pluginId);
+    if (!manifest) {
+      return t ? t('core.plugin.unknown', { pluginId }) : `Unknown plugin: ${pluginId}`;
+    }
+    return t ? t(manifest.descriptionKey) : this.defaultDescription(manifest);
   }
 
   async setEnabled(pluginId: string, scopeId: string, enabled: boolean): Promise<void> {
@@ -158,7 +167,7 @@ export class PluginManager {
     return [
       `${manifest.pluginId}@${manifest.version}`,
       `kind: ${manifest.kind}`,
-      manifest.description,
+      this.defaultDescription(manifest),
       `commands: ${manifest.commands.join(', ')}`,
       `permissions: ${manifest.requiredPermissions.join(', ') || 'none'}`,
       `capabilities: ${manifest.requiredBotCapabilities.join(', ') || 'none'}`,
@@ -169,6 +178,10 @@ export class PluginManager {
 
   private getManifest(pluginId: string): PluginManifest | undefined {
     return this.manifests.find((manifest) => manifest.pluginId === pluginId);
+  }
+
+  private defaultDescription(manifest: PluginManifest): string {
+    return manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey;
   }
 }
 

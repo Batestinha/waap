@@ -3,6 +3,7 @@ import { prisma } from '../db/prisma';
 import { IdentityAccessService, type AccessPlane } from '../authz/accessPlanes';
 import { KnownAccountService, type KnownAccountClassification, type KnownAccountType } from '../authz/knownAccounts';
 import type { CommandContext, CommandResult, CommandRouter, RegisteredCommand } from './commandRouter';
+import type { TranslateFn } from '../core/i18n';
 
 interface HelpVisibility {
   classification: KnownAccountClassification;
@@ -23,11 +24,11 @@ export function registerHelpCommand(router: CommandRouter, options: HelpCommandO
     invocation: 'either',
     conversation: 'private_chat',
     help: {
-      family: 'System',
+      familyKey: 'core.help.family.system',
       familyOrder: 0,
       order: 10,
       usage: '/help',
-      description: 'Show the commands available to your current access plane.',
+      descriptionKey: 'core.help.description.help',
       hidden: true
     }
   }, async (context) => helper.handle(context));
@@ -35,14 +36,15 @@ export function registerHelpCommand(router: CommandRouter, options: HelpCommandO
 
 export function buildHelpMessages(
   commands: RegisteredCommand[],
-  audience: { knownType?: KnownAccountType | undefined; accessPlanes: AccessPlane[] }
+  audience: { knownType?: KnownAccountType | undefined; accessPlanes: AccessPlane[] },
+  t: TranslateFn
 ): string[] {
   const visibleCommands = commands
     .filter((command) => isCommandVisibleInHelp(command, audience))
     .sort(compareHelpCommands);
 
   if (visibleCommands.length === 0) {
-    return ['Help\nNo commands are available for your current access plane.'];
+    return [t('core.help.noneAvailable')];
   }
 
   const messages: string[] = [];
@@ -56,16 +58,17 @@ export function buildHelpMessages(
       continue;
     }
 
-    if (help.family !== currentFamily) {
+    const family = t(help.familyKey);
+    if (family !== currentFamily) {
       if (currentLines.length > 0) {
         messages.push([currentFamily, ...currentLines].join('\n'));
       }
-      currentFamily = help.family;
+      currentFamily = family;
       currentLines = [];
     }
 
-    const dangerousSuffix = command.metadata.dangerous ? ' [dangerous]' : '';
-    currentLines.push(`${entryNumber}. ${help.usage ?? formatCommand(command)} - ${help.description}${dangerousSuffix}`);
+    const dangerousSuffix = command.metadata.dangerous ? t('core.help.dangerousSuffix') : '';
+    currentLines.push(`${entryNumber}. ${help.usage ?? formatCommand(command)} - ${t(help.descriptionKey)}${dangerousSuffix}`);
     entryNumber += 1;
   }
 
@@ -123,7 +126,7 @@ function compareHelpCommands(left: RegisteredCommand, right: RegisteredCommand):
 
   return (
     (leftHelp.familyOrder ?? Number.MAX_SAFE_INTEGER) - (rightHelp.familyOrder ?? Number.MAX_SAFE_INTEGER) ||
-    leftHelp.family.localeCompare(rightHelp.family) ||
+    leftHelp.familyKey.localeCompare(rightHelp.familyKey) ||
     (leftHelp.order ?? left.registrationOrder) - (rightHelp.order ?? right.registrationOrder) ||
     left.registrationOrder - right.registrationOrder
   );
@@ -160,7 +163,7 @@ class HelpCommand {
     const messages = buildHelpMessages(this.router.listCommands(), {
       knownType: visibility.classification.type,
       accessPlanes: visibility.accessPlanes
-    });
+    }, context.t);
     return {
       handled: true,
       response: {
@@ -190,7 +193,7 @@ class HelpCommand {
         classification,
         accessPlanes: [],
         unavailableReason: classification.known
-          ? 'Help from group chat is only available in managed groups. Send /help here in private chat.'
+          ? context.t('core.help.unavailableInGroup')
           : undefined
       };
     }

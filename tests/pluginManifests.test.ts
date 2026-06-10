@@ -8,6 +8,7 @@ import { registerGroupCommands } from '../src/core/groupManager/commands';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { registerPermissionCommands } from '../src/core/permissionManager/commands';
 import { registerSubownerCommands } from '../src/core/subownerManager/commands';
+import { I18nService, registerLanguageCommands } from '../src/core/i18n';
 import { CommandRouter } from '../src/router/commandRouter';
 import { registerHelpCommand } from '../src/router/help';
 import { assertHelpCoverage } from '../src/router/helpCoverage';
@@ -31,6 +32,7 @@ describe('plugin manifests', () => {
 
   it('keeps plugin manifests, registered commands, and help metadata in sync', () => {
     const router = new CommandRouter();
+    const i18n = new I18nService();
 
     registerHelpCommand(router);
     registerOwnerCommands(router, {} as never, {} as never, async () => undefined);
@@ -39,6 +41,7 @@ describe('plugin manifests', () => {
     registerPermissionCommands(router, {} as never);
     registerGroupCommands(router, {} as never);
     registerPluginCommands(router, {} as never, {} as never);
+    registerLanguageCommands(router, i18n);
 
     expect(() => assertHelpCoverage(router.listCommands(), PLUGIN_MANIFESTS)).not.toThrow();
   });
