@@ -71,36 +71,46 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       logger.info('WhatsApp client authenticated');
     });
 
-    this.client.on('ready', async () => {
-      const botWid = await this.getCurrentBotWid();
-      logger.info({ botWid }, 'WhatsApp client ready');
-      await this.handlers.onReady?.(botWid);
+    this.client.on('ready', () => {
+      return this.runEventHandler('ready', async () => {
+        const botWid = await this.getCurrentBotWid();
+        logger.info({ botWid }, 'WhatsApp client ready');
+        await this.handlers.onReady?.(botWid);
+      });
     });
 
-    this.client.on('disconnected', async (reason: string) => {
-      logger.warn({ reason }, 'WhatsApp client disconnected');
-      await this.handlers.onDisconnected?.(reason);
+    this.client.on('disconnected', (reason: string) => {
+      return this.runEventHandler('disconnected', async () => {
+        logger.warn({ reason }, 'WhatsApp client disconnected');
+        await this.handlers.onDisconnected?.(reason);
+      });
     });
 
-    this.client.on('message', async (message: any) => {
-      const normalized = await this.normalizeMessage(message);
-      this.messageCache.set(normalized.id, message);
-      await this.handlers.onMessage?.(normalized);
-    });
-
-    this.client.on('message_create', async (message: any) => {
-      const normalized = await this.normalizeMessage(message);
-      this.messageCache.set(normalized.id, message);
-      if (normalized.fromMe) {
+    this.client.on('message', (message: any) => {
+      return this.runEventHandler('message', async () => {
+        const normalized = await this.normalizeMessage(message);
+        this.messageCache.set(normalized.id, message);
         await this.handlers.onMessage?.(normalized);
-      }
+      });
     });
 
-    this.client.on('vote_update', async (vote: any) => {
-      const normalizedVote = normalizePollVote(vote);
-      if (normalizedVote) {
-        await this.handlers.onPollVote?.(normalizedVote);
-      }
+    this.client.on('message_create', (message: any) => {
+      return this.runEventHandler('message_create', async () => {
+        const normalized = await this.normalizeMessage(message);
+        this.messageCache.set(normalized.id, message);
+        if (normalized.fromMe) {
+          await this.handlers.onMessage?.(normalized);
+        }
+      });
+    });
+
+    this.client.on('vote_update', (vote: any) => {
+      return this.runEventHandler('vote_update', async () => {
+        const normalizedVote = normalizePollVote(vote);
+        if (normalizedVote) {
+          await this.handlers.onPollVote?.(normalizedVote);
+        }
+      });
     });
 
     await this.client.initialize();
@@ -306,6 +316,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error('WhatsApp client has not been started');
     }
     return this.client;
+  }
+
+  private async runEventHandler(event: string, handler: () => Promise<void>): Promise<void> {
+    try {
+      await handler();
+    } catch (error) {
+      logger.error({ error, event }, 'WhatsApp event handler failed');
+    }
   }
 
   private async getPollCharacterLimits(): Promise<PollCharacterLimits> {

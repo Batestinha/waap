@@ -3,6 +3,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AppConfig } from '../src/config';
+import { logger } from '../src/logger';
 import { WhatsappWebJsAdapter } from '../src/wa/whatsappAdapter';
 
 const fake = vi.hoisted(() => ({
@@ -100,6 +101,32 @@ describe('WhatsappWebJsAdapter', () => {
       fromMe: false,
       body: '/help'
     }));
+  });
+
+  it('logs message event handler failures without rejecting the event', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const error = new Error('handler failed');
+    const loggerError = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+
+    try {
+      await adapter.start({ onMessage: vi.fn().mockRejectedValue(error) });
+
+      await expect(fake.client.emit('message', rawMessage({
+        id: 'incoming-message-2',
+        from: 'user@c.us',
+        to: 'owner@c.us',
+        fromMe: false,
+        body: '/help'
+      }))).resolves.toBeUndefined();
+
+      expect(loggerError).toHaveBeenCalledWith(
+        { error, event: 'message' },
+        'WhatsApp event handler failed'
+      );
+    } finally {
+      loggerError.mockRestore();
+    }
   });
 
   it('validates poll content from runtime poll limits when they are exposed', async () => {
