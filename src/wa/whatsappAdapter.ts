@@ -80,6 +80,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       await this.handlers.onMessage?.(normalized);
     });
 
+    this.client.on('message_create', async (message: any) => {
+      const normalized = normalizeWhatsAppMessage(message);
+      this.messageCache.set(normalized.id, message);
+      if (normalized.fromMe) {
+        await this.handlers.onMessage?.(normalized);
+      }
+    });
+
     this.client.on('vote_update', async (vote: any) => {
       const normalizedVote = normalizePollVote(vote);
       if (normalizedVote) {
