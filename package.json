@@ -15,7 +15,7 @@
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",
     "prisma:migrate": "XDG_CACHE_HOME=.cache prisma migrate deploy",
     "prisma:migrate:dev": "XDG_CACHE_HOME=.cache prisma migrate dev",
-    "start": "node dist/app.js",
+    "start": "node dist/src/app.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "worker": "tsx src/jobs/processors.ts"
