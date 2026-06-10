@@ -31,6 +31,8 @@ import { IdentityAccessService } from './authz/accessPlanes';
 import { KnownAccountService, type KnownAccountClassification } from './authz/knownAccounts';
 import { actorMatchesWid, messageWithActor, resolveMessageActor } from './identity/messageActor';
 import { IdentityResolver } from './identity/identityResolver';
+import { MessageLedger } from './wa/messageLedger';
+import { PrismaAuditLogger } from './audit/auditLog';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -43,7 +45,7 @@ async function main(): Promise<void> {
   const startupRecovery = await recoverStartupJobs(queue);
   logger.info(startupRecovery, 'Startup job recovery completed');
   const outbox = new OutboxService();
-  const router = new CommandRouter();
+  const router = new CommandRouter(undefined, new PrismaAuditLogger(), true);
   const ownerManager = new OwnerManager(config);
   const subownerManager = new SubownerManager();
   const permissionManager = new PermissionManager();
@@ -56,6 +58,7 @@ async function main(): Promise<void> {
   const identityAccess = new IdentityAccessService();
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
+  const messageLedger = new MessageLedger();
   let botJobWorker: ReturnType<typeof createBotJobWorker> | undefined;
 
   const dispatchDecisionPollLock = async (
@@ -141,6 +144,7 @@ async function main(): Promise<void> {
       });
     },
     onMessage: async (message) => {
+      await messageLedger.remember(message);
       const actor = await resolveMessageActor(message, transport);
       const actorMessage = messageWithActor(message, actor);
       const ownerWid = await ownerManager.getOwnerWid();

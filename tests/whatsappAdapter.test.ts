@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import type { AppConfig } from '../src/config';
 import { WhatsappWebJsAdapter } from '../src/wa/whatsappAdapter';
 
@@ -128,10 +131,45 @@ describe('WhatsappWebJsAdapter', () => {
       delete (globalThis as Record<string, unknown>).Store;
     }
   });
+
+  it('sends documents from file paths', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const dir = await mkdtemp(join(tmpdir(), 'wa-adapter-'));
+    const path = join(dir, 'doc.txt');
+    await writeFile(path, 'hello');
+
+    await adapter.start({});
+    await expect(adapter.sendDocument('user@c.us', {
+      filename: 'doc.txt',
+      mimeType: 'text/plain',
+      path
+    })).resolves.toEqual({ messageId: 'sent-message-1' });
+
+    expect(fake.client.sentMessages).toHaveLength(1);
+  });
+
+  it('falls back to a text message for scheduled events when native support is unavailable', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await adapter.sendScheduledEvent('group@g.us', {
+      title: 'Planning',
+      startsAt: new Date('2026-06-10T12:00:00.000Z'),
+      timezone: 'Europe/Lisbon'
+    });
+
+    expect(fake.client.sentMessages[0]).toEqual(expect.objectContaining({
+      chatId: 'group@g.us',
+      content: expect.stringContaining('Event: Planning')
+    }));
+  });
 });
 
 class FakeWhatsappClient {
   readonly listeners = new Map<string, (...args: any[]) => unknown>();
+  readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown> }> = [];
   readonly info = { wid: { _serialized: 'owner@c.us' } };
   readonly pupPage = {
     evaluate: async <T>(pageFunction: () => T | Promise<T>): Promise<T> => pageFunction()
@@ -149,7 +187,12 @@ class FakeWhatsappClient {
 
   async destroy(): Promise<void> {}
 
-  async sendMessage(): Promise<unknown> {
+  async sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<unknown> {
+    this.sentMessages.push({
+      chatId,
+      content,
+      ...(options ? { options } : {})
+    });
     return { id: { _serialized: 'sent-message-1' } };
   }
 

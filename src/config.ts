@@ -13,6 +13,12 @@ const trueBooleanString = z
   .default('true')
   .transform((value) => ['1', 'true', 'yes', 'on'].includes(value.toLowerCase()));
 
+const optionalUrlString = z
+  .string()
+  .optional()
+  .default('')
+  .refine((value) => value === '' || z.string().url().safeParse(value).success, 'Invalid url');
+
 const configSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().url(),
@@ -24,12 +30,18 @@ const configSchema = z.object({
   WA_PAIRING_PHONE_NUMBER: z.string().optional().default(''),
   WA_PAIRING_CODE_SHOW_NOTIFICATION: trueBooleanString,
   WA_PAIRING_CODE_INTERVAL_MS: z.coerce.number().int().positive().default(180000),
+  WA_REMOTE_AUTH_STORE_MODULE: z.string().optional().default(''),
+  WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: z.coerce.number().int().positive().default(300000),
   ENABLE_WHATSAPP_RUNTIME: booleanString,
   ALLOW_WA_REBIND_IN_DEV: booleanString,
   APP_HOST: z.string().min(1).default('0.0.0.0'),
   APP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   APP_BASE_URL: z.string().url().default('http://localhost:3000'),
+  SECRET_PROVIDER: z.enum(['local', 'vault']).default('local'),
   SECRET_ENCRYPTION_KEY: z.string().min(16),
+  VAULT_ADDR: optionalUrlString,
+  VAULT_TOKEN: z.string().optional().default(''),
+  VAULT_TRANSIT_KEY: z.string().optional().default('wa-bot'),
   MEDIA_STORAGE_DIR: z.string().min(1).default('./media-storage'),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });

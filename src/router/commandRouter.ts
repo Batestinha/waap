@@ -11,6 +11,8 @@ import {
 import type { CommandResponse } from './responseDispatcher';
 import type { UserFacingText } from '../identity/userLabel';
 import { messageWithActor, resolveMessageActor, type MessageActor } from '../identity/messageActor';
+import type { AuditLogger } from '../audit/auditLog';
+import { IdentityResolver } from '../identity/identityResolver';
 
 export interface CommandContext {
   message: NormalizedMessage;
@@ -50,8 +52,13 @@ interface CommandRegistration {
 export class CommandRouter {
   private readonly handlers = new Map<string, CommandRegistration>();
   private registrationSequence = 0;
+  private readonly identityResolver = new IdentityResolver();
 
-  constructor(private readonly guard: CommandGuard = new CommandGuard()) {}
+  constructor(
+    private readonly guard: CommandGuard = new CommandGuard(),
+    private readonly audit?: AuditLogger | undefined,
+    private readonly resolveAuditActor = false
+  ) {}
 
   register(namespace: string, subcommand: string | '*', handler: CommandHandler): void;
   register(namespace: string, subcommand: string | '*', metadata: CommandMetadata, handler: CommandHandler): void;
@@ -109,6 +116,7 @@ export class CommandRouter {
 
     const decision = await this.guard.authorize(actorContext, registration.metadata);
     if (!decision.allowed) {
+      await this.auditCommand(registration, actorContext, decision.scopeId, decision.groupId, 'denied', decision.reason);
       return {
         metadata: registration.metadata,
         handled: true,
@@ -128,17 +136,69 @@ export class CommandRouter {
         command: `${registration.namespace}:${registration.subcommand}`,
         messageId: context.message.id
       }, 'Command handler failed');
+      await this.auditCommand(
+        registration,
+        actorContext,
+        context.scopeId ?? decision.scopeId,
+        decision.groupId,
+        'failed',
+        error instanceof Error ? error.message : String(error)
+      );
       return {
         metadata: registration.metadata,
         handled: true,
         response: { kind: 'text', text: 'Command failed. Check the bot logs for details.' }
       };
     }
+    await this.auditCommand(registration, actorContext, context.scopeId ?? decision.scopeId, decision.groupId, 'allowed');
     return {
       ...result,
       metadata: registration.metadata,
       response: result.response ?? (result.text ? { kind: 'text', text: result.text } : undefined)
     };
+  }
+
+  private async auditCommand(
+    registration: CommandRegistration,
+    context: CommandContext & { actor: MessageActor },
+    scopeId: string | undefined,
+    groupId: string | undefined,
+    outcome: 'allowed' | 'denied' | 'failed',
+    reason?: string | undefined
+  ): Promise<void> {
+    if (!registration.metadata.auditAction || !this.audit) {
+      return;
+    }
+    try {
+      const actor = this.resolveAuditActor ? await this.findAuditActor(context.message.senderWid) : null;
+      await this.audit.record({
+        actorIdentityId: actor?.id,
+        scopeId,
+        groupId,
+        action: registration.metadata.auditAction,
+        metadataJson: {
+          outcome,
+          command: `/${registration.namespace} ${registration.subcommand}`,
+          messageId: context.message.id,
+          ...(reason ? { reason } : {})
+        }
+      });
+    } catch (error) {
+      logger.warn({
+        error,
+        command: `${registration.namespace}:${registration.subcommand}`,
+        messageId: context.message.id
+      }, 'Command audit failed');
+    }
+  }
+
+  private async findAuditActor(wid: string): Promise<{ id: string } | null> {
+    try {
+      return await this.identityResolver.findByWid(wid);
+    } catch (error) {
+      logger.debug({ error, wid }, 'Unable to resolve audit actor identity');
+      return null;
+    }
   }
 }
 

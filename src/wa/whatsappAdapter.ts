@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type { AppConfig } from '../config';
 import { logger } from '../logger';
 import { createWhatsappClient } from './clientFactory';
@@ -158,10 +159,11 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const wwebjs = require('whatsapp-web.js') as {
       MessageMedia: new (mimeType: string, data: string, filename?: string) => unknown;
     };
-    if (!file.buffer) {
-      throw new Error('sendDocument currently requires an in-memory buffer. File path support can be added in the adapter.');
+    const buffer = file.buffer ?? (file.path ? await readFile(file.path) : undefined);
+    if (!buffer) {
+      throw new Error('sendDocument requires either an in-memory buffer or a file path.');
     }
-    const media = new wwebjs.MessageMedia(file.mimeType, file.buffer.toString('base64'), file.filename);
+    const media = new wwebjs.MessageMedia(file.mimeType, buffer.toString('base64'), file.filename);
     const sent = await this.requireClient().sendMessage(chatId, media, {
       sendMediaAsDocument: true,
       quotedMessageId: options?.quotedMessageId
@@ -290,9 +292,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return chat.revokeInvite();
   }
 
-  async sendScheduledEvent(_chatId: string, _event: ScheduledEventInput): Promise<OutboundSendResult | null> {
-    // TODO: Wire this once whatsapp-web.js exposes stable scheduled-event support.
-    return null;
+  async sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {
+    const chat = await this.requireClient().getChatById(chatId);
+    if (chat?.sendScheduledEvent) {
+      const sent = await chat.sendScheduledEvent(event);
+      return { messageId: sent?.id?._serialized };
+    }
+    return this.sendText(chatId, formatScheduledEventFallback(event));
   }
 
   private requireClient(): WhatsappClientLike {
@@ -389,6 +395,16 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       currentBotWid: await this.getCurrentBotWid()
     });
   }
+}
+
+function formatScheduledEventFallback(event: ScheduledEventInput): string {
+  return [
+    `Event: ${event.title}`,
+    `Starts: ${event.startsAt.toISOString()} (${event.timezone})`,
+    ...(event.endsAt ? [`Ends: ${event.endsAt.toISOString()} (${event.timezone})`] : []),
+    ...(event.location ? [`Location: ${event.location}`] : []),
+    ...(event.description ? ['', event.description] : [])
+  ].join('\n');
 }
 
 function compactPollCharacterLimits(value: PollCharacterLimits): PollCharacterLimits {

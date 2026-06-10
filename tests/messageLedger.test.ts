@@ -1,0 +1,45 @@
+import { describe, expect, it, vi } from 'vitest';
+import { MessageLedger } from '../src/wa/messageLedger';
+import type { NormalizedMessage } from '../src/wa/transportTypes';
+
+describe('MessageLedger', () => {
+  it('stores a hashed inbound message body and processed timestamp', async () => {
+    const upsert = vi.fn();
+    const ledger = new MessageLedger({
+      waMessage: { upsert }
+    } as never);
+
+    await ledger.remember(message());
+
+    expect(upsert).toHaveBeenCalledWith({
+      where: { waMsgId: 'msg-1' },
+      create: expect.objectContaining({
+        waMsgId: 'msg-1',
+        chatId: 'chat@g.us',
+        authorWid: 'user@c.us',
+        bodyHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        processedAt: expect.any(Date)
+      }),
+      update: expect.objectContaining({
+        bodyHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        processedAt: expect.any(Date)
+      })
+    });
+  });
+});
+
+function message(): NormalizedMessage {
+  return {
+    id: 'msg-1',
+    chatId: 'chat@g.us',
+    authorWid: 'user@c.us',
+    senderWid: 'user@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-06-10T00:00:00.000Z'),
+    type: 'chat',
+    body: '/help',
+    hasMedia: false,
+    mentionedWids: [],
+    context: 'group'
+  };
+}

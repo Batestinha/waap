@@ -770,12 +770,18 @@ function testConfig(): AppConfig {
     WA_PAIRING_PHONE_NUMBER: '',
     WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
     WA_PAIRING_CODE_INTERVAL_MS: 180000,
+    WA_REMOTE_AUTH_STORE_MODULE: '',
+    WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: 300000,
     ENABLE_WHATSAPP_RUNTIME: false,
     ALLOW_WA_REBIND_IN_DEV: false,
     APP_HOST: '127.0.0.1',
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',
+    SECRET_PROVIDER: 'local',
     SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
+    VAULT_ADDR: '',
+    VAULT_TOKEN: '',
+    VAULT_TRANSIT_KEY: 'wa-bot',
     MEDIA_STORAGE_DIR: './media-storage',
     LOG_LEVEL: 'silent'
   };

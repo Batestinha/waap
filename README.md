@@ -69,6 +69,8 @@ WA_PAIRING_PHONE_NUMBER="+1 202 555 0108"
 
 On startup the app requests a WhatsApp pairing code by default. `WA_PAIRING_PHONE_NUMBER` accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting the pairing code. Enter the logged code from the dedicated bot account's linked-devices screen. To use QR linking instead, set `WA_LINK_METHOD=qr`; the app will print a WhatsApp Web QR code. The first successful real WhatsApp ready event binds `BotInstance.boundWid`; mock transport startup does not claim the durable owner binding. Future real sessions must match unless `ALLOW_WA_REBIND_IN_DEV=true` in development.
 
+For deployments that need `whatsapp-web.js` RemoteAuth, set `WA_AUTH_STRATEGY=remote` and provide `WA_REMOTE_AUTH_STORE_MODULE` as a CommonJS module path that exports a RemoteAuth-compatible store, either as `module.exports`, `exports.store`, or `exports.default`. The platform loads the store inside the WhatsApp adapter boundary and passes it to `RemoteAuth` with `WA_REMOTE_AUTH_BACKUP_INTERVAL_MS`.
+
 For a small local settings UI that can toggle `ENABLE_WHATSAPP_RUNTIME`, configure pairing/QR login, and start or stop the dev bot process, run:
 
 ```bash
@@ -139,7 +141,7 @@ Use `/om list` to list active subowners, active owner approval requests, and blo
 
 The legacy `/claim 123456789` OTP command remains only for compatibility with already-accepted OTP sessions from older deployments; new owner approvals do not issue OTPs.
 
-Subowners can also run `/so list`, `/so revoke`, and `/so audit`. Self-revocation is blocked unless the user is the last subowner and explicitly confirms. Quorum-based revocation is marked as a TODO.
+Subowners can also run `/so list`, `/so revoke`, and `/so audit`. Self-revocation is blocked unless the user is the last subowner and explicitly confirms. The bound owner account remains the maximum authority for the bot, so subowner revocation intentionally does not require quorum approval.
 
 ## Groups And Scopes
 
@@ -175,6 +177,8 @@ npm run worker
 ```
 
 The outbox stores outbound payloads before sending, deduplicates by key, marks sent only after transport success, retries transient failures, and delays between sends to reduce duplicate or bursty output.
+
+Inbound WhatsApp messages are recorded in `WaMessage` with a body hash and processed timestamp before command routing. This gives the platform a durable message ledger without storing full message text.
 
 ## Backups And Dependency Updates
 
@@ -241,10 +245,12 @@ Keep Prisma migrations in Git. A future clone should be able to install, migrate
 
 ## Security Notes
 
-Do not paste secrets into group chats. Rotate `SECRET_ENCRYPTION_KEY` carefully because local encrypted secret refs depend on it. Run the bot account with the minimum WhatsApp group privileges needed. Review audit logs for owner, group, plugin, and permission changes.
+Do not paste secrets into group chats. Rotate `SECRET_ENCRYPTION_KEY` carefully because local encrypted secret refs depend on it. For production secret references, set `SECRET_PROVIDER=vault` with `VAULT_ADDR`, `VAULT_TOKEN`, and `VAULT_TRANSIT_KEY` to use Vault transit encrypt/decrypt operations. Run the bot account with the minimum WhatsApp group privileges needed. Review audit logs for owner, group, plugin, and permission changes.
+
+Commands marked as dangerous are durably rate-limited per actor, action, and scope. Commands that declare `auditAction` are centrally audited in the application runtime, including allowed, denied, and failed outcomes. Commands that declare required bot capabilities are checked against live group capabilities before execution.
+
+The adapter supports documents from in-memory buffers or file paths. Scheduled events use native chat support when available and otherwise fall back to a formatted text event message.
 
 ## Roadmap
 
-- Production KMS/Vault secret provider.
-- Quorum-based subowner revocation.
-- Persistent distributed rate limits for dangerous actions.
+- Additional managed-group operational plugins.

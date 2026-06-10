@@ -5,6 +5,8 @@ import { IdentityAccessService } from '../authz/accessPlanes';
 import { actorIdentityWids } from '../identity/messageActor';
 import type { CommandContext } from './commandRouter';
 import type { ResolvedCommandMetadata } from './commandMetadata';
+import { ActionRateLimiter } from '../security/actionRateLimiter';
+import type { GroupCapabilities } from '../wa/transportTypes';
 
 export interface GuardDecision {
   allowed: boolean;
@@ -17,10 +19,12 @@ export interface GuardDecision {
 export class CommandGuard {
   private readonly policy: PolicyEngine;
   private readonly access: IdentityAccessService;
+  private readonly rateLimiter: ActionRateLimiter;
 
   constructor(private readonly db: PrismaClient = prisma) {
     this.policy = new PolicyEngine(db);
     this.access = new IdentityAccessService(db);
+    this.rateLimiter = new ActionRateLimiter(db);
   }
 
   async authorize(context: CommandContext, metadata: ResolvedCommandMetadata): Promise<GuardDecision> {
@@ -71,6 +75,7 @@ export class CommandGuard {
 
     if (metadata.permission && scopeId) {
       let firstReasons: string[] | undefined;
+      let permissionAllowed = false;
       for (const actorWid of actorIdentityWids(context.actor ?? context.message.senderWid)) {
         const decision = await this.policy.explain({
           actorWid,
@@ -79,11 +84,43 @@ export class CommandGuard {
           pluginId: metadata.pluginId
         });
         if (decision.allowed) {
-          return { allowed: true, scopeId, groupId: resolved.groupId };
+          permissionAllowed = true;
+          break;
         }
         firstReasons ??= decision.reasons;
       }
-      return { allowed: false, reason: firstReasons?.join('\n') ?? 'Not authorized.' };
+      if (!permissionAllowed) {
+        return { allowed: false, reason: firstReasons?.join('\n') ?? 'Not authorized.' };
+      }
+    }
+
+    if (metadata.requiredBotCapabilities?.length) {
+      const capabilities = await this.resolveBotCapabilities(context, resolved.groupId);
+      for (const capability of metadata.requiredBotCapabilities) {
+        if (!capabilityIsAvailable(capabilities, capability)) {
+          return { allowed: false, reason: `Bot lacks required capability: ${capability}.` };
+        }
+      }
+    }
+
+    if (metadata.dangerous) {
+      const action = metadata.auditAction ?? metadata.permission ?? `${metadata.plane}.dangerous`;
+      for (const actorWid of actorIdentityWids(context.actor ?? context.message.senderWid)) {
+        const rateLimit = await this.rateLimiter.attempt({
+          actorWid,
+          action,
+          scopeId,
+          groupId: resolved.groupId
+        });
+        if (!rateLimit.allowed) {
+          const retryAfterSeconds = Math.max(1, Math.ceil((rateLimit.retryAfterMs ?? 0) / 1000));
+          return {
+            allowed: false,
+            reason: `Rate limit exceeded for this action. Try again in ${retryAfterSeconds}s.`
+          };
+        }
+        return { allowed: true, scopeId, groupId: resolved.groupId };
+      }
     }
 
     return { allowed: true, scopeId, groupId: resolved.groupId };
@@ -96,6 +133,33 @@ export class CommandGuard {
       }
     }
     return false;
+  }
+
+  private async resolveBotCapabilities(
+    context: CommandContext,
+    groupId?: string | undefined
+  ): Promise<GroupCapabilities | undefined> {
+    if (context.message.context === 'group') {
+      return context.transport.getGroupCapabilities(context.message.chatId);
+    }
+    if (!groupId) {
+      return undefined;
+    }
+    const snapshot = await this.db.groupCapabilitySnapshot.findFirst({
+      where: { groupId },
+      orderBy: { checkedAt: 'desc' }
+    });
+    return snapshot
+      ? {
+          botIsMember: snapshot.botIsMember,
+          botIsAdmin: snapshot.botIsAdmin,
+          canSend: snapshot.canSend,
+          canChangeInfo: snapshot.canChangeInfo,
+          canAddMembers: snapshot.canAddMembers,
+          canRemoveMembers: snapshot.canRemoveMembers,
+          canPromoteDemote: snapshot.canPromoteDemote
+        }
+      : undefined;
   }
 
   private async resolveScope(context: CommandContext): Promise<{ scopeId?: string | undefined; groupId?: string | undefined }> {
@@ -123,4 +187,11 @@ export class CommandGuard {
       scopeId: group.scopes[0]?.scopeId
     };
   }
+}
+
+function capabilityIsAvailable(capabilities: GroupCapabilities | undefined, capability: string): boolean {
+  if (!capabilities) {
+    return false;
+  }
+  return Boolean((capabilities as unknown as Record<string, unknown>)[capability]);
 }

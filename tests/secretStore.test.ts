@@ -1,0 +1,74 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SecretStore } from '../src/security/secretStore';
+import type { AppConfig } from '../src/config';
+
+describe('SecretStore', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('round-trips local async secret references', async () => {
+    const store = new SecretStore(config());
+    const ref = await store.encryptSecretAsync('secret-value');
+
+    await expect(store.decryptSecretAsync(ref)).resolves.toBe('secret-value');
+  });
+
+  it('uses Vault transit for vault secret references', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: { ciphertext: 'vault:v1:abc123' } })
+    } as Response).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: { plaintext: Buffer.from('secret-value', 'utf8').toString('base64') } })
+    } as Response);
+    const store = new SecretStore(config({
+      SECRET_PROVIDER: 'vault',
+      VAULT_ADDR: 'https://vault.example.test',
+      VAULT_TOKEN: 'token',
+      VAULT_TRANSIT_KEY: 'wa-key'
+    }));
+
+    const ref = await store.encryptSecretAsync('secret-value');
+    await expect(store.decryptSecretAsync(ref)).resolves.toBe('secret-value');
+
+    expect(ref).toBe('vault:v1:wa-key:vault:v1:abc123');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://vault.example.test/v1/transit/encrypt/wa-key',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'x-vault-token': 'token' })
+      })
+    );
+  });
+});
+
+function config(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
+    REDIS_URL: 'redis://localhost:6379',
+    BOT_INSTANCE_ID: 'test-bot',
+    WA_AUTH_STRATEGY: 'local',
+    WA_LOCAL_AUTH_PATH: '.wwebjs_auth',
+    WA_LINK_METHOD: 'pairing_code',
+    WA_PAIRING_PHONE_NUMBER: '',
+    WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
+    WA_PAIRING_CODE_INTERVAL_MS: 180000,
+    WA_REMOTE_AUTH_STORE_MODULE: '',
+    WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: 300000,
+    ENABLE_WHATSAPP_RUNTIME: false,
+    ALLOW_WA_REBIND_IN_DEV: false,
+    APP_HOST: '127.0.0.1',
+    APP_PORT: 3000,
+    APP_BASE_URL: 'http://localhost:3000',
+    SECRET_PROVIDER: 'local',
+    SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
+    VAULT_ADDR: '',
+    VAULT_TOKEN: '',
+    VAULT_TRANSIT_KEY: 'wa-bot',
+    MEDIA_STORAGE_DIR: './media-storage',
+    LOG_LEVEL: 'silent',
+    ...overrides
+  };
+}
