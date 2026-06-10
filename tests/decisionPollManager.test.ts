@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DecisionPollStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AuditLogger, AuditRecordInput } from '../src/audit/auditLog';
-import { DecisionPollManager } from '../src/features/decisionPolls/decisionPollManager';
+import {
+  DecisionPollManager,
+  WA_POLL_OPTION_CHARACTER_LIMIT,
+  WA_POLL_TITLE_CHARACTER_LIMIT
+} from '../src/features/decisionPolls/decisionPollManager';
 import { MockTransportAdapter, type PollVoteUpdate } from '../src/wa/transportTypes';
 
 describe('DecisionPollManager', () => {
@@ -99,6 +103,91 @@ describe('DecisionPollManager', () => {
       payload: {
         text: 'Decision locked: owner@c.us locked choices Option 2, Option 7, Option 12.',
         options: { quotedMessageId: 'mock-poll-1' }
+      }
+    });
+  });
+
+  it('sends long prompts as text and uses Continuation for the first poll title', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter();
+    const longQuestion = 'Q'.repeat(WA_POLL_TITLE_CHARACTER_LIMIT + 1);
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: longQuestion,
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    expect(prompt.messageIds).toEqual(['mock-poll-2']);
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: longQuestion }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'poll',
+        payload: {
+          question: 'Continuation',
+          options: ['1) Option 1', '2) Option 2']
+        }
+      }
+    ]);
+  });
+
+  it('sends long entries as a numbered text message that can receive quoted replies', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter();
+    const longLabel = 'A'.repeat(WA_POLL_OPTION_CHARACTER_LIMIT + 1);
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: [
+        { id: 'long', label: longLabel },
+        { id: 'short', label: 'Short option' }
+      ],
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    expect(prompt.messageIds).toEqual(['mock-text-2']);
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: 'Choose one' }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'text',
+        payload: { text: `1) ${longLabel}\n2) Short option` }
+      }
+    ]);
+    expect(fixture.messages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        pollWaMsgId: 'mock-text-2'
+      }
+    ]);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: 'mock-text-2',
+      voterWid: 'owner@c.us',
+      body: '2',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [{ id: 'short', label: 'Short option', number: 2 }]
       }
     });
   });

@@ -12,6 +12,8 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import type { PollVoteUpdate, TransportAdapter } from '../../wa/transportTypes';
 
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
+export const WA_POLL_TITLE_CHARACTER_LIMIT = 255;
+export const WA_POLL_OPTION_CHARACTER_LIMIT = 100;
 
 export type DecisionPollOptionInput = string | {
   id: string;
@@ -107,11 +109,32 @@ export class DecisionPollManager {
 
     const messageIds: string[] = [];
     const optionChunks = chunkOptions(normalized.options, normalized.maxOptionsPerPoll);
+    const promptRequiresText = normalized.question.length > WA_POLL_TITLE_CHARACTER_LIMIT;
+    const entriesRequireText = normalized.options.some((option) =>
+      renderPollOption(option).length > WA_POLL_OPTION_CHARACTER_LIMIT
+    );
     for (const recipientWid of normalized.recipientWids) {
+      if (promptRequiresText || entriesRequireText) {
+        await transport.sendText(recipientWid, normalized.question);
+      }
+      if (entriesRequireText) {
+        const sent = await transport.sendText(recipientWid, renderNumberedEntries(normalized.options));
+        if (sent.messageId) {
+          messageIds.push(sent.messageId);
+          await this.db.decisionPollMessage.create({
+            data: {
+              decisionPollId: decisionPoll.id,
+              chatId: recipientWid,
+              pollWaMsgId: sent.messageId
+            }
+          });
+        }
+        continue;
+      }
       for (const [index, options] of optionChunks.entries()) {
         const sent = await transport.sendPoll(
           recipientWid,
-          index === 0 ? normalized.question : 'Continuation',
+          index === 0 && !promptRequiresText ? normalized.question : 'Continuation',
           options.map(renderPollOption),
           { allowMultipleAnswers: normalized.selectionRule === PollSelectionRule.MULTIPLE }
         );
@@ -632,6 +655,10 @@ function renderLockNotice(lock: DecisionPollLock): string {
 
 function renderPollOption(option: DecisionPollOption): string {
   return `${option.number}) ${option.label}`;
+}
+
+function renderNumberedEntries(options: DecisionPollOption[]): string {
+  return options.map(renderPollOption).join('\n');
 }
 
 function stripPollOptionNumber(name: string): string {

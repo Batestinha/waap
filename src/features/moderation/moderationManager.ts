@@ -7,11 +7,11 @@ import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 
 const DANGEROUS_ACTION_COOLDOWN_MS = 10_000;
+const RATE_LIMIT_RETENTION_MS = 60 * 60 * 1000;
 
 export class ModerationManager {
   private readonly identities: IdentityRepository;
   private readonly policy: PolicyEngine;
-  private readonly cooldowns = new Map<string, number>();
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -63,7 +63,7 @@ export class ModerationManager {
     transport: TransportAdapter;
   }): Promise<string> {
     this.assertConfirmed(input.confirmed);
-    this.assertCooldown(input.actorWid, 'remove');
+    await this.assertCooldown(input.actorWid, 'remove', input.scopeId);
     const capabilities = await input.transport.getGroupCapabilities(input.chatId);
     await this.assertAllowed(input.actorWid, input.targetWid, input.scopeId, 'mod.remove_member', 'canRemoveMembers', capabilities.canRemoveMembers);
     const { actor, target, groupId } = await this.identitiesForAction(input.actorWid, input.targetWid, input.chatId);
@@ -103,7 +103,7 @@ export class ModerationManager {
     transport: TransportAdapter;
   }): Promise<void> {
     this.assertConfirmed(input.confirmed);
-    this.assertCooldown(input.actorWid, input.enabled ? 'lock_group' : 'unlock_group');
+    await this.assertCooldown(input.actorWid, input.enabled ? 'lock_group' : 'unlock_group', input.scopeId);
     const actionName = input.enabled ? 'mod.lock_group' : 'mod.unlock_group';
     const capabilities = await input.transport.getGroupCapabilities(input.chatId);
     await this.assertAllowed(input.actorWid, undefined, input.scopeId, actionName, 'canChangeInfo', capabilities.canChangeInfo);
@@ -124,6 +124,7 @@ export class ModerationManager {
     transport: TransportAdapter;
   }): Promise<void> {
     this.assertConfirmed(input.confirmed);
+    await this.assertCooldown(input.actorWid, input.enabled ? 'lock_group_info' : 'unlock_group_info', input.scopeId);
     const capabilities = await input.transport.getGroupCapabilities(input.chatId);
     await this.assertAllowed(input.actorWid, undefined, input.scopeId, 'mod.lock_group', 'canChangeInfo', capabilities.canChangeInfo);
     await input.transport.setGroupInfoAdminsOnly(input.chatId, input.enabled);
@@ -137,7 +138,7 @@ export class ModerationManager {
     transport: TransportAdapter;
   }): Promise<string | null> {
     this.assertConfirmed(input.confirmed);
-    this.assertCooldown(input.actorWid, 'revoke_invite');
+    await this.assertCooldown(input.actorWid, 'revoke_invite', input.scopeId);
     const capabilities = await input.transport.getGroupCapabilities(input.chatId);
     await this.assertAllowed(input.actorWid, undefined, input.scopeId, 'mod.revoke_invite', 'canChangeInfo', capabilities.canChangeInfo);
     const code = await input.transport.revokeGroupInvite(input.chatId);
@@ -176,13 +177,48 @@ export class ModerationManager {
     }
   }
 
-  private assertCooldown(actorWid: string, action: string): void {
-    const key = `${actorWid}:${action}`;
-    const last = this.cooldowns.get(key) ?? 0;
-    if (Date.now() - last < DANGEROUS_ACTION_COOLDOWN_MS) {
+  private async assertCooldown(actorWid: string, action: string, scopeId?: string | undefined): Promise<void> {
+    const now = Date.now();
+    const scopeKey = scopeId ?? '';
+    const lastAttemptAt = new Date(now);
+    const cutoff = new Date(now - DANGEROUS_ACTION_COOLDOWN_MS);
+    await this.db.actionRateLimit.deleteMany({
+      where: {
+        lastAttemptAt: { lt: new Date(now - RATE_LIMIT_RETENTION_MS) }
+      }
+    });
+    try {
+      await this.db.actionRateLimit.create({
+        data: {
+          actorWid,
+          action,
+          ...(scopeId ? { scopeId } : {}),
+          scopeKey,
+          lastAttemptAt
+        }
+      });
+      return;
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) {
+        throw error;
+      }
+    }
+
+    const updated = await this.db.actionRateLimit.updateMany({
+      where: {
+        actorWid,
+        action,
+        scopeKey,
+        lastAttemptAt: { lte: cutoff }
+      },
+      data: {
+        ...(scopeId ? { scopeId } : {}),
+        lastAttemptAt
+      }
+    });
+    if (updated.count !== 1) {
       throw new Error('Dangerous action rate limit is active. Try again shortly.');
     }
-    this.cooldowns.set(key, Date.now());
   }
 
   private async identitiesForAction(actorWid: string, targetWid: string, chatId: string) {
@@ -197,4 +233,13 @@ export class ModerationManager {
       groupId: group?.id
     };
   }
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'P2002'
+  );
 }
