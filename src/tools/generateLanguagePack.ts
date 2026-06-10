@@ -7,6 +7,7 @@ import {
   type MessageCatalog,
   type ObsoleteKeyStrategy
 } from '../core/i18n';
+import { loadRuntimeEnv } from '../env';
 import { PLUGIN_MANIFESTS } from '../plugins/pluginRegistry';
 
 interface CliOptions {
@@ -32,6 +33,7 @@ interface CliOptions {
 }
 
 async function main(): Promise<void> {
+  loadRuntimeEnv();
   const cli = parseArgs(process.argv.slice(2));
   if (cli.help) {
     console.log(usage());
