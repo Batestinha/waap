@@ -535,16 +535,6 @@ function renderPage() {
     const statusNode = document.querySelector('#status');
     const messageNode = document.querySelector('#message');
     const logsNode = document.querySelector('#logs');
-    let hasUnsavedChanges = false;
-
-    for (const field of Object.values(fields)) {
-      field.addEventListener('input', () => {
-        hasUnsavedChanges = true;
-      });
-      field.addEventListener('change', () => {
-        hasUnsavedChanges = true;
-      });
-    }
 
     function readForm() {
       return {
@@ -562,12 +552,11 @@ function renderPage() {
       fields.waPairingPhoneNumber.value = settings.waPairingPhoneNumber;
       fields.waPairingCodeShowNotification.checked = settings.waPairingCodeShowNotification;
       fields.waPairingCodeIntervalMs.value = settings.waPairingCodeIntervalMs;
-      hasUnsavedChanges = false;
     }
 
     function applyState(state, options = {}) {
       const settings = state.settings;
-      const syncSettings = options.syncSettings ?? !hasUnsavedChanges;
+      const syncSettings = options.syncSettings === true;
       if (syncSettings) {
         applySettings(settings);
       }
@@ -590,8 +579,8 @@ function renderPage() {
       return payload;
     }
 
-    async function refresh() {
-      applyState(await request('/api/settings'));
+    async function refresh(options = {}) {
+      applyState(await request('/api/settings'), options);
     }
 
     async function act(path, label) {
@@ -607,9 +596,9 @@ function renderPage() {
     document.querySelector('#save').addEventListener('click', () => act('/api/settings', 'Saved.'));
     document.querySelector('#start').addEventListener('click', () => act('/api/start', 'Started.'));
     document.querySelector('#stop').addEventListener('click', () => act('/api/stop', 'Stopped.'));
-    document.querySelector('#refresh').addEventListener('click', refresh);
-    refresh();
-    setInterval(refresh, 2000);
+    document.querySelector('#refresh').addEventListener('click', () => refresh({ syncSettings: true }));
+    refresh({ syncSettings: true });
+    setInterval(() => refresh({ syncSettings: false }), 2000);
   </script>
 </body>
 </html>`;
