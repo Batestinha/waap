@@ -60,7 +60,7 @@ WA_LINK_METHOD=pairing_code
 WA_PAIRING_PHONE_NUMBER="+1 202 555 0108"
 ```
 
-On startup the app requests a WhatsApp pairing code by default. `WA_PAIRING_PHONE_NUMBER` accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting the pairing code. Enter the logged code from the dedicated bot account's linked-devices screen. To use QR linking instead, set `WA_LINK_METHOD=qr`; the app will print a WhatsApp Web QR code. The first successful ready event binds `BotInstance.boundWid`; future sessions must match unless `ALLOW_WA_REBIND_IN_DEV=true` in development.
+On startup the app requests a WhatsApp pairing code by default. `WA_PAIRING_PHONE_NUMBER` accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting the pairing code. Enter the logged code from the dedicated bot account's linked-devices screen. To use QR linking instead, set `WA_LINK_METHOD=qr`; the app will print a WhatsApp Web QR code. The first successful real WhatsApp ready event binds `BotInstance.boundWid`; mock transport startup does not claim the durable owner binding. Future real sessions must match unless `ALLOW_WA_REBIND_IN_DEV=true` in development.
 
 For a small local settings UI that can toggle `ENABLE_WHATSAPP_RUNTIME`, configure pairing/QR login, and start or stop the dev bot process, run:
 
@@ -203,7 +203,7 @@ Tests use mock transports and mocked HTTP responses. They do not require a live 
 - Config validation fails: compare `.env` with `.env.example`.
 - Prisma engine cache fails in restricted environments: scripts set `XDG_CACHE_HOME=.cache`.
 - WhatsApp pairing code never appears: confirm `ENABLE_WHATSAPP_RUNTIME=true`, `WA_LINK_METHOD=pairing_code`, `WA_PAIRING_PHONE_NUMBER` is an international phone number, browser dependencies, and a valid LocalAuth path. For QR linking, set `WA_LINK_METHOD=qr`.
-- Owner mismatch on startup: use the originally bound bot account, or set `ALLOW_WA_REBIND_IN_DEV=true` only in development.
+- Owner mismatch on startup: use the originally bound bot account, or set `ALLOW_WA_REBIND_IN_DEV=true` only in development. Development databases previously bound to `bot@mock` are automatically rebound on the first real WhatsApp startup.
 - Calendar feed 404: generate a new feed and confirm the token was not revoked.
 
 ## Backup And Reproducibility

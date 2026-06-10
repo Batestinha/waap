@@ -55,33 +55,49 @@ export class OwnerManager {
       throw new Error('Cannot bootstrap owner without a current bot WhatsApp ID');
     }
 
+    const isMockRuntime = !this.config.ENABLE_WHATSAPP_RUNTIME;
     await this.identities.ensureIdentity(botWid);
     await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });
     const now = new Date();
     const existing = await this.db.botInstance.findUnique({ where: { id: this.config.BOT_INSTANCE_ID } });
 
     if (!existing) {
+      const boundWid = isMockRuntime ? null : botWid;
       await this.db.botInstance.create({
         data: {
           id: this.config.BOT_INSTANCE_ID,
-          boundWid: botWid,
-          firstSeenAt: now,
+          boundWid,
+          firstSeenAt: boundWid ? now : null,
           lastReadyAt: now
         }
       });
-      await this.audit.record({
-        action: 'owner.bound',
-        targetJson: { botWid },
-        metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
+      if (boundWid) {
+        await this.audit.record({
+          action: 'owner.bound',
+          targetJson: { botWid },
+          metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
+        });
+      }
+      return;
+    }
+
+    if (isMockRuntime) {
+      await this.db.botInstance.update({
+        where: { id: existing.id },
+        data: { lastReadyAt: now }
       });
       return;
     }
 
     if (existing.boundWid && existing.boundWid !== botWid) {
-      const canRebind = this.config.NODE_ENV === 'development' && this.config.ALLOW_WA_REBIND_IN_DEV;
+      const previousWid = existing.boundWid;
+      const canReplaceMockBinding = isMockWid(previousWid);
+      const canRebind =
+        canReplaceMockBinding ||
+        (this.config.NODE_ENV === 'development' && this.config.ALLOW_WA_REBIND_IN_DEV);
       if (!canRebind) {
         throw new Error(
-          `Bot instance is bound to ${existing.boundWid}, but current WhatsApp session is ${botWid}. Refusing to start.`
+          `Bot instance is bound to ${previousWid}, but current WhatsApp session is ${botWid}. Refusing to start.`
         );
       }
       await this.db.botInstance.update({
@@ -89,13 +105,14 @@ export class OwnerManager {
         data: { boundWid: botWid, lastReadyAt: now }
       });
       await this.audit.record({
-        action: 'owner.rebound.development',
-        targetJson: { previousWid: existing.boundWid, botWid },
+        action: canReplaceMockBinding ? 'owner.rebound.from_mock' : 'owner.rebound.development',
+        targetJson: { previousWid, botWid },
         metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
       });
       return;
     }
 
+    const wasUnbound = !existing.boundWid;
     await this.db.botInstance.update({
       where: { id: existing.id },
       data: {
@@ -104,6 +121,13 @@ export class OwnerManager {
         lastReadyAt: now
       }
     });
+    if (wasUnbound) {
+      await this.audit.record({
+        action: 'owner.bound',
+        targetJson: { botWid },
+        metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
+      });
+    }
   }
 
   async getOwnerWid(): Promise<string | null> {
@@ -663,4 +687,8 @@ function addMinutes(date: Date, minutes: number): Date {
 
 function uniqueWids(wids: string[]): string[] {
   return [...new Set(wids.filter(Boolean))];
+}
+
+function isMockWid(wid: string): boolean {
+  return wid === 'bot@mock' || wid.endsWith('@mock');
 }

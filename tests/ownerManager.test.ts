@@ -58,6 +58,14 @@ interface FakeOwnerOtpDecisionPoll {
   createdAt: Date;
 }
 
+interface FakeBotInstance {
+  id: string;
+  boundWid: string | null;
+  createdAt: Date;
+  firstSeenAt: Date | null;
+  lastReadyAt: Date | null;
+}
+
 describe('OwnerManager owner onboarding gate', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -184,6 +192,45 @@ describe('OwnerManager owner onboarding gate', () => {
 
     expect(transport.sentMessages).toHaveLength(3);
     expect(fixture.blocks).toHaveLength(0);
+  });
+
+  it('does not bind the bot instance owner to the mock transport account', async () => {
+    const fixture = createBotReadyFixture();
+
+    await fixture.manager.handleBotReady('bot@mock');
+
+    expect(fixture.botInstances).toMatchObject([
+      {
+        id: 'test-bot',
+        boundWid: null,
+        firstSeenAt: null,
+        lastReadyAt: NOW
+      }
+    ]);
+    expect(fixture.auditRecords.some((row) => row.action === 'owner.bound')).toBe(false);
+  });
+
+  it('replaces an old mock owner binding when real WhatsApp runtime is enabled', async () => {
+    const fixture = createBotReadyFixture({
+      config: { ENABLE_WHATSAPP_RUNTIME: true },
+      botInstance: {
+        id: 'test-bot',
+        boundWid: 'bot@mock',
+        createdAt: NOW,
+        firstSeenAt: NOW,
+        lastReadyAt: NOW
+      }
+    });
+
+    await fixture.manager.handleBotReady('351920121402@c.us');
+
+    expect(fixture.botInstances[0]?.boundWid).toBe('351920121402@c.us');
+    expect(fixture.auditRecords).toEqual([
+      expect.objectContaining({
+        action: 'owner.rebound.from_mock',
+        targetJson: { previousWid: 'bot@mock', botWid: '351920121402@c.us' }
+      })
+    ]);
   });
 });
 
@@ -423,6 +470,92 @@ function createOwnerManagerFixture() {
   const manager = new OwnerManager(testConfig(), db as PrismaClient, audit);
 
   return { manager, identities, sessions, blocks, subowners, decisionPolls, auditRecords, addSubowner };
+}
+
+function createBotReadyFixture(input: {
+  config?: Partial<AppConfig>;
+  botInstance?: FakeBotInstance;
+} = {}) {
+  const identities: FakeIdentity[] = [];
+  const botInstances: FakeBotInstance[] = input.botInstance ? [{ ...input.botInstance }] : [];
+  const accessRecords: any[] = [];
+  const auditRecords: AuditRecordInput[] = [];
+  let identitySequence = 1;
+  let accessRecordSequence = 1;
+
+  function ensureIdentity(wid: string, displayName?: string | null): FakeIdentity {
+    const existing = identities.find((identity) => identity.wid === wid);
+    if (existing) {
+      existing.lastSeenAt = new Date();
+      if (displayName) {
+        existing.displayName = displayName;
+      }
+      return existing;
+    }
+    const identity = {
+      id: `identity-${identitySequence}`,
+      wid,
+      displayName: displayName ?? null,
+      firstSeenAt: new Date(),
+      lastSeenAt: new Date()
+    };
+    identitySequence += 1;
+    identities.push(identity);
+    return identity;
+  }
+
+  const db: any = {
+    waIdentity: {
+      upsert: async (args: any) => ensureIdentity(args.where.wid, args.create.displayName),
+      findUnique: async (args: any) => identities.find((row) => row.wid === args.where.wid || row.id === args.where.id) ?? null
+    },
+    identityAccessRecord: {
+      findFirst: async () => null,
+      create: async (args: any) => {
+        const record = {
+          id: `access-${accessRecordSequence}`,
+          ...args.data
+        };
+        accessRecordSequence += 1;
+        accessRecords.push(record);
+        return record;
+      },
+      update: async () => {
+        throw new Error('Unexpected fake access record update');
+      }
+    },
+    botInstance: {
+      findUnique: async (args: any) => botInstances.find((row) => row.id === args.where.id) ?? null,
+      create: async (args: any) => {
+        const instance = {
+          id: args.data.id,
+          boundWid: args.data.boundWid ?? null,
+          createdAt: new Date(),
+          firstSeenAt: args.data.firstSeenAt ?? null,
+          lastReadyAt: args.data.lastReadyAt ?? null
+        };
+        botInstances.push(instance);
+        return instance;
+      },
+      update: async (args: any) => {
+        const instance = botInstances.find((row) => row.id === args.where.id);
+        if (!instance) {
+          throw new Error(`Missing fake bot instance ${args.where.id}`);
+        }
+        Object.assign(instance, args.data);
+        return instance;
+      }
+    }
+  };
+
+  const audit: AuditLogger = {
+    record: async (record) => {
+      auditRecords.push(record);
+    }
+  };
+  const manager = new OwnerManager({ ...testConfig(), ...input.config }, db as PrismaClient, audit);
+
+  return { manager, identities, botInstances, accessRecords, auditRecords };
 }
 
 function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, optionNumber: number): PollVoteUpdate {
