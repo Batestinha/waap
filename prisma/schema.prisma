@@ -159,6 +159,7 @@ model WaIdentity {
   displayName              String?
   firstSeenAt              DateTime             @default(now())
   lastSeenAt               DateTime             @default(now())
+  aliases                  WaIdentityAlias[]
   subowner                 Subowner?
   subownersGranted         Subowner[]           @relation("SubownerGrantedBy")
   otpTokensCreated         OtpToken[]           @relation("OtpCreatedBy")
@@ -182,6 +183,20 @@ model WaIdentity {
   accessRecords            IdentityAccessRecord[]
 
   @@index([lastSeenAt])
+}
+
+model WaIdentityAlias {
+  id          String     @id @default(cuid())
+  identityId  String
+  wid         String     @unique
+  kind        String?
+  source      String?
+  firstSeenAt DateTime   @default(now())
+  lastSeenAt  DateTime   @default(now())
+  identity    WaIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+  @@index([kind])
 }
 
 model OwnerOtpSession {

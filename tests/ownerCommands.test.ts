@@ -73,6 +73,7 @@ describe('owner manager commands', () => {
       purpose: 'owner.onboarding',
       subjectId: 'session-1',
       voterWid: 'owner@c.us',
+      voterWids: ['owner@c.us'],
       optionIds: ['approve'],
       transport,
       source: 'command'

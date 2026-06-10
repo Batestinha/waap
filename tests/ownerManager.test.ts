@@ -15,6 +15,16 @@ interface FakeIdentity {
   lastSeenAt: Date;
 }
 
+interface FakeIdentityAlias {
+  id: string;
+  identityId: string;
+  wid: string;
+  kind: string | null;
+  source: string | null;
+  firstSeenAt: Date;
+  lastSeenAt: Date;
+}
+
 interface FakeOwnerOtpSession {
   id: string;
   requesterIdentityId: string;
@@ -139,6 +149,27 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.auditRecords.some((row) => row.action === 'owner.new_owner_requester.unblocked')).toBe(true);
   });
 
+  it('accepts a bound-owner alias when revoking a subowner', async () => {
+    const fixture = createOwnerManagerFixture();
+    const owner = fixture.ensureIdentity('owner@c.us');
+    fixture.identityAliases.push({
+      id: 'alias-owner-lid',
+      identityId: owner.id,
+      wid: 'owner-device@lid',
+      kind: 'lid',
+      source: 'test',
+      firstSeenAt: new Date(),
+      lastSeenAt: new Date()
+    });
+    const target = fixture.addSubowner('target@c.us');
+
+    await expect(fixture.manager.revokeSubownerByOwner(['owner-device@lid'], 'target@c.us')).resolves.toBe(true);
+
+    expect(owner.wid).toBe('owner@c.us');
+    expect(target.status).toBe('REVOKED');
+    expect(fixture.auditRecords.some((row) => row.action === 'owner.subowner.revoked')).toBe(true);
+  });
+
   it('sends decision polls to the bound owner and active subowners', async () => {
     const fixture = createOwnerManagerFixture();
     fixture.addSubowner('subowner@c.us');
@@ -252,6 +283,7 @@ describe('OwnerManager owner onboarding gate', () => {
 
 function createOwnerManagerFixture() {
   const identities: FakeIdentity[] = [];
+  const identityAliases: FakeIdentityAlias[] = [];
   const sessions: FakeOwnerOtpSession[] = [];
   const blocks: FakeOwnerOnboardingBlock[] = [];
   const subowners: FakeSubowner[] = [];
@@ -281,6 +313,14 @@ function createOwnerManagerFixture() {
     identitySequence += 1;
     identities.push(identity);
     return identity;
+  }
+
+  function identityWithInclude(identity: FakeIdentity, include: any): any {
+    return {
+      ...identity,
+      ...(include?.subowner ? { subowner: subowners.find((subowner) => subowner.identityId === identity.id) ?? null } : {}),
+      ...(include?.aliases ? { aliases: identityAliases.filter((alias) => alias.identityId === identity.id) } : {})
+    };
   }
 
   function sessionWithRequester(session: FakeOwnerOtpSession): FakeOwnerOtpSession {
@@ -330,18 +370,69 @@ function createOwnerManagerFixture() {
   const db: any = {
     waIdentity: {
       upsert: async (args: any) => ensureIdentity(args.where.wid, args.create.displayName),
+      create: async (args: any) => ensureIdentity(args.data.wid, args.data.displayName),
+      update: async (args: any) => {
+        const identity = identities.find((row) => row.id === args.where.id);
+        if (!identity) {
+          throw new Error(`Missing fake identity ${args.where.id}`);
+        }
+        Object.assign(identity, args.data);
+        return identity;
+      },
+      findFirst: async (args: any) => {
+        const inWids = args.where?.wid?.in;
+        const identity = identities.find((row) => Array.isArray(inWids) ? inWids.includes(row.wid) : row.wid === args.where?.wid);
+        return identity ? identityWithInclude(identity, args.include) : null;
+      },
       findUnique: async (args: any) => {
         const identity = identities.find((row) => row.wid === args.where.wid || row.id === args.where.id);
         if (!identity) {
           return null;
         }
-        if (args.include?.subowner) {
-          return {
-            ...identity,
-            subowner: subowners.find((subowner) => subowner.identityId === identity.id) ?? null
-          };
+        return identityWithInclude(identity, args.include);
+      }
+    },
+    waIdentityAlias: {
+      findUnique: async (args: any) => {
+        const alias = identityAliases.find((row) => row.wid === args.where.wid);
+        if (!alias) {
+          return null;
         }
-        return identity;
+        const identity = identities.find((row) => row.id === alias.identityId);
+        return {
+          ...alias,
+          ...(args.include?.identity && identity ? { identity } : {})
+        };
+      },
+      findFirst: async (args: any) => {
+        const inWids = args.where?.wid?.in;
+        const alias = identityAliases.find((row) => Array.isArray(inWids) ? inWids.includes(row.wid) : row.wid === args.where?.wid);
+        if (!alias) {
+          return null;
+        }
+        const identity = identities.find((row) => row.id === alias.identityId);
+        return {
+          ...alias,
+          ...(args.include?.identity && identity ? { identity } : {})
+        };
+      },
+      upsert: async (args: any) => {
+        const existing = identityAliases.find((row) => row.wid === args.where.wid);
+        if (existing) {
+          Object.assign(existing, args.update);
+          return existing;
+        }
+        const alias = {
+          id: `alias-${identityAliases.length + 1}`,
+          identityId: args.create.identityId,
+          wid: args.create.wid,
+          kind: args.create.kind ?? null,
+          source: args.create.source ?? null,
+          firstSeenAt: args.create.firstSeenAt,
+          lastSeenAt: args.create.lastSeenAt
+        };
+        identityAliases.push(alias);
+        return alias;
       }
     },
     botInstance: {
@@ -467,6 +558,14 @@ function createOwnerManagerFixture() {
         };
         subowners.push(subowner);
         return subowner;
+      },
+      update: async (args: any) => {
+        const subowner = subowners.find((row) => row.identityId === args.where.identityId);
+        if (!subowner) {
+          throw new Error(`Missing fake subowner ${args.where.identityId}`);
+        }
+        Object.assign(subowner, args.data);
+        return subowner;
       }
     },
     identityAccessRecord: {
@@ -497,6 +596,22 @@ function createOwnerManagerFixture() {
         }
         Object.assign(record, args.data);
         return record;
+      },
+      updateMany: async (args: any) => {
+        let count = 0;
+        for (const record of accessRecords) {
+          const where = args.where ?? {};
+          if (
+            (!where.identityId || record.identityId === where.identityId) &&
+            (!where.plane || record.plane === where.plane) &&
+            (!where.sourceKind || record.sourceKind === where.sourceKind) &&
+            (where.active === undefined || record.active === where.active)
+          ) {
+            Object.assign(record, args.data);
+            count += 1;
+          }
+        }
+        return { count };
       }
     },
     $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(db)
@@ -509,7 +624,7 @@ function createOwnerManagerFixture() {
   };
   const manager = new OwnerManager(testConfig(), db as PrismaClient, audit);
 
-  return { manager, identities, sessions, blocks, subowners, accessRecords, auditRecords, addSubowner };
+  return { manager, identities, identityAliases, sessions, blocks, subowners, accessRecords, auditRecords, addSubowner, ensureIdentity };
 }
 
 function createBotReadyFixture(input: {
@@ -517,6 +632,7 @@ function createBotReadyFixture(input: {
   botInstance?: FakeBotInstance;
 } = {}) {
   const identities: FakeIdentity[] = [];
+  const identityAliases: FakeIdentityAlias[] = [];
   const botInstances: FakeBotInstance[] = input.botInstance ? [{ ...input.botInstance }] : [];
   const accessRecords: any[] = [];
   const auditRecords: AuditRecordInput[] = [];
@@ -547,7 +663,51 @@ function createBotReadyFixture(input: {
   const db: any = {
     waIdentity: {
       upsert: async (args: any) => ensureIdentity(args.where.wid, args.create.displayName),
+      create: async (args: any) => ensureIdentity(args.data.wid, args.data.displayName),
+      update: async (args: any) => {
+        const identity = identities.find((row) => row.id === args.where.id);
+        if (!identity) {
+          throw new Error(`Missing fake identity ${args.where.id}`);
+        }
+        Object.assign(identity, args.data);
+        return identity;
+      },
+      findFirst: async (args: any) => {
+        const inWids = args.where?.wid?.in;
+        return identities.find((row) => Array.isArray(inWids) ? inWids.includes(row.wid) : row.wid === args.where?.wid) ?? null;
+      },
       findUnique: async (args: any) => identities.find((row) => row.wid === args.where.wid || row.id === args.where.id) ?? null
+    },
+    waIdentityAlias: {
+      findUnique: async (args: any) => {
+        const alias = identityAliases.find((row) => row.wid === args.where.wid);
+        const identity = alias ? identities.find((row) => row.id === alias.identityId) : null;
+        return alias ? { ...alias, ...(args.include?.identity && identity ? { identity } : {}) } : null;
+      },
+      findFirst: async (args: any) => {
+        const inWids = args.where?.wid?.in;
+        const alias = identityAliases.find((row) => Array.isArray(inWids) ? inWids.includes(row.wid) : row.wid === args.where?.wid);
+        const identity = alias ? identities.find((row) => row.id === alias.identityId) : null;
+        return alias ? { ...alias, ...(args.include?.identity && identity ? { identity } : {}) } : null;
+      },
+      upsert: async (args: any) => {
+        const existing = identityAliases.find((row) => row.wid === args.where.wid);
+        if (existing) {
+          Object.assign(existing, args.update);
+          return existing;
+        }
+        const alias = {
+          id: `alias-${identityAliases.length + 1}`,
+          identityId: args.create.identityId,
+          wid: args.create.wid,
+          kind: args.create.kind ?? null,
+          source: args.create.source ?? null,
+          firstSeenAt: args.create.firstSeenAt,
+          lastSeenAt: args.create.lastSeenAt
+        };
+        identityAliases.push(alias);
+        return alias;
+      }
     },
     identityAccessRecord: {
       findFirst: async () => null,
@@ -595,7 +755,7 @@ function createBotReadyFixture(input: {
   };
   const manager = new OwnerManager({ ...testConfig(), ...input.config }, db as PrismaClient, audit);
 
-  return { manager, identities, botInstances, accessRecords, auditRecords };
+  return { manager, identities, identityAliases, botInstances, accessRecords, auditRecords };
 }
 
 function testConfig(): AppConfig {

@@ -9,6 +9,7 @@ import { IdentityAccessService } from '../../authz/accessPlanes';
 import type { TransportAdapter } from '../../wa/transportTypes';
 import type { DecisionPollLock } from '../decisionPolls/decisionPollManager';
 import { formatUserLabel } from '../../identity/userLabel';
+import { actorIdentityWids, type ActorIdentityRef } from '../../identity/messageActor';
 
 const SESSION_MINUTES = 5;
 const SESSION_MAX_ATTEMPTS = 3;
@@ -137,28 +138,51 @@ export class OwnerManager {
     return instance?.boundWid ?? null;
   }
 
-  async assertBoundOwner(wid: string): Promise<void> {
+  async assertBoundOwner(actor: ActorIdentityRef): Promise<void> {
     const ownerWid = await this.getOwnerWid();
-    if (!ownerWid || ownerWid !== wid) {
+    if (!ownerWid || !(await this.actorWidsMatchStoredWid(actorIdentityWids(actor), ownerWid))) {
       throw new Error('Only the bound owner account can run this owner-manager command.');
     }
   }
 
-  async assertOwnerActor(wid: string): Promise<void> {
+  async assertOwnerActor(actor: ActorIdentityRef): Promise<string> {
+    const wids = actorIdentityWids(actor);
     const ownerWid = await this.getOwnerWid();
-    if (ownerWid === wid) {
-      return;
+    if (ownerWid && await this.actorWidsMatchStoredWid(wids, ownerWid)) {
+      return ownerWid;
     }
 
-    const identity = await this.db.waIdentity.findUnique({
-      where: { wid },
-      include: { subowner: true }
-    });
-    if (identity?.subowner?.status === 'ACTIVE') {
-      return;
+    for (const wid of wids) {
+      const identityBase = await this.identities.findByWid(wid);
+      const identity = identityBase
+        ? await this.db.waIdentity.findUnique({
+            where: { id: identityBase.id },
+            include: { subowner: true }
+          })
+        : null;
+      if (identity?.subowner?.status === 'ACTIVE') {
+        return wid;
+      }
     }
 
     throw new Error('Only the bound owner account or active subowners can run this owner-manager command.');
+  }
+
+  private async actorWidsMatchStoredWid(actorWids: string[], storedWid: string): Promise<boolean> {
+    if (actorWids.includes(storedWid)) {
+      return true;
+    }
+    const storedIdentity = await this.identities.findByWid(storedWid);
+    if (!storedIdentity) {
+      return false;
+    }
+    for (const actorWid of actorWids) {
+      const actorIdentity = await this.identities.findByWid(actorWid);
+      if (actorIdentity?.id === storedIdentity.id) {
+        return true;
+      }
+    }
+    return false;
   }
 
   async listOwnerDecisionRecipientWids(): Promise<string[]> {
@@ -241,8 +265,8 @@ export class OwnerManager {
     };
   }
 
-  async acceptNewOwnerSession(ownerWid: string, sessionId: string): Promise<OwnerAcceptedSession | null> {
-    await this.assertOwnerActor(ownerWid);
+  async acceptNewOwnerSession(ownerActor: ActorIdentityRef, sessionId: string): Promise<OwnerAcceptedSession | null> {
+    const ownerWid = await this.assertOwnerActor(ownerActor);
     const session = await this.activeRequestedSession(sessionId);
     if (!session) {
       return null;
@@ -295,8 +319,8 @@ export class OwnerManager {
     return { sessionId, requesterWid: session.requester.wid, expiresAt: session.expiresAt };
   }
 
-  async refuseNewOwnerSession(ownerWid: string, sessionId: string): Promise<string | null> {
-    await this.assertOwnerActor(ownerWid);
+  async refuseNewOwnerSession(ownerActor: ActorIdentityRef, sessionId: string): Promise<string | null> {
+    await this.assertOwnerActor(ownerActor);
     const session = await this.activeRequestedSession(sessionId);
     if (!session) {
       return null;
@@ -311,8 +335,8 @@ export class OwnerManager {
     return session.requester.wid;
   }
 
-  async blockNewOwnerSession(ownerWid: string, sessionId: string): Promise<string | null> {
-    await this.assertOwnerActor(ownerWid);
+  async blockNewOwnerSession(ownerActor: ActorIdentityRef, sessionId: string): Promise<string | null> {
+    const ownerWid = await this.assertOwnerActor(ownerActor);
     const session = await this.activeRequestedSession(sessionId);
     if (!session) {
       return null;
@@ -384,7 +408,7 @@ export class OwnerManager {
   }
 
   async hasAcceptedNewOwnerSession(requesterWid: string): Promise<boolean> {
-    const requester = await this.db.waIdentity.findUnique({ where: { wid: requesterWid } });
+    const requester = await this.identities.findByWid(requesterWid);
     if (!requester) {
       return false;
     }
@@ -494,9 +518,9 @@ export class OwnerManager {
     };
   }
 
-  async unblockNewOwnerRequester(ownerWid: string, requesterWid: string): Promise<boolean> {
-    await this.assertOwnerActor(ownerWid);
-    const requester = await this.db.waIdentity.findUnique({ where: { wid: requesterWid } });
+  async unblockNewOwnerRequester(ownerActor: ActorIdentityRef, requesterWid: string): Promise<boolean> {
+    const ownerWid = await this.assertOwnerActor(ownerActor);
+    const requester = await this.identities.findByWid(requesterWid);
     if (!requester) {
       return false;
     }
@@ -550,9 +574,12 @@ export class OwnerManager {
     ];
   }
 
-  async revokeSubownerByOwner(ownerWid: string, targetWid: string): Promise<boolean> {
-    await this.assertBoundOwner(ownerWid);
-    const target = await this.db.waIdentity.findUnique({ where: { wid: targetWid }, include: { subowner: true } });
+  async revokeSubownerByOwner(ownerActor: ActorIdentityRef, targetWid: string): Promise<boolean> {
+    await this.assertBoundOwner(ownerActor);
+    const targetBase = await this.identities.findByWid(targetWid);
+    const target = targetBase
+      ? await this.db.waIdentity.findUnique({ where: { id: targetBase.id }, include: { subowner: true } })
+      : null;
     if (!target?.subowner || target.subowner.status !== 'ACTIVE') {
       return false;
     }

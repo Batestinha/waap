@@ -4,6 +4,7 @@ import type { NormalizedMessage } from '../../wa/transportTypes';
 import type { DecisionPollManager } from '../decisionPolls/decisionPollManager';
 import type { DecisionPollLockHandler } from '../decisionPolls/decisionPollLockDispatcher';
 import { UserLabelService } from '../../identity/userLabel';
+import { actorIdentityWids } from '../../identity/messageActor';
 import { isOtpCode } from './otp';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, type OwnerManager } from './ownerManager';
 
@@ -98,7 +99,7 @@ export function registerOwnerCommands(
       usage: '/om accept sessionId',
       description: 'Approve a pending subowner request.'
     }
-  }, async ({ message, command, transport }) => {
+  }, async ({ message, command, transport, actor }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
       return { handled: true, text: 'Usage: /om accept sessionId' };
@@ -107,6 +108,7 @@ export function registerOwnerCommands(
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectId: sessionId,
       voterWid: message.senderWid,
+      voterWids: actorIdentityWids(actor ?? message.senderWid),
       optionIds: ['approve'],
       transport,
       source: 'command'
@@ -134,7 +136,7 @@ export function registerOwnerCommands(
       usage: '/om refuse sessionId',
       description: 'Refuse a pending subowner request.'
     }
-  }, async ({ message, command, transport }) => {
+  }, async ({ message, command, transport, actor }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
       return { handled: true, text: 'Usage: /om refuse sessionId' };
@@ -143,6 +145,7 @@ export function registerOwnerCommands(
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectId: sessionId,
       voterWid: message.senderWid,
+      voterWids: actorIdentityWids(actor ?? message.senderWid),
       optionIds: ['refuse'],
       transport,
       source: 'command'
@@ -170,7 +173,7 @@ export function registerOwnerCommands(
       usage: '/om block sessionId',
       description: 'Block a pending subowner requester.'
     }
-  }, async ({ message, command, transport }) => {
+  }, async ({ message, command, transport, actor }) => {
     const sessionId = command.args[0];
     if (!sessionId) {
       return { handled: true, text: 'Usage: /om block sessionId' };
@@ -179,6 +182,7 @@ export function registerOwnerCommands(
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectId: sessionId,
       voterWid: message.senderWid,
+      voterWids: actorIdentityWids(actor ?? message.senderWid),
       optionIds: ['block'],
       transport,
       source: 'command'
@@ -205,12 +209,12 @@ export function registerOwnerCommands(
       usage: '/om unblock @user',
       description: 'Allow a blocked account to request owner onboarding again.'
     }
-  }, async ({ message, command, transport }) => {
+  }, async ({ message, command, transport, actor }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {
       return { handled: true, text: 'Usage: /om unblock @user' };
     }
-    const unblocked = await ownerManager.unblockNewOwnerRequester(message.senderWid, targetWid);
+    const unblocked = await ownerManager.unblockNewOwnerRequester(actor ?? message.senderWid, targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return { handled: true, text: unblocked ? `Unblocked ${targetLabel}.` : 'Target is not blocked for owner onboarding.' };
   });
@@ -245,12 +249,12 @@ export function registerOwnerCommands(
       usage: '/om revoke @user',
       description: 'Revoke an active subowner.'
     }
-  }, async ({ message, command, transport }) => {
+  }, async ({ message, command, transport, actor }) => {
     const targetWid = command.mentions[0] ?? command.args[0];
     if (!targetWid) {
       return { handled: true, text: 'Usage: /om revoke @user' };
     }
-    const revoked = await ownerManager.revokeSubownerByOwner(message.senderWid, targetWid);
+    const revoked = await ownerManager.revokeSubownerByOwner(actor ?? message.senderWid, targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return { handled: true, text: revoked ? `Revoked ${targetLabel}.` : 'Target is not an active subowner.' };
   });

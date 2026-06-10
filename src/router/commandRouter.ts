@@ -1,5 +1,6 @@
 import type { ParsedCommand } from './commandParser';
 import type { NormalizedMessage, TransportAdapter } from '../wa/transportTypes';
+import { logger } from '../logger';
 import { CommandGuard } from './commandGuard';
 import {
   resolveCommandMetadata,
@@ -115,10 +116,24 @@ export class CommandRouter {
       };
     }
 
-    const result = await registration.handler({
-      ...actorContext,
-      scopeId: context.scopeId ?? decision.scopeId
-    });
+    let result: CommandResult;
+    try {
+      result = await registration.handler({
+        ...actorContext,
+        scopeId: context.scopeId ?? decision.scopeId
+      });
+    } catch (error) {
+      logger.error({
+        error,
+        command: `${registration.namespace}:${registration.subcommand}`,
+        messageId: context.message.id
+      }, 'Command handler failed');
+      return {
+        metadata: registration.metadata,
+        handled: true,
+        response: { kind: 'text', text: 'Command failed. Check the bot logs for details.' }
+      };
+    }
     return {
       ...result,
       metadata: registration.metadata,

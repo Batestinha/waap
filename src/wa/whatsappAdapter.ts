@@ -28,6 +28,7 @@ type WhatsappClientLike = {
   sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
   getChats(): Promise<any[]>;
   getContacts?(): Promise<any[]>;
+  getContactLidAndPhone?(userIds: string | string[]): Promise<Array<{ lid?: string; pn?: string }>>;
   getChatById(chatId: string): Promise<any>;
   getContactById?(contactId: string): Promise<any>;
   getPollVotes?(messageId: string): Promise<any[]>;
@@ -187,6 +188,20 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   async getCurrentBotWid(): Promise<string> {
     const wid = this.requireClient().info?.wid;
     return wid?._serialized ?? (wid?.user ? `${wid.user}@c.us` : '');
+  }
+
+  async getContactAliases(wid: string): Promise<string[]> {
+    const client = this.requireClient();
+    if (!client.getContactLidAndPhone) {
+      return [wid];
+    }
+    try {
+      const [resolved] = await client.getContactLidAndPhone(wid);
+      return unique([wid, resolved?.lid, resolved?.pn]);
+    } catch (error) {
+      logger.debug({ error, wid }, 'Unable to resolve WhatsApp contact aliases');
+      return [wid];
+    }
   }
 
   async getKnownGroups(): Promise<KnownGroup[]> {
@@ -385,6 +400,10 @@ function compactPollCharacterLimits(value: PollCharacterLimits): PollCharacterLi
 
 function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
   return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
+}
+
+function unique(values: Array<string | null | undefined>): string[] {
+  return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }
 
 function numberPollOptions(options: string[]): string[] {

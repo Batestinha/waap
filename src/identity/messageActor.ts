@@ -6,6 +6,8 @@ export interface MessageActor {
   fromMe: boolean;
 }
 
+export type ActorIdentityRef = string | readonly string[] | MessageActor | undefined | null;
+
 export async function resolveMessageActor(
   message: NormalizedMessage,
   transport: TransportAdapter
@@ -28,10 +30,19 @@ export async function resolveActorAliases(input: {
 }): Promise<MessageActor> {
   const aliases = [input.wid];
   let botWid: string | undefined;
+  if (input.transport) {
+    try {
+      aliases.push(...await input.transport.getContactAliases(input.wid));
+    } catch {
+      // Keep local aliases when the transport cannot resolve LID/phone mappings.
+    }
+  }
+
   if (input.fromMe && input.transport) {
     try {
       botWid = await input.transport.getCurrentBotWid();
       aliases.push(botWid);
+      aliases.push(...await input.transport.getContactAliases(botWid));
     } catch {
       // Keep the raw sender when the transport cannot expose the current account.
     }
@@ -39,6 +50,13 @@ export async function resolveActorAliases(input: {
 
   if (input.fromMe && input.context === 'private' && input.chatId) {
     aliases.push(input.chatId);
+    if (input.transport) {
+      try {
+        aliases.push(...await input.transport.getContactAliases(input.chatId));
+      } catch {
+        // Keep the chat id itself when alias resolution is unavailable.
+      }
+    }
   }
 
   const uniqueAliases = unique(aliases.filter((wid) => wid.length > 0));
@@ -51,6 +69,22 @@ export async function resolveActorAliases(input: {
 
 export function messageWithActor(message: NormalizedMessage, actor: MessageActor): NormalizedMessage {
   return actor.wid === message.senderWid ? message : { ...message, senderWid: actor.wid, authorWid: actor.wid };
+}
+
+export function actorIdentityWids(ref: ActorIdentityRef): string[] {
+  if (!ref) {
+    return [];
+  }
+  if (typeof ref === 'string') {
+    return ref.length > 0 ? [ref] : [];
+  }
+  if (Array.isArray(ref)) {
+    return unique(ref.filter((wid) => wid.length > 0));
+  }
+  if (!('wid' in ref)) {
+    return unique([...ref].filter((wid) => wid.length > 0));
+  }
+  return unique([ref.wid, ...ref.aliases].filter((wid) => wid.length > 0));
 }
 
 export function actorMatchesWid(actor: MessageActor, wid: string | null | undefined): boolean {

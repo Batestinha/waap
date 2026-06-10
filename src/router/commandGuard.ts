@@ -2,6 +2,7 @@ import { EnrollmentStatus, PermissionEffect, type PrismaClient } from '@prisma/c
 import { prisma } from '../db/prisma';
 import { PolicyEngine } from '../authz/policyEngine';
 import { IdentityAccessService } from '../authz/accessPlanes';
+import { actorIdentityWids } from '../identity/messageActor';
 import type { CommandContext } from './commandRouter';
 import type { ResolvedCommandMetadata } from './commandMetadata';
 
@@ -69,22 +70,26 @@ export class CommandGuard {
     }
 
     if (metadata.permission && scopeId) {
-      const decision = await this.policy.explain({
-        actorWid: context.message.senderWid,
-        action: metadata.permission,
-        scopeId
-      });
-      if (!decision.allowed) {
-        return { allowed: false, reason: decision.reasons.join('\n') };
+      let firstReasons: string[] | undefined;
+      for (const actorWid of actorIdentityWids(context.actor ?? context.message.senderWid)) {
+        const decision = await this.policy.explain({
+          actorWid,
+          action: metadata.permission,
+          scopeId
+        });
+        if (decision.allowed) {
+          return { allowed: true, scopeId, groupId: resolved.groupId };
+        }
+        firstReasons ??= decision.reasons;
       }
+      return { allowed: false, reason: firstReasons?.join('\n') ?? 'Not authorized.' };
     }
 
     return { allowed: true, scopeId, groupId: resolved.groupId };
   }
 
   private async anyActorWid(context: CommandContext, predicate: (wid: string) => Promise<boolean>): Promise<boolean> {
-    const wids = context.actor?.aliases ?? [context.message.senderWid];
-    for (const wid of wids) {
+    for (const wid of actorIdentityWids(context.actor ?? context.message.senderWid)) {
       if (await predicate(wid)) {
         return true;
       }

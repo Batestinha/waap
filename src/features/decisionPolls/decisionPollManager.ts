@@ -230,6 +230,7 @@ export class DecisionPollManager {
     purpose: string;
     subjectId: string;
     voterWid: string;
+    voterWids?: string[] | undefined;
     optionIds: string[];
     transport?: TransportAdapter | undefined;
     source?: string | undefined;
@@ -253,10 +254,10 @@ export class DecisionPollManager {
       return option ? [option] : [];
     });
     const message = decisionPoll.messages[0];
-    return this.consumeSelection({
+    return this.consumeSelectionForVoterAliases({
       decisionPoll,
       message,
-      voterWid: input.voterWid,
+      voterWids: unique([input.voterWid, ...(input.voterWids ?? [])]),
       selectedOptions,
       rawSelection: {
         ids: selectedOptions.map((option) => option.id),

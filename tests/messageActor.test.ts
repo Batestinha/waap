@@ -60,6 +60,26 @@ describe('message actor resolution', () => {
       fromMe: false
     });
   });
+
+  it('includes transport-resolved LID and phone aliases', async () => {
+    const transport = new MockTransportAdapter('bot@c.us', [], [], {}, {
+      'user-device@lid': ['351912345678@c.us']
+    });
+    const message = normalizedMessage({
+      chatId: 'user-device@lid',
+      senderWid: 'user-device@lid',
+      fromMe: false,
+      body: '/help'
+    });
+
+    const actor = await resolveMessageActor(message, transport);
+
+    expect(actor).toEqual({
+      wid: 'user-device@lid',
+      aliases: ['user-device@lid', '351912345678@c.us'],
+      fromMe: false
+    });
+  });
 });
 
 function normalizedMessage(input: {

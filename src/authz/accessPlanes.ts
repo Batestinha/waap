@@ -52,12 +52,16 @@ export class IdentityAccessService {
     groupId?: string | undefined;
   }): Promise<AccessPlane[]> {
     const planes = new Set<AccessPlane>();
-    const identity = await this.db.waIdentity.findUnique({
-      where: { wid: input.wid },
-      include: { subowner: true }
-    });
+    const identityBase = await this.identities.findByWid(input.wid);
+    const identity = identityBase
+      ? await this.db.waIdentity.findUnique({
+          where: { id: identityBase.id },
+          include: { subowner: true, aliases: true }
+        })
+      : null;
+    const candidateWids = unique([input.wid, identity?.wid, ...(identity?.aliases.map((alias) => alias.wid) ?? [])]);
 
-    const boundOwner = await this.db.botInstance.findFirst({ where: { boundWid: input.wid } });
+    const boundOwner = await this.db.botInstance.findFirst({ where: { boundWid: { in: candidateWids } } });
     if (boundOwner || identity?.subowner?.status === 'ACTIVE') {
       planes.add('bot_admin');
     }
@@ -116,6 +120,7 @@ export class IdentityAccessService {
 
   async rememberManagedGroupParticipant(input: {
     wid: string;
+    aliases?: string[] | undefined;
     displayName?: string | undefined;
     chatId: string;
     isAdmin?: boolean | undefined;
@@ -129,7 +134,11 @@ export class IdentityAccessService {
       return;
     }
 
-    const identity = await this.identities.ensureIdentity(input.wid, input.displayName);
+    const identity = await this.identities.ensureIdentity(
+      input.wid,
+      input.displayName,
+      (input.aliases ?? []).map((wid) => ({ wid, source: 'managed_group' }))
+    );
     const sourceKind =
       input.isAdmin || input.isSuperAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER;
     const plane = input.isAdmin || input.isSuperAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER;
@@ -230,6 +239,19 @@ export class IdentityAccessService {
     });
   }
 
+  async rememberIdentityAliases(input: {
+    wid: string;
+    aliases: string[];
+    displayName?: string | undefined;
+    source?: string | undefined;
+  }): Promise<void> {
+    await this.identities.ensureIdentity(
+      input.wid,
+      input.displayName,
+      input.aliases.map((wid) => ({ wid, source: input.source ?? 'message_actor' }))
+    );
+  }
+
   async rememberRoleAccess(input: {
     wid: string;
     roleName: string;
@@ -255,7 +277,7 @@ export class IdentityAccessService {
   }
 
   async deactivateBotAdmin(input: { wid: string; sourceKind: typeof KnownAccessSourceKind.SUBOWNER }): Promise<void> {
-    const identity = await this.db.waIdentity.findUnique({ where: { wid: input.wid } });
+    const identity = await this.identities.findByWid(input.wid);
     if (!identity) {
       return;
     }
@@ -333,4 +355,8 @@ function fromDbPlane(plane: KnownAccessPlane): AccessPlane {
     case KnownAccessPlane.GROUP_MEMBER:
       return 'group_member';
   }
+}
+
+function unique(values: Array<string | null | undefined>): string[] {
+  return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }

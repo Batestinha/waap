@@ -184,7 +184,6 @@ async function main(): Promise<void> {
       if (actorMessage.fromMe && !ownerSelfMessage) {
         return;
       }
-
       const normalizedBody = actorMessage.body.trim().toLowerCase();
       const claimCode = parseBareClaim(actorMessage);
       if (actorMessage.context === 'private' && !(await anyActorWid(actor.aliases, (wid) => identityAccess.mayReceivePrivateMessage(wid)))) {
@@ -204,9 +203,17 @@ async function main(): Promise<void> {
         }
       }
 
+      await identityAccess.rememberIdentityAliases({
+        wid: actorMessage.senderWid,
+        aliases: actor.aliases,
+        displayName: actorMessage.senderDisplayName,
+        source: actorMessage.fromMe ? 'self_message' : 'message'
+      });
+
       if (actorMessage.context === 'group') {
         await identityAccess.rememberManagedGroupParticipant({
           wid: actorMessage.senderWid,
+          aliases: actor.aliases,
           displayName: actorMessage.senderDisplayName,
           chatId: actorMessage.chatId
         });

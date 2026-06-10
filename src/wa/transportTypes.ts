@@ -129,6 +129,7 @@ export interface TransportAdapter {
   sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
   getCurrentBotWid(): Promise<string>;
+  getContactAliases(wid: string): Promise<string[]>;
   getKnownGroups(): Promise<KnownGroup[]>;
   getKnownContacts(): Promise<KnownContact[]>;
   isKnownContact(wid: string): Promise<boolean>;
@@ -150,7 +151,8 @@ export class MockTransportAdapter implements TransportAdapter {
     private readonly botWid = 'bot@mock',
     private readonly groups: KnownGroup[] = [],
     private readonly contacts: KnownContact[] = [],
-    private readonly pollLimits: PollCharacterLimits = {}
+    private readonly pollLimits: PollCharacterLimits = {},
+    private readonly contactAliases: Record<string, string[]> = {}
   ) {}
 
   get sentMessages(): ReadonlyArray<{ chatId: string; kind: string; payload: unknown }> {
@@ -214,6 +216,10 @@ export class MockTransportAdapter implements TransportAdapter {
     return this.botWid;
   }
 
+  async getContactAliases(wid: string): Promise<string[]> {
+    return unique([wid, ...(this.contactAliases[wid] ?? [])]);
+  }
+
   async getKnownGroups(): Promise<KnownGroup[]> {
     return this.groups;
   }
@@ -267,4 +273,8 @@ export class MockTransportAdapter implements TransportAdapter {
 
 function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
   return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values.filter(Boolean))];
 }

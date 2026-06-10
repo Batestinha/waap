@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { canActorTarget } from './roleHierarchy';
+import { IdentityRepository } from '../features/ownerManager/identityRepository';
 
 export interface PolicySnapshot {
   actorWid: string;
@@ -68,7 +69,11 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
 }
 
 export class PolicyEngine {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  private readonly identities: IdentityRepository;
+
+  constructor(private readonly db: PrismaClient = prisma) {
+    this.identities = new IdentityRepository(db);
+  }
 
   async explain(input: {
     actorWid: string;
@@ -79,10 +84,13 @@ export class PolicyEngine {
     botCapabilityOk?: boolean | undefined;
     targetWid?: string | undefined;
   }): Promise<PolicyDecision> {
-    const actor = await this.db.waIdentity.findUnique({
-      where: { wid: input.actorWid },
-      include: { subowner: true }
-    });
+    const actorBase = await this.identities.findByWid(input.actorWid);
+    const actor = actorBase
+      ? await this.db.waIdentity.findUnique({
+          where: { id: actorBase.id },
+          include: { subowner: true, aliases: true }
+        })
+      : null;
 
     if (!actor) {
       return { allowed: false, reasons: ['Sender identity is unknown to the bot.'] };
@@ -94,6 +102,9 @@ export class PolicyEngine {
     if (!permission) {
       return { allowed: false, reasons: [`Unknown permission action: ${input.action}.`] };
     }
+
+    const actorWids = unique([input.actorWid, actor.wid, ...actor.aliases.map((alias) => alias.wid)]);
+    const targetBase = input.targetWid ? await this.identities.findByWid(input.targetWid) : null;
 
     const [featureInstance, overrides, assignments, target, ownerBinding] = await Promise.all([
       input.featureId
@@ -126,9 +137,9 @@ export class PolicyEngine {
           }
         }
       }),
-      input.targetWid
+      targetBase
         ? this.db.waIdentity.findUnique({
-            where: { wid: input.targetWid },
+            where: { id: targetBase.id },
             include: {
               subowner: true,
               roleAssignments: {
@@ -143,7 +154,7 @@ export class PolicyEngine {
           })
         : Promise.resolve(null)
       ,
-      this.db.botInstance.findFirst({ where: { boundWid: input.actorWid } })
+      this.db.botInstance.findFirst({ where: { boundWid: { in: actorWids } } })
     ]);
 
     return evaluatePolicySnapshot({
@@ -165,4 +176,8 @@ export class PolicyEngine {
       targetIsSubowner: target?.subowner?.status === 'ACTIVE'
     });
   }
+}
+
+function unique(values: Array<string | null | undefined>): string[] {
+  return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }
