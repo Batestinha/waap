@@ -22,6 +22,7 @@ import { registerFeatureCommands } from './features/featureManager/commands';
 import { FlowEngine } from './flows/flowEngine';
 import { PollManager } from './features/polls/pollManager';
 import { registerPollCommands } from './features/polls/commands';
+import { DecisionPollManager } from './features/decisionPolls/decisionPollManager';
 import { EventManager } from './features/events/eventManager';
 import { registerEventCommands } from './features/events/commands';
 import { GalleryManager } from './features/gallery/galleryManager';
@@ -50,6 +51,7 @@ async function main(): Promise<void> {
   const featureManager = new FeatureManager();
   const flowEngine = new FlowEngine(transport);
   const pollManager = new PollManager();
+  const decisionPollManager = new DecisionPollManager();
   const eventManager = new EventManager();
   const galleryManager = new GalleryManager(config);
   const moderationManager = new ModerationManager();
@@ -58,7 +60,7 @@ async function main(): Promise<void> {
   const knownAccounts = new KnownAccountService();
 
   registerHelpCommand(router);
-  registerOwnerCommands(router, ownerManager);
+  registerOwnerCommands(router, ownerManager, decisionPollManager);
   registerSubownerCommands(router, subownerManager);
   registerAccessCommands(router, accessManager);
   registerPermissionCommands(router, permissionManager);
@@ -141,11 +143,19 @@ async function main(): Promise<void> {
         message,
         commandRouter: router,
         flowLookup: flowEngine,
+        decisionPolls: decisionPollManager,
+        onDecisionPollLock: async (lock) => {
+          await ownerManager.handleDecisionPollLock(lock, transport);
+        },
         transport
       });
     },
     onPollVote: async (vote) => {
-      if (await ownerManager.handleDecisionPollVote(vote, transport)) {
+      const decision = await decisionPollManager.observeVote(vote, transport);
+      if (decision.handled) {
+        if (decision.locked) {
+          await ownerManager.handleDecisionPollLock(decision.lock, transport);
+        }
         return;
       }
       await pollManager.recordVote(vote);

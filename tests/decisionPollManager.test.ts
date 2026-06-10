@@ -1,0 +1,319 @@
+import { describe, expect, it } from 'vitest';
+import { DecisionPollStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
+import type { AuditLogger, AuditRecordInput } from '../src/audit/auditLog';
+import { DecisionPollManager } from '../src/features/decisionPolls/decisionPollManager';
+import { MockTransportAdapter, type PollVoteUpdate } from '../src/wa/transportTypes';
+
+describe('DecisionPollManager', () => {
+  it('numbers entries and splits continuation polls when a prompt exceeds the per-poll option limit', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter();
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose options',
+      options: numberedOptions(12),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.MULTIPLE,
+      minSelections: 2,
+      maxSelections: 3,
+      maxOptionsPerPoll: 5
+    }, transport);
+
+    expect(prompt.messageIds).toEqual(['mock-poll-1', 'mock-poll-2', 'mock-poll-3']);
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'owner@c.us',
+        kind: 'poll',
+        payload: {
+          question: 'Choose options',
+          options: ['1) Option 1', '2) Option 2', '3) Option 3', '4) Option 4', '5) Option 5'],
+          config: { allowMultipleAnswers: true }
+        }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'poll',
+        payload: {
+          question: 'Continuation',
+          options: ['6) Option 6', '7) Option 7', '8) Option 8', '9) Option 9', '10) Option 10'],
+          config: { allowMultipleAnswers: true }
+        }
+      },
+      {
+        chatId: 'owner@c.us',
+        kind: 'poll',
+        payload: {
+          question: 'Continuation',
+          options: ['11) Option 11', '12) Option 12'],
+          config: { allowMultipleAnswers: true }
+        }
+      }
+    ]);
+  });
+
+  it('treats quoted numeric replies as decision selections', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose options',
+      options: numberedOptions(12),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.MULTIPLE,
+      minSelections: 3,
+      maxSelections: 3,
+      maxOptionsPerPoll: 5
+    }, transport);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: 'mock-poll-1',
+      voterWid: 'owner@c.us',
+      body: '2, 7 and 12',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        selectedOptions: [
+          { id: 'o2', label: 'Option 2', number: 2 },
+          { id: 'o7', label: 'Option 7', number: 7 },
+          { id: 'o12', label: 'Option 12', number: 12 }
+        ]
+      }
+    });
+    expect(fixture.decisionPolls[0]).toMatchObject({
+      status: DecisionPollStatus.LOCKED,
+      lockedByWid: 'owner@c.us',
+      lockedOptionIdsJson: ['o2', 'o7', 'o12'],
+      lockedOptionLabelsJson: ['Option 2', 'Option 7', 'Option 12']
+    });
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      chatId: 'owner@c.us',
+      kind: 'text',
+      payload: {
+        text: 'Decision locked: owner@c.us locked choices Option 2, Option 7, Option 12.',
+        options: { quotedMessageId: 'mock-poll-1' }
+      }
+    });
+  });
+
+  it('rejects multiple choices for a single-choice decision poll', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(3),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: 'mock-poll-1',
+      voterWid: 'owner@c.us',
+      body: '1 / 2',
+      transport
+    });
+
+    expect(result).toEqual({ handled: true, locked: false, reason: 'invalid_selection' });
+    expect(fixture.decisionPolls[0]?.status).toBe(DecisionPollStatus.OPEN);
+  });
+
+  it('can reconcile missed WhatsApp poll vote events from transport readback', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter();
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(3),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+    await transport.injectPollVote(pollVote(prompt.messageIds[0] ?? '', 'owner@c.us', '2) Option 2', 2));
+
+    const results = await fixture.manager.reconcile(prompt.decisionPollId, transport);
+
+    expect(results).toMatchObject([
+      {
+        handled: true,
+        locked: true,
+        lock: {
+          selectedOptions: [{ id: 'o2', label: 'Option 2', number: 2 }]
+        }
+      }
+    ]);
+  });
+});
+
+function createDecisionPollFixture() {
+  const decisionPolls: any[] = [];
+  const messages: any[] = [];
+  const votes: any[] = [];
+  const auditRecords: AuditRecordInput[] = [];
+  let decisionPollSequence = 1;
+  let messageSequence = 1;
+  let voteSequence = 1;
+
+  const db: any = {
+    decisionPoll: {
+      create: async (args: any) => {
+        const row = {
+          id: `decision-poll-${decisionPollSequence}`,
+          status: DecisionPollStatus.OPEN,
+          createdAt: new Date('2026-06-10T00:00:00.000Z'),
+          expiresAt: null,
+          lockedByWid: null,
+          lockedAt: null,
+          lockedOptionIdsJson: null,
+          lockedOptionLabelsJson: null,
+          ...args.data
+        };
+        decisionPollSequence += 1;
+        decisionPolls.push(row);
+        return row;
+      },
+      updateMany: async (args: any) => {
+        const rows = decisionPolls.filter((row) => {
+          const where = args.where ?? {};
+          return (!where.id || row.id === where.id) && (!where.status || row.status === where.status);
+        });
+        for (const row of rows) {
+          Object.assign(row, args.data);
+        }
+        return { count: rows.length };
+      },
+      findUnique: async (args: any) => {
+        const row = decisionPolls.find((poll) => poll.id === args.where.id);
+        if (!row) {
+          return null;
+        }
+        return withDecisionPollIncludes(row, args.include);
+      },
+      findFirst: async (args: any) => {
+        const row = decisionPolls.find((poll) => {
+          const where = args.where ?? {};
+          return (
+            (!where.purpose || poll.purpose === where.purpose) &&
+            (!where.subjectId || poll.subjectId === where.subjectId) &&
+            (!where.status || poll.status === where.status)
+          );
+        });
+        return row ? withDecisionPollIncludes(row, args.include) : null;
+      }
+    },
+    decisionPollMessage: {
+      create: async (args: any) => {
+        const row = {
+          id: `decision-poll-message-${messageSequence}`,
+          createdAt: new Date('2026-06-10T00:00:00.000Z'),
+          ...args.data
+        };
+        messageSequence += 1;
+        messages.push(row);
+        return row;
+      },
+      findUnique: async (args: any) => {
+        const row = messages.find((message) => message.pollWaMsgId === args.where.pollWaMsgId || message.id === args.where.id);
+        if (!row) {
+          return null;
+        }
+        return {
+          ...row,
+          ...(args.include?.decisionPoll ? { decisionPoll: decisionPolls.find((poll) => poll.id === row.decisionPollId) } : {})
+        };
+      },
+      findMany: async (args: any) => messages
+        .filter((message) => !args.where?.decisionPollId || message.decisionPollId === args.where.decisionPollId)
+        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
+    },
+    decisionPollVote: {
+      create: async (args: any) => {
+        const row = {
+          id: `decision-poll-vote-${voteSequence}`,
+          observedAt: new Date('2026-06-10T00:00:00.000Z'),
+          ...args.data
+        };
+        voteSequence += 1;
+        votes.push(row);
+        return row;
+      },
+      upsert: async (args: any) => {
+        const where = args.where.decisionPollMessageId_voterWid;
+        const existing = votes.find((vote) => (
+          vote.decisionPollMessageId === where.decisionPollMessageId &&
+          vote.voterWid === where.voterWid
+        ));
+        if (existing) {
+          Object.assign(existing, args.update);
+          return existing;
+        }
+        const row = {
+          id: `decision-poll-vote-${voteSequence}`,
+          observedAt: new Date('2026-06-10T00:00:00.000Z'),
+          ...args.create
+        };
+        voteSequence += 1;
+        votes.push(row);
+        return row;
+      },
+      findMany: async (args: any) => votes
+        .filter((vote) => {
+          const where = args.where ?? {};
+          return (
+            (!where.decisionPollId || vote.decisionPollId === where.decisionPollId) &&
+            (!where.voterWid || vote.voterWid === where.voterWid)
+          );
+        })
+        .sort((left, right) => left.observedAt.getTime() - right.observedAt.getTime())
+    }
+  };
+
+  function withDecisionPollIncludes(row: any, include: any) {
+    return {
+      ...row,
+      ...(include?.messages ? { messages: messages.filter((message) => message.decisionPollId === row.id) } : {})
+    };
+  }
+
+  const audit: AuditLogger = {
+    record: async (input) => {
+      auditRecords.push(input);
+    }
+  };
+
+  return {
+    manager: new DecisionPollManager(db as PrismaClient, audit),
+    decisionPolls,
+    messages,
+    votes,
+    auditRecords
+  };
+}
+
+function numberedOptions(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `o${index + 1}`,
+    label: `Option ${index + 1}`
+  }));
+}
+
+function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, optionNumber: number): PollVoteUpdate {
+  return {
+    pollWaMsgId,
+    voterWid,
+    selectedOptions: [{ name: optionName, number: optionNumber }],
+    selectedOptionIds: [],
+    selectedOptionNames: [optionName],
+    selectedOptionNumbers: [optionNumber]
+  };
+}

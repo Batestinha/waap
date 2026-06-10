@@ -15,6 +15,10 @@ const worker = new Worker<BotJob, void, JobType>(
         logger.info({ pollId: job.data.payload.pollId }, 'poll finalization requested');
         // TODO: Resolve PollManager with transport and finalize poll safely.
         break;
+      case 'decisionPoll.reconcile':
+        logger.info({ decisionPollId: job.data.payload.decisionPollId }, 'decision poll reconciliation requested');
+        // TODO: Resolve DecisionPollManager with transport and reconcile WhatsApp poll readback.
+        break;
       case 'calendar.regenerate':
         logger.info({ scopeId: job.data.payload.scopeId }, 'calendar regeneration requested');
         // Feeds are generated on request in the MVP.

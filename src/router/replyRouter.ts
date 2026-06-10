@@ -2,6 +2,7 @@ import { parseIncomingMessage } from './commandParser';
 import type { CommandRouter } from './commandRouter';
 import { dispatchCommandResponse } from './responseDispatcher';
 import type { NormalizedMessage, TransportAdapter } from '../wa/transportTypes';
+import type { DecisionPollLock, DecisionPollManager } from '../features/decisionPolls/decisionPollManager';
 
 export interface ActiveFlowLookup {
   hasActiveFlow(message: NormalizedMessage): Promise<boolean>;
@@ -12,9 +13,26 @@ export async function routeReplyOrCommand(input: {
   message: NormalizedMessage;
   commandRouter: CommandRouter;
   flowLookup?: ActiveFlowLookup;
+  decisionPolls?: DecisionPollManager | undefined;
+  onDecisionPollLock?: ((lock: DecisionPollLock) => Promise<void> | void) | undefined;
   transport: TransportAdapter;
   scopeId?: string | undefined;
 }): Promise<void> {
+  if (input.message.quotedMsgId) {
+    const decision = await input.decisionPolls?.observeQuotedReply({
+      quotedMessageId: input.message.quotedMsgId,
+      voterWid: input.message.senderWid,
+      body: input.message.body,
+      transport: input.transport
+    });
+    if (decision?.handled) {
+      if (decision.locked) {
+        await input.onDecisionPollLock?.(decision.lock);
+      }
+      return;
+    }
+  }
+
   const hasActiveFlow = (await input.flowLookup?.hasActiveFlow(input.message)) ?? false;
   const parsed = parseIncomingMessage(input.message, { hasActiveFlow });
 

@@ -6,7 +6,8 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import { generateOtpCode, hashOtpCode, isOtpCode, otpHashMatches } from './otp';
 import { IdentityRepository } from './identityRepository';
 import { IdentityAccessService } from '../../authz/accessPlanes';
-import type { PollVoteUpdate, TransportAdapter } from '../../wa/transportTypes';
+import type { TransportAdapter } from '../../wa/transportTypes';
+import type { DecisionPollLock } from '../decisionPolls/decisionPollManager';
 
 const SESSION_MINUTES = 5;
 const SESSION_MAX_ATTEMPTS = 3;
@@ -29,6 +30,8 @@ export type NewOwnerSessionRequestResult =
   | { status: 'cooldown'; retryAfter: Date };
 
 type OwnerDecision = 'approve' | 'refuse' | 'block';
+
+export const OWNER_ONBOARDING_DECISION_PURPOSE = 'owner.onboarding';
 
 export interface ClaimSubownerResult {
   ok: boolean;
@@ -239,23 +242,6 @@ export class OwnerManager {
     };
   }
 
-  async attachDecisionPoll(sessionId: string, recipientWid: string, pollMessageId?: string): Promise<void> {
-    if (!pollMessageId) {
-      return;
-    }
-    await this.db.ownerOtpDecisionPoll.create({
-      data: {
-        sessionId,
-        recipientWid,
-        pollWaMsgId: pollMessageId
-      }
-    });
-    await this.db.ownerOtpSession.update({
-      where: { id: sessionId },
-      data: { decisionPollWaMsgId: pollMessageId }
-    });
-  }
-
   async acceptNewOwnerSession(ownerWid: string, sessionId: string): Promise<OwnerAcceptedSession | null> {
     await this.assertOwnerActor(ownerWid);
     const session = await this.activeRequestedSession(sessionId);
@@ -341,73 +327,28 @@ export class OwnerManager {
     return session.requester.wid;
   }
 
-  async handleDecisionPollVote(vote: PollVoteUpdate, transport: TransportAdapter): Promise<boolean> {
-    const decisionPoll = await this.db.ownerOtpDecisionPoll.findUnique({
-      where: { pollWaMsgId: vote.pollWaMsgId },
-      include: {
-        session: {
-          include: { requester: true }
-        }
-      }
-    });
-    const session =
-      decisionPoll?.session ??
-      (await this.db.ownerOtpSession.findFirst({
-        where: {
-          decisionPollWaMsgId: vote.pollWaMsgId
-        },
-        include: { requester: true }
-      }));
-    if (!session) {
+  async handleDecisionPollLock(lock: DecisionPollLock, transport: TransportAdapter): Promise<boolean> {
+    if (lock.purpose !== OWNER_ONBOARDING_DECISION_PURPOSE || !lock.subjectId) {
       return false;
     }
-    if (session.status !== OwnerOtpSessionStatus.ACTIVE) {
-      return true;
-    }
-
-    if (!(await this.isOwnerActor(vote.voterWid))) {
-      return true;
-    }
-
-    const selected = resolveOwnerDecision(vote);
+    const selected = resolveOwnerDecision(lock);
     if (selected === 'approve') {
-      const accepted = await this.acceptNewOwnerSession(vote.voterWid, session.id);
+      const accepted = await this.acceptNewOwnerSession(lock.voterWid, lock.subjectId);
       if (accepted) {
-        await this.sendDecisionLockNotice({
-          sessionId: session.id,
-          requesterWid: accepted.requesterWid,
-          voterWid: vote.voterWid,
-          decision: 'approve',
-          transport
-        });
         await transport.sendText(accepted.requesterWid, `OTP: ${accepted.code}\nExpires at ${accepted.expiresAt.toISOString()}.`);
       }
       return true;
     }
     if (selected === 'refuse') {
-      const requesterWid = await this.refuseNewOwnerSession(vote.voterWid, session.id);
+      const requesterWid = await this.refuseNewOwnerSession(lock.voterWid, lock.subjectId);
       if (requesterWid) {
-        await this.sendDecisionLockNotice({
-          sessionId: session.id,
-          requesterWid,
-          voterWid: vote.voterWid,
-          decision: 'refuse',
-          transport
-        });
         await transport.sendText(requesterWid, 'New owner request refused.');
       }
       return true;
     }
     if (selected === 'block') {
-      const requesterWid = await this.blockNewOwnerSession(vote.voterWid, session.id);
+      const requesterWid = await this.blockNewOwnerSession(lock.voterWid, lock.subjectId);
       if (requesterWid) {
-        await this.sendDecisionLockNotice({
-          sessionId: session.id,
-          requesterWid,
-          voterWid: vote.voterWid,
-          decision: 'block',
-          transport
-        });
         await transport.sendText(requesterWid, 'New owner request blocked.');
       }
       return true;
@@ -600,40 +541,6 @@ export class OwnerManager {
     return true;
   }
 
-  private async isOwnerActor(wid: string): Promise<boolean> {
-    try {
-      await this.assertOwnerActor(wid);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  private async sendDecisionLockNotice(input: {
-    sessionId: string;
-    requesterWid: string;
-    voterWid: string;
-    decision: OwnerDecision;
-    transport: TransportAdapter;
-  }): Promise<void> {
-    const polls = await this.db.ownerOtpDecisionPoll.findMany({
-      where: { sessionId: input.sessionId },
-      orderBy: { createdAt: 'asc' }
-    });
-    const pollByRecipient = new Map(polls.map((poll) => [poll.recipientWid, poll.pollWaMsgId]));
-    const recipients = uniqueWids([...polls.map((poll) => poll.recipientWid), ...(await this.listOwnerDecisionRecipientWids())]);
-    const text = `Owner onboarding decision locked: ${input.decision} for ${input.requesterWid} by ${input.voterWid}.`;
-
-    for (const recipientWid of recipients) {
-      const quotedMessageId = pollByRecipient.get(recipientWid);
-      await input.transport.sendText(
-        recipientWid,
-        text,
-        quotedMessageId ? { quotedMessageId } : undefined
-      );
-    }
-  }
-
   private async activeRequestedSession(sessionId: string) {
     const session = await this.db.ownerOtpSession.findUnique({
       where: { id: sessionId },
@@ -653,12 +560,8 @@ export class OwnerManager {
   }
 }
 
-function stripPollOptionNumber(name: string): string {
-  return name.trim().replace(/^\d+[).:-]\s+/, '');
-}
-
-function resolveOwnerDecision(vote: PollVoteUpdate): OwnerDecision | null {
-  const selected = stripPollOptionNumber(vote.selectedOptionNames[0] ?? '').toLowerCase();
+function resolveOwnerDecision(lock: DecisionPollLock): OwnerDecision | null {
+  const selected = lock.selectedOptions[0]?.id ?? lock.selectedOptions[0]?.label.toLowerCase();
   if (selected === 'approve' || selected === 'accept') {
     return 'approve';
   }
@@ -668,17 +571,7 @@ function resolveOwnerDecision(vote: PollVoteUpdate): OwnerDecision | null {
   if (selected === 'block') {
     return 'block';
   }
-
-  switch (vote.selectedOptionNumbers[0]) {
-    case 1:
-      return 'approve';
-    case 2:
-      return 'refuse';
-    case 3:
-      return 'block';
-    default:
-      return null;
-  }
+  return null;
 }
 
 function addMinutes(date: Date, minutes: number): Date {

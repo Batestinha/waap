@@ -128,8 +128,8 @@ Subowner onboarding is an owner-approved authentication session:
 
 1. A known WhatsApp contact sends `/om new-owner` to the bot.
 2. The bot creates a 5-minute `OwnerOtpSession` with 3 allowed OTP attempts unless the requester is blocked, already has an active session, or is inside the per-account request cooldown.
-3. The bot sends the bound owner account and all active subowners a non-multi infrastructure poll titled `New subowner authentication session started by <wid>` with `Approve`, `Refuse`, and `Block` options. The deterministic controls are `/om accept sessionId`, `/om refuse sessionId`, and `/om block sessionId`.
-4. The first valid bound-owner or active-subowner poll decision locks the session. Later visual changes to any copy of the poll are ignored. The bot replies to all owner recipients with the locked choice.
+3. The bot creates a single-choice `DecisionPoll` for the bound owner account and all active subowners titled `New subowner authentication session started by <wid>` with `Approve`, `Refuse`, and `Block` options. The deterministic controls are `/om accept sessionId`, `/om refuse sessionId`, and `/om block sessionId`.
+4. The first valid bound-owner or active-subowner decision locks the session. Later visual changes to any copy of the poll are ignored. The bot replies to all owner recipients with the locked choice.
 5. On approve, the bot sends the generated OTP directly to the requester.
 6. If the caller replies with the correct OTP before expiry and within the attempt limit, the caller becomes an active subowner.
 
@@ -155,7 +155,16 @@ RBAC roles include `subowner`, `scope_admin`, `group_sudoer`, `event_manager`, `
 
 Poll records are stored in the database, sent through the adapter when supported, and vote updates are ingested into `WaPollVote`. Poll finalization has a BullMQ job type; manual result entry remains a TODO fallback.
 
-All poll options are numbered at send time, including both user-facing polls and bot infrastructure polls. Legitimate polls remain mutable and are recorded as vote state. Bot infrastructure polls, such as owner authentication approval, are one-shot choice surfaces: the first consumed decision locks the action, later visual changes to the WhatsApp poll are ignored, and the bot announces the locked choice to the affected owner recipients.
+`DecisionPoll` is the default bot-owned human prompt primitive. Use it when the bot needs one or more humans to choose option(s) and then commit a system action. Regular `/poll` remains the mutable user-facing poll surface for result capture and finalization.
+
+DecisionPoll rules:
+
+- Entries are always numbered and stored with stable option IDs.
+- Callers choose `SINGLE` or `MULTIPLE`, plus optional min/max selection counts.
+- If there are more options than allowed in one WhatsApp poll, the logical DecisionPoll is split into multiple physical polls. Polls after the first use the title `Continuation`.
+- WhatsApp poll selections, readback reconciliation, and quoted text replies containing option numbers are equivalent inputs. Quoted numeric replies accept generous separators such as spaces, commas, semicolons, slashes, pipes, plus signs, ampersands, and `and`.
+- The first valid eligible voter selection that satisfies the selection rule locks the DecisionPoll. Later vote changes are ignored.
+- After lock, the bot echoes the locked choice(s) in each recipient chat, quoting the relevant poll message where possible. Feature-specific side effects run downstream from the locked DecisionPoll result.
 
 `/event plan` starts a poll/text-backed planning flow. `/event calendar` and `/event export-ics` create secret-token ICS feeds. Subscribe to:
 
@@ -180,7 +189,7 @@ Tags are bot-owned scoped metadata with assignment, revocation, search, expiry f
 
 ## Jobs And Outbox
 
-BullMQ job types are `poll.finalize`, `calendar.regenerate`, `piwigo.upload`, `outbox.send`, and `group.capabilityCheck`. Run workers separately:
+BullMQ job types are `poll.finalize`, `decisionPoll.reconcile`, `calendar.regenerate`, `piwigo.upload`, `outbox.send`, and `group.capabilityCheck`. Run workers separately:
 
 ```bash
 npm run worker

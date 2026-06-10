@@ -76,6 +76,13 @@ enum PollStatus {
   FINALIZED
 }
 
+enum DecisionPollStatus {
+  OPEN
+  LOCKED
+  CANCELLED
+  EXPIRED
+}
+
 enum EventStatus {
   DRAFT
   ACTIVE
@@ -183,7 +190,6 @@ model OwnerOtpSession {
   status              OwnerOtpSessionStatus @default(ACTIVE)
   purpose             OtpPurpose
   otpHash             String?
-  decisionPollWaMsgId String?
   attempts            Int                   @default(0)
   maxAttempts         Int                   @default(3)
   expiresAt           DateTime
@@ -192,22 +198,9 @@ model OwnerOtpSession {
   createdAt           DateTime              @default(now())
   requester           WaIdentity            @relation(fields: [requesterIdentityId], references: [id], onDelete: Cascade)
   onboardingBlocks    OwnerOnboardingBlock[]
-  decisionPolls       OwnerOtpDecisionPoll[]
 
   @@index([requesterIdentityId, status, expiresAt])
   @@index([status, expiresAt])
-}
-
-model OwnerOtpDecisionPoll {
-  id           String          @id @default(cuid())
-  sessionId    String
-  pollWaMsgId  String          @unique
-  recipientWid String
-  createdAt    DateTime        @default(now())
-  session      OwnerOtpSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-
-  @@index([sessionId])
-  @@index([recipientWid])
 }
 
 model OwnerOnboardingBlock {
@@ -522,6 +515,63 @@ model WaPollVote {
   updatedAt             DateTime @updatedAt
 
   @@unique([pollWaMsgId, voterWid])
+  @@index([voterWid])
+}
+
+model DecisionPoll {
+  id                String               @id @default(cuid())
+  purpose           String
+  subjectType       String?
+  subjectId         String?
+  question          String
+  optionsJson       Json
+  eligibleVoterWidsJson Json?
+  selectionRule     PollSelectionRule   @default(SINGLE)
+  minSelections     Int                 @default(1)
+  maxSelections     Int?
+  status            DecisionPollStatus   @default(OPEN)
+  expiresAt         DateTime?
+  lockedOptionIdsJson Json?
+  lockedOptionLabelsJson Json?
+  lockedByWid       String?
+  lockedAt          DateTime?
+  createdAt         DateTime             @default(now())
+  messages          DecisionPollMessage[]
+  votes             DecisionPollVote[]
+
+  @@index([purpose, subjectId, status])
+  @@index([status, expiresAt])
+}
+
+model DecisionPollMessage {
+  id             String       @id @default(cuid())
+  decisionPollId String
+  chatId         String
+  pollWaMsgId    String       @unique
+  createdAt      DateTime     @default(now())
+  decisionPoll   DecisionPoll @relation(fields: [decisionPollId], references: [id], onDelete: Cascade)
+  votes          DecisionPollVote[]
+
+  @@index([decisionPollId])
+  @@index([chatId])
+}
+
+model DecisionPollVote {
+  id                         String               @id @default(cuid())
+  decisionPollId             String
+  decisionPollMessageId      String?
+  voterWid                   String
+  selectedOptionIdsJson      Json
+  selectedOptionNamesJson    Json
+  selectedOptionNumbersJson  Json
+  source                     String               @default("event")
+  observedAt                 DateTime             @default(now())
+  decisionPoll               DecisionPoll         @relation(fields: [decisionPollId], references: [id], onDelete: Cascade)
+  decisionPollMessage        DecisionPollMessage? @relation(fields: [decisionPollMessageId], references: [id], onDelete: SetNull)
+
+  @@unique([decisionPollMessageId, voterWid])
+  @@index([decisionPollId, voterWid])
+  @@index([decisionPollMessageId])
   @@index([voterWid])
 }
 

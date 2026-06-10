@@ -112,6 +112,7 @@ export interface TransportAdapter {
     options: string[],
     config?: SendPollConfig
   ): Promise<OutboundSendResult>;
+  getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
   getCurrentBotWid(): Promise<string>;
@@ -130,6 +131,7 @@ export interface TransportAdapter {
 export class MockTransportAdapter implements TransportAdapter {
   private handlers: TransportEventHandlers = {};
   private sent: Array<{ chatId: string; kind: string; payload: unknown }> = [];
+  private pollVotes = new Map<string, PollVoteUpdate[]>();
 
   constructor(
     private readonly botWid = 'bot@mock',
@@ -155,17 +157,26 @@ export class MockTransportAdapter implements TransportAdapter {
   }
 
   async injectPollVote(vote: PollVoteUpdate): Promise<void> {
+    const existing = this.pollVotes.get(vote.pollWaMsgId) ?? [];
+    this.pollVotes.set(vote.pollWaMsgId, [
+      ...existing.filter((row) => row.voterWid !== vote.voterWid),
+      vote
+    ]);
     await this.handlers.onPollVote?.(vote);
   }
 
-  async sendText(chatId: string, text: string): Promise<OutboundSendResult> {
-    this.sent.push({ chatId, kind: 'text', payload: { text } });
+  async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
+    this.sent.push({ chatId, kind: 'text', payload: { text, options } });
     return { messageId: `mock-text-${this.sent.length}` };
   }
 
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
     this.sent.push({ chatId, kind: 'poll', payload: { question, options, config } });
     return { messageId: `mock-poll-${this.sent.length}` };
+  }
+
+  async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
+    return this.pollVotes.get(pollWaMsgId) ?? [];
   }
 
   async sendDocument(chatId: string, file: TransportFile): Promise<OutboundSendResult> {

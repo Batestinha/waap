@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OtpPurpose, OwnerOtpSessionStatus, type PrismaClient } from '@prisma/client';
+import { OtpPurpose, OwnerOtpSessionStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../src/config';
 import type { AuditLogger, AuditRecordInput } from '../src/audit/auditLog';
 import { OwnerManager } from '../src/features/ownerManager/ownerManager';
-import { MockTransportAdapter, type PollVoteUpdate } from '../src/wa/transportTypes';
+import { MockTransportAdapter } from '../src/wa/transportTypes';
 
 const NOW = new Date('2026-06-09T12:00:00.000Z');
 
@@ -21,7 +21,6 @@ interface FakeOwnerOtpSession {
   status: OwnerOtpSessionStatus;
   purpose: OtpPurpose;
   otpHash: string | null;
-  decisionPollWaMsgId: string | null;
   attempts: number;
   maxAttempts: number;
   expiresAt: Date;
@@ -48,14 +47,6 @@ interface FakeSubowner {
   status: 'ACTIVE' | 'REVOKED';
   createdAt: Date;
   identity: FakeIdentity;
-}
-
-interface FakeOwnerOtpDecisionPoll {
-  id: string;
-  sessionId: string;
-  pollWaMsgId: string;
-  recipientWid: string;
-  createdAt: Date;
 }
 
 interface FakeBotInstance {
@@ -153,44 +144,44 @@ describe('OwnerManager owner onboarding gate', () => {
     await expect(fixture.manager.listOwnerDecisionRecipientWids()).resolves.toEqual(['owner@c.us', 'subowner@c.us']);
   });
 
-  it('locks the first valid owner decision poll vote and sends the OTP to the requester', async () => {
+  it('applies a generic owner onboarding decision lock and sends the OTP to the requester', async () => {
     const fixture = createOwnerManagerFixture();
     fixture.addSubowner('subowner@c.us');
     const requested = await fixture.manager.requestNewOwnerSession('requester@c.us');
     if (requested.status !== 'created') {
       throw new Error('expected created session');
     }
-    await fixture.manager.attachDecisionPoll(requested.session.sessionId, 'owner@c.us', 'poll-owner');
-    await fixture.manager.attachDecisionPoll(requested.session.sessionId, 'subowner@c.us', 'poll-subowner');
 
     const transport = new MockTransportAdapter();
-    await expect(fixture.manager.handleDecisionPollVote(pollVote('poll-subowner', 'subowner@c.us', 'Approve', 1), transport)).resolves.toBe(true);
+    await expect(fixture.manager.handleDecisionPollLock({
+      decisionPollId: 'decision-poll-1',
+      purpose: 'owner.onboarding',
+      subjectType: 'OwnerOtpSession',
+      subjectId: requested.session.sessionId,
+      voterWid: 'subowner@c.us',
+      selectedOptions: [{ id: 'approve', label: 'Approve', number: 1 }],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport)).resolves.toBe(true);
 
     expect(fixture.sessions[0]?.status).toBe(OwnerOtpSessionStatus.ACCEPTED);
-    expect(transport.sentMessages).toHaveLength(3);
+    expect(transport.sentMessages).toHaveLength(1);
     expect(transport.sentMessages[0]).toMatchObject({
-      chatId: 'owner@c.us',
-      kind: 'text',
-      payload: {
-        text: 'Owner onboarding decision locked: approve for requester@c.us by subowner@c.us.'
-      }
-    });
-    expect(transport.sentMessages[1]).toMatchObject({
-      chatId: 'subowner@c.us',
-      kind: 'text',
-      payload: {
-        text: 'Owner onboarding decision locked: approve for requester@c.us by subowner@c.us.'
-      }
-    });
-    expect(transport.sentMessages[2]).toMatchObject({
       chatId: 'requester@c.us',
       kind: 'text'
     });
-    expect((transport.sentMessages[2]?.payload as { text: string }).text).toMatch(/^OTP: \d{9}\nExpires at 2026-06-09T12:05:00.000Z\.$/);
+    expect((transport.sentMessages[0]?.payload as { text: string }).text).toMatch(/^OTP: \d{9}\nExpires at 2026-06-09T12:05:00.000Z\.$/);
 
-    await fixture.manager.handleDecisionPollVote(pollVote('poll-owner', 'owner@c.us', 'Block', 3), transport);
+    await fixture.manager.handleDecisionPollLock({
+      decisionPollId: 'decision-poll-1',
+      purpose: 'owner.onboarding',
+      subjectType: 'OwnerOtpSession',
+      subjectId: requested.session.sessionId,
+      voterWid: 'owner@c.us',
+      selectedOptions: [{ id: 'block', label: 'Block', number: 3 }],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
 
-    expect(transport.sentMessages).toHaveLength(3);
+    expect(transport.sentMessages).toHaveLength(1);
     expect(fixture.blocks).toHaveLength(0);
   });
 
@@ -239,12 +230,10 @@ function createOwnerManagerFixture() {
   const sessions: FakeOwnerOtpSession[] = [];
   const blocks: FakeOwnerOnboardingBlock[] = [];
   const subowners: FakeSubowner[] = [];
-  const decisionPolls: FakeOwnerOtpDecisionPoll[] = [];
   const auditRecords: AuditRecordInput[] = [];
   let identitySequence = 1;
   let sessionSequence = 1;
   let blockSequence = 1;
-  let decisionPollSequence = 1;
 
   function ensureIdentity(wid: string, displayName?: string | null): FakeIdentity {
     const existing = identities.find((identity) => identity.wid === wid);
@@ -337,7 +326,6 @@ function createOwnerManagerFixture() {
           status: OwnerOtpSessionStatus.ACTIVE,
           purpose: args.data.purpose,
           otpHash: null,
-          decisionPollWaMsgId: null,
           attempts: 0,
           maxAttempts: args.data.maxAttempts,
           expiresAt: args.data.expiresAt,
@@ -380,34 +368,6 @@ function createOwnerManagerFixture() {
         }
         return { count: rows.length };
       }
-    },
-    ownerOtpDecisionPoll: {
-      create: async (args: any) => {
-        const decisionPoll = {
-          id: `decision-poll-${decisionPollSequence}`,
-          sessionId: args.data.sessionId,
-          pollWaMsgId: args.data.pollWaMsgId,
-          recipientWid: args.data.recipientWid,
-          createdAt: new Date()
-        };
-        decisionPollSequence += 1;
-        decisionPolls.push(decisionPoll);
-        return decisionPoll;
-      },
-      findUnique: async (args: any) => {
-        const decisionPoll = decisionPolls.find((row) => row.pollWaMsgId === args.where.pollWaMsgId);
-        if (!decisionPoll) {
-          return null;
-        }
-        const session = sessions.find((row) => row.id === decisionPoll.sessionId);
-        return {
-          ...decisionPoll,
-          ...(args.include?.session && session ? { session: sessionWithRequester(session) } : {})
-        };
-      },
-      findMany: async (args: any) => decisionPolls
-        .filter((row) => !args.where?.sessionId || row.sessionId === args.where.sessionId)
-        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
     },
     ownerOnboardingBlock: {
       findFirst: async (args: any) => {
@@ -469,7 +429,7 @@ function createOwnerManagerFixture() {
   };
   const manager = new OwnerManager(testConfig(), db as PrismaClient, audit);
 
-  return { manager, identities, sessions, blocks, subowners, decisionPolls, auditRecords, addSubowner };
+  return { manager, identities, sessions, blocks, subowners, auditRecords, addSubowner };
 }
 
 function createBotReadyFixture(input: {
@@ -556,17 +516,6 @@ function createBotReadyFixture(input: {
   const manager = new OwnerManager({ ...testConfig(), ...input.config }, db as PrismaClient, audit);
 
   return { manager, identities, botInstances, accessRecords, auditRecords };
-}
-
-function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, optionNumber: number): PollVoteUpdate {
-  return {
-    pollWaMsgId,
-    voterWid,
-    selectedOptions: [{ name: optionName, number: optionNumber }],
-    selectedOptionIds: [],
-    selectedOptionNames: [optionName],
-    selectedOptionNumbers: [optionNumber]
-  };
 }
 
 function testConfig(): AppConfig {

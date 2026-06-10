@@ -10,6 +10,7 @@ import type {
   KnownContact,
   KnownGroup,
   OutboundSendResult,
+  PollVoteUpdate,
   ScheduledEventInput,
   SendPollConfig,
   SendTextOptions,
@@ -27,6 +28,7 @@ type WhatsappClientLike = {
   getContacts?(): Promise<any[]>;
   getChatById(chatId: string): Promise<any>;
   getContactById?(contactId: string): Promise<any>;
+  getPollVotes?(messageId: string): Promise<any[]>;
   info?: {
     wid?: {
       _serialized?: string;
@@ -111,6 +113,20 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       : `${question}\n\n${numberedOptions.join('\n')}`;
     const sent = await this.requireClient().sendMessage(chatId, pollContent);
     return { messageId: sent?.id?._serialized };
+  }
+
+  async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
+    const client = this.requireClient();
+    const votes = client.getPollVotes
+      ? await client.getPollVotes(pollWaMsgId)
+      : await this.messageCache.get(pollWaMsgId)?.getPollVotes?.();
+    if (!Array.isArray(votes)) {
+      return [];
+    }
+    return votes.flatMap((vote) => {
+      const normalized = normalizePollVote(vote);
+      return normalized ? [normalized] : [];
+    });
   }
 
   async sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult> {

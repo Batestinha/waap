@@ -1,9 +1,15 @@
+import { PollSelectionRule } from '@prisma/client';
 import type { CommandRouter } from '../../router/commandRouter';
 import type { NormalizedMessage, TransportAdapter } from '../../wa/transportTypes';
+import type { DecisionPollManager } from '../decisionPolls/decisionPollManager';
 import { isOtpCode } from './otp';
-import type { OwnerManager } from './ownerManager';
+import { OWNER_ONBOARDING_DECISION_PURPOSE, type OwnerManager } from './ownerManager';
 
-export function registerOwnerCommands(router: CommandRouter, ownerManager: OwnerManager): void {
+export function registerOwnerCommands(
+  router: CommandRouter,
+  ownerManager: OwnerManager,
+  decisionPolls: DecisionPollManager
+): void {
   router.register('om', 'new-owner', {
     plane: 'system',
     interaction: 'private_same_chat',
@@ -50,15 +56,23 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
       requesterWid: message.senderWid,
       sessionId: session.sessionId
     });
-    for (const recipientWid of ownerRecipients) {
-      const poll = await transport.sendPoll(
-        recipientWid,
-        pollQuestion,
-        ['Approve', 'Refuse', 'Block'],
-        { allowMultipleAnswers: false }
-      );
-      await ownerManager.attachDecisionPoll(session.sessionId, recipientWid, poll.messageId);
-    }
+    await decisionPolls.prompt({
+      purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
+      subjectType: 'OwnerOtpSession',
+      subjectId: session.sessionId,
+      question: pollQuestion,
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'refuse', label: 'Refuse' },
+        { id: 'block', label: 'Block' }
+      ],
+      recipientWids: ownerRecipients,
+      eligibleVoterWids: ownerRecipients,
+      selectionRule: PollSelectionRule.SINGLE,
+      minSelections: 1,
+      maxSelections: 1,
+      expiresAt: session.expiresAt
+    }, transport);
     return { handled: true, text: 'Request sent to the owners for approval.' };
   });
 
@@ -80,12 +94,22 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     if (!sessionId) {
       return { handled: true, text: 'Usage: /om accept sessionId' };
     }
-    const accepted = await ownerManager.acceptNewOwnerSession(message.senderWid, sessionId);
-    if (!accepted) {
+    const result = await decisionPolls.lockBySubject({
+      purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
+      subjectId: sessionId,
+      voterWid: message.senderWid,
+      optionIds: ['approve'],
+      transport,
+      source: 'command'
+    });
+    if (!result.handled) {
       return { handled: true, text: 'No active session matched that ID.' };
     }
-    await transport.sendText(accepted.requesterWid, `OTP: ${accepted.code}\nExpires at ${accepted.expiresAt.toISOString()}.`);
-    return { handled: true, text: `Approved ${accepted.requesterWid}. OTP sent to requester.` };
+    if (!result.locked) {
+      return { handled: true, text: 'That owner authentication session is no longer awaiting a decision.' };
+    }
+    await ownerManager.handleDecisionPollLock(result.lock, transport);
+    return { handled: true, text: 'Approved. OTP sent to requester.' };
   });
 
   router.register('om', 'refuse', {
@@ -106,12 +130,22 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     if (!sessionId) {
       return { handled: true, text: 'Usage: /om refuse sessionId' };
     }
-    const requesterWid = await ownerManager.refuseNewOwnerSession(message.senderWid, sessionId);
-    if (!requesterWid) {
+    const result = await decisionPolls.lockBySubject({
+      purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
+      subjectId: sessionId,
+      voterWid: message.senderWid,
+      optionIds: ['refuse'],
+      transport,
+      source: 'command'
+    });
+    if (!result.handled) {
       return { handled: true, text: 'No active session matched that ID.' };
     }
-    await transport.sendText(requesterWid, 'New owner request refused.');
-    return { handled: true, text: `Refused ${requesterWid}.` };
+    if (!result.locked) {
+      return { handled: true, text: 'That owner authentication session is no longer awaiting a decision.' };
+    }
+    await ownerManager.handleDecisionPollLock(result.lock, transport);
+    return { handled: true, text: 'Refused.' };
   });
 
   router.register('om', 'block', {
@@ -132,12 +166,22 @@ export function registerOwnerCommands(router: CommandRouter, ownerManager: Owner
     if (!sessionId) {
       return { handled: true, text: 'Usage: /om block sessionId' };
     }
-    const requesterWid = await ownerManager.blockNewOwnerSession(message.senderWid, sessionId);
-    if (!requesterWid) {
+    const result = await decisionPolls.lockBySubject({
+      purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
+      subjectId: sessionId,
+      voterWid: message.senderWid,
+      optionIds: ['block'],
+      transport,
+      source: 'command'
+    });
+    if (!result.handled) {
       return { handled: true, text: 'No active session matched that ID.' };
     }
-    await transport.sendText(requesterWid, 'New owner request blocked.');
-    return { handled: true, text: `Blocked ${requesterWid}.` };
+    if (!result.locked) {
+      return { handled: true, text: 'That owner authentication session is no longer awaiting a decision.' };
+    }
+    await ownerManager.handleDecisionPollLock(result.lock, transport);
+    return { handled: true, text: 'Blocked.' };
   });
 
   router.register('om', 'unblock', {
