@@ -3,7 +3,7 @@ import type { AppConfig } from '../../config';
 import { prisma } from '../../db/prisma';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
-import { generateOtpCode, hashOtpCode, isOtpCode, otpHashMatches } from './otp';
+import { hashOtpCode, isOtpCode, otpHashMatches } from './otp';
 import { IdentityRepository } from './identityRepository';
 import { IdentityAccessService } from '../../authz/accessPlanes';
 import type { TransportAdapter } from '../../wa/transportTypes';
@@ -19,9 +19,7 @@ export interface OwnerAuthSessionRequest {
   expiresAt: Date;
 }
 
-export interface OwnerAcceptedSession extends OwnerAuthSessionRequest {
-  code: string;
-}
+export type OwnerAcceptedSession = OwnerAuthSessionRequest;
 
 export type NewOwnerSessionRequestResult =
   | { status: 'created'; session: OwnerAuthSessionRequest }
@@ -248,24 +246,52 @@ export class OwnerManager {
     if (!session) {
       return null;
     }
-    const code = generateOtpCode();
-    const locked = await this.db.ownerOtpSession.updateMany({
-      where: { id: session.id, status: OwnerOtpSessionStatus.ACTIVE },
-      data: {
-        status: OwnerOtpSessionStatus.ACCEPTED,
-        otpHash: hashOtpCode(code, this.config.SECRET_ENCRYPTION_KEY),
-        acceptedAt: new Date()
+    const owner = await this.identities.ensureIdentity(ownerWid);
+    const now = new Date();
+    let granted = false;
+    await this.db.$transaction(async (tx) => {
+      const locked = await tx.ownerOtpSession.updateMany({
+        where: { id: session.id, status: OwnerOtpSessionStatus.ACTIVE },
+        data: {
+          status: OwnerOtpSessionStatus.COMPLETED,
+          otpHash: null,
+          acceptedAt: now,
+          completedAt: now
+        }
+      });
+      if (locked.count !== 1) {
+        return;
       }
+      granted = true;
+      await tx.subowner.upsert({
+        where: { identityId: session.requesterIdentityId },
+        create: {
+          identityId: session.requesterIdentityId,
+          grantedByIdentityId: owner.id,
+          status: 'ACTIVE'
+        },
+        update: {
+          grantedByIdentityId: owner.id,
+          status: 'ACTIVE',
+          revokedAt: null
+        }
+      });
     });
-    if (locked.count !== 1) {
+    if (!granted) {
       return null;
     }
-    await this.audit.record({
-      actorIdentityId: (await this.identities.ensureIdentity(ownerWid)).id,
-      action: 'owner.new_owner_session.accepted',
-      targetJson: { sessionId, requesterWid: session.requester.wid }
+    await this.access.rememberBotAdmin({
+      wid: session.requester.wid,
+      sourceKind: KnownAccessSourceKind.SUBOWNER,
+      sourceId: session.id
     });
-    return { sessionId, requesterWid: session.requester.wid, expiresAt: session.expiresAt, code };
+    await this.audit.record({
+      actorIdentityId: owner.id,
+      action: 'owner.new_owner_session.accepted',
+      targetJson: { sessionId, requesterWid: session.requester.wid },
+      metadataJson: { directGrant: true }
+    });
+    return { sessionId, requesterWid: session.requester.wid, expiresAt: session.expiresAt };
   }
 
   async refuseNewOwnerSession(ownerWid: string, sessionId: string): Promise<string | null> {
@@ -335,7 +361,7 @@ export class OwnerManager {
     if (selected === 'approve') {
       const accepted = await this.acceptNewOwnerSession(lock.voterWid, lock.subjectId);
       if (accepted) {
-        await transport.sendText(accepted.requesterWid, `OTP: ${accepted.code}\nExpires at ${accepted.expiresAt.toISOString()}.`);
+        await transport.sendText(accepted.requesterWid, 'Subowner request approved. You are now an active subowner.');
       }
       return true;
     }

@@ -76,7 +76,6 @@ The wrapper opens `http://127.0.0.1:3100/` by default, writes the runtime settin
 - `/whoami`
 - `/am me`, `/am inspect`, `/am sources`, `/am explain`, `/am list`, `/am refresh`, `/am refresh-contacts`
 - `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om unblock`, `/om list`, `/om revoke`
-- `/claim 123456789` or a bare `123456789` in private chat
 - `/so list`, `/so revoke`, `/so audit`
 - `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm health`, `/gm leave`
 - `/fm list`, `/fm enable`, `/fm disable`, `/fm config`, `/fm status`, `/fm test`, `/fm explain`
@@ -124,18 +123,19 @@ Use `/am me` or `/whoami` to inspect your own known type and access planes. Bot 
 
 The bound WhatsApp account is the inherent owner and bot-admin. Owner-manager commands are administrative private-chat commands.
 
-Subowner onboarding is an owner-approved authentication session:
+Subowner onboarding is an owner-approved access request:
 
 1. A known WhatsApp contact sends `/om new-owner` to the bot.
-2. The bot creates a 5-minute `OwnerOtpSession` with 3 allowed OTP attempts unless the requester is blocked, already has an active session, or is inside the per-account request cooldown.
-3. The bot creates a single-choice `DecisionPoll` for the bound owner account and all active subowners titled `New subowner authentication session started by <wid>` with `Approve`, `Refuse`, and `Block` options. The deterministic controls are `/om accept sessionId`, `/om refuse sessionId`, and `/om block sessionId`.
+2. The bot creates a 5-minute owner approval session unless the requester is blocked, already has an active session, or is inside the per-account request cooldown.
+3. The bot creates a single-choice `DecisionPoll` for the bound owner account and all active subowners with `Approve`, `Refuse`, and `Block` options. The deterministic controls are `/om accept sessionId`, `/om refuse sessionId`, and `/om block sessionId`.
 4. The first valid bound-owner or active-subowner decision locks the session. Later visual changes to any copy of the poll are ignored. The bot replies to all owner recipients with the locked choice.
-5. On approve, the bot sends the generated OTP directly to the requester.
-6. If the caller replies with the correct OTP before expiry and within the attempt limit, the caller becomes an active subowner.
+5. On approve, the requester immediately becomes an active subowner. Refuse terminates the request without granting access.
 
 `Block` durably blocks future owner-onboarding requests from that requester until `/om unblock <wid>` is used. Repeated `/om new-owner` attempts from the same requester are deduped while a session is active and throttled for 15 minutes after each owner-facing request.
 
-Use `/om list` to list active subowners, active owner-auth sessions, and blocked onboarding requesters. Use `/om revoke <wid>` to revoke an active subowner.
+Use `/om list` to list active subowners, active owner approval requests, and blocked onboarding requesters. Use `/om revoke <wid>` to revoke an active subowner.
+
+The legacy `/claim 123456789` OTP command remains only for compatibility with already-accepted OTP sessions from older deployments; new owner approvals do not issue OTPs.
 
 Subowners can also run `/so list`, `/so revoke`, and `/so audit`. Self-revocation is blocked unless the user is the last subowner and explicitly confirms. Quorum-based revocation is marked as a TODO.
 

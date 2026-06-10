@@ -22,7 +22,7 @@ export function registerOwnerCommands(
       familyOrder: 10,
       order: 10,
       usage: '/om new-owner',
-      description: 'Ask the owner to approve a new subowner OTP session.',
+      description: 'Ask the owner to approve new subowner access.',
       knownTypes: ['bot_admin', 'bot_group', 'bot_contact']
     }
   }, async ({ message, transport }) => {
@@ -40,13 +40,13 @@ export function registerOwnerCommands(
     if (result.status === 'duplicate') {
       return {
         handled: true,
-        text: `An owner authentication session is already active. Session: ${result.session.sessionId}\nExpires at ${result.session.expiresAt.toISOString()}.`
+        text: `An owner approval request is already active. Session: ${result.session.sessionId}\nExpires at ${result.session.expiresAt.toISOString()}.`
       };
     }
     if (result.status === 'cooldown') {
       return {
         handled: true,
-        text: `Please wait before requesting another owner authentication session. Try again after ${result.retryAfter.toISOString()}.`
+        text: `Please wait before requesting owner approval again. Try again after ${result.retryAfter.toISOString()}.`
       };
     }
 
@@ -89,7 +89,7 @@ export function registerOwnerCommands(
       familyOrder: 20,
       order: 10,
       usage: '/om accept sessionId',
-      description: 'Approve a pending subowner OTP session.'
+      description: 'Approve a pending subowner request.'
     }
   }, async ({ message, command, transport }) => {
     const sessionId = command.args[0];
@@ -108,10 +108,10 @@ export function registerOwnerCommands(
       return { handled: true, text: 'No active session matched that ID.' };
     }
     if (!result.locked) {
-      return { handled: true, text: 'That owner authentication session is no longer awaiting a decision.' };
+      return { handled: true, text: 'That owner approval request is no longer awaiting a decision.' };
     }
     await onDecisionPollLock(result.lock, transport);
-    return { handled: true, text: 'Approved. OTP sent to requester.' };
+    return { handled: true, text: 'Approved. Requester is now an active subowner.' };
   });
 
   router.register('om', 'refuse', {
@@ -125,7 +125,7 @@ export function registerOwnerCommands(
       familyOrder: 20,
       order: 20,
       usage: '/om refuse sessionId',
-      description: 'Refuse a pending subowner OTP session.'
+      description: 'Refuse a pending subowner request.'
     }
   }, async ({ message, command, transport }) => {
     const sessionId = command.args[0];
@@ -144,7 +144,7 @@ export function registerOwnerCommands(
       return { handled: true, text: 'No active session matched that ID.' };
     }
     if (!result.locked) {
-      return { handled: true, text: 'That owner authentication session is no longer awaiting a decision.' };
+      return { handled: true, text: 'That owner approval request is no longer awaiting a decision.' };
     }
     await onDecisionPollLock(result.lock, transport);
     return { handled: true, text: 'Refused.' };
@@ -161,7 +161,7 @@ export function registerOwnerCommands(
       familyOrder: 20,
       order: 30,
       usage: '/om block sessionId',
-      description: 'Block a pending subowner OTP requester.'
+      description: 'Block a pending subowner requester.'
     }
   }, async ({ message, command, transport }) => {
     const sessionId = command.args[0];
@@ -180,7 +180,7 @@ export function registerOwnerCommands(
       return { handled: true, text: 'No active session matched that ID.' };
     }
     if (!result.locked) {
-      return { handled: true, text: 'That owner authentication session is no longer awaiting a decision.' };
+      return { handled: true, text: 'That owner approval request is no longer awaiting a decision.' };
     }
     await onDecisionPollLock(result.lock, transport);
     return { handled: true, text: 'Blocked.' };
@@ -217,11 +217,11 @@ export function registerOwnerCommands(
       familyOrder: 20,
       order: 40,
       usage: '/om list',
-      description: 'List active subowners and owner-auth sessions.'
+      description: 'List active subowners and owner approval requests.'
     }
   }, async () => {
     const rows = await ownerManager.listOwnerState();
-    return { handled: true, text: rows.length ? rows.join('\n') : 'No active subowners or owner authentication sessions.' };
+    return { handled: true, text: rows.length ? rows.join('\n') : 'No active subowners or owner approval requests.' };
   });
 
   router.register('om', 'revoke', {
@@ -296,7 +296,7 @@ export function buildOwnerDecisionPollQuestion(input: {
   sessionId: string;
 }): string {
   return [
-    'New subowner authentication session',
+    'New subowner approval request',
     `Requester: ${input.requesterLabel}`,
     `WID: ${input.requesterWid}`,
     `Session: ${input.sessionId}`,

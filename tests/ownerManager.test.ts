@@ -44,7 +44,9 @@ interface FakeOwnerOnboardingBlock {
 
 interface FakeSubowner {
   identityId: string;
+  grantedByIdentityId: string | null;
   status: 'ACTIVE' | 'REVOKED';
+  revokedAt: Date | null;
   createdAt: Date;
   identity: FakeIdentity;
 }
@@ -144,7 +146,7 @@ describe('OwnerManager owner onboarding gate', () => {
     await expect(fixture.manager.listOwnerDecisionRecipientWids()).resolves.toEqual(['owner@c.us', 'subowner@c.us']);
   });
 
-  it('applies a generic owner onboarding decision lock and sends the OTP to the requester', async () => {
+  it('applies a generic owner onboarding decision lock and grants subowner access', async () => {
     const fixture = createOwnerManagerFixture();
     fixture.addSubowner('subowner@c.us');
     const requested = await fixture.manager.requestNewOwnerSession('requester@c.us');
@@ -163,13 +165,36 @@ describe('OwnerManager owner onboarding gate', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport)).resolves.toBe(true);
 
-    expect(fixture.sessions[0]?.status).toBe(OwnerOtpSessionStatus.ACCEPTED);
+    expect(fixture.sessions[0]).toMatchObject({
+      status: OwnerOtpSessionStatus.COMPLETED,
+      requesterIdentityId: 'identity-2',
+      otpHash: null
+    });
+    expect(fixture.subowners).toEqual([
+      expect.objectContaining({ identityId: 'identity-1', status: 'ACTIVE' }),
+      expect.objectContaining({ identityId: 'identity-2', grantedByIdentityId: 'identity-1', status: 'ACTIVE' })
+    ]);
+    expect(fixture.accessRecords).toEqual([
+      expect.objectContaining({
+        identityId: 'identity-2',
+        plane: 'BOT_ADMIN',
+        sourceKind: 'SUBOWNER',
+        sourceId: requested.session.sessionId,
+        active: true
+      })
+    ]);
     expect(transport.sentMessages).toHaveLength(1);
     expect(transport.sentMessages[0]).toMatchObject({
       chatId: 'requester@c.us',
-      kind: 'text'
+      kind: 'text',
+      payload: { text: 'Subowner request approved. You are now an active subowner.' }
     });
-    expect((transport.sentMessages[0]?.payload as { text: string }).text).toMatch(/^OTP: \d{9}\nExpires at 2026-06-09T12:05:00.000Z\.$/);
+    expect(fixture.auditRecords).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        action: 'owner.new_owner_session.accepted',
+        metadataJson: { directGrant: true }
+      })
+    ]));
 
     await fixture.manager.handleDecisionPollLock({
       decisionPollId: 'decision-poll-1',
@@ -230,10 +255,12 @@ function createOwnerManagerFixture() {
   const sessions: FakeOwnerOtpSession[] = [];
   const blocks: FakeOwnerOnboardingBlock[] = [];
   const subowners: FakeSubowner[] = [];
+  const accessRecords: any[] = [];
   const auditRecords: AuditRecordInput[] = [];
   let identitySequence = 1;
   let sessionSequence = 1;
   let blockSequence = 1;
+  let accessRecordSequence = 1;
 
   function ensureIdentity(wid: string, displayName?: string | null): FakeIdentity {
     const existing = identities.find((identity) => identity.wid === wid);
@@ -268,7 +295,9 @@ function createOwnerManagerFixture() {
     const identity = ensureIdentity(wid);
     const subowner = {
       identityId: identity.id,
+      grantedByIdentityId: null,
       status: 'ACTIVE' as const,
+      revokedAt: null,
       createdAt: new Date(),
       identity
     };
@@ -417,7 +446,58 @@ function createOwnerManagerFixture() {
     subowner: {
       findMany: async (args: any) => subowners
         .filter((subowner) => !args.where?.status || subowner.status === args.where.status)
-        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
+        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime()),
+      upsert: async (args: any) => {
+        const identity = identities.find((row) => row.id === args.where.identityId);
+        if (!identity) {
+          throw new Error(`Missing fake identity ${args.where.identityId}`);
+        }
+        const existing = subowners.find((row) => row.identityId === args.where.identityId);
+        if (existing) {
+          Object.assign(existing, args.update, { identity });
+          return existing;
+        }
+        const subowner = {
+          identityId: args.create.identityId,
+          grantedByIdentityId: args.create.grantedByIdentityId ?? null,
+          status: args.create.status ?? 'ACTIVE',
+          revokedAt: args.create.revokedAt ?? null,
+          createdAt: new Date(),
+          identity
+        };
+        subowners.push(subowner);
+        return subowner;
+      }
+    },
+    identityAccessRecord: {
+      findFirst: async (args: any) => accessRecords.find((record) => {
+        const where = args.where ?? {};
+        return (
+          (!where.identityId || record.identityId === where.identityId) &&
+          (!where.plane || record.plane === where.plane) &&
+          (!where.sourceKind || record.sourceKind === where.sourceKind) &&
+          (where.sourceId === undefined || record.sourceId === where.sourceId) &&
+          (where.scopeId === undefined || record.scopeId === where.scopeId) &&
+          (where.groupId === undefined || record.groupId === where.groupId)
+        );
+      }) ?? null,
+      create: async (args: any) => {
+        const record = {
+          id: `access-${accessRecordSequence}`,
+          ...args.data
+        };
+        accessRecordSequence += 1;
+        accessRecords.push(record);
+        return record;
+      },
+      update: async (args: any) => {
+        const record = accessRecords.find((row) => row.id === args.where.id);
+        if (!record) {
+          throw new Error(`Missing fake access record ${args.where.id}`);
+        }
+        Object.assign(record, args.data);
+        return record;
+      }
     },
     $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(db)
   };
@@ -429,7 +509,7 @@ function createOwnerManagerFixture() {
   };
   const manager = new OwnerManager(testConfig(), db as PrismaClient, audit);
 
-  return { manager, identities, sessions, blocks, subowners, auditRecords, addSubowner };
+  return { manager, identities, sessions, blocks, subowners, accessRecords, auditRecords, addSubowner };
 }
 
 function createBotReadyFixture(input: {

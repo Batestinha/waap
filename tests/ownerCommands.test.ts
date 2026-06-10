@@ -45,7 +45,7 @@ describe('owner manager commands', () => {
       })
     ).toBe(
       [
-        'New subowner authentication session',
+        'New subowner approval request',
         'Requester: "Saved Contact"(+351912345678)',
         'WID: 351912345678@c.us',
         'Session: session-1',
