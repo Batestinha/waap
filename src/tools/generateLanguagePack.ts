@@ -81,7 +81,7 @@ function collectDefaultLanguageCatalogs(): Record<string, MessageCatalog> {
 
 function parseArgs(args: string[]): CliOptions {
   const options: CliOptions = {
-    translate: false,
+    translate: envFlagTrue(process.env.LANGUAGE_PACK_TRANSLATE_ON_SYNC),
     translateExisting: false,
     translateStale: false,
     checkTranslations: false,
@@ -122,6 +122,9 @@ function parseArgs(args: string[]): CliOptions {
         break;
       case 'translate':
         options.translate = true;
+        break;
+      case 'no-translate':
+        options.translate = false;
         break;
       case 'provider':
         options.provider = inlineValue ?? readValue(args, ++index, name);
@@ -224,6 +227,13 @@ function parsePositiveInteger(input: string, name: string): number {
   return value;
 }
 
+function envFlagTrue(value: string | undefined): boolean {
+  if (!value) {
+    return false;
+  }
+  return ['1', 'true', 'yes', 'on'].includes(value.trim().toLowerCase());
+}
+
 function printSummary(summary: {
   namespaces: string[];
   addedKeys: Record<string, string[]>;
@@ -280,6 +290,7 @@ function usage(): string {
     '  --mode empty|source|todo       Default: empty',
     '  --obsolete keep|prune|file     Default: keep',
     '  --translate                    Translate missing values through a provider',
+    '  --no-translate                 Disable sync-time translation even if enabled by env',
     '  --provider openai              Translation provider. Default: openai',
     '  --translation-model MODEL      Default: OPENAI_TRANSLATION_MODEL or gpt-5.5',
     '  --api-key-env NAME             Default: OPENAI_API_KEY',

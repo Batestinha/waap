@@ -109,13 +109,13 @@ npm run language-pack:generate -- --locale pt-BR --out ./language-packs/pt-BR --
 
 The generator preserves existing translated values, adds newly introduced source keys, and reports obsolete keys. New keys default to empty strings; use `--mode source` to copy English source text or `--mode todo` to prefix placeholders with `[TODO locale]`. Obsolete keys are kept by default and can be pruned with `--obsolete prune` or moved into `_obsolete.json` with `--obsolete file`.
 
-To machine-translate missing entries at generation time, opt in explicitly and provide the provider credential through the environment. The generator loads the ignored runtime env file selected by `BOT_ENV_FILE`, defaulting to `.env`, before reading `OPENAI_API_KEY`.
+To machine-translate missing entries at generation time, opt in explicitly or set `LANGUAGE_PACK_TRANSLATE_ON_SYNC=true`. The generator loads the ignored runtime env file selected by `BOT_ENV_FILE`, defaulting to `.env`, before reading `OPENAI_API_KEY`.
 
 ```bash
 npm run language-pack:generate -- --locale pt-BR --out ./language-packs/pt-BR --translate --provider openai --mode todo
 ```
 
-Translation runs only during pack generation, never at WhatsApp message runtime. The generator validates that placeholders such as `{scopeId}`, slash commands such as `/language install`, and newline counts are preserved. Unsafe provider output falls back to `[TODO locale]` text and is recorded in `_translation-meta.json` for review. Use `--translate-stale` to refresh entries whose source hash changed, `--translate-existing` to re-translate all source keys, and `--translation-model` or `OPENAI_TRANSLATION_MODEL` to choose the OpenAI model. Do not store API tokens in the repository.
+Translation runs only during pack generation, never at WhatsApp message runtime. The generator validates that placeholders such as `{scopeId}`, slash commands such as `/language install`, and newline counts are preserved. Unsafe provider output falls back to `[TODO locale]` text and is recorded in `_translation-meta.json` for review. Use `--translate-stale` to refresh entries whose source hash changed, `--translate-existing` to re-translate all source keys, `--no-translate` to turn the sync-time toggle off for one run, and `--translation-model` or `OPENAI_TRANSLATION_MODEL` to choose the OpenAI model. Do not store API tokens in the repository.
 
 To check whether a committed pack has drifted from the current source catalogs without writing files:
 
