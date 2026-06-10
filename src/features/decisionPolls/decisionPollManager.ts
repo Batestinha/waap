@@ -211,10 +211,18 @@ export class DecisionPollManager {
     if (!message) {
       return { handled: false };
     }
-    return this.consumeSelection({
+    const context = message.chatId.endsWith('@g.us') ? 'group' : 'private';
+    const voter = await resolveActorAliases({
+      wid: vote.voterWid,
+      chatId: message.chatId,
+      context,
+      fromMe: vote.fromMe,
+      transport
+    });
+    return this.consumeSelectionForVoterAliases({
       decisionPoll: message.decisionPoll,
       message,
-      voterWid: vote.voterWid,
+      voterWids: voter.aliases,
       selectedOptions: resolveSelectedOptions(message.decisionPoll, vote),
       rawSelection: {
         ids: vote.selectedOptionIds,

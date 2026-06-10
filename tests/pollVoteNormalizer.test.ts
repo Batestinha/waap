@@ -53,4 +53,20 @@ describe('poll vote normalizer', () => {
       selectedOptionNumbers: [1]
     });
   });
+
+  it('marks explicit self votes without using parent message fromMe as voter identity', () => {
+    const selfVote = normalizePollVote({
+      parentMessage: { id: { _serialized: 'poll-msg@g.us_4' }, fromMe: true },
+      voter: { _serialized: 'owner@c.us', isMe: true },
+      selectedOptions: [{ localId: 0 }]
+    });
+    const otherVote = normalizePollVote({
+      parentMessage: { id: { _serialized: 'poll-msg@g.us_5' }, fromMe: true },
+      voter: { _serialized: 'member@c.us' },
+      selectedOptions: [{ localId: 0 }]
+    });
+
+    expect(selfVote).toMatchObject({ fromMe: true });
+    expect(otherVote?.fromMe).toBeUndefined();
+  });
 });

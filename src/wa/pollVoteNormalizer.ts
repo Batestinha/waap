@@ -31,6 +31,7 @@ export function normalizePollVote(vote: any): PollVoteUpdate | null {
     pollWaMsgId,
     pollChatId,
     voterWid,
+    fromMe: isFromMeVote(vote),
     selectedOptions,
     selectedOptionIds,
     selectedOptionNames,
@@ -73,4 +74,14 @@ function localOptionId(option: any): number | undefined {
     return undefined;
   }
   return parsed;
+}
+
+function isFromMeVote(vote: any): boolean | undefined {
+  const raw =
+    vote?.fromMe ??
+    vote?.isFromMe ??
+    vote?.voter?.isMe ??
+    vote?.sender?.isMe ??
+    vote?.sender?.id?.isMe;
+  return typeof raw === 'boolean' ? raw : undefined;
 }

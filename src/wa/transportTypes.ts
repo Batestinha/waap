@@ -83,6 +83,7 @@ export interface PollVoteUpdate {
   pollWaMsgId: string;
   pollChatId?: string | undefined;
   voterWid: string;
+  fromMe?: boolean | undefined;
   selectedOptions: PollVoteSelection[];
   selectedOptionIds: string[];
   selectedOptionNames: string[];

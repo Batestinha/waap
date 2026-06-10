@@ -354,6 +354,66 @@ describe('DecisionPollManager', () => {
     });
   });
 
+  it('maps from-me poll vote updates to the current bot WID for self-addressed decision polls', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter('owner@c.us');
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observeVote({
+      ...pollVote('mock-poll-1', 'owner-device@lid', '2) Option 2', 2),
+      fromMe: true
+    }, transport);
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        voterWid: 'owner@c.us',
+        selectedOptions: [{ id: 'o2', label: 'Option 2', number: 2 }]
+      }
+    });
+  });
+
+  it('maps poll vote contact aliases before decision-poll eligibility checks', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {
+      'owner-device@lid': ['owner@c.us']
+    });
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observeVote(
+      pollVote('mock-poll-1', 'owner-device@lid', '1) Option 1', 1),
+      transport
+    );
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        voterWid: 'owner@c.us',
+        selectedOptions: [{ id: 'o1', label: 'Option 1', number: 1 }]
+      }
+    });
+  });
+
   it('rejects multiple choices for a single-choice decision poll', async () => {
     const fixture = createDecisionPollFixture();
     const transport = new MockTransportAdapter();
