@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeAccessPlane, normalizeKnownType } from '../src/features/accessManager/accessManager';
+import { normalizeAccessPlane, normalizeKnownType } from '../src/core/accessManager/accessManager';
 
 describe('access manager command parsing', () => {
   it('normalizes known-type filters', () => {

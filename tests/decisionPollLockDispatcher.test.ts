@@ -1,7 +1,7 @@
 import { PollSelectionRule } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
-import { DecisionPollLockDispatcher } from '../src/features/decisionPolls/decisionPollLockDispatcher';
-import type { DecisionPollLock } from '../src/features/decisionPolls/decisionPollManager';
+import { DecisionPollLockDispatcher } from '../src/core/decisionPolls/decisionPollLockDispatcher';
+import type { DecisionPollLock } from '../src/core/decisionPolls/decisionPollManager';
 import { MockTransportAdapter } from '../src/wa/transportTypes';
 
 describe('DecisionPollLockDispatcher', () => {
@@ -10,13 +10,13 @@ describe('DecisionPollLockDispatcher', () => {
     const transport = new MockTransportAdapter();
     const observed: string[] = [];
 
-    dispatcher.register('gallery.approve_upload', (lock, activeTransport) => {
+    dispatcher.register('example.approve', (lock, activeTransport) => {
       expect(activeTransport).toBe(transport);
       observed.push(`${lock.purpose}:${lock.subjectId}`);
     });
 
-    await expect(dispatcher.dispatch(lockFor('gallery.approve_upload'), transport)).resolves.toBe(true);
-    expect(observed).toEqual(['gallery.approve_upload:subject-1']);
+    await expect(dispatcher.dispatch(lockFor('example.approve'), transport)).resolves.toBe(true);
+    expect(observed).toEqual(['example.approve:subject-1']);
   });
 
   it('returns false when no handler is registered for the lock purpose', async () => {

@@ -60,12 +60,12 @@ export class CommandGuard {
       }
     }
 
-    if (metadata.featureId && scopeId) {
-      const feature = await this.db.featureInstance.findUnique({
-        where: { featureId_scopeId: { featureId: metadata.featureId, scopeId } }
+    if (metadata.pluginId && scopeId) {
+      const plugin = await this.db.pluginInstance.findUnique({
+        where: { pluginId_scopeId: { pluginId: metadata.pluginId, scopeId } }
       });
-      if (feature && !feature.enabled) {
-        return { allowed: false, reason: `Feature ${metadata.featureId} is disabled in this scope.` };
+      if (plugin && !plugin.enabled) {
+        return { allowed: false, reason: `Plugin ${metadata.pluginId} is disabled in this scope.` };
       }
     }
 
@@ -75,7 +75,8 @@ export class CommandGuard {
         const decision = await this.policy.explain({
           actorWid,
           action: metadata.permission,
-          scopeId
+          scopeId,
+          pluginId: metadata.pluginId
         });
         if (decision.allowed) {
           return { allowed: true, scopeId, groupId: resolved.groupId };

@@ -32,8 +32,8 @@ describe('command parser', () => {
   });
 
   it('supports quoted arguments', () => {
-    const parsed = parseCommand('/event create "Family Dinner" "2026-06-09T18:00:00Z"');
-    expect(parsed?.args).toEqual(['Family Dinner', '2026-06-09T18:00:00Z']);
+    const parsed = parseCommand('/plugin config "example.plugin" label="Family Dinner"');
+    expect(parsed?.args).toEqual(['example.plugin', 'label=Family Dinner']);
   });
 
   it('routes active flow replies before commands', () => {

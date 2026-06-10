@@ -2,7 +2,7 @@ import { PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/router/commandRouter';
 import { parseCommand } from '../src/router/commandParser';
-import { buildOwnerDecisionPollQuestion, registerOwnerCommands } from '../src/features/ownerManager/commands';
+import { buildOwnerDecisionPollQuestion, registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
 import { formatUserLabel } from '../src/identity/userLabel';
 

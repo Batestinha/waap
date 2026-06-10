@@ -1,6 +1,6 @@
 # WhatsApp Group Management Bot
 
-A reproducible TypeScript/Node.js MVP for a WhatsApp group-management bot. It uses `whatsapp-web.js` behind a thin transport adapter, Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for health and calendar feeds, Zod for config validation, Pino logging, and Vitest tests.
+A reproducible TypeScript/Node.js MVP for a WhatsApp group-management bot platform. It uses `whatsapp-web.js` behind a thin transport adapter, Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for health checks, Zod for config validation, Pino logging, Vitest tests, and a plugin boundary for optional managed-group behavior.
 
 ## Disclaimer
 
@@ -14,14 +14,21 @@ WhatsApp Adapter
   -> Command Router
   -> Flow/Menu Engine
   -> Authorization/Policy Engine
-  -> Feature Modules
+  -> Plugin Boundary
   -> Job Queue
   -> External Integration Adapters
   -> Database/Audit Log
   -> Outbox
 ```
 
-Business logic lives outside the WhatsApp adapter. Feature modules depend on `TransportAdapter`, not on `whatsapp-web.js`, so another chat transport can replace it later.
+Business logic lives outside the WhatsApp adapter. Operational plugins depend on platform contracts such as `TransportAdapter`, not on `whatsapp-web.js`, so another chat transport can replace it later.
+
+The repository has a deliberate split:
+
+- `src/core`: bot infrastructure that every deployment needs, including owner/subowner management, identity aliases, access planes, RBAC, group/scope enrollment, plugin enablement, command routing, flows, jobs, outbox, and audit logging.
+- `src/plugins`: plugin framework and registry. This repository ships with no operational plugins enabled by default.
+
+Plugins export a `BotPlugin` with a manifest and a command registration function. The installed plugin list is assembled in `src/plugins/pluginRegistry.ts`.
 
 ## Clean Setup
 
@@ -42,7 +49,7 @@ npm run dev
 
 ## Environment
 
-Required values are documented in `.env.example`: database, Redis, bot instance ID, WhatsApp auth strategy, local auth path, WhatsApp link method, app base URL, calendar token pepper, local secret encryption key, media storage directory, log level, Piwigo defaults, and `ENABLE_WHATSAPP_RUNTIME`.
+Required values are documented in `.env.example`: database, Redis, bot instance ID, WhatsApp auth strategy, local auth path, WhatsApp link method, app base URL, local secret encryption key, media storage directory, log level, and `ENABLE_WHATSAPP_RUNTIME`.
 
 Mock transport is the default:
 
@@ -78,13 +85,8 @@ The wrapper opens `http://127.0.0.1:3100/` by default, writes the runtime settin
 - `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om unblock`, `/om list`, `/om revoke`
 - `/so list`, `/so revoke`, `/so audit`
 - `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm health`, `/gm leave`
-- `/fm list`, `/fm enable`, `/fm disable`, `/fm config`, `/fm status`, `/fm test`, `/fm explain`
+- `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin status`, `/plugin test`, `/plugin explain`
 - `/pm roles`, `/pm grant`, `/pm revoke`, `/pm matrix`, `/pm who-can`, `/pm why`, `/pm simulate`
-- `/poll create`, `/poll close`, `/poll results`, `/poll cancel`
-- `/event plan`, `/event create`, `/event list`, `/event cancel`, `/event calendar`, `/event export-ics`
-- `/gallery link`, `/gallery unlink`, `/gallery status`, `/gallery upload`, `/gallery albums`, `/gallery approve`
-- `/mod warn`, `/mod remove`, `/mod revoke-invite`, `/mod lock`, `/mod unlock`, `/mod info-lock`, `/mod approve-join`, `/mod reject-join`
-- `/tag list`, `/tag assign`, `/tag revoke`, `/tag search`
 
 `/help` may be invoked by any known account in private chat, or from a managed group. The bot always continues the help conversation in private chat with the caller. Help output is grouped by command family, sends one message per family, and keeps numbering continuous across those messages. The list is filtered by the caller's known type and access planes; bot contacts currently see only `/om new-owner`.
 
@@ -97,7 +99,7 @@ Commands are classified by two independent concepts:
 
 Bot administration commands are private-chat oriented and require a bot-admin access plane unless explicitly marked as system onboarding. Group operation commands are group-chat oriented, require a managed group scope, and require either group-member or group-admin access depending on the action.
 
-Interaction profiles are named clearly in code, such as `private_same_chat`, `group_same_chat`, `group_private_continuation`, and `group_ack_private_continuation`. For example, `/event plan` starts from a managed group, acknowledges in the group, and continues the planning flow privately with the caller while retaining the original group scope.
+Interaction profiles are named clearly in code, such as `private_same_chat`, `group_same_chat`, `group_private_continuation`, and `group_ack_private_continuation`. Plugins can use these profiles for group-to-private workflows while retaining the original group scope.
 
 ## Known Accounts And Access Planes
 
@@ -110,7 +112,7 @@ Known type is the outer account classification. If an account is not known, it h
 Access planes describe the command surfaces a known account may use:
 
 - `BOT_ADMIN`: the bound bot account/owner and active subowners.
-- `GROUP_ADMIN`: group or scope administrators, moderators, managers, and WhatsApp group admins recorded from managed groups.
+- `GROUP_ADMIN`: group or scope administrators and WhatsApp group admins recorded from managed groups.
 - `GROUP_MEMBER`: accounts passively observed as members of enrolled managed groups, or granted member-like scoped roles.
 
 Managed-group participant records are refreshed from participant snapshots when groups are enrolled, checked, or used for help, and stale managed-group records are deactivated when members leave or admin/member state changes. Subowner and role revokes deactivate their access provenance. Bot-contact status is checked live through the WhatsApp transport contact list.
@@ -145,17 +147,15 @@ Groups are modeled as logical scopes, not as hard dependencies on WhatsApp Commu
 
 Use `/gm discover` to cache adapter-known groups, `/gm add-group` from a group to enroll it, `/gm health` to snapshot bot capabilities, and `/gm mode OBSERVE|ASSIST|MANAGE` to set management posture.
 
-## Features And Permissions
+## Plugins And Permissions
 
-Each feature has a manifest declaring ID, version, commands, required permissions, required bot capabilities, config schema, dangerous actions, and jobs. Feature config inherits through the scope tree from parent to child, with more specific scopes overriding parent keys.
+Each operational plugin has a manifest declaring ID, kind, version, commands, required permissions, required bot capabilities, config schema, dangerous actions, and jobs. Plugin config inherits through the scope tree from parent to child, with more specific scopes overriding parent keys. The platform ships with an empty installed-plugin registry; deployments opt into or provide their own plugins.
 
-RBAC roles include `subowner`, `scope_admin`, `group_sudoer`, `event_manager`, `gallery_curator`, `poll_manager`, `moderator`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including feature state, permissions, bot capability, and role hierarchy.
+RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 
-## Polls, Events, And Calendar
+## Decision Polls
 
-Poll records are stored in the database, sent through the adapter when supported, and vote updates are ingested into `WaPollVote`. Poll finalization has a BullMQ job type; manual result entry remains a TODO fallback.
-
-`DecisionPoll` is the default bot-owned human prompt primitive. Use it when the bot needs one or more humans to choose option(s) and then commit a system action. Regular `/poll` remains the mutable user-facing poll surface for result capture and finalization.
+`DecisionPoll` is the default bot-owned human prompt primitive. Use it when the bot needs one or more humans to choose option(s) and then commit a system action.
 
 DecisionPoll rules:
 
@@ -164,32 +164,11 @@ DecisionPoll rules:
 - If there are more options than allowed in one WhatsApp poll, the logical DecisionPoll is split into multiple physical polls. Polls after the first use the title `Continuation`.
 - WhatsApp poll selections, readback reconciliation, and quoted text replies containing option numbers are equivalent inputs. Quoted numeric replies accept generous separators such as spaces, commas, semicolons, slashes, pipes, plus signs, ampersands, and `and`.
 - The first valid eligible voter selection that satisfies the selection rule locks the DecisionPoll. Later vote changes are ignored.
-- After lock, the bot echoes the locked choice(s) in each recipient chat, quoting the relevant poll message where possible. Feature-specific side effects run downstream from the locked DecisionPoll result.
-
-`/event plan` starts a poll/text-backed planning flow. `/event calendar` and `/event export-ics` create secret-token ICS feeds. Subscribe to:
-
-```text
-/calendar/scope/:token.ics
-/calendar/group/:token.ics
-```
-
-Calendar feeds do not expose WhatsApp phone numbers.
-
-## Piwigo
-
-Configure `PIWIGO_DEFAULT_BASE_URL` and `PIWIGO_DEFAULT_AUTH_MODE`. `/gallery link` stores user Piwigo credentials through a local encrypted placeholder using `SECRET_ENCRYPTION_KEY`; production deployments should replace this with KMS or Vault.
-
-Uploads should be sent as WhatsApp documents, not photos/videos, to preserve received bytes. The MVP stages media locally, computes SHA-256, detects duplicates, records upload status, and includes TODOs for the full album/metadata/upload worker flow.
-
-## Moderation And Tags
-
-Moderation commands are bot-mediated sudo-style actions. Dangerous actions require typing `CONFIRM`, are rate-limited in process, check bot group capabilities, enforce role hierarchy, and audit actions. Warning is fully stored in DB; remove/lock/unlock/revoke-invite call adapter methods.
-
-Tags are bot-owned scoped metadata with assignment, revocation, search, expiry fields, and audit trail.
+- After lock, the bot echoes the locked choice(s) in each recipient chat, quoting the relevant poll message where possible. Core side effects run downstream from the locked DecisionPoll result.
 
 ## Jobs And Outbox
 
-BullMQ job types are `poll.finalize`, `decisionPoll.reconcile`, `calendar.regenerate`, `piwigo.upload`, `outbox.send`, and `group.capabilityCheck`. Run workers separately:
+BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, and `group.capabilityCheck`. Run workers separately:
 
 ```bash
 npm run worker
@@ -247,7 +226,7 @@ npm run lint
 npm test
 ```
 
-Tests use mock transports and mocked HTTP responses. They do not require a live WhatsApp session or real Piwigo server.
+Tests use mock transports and do not require a live WhatsApp session.
 
 ## Troubleshooting
 
@@ -255,7 +234,6 @@ Tests use mock transports and mocked HTTP responses. They do not require a live 
 - Prisma engine cache fails in restricted environments: scripts set `XDG_CACHE_HOME=.cache`.
 - WhatsApp pairing code never appears: confirm `ENABLE_WHATSAPP_RUNTIME=true`, `WA_LINK_METHOD=pairing_code`, `WA_PAIRING_PHONE_NUMBER` is an international phone number, browser dependencies, and a valid LocalAuth path. For QR linking, set `WA_LINK_METHOD=qr`.
 - Owner mismatch on startup: use the originally bound bot account, or set `ALLOW_WA_REBIND_IN_DEV=true` only in development. Development databases previously bound to `bot@mock` are automatically rebound on the first real WhatsApp startup.
-- Calendar feed 404: generate a new feed and confirm the token was not revoked.
 
 ## Reproducibility
 
@@ -263,13 +241,10 @@ Keep Prisma migrations in Git. A future clone should be able to install, migrate
 
 ## Security Notes
 
-Do not paste secrets into group chats. Rotate `SECRET_ENCRYPTION_KEY` carefully because local encrypted secret refs depend on it. Keep calendar tokens private. Run the bot account with the minimum WhatsApp group privileges needed. Review audit logs for owner, permission, moderation, tag, poll, event, and gallery changes.
+Do not paste secrets into group chats. Rotate `SECRET_ENCRYPTION_KEY` carefully because local encrypted secret refs depend on it. Run the bot account with the minimum WhatsApp group privileges needed. Review audit logs for owner, group, plugin, and permission changes.
 
 ## Roadmap
 
 - Production KMS/Vault secret provider.
-- Complete Piwigo upload worker with staged-file lookup.
-- Poll finalization policies: plurality, top N, quorum, creator tiebreak, manual finalize.
 - Quorum-based subowner revocation.
-- Adapter support for scheduled WhatsApp events and join approvals when stable APIs exist.
 - Persistent distributed rate limits for dangerous actions.

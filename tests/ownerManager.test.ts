@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OtpPurpose, OwnerOtpSessionStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../src/config';
 import type { AuditLogger, AuditRecordInput } from '../src/audit/auditLog';
-import { OwnerManager } from '../src/features/ownerManager/ownerManager';
+import { OwnerManager } from '../src/core/ownerManager/ownerManager';
 import { MockTransportAdapter } from '../src/wa/transportTypes';
 
 const NOW = new Date('2026-06-09T12:00:00.000Z');
@@ -775,11 +775,8 @@ function testConfig(): AppConfig {
     APP_HOST: '127.0.0.1',
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',
-    CALENDAR_FEED_SECRET_PEPPER: 'test-calendar-secret',
     SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
     MEDIA_STORAGE_DIR: './media-storage',
-    LOG_LEVEL: 'silent',
-    PIWIGO_DEFAULT_BASE_URL: '',
-    PIWIGO_DEFAULT_AUTH_MODE: 'api_key'
+    LOG_LEVEL: 'silent'
   };
 }

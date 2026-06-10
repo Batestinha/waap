@@ -6,24 +6,19 @@ import {
   type PrismaClient
 } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import { IdentityRepository } from '../features/ownerManager/identityRepository';
+import { IdentityRepository } from '../core/ownerManager/identityRepository';
 import { IdentityResolver } from '../identity/identityResolver';
 import type { GroupParticipant } from '../wa/transportTypes';
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
 
 const GROUP_ADMIN_ROLES = new Set([
-  'scope_admin',
-  'group_sudoer',
-  'event_manager',
-  'gallery_curator',
-  'poll_manager',
-  'moderator'
+  'scope_admin'
 ]);
 
 const GROUP_MEMBER_ROLES = new Set(['trusted_member', 'member']);
 
-const GROUP_ADMIN_PERMISSION_PREFIXES = ['group.', 'feature.', 'permission.', 'mod.', 'tag.'];
+const GROUP_ADMIN_PERMISSION_PREFIXES = ['group.', 'plugin.', 'permission.'];
 const MANAGED_GROUP_SOURCE_KINDS = [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER];
 
 export class IdentityAccessService {

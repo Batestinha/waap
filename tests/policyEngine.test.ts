@@ -6,21 +6,21 @@ describe('policy engine', () => {
   it('allows an action granted by role permission', () => {
     const decision = evaluatePolicySnapshot({
       actorWid: 'user@c.us',
-      action: 'poll.create',
-      actorRoles: ['poll_manager'],
+      action: 'permission.inspect',
+      actorRoles: ['scope_admin'],
       actorPermissionEffects: [],
       rolePermissionEffects: ['ALLOW']
     });
     expect(decision.allowed).toBe(true);
   });
 
-  it('denies when a feature is disabled', () => {
+  it('denies when a plugin is disabled', () => {
     const decision = evaluatePolicySnapshot({
       actorWid: 'user@c.us',
-      action: 'poll.create',
-      featureId: 'polls.core',
-      featureEnabled: false,
-      actorRoles: ['poll_manager'],
+      action: 'permission.inspect',
+      pluginId: 'example.plugin',
+      pluginEnabled: false,
+      actorRoles: ['scope_admin'],
       actorPermissionEffects: [],
       rolePermissionEffects: ['ALLOW']
     });
@@ -31,8 +31,8 @@ describe('policy engine', () => {
   it('honors explicit deny overrides', () => {
     const decision = evaluatePolicySnapshot({
       actorWid: 'user@c.us',
-      action: 'mod.warn',
-      actorRoles: ['moderator'],
+      action: 'permission.inspect',
+      actorRoles: ['scope_admin'],
       actorPermissionEffects: ['DENY'],
       rolePermissionEffects: ['ALLOW']
     });
@@ -40,8 +40,8 @@ describe('policy engine', () => {
   });
 
   it('protects equal or higher role targets unless actor is subowner', () => {
-    expect(canActorTarget({ actorRoles: ['moderator'], targetRoles: ['scope_admin'] })).toBe(false);
-    expect(canActorTarget({ actorRoles: ['moderator'], targetRoles: ['scope_admin'], actorIsSubowner: true })).toBe(true);
-    expect(highestRoleLevel(['member'])).toBeLessThan(highestRoleLevel(['moderator']));
+    expect(canActorTarget({ actorRoles: ['member'], targetRoles: ['scope_admin'] })).toBe(false);
+    expect(canActorTarget({ actorRoles: ['member'], targetRoles: ['scope_admin'], actorIsSubowner: true })).toBe(true);
+    expect(highestRoleLevel(['member'])).toBeLessThan(highestRoleLevel(['scope_admin']));
   });
 });

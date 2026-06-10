@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PollSelectionRule } from '@prisma/client';
-import type { DecisionPollLock, DecisionPollManager } from '../src/features/decisionPolls/decisionPollManager';
+import type { DecisionPollLock, DecisionPollManager } from '../src/core/decisionPolls/decisionPollManager';
 import type { CommandRouter } from '../src/router/commandRouter';
 import { routeReplyOrCommand } from '../src/router/replyRouter';
 import { MockTransportAdapter, type ChatContext, type NormalizedMessage } from '../src/wa/transportTypes';

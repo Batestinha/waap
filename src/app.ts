@@ -1,6 +1,5 @@
 import { loadConfig } from './config';
 import { logger } from './logger';
-import { CalendarService } from './calendar/calendarService';
 import { createServer } from './server';
 import { OutboxService } from './outbox/outboxService';
 import { WhatsappWebJsAdapter } from './wa/whatsappAdapter';
@@ -11,32 +10,22 @@ import { createBotJobWorker } from './jobs/botJobProcessor';
 import { createJobQueue } from './jobs/queue';
 import { registerHelpCommand } from './router/help';
 import { assertHelpCoverage } from './router/helpCoverage';
-import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from './features/ownerManager/ownerManager';
-import { registerOwnerCommands, parseBareClaim } from './features/ownerManager/commands';
-import { SubownerManager } from './features/subownerManager/subownerManager';
-import { registerSubownerCommands } from './features/subownerManager/commands';
-import { PermissionManager } from './features/permissionManager/permissionManager';
-import { registerPermissionCommands } from './features/permissionManager/commands';
-import { AccessManager } from './features/accessManager/accessManager';
-import { registerAccessCommands } from './features/accessManager/commands';
-import { GroupManager } from './features/groupManager/groupManager';
-import { registerGroupCommands } from './features/groupManager/commands';
-import { FeatureManager } from './features/featureManager/featureManager';
-import { registerFeatureCommands } from './features/featureManager/commands';
-import { FEATURE_MANIFESTS } from './features/featureRegistry';
+import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from './core/ownerManager/ownerManager';
+import { registerOwnerCommands, parseBareClaim } from './core/ownerManager/commands';
+import { SubownerManager } from './core/subownerManager/subownerManager';
+import { registerSubownerCommands } from './core/subownerManager/commands';
+import { PermissionManager } from './core/permissionManager/permissionManager';
+import { registerPermissionCommands } from './core/permissionManager/commands';
+import { AccessManager } from './core/accessManager/accessManager';
+import { registerAccessCommands } from './core/accessManager/commands';
+import { GroupManager } from './core/groupManager/groupManager';
+import { registerGroupCommands } from './core/groupManager/commands';
+import { PluginManager } from './core/pluginManager/pluginManager';
+import { registerPluginCommands } from './core/pluginManager/commands';
+import { DEFAULT_PLUGINS, PLUGIN_MANIFESTS } from './plugins/pluginRegistry';
 import { FlowEngine } from './flows/flowEngine';
-import { PollManager } from './features/polls/pollManager';
-import { registerPollCommands } from './features/polls/commands';
-import { DecisionPollManager, type DecisionPollLock } from './features/decisionPolls/decisionPollManager';
-import { DecisionPollLockDispatcher } from './features/decisionPolls/decisionPollLockDispatcher';
-import { EventManager } from './features/events/eventManager';
-import { registerEventCommands } from './features/events/commands';
-import { GalleryManager } from './features/gallery/galleryManager';
-import { registerGalleryCommands } from './features/gallery/commands';
-import { ModerationManager } from './features/moderation/moderationManager';
-import { registerModerationCommands } from './features/moderation/commands';
-import { TagManager } from './features/tags/tagManager';
-import { registerTagCommands } from './features/tags/commands';
+import { DecisionPollManager, type DecisionPollLock } from './core/decisionPolls/decisionPollManager';
+import { DecisionPollLockDispatcher } from './core/decisionPolls/decisionPollLockDispatcher';
 import { IdentityAccessService } from './authz/accessPlanes';
 import { KnownAccountService, type KnownAccountClassification } from './authz/knownAccounts';
 import { actorMatchesWid, messageWithActor, resolveMessageActor } from './identity/messageActor';
@@ -48,8 +37,7 @@ async function main(): Promise<void> {
     ? new WhatsappWebJsAdapter(config)
     : new MockTransportAdapter('bot@mock', [{ chatId: 'dev-group@g.us', displayName: 'Dev Group' }]);
 
-  const calendar = new CalendarService(config);
-  const server = createServer({ config, calendar });
+  const server = createServer({ config });
   const queue = createJobQueue(config);
   const outbox = new OutboxService();
   const router = new CommandRouter();
@@ -58,15 +46,10 @@ async function main(): Promise<void> {
   const permissionManager = new PermissionManager();
   const accessManager = new AccessManager();
   const groupManager = new GroupManager();
-  const featureManager = new FeatureManager();
+  const pluginManager = new PluginManager();
   const flowEngine = new FlowEngine(transport);
-  const pollManager = new PollManager();
   const decisionPollManager = new DecisionPollManager(undefined, undefined, queue);
   const decisionPollLocks = new DecisionPollLockDispatcher();
-  const eventManager = new EventManager();
-  const galleryManager = new GalleryManager(config);
-  const moderationManager = new ModerationManager();
-  const tagManager = new TagManager();
   const identityAccess = new IdentityAccessService();
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
@@ -126,32 +109,17 @@ async function main(): Promise<void> {
   registerAccessCommands(router, accessManager);
   registerPermissionCommands(router, permissionManager);
   registerGroupCommands(router, groupManager);
-  registerFeatureCommands(router, featureManager, permissionManager);
-  registerPollCommands(router, pollManager);
-  registerEventCommands({
-    router,
-    events: eventManager,
-    calendar,
-    permissions: permissionManager,
-    flowEngine
-  });
-  registerGalleryCommands({
-    router,
-    gallery: galleryManager,
-    permissions: permissionManager,
-    config
-  });
-  registerModerationCommands({
-    router,
-    moderation: moderationManager,
-    permissions: permissionManager
-  });
-  registerTagCommands({
-    router,
-    tags: tagManager,
-    permissions: permissionManager
-  });
-  assertHelpCoverage(router.listCommands(), FEATURE_MANIFESTS);
+  registerPluginCommands(router, pluginManager, permissionManager);
+  for (const plugin of DEFAULT_PLUGINS) {
+    plugin.registerCommands({
+      router,
+      permissions: permissionManager,
+      config,
+      flowEngine,
+      queue
+    });
+  }
+  assertHelpCoverage(router.listCommands(), PLUGIN_MANIFESTS);
 
   await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
   logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');
@@ -160,15 +128,13 @@ async function main(): Promise<void> {
     onReady: async (botWid) => {
       await ownerManager.handleBotReady(botWid);
       await permissionManager.seedDefaults();
-      await featureManager.syncDefinitions();
+      await pluginManager.syncDefinitions();
       botJobWorker ??= createBotJobWorker(config, {
         transport,
         outbox,
-        polls: pollManager,
         decisionPolls: decisionPollManager,
         decisionPollLocks,
-        groups: groupManager,
-        gallery: galleryManager
+        groups: groupManager
       });
     },
     onMessage: async (message) => {
@@ -243,9 +209,7 @@ async function main(): Promise<void> {
         if (decision.locked) {
           await dispatchDecisionPollLock(decision.lock);
         }
-        return;
       }
-      await pollManager.recordVote(vote);
     }
   });
 

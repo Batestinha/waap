@@ -3,11 +3,6 @@ import type { DefaultRole } from './permissions';
 export const ROLE_LEVELS: Record<DefaultRole, number> = {
   subowner: 100,
   scope_admin: 80,
-  group_sudoer: 70,
-  moderator: 60,
-  event_manager: 50,
-  gallery_curator: 50,
-  poll_manager: 50,
   trusted_member: 30,
   member: 20,
   guest: 10

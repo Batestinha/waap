@@ -29,12 +29,9 @@ const configSchema = z.object({
   APP_HOST: z.string().min(1).default('0.0.0.0'),
   APP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   APP_BASE_URL: z.string().url().default('http://localhost:3000'),
-  CALENDAR_FEED_SECRET_PEPPER: z.string().min(16),
   SECRET_ENCRYPTION_KEY: z.string().min(16),
   MEDIA_STORAGE_DIR: z.string().min(1).default('./media-storage'),
-  LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info'),
-  PIWIGO_DEFAULT_BASE_URL: z.string().optional().default(''),
-  PIWIGO_DEFAULT_AUTH_MODE: z.enum(['api_key', 'session_login']).default('api_key')
+  LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });
 
 export type AppConfig = z.infer<typeof configSchema>;

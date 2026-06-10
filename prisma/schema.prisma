@@ -69,50 +69,11 @@ enum PollSelectionRule {
   MULTIPLE
 }
 
-enum PollStatus {
-  OPEN
-  CLOSED
-  CANCELLED
-  FINALIZED
-}
-
 enum DecisionPollStatus {
   OPEN
   LOCKED
   CANCELLED
   EXPIRED
-}
-
-enum EventStatus {
-  DRAFT
-  ACTIVE
-  CANCELLED
-}
-
-enum PiwigoAuthMode {
-  API_KEY
-  SESSION_LOGIN
-}
-
-enum PiwigoLinkStatus {
-  ACTIVE
-  REVOKED
-}
-
-enum PiwigoUploadStatus {
-  STAGED
-  UPLOADING
-  UPLOADED
-  FAILED
-  DUPLICATE
-}
-
-enum ModerationActionStatus {
-  PENDING
-  CONFIRMED
-  APPLIED
-  FAILED
-  CANCELLED
 }
 
 enum OutboxStatus {
@@ -168,17 +129,9 @@ model WaIdentity {
   ownerOnboardingBlocks    OwnerOnboardingBlock[] @relation("OwnerOnboardingBlocked")
   ownerOnboardingBlocksIssued OwnerOnboardingBlock[] @relation("OwnerOnboardingBlockedBy")
   scopesCreated            Scope[]              @relation("ScopeCreatedBy")
-  pollsCreated             PollRecord[]         @relation("PollCreatedBy")
-  eventsCreated            EventRecord[]        @relation("EventCreatedBy")
   roleAssignments          RoleAssignment[]     @relation("RoleAssignedTo")
   roleAssignmentsGranted   RoleAssignment[]     @relation("RoleGrantedBy")
   permissionOverrides      PermissionOverride[]
-  tags                     Tag[]                @relation("TagAssignedTo")
-  tagsAssigned             Tag[]                @relation("TagAssignedBy")
-  piwigoLinks              PiwigoLink[]
-  piwigoUploads            PiwigoUpload[]
-  moderationActions        ModerationAction[]   @relation("ModerationActor")
-  moderationActionsTarget  ModerationAction[]   @relation("ModerationTarget")
   auditLogs                AuditLog[]           @relation("AuditActor")
   accessRecords            IdentityAccessRecord[]
 
@@ -279,17 +232,10 @@ model Scope {
   children            Scope[]           @relation("ScopeTree")
   createdBy           WaIdentity?       @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
   groups              ScopeGroup[]
-  featureInstances    FeatureInstance[]
+  pluginInstances     PluginInstance[]
   roleAssignments     RoleAssignment[]
   permissionOverrides PermissionOverride[]
-  tags                Tag[]
   flowSessions        FlowSession[]
-  polls               PollRecord[]
-  events              EventRecord[]
-  calendarFeeds       CalendarFeed[]
-  piwigoInstances     PiwigoInstance[]
-  piwigoUploads       PiwigoUpload[]
-  moderationActions   ModerationAction[]
   auditLogs           AuditLog[]
   accessRecords       IdentityAccessRecord[]
 
@@ -307,9 +253,6 @@ model GroupRegistry {
   updatedAt             DateTime                  @updatedAt
   scopes                ScopeGroup[]
   capabilitySnapshots   GroupCapabilitySnapshot[]
-  events                EventRecord[]
-  piwigoUploads         PiwigoUpload[]
-  moderationActions     ModerationAction[]
   auditLogs             AuditLog[]
   accessRecords         IdentityAccessRecord[]
 
@@ -365,18 +308,18 @@ model GroupCapabilitySnapshot {
   @@index([groupId, checkedAt])
 }
 
-model FeatureDefinition {
+model PluginDefinition {
   id          String @id @default(cuid())
-  featureId   String
+  pluginId    String
   version     String
   description String
 
-  @@unique([featureId, version])
+  @@unique([pluginId, version])
 }
 
-model FeatureInstance {
+model PluginInstance {
   id          String   @id @default(cuid())
-  featureId   String
+  pluginId    String
   scopeId     String
   enabled     Boolean  @default(false)
   configJson  Json     @default("{}")
@@ -384,7 +327,7 @@ model FeatureInstance {
   updatedAt   DateTime @updatedAt
   scope       Scope    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
 
-  @@unique([featureId, scopeId])
+  @@unique([pluginId, scopeId])
   @@index([scopeId, enabled])
 }
 
@@ -452,23 +395,6 @@ model PermissionOverride {
   @@index([scopeId, effect])
 }
 
-model Tag {
-  id                   String      @id @default(cuid())
-  identityId           String
-  scopeId              String
-  key                  String
-  value                String
-  assignedByIdentityId String?
-  expiresAt            DateTime?
-  createdAt            DateTime    @default(now())
-  identity             WaIdentity  @relation("TagAssignedTo", fields: [identityId], references: [id], onDelete: Cascade)
-  scope                Scope       @relation(fields: [scopeId], references: [id], onDelete: Cascade)
-  assignedBy           WaIdentity? @relation("TagAssignedBy", fields: [assignedByIdentityId], references: [id], onDelete: SetNull)
-
-  @@index([scopeId, key, value])
-  @@index([identityId, scopeId])
-}
-
 model FlowSession {
   id                  String            @id @default(cuid())
   flowType            String
@@ -520,17 +446,6 @@ model WaMessage {
   @@index([chatId, timestamp])
   @@index([authorWid, timestamp])
   @@index([processedAt])
-}
-
-model WaPollVote {
-  id                    String   @id @default(cuid())
-  pollWaMsgId           String
-  voterWid              String
-  selectedOptionIdsJson Json
-  updatedAt             DateTime @updatedAt
-
-  @@unique([pollWaMsgId, voterWid])
-  @@index([voterWid])
 }
 
 model DecisionPoll {
@@ -590,138 +505,6 @@ model DecisionPollVote {
   @@index([decisionPollId, voterWid])
   @@index([decisionPollMessageId])
   @@index([voterWid])
-}
-
-model PollRecord {
-  id                  String            @id @default(cuid())
-  waMsgId             String?           @unique
-  chatId              String
-  scopeId             String?
-  createdByIdentityId String
-  question            String
-  optionsJson         Json
-  selectionRule       PollSelectionRule @default(SINGLE)
-  closesAt            DateTime?
-  status              PollStatus        @default(OPEN)
-  resultJson          Json?
-  createdAt           DateTime          @default(now())
-  scope               Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
-  createdBy           WaIdentity        @relation("PollCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: Restrict)
-  events              EventRecord[]
-
-  @@index([chatId, status])
-  @@index([scopeId, status])
-  @@index([closesAt])
-}
-
-model EventRecord {
-  id                  String        @id @default(cuid())
-  scopeId             String?
-  groupId             String?
-  title               String
-  description         String?
-  location            String?
-  startsAt            DateTime
-  endsAt              DateTime?
-  timezone            String
-  sourcePollId        String?
-  status              EventStatus   @default(DRAFT)
-  createdByIdentityId String
-  createdAt           DateTime      @default(now())
-  scope               Scope?        @relation(fields: [scopeId], references: [id], onDelete: SetNull)
-  group               GroupRegistry? @relation(fields: [groupId], references: [id], onDelete: SetNull)
-  sourcePoll          PollRecord?   @relation(fields: [sourcePollId], references: [id], onDelete: SetNull)
-  createdBy           WaIdentity    @relation("EventCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: Restrict)
-
-  @@index([scopeId, startsAt])
-  @@index([groupId, startsAt])
-  @@index([status])
-}
-
-model CalendarFeed {
-  id        String    @id @default(cuid())
-  scopeId   String
-  tokenHash String    @unique
-  enabled   Boolean   @default(true)
-  createdAt DateTime  @default(now())
-  revokedAt DateTime?
-  scope     Scope     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
-
-  @@index([scopeId, enabled])
-}
-
-model PiwigoInstance {
-  id                 String         @id @default(cuid())
-  scopeId            String
-  baseUrl            String
-  displayName        String
-  authMode           PiwigoAuthMode @default(API_KEY)
-  encryptedSecretRef String?
-  createdAt          DateTime       @default(now())
-  scope              Scope          @relation(fields: [scopeId], references: [id], onDelete: Cascade)
-  links              PiwigoLink[]
-
-  @@index([scopeId])
-}
-
-model PiwigoLink {
-  id                 String           @id @default(cuid())
-  identityId         String
-  piwigoInstanceId   String
-  piwigoUsername     String
-  status             PiwigoLinkStatus @default(ACTIVE)
-  encryptedSecretRef String?
-  createdAt          DateTime         @default(now())
-  revokedAt          DateTime?
-  identity           WaIdentity       @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  piwigoInstance     PiwigoInstance   @relation(fields: [piwigoInstanceId], references: [id], onDelete: Cascade)
-
-  @@unique([identityId, piwigoInstanceId])
-  @@index([status])
-}
-
-model PiwigoUpload {
-  id               String             @id @default(cuid())
-  identityId       String
-  scopeId          String?
-  groupId          String?
-  waMsgId          String?
-  sha256           String
-  originalFilename String?
-  mimeType         String
-  sizeBytes        BigInt
-  albumId          String?
-  piwigoImageId    String?
-  status           PiwigoUploadStatus @default(STAGED)
-  errorMessage     String?
-  createdAt        DateTime           @default(now())
-  identity         WaIdentity         @relation(fields: [identityId], references: [id], onDelete: Restrict)
-  scope            Scope?             @relation(fields: [scopeId], references: [id], onDelete: SetNull)
-  group            GroupRegistry?     @relation(fields: [groupId], references: [id], onDelete: SetNull)
-
-  @@unique([scopeId, sha256])
-  @@index([identityId, createdAt])
-  @@index([status])
-}
-
-model ModerationAction {
-  id               String                 @id @default(cuid())
-  scopeId          String?
-  groupId          String?
-  actorIdentityId  String
-  targetIdentityId String?
-  action           String
-  reason           String?
-  status           ModerationActionStatus @default(PENDING)
-  createdAt        DateTime               @default(now())
-  scope            Scope?                 @relation(fields: [scopeId], references: [id], onDelete: SetNull)
-  group            GroupRegistry?         @relation(fields: [groupId], references: [id], onDelete: SetNull)
-  actor            WaIdentity             @relation("ModerationActor", fields: [actorIdentityId], references: [id], onDelete: Restrict)
-  target           WaIdentity?            @relation("ModerationTarget", fields: [targetIdentityId], references: [id], onDelete: SetNull)
-
-  @@index([scopeId, createdAt])
-  @@index([groupId, createdAt])
-  @@index([targetIdentityId])
 }
 
 model ActionRateLimit {

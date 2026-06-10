@@ -76,40 +76,29 @@ const commands = [
       knownTypes: ['bot_admin', 'bot_group']
     }
   }, 4),
-  command('poll', 'create', {
+  command('gm', 'health', {
     plane: 'group_operation',
     requiredAccessPlane: 'group_member',
     help: {
-      family: 'Polls',
+      family: 'Groups',
       familyOrder: 80,
       order: 10,
-      usage: '/poll create Question | A | B',
-      description: 'Create a poll.'
+      usage: '/gm health',
+      description: 'Show group health.'
     }
   }, 5),
-  command('poll', 'close', {
+  command('gm', 'leave', {
     plane: 'group_operation',
     requiredAccessPlane: 'group_admin',
     dangerous: true,
     help: {
-      family: 'Polls',
+      family: 'Groups',
       familyOrder: 80,
       order: 20,
-      usage: '/poll close pollId',
-      description: 'Close a poll.'
+      usage: '/gm leave',
+      description: 'Leave the managed group.'
     }
-  }, 6),
-  command('tag', 'list', {
-    plane: 'group_operation',
-    requiredAccessPlane: 'group_member',
-    help: {
-      family: 'Tags',
-      familyOrder: 120,
-      order: 10,
-      usage: '/tag list',
-      description: 'List tags.'
-    }
-  }, 7)
+  }, 6)
 ];
 
 function helpFor(knownType: KnownAccountType, accessPlanes: AccessPlane[]): string[] {
@@ -127,8 +116,7 @@ describe('help renderer', () => {
     expect(helpFor('bot_group', ['group_member'])).toEqual([
       'Owner onboarding\n1. /om new-owner - Ask the owner to approve new subowner access.',
       'Access\n2. /whoami - Show your WhatsApp ID and current access classification.\n3. /am me - Show your known type, access planes, and contact state.',
-      'Polls\n4. /poll create Question | A | B - Create a poll.',
-      'Tags\n5. /tag list - List tags.'
+      'Groups\n4. /gm health - Show group health.'
     ]);
   });
 
@@ -136,8 +124,7 @@ describe('help renderer', () => {
     expect(helpFor('bot_group', ['group_admin'])).toEqual([
       'Owner onboarding\n1. /om new-owner - Ask the owner to approve new subowner access.',
       'Access\n2. /whoami - Show your WhatsApp ID and current access classification.\n3. /am me - Show your known type, access planes, and contact state.',
-      'Polls\n4. /poll create Question | A | B - Create a poll.\n5. /poll close pollId - Close a poll. [dangerous]',
-      'Tags\n6. /tag list - List tags.'
+      'Groups\n4. /gm health - Show group health.\n5. /gm leave - Leave the managed group. [dangerous]'
     ]);
   });
 

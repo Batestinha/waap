@@ -1,6 +1,6 @@
 import type { PrismaClient, WaIdentity } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import { IdentityRepository } from '../features/ownerManager/identityRepository';
+import { IdentityRepository } from '../core/ownerManager/identityRepository';
 import { actorIdentityWids, type ActorIdentityRef } from './messageActor';
 
 export class IdentityResolver {

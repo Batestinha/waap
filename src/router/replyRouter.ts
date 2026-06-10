@@ -2,7 +2,7 @@ import { parseIncomingMessage } from './commandParser';
 import type { CommandRouter } from './commandRouter';
 import { dispatchCommandResponse } from './responseDispatcher';
 import type { NormalizedMessage, TransportAdapter } from '../wa/transportTypes';
-import type { DecisionPollLock, DecisionPollManager } from '../features/decisionPolls/decisionPollManager';
+import type { DecisionPollLock, DecisionPollManager } from '../core/decisionPolls/decisionPollManager';
 import type { OutboxService } from '../outbox/outboxService';
 import type { BotJobQueue } from '../jobs/queue';
 import { messageWithActor, resolveMessageActor } from '../identity/messageActor';

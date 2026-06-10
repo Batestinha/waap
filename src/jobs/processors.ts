@@ -3,14 +3,12 @@ import { logger } from '../logger';
 import { OutboxService } from '../outbox/outboxService';
 import { MockTransportAdapter, type TransportAdapter } from '../wa/transportTypes';
 import { WhatsappWebJsAdapter } from '../wa/whatsappAdapter';
-import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../features/ownerManager/ownerManager';
-import { PermissionManager } from '../features/permissionManager/permissionManager';
-import { FeatureManager } from '../features/featureManager/featureManager';
-import { PollManager } from '../features/polls/pollManager';
-import { DecisionPollManager } from '../features/decisionPolls/decisionPollManager';
-import { DecisionPollLockDispatcher } from '../features/decisionPolls/decisionPollLockDispatcher';
-import { GroupManager } from '../features/groupManager/groupManager';
-import { GalleryManager } from '../features/gallery/galleryManager';
+import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../core/ownerManager/ownerManager';
+import { PermissionManager } from '../core/permissionManager/permissionManager';
+import { PluginManager } from '../core/pluginManager/pluginManager';
+import { DecisionPollManager } from '../core/decisionPolls/decisionPollManager';
+import { DecisionPollLockDispatcher } from '../core/decisionPolls/decisionPollLockDispatcher';
+import { GroupManager } from '../core/groupManager/groupManager';
 import { createBotJobWorker } from './botJobProcessor';
 
 async function main(): Promise<void> {
@@ -21,7 +19,7 @@ async function main(): Promise<void> {
 
   const ownerManager = new OwnerManager(config);
   const permissionManager = new PermissionManager();
-  const featureManager = new FeatureManager();
+  const pluginManager = new PluginManager();
   const decisionPollLocks = new DecisionPollLockDispatcher();
   decisionPollLocks.register(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
     ownerManager.handleDecisionPollLock(lock, activeTransport)
@@ -31,18 +29,16 @@ async function main(): Promise<void> {
     onReady: async (botWid) => {
       await ownerManager.handleBotReady(botWid);
       await permissionManager.seedDefaults();
-      await featureManager.syncDefinitions();
+      await pluginManager.syncDefinitions();
     }
   });
 
   const worker = createBotJobWorker(config, {
     transport,
     outbox: new OutboxService(),
-    polls: new PollManager(),
     decisionPolls: new DecisionPollManager(),
     decisionPollLocks,
-    groups: new GroupManager(),
-    gallery: new GalleryManager(config)
+    groups: new GroupManager()
   });
 
   process.once('SIGINT', () => {

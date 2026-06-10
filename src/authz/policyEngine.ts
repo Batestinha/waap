@@ -6,8 +6,8 @@ import { IdentityResolver } from '../identity/identityResolver';
 export interface PolicySnapshot {
   actorWid: string;
   action: string;
-  featureId?: string | undefined;
-  featureEnabled?: boolean | undefined;
+  pluginId?: string | undefined;
+  pluginEnabled?: boolean | undefined;
   requiredBotCapability?: string | undefined;
   botCapabilityOk?: boolean | undefined;
   actorRoles: string[];
@@ -28,8 +28,8 @@ export interface PolicyDecision {
 export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision {
   const reasons: string[] = [];
 
-  if (snapshot.featureId && snapshot.featureEnabled === false) {
-    reasons.push(`Feature ${snapshot.featureId} is disabled in this scope.`);
+  if (snapshot.pluginId && snapshot.pluginEnabled === false) {
+    reasons.push(`Plugin ${snapshot.pluginId} is disabled in this scope.`);
   }
 
   if (snapshot.requiredBotCapability && snapshot.botCapabilityOk === false) {
@@ -79,7 +79,7 @@ export class PolicyEngine {
     actorWid: string;
     action: string;
     scopeId: string;
-    featureId?: string | undefined;
+    pluginId?: string | undefined;
     requiredBotCapability?: string | undefined;
     botCapabilityOk?: boolean | undefined;
     targetWid?: string | undefined;
@@ -106,10 +106,10 @@ export class PolicyEngine {
     const actorWids = unique([input.actorWid, actor.wid, ...actor.aliases.map((alias) => alias.wid)]);
     const targetBase = input.targetWid ? await this.identityResolver.findByWid(input.targetWid) : null;
 
-    const [featureInstance, overrides, assignments, target, ownerBinding] = await Promise.all([
-      input.featureId
-        ? this.db.featureInstance.findUnique({
-            where: { featureId_scopeId: { featureId: input.featureId, scopeId: input.scopeId } }
+    const [pluginInstance, overrides, assignments, target, ownerBinding] = await Promise.all([
+      input.pluginId
+        ? this.db.pluginInstance.findUnique({
+            where: { pluginId_scopeId: { pluginId: input.pluginId, scopeId: input.scopeId } }
           })
         : Promise.resolve(null),
       this.db.permissionOverride.findMany({
@@ -160,8 +160,8 @@ export class PolicyEngine {
     return evaluatePolicySnapshot({
       actorWid: input.actorWid,
       action: input.action,
-      featureId: input.featureId,
-      featureEnabled: input.featureId ? Boolean(featureInstance?.enabled) : undefined,
+      pluginId: input.pluginId,
+      pluginEnabled: input.pluginId ? Boolean(pluginInstance?.enabled) : undefined,
       requiredBotCapability: input.requiredBotCapability,
       botCapabilityOk: input.botCapabilityOk,
       actorRoles: assignments.map((assignment) => assignment.role.name),

@@ -65,7 +65,7 @@ export interface CommandMetadata {
   interaction?: InteractionProfileId | undefined;
   invocation?: InvocationMode | undefined;
   conversation?: ConversationMode | undefined;
-  featureId?: string | undefined;
+  pluginId?: string | undefined;
   permission?: string | undefined;
   requiredAccessPlane?: AccessPlane | undefined;
   requiresManagedGroup?: boolean | undefined;
