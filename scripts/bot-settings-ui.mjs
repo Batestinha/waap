@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   cleanupPidFile,
+  defaultBotEnvFile,
   getPidFileState,
   isAppHealthResponding,
   parseBoolean,
@@ -16,6 +17,7 @@ import {
   removePidFile,
   resolveEnvPath,
   resolveInstanceMetadata,
+  safeFileComponent,
   selectedBotEnvFile,
   writeEnvFile,
   writePidFile
@@ -24,26 +26,21 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..');
-const selectedEnvFile = selectedBotEnvFile(process.env);
-const envPath = resolveEnvPath(repoRoot, process.env);
 const exampleEnvPath = path.join(repoRoot, '.env.example');
-const initialEnvMap = readEnvMap();
-const initialMetadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap: initialEnvMap });
-const logPath = initialMetadata.logPath;
-const host = process.env.BOT_SETTINGS_HOST || initialEnvMap.BOT_SETTINGS_HOST || '127.0.0.1';
-const port = parsePort(process.env.BOT_SETTINGS_PORT || initialEnvMap.BOT_SETTINGS_PORT, 3100);
+const host = process.env.BOT_SETTINGS_HOST || '127.0.0.1';
+const port = parsePort(process.env.BOT_SETTINGS_PORT, 3100);
 const maxBodyBytes = 64 * 1024;
-const logLimit = 400;
-
-let botProcess = null;
-let botProcessLabel = null;
-let botStartedAt = null;
-let botExit = null;
-let startGeneration = 0;
+const logLimit = 500;
+const managed = new Map();
+const launcherLogs = [];
 let shuttingDown = false;
-const logs = [];
 
 const editableKeys = [
+  'BOT_INSTANCE_ID',
+  'APP_PORT',
+  'APP_BASE_URL',
+  'WA_AUTH_STRATEGY',
+  'WA_LOCAL_AUTH_PATH',
   'ENABLE_WHATSAPP_RUNTIME',
   'WA_LINK_METHOD',
   'WA_PAIRING_PHONE_NUMBER',
@@ -58,25 +55,28 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method === 'GET' && request.url === '/api/settings') {
-      sendJson(response, 200, await currentState());
+      sendJson(response, 200, await launcherState());
       return;
     }
-    if (request.method === 'POST' && request.url === '/api/settings') {
-      const settings = normalizeSettings(await readJson(request));
-      saveSettings(settings);
-      sendJson(response, 200, await currentState());
+    if (request.method === 'POST' && request.url === '/api/instances') {
+      createInstance(normalizeCreateInput(await readJson(request)));
+      sendJson(response, 200, await launcherState());
       return;
     }
-    if (request.method === 'POST' && request.url === '/api/start') {
-      const settings = normalizeSettings(await readJson(request));
-      saveSettings(settings);
-      await startBot();
-      sendJson(response, 200, await currentState());
-      return;
-    }
-    if (request.method === 'POST' && request.url === '/api/stop') {
-      stopBot();
-      sendJson(response, 200, await currentState());
+    const match = request.url?.match(/^\/api\/instances\/([^/]+)\/(settings|start|stop)$/);
+    if (request.method === 'POST' && match) {
+      const envFile = decodeURIComponent(match[1]);
+      const action = match[2];
+      assertKnownEnvFile(envFile);
+      if (action === 'settings') {
+        saveInstanceSettings(envFile, normalizeSettings(await readJson(request)));
+      } else if (action === 'start') {
+        saveInstanceSettings(envFile, normalizeSettings(await readJson(request)));
+        await startBot(envFile);
+      } else {
+        stopBot(envFile);
+      }
+      sendJson(response, 200, await launcherState());
       return;
     }
     sendJson(response, 404, { error: 'Not found' });
@@ -87,10 +87,8 @@ const server = createServer(async (request, response) => {
 
 server.listen(port, host, () => {
   const url = `http://${host}:${port}/`;
-  appendLog(`Settings UI: ${url}`);
-  appendLog(`Using env file: ${envPath}`);
-  appendLog(`Settings log: ${logPath}`);
-  console.log(`Settings UI: ${url}`);
+  appendLauncherLog(`Bot launcher: ${url}`);
+  console.log(`Bot launcher: ${url}`);
   if (process.env.NO_OPEN !== '1') {
     openBrowser(url);
   }
@@ -104,41 +102,104 @@ process.on('SIGTERM', () => {
   void shutdown();
 });
 
-async function currentState() {
-  const envMap = readEnvMap();
-  const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap });
-  const external = botProcess ? null : await findExternalBot(metadata, false);
+async function launcherState() {
+  const instances = await Promise.all(listBotEnvFiles().map((envFile) => instanceState(envFile)));
+  const selected = selectedBotEnvFile(process.env);
+  const selectedInstance = instances.find((instance) => instance.envFile === selected) ?? instances[0];
+  return {
+    envPath: selectedInstance?.envPath ?? resolveEnvPath(repoRoot, process.env),
+    botInstanceId: selectedInstance?.botInstanceId ?? '',
+    appPort: selectedInstance?.appPort ?? null,
+    appBaseUrl: selectedInstance?.appBaseUrl ?? '',
+    logPath: selectedInstance?.logPath ?? '',
+    pidPath: selectedInstance?.pidPath ?? '',
+    settings: selectedInstance?.settings ?? loadSettings(defaultBotEnvFile),
+    bot: selectedInstance?.bot ?? { running: false, managed: false, external: null, pid: null, task: null, startedAt: null, exit: null },
+    instances,
+    launcher: {
+      host,
+      port,
+      logs: launcherLogs.join('')
+    }
+  };
+}
+
+async function instanceState(envFile) {
+  const env = envForFile(envFile);
+  const envMap = readEnvMap(envFile);
+  const metadata = resolveInstanceMetadata({ repoRoot, env, envMap });
+  const runtime = managed.get(envFile);
+  const external = runtime?.process ? null : await findExternalBot(metadata, false, envFile);
 
   return {
-    settings: loadSettings(),
-    bot: {
-      running: Boolean(botProcess) || Boolean(external),
-      managed: Boolean(botProcess),
-      external,
-      pid: botProcess?.pid ?? external?.pid ?? null,
-      task: botProcessLabel ?? external?.source ?? null,
-      startedAt: botStartedAt,
-      exit: botExit
-    },
+    envFile,
     envPath: metadata.envPath,
     botInstanceId: metadata.botInstanceId,
     appPort: metadata.appPort,
     appBaseUrl: metadata.appBaseUrl,
     logPath: metadata.logPath,
     pidPath: metadata.pidPath,
-    logs: logs.join('')
+    settings: loadSettings(envFile),
+    bot: {
+      running: Boolean(runtime?.process) || Boolean(external),
+      managed: Boolean(runtime?.process),
+      external,
+      pid: runtime?.process?.pid ?? external?.pid ?? null,
+      task: runtime?.label ?? external?.source ?? null,
+      startedAt: runtime?.startedAt ?? null,
+      exit: runtime?.exit ?? null
+    },
+    logs: instanceLogs(envFile)
   };
 }
 
-function loadSettings() {
-  const env = readEnvMap();
+function listBotEnvFiles() {
+  const files = new Set([defaultBotEnvFile]);
+  for (const entry of readdirSync(repoRoot, { withFileTypes: true })) {
+    if (!entry.isFile()) {
+      continue;
+    }
+    if (entry.name === '.env.example' || entry.name.endsWith('.example')) {
+      continue;
+    }
+    if (entry.name === '.env' || entry.name.startsWith('.env.')) {
+      files.add(entry.name);
+    }
+  }
+  return [...files].sort((left, right) => left.localeCompare(right));
+}
+
+function assertKnownEnvFile(envFile) {
+  if (!listBotEnvFiles().includes(envFile)) {
+    throw new Error(`Unknown bot env file: ${envFile}`);
+  }
+}
+
+function envForFile(envFile) {
+  return { ...process.env, BOT_ENV_FILE: envFile };
+}
+
+function envPathForFile(envFile) {
+  return resolveEnvPath(repoRoot, envForFile(envFile));
+}
+
+function readEnvText(envFile) {
+  return readEnvTextFile(envPathForFile(envFile), exampleEnvPath);
+}
+
+function readEnvMap(envFile) {
+  return readEnvMapFile(envPathForFile(envFile), exampleEnvPath);
+}
+
+function loadSettings(envFile) {
+  const env = readEnvMap(envFile);
   return {
     enableWhatsappRuntime: parseBoolean(env.ENABLE_WHATSAPP_RUNTIME, false),
     waLinkMethod: env.WA_LINK_METHOD === 'qr' ? 'qr' : 'pairing_code',
     waPairingPhoneNumber: env.WA_PAIRING_PHONE_NUMBER || '',
     waPairingCodeShowNotification: parseBoolean(env.WA_PAIRING_CODE_SHOW_NOTIFICATION, true),
     waPairingCodeIntervalMs: parsePositiveInt(env.WA_PAIRING_CODE_INTERVAL_MS, 180000),
-    envExists: existsSync(envPath)
+    envExists: existsSync(envPathForFile(envFile))
   };
 }
 
@@ -150,20 +211,66 @@ function normalizeSettings(input) {
     waPairingCodeShowNotification: input.waPairingCodeShowNotification !== false,
     waPairingCodeIntervalMs: parsePositiveInt(input.waPairingCodeIntervalMs, 180000)
   };
-  const normalizedPhoneNumber = normalizePhoneNumber(settings.waPairingPhoneNumber);
-
-  if (
-    settings.enableWhatsappRuntime &&
-    settings.waLinkMethod === 'pairing_code' &&
-    !normalizedPhoneNumber
-  ) {
-    throw new Error('WA_PAIRING_PHONE_NUMBER is required when WhatsApp runtime uses pairing code login.');
-  }
-
+  validatePairingSettings(settings);
   return settings;
 }
 
-function saveSettings(settings) {
+function normalizeCreateInput(input) {
+  const botInstanceId = String(input.botInstanceId || '').trim();
+  if (!botInstanceId) {
+    throw new Error('Bot instance ID is required.');
+  }
+  const safeInstanceId = safeFileComponent(botInstanceId);
+  const appPort = parsePort(input.appPort, 0);
+  if (!appPort) {
+    throw new Error('A valid app port is required.');
+  }
+  const settings = normalizeSettings(input);
+  return {
+    botInstanceId,
+    safeInstanceId,
+    envFile: input.envFile ? String(input.envFile).trim() : `.env.${safeInstanceId}`,
+    appPort,
+    appBaseUrl: String(input.appBaseUrl || `http://localhost:${appPort}`).trim(),
+    waLocalAuthPath: String(input.waLocalAuthPath || `.wwebjs_auth/${safeInstanceId}`).trim(),
+    settings
+  };
+}
+
+function validatePairingSettings(settings) {
+  if (
+    settings.enableWhatsappRuntime &&
+    settings.waLinkMethod === 'pairing_code' &&
+    !normalizePhoneNumber(settings.waPairingPhoneNumber)
+  ) {
+    throw new Error('WA_PAIRING_PHONE_NUMBER is required when WhatsApp runtime uses pairing code login.');
+  }
+}
+
+function createInstance(input) {
+  if (!input.envFile.startsWith('.env.')) {
+    throw new Error('New bot env files must use the .env.<name> format.');
+  }
+  if (listBotEnvFiles().includes(input.envFile)) {
+    throw new Error(`${input.envFile} already exists.`);
+  }
+  const updates = {
+    BOT_INSTANCE_ID: input.botInstanceId,
+    APP_PORT: String(input.appPort),
+    APP_BASE_URL: input.appBaseUrl,
+    WA_AUTH_STRATEGY: 'local',
+    WA_LOCAL_AUTH_PATH: input.waLocalAuthPath,
+    ENABLE_WHATSAPP_RUNTIME: String(input.settings.enableWhatsappRuntime),
+    WA_LINK_METHOD: input.settings.waLinkMethod,
+    WA_PAIRING_PHONE_NUMBER: input.settings.waPairingPhoneNumber,
+    WA_PAIRING_CODE_SHOW_NOTIFICATION: String(input.settings.waPairingCodeShowNotification),
+    WA_PAIRING_CODE_INTERVAL_MS: String(input.settings.waPairingCodeIntervalMs)
+  };
+  writeEnvFile(envPathForFile(input.envFile), readEnvText(defaultBotEnvFile), updates, editableKeys);
+  appendInstanceLog(input.envFile, `Created bot config ${input.envFile}.`);
+}
+
+function saveInstanceSettings(envFile, settings) {
   const updates = {
     ENABLE_WHATSAPP_RUNTIME: String(settings.enableWhatsappRuntime),
     WA_LINK_METHOD: settings.waLinkMethod,
@@ -171,72 +278,156 @@ function saveSettings(settings) {
     WA_PAIRING_CODE_SHOW_NOTIFICATION: String(settings.waPairingCodeShowNotification),
     WA_PAIRING_CODE_INTERVAL_MS: String(settings.waPairingCodeIntervalMs)
   };
-  writeEnv(updates);
-  appendLog('Saved WhatsApp runtime settings.');
+  writeEnvFile(envPathForFile(envFile), readEnvText(envFile), updates, editableKeys);
+  appendInstanceLog(envFile, 'Saved WhatsApp runtime settings.');
 }
 
-async function startBot() {
-  if (botProcess) {
-    appendLog('Bot is already running.');
+async function startBot(envFile) {
+  const runtime = ensureRuntime(envFile);
+  if (runtime.process) {
+    appendInstanceLog(envFile, 'Bot is already running.');
     return;
   }
 
-  const envMap = readEnvMap();
-  const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap });
-  const duplicate = await findExternalBot(metadata, true);
+  const env = envForFile(envFile);
+  const envMap = readEnvMap(envFile);
+  const metadata = resolveInstanceMetadata({ repoRoot, env, envMap });
+  const duplicate = await findExternalBot(metadata, true, envFile);
   if (duplicate) {
-    botExit = {
+    runtime.exit = {
       task: 'duplicate-check',
       code: null,
       signal: null,
       exitedAt: new Date().toISOString(),
       reason: duplicate.message
     };
-    appendLog(duplicate.message);
+    appendInstanceLog(envFile, duplicate.message);
     return;
   }
 
-  const childEnv = { ...process.env, ...envMap, BOT_ENV_FILE: selectedEnvFile };
-  const generation = startGeneration + 1;
-  startGeneration = generation;
-  botExit = null;
-  botStartedAt = new Date().toISOString();
-  appendLog('Applying database migrations before starting the bot.');
-  runManagedProcess('migration', ['run', 'prisma:migrate'], childEnv, generation, async (code) => {
-    if (generation !== startGeneration) {
-      botStartedAt = null;
+  const childEnv = { ...process.env, ...envMap, BOT_ENV_FILE: envFile };
+  const generation = runtime.generation + 1;
+  runtime.generation = generation;
+  runtime.exit = null;
+  runtime.startedAt = new Date().toISOString();
+  appendInstanceLog(envFile, 'Applying database migrations before starting the bot.');
+  runManagedProcess(envFile, 'migration', ['run', 'prisma:migrate'], childEnv, generation, async (code) => {
+    if (generation !== runtime.generation) {
+      runtime.startedAt = null;
       return;
     }
     if (code !== 0) {
-      botStartedAt = null;
+      runtime.startedAt = null;
       return;
     }
-    appendLog('Database migrations applied.');
-    const duplicateAfterMigration = await findExternalBot(metadata, true);
+    appendInstanceLog(envFile, 'Database migrations applied.');
+    const duplicateAfterMigration = await findExternalBot(metadata, true, envFile);
     if (duplicateAfterMigration) {
-      botStartedAt = null;
-      botExit = {
+      runtime.startedAt = null;
+      runtime.exit = {
         task: 'duplicate-check',
         code: null,
         signal: null,
         exitedAt: new Date().toISOString(),
         reason: duplicateAfterMigration.message
       };
-      appendLog(duplicateAfterMigration.message);
+      appendInstanceLog(envFile, duplicateAfterMigration.message);
       return;
     }
-    runManagedProcess('bot', ['run', 'dev'], childEnv, generation);
+    runManagedProcess(envFile, 'bot', ['run', 'dev'], childEnv, generation);
   });
 }
 
-function stopBot() {
-  if (!botProcess) {
-    appendLog('No wrapper-managed bot process is running.');
+function stopBot(envFile) {
+  const runtime = ensureRuntime(envFile);
+  if (!runtime.process) {
+    appendInstanceLog(envFile, 'No launcher-managed bot process is running.');
     return;
   }
-  appendLog(`Stopping bot process ${botProcess.pid}.`);
-  startGeneration += 1;
-  botProcess.kill('SIGINT');
+  appendInstanceLog(envFile, `Stopping ${runtime.label} process ${runtime.process.pid}.`);
+  runtime.generation += 1;
+  runtime.process.kill('SIGINT');
+}
+
+function ensureRuntime(envFile) {
+  let runtime = managed.get(envFile);
+  if (!runtime) {
+    runtime = { process: null, label: null, startedAt: null, exit: null, generation: 0, logs: [] };
+    managed.set(envFile, runtime);
+  }
+  return runtime;
+}
+
+async function findExternalBot(metadata, cleanStalePid, envFile) {
+  const pidState = getPidFileState(metadata.pidPath);
+  if (pidState.alive) {
+    return {
+      source: 'pid-file',
+      pid: pidState.pid,
+      port: metadata.appPort,
+      message: `Bot appears to already be running from PID file ${metadata.pidPath} (pid ${pidState.pid}). Not starting another bot.`
+    };
+  }
+
+  if (pidState.exists && cleanStalePid) {
+    removePidFile(metadata.pidPath);
+    appendInstanceLog(envFile, `Removed stale PID file ${metadata.pidPath}.`);
+  }
+
+  if (await isAppHealthResponding({ port: metadata.appPort })) {
+    return {
+      source: 'health',
+      pid: null,
+      port: metadata.appPort,
+      message: `Bot appears to already be running on APP_PORT ${metadata.appPort} (/health responded). Not starting another bot.`
+    };
+  }
+
+  return null;
+}
+
+function runManagedProcess(envFile, label, args, childEnv, generation, onExit) {
+  const runtime = ensureRuntime(envFile);
+  const command = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const child = spawn(command, args, {
+    cwd: repoRoot,
+    env: childEnv,
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  runtime.process = child;
+  runtime.label = label;
+  appendInstanceLog(envFile, `Running ${label}: npm ${args.join(' ')} (pid ${child.pid}).`);
+
+  const metadata = resolveInstanceMetadata({ repoRoot, env: childEnv, envMap: childEnv });
+  if (label === 'bot' && child.pid) {
+    writePidFile(metadata.pidPath, child.pid);
+    appendInstanceLog(envFile, `Wrote PID file ${metadata.pidPath}.`);
+  }
+
+  child.stdout.on('data', (chunk) => appendInstanceLog(envFile, chunk.toString()));
+  child.stderr.on('data', (chunk) => appendInstanceLog(envFile, chunk.toString()));
+  child.on('error', (error) => {
+    appendInstanceLog(envFile, `${label} failed to start: ${error.message}`);
+  });
+  child.on('exit', (code, signal) => {
+    runtime.exit = { task: label, code, signal, exitedAt: new Date().toISOString() };
+    appendInstanceLog(envFile, `${label} exited with code=${code ?? 'null'} signal=${signal ?? 'null'}.`);
+    if (label === 'bot' && child.pid) {
+      cleanupPidFile(metadata.pidPath, child.pid);
+      appendInstanceLog(envFile, `Cleaned PID file ${metadata.pidPath}.`);
+    }
+    if (runtime.process === child) {
+      runtime.process = null;
+      runtime.label = null;
+    }
+    if (label === 'bot') {
+      runtime.startedAt = null;
+    }
+    const exitResult = onExit?.(code, signal, generation);
+    if (exitResult && typeof exitResult.catch === 'function') {
+      exitResult.catch((error) => appendInstanceLog(envFile, error instanceof Error ? error.message : String(error)));
+    }
+  });
 }
 
 async function shutdown() {
@@ -244,11 +435,14 @@ async function shutdown() {
     return;
   }
   shuttingDown = true;
-  const child = botProcess;
-  if (child) {
-    stopBot();
-    await waitForProcessExit(child, 5000);
+  const children = [];
+  for (const [envFile, runtime] of managed) {
+    if (runtime.process) {
+      children.push(runtime.process);
+      stopBot(envFile);
+    }
   }
+  await Promise.all(children.map((child) => waitForProcessExit(child, 5000)));
   server.close(() => process.exit(0));
 }
 
@@ -267,110 +461,43 @@ function waitForProcessExit(child, timeoutMs) {
   });
 }
 
-async function findExternalBot(metadata, cleanStalePid) {
-  const pidState = getPidFileState(metadata.pidPath);
-  if (pidState.alive) {
-    return {
-      source: 'pid-file',
-      pid: pidState.pid,
-      port: metadata.appPort,
-      message: `Bot appears to already be running from PID file ${metadata.pidPath} (pid ${pidState.pid}). Not starting another bot.`
-    };
+function appendInstanceLog(envFile, message) {
+  const runtime = ensureRuntime(envFile);
+  const text = message.endsWith('\n') ? message : `${message}\n`;
+  runtime.logs.push(text);
+  while (runtime.logs.length > logLimit) {
+    runtime.logs.shift();
   }
-
-  if (pidState.exists && cleanStalePid) {
-    removePidFile(metadata.pidPath);
-    appendLog(`Removed stale PID file ${metadata.pidPath}.`);
-  }
-
-  if (await isAppHealthResponding({ port: metadata.appPort })) {
-    return {
-      source: 'health',
-      pid: null,
-      port: metadata.appPort,
-      message: `Bot appears to already be running on APP_PORT ${metadata.appPort} (/health responded). Not starting another bot.`
-    };
-  }
-
-  return null;
+  appendDiskLog(envFile, text);
 }
 
-function runManagedProcess(label, args, childEnv, generation, onExit) {
-  const command = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const child = spawn(command, args, {
-    cwd: repoRoot,
-    env: childEnv,
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
-  botProcess = child;
-  botProcessLabel = label;
-  appendLog(`Running ${label}: npm ${args.join(' ')} (pid ${child.pid}).`);
-  const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap: childEnv });
-  if (label === 'bot' && child.pid) {
-    writePidFile(metadata.pidPath, child.pid);
-    appendLog(`Wrote PID file ${metadata.pidPath}.`);
+function appendLauncherLog(message) {
+  const text = message.endsWith('\n') ? message : `${message}\n`;
+  launcherLogs.push(text);
+  while (launcherLogs.length > logLimit) {
+    launcherLogs.shift();
   }
-
-  child.stdout.on('data', (chunk) => appendLog(chunk.toString()));
-  child.stderr.on('data', (chunk) => appendLog(chunk.toString()));
-  child.on('error', (error) => {
-    appendLog(`${label} failed to start: ${error.message}`);
-  });
-  child.on('exit', (code, signal) => {
-    botExit = { task: label, code, signal, exitedAt: new Date().toISOString() };
-    appendLog(`${label} exited with code=${code ?? 'null'} signal=${signal ?? 'null'}.`);
-    if (label === 'bot' && child.pid) {
-      cleanupPidFile(metadata.pidPath, child.pid);
-      appendLog(`Cleaned PID file ${metadata.pidPath}.`);
-    }
-    if (botProcess === child) {
-      botProcess = null;
-      botProcessLabel = null;
-    }
-    if (label === 'bot') {
-      botStartedAt = null;
-    }
-    const exitResult = onExit?.(code, signal, generation);
-    if (exitResult && typeof exitResult.catch === 'function') {
-      exitResult.catch((error) => appendLog(error instanceof Error ? error.message : String(error)));
-    }
-  });
 }
 
-function readEnvText() {
-  return readEnvTextFile(envPath, exampleEnvPath);
+function appendDiskLog(envFile, text) {
+  try {
+    const env = envForFile(envFile);
+    const envMap = readEnvMap(envFile);
+    const metadata = resolveInstanceMetadata({ repoRoot, env, envMap });
+    mkdirSync(path.dirname(metadata.logPath), { recursive: true });
+    appendFileSync(metadata.logPath, text, 'utf8');
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    appendLauncherLog(`[settings-ui] failed to write ${envFile} log: ${detail}`);
+  }
 }
 
-function readEnvMap() {
-  return readEnvMapFile(envPath, exampleEnvPath);
-}
-
-function writeEnv(updates) {
-  writeEnvFile(envPath, readEnvText(), updates, editableKeys);
+function instanceLogs(envFile) {
+  return ensureRuntime(envFile).logs.join('');
 }
 
 function normalizePhoneNumber(raw) {
   return raw.replace(/\D/g, '');
-}
-
-function appendLog(message) {
-  const text = message.endsWith('\n') ? message : `${message}\n`;
-  logs.push(text);
-  appendDiskLog(text);
-  while (logs.length > logLimit) {
-    logs.shift();
-  }
-}
-
-function appendDiskLog(text) {
-  try {
-    mkdirSync(path.dirname(logPath), { recursive: true });
-    appendFileSync(logPath, text, 'utf8');
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    const fallback = `[settings-ui] failed to write log file ${logPath}: ${detail}\n`;
-    logs.push(fallback);
-  }
 }
 
 function readJson(request) {
@@ -423,7 +550,7 @@ function openBrowser(url) {
   const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
   const opener = spawn(command, args, { detached: true, stdio: 'ignore' });
   opener.on('error', () => {
-    appendLog(`Open ${url} in a browser.`);
+    appendLauncherLog(`Open ${url} in a browser.`);
   });
   opener.unref();
 }
@@ -434,7 +561,7 @@ function renderPage() {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bot Settings</title>
+  <title>Bot Launcher</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -467,8 +594,8 @@ function renderPage() {
       font-size: 14px;
     }
     main {
-      width: min(760px, calc(100vw - 32px));
-      margin: 32px auto;
+      width: min(1120px, calc(100vw - 32px));
+      margin: 28px auto;
       display: grid;
       gap: 16px;
     }
@@ -478,16 +605,60 @@ function renderPage() {
       justify-content: space-between;
       gap: 16px;
     }
-    h1 {
+    h1, h2 {
       margin: 0;
-      font-size: 22px;
-      font-weight: 700;
       letter-spacing: 0;
     }
+    h1 { font-size: 22px; }
+    h2 { font-size: 16px; }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      padding: 16px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(260px, 340px) 1fr;
+      gap: 16px;
+    }
+    .list {
+      display: grid;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .bot-row {
+      width: 100%;
+      display: grid;
+      gap: 3px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text);
+      padding: 10px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .bot-row.active {
+      border-color: var(--accent);
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    .bot-row strong, .bot-row span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .bot-row span {
+      color: var(--muted);
+      font-size: 12px;
+    }
     .status {
+      display: inline-flex;
+      align-items: center;
       border: 1px solid var(--line);
       border-radius: 999px;
-      padding: 6px 12px;
+      padding: 5px 10px;
       color: var(--muted);
       background: var(--panel);
       white-space: nowrap;
@@ -496,16 +667,9 @@ function renderPage() {
       color: var(--accent);
       border-color: color-mix(in srgb, var(--accent), var(--line) 40%);
     }
-    section {
-      background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      box-shadow: var(--shadow);
-      padding: 18px;
-    }
-    form {
+    form, .create-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 14px 16px;
     }
     label {
@@ -563,15 +727,11 @@ function renderPage() {
       border-color: color-mix(in srgb, var(--danger), var(--line) 35%);
       color: var(--danger);
     }
-    #message {
-      color: var(--muted);
-      min-height: 20px;
-    }
     .meta {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px;
-      margin-bottom: 16px;
+      margin: 14px 0 16px;
     }
     .meta div {
       min-width: 0;
@@ -594,6 +754,10 @@ function renderPage() {
       font-size: 13px;
       font-weight: 600;
     }
+    #message {
+      color: var(--muted);
+      min-height: 20px;
+    }
     pre {
       margin: 0;
       min-height: 180px;
@@ -608,11 +772,10 @@ function renderPage() {
       font-size: 12px;
       line-height: 1.45;
     }
-    @media (max-width: 640px) {
-      main { width: min(100vw - 20px, 760px); margin: 20px auto; }
+    @media (max-width: 760px) {
+      main { width: min(100vw - 20px, 1120px); margin: 20px auto; }
       header { align-items: flex-start; flex-direction: column; }
-      form { grid-template-columns: 1fr; }
-      .meta { grid-template-columns: 1fr; }
+      .layout, form, .create-grid, .meta { grid-template-columns: 1fr; }
       .span-2 { grid-column: auto; }
       button { flex: 1 1 120px; }
     }
@@ -621,48 +784,86 @@ function renderPage() {
 <body>
   <main>
     <header>
-      <h1>Bot Settings</h1>
-      <div id="status" class="status">Stopped</div>
+      <h1>Bot Launcher</h1>
+      <div id="launcherStatus" class="status">Loading</div>
     </header>
+    <div class="layout">
+      <section>
+        <h2>Accounts</h2>
+        <div id="botList" class="list"></div>
+      </section>
+      <section>
+        <h2 id="activeTitle">Bot</h2>
+        <div class="meta">
+          <div><span>Status</span><b id="metaStatus"></b></div>
+          <div><span>App</span><b id="metaApp"></b></div>
+          <div><span>Env</span><b id="metaEnv"></b></div>
+          <div><span>Log</span><b id="metaLog"></b></div>
+        </div>
+        <form id="settings-form">
+          <label class="check span-2">
+            <input id="enableWhatsappRuntime" type="checkbox">
+            WhatsApp runtime
+          </label>
+          <label>
+            Link method
+            <select id="waLinkMethod">
+              <option value="pairing_code">Pairing code</option>
+              <option value="qr">QR code</option>
+            </select>
+          </label>
+          <label>
+            Pairing phone
+            <input id="waPairingPhoneNumber" inputmode="tel" autocomplete="tel" placeholder="+351 912 345 678">
+          </label>
+          <label class="check">
+            <input id="waPairingCodeShowNotification" type="checkbox">
+            Phone notification
+          </label>
+          <label>
+            Code refresh
+            <input id="waPairingCodeIntervalMs" type="number" min="1" step="1000">
+          </label>
+        </form>
+        <div class="actions">
+          <button id="save" type="button">Save</button>
+          <button id="start" class="primary" type="button">Start Bot</button>
+          <button id="stop" class="danger" type="button">Stop Bot</button>
+          <button id="refresh" type="button">Refresh</button>
+        </div>
+        <p id="message"></p>
+      </section>
+    </div>
     <section>
-      <div class="meta">
-        <div><span>Instance</span><b id="metaInstance"></b></div>
-        <div><span>App</span><b id="metaApp"></b></div>
-        <div><span>Env</span><b id="metaEnv"></b></div>
-        <div><span>Log</span><b id="metaLog"></b></div>
-      </div>
-      <form id="settings-form">
-        <label class="check span-2">
-          <input id="enableWhatsappRuntime" type="checkbox">
-          WhatsApp runtime
+      <h2>Add Account</h2>
+      <div class="create-grid">
+        <label>
+          Instance ID
+          <input id="newBotInstanceId" placeholder="bot-a">
+        </label>
+        <label>
+          App port
+          <input id="newAppPort" type="number" min="1" max="65535" placeholder="3001">
+        </label>
+        <label>
+          Pairing phone
+          <input id="newPairingPhone" inputmode="tel" autocomplete="tel" placeholder="+351 912 345 678">
         </label>
         <label>
           Link method
-          <select id="waLinkMethod">
+          <select id="newLinkMethod">
             <option value="pairing_code">Pairing code</option>
             <option value="qr">QR code</option>
           </select>
         </label>
-        <label>
-          Pairing phone
-          <input id="waPairingPhoneNumber" inputmode="tel" autocomplete="tel" placeholder="+351 912 345 678">
+        <label class="check span-2">
+          <input id="newEnableRuntime" type="checkbox" checked>
+          WhatsApp runtime
         </label>
-        <label class="check">
-          <input id="waPairingCodeShowNotification" type="checkbox">
-          Phone notification
-        </label>
-        <label>
-          Code refresh
-          <input id="waPairingCodeIntervalMs" type="number" min="1" step="1000">
-        </label>
-      </form>
-      <div class="actions">
-        <button id="save" type="button">Save</button>
-        <button id="start" class="primary" type="button">Start Bot</button>
-        <button id="stop" class="danger" type="button">Stop Bot</button>
-        <button id="refresh" type="button">Refresh</button>
       </div>
-      <p id="message"></p>
+      <div class="actions">
+        <button id="create" class="primary" type="button">Create Account</button>
+      </div>
     </section>
     <section>
       <pre id="logs"></pre>
@@ -676,15 +877,26 @@ function renderPage() {
       waPairingCodeShowNotification: document.querySelector('#waPairingCodeShowNotification'),
       waPairingCodeIntervalMs: document.querySelector('#waPairingCodeIntervalMs')
     };
-    const statusNode = document.querySelector('#status');
+    const createFields = {
+      botInstanceId: document.querySelector('#newBotInstanceId'),
+      appPort: document.querySelector('#newAppPort'),
+      waPairingPhoneNumber: document.querySelector('#newPairingPhone'),
+      waLinkMethod: document.querySelector('#newLinkMethod'),
+      enableWhatsappRuntime: document.querySelector('#newEnableRuntime')
+    };
+    const botList = document.querySelector('#botList');
+    const launcherStatus = document.querySelector('#launcherStatus');
+    const titleNode = document.querySelector('#activeTitle');
     const messageNode = document.querySelector('#message');
     const logsNode = document.querySelector('#logs');
     const metaNodes = {
-      instance: document.querySelector('#metaInstance'),
+      status: document.querySelector('#metaStatus'),
       app: document.querySelector('#metaApp'),
       env: document.querySelector('#metaEnv'),
       log: document.querySelector('#metaLog')
     };
+    let state = null;
+    let activeEnvFile = null;
 
     function readForm() {
       return {
@@ -696,6 +908,18 @@ function renderPage() {
       };
     }
 
+    function readCreateForm() {
+      return {
+        botInstanceId: createFields.botInstanceId.value.trim(),
+        appPort: Number(createFields.appPort.value || 0),
+        waPairingPhoneNumber: createFields.waPairingPhoneNumber.value.trim(),
+        waLinkMethod: createFields.waLinkMethod.value,
+        enableWhatsappRuntime: createFields.enableWhatsappRuntime.checked,
+        waPairingCodeShowNotification: true,
+        waPairingCodeIntervalMs: 180000
+      };
+    }
+
     function applySettings(settings) {
       fields.enableWhatsappRuntime.checked = settings.enableWhatsappRuntime;
       fields.waLinkMethod.value = settings.waLinkMethod;
@@ -704,33 +928,65 @@ function renderPage() {
       fields.waPairingCodeIntervalMs.value = settings.waPairingCodeIntervalMs;
     }
 
-    function applyState(state, options = {}) {
-      const settings = state.settings;
-      const syncSettings = options.syncSettings === true;
-      if (syncSettings) {
-        applySettings(settings);
+    function applyState(nextState, options = {}) {
+      state = nextState;
+      if (!activeEnvFile || !state.instances.some((instance) => instance.envFile === activeEnvFile)) {
+        activeEnvFile = state.instances[0]?.envFile || null;
       }
-      statusNode.textContent = statusText(state);
-      statusNode.classList.toggle('running', state.bot.running);
-      setMeta(metaNodes.instance, state.botInstanceId);
-      setMeta(metaNodes.app, state.appBaseUrl || ('http://localhost:' + state.appPort));
-      setMeta(metaNodes.env, state.envPath);
-      setMeta(metaNodes.log, state.logPath);
-      logsNode.textContent = state.logs || '';
+      const active = activeInstance();
+      renderList();
+      const runningCount = state.instances.filter((instance) => instance.bot.running).length;
+      launcherStatus.textContent = runningCount ? runningCount + ' running' : 'Stopped';
+      launcherStatus.classList.toggle('running', runningCount > 0);
+      if (!active) {
+        return;
+      }
+      if (options.syncSettings === true) {
+        applySettings(active.settings);
+      }
+      titleNode.textContent = active.botInstanceId;
+      setMeta(metaNodes.status, statusText(active));
+      setMeta(metaNodes.app, active.appBaseUrl || ('http://localhost:' + active.appPort));
+      setMeta(metaNodes.env, active.envPath);
+      setMeta(metaNodes.log, active.logPath);
+      logsNode.textContent = active.logs || state.launcher.logs || '';
       logsNode.scrollTop = logsNode.scrollHeight;
     }
 
-    function statusText(state) {
-      if (!state.bot.running) {
+    function activeInstance() {
+      return state?.instances.find((instance) => instance.envFile === activeEnvFile) || state?.instances[0] || null;
+    }
+
+    function renderList() {
+      botList.textContent = '';
+      for (const instance of state.instances) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'bot-row' + (instance.envFile === activeEnvFile ? ' active' : '');
+        row.innerHTML = '<strong></strong><span></span><span></span>';
+        row.querySelector('strong').textContent = instance.botInstanceId;
+        const spans = row.querySelectorAll('span');
+        spans[0].textContent = statusText(instance) + ' - ' + instance.envFile;
+        spans[1].textContent = instance.appBaseUrl || ('http://localhost:' + instance.appPort);
+        row.addEventListener('click', () => {
+          activeEnvFile = instance.envFile;
+          applyState(state, { syncSettings: true });
+        });
+        botList.appendChild(row);
+      }
+    }
+
+    function statusText(instance) {
+      if (!instance.bot.running) {
         return 'Stopped';
       }
-      if (state.bot.task === 'migration') {
+      if (instance.bot.task === 'migration') {
         return 'Migrating';
       }
-      if (state.bot.managed) {
+      if (instance.bot.managed) {
         return 'Running';
       }
-      if (state.bot.external && state.bot.external.source === 'pid-file') {
+      if (instance.bot.external && instance.bot.external.source === 'pid-file') {
         return 'Running elsewhere';
       }
       return 'Running externally';
@@ -759,23 +1015,44 @@ function renderPage() {
       applyState(await request('/api/settings'), options);
     }
 
-    async function act(path, label) {
+    async function act(action, label) {
+      const active = activeInstance();
+      if (!active) {
+        return;
+      }
       messageNode.textContent = '';
       try {
-        const state = await request(path, 'POST', readForm());
-        applyState(state, { syncSettings: true });
-        messageNode.textContent = path === '/api/start' && state.bot.external
-          ? state.bot.external.message || 'Already running externally.'
+        const url = '/api/instances/' + encodeURIComponent(active.envFile) + '/' + action;
+        const nextState = await request(url, 'POST', readForm());
+        applyState(nextState, { syncSettings: true });
+        const refreshed = activeInstance();
+        messageNode.textContent = action === 'start' && refreshed?.bot.external
+          ? refreshed.bot.external.message || 'Already running externally.'
           : label;
       } catch (error) {
         messageNode.textContent = error.message;
       }
     }
 
-    document.querySelector('#save').addEventListener('click', () => act('/api/settings', 'Saved.'));
-    document.querySelector('#start').addEventListener('click', () => act('/api/start', 'Started.'));
-    document.querySelector('#stop').addEventListener('click', () => act('/api/stop', 'Stopped.'));
+    async function createAccount() {
+      messageNode.textContent = '';
+      try {
+        const nextState = await request('/api/instances', 'POST', readCreateForm());
+        const createdId = createFields.botInstanceId.value.trim();
+        state = nextState;
+        activeEnvFile = state.instances.find((instance) => instance.botInstanceId === createdId)?.envFile || state.instances.at(-1)?.envFile || null;
+        applyState(state, { syncSettings: true });
+        messageNode.textContent = 'Created account.';
+      } catch (error) {
+        messageNode.textContent = error.message;
+      }
+    }
+
+    document.querySelector('#save').addEventListener('click', () => act('settings', 'Saved.'));
+    document.querySelector('#start').addEventListener('click', () => act('start', 'Started.'));
+    document.querySelector('#stop').addEventListener('click', () => act('stop', 'Stopped.'));
     document.querySelector('#refresh').addEventListener('click', () => refresh({ syncSettings: true }));
+    document.querySelector('#create').addEventListener('click', createAccount);
     refresh({ syncSettings: true });
     setInterval(() => refresh({ syncSettings: false }), 2000);
   </script>

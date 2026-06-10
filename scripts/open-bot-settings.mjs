@@ -23,6 +23,9 @@ const url = `http://${host}:${port}/`;
 
 const runningState = await getSettingsUiState();
 if (runningState) {
+  if (Array.isArray(runningState.instances)) {
+    openBrowser(url);
+  } else {
   const runningEnvPath = runningState.envPath ? path.resolve(runningState.envPath) : '';
   if (runningEnvPath && runningEnvPath !== metadata.envPath) {
     console.error(
@@ -32,6 +35,7 @@ if (runningState) {
     process.exitCode = 1;
   } else {
     openBrowser(url);
+  }
   }
 } else {
   const child = spawn(process.execPath, ['scripts/bot-settings-ui.mjs'], {
