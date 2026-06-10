@@ -172,10 +172,7 @@ class HelpCommand {
 
   private async resolveVisibility(context: CommandContext): Promise<HelpVisibility> {
     if (context.message.context === 'private') {
-      const classification = await this.knownAccounts.classify({
-        wid: context.message.senderWid,
-        transport: context.transport
-      });
+      const classification = await this.classifyActor(context);
       return {
         classification,
         accessPlanes: classification.accessPlanes
@@ -188,10 +185,7 @@ class HelpCommand {
     });
 
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
-      const classification = await this.knownAccounts.classify({
-        wid: context.message.senderWid,
-        transport: context.transport
-      });
+      const classification = await this.classifyActor(context);
       return {
         classification,
         accessPlanes: [],
@@ -204,9 +198,7 @@ class HelpCommand {
     await this.rememberGroupCaller(context);
 
     const scopeId = group.scopes[0]?.scopeId;
-    const classification = await this.knownAccounts.classify({
-      wid: context.message.senderWid,
-      transport: context.transport,
+    const classification = await this.classifyActor(context, {
       groupId: group.id,
       ...(scopeId ? { scopeId } : {})
     });
@@ -215,6 +207,24 @@ class HelpCommand {
       classification,
       accessPlanes: classification.accessPlanes
     };
+  }
+
+  private async classifyActor(
+    context: CommandContext,
+    scope: { scopeId?: string | undefined; groupId?: string | undefined } = {}
+  ): Promise<KnownAccountClassification> {
+    const wids = context.actor?.aliases ?? [context.message.senderWid];
+    const classifications = await Promise.all(
+      wids.map((wid) =>
+        this.knownAccounts.classify({
+          wid,
+          transport: context.transport,
+          ...scope
+        })
+      )
+    );
+
+    return classifications.sort(compareClassificationStrength)[0] ?? { known: false, accessPlanes: [] };
   }
 
   private async rememberGroupCaller(context: CommandContext): Promise<void> {
@@ -231,4 +241,21 @@ class HelpCommand {
       chatId: context.message.chatId
     });
   }
+}
+
+function compareClassificationStrength(left: KnownAccountClassification, right: KnownAccountClassification): number {
+  return classificationRank(right) - classificationRank(left);
+}
+
+function classificationRank(classification: KnownAccountClassification): number {
+  if (classification.type === 'bot_admin') {
+    return 3;
+  }
+  if (classification.type === 'bot_group') {
+    return 2;
+  }
+  if (classification.type === 'bot_contact') {
+    return 1;
+  }
+  return 0;
 }

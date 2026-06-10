@@ -38,7 +38,8 @@ import { registerModerationCommands } from './features/moderation/commands';
 import { TagManager } from './features/tags/tagManager';
 import { registerTagCommands } from './features/tags/commands';
 import { IdentityAccessService } from './authz/accessPlanes';
-import { KnownAccountService } from './authz/knownAccounts';
+import { KnownAccountService, type KnownAccountClassification } from './authz/knownAccounts';
+import { actorMatchesWid, messageWithActor, resolveMessageActor } from './identity/messageActor';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -169,25 +170,30 @@ async function main(): Promise<void> {
       });
     },
     onMessage: async (message) => {
+      const actor = await resolveMessageActor(message, transport);
+      const actorMessage = messageWithActor(message, actor);
       const ownerWid = await ownerManager.getOwnerWid();
       const ownerSelfMessage =
-        message.fromMe && message.context === 'private' && ownerWid === message.senderWid && message.chatId === message.senderWid;
-      if (await observePrivateDecisionPollReply(message)) {
+        actorMessage.fromMe &&
+        actorMessage.context === 'private' &&
+        actorMatchesWid(actor, ownerWid) &&
+        (message.chatId === message.senderWid || message.chatId === ownerWid);
+      if (await observePrivateDecisionPollReply(actorMessage)) {
         return;
       }
-      if (message.fromMe && !ownerSelfMessage) {
+      if (actorMessage.fromMe && !ownerSelfMessage) {
         return;
       }
 
-      const normalizedBody = message.body.trim().toLowerCase();
-      const claimCode = parseBareClaim(message);
-      if (message.context === 'private' && !(await identityAccess.mayReceivePrivateMessage(message.senderWid))) {
-        if (await ownerManager.hasAcceptedNewOwnerSession(message.senderWid)) {
-          const result = await ownerManager.claimSubowner(claimCode ?? message.body, message.senderWid, true);
-          await transport.sendText(message.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
+      const normalizedBody = actorMessage.body.trim().toLowerCase();
+      const claimCode = parseBareClaim(actorMessage);
+      if (actorMessage.context === 'private' && !(await anyActorWid(actor.aliases, (wid) => identityAccess.mayReceivePrivateMessage(wid)))) {
+        if (await anyActorWid(actor.aliases, (wid) => ownerManager.hasAcceptedNewOwnerSession(wid))) {
+          const result = await ownerManager.claimSubowner(claimCode ?? actorMessage.body, actorMessage.senderWid, true);
+          await transport.sendText(actorMessage.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
           return;
         }
-        const classification = await knownAccounts.classify({ wid: message.senderWid, transport });
+        const classification = await classifyActorWids(actor.aliases, (wid) => knownAccounts.classify({ wid, transport }));
         if (!classification.known) {
           return;
         }
@@ -198,21 +204,21 @@ async function main(): Promise<void> {
         }
       }
 
-      if (message.context === 'group') {
+      if (actorMessage.context === 'group') {
         await identityAccess.rememberManagedGroupParticipant({
-          wid: message.senderWid,
-          displayName: message.senderDisplayName,
-          chatId: message.chatId
+          wid: actorMessage.senderWid,
+          displayName: actorMessage.senderDisplayName,
+          chatId: actorMessage.chatId
         });
       }
 
-      if (claimCode && await ownerManager.hasAcceptedNewOwnerSession(message.senderWid)) {
-        const result = await ownerManager.claimSubowner(claimCode, message.senderWid, true);
-        await transport.sendText(message.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
+      if (claimCode && await ownerManager.hasAcceptedNewOwnerSession(actorMessage.senderWid)) {
+        const result = await ownerManager.claimSubowner(claimCode, actorMessage.senderWid, true);
+        await transport.sendText(actorMessage.chatId, result.ok ? 'Subowner claim accepted.' : result.reason ?? 'Claim failed.');
         return;
       }
       await routeReplyOrCommand({
-        message,
+        message: actorMessage,
         commandRouter: router,
         flowLookup: flowEngine,
         decisionPolls: decisionPollManager,
@@ -250,3 +256,37 @@ void main().catch((error) => {
   logger.error({ error }, 'Application failed');
   process.exitCode = 1;
 });
+
+async function anyActorWid(wids: string[], predicate: (wid: string) => Promise<boolean>): Promise<boolean> {
+  for (const wid of wids) {
+    if (await predicate(wid)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function classifyActorWids(
+  wids: string[],
+  classify: (wid: string) => Promise<KnownAccountClassification>
+): Promise<KnownAccountClassification> {
+  const classifications = await Promise.all(wids.map((wid) => classify(wid)));
+  return classifications.sort(compareClassificationStrength)[0] ?? { known: false, accessPlanes: [] };
+}
+
+function compareClassificationStrength(left: KnownAccountClassification, right: KnownAccountClassification): number {
+  return classificationRank(right) - classificationRank(left);
+}
+
+function classificationRank(classification: KnownAccountClassification): number {
+  if (classification.type === 'bot_admin') {
+    return 3;
+  }
+  if (classification.type === 'bot_group') {
+    return 2;
+  }
+  if (classification.type === 'bot_contact') {
+    return 1;
+  }
+  return 0;
+}

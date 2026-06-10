@@ -5,6 +5,7 @@ import type { NormalizedMessage, TransportAdapter } from '../wa/transportTypes';
 import type { DecisionPollLock, DecisionPollManager } from '../features/decisionPolls/decisionPollManager';
 import type { OutboxService } from '../outbox/outboxService';
 import type { BotJobQueue } from '../jobs/queue';
+import { messageWithActor, resolveMessageActor } from '../identity/messageActor';
 
 export interface ActiveFlowLookup {
   hasActiveFlow(message: NormalizedMessage): Promise<boolean>;
@@ -22,12 +23,15 @@ export async function routeReplyOrCommand(input: {
   queue?: BotJobQueue | undefined;
   scopeId?: string | undefined;
 }): Promise<void> {
-  if (input.message.quotedMsgId) {
+  const actor = await resolveMessageActor(input.message, input.transport);
+  const message = messageWithActor(input.message, actor);
+
+  if (message.quotedMsgId) {
     const decision = await input.decisionPolls?.observeQuotedReply({
-      quotedMessageId: input.message.quotedMsgId,
-      voterWid: input.message.senderWid,
-      body: input.message.body,
-      fromMe: input.message.fromMe,
+      quotedMessageId: message.quotedMsgId,
+      voterWid: message.senderWid,
+      body: message.body,
+      fromMe: message.fromMe,
       transport: input.transport
     });
     if (decision?.handled) {
@@ -38,21 +42,21 @@ export async function routeReplyOrCommand(input: {
     }
   }
 
-  const hasActiveFlow = (await input.flowLookup?.hasActiveFlow(input.message)) ?? false;
-  const parsed = parseIncomingMessage(input.message, { hasActiveFlow });
+  const hasActiveFlow = (await input.flowLookup?.hasActiveFlow(message)) ?? false;
+  const parsed = parseIncomingMessage(message, { hasActiveFlow });
 
   if (parsed.type === 'flow_input') {
-    await input.flowLookup?.handleFlowInput(input.message, parsed.input);
+    await input.flowLookup?.handleFlowInput(message, parsed.input);
     return;
   }
 
   if (parsed.type === 'text') {
-    if (input.message.context === 'private') {
+    if (message.context === 'private') {
       const decision = await input.decisionPolls?.observePlainReply({
-        chatId: input.message.chatId,
-        voterWid: input.message.senderWid,
+        chatId: message.chatId,
+        voterWid: message.senderWid,
         body: parsed.text,
-        fromMe: input.message.fromMe,
+        fromMe: message.fromMe,
         transport: input.transport
       });
       if (decision?.handled) {
@@ -70,14 +74,16 @@ export async function routeReplyOrCommand(input: {
   }
 
   const result = await input.commandRouter.route({
-    message: input.message,
+    message,
     command: parsed.command,
     transport: input.transport,
+    actor,
     scopeId: input.scopeId
   });
 
   await dispatchCommandResponse({
-    message: input.message,
+    message,
+    actor,
     metadata: result.metadata,
     response: result.response,
     transport: input.transport,

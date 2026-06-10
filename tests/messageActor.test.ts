@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import { messageWithActor, resolveMessageActor } from '../src/identity/messageActor';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+
+describe('message actor resolution', () => {
+  it('keeps from-me private message aliases and uses the chat as the command actor', async () => {
+    const transport = new MockTransportAdapter('owner@c.us');
+    const message = normalizedMessage({
+      chatId: 'owner-device@lid',
+      senderWid: 'owner-device@lid',
+      fromMe: true,
+      body: '/help'
+    });
+
+    const actor = await resolveMessageActor(message, transport);
+
+    expect(actor).toEqual({
+      wid: 'owner-device@lid',
+      aliases: ['owner-device@lid', 'owner@c.us'],
+      fromMe: true
+    });
+    expect(messageWithActor(message, actor)).toMatchObject({
+      senderWid: 'owner-device@lid',
+      authorWid: 'owner-device@lid'
+    });
+  });
+
+  it('includes the current bot wid when it differs from the self-addressed chat id', async () => {
+    const transport = new MockTransportAdapter('owner@c.us');
+    const message = normalizedMessage({
+      chatId: 'owner@c.us',
+      senderWid: 'owner-device@lid',
+      fromMe: true,
+      body: '/help'
+    });
+
+    const actor = await resolveMessageActor(message, transport);
+
+    expect(actor).toEqual({
+      wid: 'owner@c.us',
+      aliases: ['owner-device@lid', 'owner@c.us'],
+      fromMe: true
+    });
+  });
+
+  it('leaves normal inbound senders unchanged', async () => {
+    const transport = new MockTransportAdapter('bot@c.us');
+    const message = normalizedMessage({
+      chatId: 'user@c.us',
+      senderWid: 'user@c.us',
+      fromMe: false,
+      body: '/help'
+    });
+
+    const actor = await resolveMessageActor(message, transport);
+
+    expect(actor).toEqual({
+      wid: 'user@c.us',
+      aliases: ['user@c.us'],
+      fromMe: false
+    });
+  });
+});
+
+function normalizedMessage(input: {
+  chatId: string;
+  senderWid: string;
+  fromMe: boolean;
+  body: string;
+}): NormalizedMessage {
+  return {
+    id: 'message-1',
+    chatId: input.chatId,
+    authorWid: input.senderWid,
+    senderWid: input.senderWid,
+    fromMe: input.fromMe,
+    timestamp: new Date('2026-06-10T00:00:00.000Z'),
+    type: 'chat',
+    body: input.body,
+    hasMedia: false,
+    mentionedWids: [],
+    context: 'private'
+  };
+}

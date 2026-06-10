@@ -9,11 +9,13 @@ import {
 } from './commandMetadata';
 import type { CommandResponse } from './responseDispatcher';
 import type { UserFacingText } from '../identity/userLabel';
+import { messageWithActor, resolveMessageActor, type MessageActor } from '../identity/messageActor';
 
 export interface CommandContext {
   message: NormalizedMessage;
   command: ParsedCommand;
   transport: TransportAdapter;
+  actor?: MessageActor | undefined;
   scopeId?: string | undefined;
 }
 
@@ -85,6 +87,12 @@ export class CommandRouter {
   }
 
   async route(context: CommandContext): Promise<RoutedCommandResult> {
+    const actor = context.actor ?? await resolveMessageActor(context.message, context.transport);
+    const actorContext = {
+      ...context,
+      actor,
+      message: messageWithActor(context.message, actor)
+    };
     const { namespace, subcommand } = context.command;
     const registration =
       (subcommand ? this.handlers.get(commandKey(namespace, subcommand)) : undefined) ??
@@ -98,7 +106,7 @@ export class CommandRouter {
       };
     }
 
-    const decision = await this.guard.authorize(context, registration.metadata);
+    const decision = await this.guard.authorize(actorContext, registration.metadata);
     if (!decision.allowed) {
       return {
         metadata: registration.metadata,
@@ -108,7 +116,7 @@ export class CommandRouter {
     }
 
     const result = await registration.handler({
-      ...context,
+      ...actorContext,
       scopeId: context.scopeId ?? decision.scopeId
     });
     return {

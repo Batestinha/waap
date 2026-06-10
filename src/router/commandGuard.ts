@@ -31,7 +31,7 @@ export class CommandGuard {
     }
 
     if (context.message.context === 'private' && metadata.plane !== 'system') {
-      const mayReceivePrivateMessage = await this.access.mayReceivePrivateMessage(context.message.senderWid);
+      const mayReceivePrivateMessage = await this.anyActorWid(context, (wid) => this.access.mayReceivePrivateMessage(wid));
       if (!mayReceivePrivateMessage) {
         return { allowed: false, silent: true };
       }
@@ -46,12 +46,14 @@ export class CommandGuard {
 
     const scopeId = context.scopeId ?? resolved.scopeId;
     if (metadata.requiredAccessPlane) {
-      const hasPlane = await this.access.hasPlane({
-        wid: context.message.senderWid,
-        plane: metadata.requiredAccessPlane,
-        scopeId,
-        groupId: resolved.groupId
-      });
+      const hasPlane = await this.anyActorWid(context, (wid) =>
+        this.access.hasPlane({
+          wid,
+          plane: metadata.requiredAccessPlane!,
+          scopeId,
+          groupId: resolved.groupId
+        })
+      );
       if (!hasPlane) {
         return { allowed: false, reason: 'Not authorized for this command plane.' };
       }
@@ -78,6 +80,16 @@ export class CommandGuard {
     }
 
     return { allowed: true, scopeId, groupId: resolved.groupId };
+  }
+
+  private async anyActorWid(context: CommandContext, predicate: (wid: string) => Promise<boolean>): Promise<boolean> {
+    const wids = context.actor?.aliases ?? [context.message.senderWid];
+    for (const wid of wids) {
+      if (await predicate(wid)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private async resolveScope(context: CommandContext): Promise<{ scopeId?: string | undefined; groupId?: string | undefined }> {

@@ -12,6 +12,7 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import type { PollVoteUpdate, TransportAdapter } from '../../wa/transportTypes';
 import { enqueueJob, type BotJobQueue } from '../../jobs/queue';
 import { UserLabelService, userRef } from '../../identity/userLabel';
+import { resolveActorAliases } from '../../identity/messageActor';
 
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
 const CONTINUATION_POLL_TITLE = '⬇️';
@@ -374,12 +375,14 @@ export class DecisionPollManager {
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
   }): Promise<string[]> {
-    const aliases = [input.chatId, input.voterWid];
-    const botWid = await this.resolveCurrentBotWid(input);
-    if (botWid) {
-      aliases.push(botWid);
-    }
-    return unique(aliases);
+    const actor = await resolveActorAliases({
+      wid: input.voterWid,
+      chatId: input.chatId,
+      context: 'private',
+      fromMe: input.fromMe,
+      transport: input.transport
+    });
+    return unique([input.chatId, ...actor.aliases]);
   }
 
   private async resolveVoterWids(input: {
@@ -387,22 +390,12 @@ export class DecisionPollManager {
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
   }): Promise<string[]> {
-    const aliases = [input.voterWid];
-    const botWid = await this.resolveCurrentBotWid(input);
-    if (botWid) {
-      aliases.push(botWid);
-    }
-    return unique(aliases);
-  }
-
-  private async resolveCurrentBotWid(input: {
-    fromMe?: boolean | undefined;
-    transport?: TransportAdapter | undefined;
-  }): Promise<string | undefined> {
-    if (!input.fromMe || !input.transport) {
-      return undefined;
-    }
-    return input.transport.getCurrentBotWid();
+    const actor = await resolveActorAliases({
+      wid: input.voterWid,
+      fromMe: input.fromMe,
+      transport: input.transport
+    });
+    return actor.aliases;
   }
 
   private consumeSelectionForVoterAliases(input: {

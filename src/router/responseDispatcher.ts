@@ -3,6 +3,7 @@ import type { NormalizedMessage, TransportAdapter } from '../wa/transportTypes';
 import type { OutboxService } from '../outbox/outboxService';
 import { enqueueJob, type BotJobQueue } from '../jobs/queue';
 import { UserLabelService, type UserFacingText } from '../identity/userLabel';
+import type { MessageActor } from '../identity/messageActor';
 
 export type CommandResponse =
   | { kind: 'none' }
@@ -11,6 +12,7 @@ export type CommandResponse =
 
 export async function dispatchCommandResponse(input: {
   message: NormalizedMessage;
+  actor?: MessageActor | undefined;
   metadata: ResolvedCommandMetadata;
   response?: CommandResponse | undefined;
   transport: TransportAdapter;
@@ -35,7 +37,7 @@ export async function dispatchCommandResponse(input: {
     return;
   }
 
-  const chatId = response.chatId ?? resolveConversationChatId(input.message, input.metadata.conversation);
+  const chatId = response.chatId ?? resolveConversationChatId(input.message, input.metadata.conversation, input.actor);
   const text = await new UserLabelService().render(response.text, input.transport);
   if (input.outbox) {
     await input.outbox.enqueue({
@@ -52,11 +54,11 @@ export async function dispatchCommandResponse(input: {
   await input.transport.sendText(chatId, text);
 }
 
-function resolveConversationChatId(message: NormalizedMessage, mode: ConversationMode): string {
+function resolveConversationChatId(message: NormalizedMessage, mode: ConversationMode, actor?: MessageActor | undefined): string {
   switch (mode) {
     case 'private_chat':
     case 'group_to_private':
-      return message.senderWid;
+      return actor?.wid ?? message.senderWid;
     case 'group_ack_then_private':
     case 'same_chat':
     case 'silent':
