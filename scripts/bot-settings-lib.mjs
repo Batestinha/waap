@@ -53,7 +53,7 @@ export function writeEnvFile(envPath, sourceText, updates, editableKeys) {
   });
 
   for (const key of editableKeys) {
-    if (!seen.has(key)) {
+    if (Object.prototype.hasOwnProperty.call(updates, key) && !seen.has(key)) {
       lines.push(`${key}=${quoteEnvValue(updates[key])}`);
     }
   }

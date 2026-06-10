@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -59,6 +59,38 @@ describe('bot settings wrapper helpers', () => {
     expect(lib.getPidFileState(pidPath, vi.fn(() => {
       throw Object.assign(new Error('missing'), { code: 'ESRCH' });
     }))).toEqual({ exists: true, pid: 12345, alive: false });
+  });
+
+  it('does not append blank values for editable keys that are not being updated', () => {
+    const dir = makeTempDir();
+    const envPath = path.join(dir, '.env');
+    const sourceText = [
+      'BOT_INSTANCE_ID=local-dev',
+      'APP_PORT=3000',
+      'APP_BASE_URL=http://localhost:3000'
+    ].join('\n');
+
+    lib.writeEnvFile(
+      envPath,
+      sourceText,
+      { ENABLE_WHATSAPP_RUNTIME: 'true' },
+      [
+        'BOT_INSTANCE_ID',
+        'APP_PORT',
+        'APP_BASE_URL',
+        'WA_AUTH_STRATEGY',
+        'WA_LOCAL_AUTH_PATH',
+        'ENABLE_WHATSAPP_RUNTIME'
+      ]
+    );
+
+    expect(readFileSync(envPath, 'utf8')).toBe([
+      'BOT_INSTANCE_ID=local-dev',
+      'APP_PORT=3000',
+      'APP_BASE_URL=http://localhost:3000',
+      'ENABLE_WHATSAPP_RUNTIME=true',
+      ''
+    ].join('\n'));
   });
 
   it('detects an app already responding on /health', async () => {
