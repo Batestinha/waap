@@ -120,9 +120,8 @@ export class DecisionPollManager {
     const entriesRequireText = normalized.options.some((option) =>
       renderPollOption(option).length > WA_POLL_OPTION_CHARACTER_LIMIT
     );
-    const botWid = await transport.getCurrentBotWid();
     for (const recipientWid of normalized.recipientWids) {
-      const useTextEntries = entriesRequireText || recipientWid === botWid;
+      const useTextEntries = entriesRequireText;
       if (promptRequiresText || useTextEntries) {
         const sent = await transport.sendText(recipientWid, normalized.question);
         if (sent.messageId) {

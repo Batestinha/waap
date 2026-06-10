@@ -257,7 +257,7 @@ describe('DecisionPollManager', () => {
     });
   });
 
-  it('uses text entries for decision polls sent to the current bot account and accepts unquoted PM replies', async () => {
+  it('uses polls for decision polls sent to the current bot account', async () => {
     const fixture = createDecisionPollFixture();
     const transport = new MockTransportAdapter('owner@c.us');
 
@@ -270,34 +270,17 @@ describe('DecisionPollManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
-    expect(prompt.messageIds).toEqual(['mock-text-1', 'mock-text-2']);
+    expect(prompt.messageIds).toEqual(['mock-poll-1']);
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
-        kind: 'text',
-        payload: { text: 'Choose one' }
-      },
-      {
-        chatId: 'owner@c.us',
-        kind: 'text',
-        payload: { text: '1) Option 1\n2) Option 2' }
+        kind: 'poll',
+        payload: {
+          question: 'Choose one',
+          options: ['1) Option 1', '2) Option 2']
+        }
       }
     ]);
-
-    const result = await fixture.manager.observePlainReply({
-      chatId: 'owner@c.us',
-      voterWid: 'owner@c.us',
-      body: '1',
-      transport
-    });
-
-    expect(result).toMatchObject({
-      handled: true,
-      locked: true,
-      lock: {
-        selectedOptions: [{ id: 'o1', label: 'Option 1', number: 1 }]
-      }
-    });
   });
 
   it('maps from-me private replies to the current bot WID for self-addressed decision polls', async () => {
@@ -347,7 +330,7 @@ describe('DecisionPollManager', () => {
     }, transport);
 
     const result = await fixture.manager.observeQuotedReply({
-      quotedMessageId: 'mock-text-2',
+      quotedMessageId: 'mock-poll-1',
       voterWid: 'owner-device@lid',
       body: '1',
       fromMe: true,
