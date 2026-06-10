@@ -1,0 +1,2 @@
+-- RenameIndex
+ALTER INDEX "LanguagePackInstallation_scopeKind_scopeId_packId_version_local" RENAME TO "LanguagePackInstallation_scopeKind_scopeId_packId_version_l_key";
