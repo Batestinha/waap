@@ -2,8 +2,17 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { generateLanguagePack, readLanguagePackDirectory } from '../src/core/i18n';
-import type { MessageCatalog } from '../src/core/i18n';
+import {
+  TRANSLATION_META_FILE_NAME,
+  generateLanguagePack,
+  readLanguagePackDirectory
+} from '../src/core/i18n';
+import type {
+  MessageCatalog,
+  TranslationProvider,
+  TranslationProviderInput,
+  TranslationProviderResult
+} from '../src/core/i18n';
 
 describe('generateLanguagePack', () => {
   it('generates a valid language pack from source catalogs', async () => {
@@ -162,6 +171,125 @@ describe('generateLanguagePack', () => {
       }
     });
   });
+
+  it('translates missing keys through a provider and writes review metadata', async () => {
+    const outDir = await tempDir();
+    const translatedAt = new Date('2026-06-10T12:00:00.000Z');
+
+    const result = await generateLanguagePack({
+      outDir,
+      sourceCatalogs: sourceCatalogs({
+        core: {
+          greeting: 'Hello {name}. Use /help.'
+        }
+      }),
+      locale: 'pt',
+      translation: {
+        provider: fakeProvider((input) => input.entries.map((entry) => ({
+          namespace: entry.namespace,
+          key: entry.key,
+          translated: 'Ola {name}. Use /help.',
+          warnings: []
+        }))),
+        now: () => translatedAt
+      }
+    });
+
+    await expect(readJson(path.join(outDir, 'core.json'))).resolves.toEqual({
+      greeting: 'Ola {name}. Use /help.'
+    });
+    await expect(readJson(path.join(outDir, TRANSLATION_META_FILE_NAME))).resolves.toMatchObject({
+      'core.greeting': {
+        provider: 'fake',
+        model: 'fake-model',
+        translatedAt: translatedAt.toISOString(),
+        status: 'machine',
+        warnings: []
+      }
+    });
+    expect(result.summary.translatedKeys).toEqual({ core: ['greeting'] });
+    expect(result.summary.translationFailedKeys).toEqual({});
+  });
+
+  it('falls back to TODO text when translated output drops placeholders', async () => {
+    const outDir = await tempDir();
+
+    const result = await generateLanguagePack({
+      outDir,
+      sourceCatalogs: sourceCatalogs({
+        core: {
+          retry: 'Retry after {retryAfterSeconds}s.'
+        }
+      }),
+      locale: 'pt',
+      translation: {
+        provider: fakeProvider((input) => input.entries.map((entry) => ({
+          namespace: entry.namespace,
+          key: entry.key,
+          translated: 'Tente novamente.',
+          warnings: []
+        }))),
+        now: () => new Date('2026-06-10T12:00:00.000Z')
+      }
+    });
+
+    await expect(readJson(path.join(outDir, 'core.json'))).resolves.toEqual({
+      retry: '[TODO pt] Retry after {retryAfterSeconds}s.'
+    });
+    await expect(readJson(path.join(outDir, TRANSLATION_META_FILE_NAME))).resolves.toMatchObject({
+      'core.retry': {
+        status: 'failed',
+        warnings: [expect.stringContaining('{retryAfterSeconds}')]
+      }
+    });
+    expect(result.summary.translationFailedKeys).toEqual({ core: ['retry'] });
+    expect(result.summary.translationWarningKeys['core.retry']).toEqual([
+      expect.stringContaining('{retryAfterSeconds}')
+    ]);
+  });
+
+  it('reports stale machine translations when source hashes change', async () => {
+    const outDir = await tempDir();
+    await writeLanguagePack(outDir, {
+      manifest: {
+        packId: 'community.pt',
+        version: '1.0.0',
+        locale: 'pt',
+        displayName: 'Portuguese',
+        namespaces: ['core']
+      },
+      catalogs: {
+        core: {
+          existing: 'Traduzido'
+        }
+      }
+    });
+    await writeFile(path.join(outDir, TRANSLATION_META_FILE_NAME), `${JSON.stringify({
+      'core.existing': {
+        sourceLocale: 'en',
+        targetLocale: 'pt',
+        sourceHash: 'old-source-hash',
+        provider: 'fake',
+        model: 'fake-model',
+        translatedAt: '2026-06-10T12:00:00.000Z',
+        status: 'machine',
+        warnings: []
+      }
+    }, null, 2)}\n`, 'utf8');
+
+    const result = await generateLanguagePack({
+      outDir,
+      sourceCatalogs: sourceCatalogs({
+        core: {
+          existing: 'Changed source text'
+        }
+      }),
+      locale: 'pt',
+      write: false
+    });
+
+    expect(result.summary.staleTranslationKeys).toEqual({ core: ['existing'] });
+  });
 });
 
 function sourceCatalogs(catalogs: Record<string, MessageCatalog>): Record<string, MessageCatalog> {
@@ -190,4 +318,14 @@ async function writeLanguagePack(outDir: string, input: {
 
 async function readJson(filePath: string): Promise<unknown> {
   return JSON.parse(await readFile(filePath, 'utf8'));
+}
+
+function fakeProvider(resolve: (input: TranslationProviderInput) => TranslationProviderResult[]): TranslationProvider {
+  return {
+    name: 'fake',
+    model: 'fake-model',
+    async translateBatch(input) {
+      return resolve(input);
+    }
+  };
 }

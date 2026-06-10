@@ -1,5 +1,7 @@
 import { CORE_EN_MESSAGES, CORE_MESSAGE_NAMESPACE } from '../core/i18n/defaultCatalog';
 import {
+  DEFAULT_OPENAI_TRANSLATION_MODEL,
+  OpenAiTranslationProvider,
   generateLanguagePack,
   type LanguagePackPlaceholderMode,
   type MessageCatalog,
@@ -16,6 +18,15 @@ interface CliOptions {
   fallbackLocale?: string | undefined;
   placeholderMode?: LanguagePackPlaceholderMode | undefined;
   obsoleteKeyStrategy?: ObsoleteKeyStrategy | undefined;
+  translate: boolean;
+  provider?: string | undefined;
+  translationModel?: string | undefined;
+  apiKeyEnv?: string | undefined;
+  sourceLocale?: string | undefined;
+  translateExisting: boolean;
+  translateStale: boolean;
+  translationBatchSize?: number | undefined;
+  checkTranslations: boolean;
   check: boolean;
   help: boolean;
 }
@@ -40,11 +51,15 @@ async function main(): Promise<void> {
     fallbackLocale: cli.fallbackLocale,
     placeholderMode: cli.placeholderMode,
     obsoleteKeyStrategy: cli.obsoleteKeyStrategy,
+    translation: buildTranslationOptions(cli),
     write: !cli.check
   });
 
   printSummary(result.summary, cli.check);
   if (cli.check && result.summary.changed) {
+    process.exitCode = 1;
+  }
+  if (cli.checkTranslations && hasTranslationCheckFailures(result.summary)) {
     process.exitCode = 1;
   }
 }
@@ -64,6 +79,10 @@ function collectDefaultLanguageCatalogs(): Record<string, MessageCatalog> {
 
 function parseArgs(args: string[]): CliOptions {
   const options: CliOptions = {
+    translate: false,
+    translateExisting: false,
+    translateStale: false,
+    checkTranslations: false,
     check: false,
     help: false
   };
@@ -99,6 +118,37 @@ function parseArgs(args: string[]): CliOptions {
       case 'fallback-locale':
         options.fallbackLocale = inlineValue ?? readValue(args, ++index, name);
         break;
+      case 'translate':
+        options.translate = true;
+        break;
+      case 'provider':
+        options.provider = inlineValue ?? readValue(args, ++index, name);
+        break;
+      case 'translation-model':
+        options.translationModel = inlineValue ?? readValue(args, ++index, name);
+        break;
+      case 'api-key-env':
+        options.apiKeyEnv = inlineValue ?? readValue(args, ++index, name);
+        break;
+      case 'source-locale':
+        options.sourceLocale = inlineValue ?? readValue(args, ++index, name);
+        break;
+      case 'only-missing':
+        options.translateExisting = false;
+        options.translateStale = false;
+        break;
+      case 'translate-existing':
+        options.translateExisting = true;
+        break;
+      case 'translate-stale':
+        options.translateStale = true;
+        break;
+      case 'translation-batch-size':
+        options.translationBatchSize = parsePositiveInteger(inlineValue ?? readValue(args, ++index, name), name);
+        break;
+      case 'check-translations':
+        options.checkTranslations = true;
+        break;
       case 'mode':
         options.placeholderMode = parseMode(inlineValue ?? readValue(args, ++index, name));
         break;
@@ -111,6 +161,35 @@ function parseArgs(args: string[]): CliOptions {
   }
 
   return options;
+}
+
+function buildTranslationOptions(cli: CliOptions) {
+  if (!cli.translate) {
+    return undefined;
+  }
+
+  const provider = cli.provider ?? 'openai';
+  switch (provider) {
+    case 'openai': {
+      const apiKeyEnv = cli.apiKeyEnv ?? 'OPENAI_API_KEY';
+      const apiKey = process.env[apiKeyEnv];
+      if (!apiKey) {
+        throw new Error(`${apiKeyEnv} is required when --translate --provider openai is used.`);
+      }
+      return {
+        provider: new OpenAiTranslationProvider({
+          apiKey,
+          model: cli.translationModel ?? process.env.OPENAI_TRANSLATION_MODEL ?? DEFAULT_OPENAI_TRANSLATION_MODEL
+        }),
+        sourceLocale: cli.sourceLocale,
+        translateExisting: cli.translateExisting,
+        translateStale: cli.translateStale,
+        batchSize: cli.translationBatchSize
+      };
+    }
+    default:
+      throw new Error(`Unknown translation provider: ${provider}`);
+  }
 }
 
 function readValue(args: string[], index: number, name: string): string {
@@ -135,12 +214,24 @@ function parseObsoleteStrategy(input: string): ObsoleteKeyStrategy {
   throw new Error('--obsolete must be keep, prune, or file.');
 }
 
+function parsePositiveInteger(input: string, name: string): number {
+  const value = Number(input);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`--${name} must be a positive integer.`);
+  }
+  return value;
+}
+
 function printSummary(summary: {
   namespaces: string[];
   addedKeys: Record<string, string[]>;
   obsoleteKeys: Record<string, string[]>;
   obsoleteNamespaces: string[];
   missingTranslationKeys: Record<string, string[]>;
+  staleTranslationKeys: Record<string, string[]>;
+  translatedKeys: Record<string, string[]>;
+  translationFailedKeys: Record<string, string[]>;
+  translationWarningKeys: Record<string, string[]>;
   changed: boolean;
 }, check: boolean): void {
   const action = check ? 'checked' : 'generated';
@@ -149,10 +240,24 @@ function printSummary(summary: {
   console.log(`namespaces=${summary.namespaces.join(', ') || 'none'}`);
   console.log(`added=${countKeys(summary.addedKeys)}`);
   console.log(`missingTranslations=${countKeys(summary.missingTranslationKeys)}`);
+  console.log(`staleTranslations=${countKeys(summary.staleTranslationKeys)}`);
+  console.log(`translated=${countKeys(summary.translatedKeys)}`);
+  console.log(`translationFailures=${countKeys(summary.translationFailedKeys)}`);
+  console.log(`translationWarnings=${countKeys(summary.translationWarningKeys)}`);
   console.log(`obsolete=${countKeys(summary.obsoleteKeys)}`);
   if (summary.obsoleteNamespaces.length > 0) {
     console.log(`obsoleteNamespaces=${summary.obsoleteNamespaces.join(', ')}`);
   }
+}
+
+function hasTranslationCheckFailures(summary: {
+  missingTranslationKeys: Record<string, string[]>;
+  staleTranslationKeys: Record<string, string[]>;
+  translationFailedKeys: Record<string, string[]>;
+}): boolean {
+  return countKeys(summary.missingTranslationKeys) > 0 ||
+    countKeys(summary.staleTranslationKeys) > 0 ||
+    countKeys(summary.translationFailedKeys) > 0;
 }
 
 function countKeys(record: Record<string, string[]>): number {
@@ -171,7 +276,17 @@ function usage(): string {
     '  --version 0.1.0',
     '  --fallback-locale pt',
     '  --mode empty|source|todo       Default: empty',
-    '  --obsolete keep|prune|file     Default: keep'
+    '  --obsolete keep|prune|file     Default: keep',
+    '  --translate                    Translate missing values through a provider',
+    '  --provider openai              Translation provider. Default: openai',
+    '  --translation-model MODEL      Default: OPENAI_TRANSLATION_MODEL or gpt-5.5',
+    '  --api-key-env NAME             Default: OPENAI_API_KEY',
+    '  --source-locale en             Source catalog locale. Default: en',
+    '  --only-missing                 Translate only missing/TODO values. Default behavior',
+    '  --translate-existing           Re-translate all source keys',
+    '  --translate-stale              Translate keys whose source hash changed',
+    '  --translation-batch-size N     Default: 40',
+    '  --check-translations           In check mode, fail on missing/stale/failed translations'
   ].join('\n');
 }
 

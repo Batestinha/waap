@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+openai-token.txt
 
 node_modules/
 dist/
