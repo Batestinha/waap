@@ -4,7 +4,7 @@ import { CalendarService } from './calendar/calendarService';
 import { createServer } from './server';
 import { OutboxService } from './outbox/outboxService';
 import { WhatsappWebJsAdapter } from './wa/whatsappAdapter';
-import { MockTransportAdapter, type TransportAdapter } from './wa/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter } from './wa/transportTypes';
 import { CommandRouter } from './router/commandRouter';
 import { routeReplyOrCommand } from './router/replyRouter';
 import { createBotJobWorker } from './jobs/botJobProcessor';
@@ -83,6 +83,34 @@ async function main(): Promise<void> {
     return handled;
   };
 
+  const observePrivateDecisionPollReply = async (message: NormalizedMessage): Promise<boolean> => {
+    if (message.context !== 'private') {
+      return false;
+    }
+    const decision = message.quotedMsgId
+      ? await decisionPollManager.observeQuotedReply({
+          quotedMessageId: message.quotedMsgId,
+          voterWid: message.senderWid,
+          body: message.body,
+          fromMe: message.fromMe,
+          transport
+        })
+      : await decisionPollManager.observePlainReply({
+          chatId: message.chatId,
+          voterWid: message.senderWid,
+          body: message.body,
+          fromMe: message.fromMe,
+          transport
+        });
+    if (!decision.handled) {
+      return false;
+    }
+    if (decision.locked) {
+      await dispatchDecisionPollLock(decision.lock);
+    }
+    return true;
+  };
+
   decisionPollLocks.register(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
     ownerManager.handleDecisionPollLock(lock, activeTransport)
   );
@@ -141,6 +169,9 @@ async function main(): Promise<void> {
       const ownerWid = await ownerManager.getOwnerWid();
       const ownerSelfMessage =
         message.fromMe && message.context === 'private' && ownerWid === message.senderWid && message.chatId === message.senderWid;
+      if (await observePrivateDecisionPollReply(message)) {
+        return;
+      }
       if (message.fromMe && !ownerSelfMessage) {
         return;
       }

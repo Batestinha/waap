@@ -25,6 +25,7 @@ describe('routeReplyOrCommand decision poll replies', () => {
       chatId: 'owner@c.us',
       voterWid: 'owner@c.us',
       body: '1',
+      fromMe: false,
       transport
     });
     expect(onDecisionPollLock).toHaveBeenCalledWith(lock);
@@ -56,6 +57,7 @@ describe('routeReplyOrCommand decision poll replies', () => {
       quotedMessageId: 'question-message',
       voterWid: 'owner@c.us',
       body: '1',
+      fromMe: false,
       transport
     });
     expect(observePlainReply).not.toHaveBeenCalled();
@@ -102,6 +104,7 @@ describe('routeReplyOrCommand decision poll replies', () => {
       quotedMessageId: 'entries-message',
       voterWid: 'owner@c.us',
       body: '1',
+      fromMe: false,
       transport
     });
     expect(observePlainReply).not.toHaveBeenCalled();

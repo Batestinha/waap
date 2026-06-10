@@ -300,6 +300,70 @@ describe('DecisionPollManager', () => {
     });
   });
 
+  it('maps from-me private replies to the current bot WID for self-addressed decision polls', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter('owner@c.us');
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observePlainReply({
+      chatId: 'owner-device@lid',
+      voterWid: 'owner-device@lid',
+      body: '1',
+      fromMe: true,
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        voterWid: 'owner@c.us',
+        selectedOptions: [{ id: 'o1', label: 'Option 1', number: 1 }]
+      }
+    });
+  });
+
+  it('maps quoted from-me private replies to the current bot WID for eligibility checks', async () => {
+    const fixture = createDecisionPollFixture();
+    const transport = new MockTransportAdapter('owner@c.us');
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      eligibleVoterWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: 'mock-text-2',
+      voterWid: 'owner-device@lid',
+      body: '1',
+      fromMe: true,
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: {
+        voterWid: 'owner@c.us',
+        selectedOptions: [{ id: 'o1', label: 'Option 1', number: 1 }]
+      }
+    });
+  });
+
   it('rejects multiple choices for a single-choice decision poll', async () => {
     const fixture = createDecisionPollFixture();
     const transport = new MockTransportAdapter();
@@ -435,11 +499,20 @@ function createDecisionPollFixture(queue?: unknown) {
           .filter((message) => {
             const where = args.where ?? {};
             const decisionPoll = decisionPolls.find((poll) => poll.id === message.decisionPollId);
+            const chatIdMatches = typeof where.chatId === 'object' && Array.isArray(where.chatId.in)
+              ? where.chatId.in.includes(message.chatId)
+              : !where.chatId || message.chatId === where.chatId;
+            const expiryFilter = where.decisionPoll?.OR;
+            const expiryMatches = !expiryFilter || expiryFilter.some((condition: any) => (
+              (Object.prototype.hasOwnProperty.call(condition, 'expiresAt') && condition.expiresAt === null && !decisionPoll?.expiresAt) ||
+              (condition.expiresAt?.gt && decisionPoll?.expiresAt && decisionPoll.expiresAt > condition.expiresAt)
+            ));
             return (
               (!where.decisionPollId || message.decisionPollId === where.decisionPollId) &&
-              (!where.chatId || message.chatId === where.chatId) &&
+              chatIdMatches &&
               (!where.messageKind || message.messageKind === where.messageKind) &&
-              (!where.decisionPoll?.status || decisionPoll?.status === where.decisionPoll.status)
+              (!where.decisionPoll?.status || decisionPoll?.status === where.decisionPoll.status) &&
+              expiryMatches
             );
           })
           .sort((left, right) => {

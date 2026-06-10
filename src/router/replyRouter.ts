@@ -27,6 +27,7 @@ export async function routeReplyOrCommand(input: {
       quotedMessageId: input.message.quotedMsgId,
       voterWid: input.message.senderWid,
       body: input.message.body,
+      fromMe: input.message.fromMe,
       transport: input.transport
     });
     if (decision?.handled) {
@@ -51,6 +52,7 @@ export async function routeReplyOrCommand(input: {
         chatId: input.message.chatId,
         voterWid: input.message.senderWid,
         body: parsed.text,
+        fromMe: input.message.fromMe,
         transport: input.transport
       });
       if (decision?.handled) {

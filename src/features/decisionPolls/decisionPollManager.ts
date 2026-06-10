@@ -288,6 +288,7 @@ export class DecisionPollManager {
     quotedMessageId: string;
     voterWid: string;
     body: string;
+    fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
   }): Promise<DecisionPollObservationResult> {
     const message = await this.db.decisionPollMessage.findUnique({
@@ -299,10 +300,10 @@ export class DecisionPollManager {
     }
     const options = readOptions(message.decisionPoll);
     const selectedOptions = parseDecisionReply(input.body, options);
-    return this.consumeSelection({
+    return this.consumeSelectionForVoterAliases({
       decisionPoll: message.decisionPoll,
       message,
-      voterWid: input.voterWid,
+      voterWids: await this.resolveVoterWids(input),
       selectedOptions,
       rawSelection: {
         ids: selectedOptions.map((option) => option.id),
@@ -318,17 +319,23 @@ export class DecisionPollManager {
     chatId: string;
     voterWid: string;
     body: string;
+    fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
   }): Promise<DecisionPollObservationResult> {
     if (!isDecisionReplyBody(input.body)) {
       return { handled: false };
     }
 
+    const chatIds = await this.resolvePlainReplyChatIds(input);
     const messages = await this.db.decisionPollMessage.findMany({
       where: {
-        chatId: input.chatId,
+        chatId: { in: chatIds },
         decisionPoll: {
-          status: DecisionPollStatus.OPEN
+          status: DecisionPollStatus.OPEN,
+          OR: [
+            { expiresAt: null },
+            { expiresAt: { gt: new Date() } }
+          ]
         }
       },
       include: { decisionPoll: true },
@@ -342,10 +349,10 @@ export class DecisionPollManager {
       }
       seenDecisionPollIds.add(message.decisionPoll.id);
       const selectedOptions = parseDecisionReply(input.body, readOptions(message.decisionPoll));
-      return this.consumeSelection({
+      return this.consumeSelectionForVoterAliases({
         decisionPoll: message.decisionPoll,
         message,
-        voterWid: input.voterWid,
+        voterWids: await this.resolveVoterWids(input),
         selectedOptions,
         rawSelection: {
           ids: selectedOptions.map((option) => option.id),
@@ -358,6 +365,63 @@ export class DecisionPollManager {
     }
 
     return { handled: false };
+  }
+
+  private async resolvePlainReplyChatIds(input: {
+    chatId: string;
+    voterWid: string;
+    fromMe?: boolean | undefined;
+    transport?: TransportAdapter | undefined;
+  }): Promise<string[]> {
+    const aliases = [input.chatId, input.voterWid];
+    const botWid = await this.resolveCurrentBotWid(input);
+    if (botWid) {
+      aliases.push(botWid);
+    }
+    return unique(aliases);
+  }
+
+  private async resolveVoterWids(input: {
+    voterWid: string;
+    fromMe?: boolean | undefined;
+    transport?: TransportAdapter | undefined;
+  }): Promise<string[]> {
+    const aliases = [input.voterWid];
+    const botWid = await this.resolveCurrentBotWid(input);
+    if (botWid) {
+      aliases.push(botWid);
+    }
+    return unique(aliases);
+  }
+
+  private async resolveCurrentBotWid(input: {
+    fromMe?: boolean | undefined;
+    transport?: TransportAdapter | undefined;
+  }): Promise<string | undefined> {
+    if (!input.fromMe || !input.transport) {
+      return undefined;
+    }
+    return input.transport.getCurrentBotWid();
+  }
+
+  private consumeSelectionForVoterAliases(input: {
+    decisionPoll: DecisionPoll;
+    message?: DecisionPollMessage | undefined;
+    voterWids: string[];
+    selectedOptions: DecisionPollOption[];
+    rawSelection: {
+      ids: string[];
+      names: string[];
+      numbers: number[];
+    };
+    source: string;
+    transport?: TransportAdapter | undefined;
+  }): Promise<DecisionPollObservationResult> {
+    const voterWid = input.voterWids.find((wid) => isEligibleVoter(input.decisionPoll, wid)) ?? input.voterWids[0] ?? '';
+    return this.consumeSelection({
+      ...input,
+      voterWid
+    });
   }
 
   private async consumeSelection(input: {
