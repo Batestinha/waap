@@ -13,6 +13,7 @@ import { IdentityResolver } from '../../identity/identityResolver';
 
 export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
 export const ACCESS_PLANES = ['bot_admin', 'group_admin', 'group_member'] as const;
+export const ACCESS_INVENTORY_HEADER = 'displayname|lid|knowntype|access-plane';
 
 export type KnownTypeFilter = (typeof KNOWN_TYPES)[number];
 export type AccessPlaneFilter = (typeof ACCESS_PLANES)[number];
@@ -193,6 +194,50 @@ export class AccessManager {
     return [...new Set(rows)].sort();
   }
 
+  async listKnownAccounts(transport: TransportAdapter): Promise<string[]> {
+    const contacts = await transport.getKnownContacts();
+    const contactNames = new Map(contacts.map((contact) => [contact.wid, contact.displayName]));
+    const contactWids = new Set(contacts.map((contact) => contact.wid));
+    const cachedContactTransport = {
+      getKnownContacts: async () => contacts,
+      isKnownContact: async (wid: string) => contactWids.has(wid)
+    } as TransportAdapter;
+    const candidates = [
+      ...(await this.knownTypeCandidates('bot_admin', cachedContactTransport)),
+      ...(await this.knownTypeCandidates('bot_group', cachedContactTransport)),
+      ...contacts.map((contact) => ({ wid: contact.wid }))
+    ];
+    const rows: string[] = [];
+    const seen = new Set<string>();
+
+    for (const candidate of candidates) {
+      const profile = await this.profile({ wid: candidate.wid, transport: cachedContactTransport });
+      if (!profile.known || !profile.strongestKnownType) {
+        continue;
+      }
+
+      const identity = await this.identityResolver.findWithAliases(profile.wid);
+      const identityKey = identity?.id ?? profile.wid;
+      if (seen.has(identityKey)) {
+        continue;
+      }
+      seen.add(identityKey);
+
+      const allWids = [identity?.wid, ...(identity?.aliases.map((alias) => alias.wid) ?? []), profile.wid].filter(
+        (wid): wid is string => Boolean(wid)
+      );
+      const lid = allWids.find((wid) => wid.endsWith('@lid')) ?? profile.wid;
+      rows.push(formatAccountInventoryRow({
+        displayName: profile.displayName ?? firstDisplayName(allWids, contactNames) ?? '',
+        lid,
+        knownType: profile.strongestKnownType,
+        accessPlanes: profile.accessPlanes
+      }));
+    }
+
+    return rows.sort();
+  }
+
   async listAccessPlane(plane: AccessPlaneFilter, scopeId?: string | undefined): Promise<string[]> {
     const identities = await this.accessPlaneIdentities(plane, scopeId);
     const rows = identities.map((identity) => {
@@ -369,6 +414,34 @@ export function formatProfile(profile: AccessProfile): string {
 
 function formatAccountRow(profile: AccessProfile): string {
   return `${profile.label} planes=${profile.accessPlanes.join(',') || 'none'}`;
+}
+
+function formatAccountInventoryRow(input: {
+  displayName: string;
+  lid: string;
+  knownType: KnownAccountType;
+  accessPlanes: AccessPlane[];
+}): string {
+  return [
+    formatInventoryCell(input.displayName),
+    formatInventoryCell(input.lid),
+    input.knownType,
+    input.accessPlanes.join(',') || 'none'
+  ].join('|');
+}
+
+function formatInventoryCell(value: string): string {
+  return value.replace(/[|\r\n]/g, ' ').trim();
+}
+
+function firstDisplayName(wids: string[], contactNames: Map<string, string | undefined>): string | undefined {
+  for (const wid of wids) {
+    const displayName = contactNames.get(wid)?.trim();
+    if (displayName) {
+      return displayName;
+    }
+  }
+  return undefined;
 }
 
 function normalizeToken(value: string | undefined): string {

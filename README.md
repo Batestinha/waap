@@ -158,7 +158,7 @@ Managed-group participant records are refreshed from participant snapshots when 
 
 Unknown private messages are silent by default. Known non-admin private senders may reach system and audience-gated commands, but bot-contact accounts are limited to `/help` and `/om new-owner`. `/om new-owner` may be sent by a known WhatsApp contact even if that account has no existing bot relationship and is not in a managed group.
 
-Use `/am me` or `/whoami` to inspect your own known type and access planes. Bot admins can use `/am inspect <wid>`, `/am sources <wid>`, `/am explain <wid> [scopeId]`, `/am list known-type bot-admin|bot-group|bot-contact`, `/am list access-plane bot-admin|group-admin|group-member [scopeId]`, and `/am refresh-contacts`. Group admins can run `/am refresh group` from a managed group to refresh participant and group-admin state.
+Use `/am me` or `/whoami` to inspect your own known type and access planes. Bot admins can use `/am inspect <wid>`, `/am sources <wid>`, `/am explain <wid> [scopeId]`, `/am list` for a displayname/lid/known-type/access-plane inventory, `/am list known-type bot-admin|bot-group|bot-contact`, `/am list access-plane bot-admin|group-admin|group-member [scopeId]`, and `/am refresh-contacts`. Group admins can run `/am refresh group` from a managed group to refresh participant and group-admin state.
 
 ## Owner And Subowners
 

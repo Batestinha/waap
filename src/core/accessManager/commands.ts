@@ -4,6 +4,7 @@ import type { CommandResponse } from '../../router/responseDispatcher';
 import { UserLabelService } from '../../identity/userLabel';
 import {
   AccessManager,
+  ACCESS_INVENTORY_HEADER,
   ACCESS_PLANES,
   KNOWN_TYPES,
   normalizeAccessPlane,
@@ -140,11 +141,16 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
       familyKey: 'core.help.family.access',
       familyOrder: 45,
       order: 60,
-      usage: '/am list known-type|access-plane VALUE [scopeId]',
+      usage: '/am list [known-type|access-plane VALUE [scopeId]]',
       descriptionKey: 'core.help.description.accessList'
     }
   }, async ({ command, transport, t }) => {
     const mode = command.args[0]?.toLowerCase();
+    if (!mode) {
+      const rows = await accessManager.listKnownAccounts(transport);
+      return { handled: true, text: [ACCESS_INVENTORY_HEADER, ...rows].join('\n') };
+    }
+
     if (mode === 'known-type') {
       const knownType = normalizeKnownType(command.args[1]);
       if (!knownType) {

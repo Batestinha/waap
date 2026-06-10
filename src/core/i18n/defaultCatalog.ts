@@ -82,7 +82,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'access.usageExplain': 'Usage: /am explain @user|wid [scopeId]',
   'access.usageListKnownType': 'Usage: /am list known-type {knownTypes}',
   'access.usageListAccessPlane': 'Usage: /am list access-plane {accessPlanes} [scopeId]',
-  'access.usageList': 'Usage: /am list known-type|access-plane VALUE [scopeId]',
+  'access.usageList': 'Usage: /am list [known-type|access-plane VALUE [scopeId]]',
   'access.usageRefresh': 'Usage: /am refresh group',
   'access.noSources': 'No access sources found for {targetLabel}.',
   'access.noKnownType': 'No accounts classified as {knownType}.',
