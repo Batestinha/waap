@@ -86,12 +86,18 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     }
   }, async ({ command, message, scopeId, t }) => {
     const targetScopeId = command.args[0] ?? scopeId;
-    const chatId = command.args[1] ?? message.chatId;
+    const target = resolveTargetGroupChatId(command.args[1], message.context, message.chatId);
     if (!targetScopeId) {
       return { handled: true, text: t('core.group.usageAttach') };
     }
-    await groups.attach(targetScopeId, chatId);
-    return { handled: true, text: t('core.group.attached', { chatId, scopeId: targetScopeId }) };
+    if (!target.ok) {
+      return {
+        handled: true,
+        text: target.reason === 'group-required' ? t('core.group.usageAttach') : t('core.group.invalidGroupChatId')
+      };
+    }
+    await groups.attach(targetScopeId, target.chatId);
+    return { handled: true, text: t('core.group.attached', { chatId: target.chatId, scopeId: targetScopeId }) };
   });
 
   router.register('gm', 'detach', {

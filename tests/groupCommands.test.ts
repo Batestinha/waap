@@ -91,16 +91,33 @@ describe('group management commands', () => {
 
     expect(markLeft).not.toHaveBeenCalled();
   });
+
+  it('rejects non-group chat ids for targeted attach', async () => {
+    const { router, attach } = createHarness();
+
+    await expect(route(router, '/gm attach scope-1 admin@c.us', privateMessage()))
+      .resolves.toMatchObject({
+        handled: true,
+        response: {
+          kind: 'text',
+          text: 'Usage: pass a WhatsApp group chat id like 120363000000000000@g.us.'
+        }
+      });
+
+    expect(attach).not.toHaveBeenCalled();
+  });
 });
 
 function createHarness(): {
   router: CommandRouter;
   addCurrentGroup: ReturnType<typeof vi.fn>;
   syncCurrentGroupMembers: ReturnType<typeof vi.fn>;
+  attach: ReturnType<typeof vi.fn>;
   markLeft: ReturnType<typeof vi.fn>;
 } {
   const addCurrentGroup = vi.fn(async () => 'scope-1');
   const syncCurrentGroupMembers = vi.fn(async () => 0);
+  const attach = vi.fn(async () => undefined);
   const markLeft = vi.fn(async () => undefined);
   const router = new CommandRouter({
     authorize: async () => ({ allowed: true })
@@ -109,6 +126,7 @@ function createHarness(): {
   registerGroupCommands(router, {
     addCurrentGroup,
     syncCurrentGroupMembers,
+    attach,
     markLeft
   } as unknown as GroupManager);
 
@@ -116,6 +134,7 @@ function createHarness(): {
     router,
     addCurrentGroup,
     syncCurrentGroupMembers,
+    attach,
     markLeft
   };
 }

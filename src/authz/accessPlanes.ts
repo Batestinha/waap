@@ -3,6 +3,7 @@ import {
   KnownAccessPlane,
   KnownAccessSourceKind,
   PermissionEffect,
+  type Prisma,
   type PrismaClient
 } from '@prisma/client';
 import { prisma } from '../db/prisma';
@@ -101,12 +102,19 @@ export class IdentityAccessService {
       planes.add('group_admin');
     }
 
+    const accessScopeFilters: Prisma.IdentityAccessRecordWhereInput[] = [];
+    if (input.scopeId) {
+      accessScopeFilters.push({ OR: [{ scopeId: input.scopeId }, { scopeId: null }] });
+    }
+    if (input.groupId) {
+      accessScopeFilters.push({ OR: [{ groupId: input.groupId }, { groupId: null }] });
+    }
+
     const accessRecords = await this.db.identityAccessRecord.findMany({
       where: {
         identityId: identity.id,
         active: true,
-        ...(input.scopeId ? { OR: [{ scopeId: input.scopeId }, { scopeId: null }] } : {}),
-        ...(input.groupId ? { OR: [{ groupId: input.groupId }, { groupId: null }] } : {})
+        ...(accessScopeFilters.length > 0 ? { AND: accessScopeFilters } : {})
       }
     });
     for (const record of accessRecords) {
