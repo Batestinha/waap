@@ -34,7 +34,7 @@ Plugins export a `BotPlugin` with a manifest and a command registration function
 
 ```bash
 git clone <repo-url>
-cd whatsapp-web.js
+cd wa-group-management-bot
 cp .env.example .env
 docker compose up -d postgres redis
 npm install
