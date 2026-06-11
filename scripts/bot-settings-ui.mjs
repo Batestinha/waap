@@ -1127,6 +1127,7 @@ function renderPage() {
     };
     let state = null;
     let activeEnvFile = null;
+    let renderedLogs = '';
 
     function readForm() {
       return {
@@ -1179,8 +1180,7 @@ function renderPage() {
       setMeta(metaNodes.app, active.appBaseUrl || ('http://localhost:' + active.appPort));
       setMeta(metaNodes.env, active.envPath);
       setMeta(metaNodes.log, active.logPath);
-      logsNode.textContent = active.logs || state.launcher.logs || '';
-      logsNode.scrollTop = logsNode.scrollHeight;
+      renderLogs(active.logs || state.launcher.logs || '');
     }
 
     function activeInstance() {
@@ -1200,6 +1200,7 @@ function renderPage() {
         spans[1].textContent = instance.appBaseUrl || ('http://localhost:' + instance.appPort);
         row.addEventListener('click', () => {
           activeEnvFile = instance.envFile;
+          renderedLogs = '';
           applyState(state, { syncSettings: true });
         });
         botList.appendChild(row);
@@ -1226,6 +1227,36 @@ function renderPage() {
       const text = String(value || '');
       node.textContent = text;
       node.title = text;
+    }
+
+    function renderLogs(nextLogs) {
+      if (nextLogs === renderedLogs) {
+        return;
+      }
+      const shouldStickToBottom = isScrolledNearBottom(logsNode) && !hasSelectionInside(logsNode);
+      logsNode.textContent = nextLogs;
+      renderedLogs = nextLogs;
+      if (shouldStickToBottom) {
+        logsNode.scrollTop = logsNode.scrollHeight;
+      }
+    }
+
+    function isScrolledNearBottom(node) {
+      return node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+    }
+
+    function hasSelectionInside(node) {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+        return false;
+      }
+      for (let index = 0; index < selection.rangeCount; index += 1) {
+        const range = selection.getRangeAt(index);
+        if (node.contains(range.commonAncestorContainer)) {
+          return true;
+        }
+      }
+      return false;
     }
 
     async function request(path, method = 'GET', body) {
