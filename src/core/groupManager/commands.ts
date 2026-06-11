@@ -2,7 +2,7 @@ import { ManagementMode, ScopeKind } from '@prisma/client';
 import { z } from 'zod';
 import type { CommandRouter } from '../../router/commandRouter';
 import type { TranslateFn } from '../i18n';
-import type { GroupInspectionSummary, GroupManager, GroupScopeSummary } from './groupManager';
+import type { GroupInspectionSummary, GroupManager, GroupScopeSummary, GroupStateMutationResult } from './groupManager';
 
 const MAX_GROUP_INSPECTION_LINES = 80;
 const MAX_GROUP_SCOPE_INLINE = 20;
@@ -24,6 +24,12 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     ...admin,
     interaction: 'private_same_chat' as const,
     permission: 'permission.inspect'
+  };
+  const mutationAdmin = {
+    ...admin,
+    permission: 'group.scope.manage',
+    mutation: 'durable' as const,
+    dangerous: true
   };
 
   router.register('gm', 'list', {
@@ -250,6 +256,77 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     return { handled: true, text: t('core.group.markedLeft') };
   });
 
+  router.register('gm', 'restore', {
+    ...mutationAdmin,
+    interaction: 'private_same_chat',
+    auditAction: 'group.restored',
+    help: {
+      familyKey: 'core.help.family.groupManagement',
+      familyOrder: 50,
+      order: 82,
+      usage: '/gm restore chatId',
+      descriptionKey: 'core.help.description.groupRestore'
+    }
+  }, async ({ command, message, t }) => {
+    const chatId = command.args[0];
+    if (!chatId) {
+      return { handled: true, text: t('core.group.usageRestore') };
+    }
+    const target = parseExplicitGroupChatId(chatId);
+    if (!target.ok) {
+      return { handled: true, text: t('core.group.invalidGroupChatId') };
+    }
+    const result = await groups.restoreGroup(target.chatId, message.senderWid);
+    return { handled: true, text: formatGroupStateMutation(result, 'restore', t) };
+  });
+
+  router.register('gm', 'ignore', {
+    ...mutationAdmin,
+    interaction: 'either_same_chat',
+    auditAction: 'group.ignored',
+    help: {
+      familyKey: 'core.help.family.groupManagement',
+      familyOrder: 50,
+      order: 84,
+      usage: '/gm ignore [chatId]',
+      descriptionKey: 'core.help.description.groupIgnore'
+    }
+  }, async ({ command, message, t }) => {
+    const target = resolveTargetGroupChatId(command.args[0], message.context, message.chatId);
+    if (!target.ok) {
+      return {
+        handled: true,
+        text: target.reason === 'group-required' ? t('core.group.usageIgnore') : t('core.group.invalidGroupChatId')
+      };
+    }
+    const result = await groups.ignoreGroup(target.chatId, message.senderWid);
+    return { handled: true, text: formatGroupStateMutation(result, 'ignore', t) };
+  });
+
+  router.register('gm', 'unignore', {
+    ...mutationAdmin,
+    interaction: 'private_same_chat',
+    auditAction: 'group.unignored',
+    help: {
+      familyKey: 'core.help.family.groupManagement',
+      familyOrder: 50,
+      order: 86,
+      usage: '/gm unignore chatId',
+      descriptionKey: 'core.help.description.groupUnignore'
+    }
+  }, async ({ command, message, t }) => {
+    const chatId = command.args[0];
+    if (!chatId) {
+      return { handled: true, text: t('core.group.usageUnignore') };
+    }
+    const target = parseExplicitGroupChatId(chatId);
+    if (!target.ok) {
+      return { handled: true, text: t('core.group.invalidGroupChatId') };
+    }
+    const result = await groups.unignoreGroup(target.chatId, message.senderWid);
+    return { handled: true, text: formatGroupStateMutation(result, 'unignore', t) };
+  });
+
   router.register('gm', 'ignored', {
     ...inspectAdmin,
     help: {
@@ -284,6 +361,14 @@ function resolveTargetGroupChatId(
   }
 
   const parsed = groupChatIdSchema.safeParse(explicitChatId);
+  if (!parsed.success) {
+    return { ok: false, reason: 'invalid-chat-id' };
+  }
+  return { ok: true, chatId: parsed.data };
+}
+
+function parseExplicitGroupChatId(chatId: string): TargetGroupChatId {
+  const parsed = groupChatIdSchema.safeParse(chatId);
   if (!parsed.success) {
     return { ok: false, reason: 'invalid-chat-id' };
   }
@@ -343,6 +428,56 @@ function formatGroupStatus(group: GroupInspectionSummary): string {
     `updatedAt=${group.updatedAt.toISOString()}`,
     `botLastKnown=${group.latestCapability ? `member=${group.latestCapability.botIsMember} admin=${group.latestCapability.botIsAdmin} checkedAt=${group.latestCapability.checkedAt.toISOString()}` : 'unknown'}`
   ].join('\n');
+}
+
+function formatGroupStateMutation(
+  result: GroupStateMutationResult,
+  command: 'restore' | 'ignore' | 'unignore',
+  t: TranslateFn
+): string {
+  if (result.kind === 'not-found') {
+    return t('core.group.notFound', { chatId: result.chatId });
+  }
+  if (result.kind === 'rejected') {
+    switch (result.reason) {
+      case 'ignored-requires-unignore':
+        return t('core.group.restoreIgnoredRequiresUnignore', { chatId: result.group.chatId });
+      case 'left-requires-restore':
+        return t('core.group.ignoreLeftRequiresRestore', { chatId: result.group.chatId });
+    }
+  }
+  if (result.kind === 'noop') {
+    switch (result.reason) {
+      case 'already-active':
+        return t('core.group.restoreAlreadyActive', {
+          chatId: result.group.chatId,
+          status: result.group.enrollmentStatus
+        });
+      case 'already-ignored':
+        return t('core.group.ignoreAlreadyIgnored', { chatId: result.group.chatId });
+      case 'not-ignored':
+        return t('core.group.unignoreNotIgnored', {
+          chatId: result.group.chatId,
+          status: result.group.enrollmentStatus
+        });
+    }
+  }
+
+  const values = {
+    chatId: result.group.chatId,
+    previousStatus: result.previousStatus,
+    newStatus: result.group.enrollmentStatus,
+    mode: result.group.managementMode,
+    scopes: formatScopesInline(result.group.scopes)
+  };
+  switch (command) {
+    case 'restore':
+      return t('core.group.restored', values);
+    case 'ignore':
+      return t('core.group.ignored', values);
+    case 'unignore':
+      return t('core.group.unignored', values);
+  }
 }
 
 function formatScopesInline(scopes: GroupScopeSummary[]): string {

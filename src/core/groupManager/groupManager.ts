@@ -61,6 +61,26 @@ export interface GroupInspectionSummary {
   latestCapability?: GroupCapabilitySummary | undefined;
 }
 
+export type GroupStateMutationResult =
+  | { kind: 'not-found'; chatId: string }
+  | {
+      kind: 'noop';
+      reason: 'already-active' | 'already-ignored' | 'not-ignored';
+      previousStatus: EnrollmentStatus;
+      group: GroupInspectionSummary;
+    }
+  | {
+      kind: 'rejected';
+      reason: 'ignored-requires-unignore' | 'left-requires-restore';
+      previousStatus: EnrollmentStatus;
+      group: GroupInspectionSummary;
+    }
+  | {
+      kind: 'updated';
+      previousStatus: EnrollmentStatus;
+      group: GroupInspectionSummary;
+    };
+
 export class GroupManager {
   private readonly identities: IdentityRepository;
   private readonly access: IdentityAccessService;
@@ -102,6 +122,112 @@ export class GroupManager {
   async listIgnoredGroups(): Promise<GroupInspectionSummary[]> {
     const result = await this.listGroups(EnrollmentStatus.IGNORED);
     return result.ok ? result.groups : [];
+  }
+
+  async restoreGroup(chatId: string, actorWid: string): Promise<GroupStateMutationResult> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: { chatId },
+      include: groupInspectionInclude
+    });
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+    const summary = toGroupInspectionSummary(group);
+    if (group.enrollmentStatus === EnrollmentStatus.DISCOVERED || group.enrollmentStatus === EnrollmentStatus.ENROLLED) {
+      return {
+        kind: 'noop',
+        reason: 'already-active',
+        previousStatus: group.enrollmentStatus,
+        group: summary
+      };
+    }
+    if (group.enrollmentStatus === EnrollmentStatus.IGNORED) {
+      return {
+        kind: 'rejected',
+        reason: 'ignored-requires-unignore',
+        previousStatus: group.enrollmentStatus,
+        group: summary
+      };
+    }
+
+    return this.updateGroupState({
+      actorWid,
+      groupId: group.id,
+      previousStatus: group.enrollmentStatus,
+      data: {
+        enrollmentStatus: EnrollmentStatus.DISCOVERED,
+        managementMode: ManagementMode.OBSERVE
+      },
+      auditAction: 'group.restored'
+    });
+  }
+
+  async ignoreGroup(chatId: string, actorWid: string): Promise<GroupStateMutationResult> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: { chatId },
+      include: groupInspectionInclude
+    });
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+    const summary = toGroupInspectionSummary(group);
+    if (group.enrollmentStatus === EnrollmentStatus.IGNORED) {
+      return {
+        kind: 'noop',
+        reason: 'already-ignored',
+        previousStatus: group.enrollmentStatus,
+        group: summary
+      };
+    }
+    if (group.enrollmentStatus === EnrollmentStatus.LEFT) {
+      return {
+        kind: 'rejected',
+        reason: 'left-requires-restore',
+        previousStatus: group.enrollmentStatus,
+        group: summary
+      };
+    }
+
+    return this.updateGroupState({
+      actorWid,
+      groupId: group.id,
+      previousStatus: group.enrollmentStatus,
+      data: {
+        enrollmentStatus: EnrollmentStatus.IGNORED,
+        managementMode: ManagementMode.OBSERVE
+      },
+      auditAction: 'group.ignored'
+    });
+  }
+
+  async unignoreGroup(chatId: string, actorWid: string): Promise<GroupStateMutationResult> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: { chatId },
+      include: groupInspectionInclude
+    });
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+    const summary = toGroupInspectionSummary(group);
+    if (group.enrollmentStatus !== EnrollmentStatus.IGNORED) {
+      return {
+        kind: 'noop',
+        reason: 'not-ignored',
+        previousStatus: group.enrollmentStatus,
+        group: summary
+      };
+    }
+
+    return this.updateGroupState({
+      actorWid,
+      groupId: group.id,
+      previousStatus: group.enrollmentStatus,
+      data: {
+        enrollmentStatus: EnrollmentStatus.DISCOVERED,
+        managementMode: ManagementMode.OBSERVE
+      },
+      auditAction: 'group.unignored'
+    });
   }
 
   async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
@@ -262,6 +388,43 @@ export class GroupManager {
     }
 
     return { ok: false, filter, statuses: GROUP_ENROLLMENT_STATUSES };
+  }
+
+  private async updateGroupState(input: {
+    actorWid: string;
+    groupId: string;
+    previousStatus: EnrollmentStatus;
+    data: {
+      enrollmentStatus: EnrollmentStatus;
+      managementMode: ManagementMode;
+    };
+    auditAction: string;
+  }): Promise<GroupStateMutationResult> {
+    const [actor, group] = await Promise.all([
+      this.identities.ensureIdentity(input.actorWid),
+      this.db.groupRegistry.update({
+        where: { id: input.groupId },
+        data: input.data,
+        include: groupInspectionInclude
+      })
+    ]);
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      groupId: group.id,
+      action: input.auditAction,
+      targetJson: {
+        chatId: group.chatId,
+        previousStatus: input.previousStatus,
+        newStatus: group.enrollmentStatus,
+        mode: group.managementMode,
+        preservedScopeIds: group.scopes.map((link) => link.scopeId)
+      }
+    });
+    return {
+      kind: 'updated',
+      previousStatus: input.previousStatus,
+      group: toGroupInspectionSummary(group)
+    };
   }
 }
 

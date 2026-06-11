@@ -40,6 +40,9 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['gm:detach', 'durable'],
   ['gm:mode', 'durable'],
   ['gm:leave', 'durable'],
+  ['gm:restore', 'durable'],
+  ['gm:ignore', 'durable'],
+  ['gm:unignore', 'durable'],
   ['plugin:enable', 'durable'],
   ['plugin:disable', 'durable'],
   ['plugin:config', 'durable'],
@@ -163,6 +166,38 @@ describe('command metadata policy', () => {
     expect(commands.get('gm:list')?.invocation).toBe('private_only');
     expect(commands.get('gm:status')?.invocation).toBe('either');
     expect(commands.get('gm:ignored')?.invocation).toBe('private_only');
+  });
+
+  it('keeps group recovery commands dangerous and centrally authorized', () => {
+    const commands = coreCommandMetadata();
+
+    expect(commands.get('gm:restore')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'group.scope.manage',
+      auditAction: 'group.restored',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('gm:ignore')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'either',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'group.scope.manage',
+      auditAction: 'group.ignored',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('gm:unignore')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'group.scope.manage',
+      auditAction: 'group.unignored',
+      mutation: 'durable',
+      dangerous: true
+    });
   });
 });
 
