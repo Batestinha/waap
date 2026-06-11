@@ -2,7 +2,13 @@ import { PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/router/commandRouter';
 import { parseCommand } from '../src/router/commandParser';
-import { buildOwnerDecisionPollQuestion, registerOwnerCommands } from '../src/core/ownerManager/commands';
+import {
+  buildClaimCompatibilityCommand,
+  buildOwnerDecisionPollQuestion,
+  parseBareClaim,
+  registerOwnerCommands,
+  routeClaimCompatibility
+} from '../src/core/ownerManager/commands';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
 import { formatUserLabel } from '../src/identity/userLabel';
 import { I18nService } from '../src/core/i18n';
@@ -81,6 +87,51 @@ describe('owner manager commands', () => {
       source: 'command'
     });
     expect(lockSink).toHaveBeenCalledWith(lock, transport);
+  });
+
+  it('parses legacy bare claim input into the claim command shape', () => {
+    const message = { ...messageFor('candidate@c.us'), body: '123456789' };
+
+    expect(parseBareClaim(message)).toBe('123456789');
+    expect(buildClaimCompatibilityCommand(message.body)).toEqual({
+      namespace: 'claim',
+      subcommand: '123456789',
+      args: [],
+      rawArgs: '123456789',
+      mentions: [],
+      rawBody: '/claim 123456789'
+    });
+  });
+
+  it('routes claim compatibility through the command router audit path', async () => {
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: true })
+    } as never, audit as never);
+    const ownerManager = {
+      claimSubowner: vi.fn().mockResolvedValue({ ok: false, reason: 'bad code' })
+    };
+    const transport = new MockTransportAdapter();
+
+    registerOwnerCommands(router, ownerManager as never, {} as never, vi.fn());
+    await routeClaimCompatibility({
+      message: { ...messageFor('candidate@c.us'), body: '123456789' },
+      claimInput: '123456789',
+      commandRouter: router,
+      transport
+    });
+
+    expect(ownerManager.claimSubowner).toHaveBeenCalledWith('123456789', 'candidate@c.us', true);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'subowner.claim.attempt',
+      metadataJson: expect.objectContaining({
+        outcome: 'allowed',
+        command: '/claim *'
+      })
+    }));
+    expect(transport.sentMessages).toMatchObject([
+      { chatId: 'candidate@c.us', kind: 'text', payload: { text: 'bad code' } }
+    ]);
   });
 
 });

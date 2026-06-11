@@ -11,7 +11,7 @@ import { recoverStartupJobs } from './jobs/startupRecovery';
 import { registerHelpCommand } from './router/help';
 import { assertHelpCoverage } from './router/helpCoverage';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from './core/ownerManager/ownerManager';
-import { registerOwnerCommands, parseBareClaim } from './core/ownerManager/commands';
+import { registerOwnerCommands, parseBareClaim, routeClaimCompatibility } from './core/ownerManager/commands';
 import { SubownerManager } from './core/subownerManager/subownerManager';
 import { registerSubownerCommands } from './core/subownerManager/commands';
 import { PermissionManager } from './core/permissionManager/permissionManager';
@@ -163,9 +163,15 @@ async function main(): Promise<void> {
       const claimCode = parseBareClaim(actorMessage);
       if (actorMessage.context === 'private' && !(await anyActorWid(actor.aliases, (wid) => identityAccess.mayReceivePrivateMessage(wid)))) {
         if (await anyActorWid(actor.aliases, (wid) => ownerManager.hasAcceptedNewOwnerSession(wid))) {
-          const result = await ownerManager.claimSubowner(claimCode ?? actorMessage.body, actorMessage.senderWid, true);
-          const t = await i18n.translatorForIdentity(actorMessage.senderWid);
-          await transport.sendText(actorMessage.chatId, result.ok ? t('core.owner.claimAccepted') : result.reason ?? t('core.owner.claimFailed'));
+          await routeClaimCompatibility({
+            message: actorMessage,
+            claimInput: claimCode ?? actorMessage.body,
+            commandRouter: router,
+            transport,
+            actor,
+            outbox,
+            queue
+          });
           return;
         }
         const classification = await classifyActorWids(actor.aliases, (wid) => knownAccounts.classify({ wid, transport }));
@@ -196,9 +202,15 @@ async function main(): Promise<void> {
       }
 
       if (claimCode && await ownerManager.hasAcceptedNewOwnerSession(actorMessage.senderWid)) {
-        const result = await ownerManager.claimSubowner(claimCode, actorMessage.senderWid, true);
-        const t = await i18n.translatorForIdentity(actorMessage.senderWid);
-        await transport.sendText(actorMessage.chatId, result.ok ? t('core.owner.claimAccepted') : result.reason ?? t('core.owner.claimFailed'));
+        await routeClaimCompatibility({
+          message: actorMessage,
+          claimInput: claimCode,
+          commandRouter: router,
+          transport,
+          actor,
+          outbox,
+          queue
+        });
         return;
       }
       await routeReplyOrCommand({

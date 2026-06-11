@@ -1,13 +1,18 @@
 import { PollSelectionRule } from '@prisma/client';
 import type { CommandRouter } from '../../router/commandRouter';
-import type { NormalizedMessage } from '../../wa/transportTypes';
+import type { ParsedCommand } from '../../router/commandParser';
+import { parseCommand } from '../../router/commandParser';
+import { dispatchCommandResponse } from '../../router/responseDispatcher';
+import type { NormalizedMessage, TransportAdapter } from '../../wa/transportTypes';
 import type { DecisionPollManager } from '../decisionPolls/decisionPollManager';
 import type { DecisionPollLockHandler } from '../decisionPolls/decisionPollLockDispatcher';
 import { UserLabelService } from '../../identity/userLabel';
-import { actorIdentityWids } from '../../identity/messageActor';
+import { actorIdentityWids, type MessageActor } from '../../identity/messageActor';
 import type { TranslateFn } from '../i18n';
 import { isOtpCode } from './otp';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, type OwnerManager } from './ownerManager';
+import type { OutboxService } from '../../outbox/outboxService';
+import type { BotJobQueue } from '../../jobs/queue';
 
 export function registerOwnerCommands(
   router: CommandRouter,
@@ -313,6 +318,51 @@ export function parseBareClaim(message: NormalizedMessage): string | null {
   }
   const claimMatch = body.match(/^\/claim\s+(\d{9})$/i);
   return claimMatch?.[1] ?? null;
+}
+
+export function buildClaimCompatibilityCommand(input: string, mentions: string[] = []): ParsedCommand {
+  const parsed = parseCommand(input, mentions);
+  if (parsed?.namespace === 'claim') {
+    return parsed;
+  }
+
+  const claimInput = input.trim();
+  return {
+    namespace: 'claim',
+    subcommand: claimInput,
+    args: [],
+    rawArgs: claimInput,
+    mentions: [...new Set(mentions)],
+    rawBody: claimInput ? `/claim ${claimInput}` : '/claim'
+  };
+}
+
+export async function routeClaimCompatibility(input: {
+  message: NormalizedMessage;
+  claimInput: string;
+  commandRouter: CommandRouter;
+  transport: TransportAdapter;
+  actor?: MessageActor | undefined;
+  outbox?: OutboxService | undefined;
+  queue?: BotJobQueue | undefined;
+}): Promise<void> {
+  const command = buildClaimCompatibilityCommand(input.claimInput, input.message.mentionedWids);
+  const result = await input.commandRouter.route({
+    message: input.message,
+    command,
+    transport: input.transport,
+    actor: input.actor
+  });
+
+  await dispatchCommandResponse({
+    message: input.message,
+    actor: input.actor,
+    metadata: result.metadata,
+    response: result.response,
+    transport: input.transport,
+    outbox: input.outbox,
+    queue: input.queue
+  });
 }
 
 export function buildOwnerDecisionPollQuestion(input: {
