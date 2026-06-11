@@ -1,6 +1,12 @@
 import { ManagementMode, ScopeKind } from '@prisma/client';
+import { z } from 'zod';
 import type { CommandRouter } from '../../router/commandRouter';
 import type { GroupManager } from './groupManager';
+
+const groupChatIdSchema = z.string()
+  .trim()
+  .regex(/^[^\s@]+@g\.us$/i)
+  .transform((value) => value.toLowerCase());
 
 export function registerGroupCommands(router: CommandRouter, groups: GroupManager): void {
   const admin = {
@@ -29,20 +35,24 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
 
   router.register('gm', 'add-group', {
     ...admin,
-    interaction: 'group_same_chat',
+    interaction: 'either_same_chat',
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
       order: 20,
-      usage: '/gm add-group',
+      usage: '/gm add-group [chatId]',
       descriptionKey: 'core.help.description.groupAdd'
     }
-  }, async ({ message, transport, t }) => {
-    if (message.context !== 'group') {
-      return { handled: true, text: t('core.group.addFromGroup') };
+  }, async ({ command, message, transport, t }) => {
+    const target = resolveTargetGroupChatId(command.args[0], message.context, message.chatId);
+    if (!target.ok) {
+      return {
+        handled: true,
+        text: target.reason === 'group-required' ? t('core.group.addFromGroup') : t('core.group.invalidGroupChatId')
+      };
     }
-    const scopeId = await groups.addCurrentGroup(message.senderWid, message.chatId, message.chatId);
-    await groups.syncCurrentGroupMembers(message.chatId, transport);
+    const scopeId = await groups.addCurrentGroup(message.senderWid, target.chatId);
+    await groups.syncCurrentGroupMembers(target.chatId, transport);
     return { handled: true, text: t('core.group.enrolled', { scopeId }) };
   });
 
@@ -139,17 +149,46 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
 
   router.register('gm', 'leave', {
     ...admin,
-    interaction: 'group_same_chat',
+    interaction: 'either_same_chat',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
       order: 80,
-      usage: '/gm leave',
+      usage: '/gm leave [chatId]',
       descriptionKey: 'core.help.description.groupLeave'
     }
-  }, async ({ message, t }) => {
-    await groups.markLeft(message.chatId);
+  }, async ({ command, message, t }) => {
+    const target = resolveTargetGroupChatId(command.args[0], message.context, message.chatId);
+    if (!target.ok) {
+      return {
+        handled: true,
+        text: target.reason === 'group-required' ? t('core.group.leaveFromGroup') : t('core.group.invalidGroupChatId')
+      };
+    }
+    await groups.markLeft(target.chatId);
     return { handled: true, text: t('core.group.markedLeft') };
   });
+}
+
+type TargetGroupChatId =
+  | { ok: true; chatId: string }
+  | { ok: false; reason: 'group-required' | 'invalid-chat-id' };
+
+function resolveTargetGroupChatId(
+  explicitChatId: string | undefined,
+  context: 'private' | 'group',
+  currentChatId: string
+): TargetGroupChatId {
+  if (!explicitChatId) {
+    return context === 'group'
+      ? { ok: true, chatId: currentChatId }
+      : { ok: false, reason: 'group-required' };
+  }
+
+  const parsed = groupChatIdSchema.safeParse(explicitChatId);
+  if (!parsed.success) {
+    return { ok: false, reason: 'invalid-chat-id' };
+  }
+  return { ok: true, chatId: parsed.data };
 }

@@ -36,21 +36,27 @@ export class GroupManager {
     return groups;
   }
 
-  async addCurrentGroup(actorWid: string, chatId: string, displayName = 'Current group'): Promise<string> {
+  async addCurrentGroup(actorWid: string, chatId: string, displayName?: string | undefined): Promise<string> {
     const actor = await this.identities.ensureIdentity(actorWid);
+    const existing = await this.db.groupRegistry.findUnique({ where: { chatId } });
+    const requestedDisplayName = displayName?.trim();
+    const effectiveDisplayName = requestedDisplayName || existing?.displayName || chatId;
     const group = await this.db.groupRegistry.upsert({
       where: { chatId },
       create: {
         chatId,
-        displayName,
+        displayName: effectiveDisplayName,
         enrollmentStatus: EnrollmentStatus.ENROLLED
       },
-      update: { enrollmentStatus: EnrollmentStatus.ENROLLED }
+      update: {
+        displayName: effectiveDisplayName,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      }
     });
     const scope = await this.db.scope.create({
       data: {
         kind: ScopeKind.SINGLE_GROUP,
-        name: displayName,
+        name: effectiveDisplayName,
         createdByIdentityId: actor.id,
         groups: {
           create: { groupId: group.id }

@@ -1,0 +1,176 @@
+import { describe, expect, it, vi } from 'vitest';
+import { registerGroupCommands } from '../src/core/groupManager/commands';
+import type { GroupManager } from '../src/core/groupManager/groupManager';
+import { CommandRouter } from '../src/router/commandRouter';
+import { parseCommand } from '../src/router/commandParser';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+
+const TARGET_GROUP_ID = '120363427548927966@g.us';
+
+describe('group management commands', () => {
+  it('allows add-group and leave to be invoked with explicit group chat ids', () => {
+    const { router } = createHarness();
+
+    const addGroup = findCommand(router, 'add-group');
+    const leave = findCommand(router, 'leave');
+
+    expect(addGroup?.metadata.invocation).toBe('either');
+    expect(addGroup?.metadata.help?.usage).toBe('/gm add-group [chatId]');
+    expect(leave?.metadata.invocation).toBe('either');
+    expect(leave?.metadata.help?.usage).toBe('/gm leave [chatId]');
+  });
+
+  it('enrolls an explicit group chat id from private chat', async () => {
+    const { router, addCurrentGroup, syncCurrentGroupMembers } = createHarness();
+    const transport = new MockTransportAdapter();
+
+    await expect(route(router, `/gm add-group ${TARGET_GROUP_ID}`, privateMessage(), transport))
+      .resolves.toMatchObject({
+        handled: true,
+        response: {
+          kind: 'text',
+          text: 'Group enrolled with scope scope-1.'
+        }
+      });
+
+    expect(addCurrentGroup).toHaveBeenCalledWith('admin@c.us', TARGET_GROUP_ID);
+    expect(syncCurrentGroupMembers).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
+  });
+
+  it('keeps enrolling the current group when add-group has no argument in group chat', async () => {
+    const { router, addCurrentGroup, syncCurrentGroupMembers } = createHarness();
+    const transport = new MockTransportAdapter();
+
+    await route(router, '/gm add-group', groupMessage(), transport);
+
+    expect(addCurrentGroup).toHaveBeenCalledWith('admin@c.us', TARGET_GROUP_ID);
+    expect(syncCurrentGroupMembers).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
+  });
+
+  it('asks for a group chat id when add-group has no private target', async () => {
+    const { router, addCurrentGroup } = createHarness();
+
+    await expect(route(router, '/gm add-group', privateMessage()))
+      .resolves.toMatchObject({
+        handled: true,
+        response: {
+          kind: 'text',
+          text: 'Run /gm add-group from the group or pass a group chat id.'
+        }
+      });
+
+    expect(addCurrentGroup).not.toHaveBeenCalled();
+  });
+
+  it('marks an explicit group chat id as left from private chat', async () => {
+    const { router, markLeft } = createHarness();
+
+    await expect(route(router, `/gm leave ${TARGET_GROUP_ID}`, privateMessage()))
+      .resolves.toMatchObject({
+        handled: true,
+        response: {
+          kind: 'text',
+          text: 'Group marked LEFT. Adapter leave is intentionally not automatic in the MVP.'
+        }
+      });
+
+    expect(markLeft).toHaveBeenCalledWith(TARGET_GROUP_ID);
+  });
+
+  it('rejects non-group chat ids for targeted leave', async () => {
+    const { router, markLeft } = createHarness();
+
+    await expect(route(router, '/gm leave admin@c.us', privateMessage()))
+      .resolves.toMatchObject({
+        handled: true,
+        response: {
+          kind: 'text',
+          text: 'Usage: pass a WhatsApp group chat id like 120363000000000000@g.us.'
+        }
+      });
+
+    expect(markLeft).not.toHaveBeenCalled();
+  });
+});
+
+function createHarness(): {
+  router: CommandRouter;
+  addCurrentGroup: ReturnType<typeof vi.fn>;
+  syncCurrentGroupMembers: ReturnType<typeof vi.fn>;
+  markLeft: ReturnType<typeof vi.fn>;
+} {
+  const addCurrentGroup = vi.fn(async () => 'scope-1');
+  const syncCurrentGroupMembers = vi.fn(async () => 0);
+  const markLeft = vi.fn(async () => undefined);
+  const router = new CommandRouter({
+    authorize: async () => ({ allowed: true })
+  } as never);
+
+  registerGroupCommands(router, {
+    addCurrentGroup,
+    syncCurrentGroupMembers,
+    markLeft
+  } as unknown as GroupManager);
+
+  return {
+    router,
+    addCurrentGroup,
+    syncCurrentGroupMembers,
+    markLeft
+  };
+}
+
+async function route(
+  router: CommandRouter,
+  body: string,
+  message: NormalizedMessage,
+  transport = new MockTransportAdapter()
+) {
+  const command = parseCommand(body);
+  if (!command) {
+    throw new Error('expected command');
+  }
+
+  return router.route({
+    message: { ...message, body },
+    command,
+    transport,
+    actor: { wid: message.senderWid, aliases: [message.senderWid], fromMe: message.fromMe }
+  });
+}
+
+function findCommand(router: CommandRouter, subcommand: string) {
+  return router.listCommands().find((command) => command.namespace === 'gm' && command.subcommand === subcommand);
+}
+
+function privateMessage(): NormalizedMessage {
+  return message({
+    body: '',
+    chatId: 'admin@c.us',
+    context: 'private'
+  });
+}
+
+function groupMessage(): NormalizedMessage {
+  return message({
+    body: '',
+    chatId: TARGET_GROUP_ID,
+    context: 'group'
+  });
+}
+
+function message(input: { body: string; chatId: string; context: 'private' | 'group' }): NormalizedMessage {
+  return {
+    id: 'message-1',
+    chatId: input.chatId,
+    authorWid: 'admin@c.us',
+    senderWid: 'admin@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-06-10T00:00:00.000Z'),
+    type: 'chat',
+    body: input.body,
+    hasMedia: false,
+    mentionedWids: [],
+    context: input.context
+  };
+}

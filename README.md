@@ -184,7 +184,7 @@ Subowners can also run `/so list`, `/so revoke`, and `/so audit`. Self-revocatio
 
 Groups are modeled as logical scopes, not as hard dependencies on WhatsApp Communities. Supported scope kinds are `GLOBAL`, `COMMUNITY_LIKE`, `GROUP_BUNDLE`, `STANDALONE_GROUP`, and `SINGLE_GROUP`.
 
-Use `/gm discover` to cache adapter-known groups, `/gm add-group` from a group to enroll it, `/gm health` to snapshot bot capabilities, and `/gm mode OBSERVE|ASSIST|MANAGE` to set management posture.
+Use `/gm discover` to cache adapter-known groups, `/gm add-group [chatId]` from a group or private bot-admin chat to enroll it, `/gm leave [chatId]` to mark a group left, `/gm health` to snapshot bot capabilities, and `/gm mode OBSERVE|ASSIST|MANAGE` to set management posture.
 
 ## Plugins And Permissions
 

@@ -8,6 +8,7 @@ dist/
 coverage/
 .vitest/
 .cache/
+tmp/
 
 .wwebjs_auth/
 .wwebjs_cache/
