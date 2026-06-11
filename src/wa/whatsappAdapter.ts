@@ -44,13 +44,25 @@ type WhatsappClientLike = {
   };
 };
 
+const DEFAULT_MESSAGE_CACHE_LIMIT = 500;
+
+interface WhatsappWebJsAdapterOptions {
+  messageCacheLimit?: number | undefined;
+}
+
 export class WhatsappWebJsAdapter implements TransportAdapter {
   private client: WhatsappClientLike | undefined;
   private handlers: TransportEventHandlers = {};
   private readonly messageCache = new Map<string, any>();
   private pollCharacterLimits: PollCharacterLimits | undefined;
+  private readonly messageCacheLimit: number;
 
-  constructor(private readonly config: AppConfig) {}
+  constructor(
+    private readonly config: AppConfig,
+    options: WhatsappWebJsAdapterOptions = {}
+  ) {
+    this.messageCacheLimit = normalizeMessageCacheLimit(options.messageCacheLimit);
+  }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
     this.handlers = handlers;
@@ -89,7 +101,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     this.client.on('message', (message: any) => {
       return this.runEventHandler('message', async () => {
         const normalized = await this.normalizeMessage(message);
-        this.messageCache.set(normalized.id, message);
+        this.cacheMessage(normalized.id, message);
         await this.handlers.onMessage?.(normalized);
       });
     });
@@ -97,7 +109,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     this.client.on('message_create', (message: any) => {
       return this.runEventHandler('message_create', async () => {
         const normalized = await this.normalizeMessage(message);
-        this.messageCache.set(normalized.id, message);
+        this.cacheMessage(normalized.id, message);
         if (normalized.fromMe) {
           await this.handlers.onMessage?.(normalized);
         }
@@ -418,6 +430,23 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       currentBotWid: await this.getCurrentBotWid()
     });
   }
+
+  private cacheMessage(messageId: string, message: any): void {
+    if (this.messageCacheLimit <= 0) {
+      return;
+    }
+    if (this.messageCache.has(messageId)) {
+      this.messageCache.delete(messageId);
+    }
+    this.messageCache.set(messageId, message);
+    while (this.messageCache.size > this.messageCacheLimit) {
+      const oldestMessageId = this.messageCache.keys().next().value as string | undefined;
+      if (!oldestMessageId) {
+        return;
+      }
+      this.messageCache.delete(oldestMessageId);
+    }
+  }
 }
 
 function formatScheduledEventFallback(event: ScheduledEventInput): string {
@@ -450,4 +479,12 @@ function numberPollOptions(options: string[]): string[] {
     const trimmed = option.trim();
     return /^\d+[).:-]\s+/.test(trimmed) ? trimmed : `${index + 1}) ${trimmed}`;
   });
+}
+
+function normalizeMessageCacheLimit(value: number | undefined): number {
+  const requested = value ?? DEFAULT_MESSAGE_CACHE_LIMIT;
+  if (!Number.isFinite(requested) || requested < 0) {
+    return DEFAULT_MESSAGE_CACHE_LIMIT;
+  }
+  return Math.floor(requested);
 }

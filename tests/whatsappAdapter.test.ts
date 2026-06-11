@@ -195,6 +195,23 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.sentMessages).toHaveLength(1);
   });
 
+  it('evicts old raw messages from the media lookup cache', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig, { messageCacheLimit: 2 });
+
+    await adapter.start({});
+    await fake.client.emit('message', rawMediaMessage('message-1'));
+    await fake.client.emit('message', rawMediaMessage('message-2'));
+    await fake.client.emit('message', rawMediaMessage('message-3'));
+
+    await expect(adapter.downloadMedia('message-1')).resolves.toBeNull();
+    await expect(adapter.downloadMedia('message-2')).resolves.toMatchObject({
+      filename: 'message-2.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('message-2')
+    });
+  });
+
   it('falls back to a text message for scheduled events when native support is unavailable', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -276,5 +293,23 @@ function rawMessage(input: {
     body: input.body,
     hasMedia: false,
     mentionedIds: []
+  };
+}
+
+function rawMediaMessage(id: string) {
+  return {
+    ...rawMessage({
+      id,
+      from: 'user@c.us',
+      to: 'owner@c.us',
+      fromMe: false,
+      body: ''
+    }),
+    hasMedia: true,
+    downloadMedia: async () => ({
+      filename: `${id}.txt`,
+      mimetype: 'text/plain',
+      data: Buffer.from(id).toString('base64')
+    })
   };
 }
