@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_PERMISSION_ACTIONS } from '../src/authz/permissions';
 import { PLUGIN_MANIFESTS } from '../src/plugins/pluginRegistry';
 import { validatePluginManifest } from '../src/plugins/pluginManifest';
-import { registerAccessCommands } from '../src/core/accessManager/commands';
+import { registerAccountCommands } from '../src/core/accountManager/commands';
 import { registerPluginCommands } from '../src/core/pluginManager/commands';
 import { registerGroupCommands } from '../src/core/groupManager/commands';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
@@ -38,7 +38,7 @@ describe('plugin manifests', () => {
     registerHelpCommand(router);
     registerOwnerCommands(router, {} as never, {} as never, async () => undefined);
     registerSubownerCommands(router, {} as never);
-    registerAccessCommands(router, {} as never);
+    registerAccountCommands(router, {} as never);
     registerPermissionCommands(router, {} as never);
     registerGroupCommands(router, {} as never);
     registerScopeCommands(router, {} as never);

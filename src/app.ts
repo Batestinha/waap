@@ -16,8 +16,8 @@ import { SubownerManager } from './core/subownerManager/subownerManager';
 import { registerSubownerCommands } from './core/subownerManager/commands';
 import { PermissionManager } from './core/permissionManager/permissionManager';
 import { registerPermissionCommands } from './core/permissionManager/commands';
-import { AccessManager } from './core/accessManager/accessManager';
-import { registerAccessCommands } from './core/accessManager/commands';
+import { AccountManager } from './core/accountManager/accountManager';
+import { registerAccountCommands } from './core/accountManager/commands';
 import { GroupManager } from './core/groupManager/groupManager';
 import { registerGroupCommands } from './core/groupManager/commands';
 import { ScopeManager } from './core/scopeManager/scopeManager';
@@ -60,7 +60,7 @@ async function main(): Promise<void> {
   const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n);
   const subownerManager = new SubownerManager();
   const permissionManager = new PermissionManager();
-  const accessManager = new AccessManager();
+  const accountManager = new AccountManager();
   const groupManager = new GroupManager();
   const scopeManager = new ScopeManager();
   const auditService = new AuditService();
@@ -125,7 +125,7 @@ async function main(): Promise<void> {
   registerHelpCommand(router);
   registerOwnerCommands(router, ownerManager, decisionPollManager, dispatchDecisionPollLock);
   registerSubownerCommands(router, subownerManager);
-  registerAccessCommands(router, accessManager);
+  registerAccountCommands(router, accountManager);
   registerPermissionCommands(router, permissionManager);
   registerGroupCommands(router, groupManager);
   registerScopeCommands(router, scopeManager);

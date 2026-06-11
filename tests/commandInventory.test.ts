@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CommandRouter, type RegisteredCommand } from '../src/router/commandRouter';
 import { registerHelpCommand } from '../src/router/help';
-import { registerAccessCommands } from '../src/core/accessManager/commands';
+import { registerAccountCommands } from '../src/core/accountManager/commands';
 import { registerAuditCommands } from '../src/core/audit';
 import { registerGroupCommands } from '../src/core/groupManager/commands';
 import { I18nService, registerLanguageCommands } from '../src/core/i18n';
@@ -56,7 +56,7 @@ function registeredRuntimeCommands(): RegisteredCommand[] {
   registerHelpCommand(router);
   registerOwnerCommands(router, {} as never, {} as never, async () => undefined);
   registerSubownerCommands(router, {} as never);
-  registerAccessCommands(router, {} as never);
+  registerAccountCommands(router, {} as never);
   registerAuditCommands(router, {} as never);
   registerPermissionCommands(router, {} as never);
   registerGroupCommands(router, {} as never);

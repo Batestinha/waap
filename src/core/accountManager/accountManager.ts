@@ -41,7 +41,7 @@ export interface AccessProfile {
   isBotContact: boolean;
 }
 
-export class AccessManager {
+export class AccountManager {
   private readonly access: IdentityAccessService;
   private readonly knownAccounts: KnownAccountService;
   private readonly userLabels: UserLabelService;

@@ -3,15 +3,15 @@ import type { KnownAccountType } from '../../authz/knownAccounts';
 import type { CommandResponse } from '../../router/responseDispatcher';
 import { UserLabelService } from '../../identity/userLabel';
 import {
-  AccessManager,
+  AccountManager,
   ACCESS_INVENTORY_HEADER,
   ACCESS_PLANES,
   KNOWN_TYPES,
   normalizeAccessPlane,
   normalizeKnownType
-} from './accessManager';
+} from './accountManager';
 
-export function registerAccessCommands(router: CommandRouter, accessManager: AccessManager): void {
+export function registerAccountCommands(router: CommandRouter, accountManager: AccountManager): void {
   const userLabels = new UserLabelService();
   const selfKnownTypes: KnownAccountType[] = ['bot_admin', 'bot_group'];
   const selfHelp = {
@@ -31,7 +31,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
       descriptionKey: 'core.help.description.whoami'
     }
   }, async ({ message, transport, scopeId }) => {
-    const text = await accessManager.formatProfile({
+    const text = await accountManager.formatProfile({
       wid: message.senderWid,
       transport,
       ...(scopeId ? { scopeId } : {})
@@ -50,7 +50,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
       descriptionKey: 'core.help.description.accessMe'
     }
   }, async ({ message, transport, scopeId }) => {
-    const text = await accessManager.formatProfile({
+    const text = await accountManager.formatProfile({
       wid: message.senderWid,
       transport,
       ...(scopeId ? { scopeId } : {})
@@ -83,7 +83,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
     }
     return {
       handled: true,
-      text: await accessManager.formatProfile({
+      text: await accountManager.formatProfile({
         wid: targetWid,
         transport,
         ...(scopeId ? { scopeId } : {})
@@ -105,7 +105,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
     if (!targetWid) {
       return { handled: true, text: t('core.access.usageSources') };
     }
-    const rows = await accessManager.sourceLines(targetWid);
+    const rows = await accountManager.sourceLines(targetWid);
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return {
       handled: true,
@@ -130,7 +130,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
     const explicitScopeId = command.args.find((arg) => arg !== targetWid && !arg.includes('@'));
     return {
       handled: true,
-      text: await accessManager.explain({
+      text: await accountManager.explain({
         wid: targetWid,
         transport,
         scopeId: explicitScopeId ?? scopeId
@@ -150,7 +150,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
   }, async ({ command, transport, t }) => {
     const mode = command.args[0]?.toLowerCase();
     if (!mode) {
-      const rows = await accessManager.listKnownAccounts(transport);
+      const rows = await accountManager.listKnownAccounts(transport);
       return { handled: true, text: [ACCESS_INVENTORY_HEADER, ...rows].join('\n') };
     }
 
@@ -159,7 +159,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
       if (!knownType) {
         return { handled: true, text: t('core.access.usageListKnownType', { knownTypes: KNOWN_TYPES.join('|') }) };
       }
-      const rows = await accessManager.listKnownType(knownType, transport);
+      const rows = await accountManager.listKnownType(knownType, transport);
       return { handled: true, text: rows.length > 0 ? rows.join('\n') : t('core.access.noKnownType', { knownType }) };
     }
 
@@ -168,7 +168,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
       if (!accessPlane) {
         return { handled: true, text: t('core.access.usageListAccessPlane', { accessPlanes: ACCESS_PLANES.join('|') }) };
       }
-      const rows = await accessManager.listAccessPlane(accessPlane, command.args[2]);
+      const rows = await accountManager.listAccessPlane(accessPlane, command.args[2]);
       return { handled: true, text: rows.length > 0 ? rows.join('\n') : t('core.access.noAccessPlane', { accessPlane }) };
     }
 
@@ -194,7 +194,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
     if (target !== 'group') {
       return { handled: true, text: t('core.access.usageRefresh') };
     }
-    const count = await accessManager.refreshGroup(message.chatId, transport);
+    const count = await accountManager.refreshGroup(message.chatId, transport);
     return { handled: true, text: t('core.access.syncedGroupParticipants', { count }) };
   });
 
@@ -209,7 +209,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
       descriptionKey: 'core.help.description.accessRefreshContacts'
     }
   }, async ({ transport, t }) => {
-    const count = await accessManager.refreshContacts(transport);
+    const count = await accountManager.refreshContacts(transport);
     return { handled: true, text: t('core.access.observedContacts', { count }) };
   });
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeAccessPlane, normalizeKnownType } from '../src/core/accessManager/accessManager';
+import { normalizeAccessPlane, normalizeKnownType } from '../src/core/accountManager/accountManager';
 
-describe('access manager command parsing', () => {
+describe('account manager command parsing', () => {
   it('normalizes known-type filters', () => {
     expect(normalizeKnownType('bot-admin')).toBe('bot_admin');
     expect(normalizeKnownType('bot_group')).toBe('bot_group');

@@ -1,22 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
-import { registerAccessCommands } from '../src/core/accessManager/commands';
-import { ACCESS_INVENTORY_HEADER, type AccessManager } from '../src/core/accessManager/accessManager';
+import { registerAccountCommands } from '../src/core/accountManager/commands';
+import { ACCESS_INVENTORY_HEADER, type AccountManager } from '../src/core/accountManager/accountManager';
 import { CommandRouter } from '../src/router/commandRouter';
 import { parseCommand } from '../src/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
 
-describe('access commands', () => {
+describe('account manager commands', () => {
   it('lists the full access inventory when /am list has no arguments', async () => {
-    const accessManager = {
+    const accountManager = {
       listKnownAccounts: vi.fn(async () => [
         'Alice|alice-device@lid|bot_admin|bot_admin',
         'Bob|bob-device@lid|bot_group|group_member'
       ])
-    } as unknown as AccessManager;
+    } as unknown as AccountManager;
     const router = new CommandRouter({
       authorize: async () => ({ allowed: true, scopeId: 'scope-1' })
     } as never);
-    registerAccessCommands(router, accessManager);
+    registerAccountCommands(router, accountManager);
 
     const command = parseCommand('/am list');
     if (!command) {
@@ -39,7 +39,7 @@ describe('access commands', () => {
         ].join('\n')
       }
     });
-    expect(accessManager.listKnownAccounts).toHaveBeenCalledOnce();
+    expect(accountManager.listKnownAccounts).toHaveBeenCalledOnce();
   });
 });
 
