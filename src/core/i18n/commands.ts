@@ -1,5 +1,6 @@
 import type { CommandRouter } from '../../router/commandRouter';
 import type { I18nService } from './i18nService';
+import { normalizeLocale } from './locale';
 import type { LanguagePackScope, LocalePreferenceSubjectKind } from './types';
 
 export function registerLanguageCommands(router: CommandRouter, i18n: I18nService): void {
@@ -159,6 +160,86 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
     return { handled: true, text: t('core.language.disabled', { locale, scope: formatLanguagePackScope(scope.scope) }) };
   });
 
+  router.register('language', 'uninstall', {
+    ...admin,
+    interaction: 'private_same_chat',
+    auditAction: 'language.uninstalled',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.language',
+      familyOrder: 55,
+      order: 55,
+      usage: '/language uninstall locale [global|group|me|scope] [scopeId]',
+      descriptionKey: 'core.help.description.languageUninstall'
+    }
+  }, async ({ command, message, scopeId, t }) => {
+    const localeInput = command.args[0];
+    if (!localeInput) {
+      return { handled: true, text: t('core.language.usageUninstall') };
+    }
+
+    let locale: string;
+    try {
+      locale = normalizeLocale(localeInput);
+    } catch {
+      return { handled: true, text: t('core.language.invalidLocale', { locale: localeInput }) };
+    }
+
+    const scope = resolveOptionalLanguagePackScope(command.args, 1, message.senderWid, message.chatId, message.context, scopeId) ??
+      { scope: { kind: 'GLOBAL' as const, subjectId: 'global' } };
+    if (scope.errorKey) {
+      return { handled: true, text: t(scope.errorKey) };
+    }
+    if (!scope.scope) {
+      return { handled: true, text: t('core.language.usageUninstall') };
+    }
+
+    const result = await i18n.uninstallLanguagePack({
+      locale,
+      scope: scope.scope,
+      actorWid: message.senderWid
+    });
+    if (result.kind === 'not-installed') {
+      return {
+        handled: true,
+        text: t('core.language.uninstallNotInstalled', {
+          locale: result.locale,
+          scope: formatLanguagePackScope(result.scope)
+        })
+      };
+    }
+    if (result.kind === 'non-removable') {
+      return {
+        handled: true,
+        text: t(
+          result.reason === 'default-locale'
+            ? 'core.language.uninstallDefaultLocale'
+            : 'core.language.uninstallBuiltIn',
+          {
+            locale: result.locale,
+            scope: formatLanguagePackScope(result.scope)
+          }
+        )
+      };
+    }
+    return {
+      handled: true,
+      text: t(
+        result.fallbackLocale
+          ? 'core.language.uninstalledWithFallback'
+          : 'core.language.uninstalled',
+        {
+          locale: result.locale,
+          scope: formatLanguagePackScope(result.scope),
+          removedCount: result.removedCount,
+          fallbackLocale: result.fallbackLocale,
+          sourceFiles: result.sourceFilesTouched ? 'touched' : 'left untouched'
+        }
+      )
+    };
+  });
+
   router.register('language', 'set', {
     ...admin,
     mutation: 'durable',
@@ -194,6 +275,57 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
         subjectId: subject.subjectId,
         locale
       })
+    };
+  });
+
+  router.register('language', 'reload', {
+    ...admin,
+    interaction: 'private_same_chat',
+    auditAction: 'language.reloaded',
+    mutation: 'cache',
+    help: {
+      familyKey: 'core.help.family.language',
+      familyOrder: 55,
+      order: 65,
+      usage: '/language reload [locale]',
+      descriptionKey: 'core.help.description.languageReload'
+    }
+  }, async ({ command, message, t }) => {
+    const localeInput = command.args[0];
+    if (localeInput) {
+      try {
+        normalizeLocale(localeInput);
+      } catch {
+        return { handled: true, text: t('core.language.invalidLocale', { locale: localeInput }) };
+      }
+    }
+
+    const result = await i18n.reloadLanguagePacks({
+      ...(localeInput ? { locale: localeInput } : {}),
+      actorWid: message.senderWid
+    });
+    if (result.kind === 'not-found') {
+      return { handled: true, text: t('core.language.reloadNotFound', { locale: result.locale }) };
+    }
+    if (result.kind === 'failed') {
+      return {
+        handled: true,
+        text: t('core.language.reloadFailed', { reason: result.reason })
+      };
+    }
+
+    const locales = result.locales.join(', ') || t('core.language.noInstalledLocales');
+    return {
+      handled: true,
+      text: t(
+        result.requestedLocale && !result.targetedReloadSupported
+          ? 'core.language.reloadedAllForLocale'
+          : 'core.language.reloadedAll',
+        {
+          locale: result.requestedLocale,
+          locales
+        }
+      )
     };
   });
 

@@ -1,4 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import type { AuditLogger } from '../../audit/auditLog';
+import { PrismaAuditLogger } from '../../audit/auditLog';
+import { IdentityRepository } from '../ownerManager/identityRepository';
 import { CORE_EN_MESSAGES, CORE_MESSAGE_NAMESPACE } from './defaultCatalog';
 import { localeFallbacks, normalizeLocale } from './locale';
 import { readLanguagePackDirectory } from './languagePackLoader';
@@ -21,6 +24,7 @@ import type {
 interface I18nServiceOptions {
   db?: PrismaClient | undefined;
   defaultLocale?: string | undefined;
+  audit?: AuditLogger | undefined;
 }
 
 interface LocalePreferenceRecord {
@@ -40,6 +44,33 @@ interface InstalledPackRecord {
   enabled: boolean;
 }
 
+export type LanguagePackUninstallResult =
+  | { kind: 'not-installed'; locale: string; scope: LanguagePackScope }
+  | { kind: 'non-removable'; locale: string; scope: LanguagePackScope; reason: 'default-locale' | 'built-in' }
+  | {
+      kind: 'updated';
+      locale: string;
+      scope: LanguagePackScope;
+      removedCount: number;
+      fallbackLocale?: string | undefined;
+      sourceFilesTouched: false;
+    };
+
+export type LanguagePackReloadResult =
+  | { kind: 'not-found'; locale: string }
+  | {
+      kind: 'reloaded';
+      locales: string[];
+      requestedLocale?: string | undefined;
+      targetedReloadSupported: boolean;
+    }
+  | {
+      kind: 'failed';
+      reason: string;
+      requestedLocale?: string | undefined;
+      preservedPreviousCatalogs: true;
+    };
+
 const GLOBAL_LANGUAGE_PACK_SCOPE: LanguagePackScope = {
   kind: 'GLOBAL',
   subjectId: 'global'
@@ -51,9 +82,13 @@ export class I18nService {
   private readonly installedLocaleNamesByScopeLocale = new Map<string, string>();
   private readonly defaultCatalogs: Array<{ locale: string; namespace: string; catalog: MessageCatalog }> = [];
   private readonly defaultLocale: string;
+  private readonly audit?: AuditLogger | undefined;
+  private readonly identities?: IdentityRepository | undefined;
 
   constructor(private readonly options: I18nServiceOptions = {}) {
     this.defaultLocale = normalizeLocale(options.defaultLocale ?? 'en');
+    this.audit = options.audit ?? (options.db ? new PrismaAuditLogger(options.db) : undefined);
+    this.identities = options.db ? new IdentityRepository(options.db) : undefined;
     this.defaultCatalogs.push({
       locale: this.defaultLocale,
       namespace: CORE_MESSAGE_NAMESPACE,
@@ -136,11 +171,25 @@ export class I18nService {
   }
 
   async reloadInstalledLanguagePacks(): Promise<void> {
+    const previousCatalogs = cloneCatalogStore(this.catalogs);
+    const previousFallbacks = new Map(this.localeFallbackByScopeLocale);
+    const previousNames = new Map(this.installedLocaleNamesByScopeLocale);
+
     this.catalogs.clear();
     this.localeFallbackByScopeLocale.clear();
     this.installedLocaleNamesByScopeLocale.clear();
-    this.registerDefaults();
-    await this.loadInstalledLanguagePacks();
+    try {
+      this.registerDefaults();
+      await this.loadInstalledLanguagePacks();
+    } catch (error) {
+      this.catalogs.clear();
+      restoreCatalogStore(this.catalogs, previousCatalogs);
+      this.localeFallbackByScopeLocale.clear();
+      restoreFlatStore(this.localeFallbackByScopeLocale, previousFallbacks);
+      this.installedLocaleNamesByScopeLocale.clear();
+      restoreFlatStore(this.installedLocaleNamesByScopeLocale, previousNames);
+      throw error;
+    }
   }
 
   async installFromDirectory(
@@ -205,6 +254,133 @@ export class I18nService {
     });
     await this.reloadInstalledLanguagePacks();
     return updated.count;
+  }
+
+  async uninstallLanguagePack(input: {
+    locale: string;
+    scope?: LanguagePackScope | undefined;
+    actorWid?: string | undefined;
+  }): Promise<LanguagePackUninstallResult> {
+    const db = this.requireDb();
+    const scope = normalizeLanguagePackScope(input.scope ?? GLOBAL_LANGUAGE_PACK_SCOPE);
+    const locale = normalizeLocale(input.locale);
+
+    if (locale === this.defaultLocale) {
+      return { kind: 'non-removable', locale, scope, reason: 'default-locale' };
+    }
+
+    const installed = await db.languagePackInstallation.findMany({
+      where: {
+        scopeKind: scope.kind,
+        scopeId: scope.subjectId,
+        locale
+      },
+      orderBy: [{ packId: 'asc' }, { version: 'asc' }]
+    });
+    if (installed.length === 0) {
+      return { kind: 'not-installed', locale, scope };
+    }
+    if (installed.some((pack) => pack.source == null)) {
+      return { kind: 'non-removable', locale, scope, reason: 'built-in' };
+    }
+
+    const preferenceBefore = await db.localePreference.findUnique({
+      where: {
+        subjectKind_subjectId: {
+          subjectKind: scope.kind,
+          subjectId: scope.subjectId
+        }
+      }
+    });
+
+    const removed = await db.languagePackInstallation.deleteMany({
+      where: {
+        scopeKind: scope.kind,
+        scopeId: scope.subjectId,
+        locale
+      }
+    });
+    await this.reloadInstalledLanguagePacks();
+
+    let fallbackLocale: string | undefined;
+    if (
+      preferenceBefore &&
+      normalizeLocale(preferenceBefore.locale) === locale &&
+      !this.hasLocaleForSubject(scope.kind, scope.subjectId, locale)
+    ) {
+      await db.localePreference.update({
+        where: {
+          subjectKind_subjectId: {
+            subjectKind: scope.kind,
+            subjectId: scope.subjectId
+          }
+        },
+        data: { locale: this.defaultLocale }
+      });
+      fallbackLocale = this.defaultLocale;
+    }
+
+    await this.recordLifecycleAudit({
+      actorWid: input.actorWid,
+      action: 'language.uninstalled',
+      targetJson: {
+        locale,
+        scopeKind: scope.kind,
+        scopeId: scope.subjectId,
+        removedCount: removed.count,
+        fallbackLocale,
+        sourceFilesTouched: false
+      },
+      scopeId: scope.kind === 'SCOPE' ? scope.subjectId : undefined
+    });
+
+    return {
+      kind: 'updated',
+      locale,
+      scope,
+      removedCount: removed.count,
+      ...(fallbackLocale ? { fallbackLocale } : {}),
+      sourceFilesTouched: false
+    };
+  }
+
+  async reloadLanguagePacks(input: {
+    locale?: string | undefined;
+    actorWid?: string | undefined;
+  } = {}): Promise<LanguagePackReloadResult> {
+    const requestedLocale = input.locale ? normalizeLocale(input.locale) : undefined;
+    if (requestedLocale && !(await this.isReloadableLocale(requestedLocale))) {
+      return { kind: 'not-found', locale: requestedLocale };
+    }
+
+    try {
+      await this.reloadInstalledLanguagePacks();
+    } catch (error) {
+      return {
+        kind: 'failed',
+        reason: error instanceof Error ? error.message : String(error),
+        ...(requestedLocale ? { requestedLocale } : {}),
+        preservedPreviousCatalogs: true
+      };
+    }
+
+    const locales = this.installedLocales();
+    await this.recordLifecycleAudit({
+      actorWid: input.actorWid,
+      action: 'language.reloaded',
+      targetJson: {
+        requestedLocale,
+        locales,
+        targetedReloadSupported: false
+      }
+    });
+
+    return {
+      kind: 'reloaded',
+      locales,
+      ...(requestedLocale ? { requestedLocale } : {}),
+      targetedReloadSupported: false
+    };
   }
 
   async listInstalledPacks(scope?: LanguagePackScope | undefined): Promise<InstalledPackRecord[]> {
@@ -472,6 +648,45 @@ export class I18nService {
     return this.options.db;
   }
 
+  private async isReloadableLocale(locale: string): Promise<boolean> {
+    if (locale === this.defaultLocale) {
+      return true;
+    }
+    if (!this.options.db) {
+      return this.hasLocale(locale);
+    }
+    const installed = await this.options.db.languagePackInstallation.findMany({
+      where: {
+        locale,
+        enabled: true
+      }
+    });
+    return installed.length > 0;
+  }
+
+  private async recordLifecycleAudit(input: {
+    actorWid?: string | undefined;
+    action: string;
+    targetJson: unknown;
+    scopeId?: string | undefined;
+  }): Promise<void> {
+    if (!this.audit) {
+      return;
+    }
+
+    let actorIdentityId: string | undefined;
+    if (input.actorWid && this.identities && hasIdentityTables(this.options.db)) {
+      actorIdentityId = (await this.identities.ensureIdentity(input.actorWid)).id;
+    }
+
+    await this.audit.record({
+      ...(actorIdentityId ? { actorIdentityId } : {}),
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      action: input.action,
+      targetJson: input.targetJson
+    });
+  }
+
   private registerDefaults(): void {
     for (const entry of this.defaultCatalogs) {
       this.registerScopedCatalog(GLOBAL_LANGUAGE_PACK_SCOPE, entry.locale, entry.namespace, entry.catalog);
@@ -519,6 +734,49 @@ function formatMessage(template: string, params: MessageParams): string {
     }
     return value === null || value === undefined ? '' : String(value);
   });
+}
+
+function cloneCatalogStore(
+  source: Map<string, Map<string, Map<string, string>>>
+): Map<string, Map<string, Map<string, string>>> {
+  return new Map(
+    [...source.entries()].map(([scope, locales]) => [
+      scope,
+      new Map(
+        [...locales.entries()].map(([locale, catalog]) => [
+          locale,
+          new Map(catalog)
+        ])
+      )
+    ])
+  );
+}
+
+function restoreCatalogStore(
+  target: Map<string, Map<string, Map<string, string>>>,
+  snapshot: Map<string, Map<string, Map<string, string>>>
+): void {
+  for (const [scope, locales] of snapshot.entries()) {
+    target.set(
+      scope,
+      new Map(
+        [...locales.entries()].map(([locale, catalog]) => [
+          locale,
+          new Map(catalog)
+        ])
+      )
+    );
+  }
+}
+
+function restoreFlatStore(target: Map<string, string>, snapshot: Map<string, string>): void {
+  for (const [key, value] of snapshot.entries()) {
+    target.set(key, value);
+  }
+}
+
+function hasIdentityTables(db: PrismaClient | undefined): db is PrismaClient {
+  return Boolean(db && 'waIdentity' in db && 'waIdentityAlias' in db);
 }
 
 function toJsonInput(value: unknown): Prisma.InputJsonValue {

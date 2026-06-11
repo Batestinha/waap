@@ -96,7 +96,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 - `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`
 - `/scope list`, `/scope show`, `/scope tree`
 - `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, `/plugin status`, `/plugin test`, `/plugin explain`
-- `/language list`, `/language install`, `/language validate`, `/language enable`, `/language disable`, `/language set`, `/language status`
+- `/language list`, `/language install`, `/language validate`, `/language enable`, `/language disable`, `/language uninstall`, `/language set`, `/language reload`, `/language status`
 - `/pm roles`, `/pm grant`, `/pm revoke`, `/pm allow`, `/pm deny`, `/pm clear-override`, `/pm assignments`, `/pm overrides`, `/pm effective`, `/pm matrix`, `/pm who-can`, `/pm why`, `/pm simulate`
 <!-- runtime-command-list:end -->
 
@@ -111,6 +111,8 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
 
 Language packs can be installed globally or into `group`, `me`, or `scope` targets with `/language install /path/to/pack [global|group|me|scope] [scopeId]`. Group messages resolve the group language first and do not use individual language scopes; private messages may use the sender's individual language scope before falling back to scope/global settings.
+
+`/language uninstall` is a dangerous bot-admin command that removes installed/custom language-pack registrations from a target scope without deleting committed repository files. `/language reload` refreshes runtime language catalogs and cache from the current source of truth without installing or removing packs.
 
 Generate or sync a local language pack from the current built-in core and plugin message catalogs:
 

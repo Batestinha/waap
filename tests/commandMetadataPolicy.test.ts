@@ -51,7 +51,9 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['language:install', 'durable'],
   ['language:enable', 'durable'],
   ['language:disable', 'durable'],
-  ['language:set', 'durable']
+  ['language:uninstall', 'durable'],
+  ['language:set', 'durable'],
+  ['language:reload', 'cache']
 ]);
 
 const DURABLE_NOT_DANGEROUS_BY_DESIGN = new Set([
@@ -223,6 +225,27 @@ describe('command metadata policy', () => {
       mutation: 'durable',
       dangerous: true
     });
+  });
+
+  it('keeps language lifecycle commands intentional and centrally authorized', () => {
+    const commands = coreCommandMetadata();
+
+    expect(commands.get('language:uninstall')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      auditAction: 'language.uninstalled',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('language:reload')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      auditAction: 'language.reloaded',
+      mutation: 'cache'
+    });
+    expect(commands.get('language:reload')?.dangerous).toBeFalsy();
   });
 });
 
