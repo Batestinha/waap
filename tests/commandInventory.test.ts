@@ -7,6 +7,7 @@ import { registerAccessCommands } from '../src/core/accessManager/commands';
 import { registerAuditCommands } from '../src/core/audit';
 import { registerGroupCommands } from '../src/core/groupManager/commands';
 import { I18nService, registerLanguageCommands } from '../src/core/i18n';
+import { registerOpsCommands } from '../src/core/ops';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { registerPermissionCommands } from '../src/core/permissionManager/commands';
 import { registerPluginCommands } from '../src/core/pluginManager/commands';
@@ -18,7 +19,7 @@ describe('command inventory', () => {
   it('keeps the core runtime command family inventory intentional', () => {
     const commands = registeredRuntimeCommands();
 
-    expect(commands).toHaveLength(71);
+    expect(commands).toHaveLength(73);
     expect(namespaceCounts(commands)).toEqual({
       am: 7,
       audit: 3,
@@ -27,6 +28,7 @@ describe('command inventory', () => {
       help: 1,
       language: 9,
       om: 7,
+      ops: 2,
       plugin: 9,
       pm: 13,
       scope: 3,
@@ -59,6 +61,7 @@ function registeredRuntimeCommands(): RegisteredCommand[] {
   registerPermissionCommands(router, {} as never);
   registerGroupCommands(router, {} as never);
   registerScopeCommands(router, {} as never);
+  registerOpsCommands(router, {} as never);
   registerPluginCommands(router, {} as never, {} as never);
   registerLanguageCommands(router, i18n);
   for (const plugin of DEFAULT_PLUGINS) {

@@ -96,6 +96,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 - `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`
 - `/scope list`, `/scope show`, `/scope tree`
 - `/audit recent`, `/audit search`, `/audit show`
+- `/ops outbox`, `/ops outbox-show`
 - `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, `/plugin status`, `/plugin test`, `/plugin explain`
 - `/language list`, `/language install`, `/language validate`, `/language enable`, `/language disable`, `/language uninstall`, `/language set`, `/language reload`, `/language status`
 - `/pm roles`, `/pm grant`, `/pm revoke`, `/pm allow`, `/pm deny`, `/pm clear-override`, `/pm assignments`, `/pm overrides`, `/pm effective`, `/pm matrix`, `/pm who-can`, `/pm why`, `/pm simulate`
@@ -106,6 +107,8 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 `/gm list`, `/gm status`, `/gm ignored`, `/scope list`, `/scope show`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for group, scope, and RBAC state.
 
 `/gm restore`, `/gm ignore`, and `/gm unignore` are dangerous bot-admin group state commands. Restore changes persisted management state only; it does not rejoin WhatsApp groups, use invite links, or refresh live participant state. Ignored groups do not store reasons in the current schema.
+
+`/ops outbox` and `/ops outbox-show` are private, bounded, sanitized read-only operations commands for persisted outbox state. They do not retry, resend, cancel, purge, or mutate work.
 
 `/plugin config-unset` and `/plugin config-reset` are dangerous bot-admin plugin configuration commands. They remove explicit config overrides only; they do not enable, disable, install, uninstall, reload, or restart plugins.
 
@@ -240,6 +243,14 @@ npm run worker
 Queues are scoped by `BOT_INSTANCE_ID`, so bot instances sharing Redis do not consume each other's jobs.
 
 The outbox stores outbound payloads before sending, deduplicates by key, marks sent only after transport success, retries transient failures, and delays between sends to reduce duplicate or bursty output.
+
+Inspect persisted outbox state locally without starting WhatsApp runtime:
+
+```bash
+npm run outbox:status -- --status PENDING --limit 10
+```
+
+The status script is local-only, redacted by default, and bounded. It does not retry or mutate records. Persisted job status inspection is not exposed yet because the current runtime does not maintain a trustworthy `JobRecord` mirror for BullMQ worker state.
 
 Inbound WhatsApp messages are recorded in `WaMessage` with a body hash and processed timestamp before command routing. This gives the platform a durable message ledger without storing full message text.
 

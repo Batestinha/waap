@@ -1,4 +1,4 @@
-const SENSITIVE_KEY_PATTERN = /(token|secret|password|pass|auth|credential|apikey|api_key|key|session|cookie|csrf|bearer)/i;
+const SENSITIVE_KEY_PATTERN = /(token|secret|password|pass|auth|credential|apikey|api_key|key|session|cookie|csrf|bearer|qr)/i;
 
 const REDACTED_VALUE = '[redacted]';
 
@@ -52,7 +52,7 @@ function redactAuditString(value: string): string {
   if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(trimmed) && trimmed.length >= 24) {
     return REDACTED_VALUE;
   }
-  if (/(session|cookie|csrf)=/i.test(trimmed)) {
+  if (/(session|cookie|csrf|qr)=/i.test(trimmed)) {
     return REDACTED_VALUE;
   }
   return value;

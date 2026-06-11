@@ -4,6 +4,7 @@ import { registerAccessCommands } from '../src/core/accessManager/commands';
 import { registerAuditCommands } from '../src/core/audit';
 import { registerGroupCommands } from '../src/core/groupManager/commands';
 import { I18nService, registerLanguageCommands } from '../src/core/i18n';
+import { registerOpsCommands } from '../src/core/ops';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { registerPermissionCommands } from '../src/core/permissionManager/commands';
 import { registerPluginCommands } from '../src/core/pluginManager/commands';
@@ -117,6 +118,22 @@ describe('command metadata policy', () => {
         requiredAccessPlane: 'bot_admin',
         permission: 'audit.read',
         auditAction: 'audit.read',
+        mutation: 'none'
+      });
+      expect(commands.get(key)?.dangerous, key).toBeFalsy();
+    }
+  });
+
+  it('keeps ops outbox inspection commands read-only and centrally authorized', () => {
+    const commands = coreCommandMetadata();
+
+    for (const key of ['ops:outbox', 'ops:outbox-show']) {
+      expect(commands.get(key), key).toMatchObject({
+        plane: 'bot_admin',
+        invocation: 'private_only',
+        requiredAccessPlane: 'bot_admin',
+        permission: 'ops.read',
+        auditAction: 'ops.outbox.read',
         mutation: 'none'
       });
       expect(commands.get(key)?.dangerous, key).toBeFalsy();
@@ -277,6 +294,7 @@ function coreCommandMetadata() {
   registerPermissionCommands(router, {} as never);
   registerGroupCommands(router, {} as never);
   registerScopeCommands(router, {} as never);
+  registerOpsCommands(router, {} as never);
   registerPluginCommands(router, {} as never, {} as never);
   registerLanguageCommands(router, i18n);
 

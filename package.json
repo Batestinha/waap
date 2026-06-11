@@ -20,6 +20,7 @@
     "language-pack:check": "tsx src/tools/generateLanguagePack.ts --check --locale pt-PT --out ./language-packs/pt-PT",
     "language-pack:generate": "tsx src/tools/generateLanguagePack.ts",
     "lint": "tsc --noEmit",
+    "outbox:status": "tsx scripts/outbox-status.ts",
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",
     "prisma:migrate": "XDG_CACHE_HOME=.cache prisma migrate deploy",
     "prisma:migrate:dev": "XDG_CACHE_HOME=.cache prisma migrate dev",
