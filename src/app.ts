@@ -231,7 +231,12 @@ async function main(): Promise<void> {
     }
   });
 
-  process.once('SIGINT', () => {
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
     void Promise.all([
       botJobWorker?.close() ?? Promise.resolve(),
       queue.close(),
@@ -240,7 +245,10 @@ async function main(): Promise<void> {
     ]).finally(() => {
       process.exit(0);
     });
-  });
+  };
+
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
 }
 
 void main().catch((error) => {

@@ -77,7 +77,7 @@ For a small local settings UI that can toggle `ENABLE_WHATSAPP_RUNTIME`, configu
 npm run bot:settings
 ```
 
-The wrapper opens `http://127.0.0.1:3100/` by default, writes the runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and then starts the bot through `npm run dev`. Select a per-instance env file with `BOT_ENV_FILE`, for example:
+The wrapper opens `http://127.0.0.1:3100/` by default, writes the runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and then starts the bot with the same `tsx src/app.ts` entrypoint used by `npm run dev`. Select a per-instance env file with `BOT_ENV_FILE`, for example:
 
 ```bash
 BOT_ENV_FILE=.env.bot-a npm run bot:open-settings

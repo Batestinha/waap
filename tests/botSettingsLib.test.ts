@@ -61,6 +61,41 @@ describe('bot settings wrapper helpers', () => {
     }))).toEqual({ exists: true, pid: 12345, alive: false });
   });
 
+  it('resolves the direct bot command used by the settings wrapper', () => {
+    expect(lib.resolveBotRunCommand('/repo', 'linux')).toEqual({
+      command: path.join('/repo', 'node_modules', '.bin', 'tsx'),
+      args: ['src/app.ts'],
+      display: path.join('node_modules', '.bin', 'tsx') + ' src/app.ts'
+    });
+  });
+
+  it('signals only the selected pid or its process group', () => {
+    const kill = vi.fn((_target, _signal) => undefined);
+
+    expect(lib.sendSignalToPid(12345, 'SIGINT', { platform: 'linux', kill })).toEqual({ target: -12345 });
+    expect(kill).toHaveBeenCalledWith(-12345, 'SIGINT');
+  });
+
+  it('falls back to the selected pid when its process group is unavailable', () => {
+    const kill = vi.fn((target) => {
+      if (target === -12345) {
+        throw Object.assign(new Error('missing group'), { code: 'ESRCH' });
+      }
+    });
+
+    expect(lib.sendSignalToPid(12345, 'SIGTERM', { platform: 'linux', kill })).toEqual({ target: 12345 });
+    expect(kill).toHaveBeenNthCalledWith(1, -12345, 'SIGTERM');
+    expect(kill).toHaveBeenNthCalledWith(2, 12345, 'SIGTERM');
+  });
+
+  it('does not send process-group signals on Windows', () => {
+    const kill = vi.fn((_target, _signal) => undefined);
+
+    expect(lib.sendSignalToPid(12345, 'SIGINT', { platform: 'win32', kill })).toEqual({ target: 12345 });
+    expect(kill).toHaveBeenCalledOnce();
+    expect(kill).toHaveBeenCalledWith(12345, 'SIGINT');
+  });
+
   it('does not append blank values for editable keys that are not being updated', () => {
     const dir = makeTempDir();
     const envPath = path.join(dir, '.env');

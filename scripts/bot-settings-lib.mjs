@@ -126,6 +126,16 @@ export function resolveInstanceMetadata({ repoRoot, env = process.env, envMap = 
   };
 }
 
+export function resolveBotRunCommand(repoRoot, platform = process.platform) {
+  const executable = platform === 'win32' ? 'tsx.cmd' : 'tsx';
+  const relativeCommand = path.join('node_modules', '.bin', executable);
+  return {
+    command: path.join(repoRoot, relativeCommand),
+    args: ['src/app.ts'],
+    display: `${relativeCommand} src/app.ts`
+  };
+}
+
 export function readPidFile(pidPath) {
   try {
     const pid = Number.parseInt(readFileSync(pidPath, 'utf8').trim(), 10);
@@ -146,6 +156,28 @@ export function isPidAlive(pid, kill = process.kill) {
   } catch (error) {
     return error?.code === 'EPERM';
   }
+}
+
+export function sendSignalToPid(pid, signal, { platform = process.platform, kill = process.kill } = {}) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error(`Invalid process id: ${pid}`);
+  }
+
+  const targets = platform === 'win32' ? [pid] : [-pid, pid];
+  let lastError;
+  for (const target of targets) {
+    try {
+      kill(target, signal);
+      return { target };
+    } catch (error) {
+      lastError = error;
+      if (error?.code !== 'ESRCH') {
+        throw error;
+      }
+    }
+  }
+
+  throw lastError ?? new Error(`Process ${pid} is not running.`);
 }
 
 export function getPidFileState(pidPath, kill = process.kill) {

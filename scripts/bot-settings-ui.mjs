@@ -8,6 +8,7 @@ import {
   cleanupPidFile,
   defaultBotEnvFile,
   getPidFileState,
+  isPidAlive,
   isAppHealthResponding,
   parseBoolean,
   parsePort,
@@ -15,9 +16,11 @@ import {
   readEnvMap as readEnvMapFile,
   readEnvText as readEnvTextFile,
   removePidFile,
+  resolveBotRunCommand,
   resolveEnvPath,
   resolveInstanceMetadata,
   safeFileComponent,
+  sendSignalToPid,
   selectedBotEnvFile,
   writeEnvFile,
   writePidFile
@@ -31,6 +34,9 @@ const host = process.env.BOT_SETTINGS_HOST || '127.0.0.1';
 const port = parsePort(process.env.BOT_SETTINGS_PORT, 3100);
 const maxBodyBytes = 64 * 1024;
 const logLimit = 500;
+const gracefulStopMs = 5000;
+const terminateStopMs = 2500;
+const killStopMs = 1000;
 const managed = new Map();
 const launcherLogs = [];
 let shuttingDown = false;
@@ -74,7 +80,7 @@ const server = createServer(async (request, response) => {
         saveInstanceSettings(envFile, normalizeSettings(await readJson(request)));
         await startBot(envFile);
       } else {
-        stopBot(envFile);
+        await stopBot(envFile);
       }
       sendJson(response, 200, await launcherState());
       return;
@@ -311,7 +317,7 @@ async function startBot(envFile) {
   runtime.exit = null;
   runtime.startedAt = new Date().toISOString();
   appendInstanceLog(envFile, 'Applying database migrations before starting the bot.');
-  runManagedProcess(envFile, 'migration', ['run', 'prisma:migrate'], childEnv, generation, async (code) => {
+  runNpmManagedProcess(envFile, 'migration', ['run', 'prisma:migrate'], childEnv, generation, async (code) => {
     if (generation !== runtime.generation) {
       runtime.startedAt = null;
       return;
@@ -334,19 +340,45 @@ async function startBot(envFile) {
       appendInstanceLog(envFile, duplicateAfterMigration.message);
       return;
     }
-    runManagedProcess(envFile, 'bot', ['run', 'dev'], childEnv, generation);
+    runManagedProcess(envFile, 'bot', resolveBotRunCommand(repoRoot), childEnv, generation);
   });
 }
 
-function stopBot(envFile) {
+async function stopBot(envFile) {
   const runtime = ensureRuntime(envFile);
-  if (!runtime.process) {
-    appendInstanceLog(envFile, 'No launcher-managed bot process is running.');
+  const env = envForFile(envFile);
+  const envMap = readEnvMap(envFile);
+  const metadata = resolveInstanceMetadata({ repoRoot, env, envMap });
+  if (runtime.process) {
+    const child = runtime.process;
+    const label = runtime.label ?? 'process';
+    appendInstanceLog(envFile, `Stopping ${label} process ${child.pid}.`);
+    runtime.generation += 1;
+    await stopManagedChild(envFile, child, label);
     return;
   }
-  appendInstanceLog(envFile, `Stopping ${runtime.label} process ${runtime.process.pid}.`);
-  runtime.generation += 1;
-  runtime.process.kill('SIGINT');
+
+  const pidState = getPidFileState(metadata.pidPath);
+  if (pidState.alive && pidState.pid) {
+    appendInstanceLog(envFile, `Stopping PID-file bot process ${pidState.pid}.`);
+    await stopPidFileProcess(envFile, metadata.pidPath, pidState.pid);
+    return;
+  }
+
+  if (pidState.exists) {
+    removePidFile(metadata.pidPath);
+    appendInstanceLog(envFile, `Removed stale PID file ${metadata.pidPath}.`);
+  }
+
+  if (await isAppHealthResponding({ port: metadata.appPort })) {
+    appendInstanceLog(
+      envFile,
+      `Bot is responding on APP_PORT ${metadata.appPort}, but no live PID file exists. Stop that external process manually, then start it with this launcher.`
+    );
+    return;
+  }
+
+  appendInstanceLog(envFile, 'No launcher-managed or PID-file bot process is running.');
 }
 
 function ensureRuntime(envFile) {
@@ -386,17 +418,29 @@ async function findExternalBot(metadata, cleanStalePid, envFile) {
   return null;
 }
 
-function runManagedProcess(envFile, label, args, childEnv, generation, onExit) {
-  const runtime = ensureRuntime(envFile);
+function runNpmManagedProcess(envFile, label, args, childEnv, generation, onExit) {
   const command = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const child = spawn(command, args, {
+  runManagedProcess(
+    envFile,
+    label,
+    { command, args, display: `npm ${args.join(' ')}` },
+    childEnv,
+    generation,
+    onExit
+  );
+}
+
+function runManagedProcess(envFile, label, commandSpec, childEnv, generation, onExit) {
+  const runtime = ensureRuntime(envFile);
+  const child = spawn(commandSpec.command, commandSpec.args, {
     cwd: repoRoot,
     env: childEnv,
-    stdio: ['ignore', 'pipe', 'pipe']
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32'
   });
   runtime.process = child;
   runtime.label = label;
-  appendInstanceLog(envFile, `Running ${label}: npm ${args.join(' ')} (pid ${child.pid}).`);
+  appendInstanceLog(envFile, `Running ${label}: ${commandSpec.display} (pid ${child.pid}).`);
 
   const metadata = resolveInstanceMetadata({ repoRoot, env: childEnv, envMap: childEnv });
   if (label === 'bot' && child.pid) {
@@ -430,6 +474,79 @@ function runManagedProcess(envFile, label, args, childEnv, generation, onExit) {
   });
 }
 
+async function stopManagedChild(envFile, child, label) {
+  if (!child.pid) {
+    child.kill('SIGINT');
+    return;
+  }
+
+  if (!signalPidForStop(envFile, child.pid, label, 'SIGINT')) {
+    return;
+  }
+  if (await waitForProcessExit(child, gracefulStopMs)) {
+    return;
+  }
+
+  appendInstanceLog(envFile, `${label} did not exit after ${gracefulStopMs}ms; sending SIGTERM.`);
+  if (!signalPidForStop(envFile, child.pid, label, 'SIGTERM')) {
+    return;
+  }
+  if (await waitForProcessExit(child, terminateStopMs)) {
+    return;
+  }
+
+  appendInstanceLog(envFile, `${label} did not exit after SIGTERM; sending SIGKILL.`);
+  if (!signalPidForStop(envFile, child.pid, label, 'SIGKILL')) {
+    return;
+  }
+  await waitForProcessExit(child, killStopMs);
+}
+
+async function stopPidFileProcess(envFile, pidPath, pid) {
+  if (!signalPidForStop(envFile, pid, 'PID-file bot', 'SIGINT')) {
+    return;
+  }
+  if (await waitForPidExit(pid, gracefulStopMs)) {
+    cleanupPidFile(pidPath, pid);
+    appendInstanceLog(envFile, `Cleaned PID file ${pidPath}.`);
+    return;
+  }
+
+  appendInstanceLog(envFile, `PID-file bot did not exit after ${gracefulStopMs}ms; sending SIGTERM.`);
+  if (!signalPidForStop(envFile, pid, 'PID-file bot', 'SIGTERM')) {
+    return;
+  }
+  if (await waitForPidExit(pid, terminateStopMs)) {
+    cleanupPidFile(pidPath, pid);
+    appendInstanceLog(envFile, `Cleaned PID file ${pidPath}.`);
+    return;
+  }
+
+  appendInstanceLog(envFile, 'PID-file bot did not exit after SIGTERM; sending SIGKILL.');
+  if (!signalPidForStop(envFile, pid, 'PID-file bot', 'SIGKILL')) {
+    return;
+  }
+  if (await waitForPidExit(pid, killStopMs)) {
+    cleanupPidFile(pidPath, pid);
+    appendInstanceLog(envFile, `Cleaned PID file ${pidPath}.`);
+    return;
+  }
+
+  appendInstanceLog(envFile, `PID-file bot process ${pid} is still alive after SIGKILL.`);
+}
+
+function signalPidForStop(envFile, pid, label, signal) {
+  try {
+    const { target } = sendSignalToPid(pid, signal);
+    const targetDescription = target < 0 ? `process group ${Math.abs(target)}` : `process ${target}`;
+    appendInstanceLog(envFile, `Sent ${signal} to ${label} ${targetDescription}.`);
+    return true;
+  } catch (error) {
+    appendInstanceLog(envFile, `Failed to send ${signal} to ${label} ${pid}: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
+}
+
 async function shutdown() {
   if (shuttingDown) {
     return;
@@ -449,15 +566,38 @@ async function shutdown() {
 function waitForProcessExit(child, timeoutMs) {
   return new Promise((resolve) => {
     if (child.exitCode !== null || child.signalCode !== null) {
-      resolve();
+      resolve(true);
       return;
     }
-    const timeout = setTimeout(resolve, timeoutMs);
+    const timeout = setTimeout(() => resolve(false), timeoutMs);
     timeout.unref();
     child.once('exit', () => {
       clearTimeout(timeout);
-      resolve();
+      resolve(true);
     });
+  });
+}
+
+function waitForPidExit(pid, timeoutMs) {
+  return new Promise((resolve) => {
+    if (!isPidAlive(pid)) {
+      resolve(true);
+      return;
+    }
+
+    const interval = setInterval(() => {
+      if (!isPidAlive(pid)) {
+        clearInterval(interval);
+        clearTimeout(timeout);
+        resolve(true);
+      }
+    }, 100);
+    const timeout = setTimeout(() => {
+      clearInterval(interval);
+      resolve(false);
+    }, timeoutMs);
+    interval.unref();
+    timeout.unref();
   });
 }
 

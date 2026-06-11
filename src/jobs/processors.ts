@@ -46,11 +46,19 @@ async function main(): Promise<void> {
     groups: new GroupManager()
   });
 
-  process.once('SIGINT', () => {
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
     void Promise.all([worker.close(), queue.close(), transport.stop()]).finally(() => {
       process.exit(0);
     });
-  });
+  };
+
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
 }
 
 void main().catch((error) => {
