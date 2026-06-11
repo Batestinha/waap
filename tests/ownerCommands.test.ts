@@ -103,6 +103,42 @@ describe('owner manager commands', () => {
     });
   });
 
+  it('does not treat group bare numeric messages as claim compatibility', () => {
+    expect(parseBareClaim({
+      ...messageFor('candidate@c.us'),
+      chatId: 'group@g.us',
+      body: '123456789',
+      context: 'group'
+    })).toBeNull();
+  });
+
+  it('routes slash claim commands through the registered command audit path', async () => {
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: true })
+    } as never, audit as never);
+    const ownerManager = {
+      claimSubowner: vi.fn().mockResolvedValue({ ok: false, reason: 'bad code' })
+    };
+    const transport = new MockTransportAdapter();
+
+    registerOwnerCommands(router, ownerManager as never, {} as never, vi.fn());
+    await router.route({
+      message: { ...messageFor('candidate@c.us'), body: '/claim 123456789' },
+      command: requiredCommand('/claim 123456789'),
+      transport
+    });
+
+    expect(ownerManager.claimSubowner).toHaveBeenCalledWith('123456789', 'candidate@c.us', true);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'subowner.claim.attempt',
+      metadataJson: expect.objectContaining({
+        outcome: 'allowed',
+        command: '/claim *'
+      })
+    }));
+  });
+
   it('routes claim compatibility through the command router audit path', async () => {
     const audit = { record: vi.fn().mockResolvedValue(undefined) };
     const router = new CommandRouter({
@@ -135,6 +171,14 @@ describe('owner manager commands', () => {
   });
 
 });
+
+function requiredCommand(body: string) {
+  const command = parseCommand(body);
+  if (!command) {
+    throw new Error(`expected command for ${body}`);
+  }
+  return command;
+}
 
 function messageFor(wid: string, rawData: { notifyName?: string } = {}): NormalizedMessage {
   return {

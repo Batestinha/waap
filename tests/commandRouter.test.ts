@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/router/commandRouter';
 import { parseCommand } from '../src/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
@@ -101,6 +101,39 @@ describe('CommandRouter', () => {
           outcome: 'allowed',
           command: '/audit me',
           messageId: 'message-1'
+        })
+      })
+    ]);
+  });
+
+  it('does not execute handlers when the guard denies a command', async () => {
+    const records: AuditRecordInput[] = [];
+    const handler = vi.fn(async () => ({ handled: true, text: 'should not run' }));
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: false, reason: 'nope', scopeId: 'scope-1' })
+    } as never, {
+      record: async (input) => {
+        records.push(input);
+      }
+    });
+    router.register('secure', 'run', {
+      plane: 'bot_admin',
+      auditAction: 'secure.run'
+    }, handler);
+
+    await expect(route(router, '/secure run')).resolves.toMatchObject({
+      handled: true,
+      response: { kind: 'text', text: 'nope' }
+    });
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(records).toEqual([
+      expect.objectContaining({
+        action: 'secure.run',
+        scopeId: 'scope-1',
+        metadataJson: expect.objectContaining({
+          outcome: 'denied',
+          reason: 'nope'
         })
       })
     ]);
