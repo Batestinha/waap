@@ -59,6 +59,57 @@ export type EffectivePermissionSummary =
       actorIsSubowner: boolean;
     };
 
+export interface PermissionOverrideMutationInput {
+  actorWid: string;
+  targetWid: string;
+  action: string;
+  effect: PermissionEffect;
+  scopeId?: string | undefined;
+  reason?: string | undefined;
+}
+
+export interface PermissionOverrideClearInput {
+  actorWid: string;
+  targetWid: string;
+  action: string;
+  scopeId?: string | undefined;
+}
+
+export type PermissionOverrideMutationResult =
+  | {
+      ok: true;
+      targetWid: string;
+      targetDisplayName?: string | null | undefined;
+      action: string;
+      effect: PermissionEffect;
+      scopeId: string;
+      scopeName: string;
+      reasonStored: boolean;
+    }
+  | { ok: false; reason: 'unknown-permission'; action: string }
+  | { ok: false; reason: 'scope-not-found'; scopeId: string }
+  | { ok: false; reason: 'unsafe-owner-deny'; targetWid: string; action: string };
+
+export type PermissionOverrideClearResult =
+  | {
+      ok: true;
+      cleared: boolean;
+      targetWid: string;
+      targetDisplayName?: string | null | undefined;
+      action: string;
+      scopeId: string;
+      scopeName: string;
+    }
+  | { ok: false; reason: 'principal-not-found'; targetWid: string }
+  | { ok: false; reason: 'unknown-permission'; action: string }
+  | { ok: false; reason: 'scope-not-found'; scopeId: string };
+
+const OWNER_CRITICAL_PERMISSION_ACTIONS = new Set([
+  'permission.grant',
+  'permission.revoke',
+  'permission.inspect'
+]);
+
 export class PermissionManager {
   private readonly identities: IdentityRepository;
   private readonly identityResolver: IdentityResolver;
@@ -73,6 +124,134 @@ export class PermissionManager {
     this.identityResolver = new IdentityResolver(db);
     this.policy = new PolicyEngine(db);
     this.access = new IdentityAccessService(db);
+  }
+
+  async setOverride(input: PermissionOverrideMutationInput): Promise<PermissionOverrideMutationResult> {
+    const permission = await this.db.permission.findUnique({
+      where: { action: input.action },
+      select: { id: true, action: true }
+    });
+    if (!permission) {
+      return { ok: false, reason: 'unknown-permission', action: input.action };
+    }
+
+    const scope = await this.resolveOverrideScope({
+      actorWid: input.actorWid,
+      scopeId: input.scopeId,
+      createGlobal: true
+    });
+    if (!scope) {
+      return { ok: false, reason: 'scope-not-found', scopeId: input.scopeId ?? 'global' };
+    }
+
+    const [actor, target] = await Promise.all([
+      this.identities.ensureIdentity(input.actorWid),
+      this.identities.ensureIdentity(input.targetWid)
+    ]);
+    if (
+      input.effect === PermissionEffect.DENY &&
+      OWNER_CRITICAL_PERMISSION_ACTIONS.has(permission.action) &&
+      await this.isBoundOwner(target.id, input.targetWid)
+    ) {
+      return { ok: false, reason: 'unsafe-owner-deny', targetWid: target.wid, action: permission.action };
+    }
+
+    await this.db.permissionOverride.upsert({
+      where: {
+        identityId_permissionId_scopeId: {
+          identityId: target.id,
+          permissionId: permission.id,
+          scopeId: scope.id
+        }
+      },
+      create: {
+        identityId: target.id,
+        permissionId: permission.id,
+        scopeId: scope.id,
+        effect: input.effect
+      },
+      update: {
+        effect: input.effect,
+        expiresAt: null
+      }
+    });
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      scopeId: scope.id,
+      action: input.effect === PermissionEffect.ALLOW ? 'permission.override.allowed' : 'permission.override.denied',
+      targetJson: {
+        targetWid: target.wid,
+        permission: permission.action,
+        effect: input.effect,
+        reasonStored: false,
+        ...(input.reason ? { reason: input.reason } : {})
+      }
+    });
+
+    return {
+      ok: true,
+      targetWid: target.wid,
+      targetDisplayName: target.displayName,
+      action: permission.action,
+      effect: input.effect,
+      scopeId: scope.id,
+      scopeName: scope.name,
+      reasonStored: false
+    };
+  }
+
+  async clearOverride(input: PermissionOverrideClearInput): Promise<PermissionOverrideClearResult> {
+    const target = await this.identityResolver.findByWid(input.targetWid);
+    if (!target) {
+      return { ok: false, reason: 'principal-not-found', targetWid: input.targetWid };
+    }
+    const permission = await this.db.permission.findUnique({
+      where: { action: input.action },
+      select: { id: true, action: true }
+    });
+    if (!permission) {
+      return { ok: false, reason: 'unknown-permission', action: input.action };
+    }
+
+    const scope = await this.resolveOverrideScope({
+      actorWid: input.actorWid,
+      scopeId: input.scopeId,
+      createGlobal: false
+    });
+    if (!scope) {
+      return { ok: false, reason: 'scope-not-found', scopeId: input.scopeId ?? 'global' };
+    }
+
+    const deleted = await this.db.permissionOverride.deleteMany({
+      where: {
+        identityId: target.id,
+        permissionId: permission.id,
+        scopeId: scope.id
+      }
+    });
+    if (deleted.count > 0) {
+      const actor = await this.identities.ensureIdentity(input.actorWid);
+      await this.audit.record({
+        actorIdentityId: actor.id,
+        scopeId: scope.id,
+        action: 'permission.override.cleared',
+        targetJson: {
+          targetWid: target.wid,
+          permission: permission.action,
+          count: deleted.count
+        }
+      });
+    }
+
+    return {
+      ok: true,
+      cleared: deleted.count > 0,
+      targetWid: target.wid,
+      targetDisplayName: target.displayName,
+      action: permission.action,
+      scopeId: scope.id,
+      scopeName: scope.name
+    };
   }
 
   async listAssignments(filter?: PermissionInspectionFilter | undefined): Promise<RoleAssignmentSummary[]> {
@@ -491,6 +670,47 @@ export class PermissionManager {
     const effectiveScopeId = scopeId ?? (await this.ensureGlobalScope(actorWid));
     const decision = await this.policy.explain({ actorWid, action, scopeId: effectiveScopeId, targetWid });
     return `${decision.allowed ? 'ALLOW' : 'DENY'}\n${decision.reasons.join('\n')}`;
+  }
+
+  private async resolveOverrideScope(input: {
+    actorWid: string;
+    scopeId?: string | undefined;
+    createGlobal: boolean;
+  }): Promise<{ id: string; name: string } | null> {
+    if (input.scopeId) {
+      return this.db.scope.findUnique({
+        where: { id: input.scopeId },
+        select: { id: true, name: true }
+      });
+    }
+
+    if (input.createGlobal) {
+      const scopeId = await this.ensureGlobalScope(input.actorWid);
+      return this.db.scope.findUnique({
+        where: { id: scopeId },
+        select: { id: true, name: true }
+      });
+    }
+
+    return this.db.scope.findFirst({
+      where: { kind: ScopeKind.GLOBAL, name: 'Global' },
+      select: { id: true, name: true }
+    });
+  }
+
+  private async isBoundOwner(identityId: string, requestedWid: string): Promise<boolean> {
+    const identity = await this.db.waIdentity.findUnique({
+      where: { id: identityId },
+      include: { aliases: { select: { wid: true } } }
+    });
+    const candidateWids = unique([
+      requestedWid,
+      identity?.wid,
+      ...(identity?.aliases.map((alias) => alias.wid) ?? [])
+    ].filter((wid): wid is string => Boolean(wid)));
+    return Boolean(await this.db.botInstance.findFirst({
+      where: { boundWid: { in: candidateWids } }
+    }));
   }
 }
 

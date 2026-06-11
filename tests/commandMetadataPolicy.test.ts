@@ -31,6 +31,9 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['so:revoke', 'durable'],
   ['pm:grant', 'durable'],
   ['pm:revoke', 'durable'],
+  ['pm:allow', 'durable'],
+  ['pm:deny', 'durable'],
+  ['pm:clear-override', 'durable'],
   ['gm:add-group', 'durable'],
   ['gm:new-scope', 'durable'],
   ['gm:attach', 'durable'],
@@ -110,6 +113,38 @@ describe('command metadata policy', () => {
       });
       expect(commands.get(key)?.dangerous, key).toBeFalsy();
     }
+  });
+
+  it('keeps permission override mutation commands dangerous and centrally authorized', () => {
+    const commands = coreCommandMetadata();
+
+    expect(commands.get('pm:allow')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'permission.grant',
+      auditAction: 'permission.override.allowed',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('pm:deny')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'permission.grant',
+      auditAction: 'permission.override.denied',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('pm:clear-override')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'permission.revoke',
+      auditAction: 'permission.override.cleared',
+      mutation: 'durable',
+      dangerous: true
+    });
   });
 
   it('keeps group inspection commands read-only and centrally authorized', () => {
