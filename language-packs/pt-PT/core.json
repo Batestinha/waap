@@ -75,7 +75,7 @@
   "access.usageExplain": "Utilização: /am explain @user|wid [scopeId]",
   "access.usageListKnownType": "Utilização: /am list known-type {knownTypes}",
   "access.usageListAccessPlane": "Utilização: /am list access-plane {accessPlanes} [scopeId]",
-  "access.usageList": "Utilização: /am list known-type|access-plane VALUE [scopeId]",
+  "access.usageList": "Utilização: /am list [known-type|access-plane VALUE [scopeId]]",
   "access.usageRefresh": "Utilização: /am refresh group",
   "access.noSources": "Não foram encontradas fontes de acesso para {targetLabel}.",
   "access.noKnownType": "Não existem contas classificadas como {knownType}.",
