@@ -159,6 +159,20 @@ model WaIdentityAlias {
   @@index([kind])
 }
 
+model WaContactSnapshot {
+  id              String   @id @default(cuid())
+  wid             String   @unique
+  displayName     String?
+  active          Boolean  @default(true)
+  missedRefreshes Int      @default(0)
+  firstSeenAt     DateTime @default(now())
+  lastSeenAt      DateTime @default(now())
+  lastRefreshAt   DateTime @default(now())
+
+  @@index([active, lastRefreshAt])
+  @@index([lastSeenAt])
+}
+
 model OwnerOtpSession {
   id                  String                @id @default(cuid())
   requesterIdentityId String

@@ -36,6 +36,7 @@ import { MessageLedger } from './wa/messageLedger';
 import { PrismaAuditLogger } from './audit/auditLog';
 import { prisma } from './db/prisma';
 import { I18nService, registerLanguageCommands } from './core/i18n';
+import { scheduleContactRefresh } from './jobs/contactRefresh';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -146,6 +147,7 @@ async function main(): Promise<void> {
       await ownerManager.handleBotReady(botWid);
       await permissionManager.seedDefaults();
       await pluginManager.syncDefinitions();
+      await scheduleContactRefresh(queue);
     },
     onMessage: async (message) => {
       await messageLedger.remember(message);

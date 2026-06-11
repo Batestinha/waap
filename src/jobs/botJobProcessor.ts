@@ -6,6 +6,7 @@ import type { DecisionPollManager, DecisionPollObservationResult } from '../core
 import type { GroupManager } from '../core/groupManager/groupManager';
 import type { OutboxService } from '../outbox/outboxService';
 import type { TransportAdapter } from '../wa/transportTypes';
+import type { ContactCacheService } from '../authz/contactCache';
 import type { BotJob, JobType } from './jobTypes';
 import { createRedisConnection, getBotQueueName } from './queue';
 
@@ -15,6 +16,7 @@ export interface BotJobProcessorDeps {
   decisionPolls: DecisionPollManager;
   decisionPollLocks: DecisionPollLockDispatcher;
   groups: GroupManager;
+  contacts: ContactCacheService;
 }
 
 export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJobProcessorDeps): Promise<void> {
@@ -29,6 +31,9 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
       break;
     case 'group.capabilityCheck':
       await deps.groups.snapshotCapabilities(job.data.payload.chatId, deps.transport);
+      break;
+    case 'contacts.refresh':
+      await deps.contacts.refresh(deps.transport);
       break;
   }
 }

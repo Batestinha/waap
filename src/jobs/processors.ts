@@ -9,9 +9,11 @@ import { PluginManager } from '../core/pluginManager/pluginManager';
 import { DecisionPollManager } from '../core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from '../core/decisionPolls/decisionPollLockDispatcher';
 import { GroupManager } from '../core/groupManager/groupManager';
+import { ContactCacheService } from '../authz/contactCache';
 import { createBotJobWorker } from './botJobProcessor';
 import { createJobQueue } from './queue';
 import { recoverStartupJobs } from './startupRecovery';
+import { scheduleContactRefresh } from './contactRefresh';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -35,6 +37,7 @@ async function main(): Promise<void> {
       await ownerManager.handleBotReady(botWid);
       await permissionManager.seedDefaults();
       await pluginManager.syncDefinitions();
+      await scheduleContactRefresh(queue);
     }
   });
 
@@ -43,7 +46,8 @@ async function main(): Promise<void> {
     outbox: new OutboxService(),
     decisionPolls: new DecisionPollManager(),
     decisionPollLocks,
-    groups: new GroupManager()
+    groups: new GroupManager(),
+    contacts: new ContactCacheService()
   });
 
   let shuttingDown = false;

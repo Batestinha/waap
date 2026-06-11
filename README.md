@@ -161,7 +161,7 @@ Access planes describe the command surfaces a known account may use:
 - `GROUP_ADMIN`: group or scope administrators and WhatsApp group admins recorded from managed groups.
 - `GROUP_MEMBER`: accounts passively observed as members of enrolled managed groups, or granted member-like scoped roles.
 
-Managed-group participant records are refreshed from participant snapshots when groups are enrolled, checked, or used for help, and stale managed-group records are deactivated when members leave or admin/member state changes. Subowner and role revokes deactivate their access provenance. Bot-contact status is checked live through the WhatsApp transport contact list.
+Managed-group participant records are refreshed from participant snapshots when groups are enrolled, checked, or used for help, and stale managed-group records are deactivated when members leave or admin/member state changes. Subowner and role revokes deactivate their access provenance. Bot-contact status uses a durable contact snapshot refreshed on startup, by the `contacts.refresh` worker job, and by `/am refresh-contacts`; unknown or uncached contact checks still fall back to live WhatsApp transport confirmation.
 
 Unknown private messages are silent by default. Known non-admin private senders may reach system and audience-gated commands, but bot-contact accounts are limited to `/help` and `/om new-owner`. `/om new-owner` may be sent by a known WhatsApp contact even if that account has no existing bot relationship and is not in a managed group.
 
@@ -214,7 +214,7 @@ DecisionPoll rules:
 
 ## Jobs And Outbox
 
-BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, and `group.capabilityCheck`. The app enqueues durable work; run workers as a separate supervised process to consume it:
+BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, `group.capabilityCheck`, and `contacts.refresh`. The app enqueues durable work; run workers as a separate supervised process to consume it:
 
 ```bash
 npm run worker

@@ -10,6 +10,7 @@ import { KnownAccountService, type KnownAccountType } from '../../authz/knownAcc
 import type { TransportAdapter } from '../../wa/transportTypes';
 import { UserLabelService, formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
+import { ContactCacheService } from '../../authz/contactCache';
 
 export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
 export const ACCESS_PLANES = ['bot_admin', 'group_admin', 'group_member'] as const;
@@ -45,10 +46,12 @@ export class AccessManager {
   private readonly knownAccounts: KnownAccountService;
   private readonly userLabels: UserLabelService;
   private readonly identityResolver: IdentityResolver;
+  private readonly contacts: ContactCacheService;
 
   constructor(private readonly db: PrismaClient = prisma) {
     this.access = new IdentityAccessService(db);
-    this.knownAccounts = new KnownAccountService(db, this.access);
+    this.contacts = new ContactCacheService(db);
+    this.knownAccounts = new KnownAccountService(db, this.access, this.contacts);
     this.userLabels = new UserLabelService(db);
     this.identityResolver = new IdentityResolver(db);
   }
@@ -57,7 +60,7 @@ export class AccessManager {
     const [identity, classification, isBotContact] = await Promise.all([
       this.identityResolver.findByWid(input.wid),
       this.knownAccounts.classify(input),
-      input.transport ? input.transport.isKnownContact(input.wid) : Promise.resolve(false)
+      this.contacts.isKnownContact(input.wid, input.transport)
     ]);
 
     const knownTypes: KnownAccountType[] = [];
@@ -195,7 +198,8 @@ export class AccessManager {
   }
 
   async listKnownAccounts(transport: TransportAdapter): Promise<string[]> {
-    const contacts = await transport.getKnownContacts();
+    await this.contacts.refresh(transport);
+    const contacts = await this.contacts.activeContacts(transport);
     const contactNames = new Map(contacts.map((contact) => [contact.wid, contact.displayName]));
     const contactWids = new Set(contacts.map((contact) => contact.wid));
     const cachedContactTransport = {
@@ -252,13 +256,13 @@ export class AccessManager {
   }
 
   async refreshContacts(transport: TransportAdapter): Promise<number> {
-    const contacts = await transport.getKnownContacts();
-    return contacts.length;
+    return this.contacts.refresh(transport);
   }
 
   private async knownTypeCandidates(type: KnownTypeFilter, transport: TransportAdapter): Promise<Array<{ wid: string }>> {
     if (type === 'bot_contact') {
-      return (await transport.getKnownContacts()).map((contact) => ({ wid: contact.wid }));
+      await this.contacts.refresh(transport);
+      return (await this.contacts.activeContacts(transport)).map((contact) => ({ wid: contact.wid }));
     }
 
     if (type === 'bot_admin') {

@@ -3,6 +3,7 @@ import { prisma } from '../db/prisma';
 import type { TransportAdapter } from '../wa/transportTypes';
 import { IdentityResolver } from '../identity/identityResolver';
 import { IdentityAccessService, type AccessPlane } from './accessPlanes';
+import { ContactCacheService } from './contactCache';
 
 export type KnownAccountType = 'bot_admin' | 'bot_group' | 'bot_contact';
 
@@ -18,7 +19,8 @@ export class KnownAccountService {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    access?: IdentityAccessService
+    access?: IdentityAccessService,
+    private readonly contacts: ContactCacheService = new ContactCacheService(db)
   ) {
     this.access = access ?? new IdentityAccessService(db);
     this.identityResolver = new IdentityResolver(db);
@@ -48,7 +50,7 @@ export class KnownAccountService {
       return { known: true, type: 'bot_group', accessPlanes };
     }
 
-    if (input.transport && await input.transport.isKnownContact(input.wid)) {
+    if (await this.contacts.isKnownContact(input.wid, input.transport)) {
       return { known: true, type: 'bot_contact', accessPlanes: [] };
     }
 
