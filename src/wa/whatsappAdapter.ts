@@ -7,7 +7,9 @@ import { normalizePollVote } from './pollVoteNormalizer';
 import type {
   DownloadedMedia,
   GroupCapabilities,
+  GroupMetadataSnapshot,
   GroupParticipant,
+  JsonValue,
   KnownContact,
   KnownGroup,
   OutboundSendResult,
@@ -269,6 +271,30 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
+  async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
+    const client = this.requireClient();
+    const fromChat = await this.readGroupMetadataFromChat(chatId, client);
+    if (fromChat) {
+      return fromChat;
+    }
+
+    const fromChatModel = await this.readGroupMetadataFromChatModel(chatId, client);
+    if (fromChatModel) {
+      return fromChatModel;
+    }
+
+    const fromCollection = await this.readGroupMetadataFromCollection(chatId, client);
+    if (fromCollection) {
+      return fromCollection;
+    }
+
+    return {
+      chatId,
+      metadataKeys: [],
+      source: 'not-found'
+    };
+  }
+
   async getGroupParticipants(chatId: string): Promise<GroupParticipant[]> {
     const chat = await this.requireClient().getChatById(chatId);
     return (chat.participants ?? []).map((participant: any) => ({
@@ -425,6 +451,106 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
+  private async readGroupMetadataFromChat(
+    chatId: string,
+    client: WhatsappClientLike
+  ): Promise<GroupMetadataSnapshot | undefined> {
+    try {
+      const chat = await client.getChatById(chatId);
+      return snapshotFromGroupMetadata(chatId, chat?.groupMetadata, 'chat.groupMetadata');
+    } catch (error) {
+      logger.debug({ error, chatId }, 'Unable to read WhatsApp group metadata from chat');
+      return undefined;
+    }
+  }
+
+  private async readGroupMetadataFromChatModel(
+    chatId: string,
+    client: WhatsappClientLike
+  ): Promise<GroupMetadataSnapshot | undefined> {
+    const page = client.pupPage;
+    if (!page?.evaluate) {
+      return undefined;
+    }
+
+    try {
+      const model = await page.evaluate(async (targetChatId: string) => {
+        const runtime = globalThis as Record<string, any>;
+        const requireModule = runtime.require;
+        const wwebjs = runtime.WWebJS;
+        if (typeof requireModule !== 'function' || typeof wwebjs?.getChatModel !== 'function') {
+          return null;
+        }
+
+        const collections = requireModule('WAWebCollections');
+        const widFactory = requireModule('WAWebWidFactory');
+        const chatWid = typeof widFactory?.createWid === 'function'
+          ? widFactory.createWid(targetChatId)
+          : targetChatId;
+        let chat = collections?.Chat?.get?.(chatWid) ?? collections?.Chat?.get?.(targetChatId);
+        if (!chat) {
+          const findResult = await requireModule('WAWebFindChatAction')?.findOrCreateLatestChat?.(chatWid);
+          chat = findResult?.chat;
+        }
+        return chat ? wwebjs.getChatModel(chat) : null;
+      }, chatId);
+
+      if (!isRecord(model)) {
+        return undefined;
+      }
+      return snapshotFromGroupMetadata(chatId, model.groupMetadata, 'pupPage.WWebJS.getChatModel');
+    } catch (error) {
+      logger.debug({ error, chatId }, 'Unable to read WhatsApp group metadata from WWebJS chat model');
+      return undefined;
+    }
+  }
+
+  private async readGroupMetadataFromCollection(
+    chatId: string,
+    client: WhatsappClientLike
+  ): Promise<GroupMetadataSnapshot | undefined> {
+    const page = client.pupPage;
+    if (!page?.evaluate) {
+      return undefined;
+    }
+
+    try {
+      const metadata = await page.evaluate(async (targetChatId: string) => {
+        const runtime = globalThis as Record<string, any>;
+        const requireModule = runtime.require;
+        if (typeof requireModule !== 'function') {
+          return null;
+        }
+
+        const collections = requireModule('WAWebCollections');
+        const widFactory = requireModule('WAWebWidFactory');
+        const chatWid = typeof widFactory?.createWid === 'function'
+          ? widFactory.createWid(targetChatId)
+          : targetChatId;
+        const collection = collections?.GroupMetadata ?? collections?.WAWebGroupMetadataCollection;
+        if (!collection) {
+          return null;
+        }
+
+        if (typeof collection.update === 'function') {
+          await collection.update(chatWid);
+        }
+
+        const model = collection.get?.(chatWid) ?? collection.get?.(targetChatId);
+        if (!model) {
+          return null;
+        }
+
+        return typeof model.serialize === 'function' ? model.serialize() : model;
+      }, chatId);
+
+      return snapshotFromGroupMetadata(chatId, metadata, 'pupPage.groupMetadataCollection');
+    } catch (error) {
+      logger.debug({ error, chatId }, 'Unable to read WhatsApp group metadata from group metadata collection');
+      return undefined;
+    }
+  }
+
   private async normalizeMessage(message: any) {
     return normalizeWhatsAppMessage(message, {
       currentBotWid: await this.getCurrentBotWid()
@@ -464,6 +590,105 @@ function compactPollCharacterLimits(value: PollCharacterLimits): PollCharacterLi
     ...(typeof value.titleMaxCharacters === 'number' ? { titleMaxCharacters: value.titleMaxCharacters } : {}),
     ...(typeof value.optionMaxCharacters === 'number' ? { optionMaxCharacters: value.optionMaxCharacters } : {})
   };
+}
+
+function snapshotFromGroupMetadata(
+  chatId: string,
+  metadata: unknown,
+  source: Exclude<GroupMetadataSnapshot['source'], 'not-found'>
+): GroupMetadataSnapshot | undefined {
+  if (!isRecord(metadata)) {
+    return undefined;
+  }
+
+  const linkedParent = normalizeSerializedWid(metadata.linkedParent);
+  const isCommunity = optionalBoolean(metadata.isCommunity);
+  const isCommunityAnnounce = optionalBoolean(metadata.isCommunityAnnounce);
+  const raw = toJsonValue(metadata);
+
+  return {
+    chatId,
+    metadataKeys: Object.keys(metadata).sort(),
+    source,
+    ...(linkedParent !== undefined ? { linkedParent } : {}),
+    ...(isCommunity !== undefined ? { isCommunity } : {}),
+    ...(isCommunityAnnounce !== undefined ? { isCommunityAnnounce } : {}),
+    ...(raw !== undefined ? { raw } : {})
+  };
+}
+
+function normalizeSerializedWid(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    return value.length > 0 ? value : undefined;
+  }
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const serialized = value._serialized;
+  if (typeof serialized === 'string' && serialized.length > 0) {
+    return serialized;
+  }
+
+  const nestedId = normalizeSerializedWid(value.id);
+  if (nestedId) {
+    return nestedId;
+  }
+
+  const user = value.user;
+  const server = value.server;
+  if (typeof user === 'string' && user.length > 0 && typeof server === 'string' && server.length > 0) {
+    return `${user}@${server}`;
+  }
+
+  return undefined;
+}
+
+function optionalBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+function toJsonValue(value: unknown, seen = new WeakSet<object>()): JsonValue | undefined {
+  if (value === null) {
+    return null;
+  }
+
+  if (typeof value === 'string' || typeof value === 'boolean') {
+    return value;
+  }
+
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+
+  if (typeof value !== 'object') {
+    return undefined;
+  }
+
+  if (seen.has(value)) {
+    return undefined;
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    const jsonArray = value.map((item) => toJsonValue(item, seen) ?? null);
+    seen.delete(value);
+    return jsonArray;
+  }
+
+  const jsonObject: { [key: string]: JsonValue } = {};
+  for (const [key, child] of Object.entries(value)) {
+    const jsonChild = toJsonValue(child, seen);
+    if (jsonChild !== undefined) {
+      jsonObject[key] = jsonChild;
+    }
+  }
+  seen.delete(value);
+  return jsonObject;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {

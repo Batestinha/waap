@@ -42,6 +42,24 @@ export interface KnownGroup {
   displayName: string;
 }
 
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+export interface GroupMetadataSnapshot {
+  chatId: string;
+  linkedParent?: string | undefined;
+  isCommunity?: boolean | undefined;
+  isCommunityAnnounce?: boolean | undefined;
+  metadataKeys: string[];
+  source: 'chat.groupMetadata' | 'pupPage.WWebJS.getChatModel' | 'pupPage.groupMetadataCollection' | 'not-found';
+  raw?: JsonValue | undefined;
+}
+
 export interface KnownContact {
   wid: string;
   displayName?: string | undefined;
@@ -134,6 +152,7 @@ export interface TransportAdapter {
   getKnownGroups(): Promise<KnownGroup[]>;
   getKnownContacts(): Promise<KnownContact[]>;
   isKnownContact(wid: string): Promise<boolean>;
+  getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
@@ -153,7 +172,8 @@ export class MockTransportAdapter implements TransportAdapter {
     private readonly groups: KnownGroup[] = [],
     private readonly contacts: KnownContact[] = [],
     private readonly pollLimits: PollCharacterLimits = {},
-    private readonly contactAliases: Record<string, string[]> = {}
+    private readonly contactAliases: Record<string, string[]> = {},
+    private readonly groupMetadataSnapshots: Record<string, GroupMetadataSnapshot> = {}
   ) {}
 
   get sentMessages(): ReadonlyArray<{ chatId: string; kind: string; payload: unknown }> {
@@ -231,6 +251,14 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async isKnownContact(wid: string): Promise<boolean> {
     return wid === this.botWid || this.contacts.some((contact) => contact.wid === wid);
+  }
+
+  async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
+    return this.groupMetadataSnapshots[chatId] ?? {
+      chatId,
+      metadataKeys: [],
+      source: 'not-found'
+    };
   }
 
   async getGroupParticipants(): Promise<GroupParticipant[]> {

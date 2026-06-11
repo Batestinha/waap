@@ -148,6 +148,129 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('reads linked parent metadata from chat groupMetadata', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      groupMetadata: {
+        linkedParent: { _serialized: 'community@g.us' },
+        isCommunity: false,
+        isCommunityAnnounce: true,
+        participants: [],
+        ignored: undefined
+      }
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    const snapshot = await adapter.getGroupMetadataSnapshot('child@g.us');
+
+    expect(snapshot).toMatchObject({
+      chatId: 'child@g.us',
+      linkedParent: 'community@g.us',
+      isCommunity: false,
+      isCommunityAnnounce: true,
+      source: 'chat.groupMetadata',
+      raw: {
+        linkedParent: { _serialized: 'community@g.us' },
+        isCommunity: false,
+        isCommunityAnnounce: true,
+        participants: []
+      }
+    });
+    expect(snapshot.metadataKeys).toEqual([
+      'ignored',
+      'isCommunity',
+      'isCommunityAnnounce',
+      'linkedParent',
+      'participants'
+    ]);
+  });
+
+  it('falls back to WWebJS chat model groupMetadata from the page', async () => {
+    fake.client = new FakeWhatsappClient();
+    const getChatModel = vi.fn(async () => ({
+      groupMetadata: {
+        linkedParent: 'community@g.us',
+        isCommunity: false,
+        isCommunityAnnounce: false
+      }
+    }));
+    const chat = { id: { _serialized: 'child@g.us' } };
+    const requireModule = vi.fn((moduleName: string) => {
+      if (moduleName === 'WAWebCollections') {
+        return { Chat: { get: () => chat } };
+      }
+      if (moduleName === 'WAWebWidFactory') {
+        return { createWid: (chatId: string) => ({ _serialized: chatId }) };
+      }
+      throw new Error(`Unexpected module ${moduleName}`);
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({ require: requireModule, WWebJS: { getChatModel } }, async () => {
+      await adapter.start({});
+      const snapshot = await adapter.getGroupMetadataSnapshot('child@g.us');
+
+      expect(snapshot).toMatchObject({
+        chatId: 'child@g.us',
+        linkedParent: 'community@g.us',
+        isCommunity: false,
+        isCommunityAnnounce: false,
+        source: 'pupPage.WWebJS.getChatModel'
+      });
+      expect(getChatModel).toHaveBeenCalledWith(chat);
+    });
+  });
+
+  it('falls back to the page group metadata collection', async () => {
+    fake.client = new FakeWhatsappClient();
+    const collection = {
+      update: vi.fn(async () => undefined),
+      get: vi.fn(() => ({
+        serialize: () => ({
+          linkedParent: { user: 'community', server: 'g.us' },
+          isCommunity: true
+        })
+      }))
+    };
+    const requireModule = vi.fn((moduleName: string) => {
+      if (moduleName === 'WAWebCollections') {
+        return { GroupMetadata: collection };
+      }
+      if (moduleName === 'WAWebWidFactory') {
+        return { createWid: (chatId: string) => ({ _serialized: chatId }) };
+      }
+      throw new Error(`Unexpected module ${moduleName}`);
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({ require: requireModule }, async () => {
+      await adapter.start({});
+      const snapshot = await adapter.getGroupMetadataSnapshot('child@g.us');
+
+      expect(snapshot).toMatchObject({
+        chatId: 'child@g.us',
+        linkedParent: 'community@g.us',
+        isCommunity: true,
+        source: 'pupPage.groupMetadataCollection'
+      });
+      expect(collection.update).toHaveBeenCalledWith({ _serialized: 'child@g.us' });
+    });
+  });
+
+  it('returns not-found when group metadata is unavailable', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.getGroupMetadataSnapshot('child@g.us')).resolves.toEqual({
+      chatId: 'child@g.us',
+      metadataKeys: [],
+      source: 'not-found'
+    });
+  });
+
   it('validates poll content from runtime poll limits when they are exposed', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -235,8 +358,12 @@ class FakeWhatsappClient {
   readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown> }> = [];
   readonly info = { wid: { _serialized: 'owner@c.us' } };
   getContactByIdResult: unknown = { isMyContact: true };
+  getChatByIdResult: unknown = { participants: [] };
   readonly pupPage = {
-    evaluate: async <T>(pageFunction: () => T | Promise<T>): Promise<T> => pageFunction()
+    evaluate: async <T>(
+      pageFunction: (...args: any[]) => T | Promise<T>,
+      ...args: any[]
+    ): Promise<T> => pageFunction(...args)
   };
 
   on(event: string, listener: (...args: any[]) => unknown): void {
@@ -265,7 +392,7 @@ class FakeWhatsappClient {
   }
 
   async getChatById(): Promise<unknown> {
-    return { participants: [] };
+    return this.getChatByIdResult;
   }
 
   async getContactById(): Promise<unknown> {
@@ -273,6 +400,30 @@ class FakeWhatsappClient {
       throw this.getContactByIdResult;
     }
     return this.getContactByIdResult;
+  }
+}
+
+async function withPageGlobals(globals: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
+  const runtime = globalThis as Record<string, unknown>;
+  const hadKey = new Map<string, boolean>();
+  const previousValue = new Map<string, unknown>();
+
+  for (const [key, value] of Object.entries(globals)) {
+    hadKey.set(key, Object.prototype.hasOwnProperty.call(runtime, key));
+    previousValue.set(key, runtime[key]);
+    runtime[key] = value;
+  }
+
+  try {
+    await run();
+  } finally {
+    for (const key of Object.keys(globals)) {
+      if (hadKey.get(key) === true) {
+        runtime[key] = previousValue.get(key);
+      } else {
+        delete runtime[key];
+      }
+    }
   }
 }
 
