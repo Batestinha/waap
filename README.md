@@ -95,6 +95,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 - `/so list`, `/so revoke`, `/so audit`
 - `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`
 - `/scope list`, `/scope show`, `/scope tree`
+- `/audit recent`, `/audit search`, `/audit show`
 - `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, `/plugin status`, `/plugin test`, `/plugin explain`
 - `/language list`, `/language install`, `/language validate`, `/language enable`, `/language disable`, `/language uninstall`, `/language set`, `/language reload`, `/language status`
 - `/pm roles`, `/pm grant`, `/pm revoke`, `/pm allow`, `/pm deny`, `/pm clear-override`, `/pm assignments`, `/pm overrides`, `/pm effective`, `/pm matrix`, `/pm who-can`, `/pm why`, `/pm simulate`
@@ -109,6 +110,8 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 `/plugin config-unset` and `/plugin config-reset` are dangerous bot-admin plugin configuration commands. They remove explicit config overrides only; they do not enable, disable, install, uninstall, reload, or restart plugins.
 
 `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
+
+`/audit recent`, `/audit search`, and `/audit show` are private, bounded, sanitized audit inspection commands. Bulk export stays operator-only through `npm run audit:export`, which writes redacted output locally by default and does not expose audit history over WhatsApp.
 
 Language packs can be installed globally or into `group`, `me`, or `scope` targets with `/language install /path/to/pack [global|group|me|scope] [scopeId]`. Group messages resolve the group language first and do not use individual language scopes; private messages may use the sender's individual language scope before falling back to scope/global settings.
 
@@ -129,6 +132,14 @@ npm run language-pack:generate -- --locale pt-BR --out ./language-packs/pt-BR --
 ```
 
 Translation runs only during pack generation, never at WhatsApp message runtime. The generator validates that placeholders such as `{scopeId}`, slash commands such as `/language install`, and newline counts are preserved. Unsafe provider output falls back to `[TODO locale]` text and is recorded in `_translation-meta.json` for review. Use `--translate-stale` to refresh entries whose source hash changed, `--translate-existing` to re-translate all source keys, `--no-translate` to turn the sync-time toggle off for one run, and `--translation-model` or `OPENAI_TRANSLATION_MODEL` to choose the OpenAI model. Do not store API tokens in the repository.
+
+Export bounded audit history locally with:
+
+```bash
+npm run audit:export -- --since 2026-06-01 --until 2026-06-11 --action permission. --out ./exports/audit/permissions.jsonl
+```
+
+The export command is operator-only, redacts sensitive fields by default, and does not delete or modify audit history.
 
 To check whether a committed pack has drifted from the current source catalogs without writing files:
 

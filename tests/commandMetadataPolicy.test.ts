@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CommandRouter, commandKey } from '../src/router/commandRouter';
 import { registerAccessCommands } from '../src/core/accessManager/commands';
+import { registerAuditCommands } from '../src/core/audit';
 import { registerGroupCommands } from '../src/core/groupManager/commands';
 import { I18nService, registerLanguageCommands } from '../src/core/i18n';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
@@ -100,6 +101,22 @@ describe('command metadata policy', () => {
         requiredAccessPlane: 'bot_admin',
         permission: 'permission.inspect',
         auditAction: 'scope.inspect',
+        mutation: 'none'
+      });
+      expect(commands.get(key)?.dangerous, key).toBeFalsy();
+    }
+  });
+
+  it('keeps audit inspection commands read-only and centrally authorized', () => {
+    const commands = coreCommandMetadata();
+
+    for (const key of ['audit:recent', 'audit:search', 'audit:show']) {
+      expect(commands.get(key), key).toMatchObject({
+        plane: 'bot_admin',
+        invocation: 'private_only',
+        requiredAccessPlane: 'bot_admin',
+        permission: 'audit.read',
+        auditAction: 'audit.read',
         mutation: 'none'
       });
       expect(commands.get(key)?.dangerous, key).toBeFalsy();
@@ -256,6 +273,7 @@ function coreCommandMetadata() {
   registerOwnerCommands(router, {} as never, {} as never, async () => undefined);
   registerSubownerCommands(router, {} as never);
   registerAccessCommands(router, {} as never);
+  registerAuditCommands(router, {} as never);
   registerPermissionCommands(router, {} as never);
   registerGroupCommands(router, {} as never);
   registerScopeCommands(router, {} as never);

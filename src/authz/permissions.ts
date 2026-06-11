@@ -1,4 +1,5 @@
 export const DEFAULT_PERMISSION_ACTIONS = [
+  'audit.read',
   'group.scope.manage',
   'plugin.enable',
   'plugin.configure',

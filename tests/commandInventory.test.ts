@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { CommandRouter, type RegisteredCommand } from '../src/router/commandRouter';
 import { registerHelpCommand } from '../src/router/help';
 import { registerAccessCommands } from '../src/core/accessManager/commands';
+import { registerAuditCommands } from '../src/core/audit';
 import { registerGroupCommands } from '../src/core/groupManager/commands';
 import { I18nService, registerLanguageCommands } from '../src/core/i18n';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
@@ -17,9 +18,10 @@ describe('command inventory', () => {
   it('keeps the core runtime command family inventory intentional', () => {
     const commands = registeredRuntimeCommands();
 
-    expect(commands).toHaveLength(68);
+    expect(commands).toHaveLength(71);
     expect(namespaceCounts(commands)).toEqual({
       am: 7,
+      audit: 3,
       claim: 1,
       gm: 14,
       help: 1,
@@ -53,6 +55,7 @@ function registeredRuntimeCommands(): RegisteredCommand[] {
   registerOwnerCommands(router, {} as never, {} as never, async () => undefined);
   registerSubownerCommands(router, {} as never);
   registerAccessCommands(router, {} as never);
+  registerAuditCommands(router, {} as never);
   registerPermissionCommands(router, {} as never);
   registerGroupCommands(router, {} as never);
   registerScopeCommands(router, {} as never);
