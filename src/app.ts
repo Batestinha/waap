@@ -35,6 +35,7 @@ import { KnownAccountService, type KnownAccountClassification } from './authz/kn
 import { actorMatchesWid, messageWithActor, resolveMessageActor } from './identity/messageActor';
 import { IdentityResolver } from './identity/identityResolver';
 import { MessageLedger } from './wa/messageLedger';
+import { ChatArchiveService } from './core/chatArchive';
 import { PrismaAuditLogger } from './audit/auditLog';
 import { prisma } from './db/prisma';
 import { I18nService, registerLanguageCommands } from './core/i18n';
@@ -73,6 +74,27 @@ async function main(): Promise<void> {
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
   const messageLedger = new MessageLedger();
+  const chatArchive = new ChatArchiveService();
+
+  const archiveIncomingMessage = async (message: NormalizedMessage): Promise<void> => {
+    if (!config.CHAT_ARCHIVE_ENABLED) {
+      return;
+    }
+    try {
+      await chatArchive.archiveMessageIfEligible(message, {
+        includePrivateChats: config.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS,
+        includeBotMessages: config.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES,
+        includeCommands: config.CHAT_ARCHIVE_INCLUDE_COMMANDS,
+        retentionDays: config.CHAT_ARCHIVE_RETENTION_DAYS
+      });
+    } catch (error) {
+      logger.warn({
+        error,
+        messageId: message.id,
+        chatId: message.chatId
+      }, 'Chat archive write failed');
+    }
+  };
 
   const dispatchDecisionPollLock = async (
     lock: DecisionPollLock,
@@ -157,6 +179,7 @@ async function main(): Promise<void> {
     },
     onMessage: async (message) => {
       await messageLedger.remember(message);
+      await archiveIncomingMessage(message);
       const actor = await resolveMessageActor(message, transport);
       const actorMessage = messageWithActor(message, actor);
       const ownerWid = await ownerManager.getOwnerWid();

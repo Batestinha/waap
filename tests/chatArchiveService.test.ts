@@ -1,0 +1,231 @@
+import { EnrollmentStatus } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { ChatArchiveService } from '../src/core/chatArchive';
+import type { NormalizedMessage } from '../src/wa/transportTypes';
+
+describe('ChatArchiveService', () => {
+  it('skips plaintext archive for private, bot, command, and unmanaged group messages by default', async () => {
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => null)
+      }
+    } as never);
+
+    await expect(service.archiveMessageIfEligible(message({ context: 'private', chatId: 'user@c.us', body: 'hello' })))
+      .resolves.toMatchObject({ archived: false, reason: 'private-chat' });
+    await expect(service.archiveMessageIfEligible(message({ fromMe: true, body: 'hello' })))
+      .resolves.toMatchObject({ archived: false, reason: 'bot-message' });
+    await expect(service.archiveMessageIfEligible(message({ body: '/help' })))
+      .resolves.toMatchObject({ archived: false, reason: 'command-message' });
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' })))
+      .resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
+  });
+
+  it('archives eligible group messages with searchable text, retention, and mentions', async () => {
+    const tx = transactionHarness();
+    const groupRegistryFindUnique = vi.fn(async () => ({
+      id: 'group-1',
+      enrollmentStatus: EnrollmentStatus.ENROLLED,
+      scopes: [{ scopeId: 'scope-1' }]
+    }));
+    const service = new ChatArchiveService({
+      groupRegistry: { findUnique: groupRegistryFindUnique },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never);
+
+    const result = await service.archiveMessageIfEligible(
+      message({
+        body: '  hello   archive  ',
+        mentionedWids: ['alice@c.us', 'alice@c.us', 'bob@c.us']
+      }),
+      { retentionDays: 7 }
+    );
+
+    expect(result).toMatchObject({
+      archived: true,
+      waMessageId: 'wa-message-row-1',
+      searchDocumentId: 'search-doc-1',
+      chatId: 'group@g.us',
+      groupId: 'group-1',
+      scopeIds: ['scope-1']
+    });
+    expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { chatId: 'group@g.us' },
+      create: expect.objectContaining({
+        chatId: 'group@g.us',
+        groupId: 'group-1',
+        lastMessageAt: new Date('2026-06-12T10:00:00.000Z')
+      })
+    }));
+    expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        waMsgId: 'msg-1',
+        bodyHash: expect.stringMatching(/^[a-f0-9]{64}$/)
+      })
+    }));
+    expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        waMessageId: 'wa-message-row-1',
+        bodyText: 'hello archive',
+        bodyLength: 13,
+        expiresAt: new Date('2026-06-19T10:00:00.000Z')
+      })
+    }));
+    expect(tx.waMessageMention.createMany).toHaveBeenCalledWith({
+      data: [
+        { searchDocumentId: 'search-doc-1', mentionedWid: 'alice@c.us' },
+        { searchDocumentId: 'search-doc-1', mentionedWid: 'bob@c.us' }
+      ],
+      skipDuplicates: true
+    });
+  });
+
+  it('searches within scope group chat ids and maps archive rows', async () => {
+    const findMany = vi.fn(async () => [
+      {
+        id: 'search-doc-1',
+        waMessageId: 'wa-message-row-1',
+        chatId: 'group@g.us',
+        authorWid: 'alice@c.us',
+        fromMe: false,
+        timestamp: new Date('2026-06-12T10:00:00.000Z'),
+        messageType: 'chat',
+        bodyText: 'needle in haystack',
+        chat: {
+          displayName: 'Group',
+          groupId: 'group-1'
+        },
+        message: {
+          waMsgId: 'msg-1',
+          quotedMsgId: null,
+          hasMedia: false
+        },
+        mentions: [{ mentionedWid: 'bob@c.us' }]
+      }
+    ]);
+    const service = new ChatArchiveService({
+      scopeGroup: {
+        findMany: vi.fn(async () => [{ group: { chatId: 'group@g.us' } }])
+      },
+      waMessageSearchDocument: { findMany }
+    } as never);
+
+    await expect(service.search({
+      query: 'needle haystack',
+      mode: 'tokens',
+      scopeId: 'scope-1',
+      authorWid: 'alice@c.us',
+      mentionedWid: 'bob@c.us',
+      since: new Date('2026-06-01T00:00:00.000Z'),
+      limit: 5,
+      now: new Date('2026-06-12T10:00:00.000Z')
+    })).resolves.toEqual([
+      {
+        searchDocumentId: 'search-doc-1',
+        waMessageId: 'wa-message-row-1',
+        waMsgId: 'msg-1',
+        chatId: 'group@g.us',
+        chatDisplayName: 'Group',
+        groupId: 'group-1',
+        authorWid: 'alice@c.us',
+        fromMe: false,
+        timestamp: new Date('2026-06-12T10:00:00.000Z'),
+        messageType: 'chat',
+        bodyText: 'needle in haystack',
+        mentionedWids: ['bob@c.us'],
+        quotedMsgId: null,
+        hasMedia: false
+      }
+    ]);
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        redactedAt: null,
+        AND: expect.arrayContaining([
+          { chatId: { in: ['group@g.us'] } },
+          { authorWid: 'alice@c.us' },
+          { mentions: { some: { mentionedWid: 'bob@c.us' } } }
+        ])
+      }),
+      take: 5
+    }));
+  });
+
+  it('redacts and prunes searchable documents without deleting the metadata ledger', async () => {
+    const deleteManyMentions = vi.fn(async () => ({ count: 2 }));
+    const updateDocument = vi.fn(async () => ({ id: 'search-doc-1' }));
+    const deleteManyDocuments = vi.fn(async () => ({ count: 2 }));
+    const service = new ChatArchiveService({
+      waMessage: {
+        findUnique: vi.fn(async () => ({
+          id: 'wa-message-row-1',
+          searchDocument: { id: 'search-doc-1' }
+        }))
+      },
+      waMessageMention: {
+        deleteMany: deleteManyMentions
+      },
+      waMessageSearchDocument: {
+        update: updateDocument,
+        findMany: vi.fn(async () => [{ id: 'search-doc-1' }, { id: 'search-doc-2' }]),
+        deleteMany: deleteManyDocuments
+      },
+      $transaction: vi.fn(async (operations) => Promise.all(operations))
+    } as never);
+
+    await expect(service.redactMessageByWaMsgId('msg-1', new Date('2026-06-12T11:00:00.000Z')))
+      .resolves.toEqual({ redacted: true, waMsgId: 'msg-1' });
+    expect(updateDocument).toHaveBeenCalledWith({
+      where: { waMessageId: 'wa-message-row-1' },
+      data: {
+        bodyText: '',
+        bodyLength: 0,
+        redactedAt: new Date('2026-06-12T11:00:00.000Z')
+      }
+    });
+
+    await expect(service.pruneExpired(new Date('2026-06-12T12:00:00.000Z'), 10)).resolves.toBe(2);
+    expect(deleteManyDocuments).toHaveBeenCalledWith({
+      where: {
+        id: {
+          in: ['search-doc-1', 'search-doc-2']
+        }
+      }
+    });
+  });
+});
+
+function transactionHarness() {
+  return {
+    waChat: {
+      upsert: vi.fn(async () => ({ id: 'chat-row-1' }))
+    },
+    waMessage: {
+      upsert: vi.fn(async () => ({ id: 'wa-message-row-1' }))
+    },
+    waMessageSearchDocument: {
+      upsert: vi.fn(async () => ({ id: 'search-doc-1' }))
+    },
+    waMessageMention: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      createMany: vi.fn(async () => ({ count: 2 }))
+    }
+  };
+}
+
+function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
+  return {
+    id: 'msg-1',
+    chatId: 'group@g.us',
+    authorWid: 'alice@c.us',
+    senderWid: 'alice@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-06-12T10:00:00.000Z'),
+    type: 'chat',
+    body: 'hello',
+    hasMedia: false,
+    mentionedWids: [],
+    context: 'group',
+    ...overrides
+  };
+}

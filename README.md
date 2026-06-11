@@ -260,6 +260,16 @@ The status script is local-only, redacted by default, and bounded. It does not r
 
 Inbound WhatsApp messages are recorded in `WaMessage` with a body hash and processed timestamp before command routing. This gives the platform a durable message ledger without storing full message text.
 
+The optional chat archive stores searchable plaintext for future query tooling. It is disabled by default and, when enabled, only archives non-command, non-bot messages from enrolled scoped groups unless the private-chat, bot-message, or command flags are explicitly enabled:
+
+```env
+CHAT_ARCHIVE_ENABLED=false
+CHAT_ARCHIVE_RETENTION_DAYS=90
+CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS=false
+CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES=false
+CHAT_ARCHIVE_INCLUDE_COMMANDS=false
+```
+
 ## Backups And Dependency Updates
 
 Create an on-demand backup:

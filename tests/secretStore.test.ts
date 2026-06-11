@@ -68,6 +68,11 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     VAULT_TOKEN: '',
     VAULT_TRANSIT_KEY: 'wa-bot',
     MEDIA_STORAGE_DIR: './media-storage',
+    CHAT_ARCHIVE_ENABLED: false,
+    CHAT_ARCHIVE_RETENTION_DAYS: 90,
+    CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS: false,
+    CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES: false,
+    CHAT_ARCHIVE_INCLUDE_COMMANDS: false,
     LOG_LEVEL: 'silent',
     ...overrides
   };

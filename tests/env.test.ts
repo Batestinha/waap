@@ -64,6 +64,43 @@ describe('runtime env loading', () => {
 
     expect(env.LANGUAGE_PACK_TRANSLATE_ON_SYNC).toBe('true');
   });
+
+  it('loads chat archive flags without enabling plaintext storage by default', () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      path.join(dir, '.env'),
+      [
+        'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
+        'REDIS_URL=redis://localhost:6379/2',
+        'BOT_INSTANCE_ID=bot-a',
+        'SECRET_ENCRYPTION_KEY=test-secret-key-material',
+        'CHAT_ARCHIVE_ENABLED=true',
+        'CHAT_ARCHIVE_RETENTION_DAYS=30',
+        'CHAT_ARCHIVE_INCLUDE_COMMANDS=true'
+      ].join('\n')
+    );
+
+    const enabledConfig = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
+    expect(enabledConfig.CHAT_ARCHIVE_ENABLED).toBe(true);
+    expect(enabledConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(30);
+    expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_COMMANDS).toBe(true);
+    expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS).toBe(false);
+    expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES).toBe(false);
+
+    resetConfigForTests();
+    const defaultDir = makeTempDir();
+    writeFileSync(
+      path.join(defaultDir, '.env'),
+      [
+        'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
+        'REDIS_URL=redis://localhost:6379/2',
+        'SECRET_ENCRYPTION_KEY=test-secret-key-material'
+      ].join('\n')
+    );
+    const defaultConfig = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, defaultDir).env);
+    expect(defaultConfig.CHAT_ARCHIVE_ENABLED).toBe(false);
+    expect(defaultConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
+  });
 });
 
 function makeTempDir(): string {

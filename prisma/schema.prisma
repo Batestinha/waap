@@ -285,6 +285,7 @@ model GroupRegistry {
   communityMetadata     GroupCommunityMetadata?
   communityPolicy        CommunityInheritancePolicy?
   capabilitySnapshots   GroupCapabilitySnapshot[]
+  chatArchive           WaChat?
   auditLogs             AuditLog[]
   accessRecords         IdentityAccessRecord[]
 
@@ -538,10 +539,64 @@ model WaMessage {
   quotedMsgId String?
   pollId      String?
   processedAt DateTime?
+  searchDocument WaMessageSearchDocument?
 
   @@index([chatId, timestamp])
   @@index([authorWid, timestamp])
   @@index([processedAt])
+}
+
+model WaChat {
+  id              String                    @id @default(cuid())
+  chatId          String                    @unique
+  context         ChatContext
+  groupId         String?                   @unique
+  displayName     String?
+  firstSeenAt     DateTime                  @default(now())
+  lastMessageAt   DateTime?
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+  group           GroupRegistry?            @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  searchDocuments WaMessageSearchDocument[]
+
+  @@index([context])
+  @@index([lastMessageAt])
+}
+
+model WaMessageSearchDocument {
+  id           String             @id @default(cuid())
+  waMessageId  String             @unique
+  chatId       String
+  authorWid    String?
+  fromMe       Boolean            @default(false)
+  timestamp    DateTime
+  messageType  String
+  bodyText     String
+  bodyLength   Int
+  language     String?
+  expiresAt    DateTime?
+  storedAt     DateTime           @default(now())
+  redactedAt   DateTime?
+  message      WaMessage          @relation(fields: [waMessageId], references: [id], onDelete: Cascade)
+  chat         WaChat             @relation(fields: [chatId], references: [chatId], onDelete: Cascade)
+  mentions     WaMessageMention[]
+
+  @@index([chatId, timestamp])
+  @@index([authorWid, timestamp])
+  @@index([messageType, timestamp])
+  @@index([expiresAt])
+  @@index([storedAt])
+  @@index([redactedAt])
+}
+
+model WaMessageMention {
+  id               String                  @id @default(cuid())
+  searchDocumentId String
+  mentionedWid     String
+  document         WaMessageSearchDocument @relation(fields: [searchDocumentId], references: [id], onDelete: Cascade)
+
+  @@unique([searchDocumentId, mentionedWid])
+  @@index([mentionedWid])
 }
 
 model DecisionPoll {

@@ -43,6 +43,11 @@ const configSchema = z.object({
   VAULT_TOKEN: z.string().optional().default(''),
   VAULT_TRANSIT_KEY: z.string().optional().default('wa-bot'),
   MEDIA_STORAGE_DIR: z.string().min(1).default('./media-storage'),
+  CHAT_ARCHIVE_ENABLED: booleanString,
+  CHAT_ARCHIVE_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS: booleanString,
+  CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES: booleanString,
+  CHAT_ARCHIVE_INCLUDE_COMMANDS: booleanString,
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });
 
