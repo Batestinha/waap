@@ -93,7 +93,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 - `/am me`, `/am inspect`, `/am sources`, `/am explain`, `/am list`, `/am refresh`, `/am refresh-contacts`
 - `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om unblock`, `/om list`, `/om revoke`
 - `/so list`, `/so revoke`, `/so audit`
-- `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm health`, `/gm leave`
+- `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm ignored`
 - `/scope list`, `/scope show`, `/scope tree`
 - `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin status`, `/plugin test`, `/plugin explain`
 - `/language list`, `/language install`, `/language validate`, `/language enable`, `/language disable`, `/language set`, `/language status`
@@ -102,7 +102,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 
 `/help` may be invoked by any known account in private chat, or from a managed group. The bot always continues the help conversation in private chat with the caller. Help output is grouped by command family, sends one message per family, and keeps numbering continuous across those messages. The list is filtered by the caller's known type and access planes; bot contacts currently see only `/om new-owner`.
 
-`/scope list`, `/scope show`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for scope and RBAC state.
+`/gm list`, `/gm status`, `/gm ignored`, `/scope list`, `/scope show`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for group, scope, and RBAC state.
 
 Language packs can be installed globally or into `group`, `me`, or `scope` targets with `/language install /path/to/pack [global|group|me|scope] [scopeId]`. Group messages resolve the group language first and do not use individual language scopes; private messages may use the sender's individual language scope before falling back to scope/global settings.
 

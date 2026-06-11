@@ -1,0 +1,357 @@
+import { EnrollmentStatus, ManagementMode, ScopeKind } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { registerGroupCommands } from '../src/core/groupManager/commands';
+import {
+  GroupManager,
+  type GroupInspectionSummary,
+  type GroupListResult
+} from '../src/core/groupManager/groupManager';
+import { CommandRouter } from '../src/router/commandRouter';
+import { parseCommand } from '../src/router/commandParser';
+import { buildHelpMessages } from '../src/router/help';
+import type { TranslateFn } from '../src/core/i18n';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+
+const GROUP_CHAT_ID = '120363427548927966@g.us';
+
+describe('group inspection commands', () => {
+  it('registers visible bot-admin help entries only for eligible callers', () => {
+    const router = new CommandRouter();
+    registerGroupCommands(router, {} as never);
+
+    const adminHelp = buildHelpMessages(router.listCommands(), {
+      knownType: 'bot_admin',
+      accessPlanes: ['bot_admin']
+    }, testTranslator()).join('\n');
+    const contactHelp = buildHelpMessages(router.listCommands(), {
+      knownType: 'bot_contact',
+      accessPlanes: []
+    }, testTranslator()).join('\n');
+
+    expect(adminHelp).toContain('/gm list [status|scopeId] - List groups.');
+    expect(adminHelp).toContain('/gm status [chatId] - Show group status.');
+    expect(adminHelp).toContain('/gm ignored - List ignored groups.');
+    expect(contactHelp).not.toContain('/gm list');
+    expect(contactHelp).not.toContain('/gm status');
+    expect(contactHelp).not.toContain('/gm ignored');
+  });
+
+  it('does not execute inspection handlers when central authorization denies access', async () => {
+    const listGroups = vi.fn(async (): Promise<GroupListResult> => ({ ok: true, groups: [] }));
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: false, reason: 'denied' })
+    } as never);
+    registerGroupCommands(router, { listGroups } as unknown as GroupManager);
+
+    await expect(route(router, '/gm list', privateMessage())).resolves.toMatchObject({
+      handled: true,
+      response: { kind: 'text', text: 'denied' }
+    });
+    expect(listGroups).not.toHaveBeenCalled();
+  });
+
+  it('lists groups, passes filters, handles unknown filters, and truncates output', async () => {
+    const listGroups = vi.fn(async (): Promise<GroupListResult> => ({
+      ok: true,
+      groups: [
+        groupSummary({
+          displayName: 'Ops Group',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          managementMode: ManagementMode.MANAGE,
+          scopes: [{ id: 'scope-1', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE }]
+        })
+      ]
+    }));
+    const router = groupRouter({ listGroups });
+
+    await expect(route(router, '/gm list', privateMessage())).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Ops Group (120363427548927966@g.us) status=ENROLLED managed=yes ignored=no mode=MANAGE scopes=Ops(scope-1, kind=GROUP_BUNDLE) updated=2026-06-10T01:00:00.000Z'
+      }
+    });
+    expect(listGroups).toHaveBeenLastCalledWith(undefined);
+
+    await route(router, '/gm list enrolled', privateMessage());
+    expect(listGroups).toHaveBeenLastCalledWith('enrolled');
+
+    await route(router, '/gm list scope-1', privateMessage());
+    expect(listGroups).toHaveBeenLastCalledWith('scope-1');
+
+    listGroups.mockResolvedValueOnce({ ok: false, filter: 'missing', statuses: ['DISCOVERED', 'ENROLLED', 'IGNORED', 'LEFT'] });
+    await expect(route(router, '/gm list missing', privateMessage())).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Unknown group filter: missing. Use one of DISCOVERED|ENROLLED|IGNORED|LEFT or an existing scopeId.'
+      }
+    });
+
+    listGroups.mockResolvedValueOnce({ ok: true, groups: [] });
+    await expect(route(router, '/gm list', privateMessage())).resolves.toMatchObject({
+      response: { kind: 'text', text: 'No known groups found.' }
+    });
+
+    listGroups.mockResolvedValueOnce({
+      ok: true,
+      groups: Array.from({ length: 81 }, (_, index) =>
+        groupSummary({
+          chatId: `120363427548927${index.toString().padStart(3, '0')}@g.us`,
+          displayName: `Group ${index.toString().padStart(3, '0')}`
+        })
+      )
+    });
+    const result = await route(router, '/gm list', privateMessage());
+    if (result.response?.kind !== 'text' || typeof result.response.text !== 'string') {
+      throw new Error('expected text response');
+    }
+    expect(result.response.text).toContain('Output truncated after 80 line(s).');
+    expect(result.response.text.split('\n')).toHaveLength(81);
+  });
+
+  it('shows current group status, explicit status, private usage, and not-found responses', async () => {
+    const getGroupStatus = vi.fn(async (chatId: string) =>
+      chatId === GROUP_CHAT_ID
+        ? groupSummary({
+            displayName: 'Ops Group',
+            enrollmentStatus: EnrollmentStatus.ENROLLED,
+            managementMode: ManagementMode.ASSIST,
+            scopes: [
+              { id: 'scope-child', name: 'Team', kind: ScopeKind.SINGLE_GROUP, parentScopeId: 'scope-parent', parentName: 'Ops' }
+            ],
+            latestCapability: {
+              botIsMember: true,
+              botIsAdmin: false,
+              checkedAt: new Date('2026-06-10T02:00:00.000Z')
+            }
+          })
+        : null
+    );
+    const router = groupRouter({ getGroupStatus });
+
+    await expect(route(router, '/gm status', privateMessage())).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Usage: /gm status chatId' }
+    });
+
+    await expect(route(router, '/gm status', groupMessage())).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: [
+          'chatId=120363427548927966@g.us',
+          'name=Ops Group',
+          'status=ENROLLED',
+          'managed=yes',
+          'ignored=no',
+          'mode=ASSIST',
+          'scopes=Team(scope-child, kind=SINGLE_GROUP parent=Ops(scope-parent))',
+          'createdAt=2026-06-10T00:00:00.000Z',
+          'updatedAt=2026-06-10T01:00:00.000Z',
+          'botLastKnown=member=true admin=false checkedAt=2026-06-10T02:00:00.000Z'
+        ].join('\n')
+      }
+    });
+    expect(getGroupStatus).toHaveBeenLastCalledWith(GROUP_CHAT_ID);
+
+    await route(router, `/gm status ${GROUP_CHAT_ID}`, privateMessage());
+    expect(getGroupStatus).toHaveBeenLastCalledWith(GROUP_CHAT_ID);
+
+    await expect(route(router, '/gm status 120363000000000000@g.us', privateMessage())).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Group not found: 120363000000000000@g.us' }
+    });
+  });
+
+  it('lists ignored groups and reports when none exist', async () => {
+    const listIgnoredGroups = vi.fn(async () => [
+      groupSummary({
+        displayName: 'Ignored Group',
+        enrollmentStatus: EnrollmentStatus.IGNORED,
+        managementMode: ManagementMode.OBSERVE,
+        scopes: []
+      })
+    ]);
+    const router = groupRouter({ listIgnoredGroups });
+
+    await expect(route(router, '/gm ignored', privateMessage())).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Ignored Group (120363427548927966@g.us) status=IGNORED managed=no ignored=yes mode=OBSERVE scopes=none updated=2026-06-10T01:00:00.000Z ignoredReason=not stored'
+      }
+    });
+
+    listIgnoredGroups.mockResolvedValueOnce([]);
+    await expect(route(router, '/gm ignored', privateMessage())).resolves.toMatchObject({
+      response: { kind: 'text', text: 'No ignored groups found.' }
+    });
+  });
+
+  it('resolves persisted list filters and sorts groups deterministically', async () => {
+    const findMany = vi.fn(async () => [
+      groupRecord({ displayName: 'Zulu Group', chatId: '120363000000000002@g.us', enrollmentStatus: EnrollmentStatus.ENROLLED }),
+      groupRecord({ displayName: 'Alpha Group', chatId: '120363000000000001@g.us', enrollmentStatus: EnrollmentStatus.DISCOVERED })
+    ]);
+    const db = {
+      scope: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === 'scope-1' ? { id: 'scope-1' } : null
+        )
+      },
+      groupRegistry: {
+        findMany,
+        findUnique: vi.fn()
+      }
+    };
+    const manager = new GroupManager(db as never);
+
+    await expect(manager.listGroups()).resolves.toMatchObject({
+      ok: true,
+      groups: [
+        expect.objectContaining({ displayName: 'Alpha Group' }),
+        expect.objectContaining({ displayName: 'Zulu Group' })
+      ]
+    });
+
+    await manager.listGroups('ignored');
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { enrollmentStatus: EnrollmentStatus.IGNORED }
+    }));
+
+    await manager.listGroups('scope-1');
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { scopes: { some: { scopeId: 'scope-1' } } }
+    }));
+
+    await expect(manager.listGroups('missing')).resolves.toEqual({
+      ok: false,
+      filter: 'missing',
+      statuses: ['DISCOVERED', 'ENROLLED', 'IGNORED', 'LEFT']
+    });
+  });
+});
+
+function groupRouter(overrides: Partial<GroupManager>): CommandRouter {
+  const router = new CommandRouter({
+    authorize: async () => ({ allowed: true })
+  } as never);
+  registerGroupCommands(router, {
+    discover: vi.fn(async () => []),
+    addCurrentGroup: vi.fn(),
+    syncCurrentGroupMembers: vi.fn(),
+    newScope: vi.fn(),
+    attach: vi.fn(),
+    detach: vi.fn(),
+    setMode: vi.fn(),
+    health: vi.fn(),
+    markLeft: vi.fn(),
+    listGroups: vi.fn(async (): Promise<GroupListResult> => ({ ok: true, groups: [] })),
+    getGroupStatus: vi.fn(async () => null),
+    listIgnoredGroups: vi.fn(async () => []),
+    ...overrides
+  } as unknown as GroupManager);
+  return router;
+}
+
+async function route(router: CommandRouter, body: string, message: NormalizedMessage) {
+  const command = parseCommand(body);
+  if (!command) {
+    throw new Error('expected command');
+  }
+  return router.route({
+    message: { ...message, body },
+    command,
+    transport: new MockTransportAdapter(),
+    actor: { wid: message.senderWid, aliases: [message.senderWid], fromMe: message.fromMe }
+  });
+}
+
+function groupSummary(input: Partial<GroupInspectionSummary>): GroupInspectionSummary {
+  return {
+    id: input.id ?? 'group-1',
+    chatId: input.chatId ?? GROUP_CHAT_ID,
+    displayName: input.displayName ?? 'Ops Group',
+    enrollmentStatus: input.enrollmentStatus ?? EnrollmentStatus.ENROLLED,
+    managementMode: input.managementMode ?? ManagementMode.OBSERVE,
+    scopes: input.scopes ?? [],
+    createdAt: input.createdAt ?? new Date('2026-06-10T00:00:00.000Z'),
+    updatedAt: input.updatedAt ?? new Date('2026-06-10T01:00:00.000Z'),
+    ...(input.latestCapability ? { latestCapability: input.latestCapability } : {})
+  };
+}
+
+function groupRecord(input: {
+  displayName: string;
+  chatId: string;
+  enrollmentStatus: EnrollmentStatus;
+}) {
+  return {
+    id: input.chatId,
+    chatId: input.chatId,
+    displayName: input.displayName,
+    enrollmentStatus: input.enrollmentStatus,
+    managementMode: ManagementMode.OBSERVE,
+    createdAt: new Date('2026-06-10T00:00:00.000Z'),
+    updatedAt: new Date('2026-06-10T01:00:00.000Z'),
+    scopes: [
+      {
+        scope: {
+          id: 'scope-1',
+          name: 'Ops',
+          kind: ScopeKind.GROUP_BUNDLE,
+          parentScopeId: null,
+          parent: null
+        }
+      }
+    ],
+    capabilitySnapshots: []
+  };
+}
+
+function privateMessage(): NormalizedMessage {
+  return message({
+    body: '',
+    chatId: 'admin@c.us',
+    context: 'private'
+  });
+}
+
+function groupMessage(): NormalizedMessage {
+  return message({
+    body: '',
+    chatId: GROUP_CHAT_ID,
+    context: 'group'
+  });
+}
+
+function message(input: { body: string; chatId: string; context: 'private' | 'group' }): NormalizedMessage {
+  return {
+    id: 'message-1',
+    chatId: input.chatId,
+    authorWid: 'admin@c.us',
+    senderWid: 'admin@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-06-10T00:00:00.000Z'),
+    type: 'chat',
+    body: input.body,
+    hasMedia: false,
+    mentionedWids: [],
+    context: input.context
+  };
+}
+
+function testTranslator(): TranslateFn {
+  const messages: Record<string, string> = {
+    'core.help.noneAvailable': 'Help\nNo commands are available for your current access plane.',
+    'core.help.dangerousSuffix': ' [dangerous]',
+    'core.help.family.groupManagement': 'Group management',
+    'core.help.description.groupList': 'List groups.',
+    'core.help.description.groupDiscover': 'Discover groups.',
+    'core.help.description.groupAdd': 'Add group.',
+    'core.help.description.groupNewScope': 'New scope.',
+    'core.help.description.groupAttach': 'Attach group.',
+    'core.help.description.groupDetach': 'Detach group.',
+    'core.help.description.groupMode': 'Set mode.',
+    'core.help.description.groupStatus': 'Show group status.',
+    'core.help.description.groupHealth': 'Health.',
+    'core.help.description.groupLeave': 'Leave.',
+    'core.help.description.groupIgnored': 'List ignored groups.'
+  };
+  return (key) => messages[key] ?? key;
+}

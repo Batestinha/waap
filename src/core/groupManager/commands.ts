@@ -1,7 +1,11 @@
 import { ManagementMode, ScopeKind } from '@prisma/client';
 import { z } from 'zod';
 import type { CommandRouter } from '../../router/commandRouter';
-import type { GroupManager } from './groupManager';
+import type { TranslateFn } from '../i18n';
+import type { GroupInspectionSummary, GroupManager, GroupScopeSummary } from './groupManager';
+
+const MAX_GROUP_INSPECTION_LINES = 80;
+const MAX_GROUP_SCOPE_INLINE = 20;
 
 const groupChatIdSchema = z.string()
   .trim()
@@ -16,6 +20,37 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     auditAction: 'group.admin',
     mutation: 'none' as const
   };
+  const inspectAdmin = {
+    ...admin,
+    interaction: 'private_same_chat' as const,
+    permission: 'permission.inspect'
+  };
+
+  router.register('gm', 'list', {
+    ...inspectAdmin,
+    help: {
+      familyKey: 'core.help.family.groupManagement',
+      familyOrder: 50,
+      order: 5,
+      usage: '/gm list [status|scopeId]',
+      descriptionKey: 'core.help.description.groupList'
+    }
+  }, async ({ command, t }) => {
+    const result = await groups.listGroups(command.args[0]);
+    if (!result.ok) {
+      return {
+        handled: true,
+        text: t('core.group.unknownListFilter', {
+          filter: result.filter,
+          statuses: result.statuses.join('|')
+        })
+      };
+    }
+    return {
+      handled: true,
+      text: formatGroupRows(result.groups, t('core.group.noKnownGroups'), t)
+    };
+  });
 
   router.register('gm', 'discover', {
     ...admin,
@@ -150,6 +185,31 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     return { handled: true, text: t('core.group.modeSet', { mode }) };
   });
 
+  router.register('gm', 'status', {
+    ...inspectAdmin,
+    interaction: 'either_same_chat',
+    help: {
+      familyKey: 'core.help.family.groupManagement',
+      familyOrder: 50,
+      order: 65,
+      usage: '/gm status [chatId]',
+      descriptionKey: 'core.help.description.groupStatus'
+    }
+  }, async ({ command, message, t }) => {
+    const target = resolveTargetGroupChatId(command.args[0], message.context, message.chatId);
+    if (!target.ok) {
+      return {
+        handled: true,
+        text: target.reason === 'group-required' ? t('core.group.usageStatus') : t('core.group.invalidGroupChatId')
+      };
+    }
+    const group = await groups.getGroupStatus(target.chatId);
+    return {
+      handled: true,
+      text: group ? formatGroupStatus(group) : t('core.group.notFound', { chatId: target.chatId })
+    };
+  });
+
   router.register('gm', 'health', {
     ...admin,
     interaction: 'group_same_chat',
@@ -189,6 +249,23 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     await groups.markLeft(target.chatId);
     return { handled: true, text: t('core.group.markedLeft') };
   });
+
+  router.register('gm', 'ignored', {
+    ...inspectAdmin,
+    help: {
+      familyKey: 'core.help.family.groupManagement',
+      familyOrder: 50,
+      order: 90,
+      usage: '/gm ignored',
+      descriptionKey: 'core.help.description.groupIgnored'
+    }
+  }, async ({ t }) => {
+    const ignoredGroups = await groups.listIgnoredGroups();
+    return {
+      handled: true,
+      text: formatIgnoredRows(ignoredGroups, t)
+    };
+  });
 }
 
 type TargetGroupChatId =
@@ -211,4 +288,71 @@ function resolveTargetGroupChatId(
     return { ok: false, reason: 'invalid-chat-id' };
   }
   return { ok: true, chatId: parsed.data };
+}
+
+function formatGroupRows(groups: GroupInspectionSummary[], emptyText: string, t: TranslateFn): string {
+  if (groups.length === 0) {
+    return emptyText;
+  }
+  const rows = groups.map(formatGroupRow);
+  if (rows.length <= MAX_GROUP_INSPECTION_LINES) {
+    return rows.join('\n');
+  }
+  return [
+    ...rows.slice(0, MAX_GROUP_INSPECTION_LINES),
+    t('core.group.outputTruncated', { limit: MAX_GROUP_INSPECTION_LINES })
+  ].join('\n');
+}
+
+function formatIgnoredRows(groups: GroupInspectionSummary[], t: TranslateFn): string {
+  if (groups.length === 0) {
+    return t('core.group.noIgnored');
+  }
+  const rows = groups.map((group) => `${formatGroupRow(group)} ignoredReason=not stored`);
+  if (rows.length <= MAX_GROUP_INSPECTION_LINES) {
+    return rows.join('\n');
+  }
+  return [
+    ...rows.slice(0, MAX_GROUP_INSPECTION_LINES),
+    t('core.group.outputTruncated', { limit: MAX_GROUP_INSPECTION_LINES })
+  ].join('\n');
+}
+
+function formatGroupRow(group: GroupInspectionSummary): string {
+  return [
+    `${group.displayName} (${group.chatId})`,
+    `status=${group.enrollmentStatus}`,
+    `managed=${group.enrollmentStatus === 'ENROLLED' ? 'yes' : 'no'}`,
+    `ignored=${group.enrollmentStatus === 'IGNORED' ? 'yes' : 'no'}`,
+    `mode=${group.managementMode}`,
+    `scopes=${formatScopesInline(group.scopes)}`,
+    `updated=${group.updatedAt.toISOString()}`
+  ].join(' ');
+}
+
+function formatGroupStatus(group: GroupInspectionSummary): string {
+  return [
+    `chatId=${group.chatId}`,
+    `name=${group.displayName}`,
+    `status=${group.enrollmentStatus}`,
+    `managed=${group.enrollmentStatus === 'ENROLLED' ? 'yes' : 'no'}`,
+    `ignored=${group.enrollmentStatus === 'IGNORED' ? 'yes' : 'no'}`,
+    `mode=${group.managementMode}`,
+    `scopes=${formatScopesInline(group.scopes)}`,
+    `createdAt=${group.createdAt.toISOString()}`,
+    `updatedAt=${group.updatedAt.toISOString()}`,
+    `botLastKnown=${group.latestCapability ? `member=${group.latestCapability.botIsMember} admin=${group.latestCapability.botIsAdmin} checkedAt=${group.latestCapability.checkedAt.toISOString()}` : 'unknown'}`
+  ].join('\n');
+}
+
+function formatScopesInline(scopes: GroupScopeSummary[]): string {
+  if (scopes.length === 0) {
+    return 'none';
+  }
+  const visible = scopes.slice(0, MAX_GROUP_SCOPE_INLINE).map((scope) => {
+    const parent = scope.parentScopeId ? ` parent=${scope.parentName ?? scope.parentScopeId}(${scope.parentScopeId})` : '';
+    return `${scope.name}(${scope.id}, kind=${scope.kind}${parent})`;
+  });
+  const hiddenCount = scopes.length - visible.length;
+  return hiddenCount > 0 ? `${visible.join(', ')} +${hiddenCount} more` : visible.join(', ');
 }

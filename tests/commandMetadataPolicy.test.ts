@@ -111,6 +111,24 @@ describe('command metadata policy', () => {
       expect(commands.get(key)?.dangerous, key).toBeFalsy();
     }
   });
+
+  it('keeps group inspection commands read-only and centrally authorized', () => {
+    const commands = coreCommandMetadata();
+
+    for (const key of ['gm:list', 'gm:status', 'gm:ignored']) {
+      expect(commands.get(key), key).toMatchObject({
+        plane: 'bot_admin',
+        requiredAccessPlane: 'bot_admin',
+        permission: 'permission.inspect',
+        auditAction: 'group.admin',
+        mutation: 'none'
+      });
+      expect(commands.get(key)?.dangerous, key).toBeFalsy();
+    }
+    expect(commands.get('gm:list')?.invocation).toBe('private_only');
+    expect(commands.get('gm:status')?.invocation).toBe('either');
+    expect(commands.get('gm:ignored')?.invocation).toBe('private_only');
+  });
 });
 
 function coreCommandMetadata() {

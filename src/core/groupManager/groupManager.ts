@@ -1,10 +1,65 @@
-import { EnrollmentStatus, ManagementMode, ScopeKind, type PrismaClient } from '@prisma/client';
+import { EnrollmentStatus, ManagementMode, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { GroupCapabilities, KnownGroup, TransportAdapter } from '../../wa/transportTypes';
 import { IdentityRepository } from '../ownerManager/identityRepository';
 import { IdentityAccessService } from '../../authz/accessPlanes';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
+
+export const GROUP_ENROLLMENT_STATUSES = Object.values(EnrollmentStatus);
+
+const groupInspectionInclude = Prisma.validator<Prisma.GroupRegistryInclude>()({
+  scopes: {
+    include: {
+      scope: {
+        include: {
+          parent: {
+            select: {
+              id: true,
+              name: true
+            }
+          }
+        }
+      }
+    }
+  },
+  capabilitySnapshots: {
+    take: 1,
+    orderBy: { checkedAt: 'desc' }
+  }
+});
+
+type GroupInspectionRecord = Prisma.GroupRegistryGetPayload<{ include: typeof groupInspectionInclude }>;
+
+export type GroupListResult =
+  | { ok: true; groups: GroupInspectionSummary[] }
+  | { ok: false; filter: string; statuses: string[] };
+
+export interface GroupScopeSummary {
+  id: string;
+  name: string;
+  kind: ScopeKind;
+  parentScopeId?: string | undefined;
+  parentName?: string | undefined;
+}
+
+export interface GroupCapabilitySummary {
+  botIsMember: boolean;
+  botIsAdmin: boolean;
+  checkedAt: Date;
+}
+
+export interface GroupInspectionSummary {
+  id: string;
+  chatId: string;
+  displayName: string;
+  enrollmentStatus: EnrollmentStatus;
+  managementMode: ManagementMode;
+  scopes: GroupScopeSummary[];
+  createdAt: Date;
+  updatedAt: Date;
+  latestCapability?: GroupCapabilitySummary | undefined;
+}
 
 export class GroupManager {
   private readonly identities: IdentityRepository;
@@ -16,6 +71,37 @@ export class GroupManager {
   ) {
     this.identities = new IdentityRepository(db);
     this.access = new IdentityAccessService(db);
+  }
+
+  async listGroups(filterInput?: string | undefined): Promise<GroupListResult> {
+    const filter = await this.resolveListFilter(filterInput);
+    if (!filter.ok) {
+      return filter;
+    }
+
+    const where = filter.filter?.kind === 'status'
+        ? { enrollmentStatus: filter.filter.status }
+        : filter.filter?.kind === 'scope'
+          ? { scopes: { some: { scopeId: filter.filter.scopeId } } }
+          : undefined;
+    const groups = await this.db.groupRegistry.findMany({
+      ...(where ? { where } : {}),
+      include: groupInspectionInclude
+    });
+    return { ok: true, groups: groups.map(toGroupInspectionSummary).sort(compareGroups) };
+  }
+
+  async getGroupStatus(chatId: string): Promise<GroupInspectionSummary | null> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: { chatId },
+      include: groupInspectionInclude
+    });
+    return group ? toGroupInspectionSummary(group) : null;
+  }
+
+  async listIgnoredGroups(): Promise<GroupInspectionSummary[]> {
+    const result = await this.listGroups(EnrollmentStatus.IGNORED);
+    return result.ok ? result.groups : [];
   }
 
   async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
@@ -152,4 +238,75 @@ export class GroupManager {
     const participants = await transport.getGroupParticipants(chatId);
     return this.access.syncManagedGroupParticipants(chatId, participants);
   }
+
+  private async resolveListFilter(filterInput?: string | undefined): Promise<
+    | { ok: true; filter?: { kind: 'status'; status: EnrollmentStatus } | { kind: 'scope'; scopeId: string } | undefined }
+    | { ok: false; filter: string; statuses: string[] }
+  > {
+    const filter = filterInput?.trim();
+    if (!filter) {
+      return { ok: true };
+    }
+
+    const status = normalizeEnrollmentStatus(filter);
+    if (status) {
+      return { ok: true, filter: { kind: 'status', status } };
+    }
+
+    const scope = await this.db.scope.findUnique({
+      where: { id: filter },
+      select: { id: true }
+    });
+    if (scope) {
+      return { ok: true, filter: { kind: 'scope', scopeId: scope.id } };
+    }
+
+    return { ok: false, filter, statuses: GROUP_ENROLLMENT_STATUSES };
+  }
+}
+
+function toGroupInspectionSummary(group: GroupInspectionRecord): GroupInspectionSummary {
+  const latestCapability = group.capabilitySnapshots[0];
+  return {
+    id: group.id,
+    chatId: group.chatId,
+    displayName: group.displayName,
+    enrollmentStatus: group.enrollmentStatus,
+    managementMode: group.managementMode,
+    scopes: group.scopes.map((link) => ({
+      id: link.scope.id,
+      name: link.scope.name,
+      kind: link.scope.kind,
+      parentScopeId: link.scope.parentScopeId ?? undefined,
+      parentName: link.scope.parent?.name
+    })).sort(compareScopes),
+    createdAt: group.createdAt,
+    updatedAt: group.updatedAt,
+    ...(latestCapability
+      ? {
+          latestCapability: {
+            botIsMember: latestCapability.botIsMember,
+            botIsAdmin: latestCapability.botIsAdmin,
+            checkedAt: latestCapability.checkedAt
+          }
+        }
+      : {})
+  };
+}
+
+function normalizeEnrollmentStatus(input: string): EnrollmentStatus | undefined {
+  const normalized = input.trim().toUpperCase().replace(/-/g, '_');
+  return GROUP_ENROLLMENT_STATUSES.find((status) => status === normalized);
+}
+
+function compareGroups(left: GroupInspectionSummary, right: GroupInspectionSummary): number {
+  return left.enrollmentStatus.localeCompare(right.enrollmentStatus) ||
+    left.displayName.localeCompare(right.displayName) ||
+    left.chatId.localeCompare(right.chatId);
+}
+
+function compareScopes(left: GroupScopeSummary, right: GroupScopeSummary): number {
+  return left.name.localeCompare(right.name) ||
+    left.kind.localeCompare(right.kind) ||
+    left.id.localeCompare(right.id);
 }
