@@ -33,11 +33,13 @@ describe('CommandRouter', () => {
   it('rejects plugin collisions with registered core commands', () => {
     const router = new CommandRouter();
     router.register('core', 'status', {
-      plane: 'system'
+      plane: 'system',
+      mutation: 'none'
     }, async () => ({ handled: true, text: 'core' }));
 
     expect(() => router.register('core', 'status', {
       plane: 'system',
+      mutation: 'none',
       pluginId: 'example.plugin'
     }, async () => ({ handled: true, text: 'plugin' })))
       .toThrow('Duplicate command registration: core:status');
@@ -79,6 +81,7 @@ describe('CommandRouter', () => {
     });
     router.register('audit', 'me', {
       plane: 'system',
+      mutation: 'none',
       auditAction: 'command.audit'
     }, async () => ({ handled: true, text: 'ok' }));
     const command = parseCommand('/audit me');
@@ -118,6 +121,7 @@ describe('CommandRouter', () => {
     });
     router.register('secure', 'run', {
       plane: 'bot_admin',
+      mutation: 'none',
       auditAction: 'secure.run'
     }, handler);
 

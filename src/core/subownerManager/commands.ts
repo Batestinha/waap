@@ -12,6 +12,7 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: subownerPrincipal,
     auditAction: 'subowner.list',
+    mutation: 'none',
     help: {
       familyKey: 'core.help.family.subowners',
       familyOrder: 30,
@@ -39,6 +40,7 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: subownerPrincipal,
     auditAction: 'subowner.revoked',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.subowners',
@@ -68,6 +70,7 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: subownerPrincipal,
     auditAction: 'subowner.audit',
+    mutation: 'none',
     help: {
       familyKey: 'core.help.family.subowners',
       familyOrder: 30,

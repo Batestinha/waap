@@ -23,6 +23,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
   router.register('whoami', '*', {
     plane: 'system',
     interaction: 'either_same_chat',
+    mutation: 'none',
     help: {
       ...selfHelp,
       order: 10,
@@ -41,6 +42,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
   router.register('am', 'me', {
     plane: 'system',
     interaction: 'either_same_chat',
+    mutation: 'none',
     help: {
       ...selfHelp,
       order: 20,
@@ -61,7 +63,8 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
     interaction: 'private_same_chat' as const,
     requiredAccessPlane: 'bot_admin' as const,
     permission: 'permission.inspect',
-    auditAction: 'access.admin'
+    auditAction: 'access.admin',
+    mutation: 'none' as const
   };
 
   router.register('am', 'inspect', {
@@ -178,6 +181,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
     requiredAccessPlane: 'group_admin',
     requiresManagedGroup: true,
     auditAction: 'access.refresh',
+    mutation: 'cache',
     help: {
       familyKey: 'core.help.family.access',
       familyOrder: 45,
@@ -196,6 +200,7 @@ export function registerAccessCommands(router: CommandRouter, accessManager: Acc
 
   router.register('am', 'refresh-contacts', {
     ...botAdmin,
+    mutation: 'cache',
     help: {
       familyKey: 'core.help.family.access',
       familyOrder: 45,

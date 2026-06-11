@@ -87,6 +87,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 
 ## Commands
 
+<!-- runtime-command-list:start -->
 - `/help`
 - `/whoami`
 - `/am me`, `/am inspect`, `/am sources`, `/am explain`, `/am list`, `/am refresh`, `/am refresh-contacts`
@@ -96,6 +97,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 - `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin status`, `/plugin test`, `/plugin explain`
 - `/language list`, `/language install`, `/language validate`, `/language enable`, `/language disable`, `/language set`, `/language status`
 - `/pm roles`, `/pm grant`, `/pm revoke`, `/pm matrix`, `/pm who-can`, `/pm why`, `/pm simulate`
+<!-- runtime-command-list:end -->
 
 `/help` may be invoked by any known account in private chat, or from a managed group. The bot always continues the help conversation in private chat with the caller. Help output is grouped by command family, sends one message per family, and keeps numbering continuous across those messages. The list is filtered by the caller's known type and access planes; bot contacts currently see only `/om new-owner`.
 

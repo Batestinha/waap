@@ -24,6 +24,7 @@ const commands = [
   command('help', '*', {
     plane: 'system',
     interaction: 'either_same_chat',
+    mutation: 'none',
     help: {
       familyKey: 'test.family.system',
       descriptionKey: 'test.description.help',
@@ -33,6 +34,7 @@ const commands = [
   command('om', 'new-owner', {
     plane: 'system',
     interaction: 'private_same_chat',
+    mutation: 'durable',
     help: {
       familyKey: 'test.family.ownerOnboarding',
       familyOrder: 10,
@@ -46,6 +48,7 @@ const commands = [
     plane: 'bot_admin',
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: 'bound_owner',
+    mutation: 'none',
     help: {
       familyKey: 'test.family.ownerManagement',
       familyOrder: 20,
@@ -57,6 +60,7 @@ const commands = [
   command('whoami', '*', {
     plane: 'system',
     interaction: 'either_same_chat',
+    mutation: 'none',
     help: {
       familyKey: 'test.family.access',
       familyOrder: 45,
@@ -69,6 +73,7 @@ const commands = [
   command('am', 'me', {
     plane: 'system',
     interaction: 'either_same_chat',
+    mutation: 'none',
     help: {
       familyKey: 'test.family.access',
       familyOrder: 45,
@@ -81,6 +86,7 @@ const commands = [
   command('gm', 'health', {
     plane: 'group_operation',
     requiredAccessPlane: 'group_member',
+    mutation: 'cache',
     help: {
       familyKey: 'test.family.groups',
       familyOrder: 80,
@@ -92,6 +98,7 @@ const commands = [
   command('gm', 'leave', {
     plane: 'group_operation',
     requiredAccessPlane: 'group_admin',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'test.family.groups',

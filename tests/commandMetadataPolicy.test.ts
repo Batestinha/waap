@@ -7,47 +7,74 @@ import { registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { registerPermissionCommands } from '../src/core/permissionManager/commands';
 import { registerPluginCommands } from '../src/core/pluginManager/commands';
 import { registerSubownerCommands } from '../src/core/subownerManager/commands';
+import type { CommandMutation } from '../src/router/commandMetadata';
 
-const HIGH_IMPACT_MUTATING_COMMANDS = [
-  'gm:add-group',
-  'gm:new-scope',
-  'gm:attach',
-  'gm:detach',
-  'gm:mode',
-  'gm:leave',
-  'language:install',
-  'language:enable',
-  'language:disable',
-  'language:set',
-  'om:new-owner',
-  'om:accept',
-  'om:refuse',
-  'om:block',
-  'om:unblock',
-  'om:revoke',
-  'pm:grant',
-  'pm:revoke',
-  'plugin:enable',
-  'plugin:disable',
-  'plugin:config',
-  'so:revoke'
-];
+const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
+  ['am:refresh', 'cache'],
+  ['am:refresh-contacts', 'cache'],
+  ['pm:roles', 'cache'],
+  ['pm:matrix', 'cache'],
+  ['pm:who-can', 'cache'],
+  ['pm:why', 'cache'],
+  ['pm:simulate', 'cache'],
+  ['gm:discover', 'cache'],
+  ['gm:health', 'cache'],
+
+  ['om:new-owner', 'durable'],
+  ['om:accept', 'durable'],
+  ['om:refuse', 'durable'],
+  ['om:block', 'durable'],
+  ['om:unblock', 'durable'],
+  ['om:revoke', 'durable'],
+  ['claim:*', 'durable'],
+  ['so:revoke', 'durable'],
+  ['pm:grant', 'durable'],
+  ['pm:revoke', 'durable'],
+  ['gm:add-group', 'durable'],
+  ['gm:new-scope', 'durable'],
+  ['gm:attach', 'durable'],
+  ['gm:detach', 'durable'],
+  ['gm:mode', 'durable'],
+  ['gm:leave', 'durable'],
+  ['plugin:enable', 'durable'],
+  ['plugin:disable', 'durable'],
+  ['plugin:config', 'durable'],
+  ['language:install', 'durable'],
+  ['language:enable', 'durable'],
+  ['language:disable', 'durable'],
+  ['language:set', 'durable']
+]);
+
+const DURABLE_NOT_DANGEROUS_BY_DESIGN = new Set([
+  'claim:*'
+]);
 
 describe('command metadata policy', () => {
-  it('marks high-impact mutating commands dangerous', () => {
+  it('keeps mutation classifications explicit and intentional', () => {
     const commands = coreCommandMetadata();
+    const actualMutating = new Map(
+      [...commands]
+        .filter(([, metadata]) => metadata.mutation !== 'none')
+        .map(([key, metadata]) => [key, metadata.mutation])
+    );
 
-    for (const key of HIGH_IMPACT_MUTATING_COMMANDS) {
-      expect(commands.get(key)?.dangerous, key).toBe(true);
-    }
+    expect(actualMutating).toEqual(EXPECTED_MUTATING_COMMANDS);
   });
 
-  it('requires audit actions for dangerous commands', () => {
+  it('requires audit and risk metadata for mutating commands', () => {
     const commands = coreCommandMetadata();
 
     for (const [key, metadata] of commands) {
+      expect(metadata.mutation, key).toMatch(/^(none|cache|durable)$/);
+      if (metadata.mutation !== 'none') {
+        expect(metadata.auditAction, key).toBeTruthy();
+      }
       if (metadata.dangerous) {
         expect(metadata.auditAction, key).toBeTruthy();
+        expect(metadata.mutation, key).toBe('durable');
+      }
+      if (metadata.mutation === 'durable' && !DURABLE_NOT_DANGEROUS_BY_DESIGN.has(key)) {
+        expect(metadata.dangerous, key).toBe(true);
       }
     }
   });

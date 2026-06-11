@@ -33,7 +33,8 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     plane: 'bot_admin' as const,
     interaction: 'private_same_chat' as const,
     requiredAccessPlane: 'bot_admin' as const,
-    auditAction: 'plugin.admin'
+    auditAction: 'plugin.admin',
+    mutation: 'none' as const
   };
 
   router.register('plugin', 'list', {
@@ -53,6 +54,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   router.register('plugin', 'enable', {
     ...admin,
     permission: 'plugin.enable',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.plugins',
@@ -74,6 +76,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   router.register('plugin', 'disable', {
     ...admin,
     permission: 'plugin.enable',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.plugins',
@@ -95,6 +98,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   router.register('plugin', 'config', {
     ...admin,
     permission: 'plugin.configure',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.plugins',

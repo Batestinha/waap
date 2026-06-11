@@ -4,6 +4,7 @@ import type { KnownAccountType } from '../authz/knownAccounts';
 export type CommandPlane = 'bot_admin' | 'group_operation' | 'system';
 export type InvocationMode = 'private_only' | 'group_only' | 'either';
 export type CommandPrincipal = 'bot_admin' | 'bound_owner' | 'active_subowner';
+export type CommandMutation = 'none' | 'cache' | 'durable';
 export type ConversationMode =
   | 'same_chat'
   | 'private_chat'
@@ -72,6 +73,7 @@ export interface CommandMetadata {
   requiredPrincipal?: CommandPrincipal | readonly CommandPrincipal[] | undefined;
   requiresManagedGroup?: boolean | undefined;
   requiredBotCapabilities?: string[] | undefined;
+  mutation: CommandMutation;
   auditAction?: string | undefined;
   dangerous?: boolean | undefined;
   help?: CommandHelpMetadata | undefined;
@@ -110,5 +112,6 @@ function defaultConversation(plane: CommandPlane): ConversationMode {
 
 export const SYSTEM_SAME_CHAT: CommandMetadata = {
   plane: 'system',
-  interaction: 'either_same_chat'
+  interaction: 'either_same_chat',
+  mutation: 'none'
 };

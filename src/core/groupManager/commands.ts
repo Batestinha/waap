@@ -13,11 +13,13 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     plane: 'bot_admin' as const,
     interaction: 'either_same_chat' as const,
     requiredAccessPlane: 'bot_admin' as const,
-    auditAction: 'group.admin'
+    auditAction: 'group.admin',
+    mutation: 'none' as const
   };
 
   router.register('gm', 'discover', {
     ...admin,
+    mutation: 'cache',
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
@@ -36,6 +38,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
   router.register('gm', 'add-group', {
     ...admin,
     interaction: 'either_same_chat',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
@@ -59,6 +62,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
 
   router.register('gm', 'new-scope', {
     ...admin,
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
@@ -79,6 +83,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
 
   router.register('gm', 'attach', {
     ...admin,
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
@@ -105,6 +110,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
 
   router.register('gm', 'detach', {
     ...admin,
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
@@ -126,6 +132,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
   router.register('gm', 'mode', {
     ...admin,
     interaction: 'group_same_chat',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
@@ -146,6 +153,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
   router.register('gm', 'health', {
     ...admin,
     interaction: 'group_same_chat',
+    mutation: 'cache',
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
@@ -161,6 +169,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
   router.register('gm', 'leave', {
     ...admin,
     interaction: 'either_same_chat',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',

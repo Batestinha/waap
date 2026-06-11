@@ -8,11 +8,13 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     plane: 'bot_admin' as const,
     interaction: 'private_same_chat' as const,
     requiredAccessPlane: 'bot_admin' as const,
-    auditAction: 'permission.admin'
+    auditAction: 'permission.admin',
+    mutation: 'none' as const
   };
 
   router.register('pm', 'roles', {
     ...admin,
+    mutation: 'cache',
     help: {
       familyKey: 'core.help.family.permissions',
       familyOrder: 70,
@@ -29,6 +31,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   router.register('pm', 'grant', {
     ...admin,
     permission: 'permission.grant',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.permissions',
@@ -56,6 +59,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   router.register('pm', 'revoke', {
     ...admin,
     permission: 'permission.revoke',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.permissions',
@@ -83,6 +87,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   router.register('pm', 'matrix', {
     ...admin,
     permission: 'permission.inspect',
+    mutation: 'cache',
     help: {
       familyKey: 'core.help.family.permissions',
       familyOrder: 70,
@@ -98,6 +103,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   router.register('pm', 'who-can', {
     ...admin,
     permission: 'permission.inspect',
+    mutation: 'cache',
     help: {
       familyKey: 'core.help.family.permissions',
       familyOrder: 70,
@@ -117,6 +123,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   router.register('pm', 'why', {
     ...admin,
     permission: 'permission.inspect',
+    mutation: 'cache',
     help: {
       familyKey: 'core.help.family.permissions',
       familyOrder: 70,
@@ -136,6 +143,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
   router.register('pm', 'simulate', {
     ...admin,
     permission: 'permission.inspect',
+    mutation: 'cache',
     help: {
       familyKey: 'core.help.family.permissions',
       familyOrder: 70,

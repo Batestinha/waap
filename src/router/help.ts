@@ -25,6 +25,7 @@ export function registerHelpCommand(router: CommandRouter, options: HelpCommandO
     plane: 'system',
     invocation: 'either',
     conversation: 'private_chat',
+    mutation: 'none',
     help: {
       familyKey: 'core.help.family.system',
       familyOrder: 0,

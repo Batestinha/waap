@@ -7,7 +7,8 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
     plane: 'bot_admin' as const,
     interaction: 'either_same_chat' as const,
     requiredAccessPlane: 'bot_admin' as const,
-    auditAction: 'language.admin'
+    auditAction: 'language.admin',
+    mutation: 'none' as const
   };
 
   router.register('language', 'list', {
@@ -43,6 +44,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
 
   router.register('language', 'install', {
     ...admin,
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.language',
@@ -103,6 +105,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
 
   router.register('language', 'enable', {
     ...admin,
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.language',
@@ -130,6 +133,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
 
   router.register('language', 'disable', {
     ...admin,
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.language',
@@ -157,6 +161,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
 
   router.register('language', 'set', {
     ...admin,
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.language',

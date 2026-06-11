@@ -15,6 +15,7 @@ describe('CommandGuard principal authorization', () => {
       actor: { wid: 'owner-lid@lid', aliases: ['owner-lid@lid', 'owner@c.us'], fromMe: false }
     }), resolveCommandMetadata({
       plane: 'system',
+      mutation: 'none',
       requiredPrincipal: 'bound_owner'
     }))).resolves.toMatchObject({ allowed: true });
 
@@ -39,6 +40,7 @@ describe('CommandGuard principal authorization', () => {
       actor: { wid: 'owner-lid@lid', aliases: ['owner-lid@lid'], fromMe: false }
     }), resolveCommandMetadata({
       plane: 'system',
+      mutation: 'none',
       requiredPrincipal: 'bound_owner'
     }))).resolves.toMatchObject({ allowed: true });
 
@@ -58,6 +60,7 @@ describe('CommandGuard principal authorization', () => {
       actor: { wid: 'subowner@lid', aliases: ['subowner@lid', 'subowner@c.us'], fromMe: false }
     }), resolveCommandMetadata({
       plane: 'system',
+      mutation: 'none',
       requiredPrincipal: 'active_subowner'
     }))).resolves.toMatchObject({ allowed: true });
   });
@@ -71,6 +74,7 @@ describe('CommandGuard principal authorization', () => {
 
     await expect(guard.authorize(context(), resolveCommandMetadata({
       plane: 'system',
+      mutation: 'none',
       requiredPrincipal: ['bound_owner', 'active_subowner']
     }))).resolves.toEqual({
       allowed: false,

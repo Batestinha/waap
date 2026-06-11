@@ -14,7 +14,7 @@ describe('dispatchCommandResponse', () => {
 
     await dispatchCommandResponse({
       message: normalizedMessage(),
-      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat' }),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none' }),
       response,
       transport,
       outbox: { enqueue } as unknown as OutboxService,
@@ -39,7 +39,7 @@ describe('dispatchCommandResponse', () => {
 
     await dispatchCommandResponse({
       message: normalizedMessage(),
-      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat' }),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none' }),
       response: { kind: 'text', text: 'Direct reply' },
       transport
     });

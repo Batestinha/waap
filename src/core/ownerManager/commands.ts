@@ -27,6 +27,7 @@ export function registerOwnerCommands(
     plane: 'system',
     interaction: 'private_same_chat',
     auditAction: 'owner.new_owner_session.requested',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.ownerOnboarding',
@@ -103,6 +104,7 @@ export function registerOwnerCommands(
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.new_owner_session.accepted',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.ownerManagement',
@@ -141,6 +143,7 @@ export function registerOwnerCommands(
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.new_owner_session.refused',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.ownerManagement',
@@ -179,6 +182,7 @@ export function registerOwnerCommands(
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.new_owner_session.blocked',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.ownerManagement',
@@ -217,6 +221,7 @@ export function registerOwnerCommands(
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.new_owner_requester.unblocked',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.ownerManagement',
@@ -241,6 +246,7 @@ export function registerOwnerCommands(
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.list',
+    mutation: 'none',
     help: {
       familyKey: 'core.help.family.ownerManagement',
       familyOrder: 20,
@@ -259,6 +265,7 @@ export function registerOwnerCommands(
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: 'bound_owner',
     auditAction: 'owner.subowner.revoked',
+    mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.ownerManagement',
@@ -281,6 +288,7 @@ export function registerOwnerCommands(
     plane: 'system',
     interaction: 'private_same_chat',
     auditAction: 'subowner.claim.attempt',
+    mutation: 'durable',
     help: {
       familyKey: 'core.help.family.ownerOnboarding',
       familyOrder: 10,

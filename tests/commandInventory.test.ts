@@ -1,0 +1,96 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { CommandRouter, type RegisteredCommand } from '../src/router/commandRouter';
+import { registerHelpCommand } from '../src/router/help';
+import { registerAccessCommands } from '../src/core/accessManager/commands';
+import { registerGroupCommands } from '../src/core/groupManager/commands';
+import { I18nService, registerLanguageCommands } from '../src/core/i18n';
+import { registerOwnerCommands } from '../src/core/ownerManager/commands';
+import { registerPermissionCommands } from '../src/core/permissionManager/commands';
+import { registerPluginCommands } from '../src/core/pluginManager/commands';
+import { registerSubownerCommands } from '../src/core/subownerManager/commands';
+import { DEFAULT_PLUGINS } from '../src/plugins/pluginRegistry';
+
+describe('command inventory', () => {
+  it('keeps the core runtime command family inventory intentional', () => {
+    const commands = registeredRuntimeCommands();
+
+    expect(commands).toHaveLength(49);
+    expect(namespaceCounts(commands)).toEqual({
+      am: 7,
+      claim: 1,
+      gm: 8,
+      help: 1,
+      language: 7,
+      om: 7,
+      plugin: 7,
+      pm: 7,
+      so: 3,
+      whoami: 1
+    });
+  });
+
+  it('keeps the README runtime command block in sync with registered documented commands', () => {
+    const readmeCommands = readmeRuntimeCommands();
+    const registeredCommands = new Set(
+      registeredRuntimeCommands()
+        .filter((command) => (command.metadata.help && !command.metadata.help.hidden) || command.namespace === 'help')
+        .map(formatCommand)
+    );
+
+    expect(readmeCommands).toEqual(registeredCommands);
+  });
+});
+
+function registeredRuntimeCommands(): RegisteredCommand[] {
+  const router = new CommandRouter();
+  const i18n = new I18nService();
+
+  registerHelpCommand(router);
+  registerOwnerCommands(router, {} as never, {} as never, async () => undefined);
+  registerSubownerCommands(router, {} as never);
+  registerAccessCommands(router, {} as never);
+  registerPermissionCommands(router, {} as never);
+  registerGroupCommands(router, {} as never);
+  registerPluginCommands(router, {} as never, {} as never);
+  registerLanguageCommands(router, i18n);
+  for (const plugin of DEFAULT_PLUGINS) {
+    plugin.registerCommands({
+      router,
+      permissions: {} as never,
+      config: {} as never,
+      flowEngine: {} as never,
+      queue: {} as never,
+      i18n
+    });
+  }
+
+  return router.listCommands();
+}
+
+function namespaceCounts(commands: RegisteredCommand[]): Record<string, number> {
+  return Object.fromEntries(
+    [...commands.reduce((counts, command) => {
+      counts.set(command.namespace, (counts.get(command.namespace) ?? 0) + 1);
+      return counts;
+    }, new Map<string, number>())].sort(([left], [right]) => left.localeCompare(right))
+  );
+}
+
+function readmeRuntimeCommands(): Set<string> {
+  const readme = readFileSync(path.join(process.cwd(), 'README.md'), 'utf8');
+  const match = readme.match(/<!-- runtime-command-list:start -->([\s\S]*?)<!-- runtime-command-list:end -->/);
+  if (!match?.[1]) {
+    throw new Error('README.md is missing the runtime command list markers.');
+  }
+  return new Set(
+    [...match[1].matchAll(/\/[a-z][a-z0-9_-]*(?:\s+[a-z][a-z0-9_-]*)?/g)]
+      .map((command) => command[0].trim())
+      .sort()
+  );
+}
+
+function formatCommand(command: RegisteredCommand): string {
+  return command.subcommand === '*' ? `/${command.namespace}` : `/${command.namespace} ${command.subcommand}`;
+}
