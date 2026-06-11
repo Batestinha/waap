@@ -267,6 +267,7 @@ model Scope {
   flowSessions        FlowSession[]
   auditLogs           AuditLog[]
   accessRecords       IdentityAccessRecord[]
+  communityPolicies   CommunityInheritancePolicy[]
 
   @@index([parentScopeId])
   @@index([kind])
@@ -282,6 +283,7 @@ model GroupRegistry {
   updatedAt             DateTime                  @updatedAt
   scopes                ScopeGroup[]
   communityMetadata     GroupCommunityMetadata?
+  communityPolicy        CommunityInheritancePolicy?
   capabilitySnapshots   GroupCapabilitySnapshot[]
   auditLogs             AuditLog[]
   accessRecords         IdentityAccessRecord[]
@@ -305,6 +307,20 @@ model GroupCommunityMetadata {
   @@index([linkedParentChatId])
   @@index([isCommunity])
   @@index([isCommunityAnnounce])
+}
+
+model CommunityInheritancePolicy {
+  id               String        @id @default(cuid())
+  communityGroupId String        @unique
+  enabled          Boolean       @default(false)
+  communityScopeId String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  communityGroup   GroupRegistry @relation(fields: [communityGroupId], references: [id], onDelete: Cascade)
+  communityScope   Scope?        @relation(fields: [communityScopeId], references: [id], onDelete: SetNull)
+
+  @@index([enabled])
+  @@index([communityScopeId])
 }
 
 model IdentityAccessRecord {

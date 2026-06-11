@@ -2,7 +2,15 @@ import { ManagementMode, ScopeKind } from '@prisma/client';
 import { z } from 'zod';
 import type { CommandRouter } from '../../router/commandRouter';
 import type { TranslateFn } from '../i18n';
-import type { GroupInspectionSummary, GroupManager, GroupScopeSummary, GroupStateMutationResult } from './groupManager';
+import type {
+  CommunityInheritancePolicyMutationResult,
+  CommunityInheritancePolicyResult,
+  CommunityInheritancePolicySummary,
+  GroupInspectionSummary,
+  GroupManager,
+  GroupScopeSummary,
+  GroupStateMutationResult
+} from './groupManager';
 
 const MAX_GROUP_INSPECTION_LINES = 80;
 const MAX_GROUP_SCOPE_INLINE = 20;
@@ -344,6 +352,90 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       text: formatIgnoredRows(ignoredGroups, t)
     };
   });
+
+  router.register('gm', 'community-policy', {
+    ...inspectAdmin,
+    help: {
+      familyKey: 'core.help.family.groupManagement',
+      familyOrder: 50,
+      order: 92,
+      usage: '/gm community-policy chatId',
+      descriptionKey: 'core.help.description.groupCommunityPolicy'
+    }
+  }, async ({ command, t }) => {
+    const chatId = command.args[0];
+    if (!chatId) {
+      return { handled: true, text: t('core.group.usageCommunityPolicy') };
+    }
+    const target = parseExplicitGroupChatId(chatId);
+    if (!target.ok) {
+      return { handled: true, text: t('core.group.invalidGroupChatId') };
+    }
+    return {
+      handled: true,
+      text: formatCommunityPolicyResult(await groups.getCommunityInheritancePolicy(target.chatId), t)
+    };
+  });
+
+  router.register('gm', 'community-inherit', {
+    ...mutationAdmin,
+    interaction: 'private_same_chat',
+    auditAction: 'group.community.inheritance.set',
+    help: {
+      familyKey: 'core.help.family.groupManagement',
+      familyOrder: 50,
+      order: 94,
+      usage: '/gm community-inherit chatId on|off',
+      descriptionKey: 'core.help.description.groupCommunityInherit'
+    }
+  }, async ({ command, message, t }) => {
+    const chatId = command.args[0];
+    const enabled = parseOnOff(command.args[1]);
+    if (!chatId || enabled === undefined) {
+      return { handled: true, text: t('core.group.usageCommunityInherit') };
+    }
+    const target = parseExplicitGroupChatId(chatId);
+    if (!target.ok) {
+      return { handled: true, text: t('core.group.invalidGroupChatId') };
+    }
+    return {
+      handled: true,
+      text: formatCommunityPolicyMutation(
+        await groups.setCommunityInheritanceEnabled(target.chatId, enabled, message.senderWid),
+        t
+      )
+    };
+  });
+
+  router.register('gm', 'community-map', {
+    ...mutationAdmin,
+    interaction: 'private_same_chat',
+    auditAction: 'group.community.inheritance.mapped',
+    help: {
+      familyKey: 'core.help.family.groupManagement',
+      familyOrder: 50,
+      order: 96,
+      usage: '/gm community-map chatId scopeId',
+      descriptionKey: 'core.help.description.groupCommunityMap'
+    }
+  }, async ({ command, message, t }) => {
+    const chatId = command.args[0];
+    const scopeId = command.args[1];
+    if (!chatId || !scopeId) {
+      return { handled: true, text: t('core.group.usageCommunityMap') };
+    }
+    const target = parseExplicitGroupChatId(chatId);
+    if (!target.ok) {
+      return { handled: true, text: t('core.group.invalidGroupChatId') };
+    }
+    return {
+      handled: true,
+      text: formatCommunityPolicyMutation(
+        await groups.mapCommunityInheritanceScope(target.chatId, scopeId, message.senderWid),
+        t
+      )
+    };
+  });
 }
 
 type TargetGroupChatId =
@@ -374,6 +466,21 @@ function parseExplicitGroupChatId(chatId: string): TargetGroupChatId {
     return { ok: false, reason: 'invalid-chat-id' };
   }
   return { ok: true, chatId: parsed.data };
+}
+
+function parseOnOff(input: string | undefined): boolean | undefined {
+  switch (input?.toLowerCase()) {
+    case 'on':
+    case 'true':
+    case 'enabled':
+      return true;
+    case 'off':
+    case 'false':
+    case 'disabled':
+      return false;
+    default:
+      return undefined;
+  }
 }
 
 function formatGroupRows(groups: GroupInspectionSummary[], emptyText: string, t: TranslateFn): string {
@@ -481,6 +588,43 @@ function formatGroupStateMutation(
     case 'unignore':
       return t('core.group.unignored', values);
   }
+}
+
+function formatCommunityPolicyResult(result: CommunityInheritancePolicyResult, t: TranslateFn): string {
+  if (result.kind === 'not-found') {
+    return t('core.group.notFound', { chatId: result.chatId });
+  }
+  return formatCommunityPolicy(result.policy);
+}
+
+function formatCommunityPolicyMutation(
+  result: CommunityInheritancePolicyMutationResult,
+  t: TranslateFn
+): string {
+  switch (result.kind) {
+    case 'not-found':
+      return t('core.group.notFound', { chatId: result.chatId });
+    case 'scope-not-found':
+      return t('core.group.communityScopeNotFound', { scopeId: result.scopeId });
+    case 'invalid-scope-kind':
+      return t('core.group.communityScopeInvalidKind', {
+        scopeId: result.scopeId,
+        kind: result.scopeKind
+      });
+    case 'updated':
+      return t('core.group.communityPolicyUpdated', {
+        policy: formatCommunityPolicy(result.policy)
+      });
+  }
+}
+
+function formatCommunityPolicy(policy: CommunityInheritancePolicySummary): string {
+  return [
+    `community=${policy.communityName}(${policy.communityChatId})`,
+    `inheritance=${policy.enabled ? 'on' : 'off'}`,
+    `scope=${policy.communityScopeId ? `${policy.communityScopeName ?? policy.communityScopeId}(${policy.communityScopeId})` : 'none'}`,
+    policy.updatedAt ? `updated=${policy.updatedAt.toISOString()}` : undefined
+  ].filter(Boolean).join(' ');
 }
 
 function formatScopesInline(scopes: GroupScopeSummary[]): string {

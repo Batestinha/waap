@@ -191,6 +191,95 @@ describe('group inspection commands', () => {
     });
   });
 
+  it('shows and mutates community inheritance policy', async () => {
+    const getCommunityInheritancePolicy = vi.fn(async () => ({
+      kind: 'ok' as const,
+      policy: {
+        communityChatId: GROUP_CHAT_ID,
+        communityName: 'Ops Community',
+        enabled: true,
+        communityScopeId: 'scope-community',
+        communityScopeName: 'Ops',
+        updatedAt: new Date('2026-06-10T04:00:00.000Z')
+      }
+    }));
+    const setCommunityInheritanceEnabled = vi.fn(async () => ({
+      kind: 'updated' as const,
+      policy: {
+        communityChatId: GROUP_CHAT_ID,
+        communityName: 'Ops Community',
+        enabled: false,
+        communityScopeId: 'scope-community',
+        communityScopeName: 'Ops',
+        updatedAt: new Date('2026-06-10T05:00:00.000Z')
+      }
+    }));
+    const mapCommunityInheritanceScope = vi.fn(async () => ({
+      kind: 'updated' as const,
+      policy: {
+        communityChatId: GROUP_CHAT_ID,
+        communityName: 'Ops Community',
+        enabled: false,
+        communityScopeId: 'scope-community',
+        communityScopeName: 'Ops',
+        updatedAt: new Date('2026-06-10T06:00:00.000Z')
+      }
+    }));
+    const router = groupRouter({
+      getCommunityInheritancePolicy,
+      setCommunityInheritanceEnabled,
+      mapCommunityInheritanceScope
+    });
+
+    await expect(route(router, `/gm community-policy ${GROUP_CHAT_ID}`, privateMessage())).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'community=Ops Community(120363427548927966@g.us) inheritance=on scope=Ops(scope-community) updated=2026-06-10T04:00:00.000Z'
+      }
+    });
+
+    await expect(route(router, `/gm community-inherit ${GROUP_CHAT_ID} off`, privateMessage())).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Updated community inheritance policy: community=Ops Community(120363427548927966@g.us) inheritance=off scope=Ops(scope-community) updated=2026-06-10T05:00:00.000Z'
+      }
+    });
+    expect(setCommunityInheritanceEnabled).toHaveBeenLastCalledWith(GROUP_CHAT_ID, false, 'admin@c.us');
+
+    await expect(route(router, `/gm community-map ${GROUP_CHAT_ID} scope-community`, privateMessage())).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Updated community inheritance policy: community=Ops Community(120363427548927966@g.us) inheritance=off scope=Ops(scope-community) updated=2026-06-10T06:00:00.000Z'
+      }
+    });
+    expect(mapCommunityInheritanceScope).toHaveBeenLastCalledWith(GROUP_CHAT_ID, 'scope-community', 'admin@c.us');
+  });
+
+  it('validates community inheritance command inputs and mutation failures', async () => {
+    const router = groupRouter({
+      getCommunityInheritancePolicy: vi.fn(async () => ({ kind: 'not-found' as const, chatId: GROUP_CHAT_ID })),
+      setCommunityInheritanceEnabled: vi.fn(),
+      mapCommunityInheritanceScope: vi.fn(async () => ({
+        kind: 'invalid-scope-kind' as const,
+        scopeId: 'scope-group',
+        scopeKind: ScopeKind.SINGLE_GROUP
+      }))
+    });
+
+    await expect(route(router, '/gm community-policy', privateMessage())).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Usage: /gm community-policy chatId' }
+    });
+    await expect(route(router, `/gm community-inherit ${GROUP_CHAT_ID} maybe`, privateMessage())).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Usage: /gm community-inherit chatId on|off' }
+    });
+    await expect(route(router, '/gm community-map admin@c.us scope-group', privateMessage())).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Usage: pass a WhatsApp group chat id like 120363000000000000@g.us.' }
+    });
+    await expect(route(router, `/gm community-map ${GROUP_CHAT_ID} scope-group`, privateMessage())).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Community inheritance scope scope-group must be COMMUNITY_LIKE, not SINGLE_GROUP.' }
+    });
+  });
+
   it('resolves persisted list filters and sorts groups deterministically', async () => {
     const findMany = vi.fn(async () => [
       groupRecord({ displayName: 'Zulu Group', chatId: '120363000000000002@g.us', enrollmentStatus: EnrollmentStatus.ENROLLED }),

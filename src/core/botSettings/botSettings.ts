@@ -1,14 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 
-export const BOT_SETTING_KEYS = {
-  communityInheritanceEnabled: 'groups.communityInheritance.enabled'
-} as const;
-
-export const BOT_SETTING_DEFAULTS = {
-  [BOT_SETTING_KEYS.communityInheritanceEnabled]: false
-} as const;
-
 export interface BotSettingSummary {
   key: string;
   value: Prisma.JsonValue;
@@ -76,20 +68,5 @@ export class BotSettingsService {
     description?: string | undefined
   ): Promise<BotSettingSummary> {
     return this.setJson(key, value, description);
-  }
-
-  async isCommunityInheritanceEnabled(): Promise<boolean> {
-    return this.getBoolean(
-      BOT_SETTING_KEYS.communityInheritanceEnabled,
-      BOT_SETTING_DEFAULTS[BOT_SETTING_KEYS.communityInheritanceEnabled]
-    );
-  }
-
-  async setCommunityInheritanceEnabled(value: boolean): Promise<BotSettingSummary> {
-    return this.setBoolean(
-      BOT_SETTING_KEYS.communityInheritanceEnabled,
-      value,
-      'Enables WhatsApp Community metadata to influence group scope inheritance.'
-    );
   }
 }

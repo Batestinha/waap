@@ -45,6 +45,8 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['gm:restore', 'durable'],
   ['gm:ignore', 'durable'],
   ['gm:unignore', 'durable'],
+  ['gm:community-inherit', 'durable'],
+  ['gm:community-map', 'durable'],
   ['plugin:enable', 'durable'],
   ['plugin:disable', 'durable'],
   ['plugin:config', 'durable'],

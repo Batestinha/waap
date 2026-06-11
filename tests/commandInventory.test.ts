@@ -19,12 +19,12 @@ describe('command inventory', () => {
   it('keeps the core runtime command family inventory intentional', () => {
     const commands = registeredRuntimeCommands();
 
-    expect(commands).toHaveLength(73);
+    expect(commands).toHaveLength(76);
     expect(namespaceCounts(commands)).toEqual({
       am: 7,
       audit: 3,
       claim: 1,
-      gm: 14,
+      gm: 17,
       help: 1,
       language: 9,
       om: 7,

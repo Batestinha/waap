@@ -93,7 +93,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 - `/am me`, `/am inspect`, `/am sources`, `/am explain`, `/am list`, `/am refresh`, `/am refresh-contacts`
 - `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om unblock`, `/om list`, `/om revoke`
 - `/so list`, `/so revoke`, `/so audit`
-- `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`
+- `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`, `/gm community-policy`, `/gm community-inherit`, `/gm community-map`
 - `/scope list`, `/scope show`, `/scope tree`
 - `/audit recent`, `/audit search`, `/audit show`
 - `/ops outbox`, `/ops outbox-show`
@@ -213,9 +213,11 @@ Groups are modeled as logical scopes, not as hard dependencies on WhatsApp Commu
 
 Use `/gm discover` to cache adapter-known groups, `/gm add-group [chatId]` from a group or private bot-admin chat to enroll it, `/gm leave [chatId]` to mark a group left, `/gm health` to snapshot bot capabilities, and `/gm mode OBSERVE|ASSIST|MANAGE` to set management posture.
 
-When the transport exposes WhatsApp Community metadata, discovery and enrollment persist the observed linked parent, community, and announce flags for inspection. This metadata is intentionally observational: it does not automatically create or reparent logical scopes, because scope hierarchy controls plugin config inheritance, RBAC, language settings, and command authorization.
+When the transport exposes WhatsApp Community metadata, discovery and enrollment persist the observed linked parent, community, and announce flags for inspection. This metadata is intentionally observational by default: it does not automatically create or reparent logical scopes, because scope hierarchy controls plugin config inheritance, RBAC, language settings, and command authorization.
 
-Bot-wide runtime policy flags live in the durable `BotSetting` table as JSON values. The reserved key `groups.communityInheritance.enabled` stores the global default for future WhatsApp Community inheritance behavior; per-group overrides should layer on top of that default rather than replacing this table.
+Community inheritance is controlled per community. Use `/gm community-map chatId scopeId` to map a WhatsApp community or announce group to a `COMMUNITY_LIKE` scope, `/gm community-inherit chatId on|off` to toggle inheritance for that community, and `/gm community-policy chatId` to inspect the current policy. When enabled, child group scopes inherit plugin config from the mapped community scope while each group scope remains directly editable and its config overrides inherited community values.
+
+Bot-wide runtime policy flags that are not scope- or community-specific can live in the durable `BotSetting` table as JSON values.
 
 ## Plugins And Permissions
 

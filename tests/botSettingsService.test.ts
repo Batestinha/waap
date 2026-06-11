@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  BOT_SETTING_DEFAULTS,
-  BOT_SETTING_KEYS,
-  BotSettingsService
-} from '../src/core/botSettings';
+import { BotSettingsService } from '../src/core/botSettings';
 
 describe('BotSettingsService', () => {
   it('returns null for missing generic settings and default values for missing booleans', async () => {
@@ -12,9 +8,6 @@ describe('BotSettingsService', () => {
 
     await expect(settings.get('missing')).resolves.toBeNull();
     await expect(settings.getBoolean('missing', true)).resolves.toBe(true);
-    await expect(settings.isCommunityInheritanceEnabled()).resolves.toBe(
-      BOT_SETTING_DEFAULTS[BOT_SETTING_KEYS.communityInheritanceEnabled]
-    );
   });
 
   it('upserts json settings and preserves description when provided', async () => {
@@ -34,26 +27,26 @@ describe('BotSettingsService', () => {
     });
   });
 
-  it('reads boolean settings strictly and stores the community inheritance toggle', async () => {
+  it('reads and stores boolean settings strictly', async () => {
     const db = settingsDb();
     const settings = new BotSettingsService(db as never);
 
     await settings.setJson('string.flag', 'true');
     await expect(settings.getBoolean('string.flag', false)).resolves.toBe(false);
 
-    await settings.setCommunityInheritanceEnabled(true);
+    await settings.setBoolean('features.example.enabled', true, 'Example flag');
 
-    await expect(settings.isCommunityInheritanceEnabled()).resolves.toBe(true);
+    await expect(settings.getBoolean('features.example.enabled', false)).resolves.toBe(true);
     expect(db.botSetting.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { key: BOT_SETTING_KEYS.communityInheritanceEnabled },
+      where: { key: 'features.example.enabled' },
       create: expect.objectContaining({
-        key: BOT_SETTING_KEYS.communityInheritanceEnabled,
+        key: 'features.example.enabled',
         valueJson: true,
-        description: 'Enables WhatsApp Community metadata to influence group scope inheritance.'
+        description: 'Example flag'
       }),
       update: expect.objectContaining({
         valueJson: true,
-        description: 'Enables WhatsApp Community metadata to influence group scope inheritance.'
+        description: 'Example flag'
       })
     }));
   });

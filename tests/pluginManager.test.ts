@@ -104,6 +104,84 @@ describe('PluginManager', () => {
     );
   });
 
+  it('includes mapped community scope config only when community inheritance is enabled', async () => {
+    const db = createDb({
+      scopes: {
+        global: null,
+        community: 'global',
+        group: 'global'
+      },
+      groups: [
+        {
+          id: 'community-group',
+          chatId: 'community@g.us',
+          communityPolicy: {
+            enabled: true,
+            communityScopeId: 'community'
+          }
+        },
+        {
+          id: 'child-group',
+          chatId: 'child@g.us',
+          scopeIds: ['group'],
+          communityMetadata: {
+            linkedParentChatId: 'community@g.us'
+          }
+        }
+      ],
+      pluginInstances: [
+        {
+          pluginId: 'example.plugin',
+          scopeId: 'community',
+          enabled: true,
+          configJson: { defaultCloseMinutes: 30, authMode: 'api_key' }
+        },
+        {
+          pluginId: 'example.plugin',
+          scopeId: 'group',
+          enabled: false,
+          configJson: { authMode: 'session_login' }
+        }
+      ]
+    });
+    const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
+
+    await expect(manager.resolveConfig('example.plugin', 'group')).resolves.toEqual({
+      config: {
+        defaultCloseMinutes: 30,
+        authMode: 'session_login'
+      },
+      sources: [
+        {
+          scopeId: 'community',
+          config: { defaultCloseMinutes: 30, authMode: 'api_key' }
+        },
+        {
+          scopeId: 'group',
+          config: { authMode: 'session_login' }
+        }
+      ]
+    });
+
+    const community = db.__groups.find((group) => group.chatId === 'community@g.us');
+    if (!community?.communityPolicy) {
+      throw new Error('expected community policy');
+    }
+    community.communityPolicy.enabled = false;
+
+    await expect(manager.resolveConfig('example.plugin', 'group')).resolves.toEqual({
+      config: {
+        authMode: 'session_login'
+      },
+      sources: [
+        {
+          scopeId: 'group',
+          config: { authMode: 'session_login' }
+        }
+      ]
+    });
+  });
+
   it('rejects cyclic scope trees', async () => {
     const db = createDb({
       scopes: {
@@ -121,8 +199,19 @@ describe('PluginManager', () => {
 function createDb(input: {
   scopes: Record<string, string | null>;
   pluginInstances: Array<{ pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> }>;
-}): PrismaClient {
+  groups?: Array<{
+    id: string;
+    chatId: string;
+    scopeIds?: string[] | undefined;
+    communityMetadata?: { linkedParentChatId: string | null } | undefined;
+    communityPolicy?: { enabled: boolean; communityScopeId: string | null } | undefined;
+  }> | undefined;
+}): PrismaClient & {
+  __groups: NonNullable<Parameters<typeof createDb>[0]['groups']>;
+} {
+  const groups = input.groups ?? [];
   return {
+    __groups: groups,
     scope: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
         if (!(where.id in input.scopes)) {
@@ -142,6 +231,28 @@ function createDb(input: {
       findMany: vi.fn(async ({ where }: { where: { pluginId: string; scopeId: { in: string[] } } }) =>
         input.pluginInstances.filter((instance) => instance.pluginId === where.pluginId && where.scopeId.in.includes(instance.scopeId))
       )
+    },
+    scopeGroup: {
+      findMany: vi.fn(async ({ where }: { where: { scopeId: string } }) =>
+        groups
+          .filter((group) => group.scopeIds?.includes(where.scopeId))
+          .map((group, index) => ({
+            id: `scope-group-${index}`,
+            group: {
+              communityMetadata: group.communityMetadata ?? null
+            }
+          }))
+      )
+    },
+    groupRegistry: {
+      findUnique: vi.fn(async ({ where }: { where: { chatId: string } }) => {
+        const group = groups.find((candidate) => candidate.chatId === where.chatId);
+        return group
+          ? {
+              communityPolicy: group.communityPolicy ?? null
+            }
+          : null;
+      })
     }
-  } as unknown as PrismaClient;
+  } as unknown as PrismaClient & { __groups: typeof groups };
 }

@@ -78,6 +78,16 @@ export interface GroupCommunityMetadataSummary {
   observedAt: Date;
 }
 
+export interface CommunityInheritancePolicySummary {
+  communityChatId: string;
+  communityName: string;
+  enabled: boolean;
+  communityScopeId?: string | undefined;
+  communityScopeName?: string | undefined;
+  createdAt?: Date | undefined;
+  updatedAt?: Date | undefined;
+}
+
 export interface GroupInspectionSummary {
   id: string;
   chatId: string;
@@ -110,6 +120,16 @@ export type GroupStateMutationResult =
       previousStatus: EnrollmentStatus;
       group: GroupInspectionSummary;
     };
+
+export type CommunityInheritancePolicyResult =
+  | { kind: 'not-found'; chatId: string }
+  | { kind: 'ok'; policy: CommunityInheritancePolicySummary };
+
+export type CommunityInheritancePolicyMutationResult =
+  | { kind: 'not-found'; chatId: string }
+  | { kind: 'scope-not-found'; scopeId: string }
+  | { kind: 'invalid-scope-kind'; scopeId: string; scopeKind: ScopeKind }
+  | { kind: 'updated'; policy: CommunityInheritancePolicySummary };
 
 export class GroupManager {
   private readonly identities: IdentityRepository;
@@ -258,6 +278,110 @@ export class GroupManager {
       },
       auditAction: 'group.unignored'
     });
+  }
+
+  async getCommunityInheritancePolicy(chatId: string): Promise<CommunityInheritancePolicyResult> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: { chatId },
+      include: {
+        communityPolicy: {
+          include: {
+            communityScope: {
+              select: {
+                id: true,
+                name: true
+              }
+            }
+          }
+        }
+      }
+    });
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+    return { kind: 'ok', policy: toCommunityInheritancePolicySummary(group) };
+  }
+
+  async setCommunityInheritanceEnabled(
+    chatId: string,
+    enabled: boolean,
+    actorWid: string
+  ): Promise<CommunityInheritancePolicyMutationResult> {
+    const group = await this.db.groupRegistry.findUnique({ where: { chatId } });
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+
+    const policy = await this.db.communityInheritancePolicy.upsert({
+      where: { communityGroupId: group.id },
+      create: {
+        communityGroupId: group.id,
+        enabled
+      },
+      update: { enabled },
+      include: {
+        communityGroup: true,
+        communityScope: {
+          select: {
+            id: true,
+            name: true
+          }
+        }
+      }
+    });
+    await this.auditCommunityPolicyMutation(actorWid, policy.communityGroupId, 'group.community.inheritance.set', {
+      chatId,
+      enabled
+    });
+    return { kind: 'updated', policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy) };
+  }
+
+  async mapCommunityInheritanceScope(
+    chatId: string,
+    scopeId: string,
+    actorWid: string
+  ): Promise<CommunityInheritancePolicyMutationResult> {
+    const [group, scope] = await Promise.all([
+      this.db.groupRegistry.findUnique({ where: { chatId } }),
+      this.db.scope.findUnique({
+        where: { id: scopeId },
+        select: { id: true, name: true, kind: true }
+      })
+    ]);
+    if (!group) {
+      return { kind: 'not-found', chatId };
+    }
+    if (!scope) {
+      return { kind: 'scope-not-found', scopeId };
+    }
+    if (scope.kind !== ScopeKind.COMMUNITY_LIKE) {
+      return { kind: 'invalid-scope-kind', scopeId, scopeKind: scope.kind };
+    }
+
+    const policy = await this.db.communityInheritancePolicy.upsert({
+      where: { communityGroupId: group.id },
+      create: {
+        communityGroupId: group.id,
+        communityScopeId: scope.id
+      },
+      update: {
+        communityScopeId: scope.id
+      },
+      include: {
+        communityGroup: true,
+        communityScope: {
+          select: {
+            id: true,
+            name: true
+          }
+        }
+      }
+    });
+    await this.auditCommunityPolicyMutation(actorWid, policy.communityGroupId, 'group.community.inheritance.mapped', {
+      chatId,
+      scopeId
+    });
+    return { kind: 'updated', policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy) };
   }
 
   async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
@@ -492,6 +616,21 @@ export class GroupManager {
       group: toGroupInspectionSummary(group)
     };
   }
+
+  private async auditCommunityPolicyMutation(
+    actorWid: string,
+    groupId: string,
+    action: string,
+    targetJson: Record<string, unknown>
+  ): Promise<void> {
+    const actor = await this.identities.ensureIdentity(actorWid);
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      groupId,
+      action,
+      targetJson
+    });
+  }
 }
 
 function toGroupInspectionSummary(group: GroupInspectionRecord): GroupInspectionSummary {
@@ -548,6 +687,31 @@ function toGroupCommunityMetadataSummary(
     isCommunityAnnounce: metadata.isCommunityAnnounce ?? undefined,
     metadataSource: metadata.metadataSource,
     observedAt: metadata.observedAt
+  };
+}
+
+function toCommunityInheritancePolicySummary(
+  communityGroup: {
+    chatId: string;
+    displayName: string;
+    communityPolicy?: {
+      enabled: boolean;
+      communityScopeId: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+      communityScope?: { id: string; name: string } | null;
+    } | null;
+  },
+  policy = communityGroup.communityPolicy
+): CommunityInheritancePolicySummary {
+  return {
+    communityChatId: communityGroup.chatId,
+    communityName: communityGroup.displayName,
+    enabled: policy?.enabled ?? false,
+    communityScopeId: policy?.communityScopeId ?? undefined,
+    communityScopeName: policy?.communityScope?.name,
+    createdAt: policy?.createdAt,
+    updatedAt: policy?.updatedAt
   };
 }
 

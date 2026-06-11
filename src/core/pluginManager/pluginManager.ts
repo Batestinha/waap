@@ -265,6 +265,18 @@ export class PluginManager {
   }
 
   private async scopeLineage(scopeId: string): Promise<string[]> {
+    const physicalLineage = await this.physicalScopeLineage(scopeId);
+    const communityScopeId = await this.resolveCommunityInheritanceScope(scopeId);
+    if (!communityScopeId || physicalLineage.includes(communityScopeId)) {
+      return physicalLineage;
+    }
+    return unique([
+      ...(await this.physicalScopeLineage(communityScopeId)),
+      ...physicalLineage
+    ]);
+  }
+
+  private async physicalScopeLineage(scopeId: string): Promise<string[]> {
     const lineage: string[] = [];
     const visited = new Set<string>();
     let currentScopeId: string | null = scopeId;
@@ -286,6 +298,44 @@ export class PluginManager {
     }
 
     return lineage;
+  }
+
+  private async resolveCommunityInheritanceScope(scopeId: string): Promise<string | undefined> {
+    const scopeGroups = this.db.scopeGroup as PrismaClient['scopeGroup'] | undefined;
+    const groupRegistry = this.db.groupRegistry as PrismaClient['groupRegistry'] | undefined;
+    if (!scopeGroups || !groupRegistry) {
+      return undefined;
+    }
+
+    const links = await scopeGroups.findMany({
+      where: { scopeId },
+      take: 2,
+      orderBy: { id: 'asc' },
+      include: {
+        group: {
+          include: {
+            communityMetadata: true
+          }
+        }
+      }
+    });
+    if (links.length !== 1) {
+      return undefined;
+    }
+    const linkedParentChatId = links[0]?.group.communityMetadata?.linkedParentChatId;
+    if (!linkedParentChatId) {
+      return undefined;
+    }
+    const communityGroup = await groupRegistry.findUnique({
+      where: { chatId: linkedParentChatId },
+      include: {
+        communityPolicy: true
+      }
+    });
+    if (!communityGroup?.communityPolicy?.enabled || !communityGroup.communityPolicy.communityScopeId) {
+      return undefined;
+    }
+    return communityGroup.communityPolicy.communityScopeId;
   }
 
   private async validateEffectiveConfig(
@@ -394,4 +444,8 @@ function redactSensitiveConfig(config: Record<string, unknown>): Record<string, 
       isSensitiveConfigKey(key) ? '[redacted]' : value
     ])
   );
+}
+
+function unique<T>(values: T[]): T[] {
+  return [...new Set(values)];
 }
