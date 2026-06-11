@@ -5,6 +5,44 @@ import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transpor
 import type { AuditRecordInput } from '../src/audit/auditLog';
 
 describe('CommandRouter', () => {
+  it('rejects duplicate namespace/subcommand registrations', () => {
+    const router = new CommandRouter();
+    router.register('Plugin', 'Run', async () => ({ handled: true, text: 'first' }));
+
+    expect(() => router.register('plugin', 'run', async () => ({ handled: true, text: 'second' })))
+      .toThrow('Duplicate command registration: plugin:run');
+  });
+
+  it('keeps wildcard fallback and concrete subcommand routing explicit', async () => {
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: true })
+    } as never);
+    router.register('tool', '*', async () => ({ handled: true, text: 'wildcard' }));
+    router.register('tool', 'run', async () => ({ handled: true, text: 'concrete' }));
+
+    await expect(route(router, '/tool run')).resolves.toMatchObject({
+      handled: true,
+      response: { kind: 'text', text: 'concrete' }
+    });
+    await expect(route(router, '/tool anything')).resolves.toMatchObject({
+      handled: true,
+      response: { kind: 'text', text: 'wildcard' }
+    });
+  });
+
+  it('rejects plugin collisions with registered core commands', () => {
+    const router = new CommandRouter();
+    router.register('core', 'status', {
+      plane: 'system'
+    }, async () => ({ handled: true, text: 'core' }));
+
+    expect(() => router.register('core', 'status', {
+      plane: 'system',
+      pluginId: 'example.plugin'
+    }, async () => ({ handled: true, text: 'plugin' })))
+      .toThrow('Duplicate command registration: core:status');
+  });
+
   it('turns handler exceptions into command responses', async () => {
     const router = new CommandRouter({
       authorize: async () => ({ allowed: true })
@@ -68,6 +106,18 @@ describe('CommandRouter', () => {
     ]);
   });
 });
+
+async function route(router: CommandRouter, body: string) {
+  const command = parseCommand(body);
+  if (!command) {
+    throw new Error('expected command');
+  }
+  return router.route({
+    message: message(body),
+    command,
+    transport: new MockTransportAdapter()
+  });
+}
 
 function message(body: string): NormalizedMessage {
   return {

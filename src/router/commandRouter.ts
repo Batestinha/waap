@@ -80,7 +80,12 @@ export class CommandRouter {
     if (!handler) {
       throw new Error(`Missing handler for ${namespace}:${subcommand}`);
     }
-    this.handlers.set(commandKey(namespace, subcommand), {
+    const key = commandKey(namespace, subcommand);
+    if (this.handlers.has(key)) {
+      throw new Error(`Duplicate command registration: ${key}`);
+    }
+
+    this.handlers.set(key, {
       namespace: namespace.toLowerCase(),
       subcommand: subcommand.toLowerCase(),
       metadata: resolveCommandMetadata(metadata),
