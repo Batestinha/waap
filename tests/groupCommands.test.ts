@@ -21,7 +21,7 @@ describe('group management commands', () => {
   });
 
   it('enrolls an explicit group chat id from private chat', async () => {
-    const { router, addCurrentGroup, syncCurrentGroupMembers } = createHarness();
+    const { router, addCurrentGroup, syncGroupCommunityMetadata, syncCurrentGroupMembers } = createHarness();
     const transport = new MockTransportAdapter();
 
     await expect(route(router, `/gm add-group ${TARGET_GROUP_ID}`, privateMessage(), transport))
@@ -34,16 +34,18 @@ describe('group management commands', () => {
       });
 
     expect(addCurrentGroup).toHaveBeenCalledWith('admin@c.us', TARGET_GROUP_ID);
+    expect(syncGroupCommunityMetadata).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
     expect(syncCurrentGroupMembers).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
   });
 
   it('keeps enrolling the current group when add-group has no argument in group chat', async () => {
-    const { router, addCurrentGroup, syncCurrentGroupMembers } = createHarness();
+    const { router, addCurrentGroup, syncGroupCommunityMetadata, syncCurrentGroupMembers } = createHarness();
     const transport = new MockTransportAdapter();
 
     await route(router, '/gm add-group', groupMessage(), transport);
 
     expect(addCurrentGroup).toHaveBeenCalledWith('admin@c.us', TARGET_GROUP_ID);
+    expect(syncGroupCommunityMetadata).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
     expect(syncCurrentGroupMembers).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
   });
 
@@ -111,11 +113,13 @@ describe('group management commands', () => {
 function createHarness(): {
   router: CommandRouter;
   addCurrentGroup: ReturnType<typeof vi.fn>;
+  syncGroupCommunityMetadata: ReturnType<typeof vi.fn>;
   syncCurrentGroupMembers: ReturnType<typeof vi.fn>;
   attach: ReturnType<typeof vi.fn>;
   markLeft: ReturnType<typeof vi.fn>;
 } {
   const addCurrentGroup = vi.fn(async () => 'scope-1');
+  const syncGroupCommunityMetadata = vi.fn(async () => null);
   const syncCurrentGroupMembers = vi.fn(async () => 0);
   const attach = vi.fn(async () => undefined);
   const markLeft = vi.fn(async () => undefined);
@@ -125,6 +129,7 @@ function createHarness(): {
 
   registerGroupCommands(router, {
     addCurrentGroup,
+    syncGroupCommunityMetadata,
     syncCurrentGroupMembers,
     attach,
     markLeft
@@ -133,6 +138,7 @@ function createHarness(): {
   return {
     router,
     addCurrentGroup,
+    syncGroupCommunityMetadata,
     syncCurrentGroupMembers,
     attach,
     markLeft

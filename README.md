@@ -213,6 +213,8 @@ Groups are modeled as logical scopes, not as hard dependencies on WhatsApp Commu
 
 Use `/gm discover` to cache adapter-known groups, `/gm add-group [chatId]` from a group or private bot-admin chat to enroll it, `/gm leave [chatId]` to mark a group left, `/gm health` to snapshot bot capabilities, and `/gm mode OBSERVE|ASSIST|MANAGE` to set management posture.
 
+When the transport exposes WhatsApp Community metadata, discovery and enrollment persist the observed linked parent, community, and announce flags for inspection. This metadata is intentionally observational: it does not automatically create or reparent logical scopes, because scope hierarchy controls plugin config inheritance, RBAC, language settings, and command authorization.
+
 ## Plugins And Permissions
 
 Each operational plugin has a manifest declaring ID, kind, version, commands, required permissions, required bot capabilities, config schema, dangerous actions, and jobs. Plugin config inherits through the scope tree from parent to child, with more specific scopes overriding parent keys. The platform ships with an empty installed-plugin registry; deployments opt into or provide their own plugins.

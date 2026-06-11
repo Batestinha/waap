@@ -67,7 +67,7 @@ describe('group inspection commands', () => {
     await expect(route(router, '/gm list', privateMessage())).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'Ops Group (120363427548927966@g.us) status=ENROLLED managed=yes ignored=no mode=MANAGE scopes=Ops(scope-1, kind=GROUP_BUNDLE) updated=2026-06-10T01:00:00.000Z'
+        text: 'Ops Group (120363427548927966@g.us) status=ENROLLED managed=yes ignored=no mode=MANAGE community=unknown scopes=Ops(scope-1, kind=GROUP_BUNDLE) updated=2026-06-10T01:00:00.000Z'
       }
     });
     expect(listGroups).toHaveBeenLastCalledWith(undefined);
@@ -122,6 +122,13 @@ describe('group inspection commands', () => {
               botIsMember: true,
               botIsAdmin: false,
               checkedAt: new Date('2026-06-10T02:00:00.000Z')
+            },
+            communityMetadata: {
+              linkedParentChatId: '120363111111111111@g.us',
+              isCommunity: false,
+              isCommunityAnnounce: true,
+              metadataSource: 'chat.groupMetadata',
+              observedAt: new Date('2026-06-10T03:00:00.000Z')
             }
           })
         : null
@@ -142,6 +149,7 @@ describe('group inspection commands', () => {
           'managed=yes',
           'ignored=no',
           'mode=ASSIST',
+          'community=parent=120363111111111111@g.us,isCommunity=false,announce=true,source=chat.groupMetadata,observed=2026-06-10T03:00:00.000Z',
           'scopes=Team(scope-child, kind=SINGLE_GROUP parent=Ops(scope-parent))',
           'createdAt=2026-06-10T00:00:00.000Z',
           'updatedAt=2026-06-10T01:00:00.000Z',
@@ -173,7 +181,7 @@ describe('group inspection commands', () => {
     await expect(route(router, '/gm ignored', privateMessage())).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'Ignored Group (120363427548927966@g.us) status=IGNORED managed=no ignored=yes mode=OBSERVE scopes=none updated=2026-06-10T01:00:00.000Z ignoredReason=not stored'
+        text: 'Ignored Group (120363427548927966@g.us) status=IGNORED managed=no ignored=yes mode=OBSERVE community=unknown scopes=none updated=2026-06-10T01:00:00.000Z ignoredReason=not stored'
       }
     });
 
@@ -225,6 +233,79 @@ describe('group inspection commands', () => {
       statuses: ['DISCOVERED', 'ENROLLED', 'IGNORED', 'LEFT']
     });
   });
+
+  it('persists community metadata while discovering known groups', async () => {
+    const upsertedMetadata: unknown[] = [];
+    const db = {
+      groupRegistry: {
+        upsert: vi.fn(async () => ({ id: 'group-1' }))
+      },
+      groupCommunityMetadata: {
+        upsert: vi.fn(async (input: {
+          create: {
+            linkedParentChatId: string | null;
+            isCommunity: boolean | null;
+            isCommunityAnnounce: boolean | null;
+            metadataSource: string;
+            observedAt: Date;
+          };
+        }) => {
+          upsertedMetadata.push(input);
+          return {
+            linkedParentChatId: input.create.linkedParentChatId,
+            isCommunity: input.create.isCommunity,
+            isCommunityAnnounce: input.create.isCommunityAnnounce,
+            metadataSource: input.create.metadataSource,
+            observedAt: input.create.observedAt
+          };
+        })
+      }
+    };
+    const transport = new MockTransportAdapter(
+      'bot@mock',
+      [{ chatId: GROUP_CHAT_ID, displayName: 'Ops Group' }],
+      [],
+      {},
+      {},
+      {
+        [GROUP_CHAT_ID]: {
+          chatId: GROUP_CHAT_ID,
+          linkedParent: '120363111111111111@g.us',
+          isCommunity: false,
+          isCommunityAnnounce: true,
+          metadataKeys: ['linkedParent', 'isCommunity', 'isCommunityAnnounce'],
+          source: 'chat.groupMetadata',
+          raw: { linkedParent: '120363111111111111@g.us' }
+        }
+      }
+    );
+    const manager = new GroupManager(db as never);
+
+    await expect(manager.discover(transport)).resolves.toEqual([
+      { chatId: GROUP_CHAT_ID, displayName: 'Ops Group' }
+    ]);
+
+    expect(db.groupRegistry.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { chatId: GROUP_CHAT_ID },
+      select: { id: true }
+    }));
+    expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { groupId: 'group-1' },
+      create: expect.objectContaining({
+        groupId: 'group-1',
+        linkedParentChatId: '120363111111111111@g.us',
+        isCommunity: false,
+        isCommunityAnnounce: true,
+        metadataSource: 'chat.groupMetadata',
+        metadataKeysJson: ['linkedParent', 'isCommunity', 'isCommunityAnnounce'],
+        rawJson: { linkedParent: '120363111111111111@g.us' }
+      }),
+      update: expect.objectContaining({
+        linkedParentChatId: '120363111111111111@g.us'
+      })
+    }));
+    expect(upsertedMetadata).toHaveLength(1);
+  });
 });
 
 function groupRouter(overrides: Partial<GroupManager>): CommandRouter {
@@ -272,6 +353,7 @@ function groupSummary(input: Partial<GroupInspectionSummary>): GroupInspectionSu
     scopes: input.scopes ?? [],
     createdAt: input.createdAt ?? new Date('2026-06-10T00:00:00.000Z'),
     updatedAt: input.updatedAt ?? new Date('2026-06-10T01:00:00.000Z'),
+    ...(input.communityMetadata ? { communityMetadata: input.communityMetadata } : {}),
     ...(input.latestCapability ? { latestCapability: input.latestCapability } : {})
   };
 }
@@ -300,6 +382,7 @@ function groupRecord(input: {
         }
       }
     ],
+    communityMetadata: null,
     capabilitySnapshots: []
   };
 }

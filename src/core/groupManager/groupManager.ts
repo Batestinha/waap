@@ -1,10 +1,11 @@
 import { EnrollmentStatus, ManagementMode, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import type { GroupCapabilities, KnownGroup, TransportAdapter } from '../../wa/transportTypes';
+import type { GroupCapabilities, GroupMetadataSnapshot, KnownGroup, TransportAdapter } from '../../wa/transportTypes';
 import { IdentityRepository } from '../ownerManager/identityRepository';
 import { IdentityAccessService } from '../../authz/accessPlanes';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
+import { logger } from '../../logger';
 
 export const GROUP_ENROLLMENT_STATUSES = Object.values(EnrollmentStatus);
 
@@ -26,6 +27,26 @@ const groupInspectionInclude = Prisma.validator<Prisma.GroupRegistryInclude>()({
   capabilitySnapshots: {
     take: 1,
     orderBy: { checkedAt: 'desc' }
+  },
+  communityMetadata: true
+});
+
+const groupCommunityMetadataSelect = Prisma.validator<Prisma.GroupCommunityMetadataSelect>()({
+  linkedParentChatId: true,
+  isCommunity: true,
+  isCommunityAnnounce: true,
+  metadataSource: true,
+  observedAt: true
+});
+
+type GroupCommunityMetadataRecord = Prisma.GroupCommunityMetadataGetPayload<{
+  select: typeof groupCommunityMetadataSelect;
+}>;
+
+const groupCommunityMetadataUpsertSelect = Prisma.validator<Prisma.GroupRegistrySelect>()({
+  id: true,
+  communityMetadata: {
+    select: groupCommunityMetadataSelect
   }
 });
 
@@ -49,6 +70,14 @@ export interface GroupCapabilitySummary {
   checkedAt: Date;
 }
 
+export interface GroupCommunityMetadataSummary {
+  linkedParentChatId?: string | undefined;
+  isCommunity?: boolean | undefined;
+  isCommunityAnnounce?: boolean | undefined;
+  metadataSource: string;
+  observedAt: Date;
+}
+
 export interface GroupInspectionSummary {
   id: string;
   chatId: string;
@@ -58,6 +87,7 @@ export interface GroupInspectionSummary {
   scopes: GroupScopeSummary[];
   createdAt: Date;
   updatedAt: Date;
+  communityMetadata?: GroupCommunityMetadataSummary | undefined;
   latestCapability?: GroupCapabilitySummary | undefined;
 }
 
@@ -233,7 +263,7 @@ export class GroupManager {
   async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
     const groups = await transport.getKnownGroups();
     for (const group of groups) {
-      await this.db.groupRegistry.upsert({
+      const record = await this.db.groupRegistry.upsert({
         where: { chatId: group.chatId },
         create: {
           chatId: group.chatId,
@@ -242,8 +272,10 @@ export class GroupManager {
         },
         update: {
           displayName: group.displayName
-        }
+        },
+        select: { id: true }
       });
+      await this.syncGroupCommunityMetadataByGroupId(record.id, group.chatId, transport);
     }
     return groups;
   }
@@ -283,6 +315,20 @@ export class GroupManager {
       targetJson: { chatId }
     });
     return scope.id;
+  }
+
+  async syncGroupCommunityMetadata(
+    chatId: string,
+    transport: TransportAdapter
+  ): Promise<GroupCommunityMetadataSummary | null> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: { chatId },
+      select: groupCommunityMetadataUpsertSelect
+    });
+    if (!group) {
+      return null;
+    }
+    return this.syncGroupCommunityMetadataByGroupId(group.id, chatId, transport);
   }
 
   async newScope(actorWid: string, kind: ScopeKind, name: string): Promise<string> {
@@ -365,6 +411,26 @@ export class GroupManager {
     return this.access.syncManagedGroupParticipants(chatId, participants);
   }
 
+  private async syncGroupCommunityMetadataByGroupId(
+    groupId: string,
+    chatId: string,
+    transport: TransportAdapter
+  ): Promise<GroupCommunityMetadataSummary | null> {
+    try {
+      const snapshot = await transport.getGroupMetadataSnapshot(chatId);
+      const communityMetadata = await this.db.groupCommunityMetadata.upsert({
+        where: { groupId },
+        create: groupCommunityMetadataData(groupId, snapshot),
+        update: groupCommunityMetadataData(groupId, snapshot),
+        select: groupCommunityMetadataSelect
+      });
+      return toGroupCommunityMetadataSummary(communityMetadata);
+    } catch (error) {
+      logger.debug({ error, chatId }, 'Unable to sync group community metadata');
+      return null;
+    }
+  }
+
   private async resolveListFilter(filterInput?: string | undefined): Promise<
     | { ok: true; filter?: { kind: 'status'; status: EnrollmentStatus } | { kind: 'scope'; scopeId: string } | undefined }
     | { ok: false; filter: string; statuses: string[] }
@@ -445,6 +511,9 @@ function toGroupInspectionSummary(group: GroupInspectionRecord): GroupInspection
     })).sort(compareScopes),
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
+    ...(group.communityMetadata
+      ? { communityMetadata: toGroupCommunityMetadataSummary(group.communityMetadata) }
+      : {}),
     ...(latestCapability
       ? {
           latestCapability: {
@@ -454,6 +523,31 @@ function toGroupInspectionSummary(group: GroupInspectionRecord): GroupInspection
           }
         }
       : {})
+  };
+}
+
+function groupCommunityMetadataData(groupId: string, snapshot: GroupMetadataSnapshot): Prisma.GroupCommunityMetadataUncheckedCreateInput {
+  return {
+    groupId,
+    linkedParentChatId: snapshot.linkedParent ?? null,
+    isCommunity: snapshot.isCommunity ?? null,
+    isCommunityAnnounce: snapshot.isCommunityAnnounce ?? null,
+    metadataSource: snapshot.source,
+    metadataKeysJson: snapshot.metadataKeys,
+    rawJson: snapshot.raw === undefined || snapshot.raw === null ? Prisma.JsonNull : snapshot.raw,
+    observedAt: new Date()
+  };
+}
+
+function toGroupCommunityMetadataSummary(
+  metadata: GroupCommunityMetadataRecord
+): GroupCommunityMetadataSummary {
+  return {
+    linkedParentChatId: metadata.linkedParentChatId ?? undefined,
+    isCommunity: metadata.isCommunity ?? undefined,
+    isCommunityAnnounce: metadata.isCommunityAnnounce ?? undefined,
+    metadataSource: metadata.metadataSource,
+    observedAt: metadata.observedAt
   };
 }
 

@@ -273,12 +273,30 @@ model GroupRegistry {
   createdAt             DateTime                  @default(now())
   updatedAt             DateTime                  @updatedAt
   scopes                ScopeGroup[]
+  communityMetadata     GroupCommunityMetadata?
   capabilitySnapshots   GroupCapabilitySnapshot[]
   auditLogs             AuditLog[]
   accessRecords         IdentityAccessRecord[]
 
   @@index([enrollmentStatus])
   @@index([managementMode])
+}
+
+model GroupCommunityMetadata {
+  id                  String        @id @default(cuid())
+  groupId             String        @unique
+  linkedParentChatId  String?
+  isCommunity         Boolean?
+  isCommunityAnnounce Boolean?
+  metadataSource      String
+  metadataKeysJson    Json
+  rawJson             Json?
+  observedAt          DateTime      @default(now())
+  group               GroupRegistry @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([linkedParentChatId])
+  @@index([isCommunity])
+  @@index([isCommunityAnnounce])
 }
 
 model IdentityAccessRecord {

@@ -97,6 +97,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       };
     }
     const scopeId = await groups.addCurrentGroup(message.senderWid, target.chatId);
+    await groups.syncGroupCommunityMetadata(target.chatId, transport);
     await groups.syncCurrentGroupMembers(target.chatId, transport);
     return { handled: true, text: t('core.group.enrolled', { scopeId }) };
   });
@@ -410,6 +411,7 @@ function formatGroupRow(group: GroupInspectionSummary): string {
     `managed=${group.enrollmentStatus === 'ENROLLED' ? 'yes' : 'no'}`,
     `ignored=${group.enrollmentStatus === 'IGNORED' ? 'yes' : 'no'}`,
     `mode=${group.managementMode}`,
+    `community=${formatCommunityInline(group)}`,
     `scopes=${formatScopesInline(group.scopes)}`,
     `updated=${group.updatedAt.toISOString()}`
   ].join(' ');
@@ -423,6 +425,7 @@ function formatGroupStatus(group: GroupInspectionSummary): string {
     `managed=${group.enrollmentStatus === 'ENROLLED' ? 'yes' : 'no'}`,
     `ignored=${group.enrollmentStatus === 'IGNORED' ? 'yes' : 'no'}`,
     `mode=${group.managementMode}`,
+    `community=${formatCommunityInline(group)}`,
     `scopes=${formatScopesInline(group.scopes)}`,
     `createdAt=${group.createdAt.toISOString()}`,
     `updatedAt=${group.updatedAt.toISOString()}`,
@@ -490,4 +493,18 @@ function formatScopesInline(scopes: GroupScopeSummary[]): string {
   });
   const hiddenCount = scopes.length - visible.length;
   return hiddenCount > 0 ? `${visible.join(', ')} +${hiddenCount} more` : visible.join(', ');
+}
+
+function formatCommunityInline(group: GroupInspectionSummary): string {
+  const metadata = group.communityMetadata;
+  if (!metadata || metadata.metadataSource === 'not-found') {
+    return 'unknown';
+  }
+  return [
+    metadata.linkedParentChatId ? `parent=${metadata.linkedParentChatId}` : 'parent=none',
+    metadata.isCommunity !== undefined ? `isCommunity=${metadata.isCommunity}` : undefined,
+    metadata.isCommunityAnnounce !== undefined ? `announce=${metadata.isCommunityAnnounce}` : undefined,
+    `source=${metadata.metadataSource}`,
+    `observed=${metadata.observedAt.toISOString()}`
+  ].filter(Boolean).join(',');
 }
