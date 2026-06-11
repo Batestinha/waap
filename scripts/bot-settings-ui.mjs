@@ -10,6 +10,8 @@ import {
   getPidFileState,
   isPidAlive,
   isAppHealthResponding,
+  isDatabasePortListening,
+  isLocalDatabaseUrl,
   parseBoolean,
   parsePort,
   parsePositiveInt,
@@ -37,6 +39,10 @@ const logLimit = 500;
 const gracefulStopMs = 5000;
 const terminateStopMs = 2500;
 const killStopMs = 1000;
+const migrationRecoveryServices = ['postgres', 'redis'];
+const databasePreflightTimeoutMs = 500;
+const databaseStartupTimeoutMs = 30000;
+const databaseStartupPollMs = 1000;
 const managed = new Map();
 const launcherLogs = [];
 let shuttingDown = false;
@@ -316,8 +322,80 @@ async function startBot(envFile) {
   runtime.generation = generation;
   runtime.exit = null;
   runtime.startedAt = new Date().toISOString();
+  await preflightDatabaseThenRunMigration(envFile, metadata, childEnv, generation);
+}
+
+async function preflightDatabaseThenRunMigration(envFile, metadata, childEnv, generation) {
+  const runtime = ensureRuntime(envFile);
+  if (!isLocalDatabaseUrl(childEnv.DATABASE_URL)) {
+    runMigrationThenBot(envFile, metadata, childEnv, generation);
+    return;
+  }
+
+  const listening = await isDatabasePortListening({
+    databaseUrl: childEnv.DATABASE_URL,
+    timeoutMs: databasePreflightTimeoutMs
+  });
+  if (generation !== runtime.generation) {
+    runtime.startedAt = null;
+    return;
+  }
+  if (listening) {
+    appendInstanceLog(envFile, 'Database preflight passed; local database port is listening.');
+    runMigrationThenBot(envFile, metadata, childEnv, generation);
+    return;
+  }
+
+  appendInstanceLog(
+    envFile,
+    `Database preflight failed; starting Docker services before migrations: ${migrationRecoveryServices.join(', ')}.`
+  );
+  runDockerManagedProcess(envFile, 'database preflight', ['compose', 'up', '-d', ...migrationRecoveryServices], childEnv, generation, async (dockerCode) => {
+    const currentRuntime = ensureRuntime(envFile);
+    if (generation !== currentRuntime.generation) {
+      currentRuntime.startedAt = null;
+      return;
+    }
+    if (dockerCode !== 0) {
+      currentRuntime.startedAt = null;
+      return;
+    }
+    const ready = await waitForDatabasePort(childEnv.DATABASE_URL);
+    if (generation !== currentRuntime.generation) {
+      currentRuntime.startedAt = null;
+      return;
+    }
+    if (!ready) {
+      currentRuntime.startedAt = null;
+      appendInstanceLog(envFile, `Database did not start listening within ${databaseStartupTimeoutMs}ms.`);
+      return;
+    }
+    appendInstanceLog(envFile, 'Database is listening; applying migrations.');
+    runMigrationThenBot(envFile, metadata, childEnv, generation);
+  });
+}
+
+async function waitForDatabasePort(databaseUrl) {
+  const deadline = Date.now() + databaseStartupTimeoutMs;
+  while (Date.now() <= deadline) {
+    if (await isDatabasePortListening({ databaseUrl, timeoutMs: databasePreflightTimeoutMs })) {
+      return true;
+    }
+    await sleep(databaseStartupPollMs);
+  }
+  return false;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function runMigrationThenBot(envFile, metadata, childEnv, generation) {
   appendInstanceLog(envFile, 'Applying database migrations before starting the bot.');
   runNpmManagedProcess(envFile, 'migration', ['run', 'prisma:migrate'], childEnv, generation, async (code) => {
+    const runtime = ensureRuntime(envFile);
     if (generation !== runtime.generation) {
       runtime.startedAt = null;
       return;
@@ -424,6 +502,18 @@ function runNpmManagedProcess(envFile, label, args, childEnv, generation, onExit
     envFile,
     label,
     { command, args, display: `npm ${args.join(' ')}` },
+    childEnv,
+    generation,
+    onExit
+  );
+}
+
+function runDockerManagedProcess(envFile, label, args, childEnv, generation, onExit) {
+  const command = process.platform === 'win32' ? 'docker.exe' : 'docker';
+  runManagedProcess(
+    envFile,
+    label,
+    { command, args, display: `docker ${args.join(' ')}` },
     childEnv,
     generation,
     onExit

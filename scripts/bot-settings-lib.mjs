@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { createConnection as netCreateConnection } from 'node:net';
 import path from 'node:path';
 import dotenv from 'dotenv';
 
@@ -146,6 +147,59 @@ export function resolveBotRunCommand(repoRoot, platform = process.platform) {
     args: ['src/app.ts'],
     display: `${relativeCommand} src/app.ts`
   };
+}
+
+export function isLocalDatabaseUrl(databaseUrl) {
+  const target = parseDatabaseTcpTarget(databaseUrl);
+  return Boolean(target && ['localhost', '127.0.0.1', '::1'].includes(target.host));
+}
+
+export function parseDatabaseTcpTarget(databaseUrl) {
+  if (!databaseUrl) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(databaseUrl);
+    const host = parsed.hostname.replace(/^\[|\]$/g, '');
+    const defaultPort = parsed.protocol.startsWith('postgres') ? 5432 : null;
+    const port = parsed.port ? Number.parseInt(parsed.port, 10) : defaultPort;
+    if (!host || !Number.isInteger(port) || port <= 0 || port > 65535) {
+      return null;
+    }
+    return { host, port };
+  } catch {
+    return null;
+  }
+}
+
+export function isDatabasePortListening({
+  databaseUrl,
+  timeoutMs = 500,
+  createConnection = netCreateConnection
+}) {
+  const target = parseDatabaseTcpTarget(databaseUrl);
+  if (!target) {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    const socket = createConnection(target);
+    let settled = false;
+    const finish = (result) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      socket.destroy();
+      resolve(result);
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
 }
 
 export function readPidFile(pidPath) {

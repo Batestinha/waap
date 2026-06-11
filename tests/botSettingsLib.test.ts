@@ -93,6 +93,38 @@ describe('bot settings wrapper helpers', () => {
     });
   });
 
+  it('parses local database URLs for preflight checks', () => {
+    expect(lib.parseDatabaseTcpTarget('postgresql://wa_bot:wa_bot@localhost:5432/wa_bot?schema=public')).toEqual({
+      host: 'localhost',
+      port: 5432
+    });
+    expect(lib.isLocalDatabaseUrl('postgresql://wa_bot:wa_bot@127.0.0.1/wa_bot')).toBe(true);
+  });
+
+  it('does not preflight remote database URLs as local services', () => {
+    expect(lib.isLocalDatabaseUrl('postgresql://wa_bot:wa_bot@db.example.com:5432/wa_bot?schema=public')).toBe(false);
+  });
+
+  it('detects whether the database port is listening', async () => {
+    const socket = new EventEmitter() as EventEmitter & {
+      destroy: () => void;
+      setTimeout: (timeoutMs: number) => void;
+    };
+    socket.destroy = vi.fn();
+    socket.setTimeout = vi.fn();
+    const createConnection = vi.fn(() => socket);
+
+    const result = lib.isDatabasePortListening({
+      databaseUrl: 'postgresql://wa_bot:wa_bot@localhost:5432/wa_bot?schema=public',
+      createConnection
+    });
+    socket.emit('connect');
+
+    await expect(result).resolves.toBe(true);
+    expect(createConnection).toHaveBeenCalledWith({ host: 'localhost', port: 5432 });
+    expect(socket.destroy).toHaveBeenCalled();
+  });
+
   it('signals only the selected pid or its process group', () => {
     const kill = vi.fn((_target, _signal) => undefined);
 
