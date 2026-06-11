@@ -215,6 +215,8 @@ Use `/gm discover` to cache adapter-known groups, `/gm add-group [chatId]` from 
 
 When the transport exposes WhatsApp Community metadata, discovery and enrollment persist the observed linked parent, community, and announce flags for inspection. This metadata is intentionally observational: it does not automatically create or reparent logical scopes, because scope hierarchy controls plugin config inheritance, RBAC, language settings, and command authorization.
 
+Bot-wide runtime policy flags live in the durable `BotSetting` table as JSON values. The reserved key `groups.communityInheritance.enabled` stores the global default for future WhatsApp Community inheritance behavior; per-group overrides should layer on top of that default rather than replacing this table.
+
 ## Plugins And Permissions
 
 Each operational plugin has a manifest declaring ID, kind, version, commands, required permissions, required bot capabilities, config schema, dangerous actions, and jobs. Plugin config inherits through the scope tree from parent to child, with more specific scopes overriding parent keys. The platform ships with an empty installed-plugin registry; deployments opt into or provide their own plugins.
