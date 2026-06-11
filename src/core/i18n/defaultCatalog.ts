@@ -11,6 +11,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'guard.groupOnly': 'Use this command in a managed group.',
   'guard.managedGroupOnly': 'This command only works in a managed group.',
   'guard.commandPlaneUnauthorized': 'Not authorized for this command plane.',
+  'guard.principalUnauthorized': 'Not authorized for this command.',
   'guard.pluginDisabled': 'Plugin {pluginId} is disabled in this scope.',
   'guard.botCapabilityMissing': 'Bot lacks required capability: {capability}.',
   'guard.rateLimitExceeded': 'Rate limit exceeded for this action. Try again in {retryAfterSeconds}s.',

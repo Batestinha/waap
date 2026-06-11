@@ -1,10 +1,10 @@
-import { EnrollmentStatus, PermissionEffect, type PrismaClient } from '@prisma/client';
+import { EnrollmentStatus, PermissionEffect, SubownerStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { PolicyEngine } from '../authz/policyEngine';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { actorIdentityWids } from '../identity/messageActor';
 import type { CommandContext } from './commandRouter';
-import type { ResolvedCommandMetadata } from './commandMetadata';
+import type { CommandPrincipal, ResolvedCommandMetadata } from './commandMetadata';
 import { ActionRateLimiter } from '../security/actionRateLimiter';
 import type { GroupCapabilities } from '../wa/transportTypes';
 
@@ -61,6 +61,13 @@ export class CommandGuard {
       );
       if (!hasPlane) {
         return { allowed: false, reason: context.t('core.guard.commandPlaneUnauthorized') };
+      }
+    }
+
+    if (metadata.requiredPrincipal) {
+      const allowedByPrincipal = await this.hasAnyRequiredPrincipal(context, metadata.requiredPrincipal, scopeId, resolved.groupId);
+      if (!allowedByPrincipal) {
+        return { allowed: false, reason: context.t('core.guard.principalUnauthorized') };
       }
     }
 
@@ -133,6 +140,54 @@ export class CommandGuard {
       }
     }
     return false;
+  }
+
+  private async hasAnyRequiredPrincipal(
+    context: CommandContext,
+    requiredPrincipal: CommandPrincipal | readonly CommandPrincipal[],
+    scopeId: string | undefined,
+    groupId: string | undefined
+  ): Promise<boolean> {
+    const principals = Array.isArray(requiredPrincipal) ? requiredPrincipal : [requiredPrincipal];
+    for (const principal of principals) {
+      if (await this.hasPrincipal(context, principal, scopeId, groupId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async hasPrincipal(
+    context: CommandContext,
+    principal: CommandPrincipal,
+    scopeId: string | undefined,
+    groupId: string | undefined
+  ): Promise<boolean> {
+    const actorWids = actorIdentityWids(context.actor ?? context.message.senderWid);
+    if (actorWids.length === 0) {
+      return false;
+    }
+
+    switch (principal) {
+      case 'bot_admin':
+        return this.anyActorWid(context, (wid) =>
+          this.access.hasPlane({ wid, plane: 'bot_admin', scopeId, groupId })
+        );
+      case 'bound_owner':
+        return Boolean(await this.db.botInstance.findFirst({ where: { boundWid: { in: actorWids } } }));
+      case 'active_subowner': {
+        const identity = await this.db.waIdentity.findFirst({
+          where: {
+            OR: [
+              { wid: { in: actorWids } },
+              { aliases: { some: { wid: { in: actorWids } } } }
+            ]
+          },
+          include: { subowner: true }
+        });
+        return identity?.subowner?.status === SubownerStatus.ACTIVE;
+      }
+    }
   }
 
   private async resolveBotCapabilities(

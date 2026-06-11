@@ -4,11 +4,13 @@ import type { SubownerManager } from './subownerManager';
 
 export function registerSubownerCommands(router: CommandRouter, subownerManager: SubownerManager): void {
   const userLabels = new UserLabelService();
+  const subownerPrincipal = 'active_subowner' as const;
 
   router.register('so', 'list', {
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
+    requiredPrincipal: subownerPrincipal,
     auditAction: 'subowner.list',
     help: {
       familyKey: 'core.help.family.subowners',
@@ -35,6 +37,7 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
+    requiredPrincipal: subownerPrincipal,
     auditAction: 'subowner.revoked',
     dangerous: true,
     help: {
@@ -63,6 +66,7 @@ export function registerSubownerCommands(router: CommandRouter, subownerManager:
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
+    requiredPrincipal: subownerPrincipal,
     auditAction: 'subowner.audit',
     help: {
       familyKey: 'core.help.family.subowners',

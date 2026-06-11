@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AccessPlane } from '../src/authz/accessPlanes';
 import type { KnownAccountType } from '../src/authz/knownAccounts';
-import { resolveCommandMetadata, type CommandMetadata } from '../src/router/commandMetadata';
+import { resolveCommandMetadata, type CommandMetadata, type CommandPrincipal } from '../src/router/commandMetadata';
 import type { RegisteredCommand } from '../src/router/commandRouter';
 import { buildHelpMessages } from '../src/router/help';
 import type { TranslateFn } from '../src/core/i18n';
@@ -45,6 +45,7 @@ const commands = [
   command('om', 'list', {
     plane: 'bot_admin',
     requiredAccessPlane: 'bot_admin',
+    requiredPrincipal: 'bound_owner',
     help: {
       familyKey: 'test.family.ownerManagement',
       familyOrder: 20,
@@ -121,8 +122,12 @@ const messages: Record<string, string> = {
 
 const t: TranslateFn = (key) => messages[key] ?? key;
 
-function helpFor(knownType: KnownAccountType, accessPlanes: AccessPlane[]): string[] {
-  return buildHelpMessages(commands, { knownType, accessPlanes }, t);
+function helpFor(
+  knownType: KnownAccountType,
+  accessPlanes: AccessPlane[],
+  principals: CommandPrincipal[] = []
+): string[] {
+  return buildHelpMessages(commands, { knownType, accessPlanes, principals }, t);
 }
 
 describe('help renderer', () => {
@@ -148,8 +153,15 @@ describe('help renderer', () => {
     ]);
   });
 
-  it('includes bot-admin command families for bot admins', () => {
+  it('hides principal-specific bot-admin commands from generic bot admins', () => {
     expect(helpFor('bot_admin', ['bot_admin'])).toEqual([
+      'Owner onboarding\n1. /om new-owner - Ask the owner to approve new subowner access.',
+      'Access\n2. /whoami - Show your WhatsApp ID and current access classification.\n3. /am me - Show your known type, access planes, and contact state.'
+    ]);
+  });
+
+  it('includes principal-specific bot-admin command families for bound owners', () => {
+    expect(helpFor('bot_admin', ['bot_admin'], ['bound_owner'])).toEqual([
       'Owner onboarding\n1. /om new-owner - Ask the owner to approve new subowner access.',
       'Owner management\n2. /om list - List owner state.',
       'Access\n3. /whoami - Show your WhatsApp ID and current access classification.\n4. /am me - Show your known type, access planes, and contact state.'

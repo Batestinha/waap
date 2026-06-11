@@ -16,6 +16,7 @@ export function registerOwnerCommands(
   onDecisionPollLock: DecisionPollLockHandler
 ): void {
   const userLabels = new UserLabelService();
+  const ownerDecisionPrincipals = ['bound_owner', 'active_subowner'] as const;
 
   router.register('om', 'new-owner', {
     plane: 'system',
@@ -95,6 +96,7 @@ export function registerOwnerCommands(
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
+    requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.new_owner_session.accepted',
     dangerous: true,
     help: {
@@ -132,6 +134,7 @@ export function registerOwnerCommands(
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
+    requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.new_owner_session.refused',
     dangerous: true,
     help: {
@@ -169,6 +172,7 @@ export function registerOwnerCommands(
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
+    requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.new_owner_session.blocked',
     dangerous: true,
     help: {
@@ -206,6 +210,7 @@ export function registerOwnerCommands(
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
+    requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.new_owner_requester.unblocked',
     help: {
       familyKey: 'core.help.family.ownerManagement',
@@ -228,6 +233,7 @@ export function registerOwnerCommands(
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
+    requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.list',
     help: {
       familyKey: 'core.help.family.ownerManagement',
@@ -245,6 +251,7 @@ export function registerOwnerCommands(
     plane: 'bot_admin',
     interaction: 'private_same_chat',
     requiredAccessPlane: 'bot_admin',
+    requiredPrincipal: 'bound_owner',
     auditAction: 'owner.subowner.revoked',
     dangerous: true,
     help: {

@@ -4,10 +4,12 @@ import { IdentityAccessService, type AccessPlane } from '../authz/accessPlanes';
 import { KnownAccountService, type KnownAccountClassification, type KnownAccountType } from '../authz/knownAccounts';
 import type { CommandContext, CommandResult, CommandRouter, RegisteredCommand } from './commandRouter';
 import type { TranslateFn } from '../core/i18n';
+import type { CommandPrincipal } from './commandMetadata';
 
 interface HelpVisibility {
   classification: KnownAccountClassification;
   accessPlanes: AccessPlane[];
+  principals: CommandPrincipal[];
   unavailableReason?: string | undefined;
 }
 
@@ -36,7 +38,7 @@ export function registerHelpCommand(router: CommandRouter, options: HelpCommandO
 
 export function buildHelpMessages(
   commands: RegisteredCommand[],
-  audience: { knownType?: KnownAccountType | undefined; accessPlanes: AccessPlane[] },
+  audience: { knownType?: KnownAccountType | undefined; accessPlanes: AccessPlane[]; principals?: CommandPrincipal[] | undefined },
   t: TranslateFn
 ): string[] {
   const visibleCommands = commands
@@ -81,7 +83,7 @@ export function buildHelpMessages(
 
 function isCommandVisibleInHelp(
   command: RegisteredCommand,
-  audience: { knownType?: KnownAccountType | undefined; accessPlanes: AccessPlane[] }
+  audience: { knownType?: KnownAccountType | undefined; accessPlanes: AccessPlane[]; principals?: CommandPrincipal[] | undefined }
 ): boolean {
   const help = command.metadata.help;
   if (!help || help.hidden) {
@@ -93,6 +95,10 @@ function isCommandVisibleInHelp(
   }
 
   if (audience.knownType === 'bot_contact') {
+    return false;
+  }
+
+  if (!hasRequiredPrincipal(command.metadata.requiredPrincipal, audience)) {
     return false;
   }
 
@@ -115,6 +121,21 @@ function isCommandVisibleInHelp(
     case undefined:
       return command.metadata.plane === 'bot_admin' ? hasBotAdmin : hasGroupMember;
   }
+}
+
+function hasRequiredPrincipal(
+  requiredPrincipal: CommandPrincipal | readonly CommandPrincipal[] | undefined,
+  audience: { accessPlanes: AccessPlane[]; principals?: CommandPrincipal[] | undefined }
+): boolean {
+  if (!requiredPrincipal) {
+    return true;
+  }
+  const required = Array.isArray(requiredPrincipal) ? requiredPrincipal : [requiredPrincipal];
+  const principals = new Set(audience.principals ?? []);
+  if (audience.accessPlanes.includes('bot_admin')) {
+    principals.add('bot_admin');
+  }
+  return required.some((principal) => principals.has(principal));
 }
 
 function compareHelpCommands(left: RegisteredCommand, right: RegisteredCommand): number {
@@ -162,7 +183,8 @@ class HelpCommand {
 
     const messages = buildHelpMessages(this.router.listCommands(), {
       knownType: visibility.classification.type,
-      accessPlanes: visibility.accessPlanes
+      accessPlanes: visibility.accessPlanes,
+      principals: visibility.principals
     }, context.t);
     return {
       handled: true,
@@ -178,7 +200,8 @@ class HelpCommand {
       const classification = await this.classifyActor(context);
       return {
         classification,
-        accessPlanes: classification.accessPlanes
+        accessPlanes: classification.accessPlanes,
+        principals: await this.resolvePrincipals(context, classification.accessPlanes)
       };
     }
 
@@ -192,6 +215,7 @@ class HelpCommand {
       return {
         classification,
         accessPlanes: [],
+        principals: await this.resolvePrincipals(context, classification.accessPlanes),
         unavailableReason: classification.known
           ? context.t('core.help.unavailableInGroup')
           : undefined
@@ -208,7 +232,8 @@ class HelpCommand {
 
     return {
       classification,
-      accessPlanes: classification.accessPlanes
+      accessPlanes: classification.accessPlanes,
+      principals: await this.resolvePrincipals(context, classification.accessPlanes)
     };
   }
 
@@ -243,6 +268,30 @@ class HelpCommand {
       wid: context.message.senderWid,
       chatId: context.message.chatId
     });
+  }
+
+  private async resolvePrincipals(context: CommandContext, accessPlanes: AccessPlane[]): Promise<CommandPrincipal[]> {
+    const aliases = context.actor?.aliases ?? [context.message.senderWid];
+    const principals = new Set<CommandPrincipal>();
+    if (accessPlanes.includes('bot_admin')) {
+      principals.add('bot_admin');
+    }
+    if (await this.db.botInstance.findFirst({ where: { boundWid: { in: aliases } } })) {
+      principals.add('bound_owner');
+    }
+    const identity = await this.db.waIdentity.findFirst({
+      where: {
+        OR: [
+          { wid: { in: aliases } },
+          { aliases: { some: { wid: { in: aliases } } } }
+        ]
+      },
+      include: { subowner: true }
+    });
+    if (identity?.subowner?.status === 'ACTIVE') {
+      principals.add('active_subowner');
+    }
+    return [...principals];
   }
 }
 

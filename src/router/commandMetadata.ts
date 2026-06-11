@@ -3,6 +3,7 @@ import type { KnownAccountType } from '../authz/knownAccounts';
 
 export type CommandPlane = 'bot_admin' | 'group_operation' | 'system';
 export type InvocationMode = 'private_only' | 'group_only' | 'either';
+export type CommandPrincipal = 'bot_admin' | 'bound_owner' | 'active_subowner';
 export type ConversationMode =
   | 'same_chat'
   | 'private_chat'
@@ -68,6 +69,7 @@ export interface CommandMetadata {
   pluginId?: string | undefined;
   permission?: string | undefined;
   requiredAccessPlane?: AccessPlane | undefined;
+  requiredPrincipal?: CommandPrincipal | readonly CommandPrincipal[] | undefined;
   requiresManagedGroup?: boolean | undefined;
   requiredBotCapabilities?: string[] | undefined;
   auditAction?: string | undefined;
