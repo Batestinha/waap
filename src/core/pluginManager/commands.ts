@@ -1,7 +1,8 @@
 import type { CommandRouter } from '../../router/commandRouter';
-import type { PluginManager } from './pluginManager';
+import type { PluginConfigMutationResult, PluginManager } from './pluginManager';
 import type { PermissionManager } from '../permissionManager/permissionManager';
 import { validatePluginManifest } from '../../plugins/pluginManifest';
+import type { TranslateFn } from '../i18n';
 
 function parseKeyValueArgs(args: string[]): Record<string, unknown> {
   const parsed: Record<string, unknown> = {};
@@ -117,6 +118,53 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     return { handled: true, text: t('core.plugin.configured', { pluginId, scopeId: effectiveScopeId }) };
   });
 
+  router.register('plugin', 'config-unset', {
+    ...admin,
+    permission: 'plugin.configure',
+    auditAction: 'plugin.config.unset',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 45,
+      usage: '/plugin config-unset plugin.id key',
+      descriptionKey: 'core.help.description.pluginConfigUnset'
+    }
+  }, async ({ command, message, scopeId, t }) => {
+    const pluginId = command.args[0];
+    const key = command.args[1];
+    if (!pluginId || !key) {
+      return { handled: true, text: t('core.plugin.usageConfigUnset') };
+    }
+    const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
+    const result = await plugins.unsetConfig(pluginId, effectiveScopeId, key, message.senderWid);
+    return { handled: true, text: formatPluginConfigMutation(result, t) };
+  });
+
+  router.register('plugin', 'config-reset', {
+    ...admin,
+    permission: 'plugin.configure',
+    auditAction: 'plugin.config.reset',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 46,
+      usage: '/plugin config-reset plugin.id',
+      descriptionKey: 'core.help.description.pluginConfigReset'
+    }
+  }, async ({ command, message, scopeId, t }) => {
+    const pluginId = command.args[0];
+    if (!pluginId) {
+      return { handled: true, text: t('core.plugin.usageConfigReset') };
+    }
+    const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
+    const result = await plugins.resetConfig(pluginId, effectiveScopeId, message.senderWid);
+    return { handled: true, text: formatPluginConfigMutation(result, t) };
+  });
+
   router.register('plugin', 'status', {
     ...admin,
     help: {
@@ -181,4 +229,47 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const pluginId = command.args[0];
     return { handled: true, text: pluginId ? plugins.explain(pluginId) : t('core.plugin.usageExplain') };
   });
+}
+
+function formatPluginConfigMutation(result: PluginConfigMutationResult, t: TranslateFn): string {
+  switch (result.kind) {
+    case 'unknown-plugin':
+      return t('core.plugin.unknown', { pluginId: result.pluginId });
+    case 'unknown-key':
+      return t('core.plugin.unknownConfigKey', {
+        pluginId: result.pluginId,
+        key: result.key,
+        keys: result.knownKeys.join(', ') || 'none'
+      });
+    case 'invalid-config':
+      return t('core.plugin.configInvalidAfterReset', {
+        pluginId: result.pluginId,
+        reason: result.reason
+      });
+    case 'noop':
+      if (result.reason === 'key-not-set') {
+        return t('core.plugin.configUnsetNoop', {
+          pluginId: result.pluginId,
+          key: result.key ?? '',
+          scopeId: result.scopeId
+        });
+      }
+      return t('core.plugin.configResetNoop', {
+        pluginId: result.pluginId,
+        scopeId: result.scopeId
+      });
+    case 'updated':
+      if (result.removedKey) {
+        return t('core.plugin.configUnset', {
+          pluginId: result.pluginId,
+          key: result.removedKey,
+          scopeId: result.scopeId
+        });
+      }
+      return t('core.plugin.configReset', {
+        pluginId: result.pluginId,
+        removedKeys: result.removedKeys,
+        scopeId: result.scopeId
+      });
+  }
 }

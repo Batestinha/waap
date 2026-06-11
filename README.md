@@ -95,7 +95,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 - `/so list`, `/so revoke`, `/so audit`
 - `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`
 - `/scope list`, `/scope show`, `/scope tree`
-- `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin status`, `/plugin test`, `/plugin explain`
+- `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, `/plugin status`, `/plugin test`, `/plugin explain`
 - `/language list`, `/language install`, `/language validate`, `/language enable`, `/language disable`, `/language set`, `/language status`
 - `/pm roles`, `/pm grant`, `/pm revoke`, `/pm allow`, `/pm deny`, `/pm clear-override`, `/pm assignments`, `/pm overrides`, `/pm effective`, `/pm matrix`, `/pm who-can`, `/pm why`, `/pm simulate`
 <!-- runtime-command-list:end -->
@@ -105,6 +105,8 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 `/gm list`, `/gm status`, `/gm ignored`, `/scope list`, `/scope show`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for group, scope, and RBAC state.
 
 `/gm restore`, `/gm ignore`, and `/gm unignore` are dangerous bot-admin group state commands. Restore changes persisted management state only; it does not rejoin WhatsApp groups, use invite links, or refresh live participant state. Ignored groups do not store reasons in the current schema.
+
+`/plugin config-unset` and `/plugin config-reset` are dangerous bot-admin plugin configuration commands. They remove explicit config overrides only; they do not enable, disable, install, uninstall, reload, or restart plugins.
 
 `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
 

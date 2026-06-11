@@ -46,6 +46,8 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['plugin:enable', 'durable'],
   ['plugin:disable', 'durable'],
   ['plugin:config', 'durable'],
+  ['plugin:config-unset', 'durable'],
+  ['plugin:config-reset', 'durable'],
   ['language:install', 'durable'],
   ['language:enable', 'durable'],
   ['language:disable', 'durable'],
@@ -195,6 +197,29 @@ describe('command metadata policy', () => {
       requiredAccessPlane: 'bot_admin',
       permission: 'group.scope.manage',
       auditAction: 'group.unignored',
+      mutation: 'durable',
+      dangerous: true
+    });
+  });
+
+  it('keeps plugin config reversal commands dangerous and centrally authorized', () => {
+    const commands = coreCommandMetadata();
+
+    expect(commands.get('plugin:config-unset')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'plugin.configure',
+      auditAction: 'plugin.config.unset',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('plugin:config-reset')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'plugin.configure',
+      auditAction: 'plugin.config.reset',
       mutation: 'durable',
       dangerous: true
     });
