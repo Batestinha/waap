@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-import 'dotenv/config';
-
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadSelectedEnv } from './bot-settings-lib.mjs';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(currentDir, '..');
+
+loadSelectedEnv(repoRoot);
 
 function run(name, args, options = {}) {
   const result = spawnSync(name, args, {

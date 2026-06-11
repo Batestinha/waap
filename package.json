@@ -16,7 +16,7 @@
     "dev": "tsx src/app.ts",
     "deps:update": "node scripts/update-dependencies.mjs",
     "deps:update:scheduler": "node scripts/dependency-update-scheduler.mjs",
-    "language-pack:check": "tsx src/tools/generateLanguagePack.ts --check",
+    "language-pack:check": "tsx src/tools/generateLanguagePack.ts --check --locale pt-PT --out ./language-packs/pt-PT",
     "language-pack:generate": "tsx src/tools/generateLanguagePack.ts",
     "lint": "tsc --noEmit",
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",

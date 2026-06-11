@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import path from 'node:path';
+import dotenv from 'dotenv';
 
 export const defaultBotEnvFile = '.env';
 export const defaultBotInstanceId = 'local-dev';
@@ -11,6 +12,17 @@ export function selectedBotEnvFile(env = process.env) {
 
 export function resolveEnvPath(repoRoot, env = process.env) {
   return path.resolve(repoRoot, selectedBotEnvFile(env));
+}
+
+export function loadSelectedEnv(repoRoot, env = process.env) {
+  const envFile = selectedBotEnvFile(env);
+  const envPath = resolveEnvPath(repoRoot, env);
+  dotenv.config({
+    path: envPath,
+    processEnv: env,
+    quiet: true
+  });
+  return { env, envFile, envPath };
 }
 
 export function readEnvText(envPath, exampleEnvPath) {

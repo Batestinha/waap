@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-import 'dotenv/config';
-
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadSelectedEnv } from './bot-settings-lib.mjs';
 
 const DEFAULT_INTERVAL_MINUTES = 60 * 24;
 const currentDir = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(currentDir, '..');
+
+loadSelectedEnv(repoRoot);
 
 function intervalMs() {
   const minutes = Number.parseInt(process.env.BACKUP_INTERVAL_MINUTES || `${DEFAULT_INTERVAL_MINUTES}`, 10);

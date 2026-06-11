@@ -1,13 +1,17 @@
 #!/usr/bin/env node
-import 'dotenv/config';
-
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { loadSelectedEnv } from './bot-settings-lib.mjs';
 
 const DEFAULT_BACKUP_DIR = './backups';
 const DEFAULT_RETENTION_COUNT = 14;
 const DEFAULT_INCLUDE_PATHS = '.env,.wwebjs_auth,media-storage';
+const currentDir = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(currentDir, '..');
+
+loadSelectedEnv(repoRoot);
 
 function parseArgs(argv) {
   const args = {

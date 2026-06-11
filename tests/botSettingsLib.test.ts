@@ -50,6 +50,30 @@ describe('bot settings wrapper helpers', () => {
     });
   });
 
+  it('loads the env file selected by BOT_ENV_FILE into the provided environment', () => {
+    const dir = makeTempDir();
+    const env = { BOT_ENV_FILE: '.env.bot-a' };
+    writeFileSync(
+      path.join(dir, '.env.bot-a'),
+      [
+        'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
+        'BACKUP_DIR=./bot-a-backups'
+      ].join('\n')
+    );
+
+    const loaded = lib.loadSelectedEnv(dir, env);
+
+    expect(loaded).toMatchObject({
+      envFile: '.env.bot-a',
+      envPath: path.join(dir, '.env.bot-a')
+    });
+    expect(env).toMatchObject({
+      BOT_ENV_FILE: '.env.bot-a',
+      DATABASE_URL: 'postgresql://user:pass@localhost:5432/bot_a',
+      BACKUP_DIR: './bot-a-backups'
+    });
+  });
+
   it('detects live and stale pid files', () => {
     const dir = makeTempDir();
     const pidPath = path.join(dir, 'tmp', 'bot-a.pid');
