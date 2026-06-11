@@ -1,4 +1,4 @@
-import { OutboxStatus, Prisma, type PrismaClient } from '@prisma/client';
+import { OutboxStatus, Prisma, type OutboxMessage, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { TransportAdapter } from '../wa/transportTypes';
 
@@ -7,6 +7,7 @@ export type OutboxPayload =
   | { kind: 'poll'; question: string; options: string[] };
 
 const OUTBOX_SEND_DELAY_MS = 750;
+const MAX_OUTBOX_ATTEMPTS = 5;
 
 export class OutboxService {
   constructor(private readonly db: PrismaClient = prisma) {}
@@ -33,8 +34,24 @@ export class OutboxService {
     });
     let sent = 0;
     for (const row of rows) {
+      const claimedAttempts = row.attempts + 1;
+      const claimed = await this.db.outboxMessage.updateMany({
+        where: {
+          id: row.id,
+          status: row.status,
+          attempts: row.attempts
+        },
+        data: {
+          status: OutboxStatus.RETRYING,
+          attempts: { increment: 1 }
+        }
+      });
+      if (claimed.count !== 1) {
+        continue;
+      }
+
       try {
-        const payload = row.payloadJson as OutboxPayload;
+        const payload = readOutboxPayload(row);
         if (payload.kind === 'text') {
           await transport.sendText(row.chatId, payload.text);
         } else if (payload.kind === 'poll') {
@@ -50,8 +67,7 @@ export class OutboxService {
         await this.db.outboxMessage.update({
           where: { id: row.id },
           data: {
-            status: row.attempts >= 4 ? OutboxStatus.FAILED : OutboxStatus.RETRYING,
-            attempts: { increment: 1 },
+            status: claimedAttempts >= MAX_OUTBOX_ATTEMPTS ? OutboxStatus.FAILED : OutboxStatus.RETRYING,
             lastError: error instanceof Error ? error.message : String(error)
           }
         });
@@ -59,6 +75,10 @@ export class OutboxService {
     }
     return sent;
   }
+}
+
+function readOutboxPayload(row: Pick<OutboxMessage, 'payloadJson'>): OutboxPayload {
+  return row.payloadJson as OutboxPayload;
 }
 
 function sleep(ms: number): Promise<void> {

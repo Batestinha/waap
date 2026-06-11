@@ -6,7 +6,6 @@ import { WhatsappWebJsAdapter } from './wa/whatsappAdapter';
 import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter } from './wa/transportTypes';
 import { CommandRouter } from './router/commandRouter';
 import { routeReplyOrCommand } from './router/replyRouter';
-import { createBotJobWorker } from './jobs/botJobProcessor';
 import { createJobQueue } from './jobs/queue';
 import { recoverStartupJobs } from './jobs/startupRecovery';
 import { registerHelpCommand } from './router/help';
@@ -66,7 +65,6 @@ async function main(): Promise<void> {
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
   const messageLedger = new MessageLedger();
-  let botJobWorker: ReturnType<typeof createBotJobWorker> | undefined;
 
   const dispatchDecisionPollLock = async (
     lock: DecisionPollLock,
@@ -144,13 +142,6 @@ async function main(): Promise<void> {
       await ownerManager.handleBotReady(botWid);
       await permissionManager.seedDefaults();
       await pluginManager.syncDefinitions();
-      botJobWorker ??= createBotJobWorker(config, {
-        transport,
-        outbox,
-        decisionPolls: decisionPollManager,
-        decisionPollLocks,
-        groups: groupManager
-      });
     },
     onMessage: async (message) => {
       await messageLedger.remember(message);
@@ -238,7 +229,6 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     void Promise.all([
-      botJobWorker?.close() ?? Promise.resolve(),
       queue.close(),
       transport.stop(),
       server.close()

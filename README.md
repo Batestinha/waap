@@ -207,7 +207,7 @@ DecisionPoll rules:
 
 ## Jobs And Outbox
 
-BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, and `group.capabilityCheck`. Run workers separately:
+BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, and `group.capabilityCheck`. The app enqueues durable work; run workers as a separate supervised process to consume it:
 
 ```bash
 npm run worker
