@@ -6,6 +6,7 @@ import { I18nService, registerLanguageCommands } from '../src/core/i18n';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { registerPermissionCommands } from '../src/core/permissionManager/commands';
 import { registerPluginCommands } from '../src/core/pluginManager/commands';
+import { registerScopeCommands } from '../src/core/scopeManager/commands';
 import { registerSubownerCommands } from '../src/core/subownerManager/commands';
 import type { CommandMutation } from '../src/router/commandMetadata';
 
@@ -78,6 +79,22 @@ describe('command metadata policy', () => {
       }
     }
   });
+
+  it('keeps scope inspection commands read-only and centrally authorized', () => {
+    const commands = coreCommandMetadata();
+
+    for (const key of ['scope:list', 'scope:show', 'scope:tree']) {
+      expect(commands.get(key), key).toMatchObject({
+        plane: 'bot_admin',
+        invocation: 'private_only',
+        requiredAccessPlane: 'bot_admin',
+        permission: 'permission.inspect',
+        auditAction: 'scope.inspect',
+        mutation: 'none'
+      });
+      expect(commands.get(key)?.dangerous, key).toBeFalsy();
+    }
+  });
 });
 
 function coreCommandMetadata() {
@@ -89,6 +106,7 @@ function coreCommandMetadata() {
   registerAccessCommands(router, {} as never);
   registerPermissionCommands(router, {} as never);
   registerGroupCommands(router, {} as never);
+  registerScopeCommands(router, {} as never);
   registerPluginCommands(router, {} as never, {} as never);
   registerLanguageCommands(router, i18n);
 

@@ -7,6 +7,7 @@ import { registerPluginCommands } from '../src/core/pluginManager/commands';
 import { registerGroupCommands } from '../src/core/groupManager/commands';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { registerPermissionCommands } from '../src/core/permissionManager/commands';
+import { registerScopeCommands } from '../src/core/scopeManager/commands';
 import { registerSubownerCommands } from '../src/core/subownerManager/commands';
 import { I18nService, registerLanguageCommands } from '../src/core/i18n';
 import { CommandRouter } from '../src/router/commandRouter';
@@ -40,6 +41,7 @@ describe('plugin manifests', () => {
     registerAccessCommands(router, {} as never);
     registerPermissionCommands(router, {} as never);
     registerGroupCommands(router, {} as never);
+    registerScopeCommands(router, {} as never);
     registerPluginCommands(router, {} as never, {} as never);
     registerLanguageCommands(router, i18n);
 

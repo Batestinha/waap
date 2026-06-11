@@ -20,6 +20,8 @@ import { AccessManager } from './core/accessManager/accessManager';
 import { registerAccessCommands } from './core/accessManager/commands';
 import { GroupManager } from './core/groupManager/groupManager';
 import { registerGroupCommands } from './core/groupManager/commands';
+import { ScopeManager } from './core/scopeManager/scopeManager';
+import { registerScopeCommands } from './core/scopeManager/commands';
 import { PluginManager } from './core/pluginManager/pluginManager';
 import { registerPluginCommands } from './core/pluginManager/commands';
 import { DEFAULT_PLUGINS, PLUGIN_MANIFESTS } from './plugins/pluginRegistry';
@@ -57,6 +59,7 @@ async function main(): Promise<void> {
   const permissionManager = new PermissionManager();
   const accessManager = new AccessManager();
   const groupManager = new GroupManager();
+  const scopeManager = new ScopeManager();
   const pluginManager = new PluginManager();
   const flowEngine = new FlowEngine(transport);
   const decisionPollManager = new DecisionPollManager(undefined, undefined, queue);
@@ -120,6 +123,7 @@ async function main(): Promise<void> {
   registerAccessCommands(router, accessManager);
   registerPermissionCommands(router, permissionManager);
   registerGroupCommands(router, groupManager);
+  registerScopeCommands(router, scopeManager);
   registerPluginCommands(router, pluginManager, permissionManager);
   registerLanguageCommands(router, i18n);
   for (const plugin of DEFAULT_PLUGINS) {
