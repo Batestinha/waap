@@ -1,0 +1,54 @@
+import { describe, expect, it, vi } from 'vitest';
+import { CommandRouter } from '../src/router/commandRouter';
+import { parseCommand } from '../src/router/commandParser';
+import { registerLanguageCommands } from '../src/core/i18n';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+
+describe('language commands', () => {
+  it('uses validate-specific usage text when /language validate is missing a path', async () => {
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: true })
+    } as never);
+    const i18n = {
+      validateDirectory: vi.fn()
+    };
+
+    registerLanguageCommands(router, i18n as never);
+
+    const result = await router.route({
+      message: message('/language validate'),
+      command: requiredCommand('/language validate'),
+      transport: new MockTransportAdapter()
+    });
+
+    expect(result.response).toEqual({
+      kind: 'text',
+      text: 'Usage: /language validate /path/to/language-pack'
+    });
+    expect(i18n.validateDirectory).not.toHaveBeenCalled();
+  });
+});
+
+function requiredCommand(body: string) {
+  const command = parseCommand(body);
+  if (!command) {
+    throw new Error(`Expected command for ${body}`);
+  }
+  return command;
+}
+
+function message(body: string): NormalizedMessage {
+  return {
+    id: 'message-1',
+    chatId: 'owner@c.us',
+    authorWid: 'owner@c.us',
+    senderWid: 'owner@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-06-10T00:00:00.000Z'),
+    type: 'chat',
+    body,
+    hasMedia: false,
+    mentionedWids: [],
+    context: 'private'
+  };
+}

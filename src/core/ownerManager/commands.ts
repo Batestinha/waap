@@ -217,6 +217,7 @@ export function registerOwnerCommands(
     requiredAccessPlane: 'bot_admin',
     requiredPrincipal: ownerDecisionPrincipals,
     auditAction: 'owner.new_owner_requester.unblocked',
+    dangerous: true,
     help: {
       familyKey: 'core.help.family.ownerManagement',
       familyOrder: 20,

@@ -88,7 +88,7 @@ export function registerLanguageCommands(router: CommandRouter, i18n: I18nServic
   }, async ({ command, t }) => {
     const sourcePath = command.args[0];
     if (!sourcePath) {
-      return { handled: true, text: t('core.language.usageInstall') };
+      return { handled: true, text: t('core.language.usageValidate') };
     }
     const manifest = await i18n.validateDirectory(sourcePath);
     return {

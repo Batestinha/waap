@@ -162,6 +162,8 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'plugin.configured': 'Configured {pluginId} in scope {scopeId}.',
   'plugin.usageStatus': 'Usage: /plugin status plugin.id',
   'plugin.usageTest': 'Usage: /plugin test plugin.id',
+  'plugin.testPassed': 'Plugin {pluginId}@{version} passed manifest and default config checks.',
+  'plugin.testFailed': 'Plugin {pluginId} failed validation: {reason}',
   'plugin.usageExplain': 'Usage: /plugin explain plugin.id',
   'plugin.unknown': 'Unknown plugin: {pluginId}',
 
@@ -170,6 +172,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'language.installed': 'Installed language pack {packId}@{version} for {locale} in {scope}.',
   'language.valid': 'Valid language pack {packId}@{version} for {locale}.',
   'language.usageInstall': 'Usage: /language install /path/to/language-pack [global|group|me|scope] [scopeId]',
+  'language.usageValidate': 'Usage: /language validate /path/to/language-pack',
   'language.usageEnable': 'Usage: /language enable locale [global|group|me|scope] [scopeId]',
   'language.usageDisable': 'Usage: /language disable locale [global|group|me|scope] [scopeId]',
   'language.enabled': 'Enabled language pack locale {locale} in {scope}.',

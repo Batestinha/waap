@@ -1,6 +1,7 @@
 import type { CommandRouter } from '../../router/commandRouter';
 import type { PluginManager } from './pluginManager';
 import type { PermissionManager } from '../permissionManager/permissionManager';
+import { validatePluginManifest } from '../../plugins/pluginManifest';
 
 function parseKeyValueArgs(args: string[]): Record<string, unknown> {
   const parsed: Record<string, unknown> = {};
@@ -94,6 +95,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
   router.register('plugin', 'config', {
     ...admin,
     permission: 'plugin.configure',
+    dangerous: true,
     help: {
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
@@ -140,7 +142,26 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     }
   }, async ({ command, t }) => {
     const pluginId = command.args[0];
-    return { handled: true, text: pluginId ? plugins.explain(pluginId) : t('core.plugin.usageTest') };
+    if (!pluginId) {
+      return { handled: true, text: t('core.plugin.usageTest') };
+    }
+    const manifest = plugins.listManifests().find((candidate) => candidate.pluginId === pluginId);
+    if (!manifest) {
+      return { handled: true, text: t('core.plugin.unknown', { pluginId }) };
+    }
+    try {
+      validatePluginManifest(manifest);
+      manifest.configSchema.parse({});
+      return { handled: true, text: t('core.plugin.testPassed', { pluginId, version: manifest.version }) };
+    } catch (error) {
+      return {
+        handled: true,
+        text: t('core.plugin.testFailed', {
+          pluginId,
+          reason: error instanceof Error ? error.message : String(error)
+        })
+      };
+    }
   });
 
   router.register('plugin', 'explain', {

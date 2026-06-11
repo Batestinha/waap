@@ -36,6 +36,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
   router.register('gm', 'add-group', {
     ...admin,
     interaction: 'either_same_chat',
+    dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
@@ -58,6 +59,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
 
   router.register('gm', 'new-scope', {
     ...admin,
+    dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
@@ -77,6 +79,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
 
   router.register('gm', 'attach', {
     ...admin,
+    dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
@@ -102,6 +105,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
 
   router.register('gm', 'detach', {
     ...admin,
+    dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
@@ -122,6 +126,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
   router.register('gm', 'mode', {
     ...admin,
     interaction: 'group_same_chat',
+    dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
