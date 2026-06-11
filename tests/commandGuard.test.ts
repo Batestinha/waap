@@ -23,6 +23,30 @@ describe('CommandGuard principal authorization', () => {
     });
   });
 
+  it('allows bound-owner principal through stored identity aliases', async () => {
+    const db = principalDb({
+      boundOwner: (args: { where: { boundWid: { in: string[] } } }) =>
+        args.where.boundWid.in.includes('owner@c.us') ? { id: 'bot-1' } : null,
+      activeSubownerIdentity: {
+        wid: 'owner@c.us',
+        aliases: [{ wid: 'owner-lid@lid' }],
+        subowner: null
+      }
+    });
+    const guard = new CommandGuard(db as never);
+
+    await expect(guard.authorize(context({
+      actor: { wid: 'owner-lid@lid', aliases: ['owner-lid@lid'], fromMe: false }
+    }), resolveCommandMetadata({
+      plane: 'system',
+      requiredPrincipal: 'bound_owner'
+    }))).resolves.toMatchObject({ allowed: true });
+
+    expect(db.botInstance.findFirst).toHaveBeenCalledWith({
+      where: { boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+    });
+  });
+
   it('allows active-subowner principal through identity aliases', async () => {
     const db = principalDb({
       boundOwner: null,
@@ -56,7 +80,7 @@ describe('CommandGuard principal authorization', () => {
 });
 
 function principalDb(input: {
-  boundOwner: unknown;
+  boundOwner: unknown | ((args: { where: { boundWid: { in: string[] } } }) => unknown);
   activeSubownerIdentity: unknown;
 }) {
   return {
@@ -64,7 +88,9 @@ function principalDb(input: {
       findFirst: vi.fn(async () => ({ id: 'scope-1' }))
     },
     botInstance: {
-      findFirst: vi.fn(async () => input.boundOwner)
+      findFirst: vi.fn(async (args) =>
+        typeof input.boundOwner === 'function' ? input.boundOwner(args) : input.boundOwner
+      )
     },
     waIdentity: {
       findFirst: vi.fn(async () => input.activeSubownerIdentity)

@@ -173,21 +173,32 @@ export class CommandGuard {
         return this.anyActorWid(context, (wid) =>
           this.access.hasPlane({ wid, plane: 'bot_admin', scopeId, groupId })
         );
-      case 'bound_owner':
-        return Boolean(await this.db.botInstance.findFirst({ where: { boundWid: { in: actorWids } } }));
+      case 'bound_owner': {
+        const identity = await this.findActorIdentityForPrincipal(actorWids);
+        const candidateWids = unique([
+          ...actorWids,
+          identity?.wid,
+          ...(identity?.aliases.map((alias) => alias.wid) ?? [])
+        ].filter((wid): wid is string => Boolean(wid)));
+        return Boolean(await this.db.botInstance.findFirst({ where: { boundWid: { in: candidateWids } } }));
+      }
       case 'active_subowner': {
-        const identity = await this.db.waIdentity.findFirst({
-          where: {
-            OR: [
-              { wid: { in: actorWids } },
-              { aliases: { some: { wid: { in: actorWids } } } }
-            ]
-          },
-          include: { subowner: true }
-        });
+        const identity = await this.findActorIdentityForPrincipal(actorWids);
         return identity?.subowner?.status === SubownerStatus.ACTIVE;
       }
     }
+  }
+
+  private async findActorIdentityForPrincipal(actorWids: string[]) {
+    return this.db.waIdentity.findFirst({
+      where: {
+        OR: [
+          { wid: { in: actorWids } },
+          { aliases: { some: { wid: { in: actorWids } } } }
+        ]
+      },
+      include: { aliases: true, subowner: true }
+    });
   }
 
   private async resolveBotCapabilities(
@@ -249,4 +260,8 @@ function capabilityIsAvailable(capabilities: GroupCapabilities | undefined, capa
     return false;
   }
   return Boolean((capabilities as unknown as Record<string, unknown>)[capability]);
+}
+
+function unique<T>(values: T[]): T[] {
+  return [...new Set(values)];
 }
