@@ -9,6 +9,56 @@ import { IdentityAccessService } from '../../authz/accessPlanes';
 import { formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
 
+export type PermissionInspectionFilter =
+  | { kind: 'identity'; value: string }
+  | { kind: 'query'; value: string };
+
+export interface RoleAssignmentSummary {
+  id: string;
+  principalWid: string;
+  principalDisplayName?: string | null | undefined;
+  roleName: string;
+  scopeId: string;
+  scopeName: string;
+  grantedByWid?: string | undefined;
+  grantedByDisplayName?: string | null | undefined;
+  expiresAt?: Date | null | undefined;
+  createdAt: Date;
+}
+
+export interface PermissionOverrideSummary {
+  id: string;
+  principalWid: string;
+  principalDisplayName?: string | null | undefined;
+  permissionAction: string;
+  effect: PermissionEffect;
+  scopeId: string;
+  scopeName: string;
+  expiresAt?: Date | null | undefined;
+  createdAt: Date;
+}
+
+export type EffectivePermissionSummary =
+  | { kind: 'principal-not-found'; targetWid: string }
+  | { kind: 'scope-not-found'; scopeId: string }
+  | {
+      kind: 'ok';
+      principalWid: string;
+      principalDisplayName?: string | null | undefined;
+      scopeId: string;
+      scopeName: string;
+      roles: string[];
+      roleAllows: string[];
+      overrideAllows: string[];
+      overrideDenies: string[];
+      effectiveAllows: string[];
+      effectiveDenies: string[];
+      notGranted: string[];
+      conflicts: string[];
+      actorIsOwner: boolean;
+      actorIsSubowner: boolean;
+    };
+
 export class PermissionManager {
   private readonly identities: IdentityRepository;
   private readonly identityResolver: IdentityResolver;
@@ -23,6 +73,244 @@ export class PermissionManager {
     this.identityResolver = new IdentityResolver(db);
     this.policy = new PolicyEngine(db);
     this.access = new IdentityAccessService(db);
+  }
+
+  async listAssignments(filter?: PermissionInspectionFilter | undefined): Promise<RoleAssignmentSummary[]> {
+    const now = new Date();
+    const where: Prisma.RoleAssignmentWhereInput = {
+      revokedAt: null,
+      AND: [
+        { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }
+      ]
+    };
+
+    if (filter?.kind === 'identity') {
+      const identity = await this.identityResolver.findByWid(filter.value);
+      if (!identity) {
+        return [];
+      }
+      where.identityId = identity.id;
+    } else if (filter?.kind === 'query') {
+      const role = await this.db.role.findUnique({
+        where: { name: filter.value },
+        select: { id: true }
+      });
+      where.AND = [
+        ...asWhereArray(where.AND),
+        {
+          OR: [
+            { scopeId: filter.value },
+            ...(role ? [{ roleId: role.id }] : [])
+          ]
+        }
+      ];
+    }
+
+    const rows = await this.db.roleAssignment.findMany({
+      where,
+      include: {
+        identity: { select: { wid: true, displayName: true } },
+        role: { select: { name: true } },
+        scope: { select: { id: true, name: true } },
+        grantedBy: { select: { wid: true, displayName: true } }
+      }
+    });
+
+    return rows.map((row) => ({
+      id: row.id,
+      principalWid: row.identity.wid,
+      principalDisplayName: row.identity.displayName,
+      roleName: row.role.name,
+      scopeId: row.scope.id,
+      scopeName: row.scope.name,
+      grantedByWid: row.grantedBy?.wid,
+      grantedByDisplayName: row.grantedBy?.displayName,
+      expiresAt: row.expiresAt,
+      createdAt: row.createdAt
+    })).sort(compareRoleAssignments);
+  }
+
+  async listOverrides(filter?: PermissionInspectionFilter | undefined): Promise<PermissionOverrideSummary[]> {
+    const now = new Date();
+    const where: Prisma.PermissionOverrideWhereInput = {
+      AND: [
+        { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }
+      ]
+    };
+
+    if (filter?.kind === 'identity') {
+      const identity = await this.identityResolver.findByWid(filter.value);
+      if (!identity) {
+        return [];
+      }
+      where.identityId = identity.id;
+    } else if (filter?.kind === 'query') {
+      const permission = await this.db.permission.findUnique({
+        where: { action: filter.value },
+        select: { id: true }
+      });
+      where.AND = [
+        ...asWhereArray(where.AND),
+        {
+          OR: [
+            { scopeId: filter.value },
+            ...(permission ? [{ permissionId: permission.id }] : [])
+          ]
+        }
+      ];
+    }
+
+    const rows = await this.db.permissionOverride.findMany({
+      where,
+      include: {
+        identity: { select: { wid: true, displayName: true } },
+        permission: { select: { action: true } },
+        scope: { select: { id: true, name: true } }
+      }
+    });
+
+    return rows.map((row) => ({
+      id: row.id,
+      principalWid: row.identity.wid,
+      principalDisplayName: row.identity.displayName,
+      permissionAction: row.permission.action,
+      effect: row.effect,
+      scopeId: row.scope.id,
+      scopeName: row.scope.name,
+      expiresAt: row.expiresAt,
+      createdAt: row.createdAt
+    })).sort(comparePermissionOverrides);
+  }
+
+  async effectivePermissions(targetWid: string, scopeId?: string | undefined): Promise<EffectivePermissionSummary> {
+    const identityBase = await this.identityResolver.findByWid(targetWid);
+    if (!identityBase) {
+      return { kind: 'principal-not-found', targetWid };
+    }
+
+    const [identity, scope] = await Promise.all([
+      this.db.waIdentity.findUnique({
+        where: { id: identityBase.id },
+        include: { aliases: { select: { wid: true } }, subowner: true }
+      }),
+      scopeId
+        ? this.db.scope.findUnique({ where: { id: scopeId }, select: { id: true, name: true } })
+        : this.db.scope.findFirst({ where: { kind: ScopeKind.GLOBAL, name: 'Global' }, select: { id: true, name: true } })
+    ]);
+
+    if (!identity) {
+      return { kind: 'principal-not-found', targetWid };
+    }
+    if (!scope) {
+      return { kind: 'scope-not-found', scopeId: scopeId ?? 'global' };
+    }
+
+    const now = new Date();
+    const [assignments, overrides, ownerBinding] = await Promise.all([
+      this.db.roleAssignment.findMany({
+        where: {
+          identityId: identity.id,
+          scopeId: scope.id,
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
+        },
+        include: {
+          role: {
+            include: {
+              permissions: {
+                include: { permission: true }
+              }
+            }
+          }
+        }
+      }),
+      this.db.permissionOverride.findMany({
+        where: {
+          identityId: identity.id,
+          scopeId: scope.id,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
+        },
+        include: { permission: true }
+      }),
+      this.db.botInstance.findFirst({
+        where: {
+          boundWid: {
+            in: unique([targetWid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])
+          }
+        }
+      })
+    ]);
+
+    const roleAllows = new Map<string, Set<string>>();
+    for (const assignment of assignments) {
+      for (const permission of assignment.role.permissions) {
+        if (permission.effect !== PermissionEffect.ALLOW) {
+          continue;
+        }
+        const roles = roleAllows.get(permission.permission.action) ?? new Set<string>();
+        roles.add(assignment.role.name);
+        roleAllows.set(permission.permission.action, roles);
+      }
+    }
+
+    const overrideAllows = new Set<string>();
+    const overrideDenies = new Set<string>();
+    for (const override of overrides) {
+      if (override.effect === PermissionEffect.ALLOW) {
+        overrideAllows.add(override.permission.action);
+      } else {
+        overrideDenies.add(override.permission.action);
+      }
+    }
+
+    const actionUniverse = unique([
+      ...DEFAULT_PERMISSION_ACTIONS,
+      ...roleAllows.keys(),
+      ...overrideAllows,
+      ...overrideDenies
+    ]).sort();
+    const actorIsOwner = Boolean(ownerBinding);
+    const actorIsSubowner = identity.subowner?.status === 'ACTIVE';
+    const broadAllow = actorIsOwner || actorIsSubowner;
+    const effectiveAllows: string[] = [];
+    const effectiveDenies: string[] = [];
+    const notGranted: string[] = [];
+    const conflicts: string[] = [];
+
+    for (const action of actionUniverse) {
+      const denied = overrideDenies.has(action);
+      const allowedByGrant = broadAllow || overrideAllows.has(action) || roleAllows.has(action);
+      if (denied) {
+        effectiveDenies.push(action);
+        if (allowedByGrant) {
+          conflicts.push(`${action}: explicit deny overrides grant`);
+        }
+        continue;
+      }
+      if (allowedByGrant) {
+        effectiveAllows.push(action);
+      } else {
+        notGranted.push(action);
+      }
+    }
+
+    return {
+      kind: 'ok',
+      principalWid: identity.wid,
+      principalDisplayName: identity.displayName,
+      scopeId: scope.id,
+      scopeName: scope.name,
+      roles: unique(assignments.map((assignment) => assignment.role.name)).sort(),
+      roleAllows: [...roleAllows.keys()].sort(),
+      overrideAllows: [...overrideAllows].sort(),
+      overrideDenies: [...overrideDenies].sort(),
+      effectiveAllows,
+      effectiveDenies,
+      notGranted,
+      conflicts,
+      actorIsOwner,
+      actorIsSubowner
+    };
   }
 
   async seedDefaults(): Promise<void> {
@@ -204,4 +492,34 @@ export class PermissionManager {
     const decision = await this.policy.explain({ actorWid, action, scopeId: effectiveScopeId, targetWid });
     return `${decision.allowed ? 'ALLOW' : 'DENY'}\n${decision.reasons.join('\n')}`;
   }
+}
+
+function asWhereArray<T>(value: T | T[] | undefined): T[] {
+  if (!value) {
+    return [];
+  }
+  return Array.isArray(value) ? value : [value];
+}
+
+function compareRoleAssignments(left: RoleAssignmentSummary, right: RoleAssignmentSummary): number {
+  return left.scopeName.localeCompare(right.scopeName) ||
+    left.scopeId.localeCompare(right.scopeId) ||
+    left.roleName.localeCompare(right.roleName) ||
+    left.principalWid.localeCompare(right.principalWid) ||
+    left.createdAt.toISOString().localeCompare(right.createdAt.toISOString()) ||
+    left.id.localeCompare(right.id);
+}
+
+function comparePermissionOverrides(left: PermissionOverrideSummary, right: PermissionOverrideSummary): number {
+  return left.scopeName.localeCompare(right.scopeName) ||
+    left.scopeId.localeCompare(right.scopeId) ||
+    left.permissionAction.localeCompare(right.permissionAction) ||
+    left.effect.localeCompare(right.effect) ||
+    left.principalWid.localeCompare(right.principalWid) ||
+    left.createdAt.toISOString().localeCompare(right.createdAt.toISOString()) ||
+    left.id.localeCompare(right.id);
+}
+
+function unique<T>(values: T[]): T[] {
+  return [...new Set(values)];
 }

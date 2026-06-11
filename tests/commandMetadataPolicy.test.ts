@@ -95,6 +95,22 @@ describe('command metadata policy', () => {
       expect(commands.get(key)?.dangerous, key).toBeFalsy();
     }
   });
+
+  it('keeps permission inspection commands read-only and centrally authorized', () => {
+    const commands = coreCommandMetadata();
+
+    for (const key of ['pm:assignments', 'pm:overrides', 'pm:effective']) {
+      expect(commands.get(key), key).toMatchObject({
+        plane: 'bot_admin',
+        invocation: 'private_only',
+        requiredAccessPlane: 'bot_admin',
+        permission: 'permission.inspect',
+        auditAction: 'permission.admin',
+        mutation: 'none'
+      });
+      expect(commands.get(key)?.dangerous, key).toBeFalsy();
+    }
+  });
 });
 
 function coreCommandMetadata() {

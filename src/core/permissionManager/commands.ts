@@ -1,6 +1,15 @@
 import type { CommandRouter } from '../../router/commandRouter';
-import { UserLabelService } from '../../identity/userLabel';
-import type { PermissionManager } from './permissionManager';
+import { formatUserLabel, UserLabelService } from '../../identity/userLabel';
+import type { TranslateFn } from '../i18n';
+import type {
+  EffectivePermissionSummary,
+  PermissionInspectionFilter,
+  PermissionManager,
+  PermissionOverrideSummary,
+  RoleAssignmentSummary
+} from './permissionManager';
+
+const MAX_PERMISSION_INSPECTION_LINES = 80;
 
 export function registerPermissionCommands(router: CommandRouter, permissions: PermissionManager): void {
   const userLabels = new UserLabelService();
@@ -84,6 +93,69 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     return { handled: true, text: t('core.permission.revoked', { count, targetLabel }) };
   });
 
+  router.register('pm', 'assignments', {
+    ...admin,
+    permission: 'permission.inspect',
+    help: {
+      familyKey: 'core.help.family.permissions',
+      familyOrder: 70,
+      order: 35,
+      usage: '/pm assignments [@user|scopeId|roleName]',
+      descriptionKey: 'core.help.description.permissionAssignments'
+    }
+  }, async ({ command, t }) => {
+    const rows = await permissions.listAssignments(inspectionFilter(command));
+    return {
+      handled: true,
+      text: formatInspectionRows(
+        rows.map(formatAssignmentRow),
+        t('core.permission.noRoleAssignments'),
+        t
+      )
+    };
+  });
+
+  router.register('pm', 'overrides', {
+    ...admin,
+    permission: 'permission.inspect',
+    help: {
+      familyKey: 'core.help.family.permissions',
+      familyOrder: 70,
+      order: 36,
+      usage: '/pm overrides [@user|scopeId|permission.action]',
+      descriptionKey: 'core.help.description.permissionOverrides'
+    }
+  }, async ({ command, t }) => {
+    const rows = await permissions.listOverrides(inspectionFilter(command));
+    return {
+      handled: true,
+      text: formatInspectionRows(
+        rows.map(formatOverrideRow),
+        t('core.permission.noOverrides'),
+        t
+      )
+    };
+  });
+
+  router.register('pm', 'effective', {
+    ...admin,
+    permission: 'permission.inspect',
+    help: {
+      familyKey: 'core.help.family.permissions',
+      familyOrder: 70,
+      order: 37,
+      usage: '/pm effective @user [scopeId]',
+      descriptionKey: 'core.help.description.permissionEffective'
+    }
+  }, async ({ command, t }) => {
+    const targetWid = targetFrom(command.mentions, command.args);
+    if (!targetWid) {
+      return { handled: true, text: t('core.permission.usageEffective') };
+    }
+    const summary = await permissions.effectivePermissions(targetWid, scopeIdFrom(command.args, targetWid));
+    return { handled: true, text: formatEffectivePermissions(summary, t) };
+  });
+
   router.register('pm', 'matrix', {
     ...admin,
     permission: 'permission.inspect',
@@ -159,4 +231,97 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
     }
     return { handled: true, text: await permissions.why(message.senderWid, action, scopeId, targetWid) };
   });
+}
+
+function inspectionFilter(command: { mentions: string[]; args: string[] }): PermissionInspectionFilter | undefined {
+  const target = targetFrom(command.mentions, command.args);
+  if (!target) {
+    return undefined;
+  }
+  return target.includes('@') ? { kind: 'identity', value: target } : { kind: 'query', value: target };
+}
+
+function targetFrom(mentions: string[], args: string[]): string | undefined {
+  return mentions[0] ?? args.find((arg) => arg.includes('@')) ?? args[0];
+}
+
+function scopeIdFrom(args: string[], targetWid: string): string | undefined {
+  return args.find((arg) => arg !== targetWid && !arg.includes('@'));
+}
+
+function formatInspectionRows(
+  rows: string[],
+  emptyText: string,
+  t: TranslateFn
+): string {
+  if (rows.length === 0) {
+    return emptyText;
+  }
+  if (rows.length <= MAX_PERMISSION_INSPECTION_LINES) {
+    return rows.join('\n');
+  }
+  return [
+    ...rows.slice(0, MAX_PERMISSION_INSPECTION_LINES),
+    t('core.permission.outputTruncated', { limit: MAX_PERMISSION_INSPECTION_LINES })
+  ].join('\n');
+}
+
+function formatAssignmentRow(row: RoleAssignmentSummary): string {
+  return joinFields([
+    `principal=${formatUserLabel(row.principalWid, row.principalDisplayName)}`,
+    `role=${row.roleName}`,
+    `scope=${row.scopeName}(${row.scopeId})`,
+    'source=roleAssignment',
+    row.grantedByWid ? `grantedBy=${formatUserLabel(row.grantedByWid, row.grantedByDisplayName)}` : undefined,
+    `created=${row.createdAt.toISOString()}`,
+    row.expiresAt ? `expires=${row.expiresAt.toISOString()}` : undefined
+  ]);
+}
+
+function formatOverrideRow(row: PermissionOverrideSummary): string {
+  return joinFields([
+    `principal=${formatUserLabel(row.principalWid, row.principalDisplayName)}`,
+    `permission=${row.permissionAction}`,
+    `effect=${row.effect.toLowerCase()}`,
+    `scope=${row.scopeName}(${row.scopeId})`,
+    `created=${row.createdAt.toISOString()}`,
+    row.expiresAt ? `expires=${row.expiresAt.toISOString()}` : undefined
+  ]);
+}
+
+function formatEffectivePermissions(
+  summary: EffectivePermissionSummary,
+  t: TranslateFn
+): string {
+  switch (summary.kind) {
+    case 'principal-not-found':
+      return t('core.permission.principalNotFound', { targetWid: summary.targetWid });
+    case 'scope-not-found':
+      return t('core.permission.scopeNotFound', { scopeId: summary.scopeId });
+    case 'ok':
+      return [
+        `principal=${formatUserLabel(summary.principalWid, summary.principalDisplayName)}`,
+        `scope=${summary.scopeName}(${summary.scopeId})`,
+        `broadAccess=${[
+          summary.actorIsOwner ? 'owner' : undefined,
+          summary.actorIsSubowner ? 'subowner' : undefined
+        ].filter(Boolean).join(', ') || 'none'}`,
+        `roles=${formatList(summary.roles)}`,
+        `roleAllows=${formatList(summary.roleAllows)}`,
+        `overrideAllows=${formatList(summary.overrideAllows)}`,
+        `overrideDenies=${formatList(summary.overrideDenies)}`,
+        `effectiveAllow=${formatList(summary.effectiveAllows)}`,
+        `effectiveDeny=${formatList(summary.effectiveDenies)}`,
+        `notGranted=${formatList(summary.notGranted)}`,
+        `conflicts=${formatList(summary.conflicts)}`
+      ].join('\n');
+  }
+}
+
+function formatList(values: string[]): string {
+  return values.length > 0 ? values.join(', ') : 'none';
+}
+
+function joinFields(fields: Array<string | undefined>): string {
+  return fields.filter((field): field is string => Boolean(field)).join(' ');
 }
