@@ -266,6 +266,7 @@ function message(senderWid: string, chatId = senderWid, context: 'private' | 'gr
     type: 'chat',
     body: '/help',
     hasMedia: false,
+    links: [],
     mentionedWids: [],
     context
   };

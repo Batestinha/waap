@@ -65,6 +65,7 @@ function normalizedMessage(): NormalizedMessage {
     type: 'chat',
     body: '/help',
     hasMedia: false,
+    links: [],
     mentionedWids: [],
     context: 'private'
   };

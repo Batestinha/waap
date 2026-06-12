@@ -395,6 +395,11 @@ model GroupCapabilitySnapshot {
   canAddMembers       Boolean       @default(false)
   canRemoveMembers    Boolean       @default(false)
   canPromoteDemote    Boolean       @default(false)
+  canDeleteMessages   Boolean       @default(false)
+  canApproveMembers   Boolean       @default(false)
+  canManageInvite     Boolean       @default(false)
+  canSetSubject       Boolean       @default(false)
+  canSetDescription   Boolean       @default(false)
   checkedAt           DateTime      @default(now())
   group               GroupRegistry @relation(fields: [groupId], references: [id], onDelete: Cascade)
 

@@ -9,6 +9,9 @@ import { PluginManager } from '../platform/plugins/manager/pluginManager';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../platform/plugins/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../platform/plugins/manager/pluginRuntimeLoader';
 import { DEFAULT_PLUGINS } from '../platform/plugins/registry';
+import { PluginActionExecutor } from '../platform/plugins/runtime/pluginActionExecutor';
+import { PluginEventDispatcher } from '../platform/plugins/runtime/pluginEventDispatcher';
+import { PluginScopeResolver } from '../platform/plugins/runtime/pluginScopeResolver';
 import { DecisionPollManager } from '../core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from '../core/decisionPolls/decisionPollLockDispatcher';
 import { GroupManager } from '../core/groupManager/groupManager';
@@ -17,6 +20,9 @@ import { createBotJobWorker } from './botJobProcessor';
 import { createJobQueue } from './queue';
 import { recoverStartupJobs } from './startupRecovery';
 import { scheduleContactRefresh } from './contactRefresh';
+import { PrismaAuditLogger } from '../audit/auditLog';
+import { prisma } from '../db/prisma';
+import { I18nService } from '../core/i18n';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -26,18 +32,41 @@ async function main(): Promise<void> {
 
   const ownerManager = new OwnerManager(config);
   const permissionManager = new PermissionManager();
+  const i18n = new I18nService({ db: prisma });
+  await i18n.loadInstalledLanguagePacks();
   const pluginRuntime = await new PluginRuntimeLoader({
+    db: prisma,
     bundledPlugins: DEFAULT_PLUGINS,
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
+  for (const plugin of pluginRuntime.plugins) {
+    i18n.registerDefaultCatalog(i18n.getDefaultLocale(), plugin.manifest.messageNamespace, plugin.manifest.defaultMessages);
+  }
   const pluginManager = new PluginManager(
-    undefined,
+    prisma,
     pluginRuntime.plugins.map((plugin) => plugin.manifest),
-    undefined,
+    new PrismaAuditLogger(prisma),
     pluginManagerOptionsFromConfig(config)
   );
   const decisionPollLocks = new DecisionPollLockDispatcher();
   const queue = createJobQueue(config);
+  const outbox = new OutboxService();
+  const pluginEvents = new PluginEventDispatcher({
+    plugins: pluginRuntime.plugins,
+    pluginManager,
+    actionExecutor: new PluginActionExecutor({
+      transport,
+      queue,
+      audit: new PrismaAuditLogger(prisma),
+      outbox
+    }),
+    scopeResolver: new PluginScopeResolver(prisma),
+    logger,
+    audit: new PrismaAuditLogger(prisma),
+    queue,
+    i18n
+  });
+  await pluginEvents.initialize();
   const startupRecovery = await recoverStartupJobs(queue);
   logger.info(startupRecovery, 'Startup job recovery completed');
   decisionPollLocks.register(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
@@ -55,11 +84,12 @@ async function main(): Promise<void> {
 
   const worker = createBotJobWorker(config, {
     transport,
-    outbox: new OutboxService(),
+    outbox,
     decisionPolls: new DecisionPollManager(),
     decisionPollLocks,
     groups: new GroupManager(),
-    contacts: new ContactCacheService()
+    contacts: new ContactCacheService(),
+    pluginEvents
   });
 
   let shuttingDown = false;

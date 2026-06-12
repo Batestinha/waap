@@ -44,3 +44,33 @@ export async function enqueueJob<T extends JobType>(
     ...options
   });
 }
+
+export async function enqueuePluginJob(
+  queue: BotJobQueue,
+  input: {
+    pluginId: string;
+    jobName: string;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    payload: unknown;
+    runAt?: Date | undefined;
+    delayMs?: number | undefined;
+    dedupeKey?: string | undefined;
+  }
+): Promise<void> {
+  const delay = input.runAt
+    ? Math.max(0, input.runAt.getTime() - Date.now())
+    : input.delayMs;
+  await enqueueJob(queue, 'plugin.job', {
+    pluginId: input.pluginId,
+    jobName: input.jobName,
+    ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+    ...(input.groupId ? { groupId: input.groupId } : {}),
+    ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+    payload: input.payload
+  }, {
+    ...(delay !== undefined ? { delay } : {}),
+    ...(input.dedupeKey ? { jobId: input.dedupeKey } : {})
+  });
+}

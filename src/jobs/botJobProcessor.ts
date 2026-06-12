@@ -7,6 +7,7 @@ import type { GroupManager } from '../core/groupManager/groupManager';
 import type { OutboxService } from '../outbox/outboxService';
 import type { TransportAdapter } from '../wa/transportTypes';
 import type { ContactCacheService } from '../authz/contactCache';
+import type { PluginEventDispatcher } from '../platform/plugins/runtime/pluginEventDispatcher';
 import type { BotJob, JobType } from './jobTypes';
 import { createRedisConnection, getBotQueueName } from './queue';
 
@@ -17,6 +18,7 @@ export interface BotJobProcessorDeps {
   decisionPollLocks: DecisionPollLockDispatcher;
   groups: GroupManager;
   contacts: ContactCacheService;
+  pluginEvents?: PluginEventDispatcher | undefined;
 }
 
 export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJobProcessorDeps): Promise<void> {
@@ -34,6 +36,20 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
       break;
     case 'contacts.refresh':
       await deps.contacts.refresh(deps.transport);
+      break;
+    case 'plugin.job':
+      if (!deps.pluginEvents) {
+        throw new Error('Plugin job processor is not configured.');
+      }
+      await deps.pluginEvents.dispatchPluginJob({
+        pluginId: job.data.payload.pluginId,
+        jobName: job.data.payload.jobName,
+        payload: job.data.payload.payload,
+        ...(job.data.payload.scopeId ? { scopeId: job.data.payload.scopeId } : {}),
+        ...(job.data.payload.groupId ? { groupId: job.data.payload.groupId } : {}),
+        ...(job.data.payload.groupWid ? { groupWid: job.data.payload.groupWid } : {}),
+        runAt: new Date(job.timestamp)
+      });
       break;
   }
 }

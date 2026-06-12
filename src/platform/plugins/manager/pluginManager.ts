@@ -164,6 +164,21 @@ export class PluginManager {
     return this.manifests;
   }
 
+  async isEnabled(pluginId: string, scopeId: string): Promise<boolean> {
+    const instance = await this.db.pluginInstance.findUnique({
+      where: { pluginId_scopeId: { pluginId, scopeId } }
+    });
+    return instance?.enabled ?? false;
+  }
+
+  async listEnabledPluginIds(scopeId: string): Promise<string[]> {
+    const instances = await this.db.pluginInstance.findMany({
+      where: { scopeId, enabled: true },
+      orderBy: { pluginId: 'asc' }
+    });
+    return instances.map((instance) => instance.pluginId);
+  }
+
   describe(pluginId: string, t?: TranslateFn | undefined): string {
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
@@ -652,9 +667,9 @@ export class PluginManager {
   ): Promise<void> {
     const context = this.lifecycleContext(plugin, prepared, previous);
     if (previous) {
-      await plugin.hooks?.onUpdate?.(context);
+      await plugin.lifecycle?.onUpdate?.(context);
     } else {
-      await plugin.hooks?.onInstall?.(context);
+      await plugin.lifecycle?.onInstall?.(context);
     }
     await this.runDataMigration(plugin, prepared, previous, context);
   }
@@ -702,7 +717,7 @@ export class PluginManager {
       }
     });
     try {
-      await plugin.hooks?.migrateData?.(context);
+      await plugin.lifecycle?.migrateData?.(context);
       await this.db.pluginDataMigration.update({
         where: {
           pluginId_toDataVersion: {
@@ -1145,6 +1160,7 @@ export class PluginManager {
       `kind: ${manifest.kind}`,
       this.defaultDescription(manifest),
       `commands: ${manifest.commands.join(', ')}`,
+      `events: ${(manifest.eventSubscriptions ?? []).join(', ') || 'none'}`,
       `permissions: ${manifest.requiredPermissions.join(', ') || 'none'}`,
       `capabilities: ${manifest.requiredBotCapabilities.join(', ') || 'none'}`,
       `dangerous: ${manifest.dangerousActions.join(', ') || 'none'}`,
@@ -1279,6 +1295,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     messageNamespace: manifest.messageNamespace,
     descriptionKey: manifest.descriptionKey,
     commands: manifest.commands,
+    eventSubscriptions: manifest.eventSubscriptions ?? [],
     requiredPermissions: manifest.requiredPermissions,
     requiredBotCapabilities: manifest.requiredBotCapabilities,
     dangerousActions: manifest.dangerousActions,
@@ -1297,6 +1314,7 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     messageNamespace: manifest.messageNamespace,
     descriptionKey: manifest.descriptionKey,
     commands: manifest.commands,
+    eventSubscriptions: manifest.eventSubscriptions ?? [],
     requiredPermissions: manifest.requiredPermissions,
     requiredBotCapabilities: manifest.requiredBotCapabilities,
     dangerousActions: manifest.dangerousActions,

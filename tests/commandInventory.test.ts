@@ -65,7 +65,7 @@ function registeredRuntimeCommands(): RegisteredCommand[] {
   registerPluginCommands(router, {} as never, {} as never);
   registerLanguageCommands(router, i18n);
   for (const plugin of DEFAULT_PLUGINS) {
-    plugin.registerCommands({
+    plugin.registerCommands?.({
       router,
       permissions: {} as never,
       config: {} as never,

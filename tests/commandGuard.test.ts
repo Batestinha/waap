@@ -133,6 +133,7 @@ function message(): NormalizedMessage {
     type: 'chat',
     body: '/test principal',
     hasMedia: false,
+    links: [],
     mentionedWids: [],
     context: 'private'
   };

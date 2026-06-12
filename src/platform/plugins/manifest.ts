@@ -4,6 +4,15 @@ import { isSemver, isSemverRange } from './semver';
 
 export type PluginKind = 'managed_group';
 
+export const PLUGIN_EVENT_SUBSCRIPTIONS = [
+  'message',
+  'participant.change',
+  'poll.vote',
+  'plugin.job'
+] as const;
+
+export type PluginEventSubscription = (typeof PLUGIN_EVENT_SUBSCRIPTIONS)[number];
+
 export interface PluginDependency {
   pluginId: string;
   versionRange: string;
@@ -27,6 +36,7 @@ export interface PluginManifest {
   descriptionKey: string;
   defaultMessages: MessageCatalog;
   commands: string[];
+  eventSubscriptions?: PluginEventSubscription[] | undefined;
   requiredPermissions: string[];
   requiredBotCapabilities: string[];
   configSchema: z.ZodTypeAny;
@@ -50,8 +60,14 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
   if (manifest.kind !== 'managed_group') {
     throw new Error(`Invalid plugin kind: ${manifest.kind}`);
   }
-  if (manifest.commands.length === 0) {
-    throw new Error(`Plugin ${manifest.pluginId} must declare at least one command.`);
+  const eventSubscriptions = manifest.eventSubscriptions ?? [];
+  for (const subscription of eventSubscriptions) {
+    if (!isPluginEventSubscription(subscription)) {
+      throw new Error(`Invalid event subscription for ${manifest.pluginId}: ${String(subscription)}`);
+    }
+  }
+  if (manifest.commands.length === 0 && eventSubscriptions.length === 0) {
+    throw new Error(`Plugin ${manifest.pluginId} must declare at least one command or event subscription.`);
   }
   if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/.test(manifest.messageNamespace)) {
     throw new Error(`Invalid plugin message namespace: ${manifest.messageNamespace}`);
@@ -68,4 +84,8 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
     }
   }
   return manifest;
+}
+
+export function isPluginEventSubscription(value: unknown): value is PluginEventSubscription {
+  return typeof value === 'string' && (PLUGIN_EVENT_SUBSCRIPTIONS as readonly string[]).includes(value);
 }

@@ -224,6 +224,7 @@ function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage 
     type: 'chat',
     body: 'hello',
     hasMedia: false,
+    links: [],
     mentionedWids: [],
     context: 'group',
     ...overrides

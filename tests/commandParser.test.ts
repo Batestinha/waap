@@ -13,6 +13,7 @@ function message(body: string): NormalizedMessage {
     type: 'chat',
     body,
     hasMedia: false,
+    links: [],
     mentionedWids: ['target@c.us'],
     context: 'group'
   };

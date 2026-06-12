@@ -80,6 +80,11 @@ export interface GroupCapabilities {
   canAddMembers: boolean;
   canRemoveMembers: boolean;
   canPromoteDemote: boolean;
+  canDeleteMessages: boolean;
+  canApproveMembers: boolean;
+  canManageInvite: boolean;
+  canSetSubject: boolean;
+  canSetDescription: boolean;
 }
 
 export interface ScheduledEventInput {
@@ -109,6 +114,12 @@ export interface PollVoteUpdate {
   interactedAt?: Date | undefined;
 }
 
+export interface NormalizedMessageLink {
+  raw: string;
+  url: string;
+  hostname?: string | undefined;
+}
+
 export interface NormalizedMessage {
   id: string;
   chatId: string;
@@ -120,9 +131,32 @@ export interface NormalizedMessage {
   type: string;
   body: string;
   hasMedia: boolean;
+  links: NormalizedMessageLink[];
+  isForwarded?: boolean | undefined;
+  mediaMimeType?: string | undefined;
   quotedMsgId?: string | undefined;
   mentionedWids: string[];
   context: ChatContext;
+  raw?: unknown | undefined;
+}
+
+export interface NormalizedParticipantChangeEvent {
+  id: string;
+  chatId: string;
+  actorWid?: string | undefined;
+  affectedWids: string[];
+  action:
+    | 'join'
+    | 'leave'
+    | 'add'
+    | 'remove'
+    | 'promote'
+    | 'demote'
+    | 'membership_request'
+    | 'membership_approved'
+    | 'membership_rejected'
+    | 'unknown';
+  timestamp: Date;
   raw?: unknown | undefined;
 }
 
@@ -131,6 +165,7 @@ export interface TransportEventHandlers {
   onDisconnected?(reason: string): Promise<void> | void;
   onMessage?(message: NormalizedMessage): Promise<void> | void;
   onPollVote?(vote: PollVoteUpdate): Promise<void> | void;
+  onParticipantChange?(event: NormalizedParticipantChangeEvent): Promise<void> | void;
 }
 
 export interface TransportAdapter {
@@ -147,6 +182,7 @@ export interface TransportAdapter {
   getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
+  deleteMessage(messageId: string): Promise<void>;
   getCurrentBotWid(): Promise<string>;
   getContactAliases(wid: string): Promise<string[]>;
   getKnownGroups(): Promise<KnownGroup[]>;
@@ -155,9 +191,16 @@ export interface TransportAdapter {
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
+  addParticipant(chatId: string, participantWid: string): Promise<void>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
+  promoteParticipant(chatId: string, participantWid: string): Promise<void>;
+  demoteParticipant(chatId: string, participantWid: string): Promise<void>;
+  approveMembershipRequest(chatId: string, participantWid: string): Promise<void>;
+  rejectMembershipRequest(chatId: string, participantWid: string): Promise<void>;
   setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
   setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
+  setGroupSubject(chatId: string, subject: string): Promise<void>;
+  setGroupDescription(chatId: string, description: string): Promise<void>;
   revokeGroupInvite(chatId: string): Promise<string | null>;
   sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null>;
 }
@@ -173,7 +216,8 @@ export class MockTransportAdapter implements TransportAdapter {
     private readonly contacts: KnownContact[] = [],
     private readonly pollLimits: PollCharacterLimits = {},
     private readonly contactAliases: Record<string, string[]> = {},
-    private readonly groupMetadataSnapshots: Record<string, GroupMetadataSnapshot> = {}
+    private readonly groupMetadataSnapshots: Record<string, GroupMetadataSnapshot> = {},
+    private readonly capabilities: GroupCapabilities = defaultMockGroupCapabilities()
   ) {}
 
   get sentMessages(): ReadonlyArray<{ chatId: string; kind: string; payload: unknown }> {
@@ -200,6 +244,10 @@ export class MockTransportAdapter implements TransportAdapter {
       vote
     ]);
     await this.handlers.onPollVote?.(vote);
+  }
+
+  async injectParticipantChange(event: NormalizedParticipantChangeEvent): Promise<void> {
+    await this.handlers.onParticipantChange?.(event);
   }
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
@@ -231,6 +279,10 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async downloadMedia(): Promise<DownloadedMedia | null> {
     return null;
+  }
+
+  async deleteMessage(messageId: string): Promise<void> {
+    this.sent.push({ chatId: '', kind: 'deleteMessage', payload: { messageId } });
   }
 
   async getCurrentBotWid(): Promise<string> {
@@ -266,19 +318,31 @@ export class MockTransportAdapter implements TransportAdapter {
   }
 
   async getGroupCapabilities(): Promise<GroupCapabilities> {
-    return {
-      botIsMember: true,
-      botIsAdmin: true,
-      canSend: true,
-      canChangeInfo: true,
-      canAddMembers: true,
-      canRemoveMembers: true,
-      canPromoteDemote: false
-    };
+    return this.capabilities;
+  }
+
+  async addParticipant(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'addParticipant', payload: { participantWid } });
   }
 
   async removeParticipant(chatId: string, participantWid: string): Promise<void> {
     this.sent.push({ chatId, kind: 'removeParticipant', payload: { participantWid } });
+  }
+
+  async promoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'promoteParticipant', payload: { participantWid } });
+  }
+
+  async demoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'demoteParticipant', payload: { participantWid } });
+  }
+
+  async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'approveMembershipRequest', payload: { participantWid } });
+  }
+
+  async rejectMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'rejectMembershipRequest', payload: { participantWid } });
   }
 
   async setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
@@ -287,6 +351,14 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
     this.sent.push({ chatId, kind: 'setGroupInfoAdminsOnly', payload: { enabled } });
+  }
+
+  async setGroupSubject(chatId: string, subject: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupSubject', payload: { subject } });
+  }
+
+  async setGroupDescription(chatId: string, description: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupDescription', payload: { description } });
   }
 
   async revokeGroupInvite(chatId: string): Promise<string | null> {
@@ -302,6 +374,23 @@ export class MockTransportAdapter implements TransportAdapter {
 
 function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
   return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
+}
+
+function defaultMockGroupCapabilities(): GroupCapabilities {
+  return {
+    botIsMember: true,
+    botIsAdmin: true,
+    canSend: true,
+    canChangeInfo: true,
+    canAddMembers: true,
+    canRemoveMembers: true,
+    canPromoteDemote: true,
+    canDeleteMessages: true,
+    canApproveMembers: true,
+    canManageInvite: true,
+    canSetSubject: true,
+    canSetDescription: true
+  };
 }
 
 function unique(values: string[]): string[] {

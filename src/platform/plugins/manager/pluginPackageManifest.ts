@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { BotPlugin } from '../types';
 import type { PluginDependency, PluginKind, PluginManifest } from '../manifest';
+import { PLUGIN_EVENT_SUBSCRIPTIONS } from '../manifest';
 import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 
@@ -49,13 +50,22 @@ export const pluginPackageManifestSchema = z.object({
   entrypoint: pluginEntrypointSchema,
   messageNamespace: messageNamespaceSchema,
   descriptionKey: z.string().min(1),
-  commands: z.array(z.string().regex(/^\/[a-z][a-z0-9_-]*(?:\s+[a-z][a-z0-9_-]*)*$/)).min(1),
+  commands: z.array(z.string().regex(/^\/[a-z][a-z0-9_-]*(?:\s+[a-z][a-z0-9_-]*)*$/)).default([]),
+  eventSubscriptions: z.array(z.enum(PLUGIN_EVENT_SUBSCRIPTIONS)).default([]),
   requiredPermissions: z.array(z.string().min(1)).default([]),
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
   dataVersion: z.string().min(1).optional()
+}).superRefine((manifest, ctx) => {
+  if (manifest.commands.length === 0 && manifest.eventSubscriptions.length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Plugin package must declare at least one command or event subscription',
+      path: ['commands']
+    });
+  }
 });
 
 export type PluginPackageManifest = z.infer<typeof pluginPackageManifestSchema>;
@@ -103,6 +113,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     messageNamespace: packageManifest.messageNamespace,
     descriptionKey: packageManifest.descriptionKey,
     commands: packageManifest.commands,
+    eventSubscriptions: packageManifest.eventSubscriptions,
     requiredPermissions: packageManifest.requiredPermissions,
     requiredBotCapabilities: packageManifest.requiredBotCapabilities,
     dangerousActions: packageManifest.dangerousActions,
@@ -135,6 +146,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareField('messageNamespace', runtimeManifest.messageNamespace, packageManifest.messageNamespace);
   compareField('coreApiRange', runtimeManifest.coreApiRange, packageManifest.coreApiRange);
   compareArray('commands', runtimeManifest.commands, packageManifest.commands);
+  compareArray('eventSubscriptions', runtimeManifest.eventSubscriptions ?? [], packageManifest.eventSubscriptions);
   compareArray('requiredPermissions', runtimeManifest.requiredPermissions, packageManifest.requiredPermissions);
   compareArray('requiredBotCapabilities', runtimeManifest.requiredBotCapabilities, packageManifest.requiredBotCapabilities);
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
@@ -173,7 +185,7 @@ function compareDependencies(runtimeValue: PluginDependency[], packageValue: Plu
 
 function isBotPlugin(value: unknown): value is BotPlugin {
   const record = asRecord(value);
-  return Boolean(record?.manifest && typeof record.registerCommands === 'function');
+  return Boolean(record?.manifest);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {

@@ -1,4 +1,4 @@
-import { EnrollmentStatus, PermissionEffect, SubownerStatus, type PrismaClient } from '@prisma/client';
+import { PermissionEffect, SubownerStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { PolicyEngine } from '../authz/policyEngine';
 import { IdentityAccessService } from '../authz/accessPlanes';
@@ -7,6 +7,7 @@ import type { CommandContext } from './commandRouter';
 import type { CommandPrincipal, ResolvedCommandMetadata } from './commandMetadata';
 import { ActionRateLimiter } from '../security/actionRateLimiter';
 import type { GroupCapabilities } from '../wa/transportTypes';
+import { PluginScopeResolver } from '../platform/plugins/runtime/pluginScopeResolver';
 
 export interface GuardDecision {
   allowed: boolean;
@@ -20,11 +21,13 @@ export class CommandGuard {
   private readonly policy: PolicyEngine;
   private readonly access: IdentityAccessService;
   private readonly rateLimiter: ActionRateLimiter;
+  private readonly scopeResolver: PluginScopeResolver;
 
   constructor(private readonly db: PrismaClient = prisma) {
     this.policy = new PolicyEngine(db);
     this.access = new IdentityAccessService(db);
     this.rateLimiter = new ActionRateLimiter(db);
+    this.scopeResolver = new PluginScopeResolver(db);
   }
 
   async authorize(context: CommandContext, metadata: ResolvedCommandMetadata): Promise<GuardDecision> {
@@ -223,7 +226,12 @@ export class CommandGuard {
           canChangeInfo: snapshot.canChangeInfo,
           canAddMembers: snapshot.canAddMembers,
           canRemoveMembers: snapshot.canRemoveMembers,
-          canPromoteDemote: snapshot.canPromoteDemote
+          canPromoteDemote: snapshot.canPromoteDemote,
+          canDeleteMessages: snapshot.canDeleteMessages,
+          canApproveMembers: snapshot.canApproveMembers,
+          canManageInvite: snapshot.canManageInvite,
+          canSetSubject: snapshot.canSetSubject,
+          canSetDescription: snapshot.canSetDescription
         }
       : undefined;
   }
@@ -237,20 +245,13 @@ export class CommandGuard {
       return { scopeId: globalScope?.id };
     }
 
-    const group = await this.db.groupRegistry.findUnique({
-      where: { chatId: context.message.chatId },
-      include: {
-        scopes: {
-          take: 1
-        }
-      }
-    });
-    if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
+    const [resolved] = await this.scopeResolver.resolveGroupScopes(context.message.chatId);
+    if (!resolved) {
       return {};
     }
     return {
-      groupId: group.id,
-      scopeId: group.scopes[0]?.scopeId
+      groupId: resolved.groupId,
+      scopeId: resolved.scopeId
     };
   }
 }

@@ -12,6 +12,7 @@ import type {
   JsonValue,
   KnownContact,
   KnownGroup,
+  NormalizedParticipantChangeEvent,
   OutboundSendResult,
   PollCharacterLimits,
   PollContentValidation,
@@ -127,6 +128,19 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       });
     });
 
+    for (const eventName of ['group_join', 'group_leave', 'group_admin_changed', 'group_membership_request']) {
+      this.client.on(eventName, (event: any) => {
+        return this.runEventHandler(eventName, async () => {
+          const normalized = normalizeParticipantChangeEvent(eventName, event);
+          if (!normalized) {
+            logger.debug({ eventName, event }, 'Skipping malformed WhatsApp participant lifecycle event');
+            return;
+          }
+          await this.handlers.onParticipantChange?.(normalized);
+        });
+      });
+    }
+
     await this.client.initialize();
   }
 
@@ -209,6 +223,17 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       mimeType: media.mimetype,
       buffer: Buffer.from(media.data, 'base64')
     };
+  }
+
+  async deleteMessage(messageId: string): Promise<void> {
+    const message = this.messageCache.get(messageId);
+    if (!message) {
+      throw new Error(`Transport cannot delete uncached message: ${messageId}`);
+    }
+    if (typeof message.delete !== 'function') {
+      throw new Error('Transport method not supported by current whatsapp-web.js Message');
+    }
+    await message.delete(true);
   }
 
   async getCurrentBotWid(): Promise<string> {
@@ -318,23 +343,53 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       canChangeInfo: botIsAdmin,
       canAddMembers: botIsAdmin,
       canRemoveMembers: botIsAdmin,
-      canPromoteDemote: botIsAdmin
+      canPromoteDemote: botIsAdmin,
+      canDeleteMessages: botIsAdmin,
+      canApproveMembers: botIsAdmin,
+      canManageInvite: botIsAdmin,
+      canSetSubject: botIsAdmin,
+      canSetDescription: botIsAdmin
     };
   }
 
+  async addParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.callGroupChatMethod(chatId, 'addParticipants', [[participantWid]]);
+  }
+
   async removeParticipant(chatId: string, participantWid: string): Promise<void> {
-    const chat = await this.requireClient().getChatById(chatId);
-    await chat.removeParticipants([participantWid]);
+    await this.callGroupChatMethod(chatId, 'removeParticipants', [[participantWid]]);
+  }
+
+  async promoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.callGroupChatMethod(chatId, 'promoteParticipants', [[participantWid]]);
+  }
+
+  async demoteParticipant(chatId: string, participantWid: string): Promise<void> {
+    await this.callGroupChatMethod(chatId, 'demoteParticipants', [[participantWid]]);
+  }
+
+  async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    await this.callGroupChatMethod(chatId, 'approveGroupMembershipRequests', [{ requesterIds: [participantWid] }]);
+  }
+
+  async rejectMembershipRequest(chatId: string, participantWid: string): Promise<void> {
+    await this.callGroupChatMethod(chatId, 'rejectGroupMembershipRequests', [{ requesterIds: [participantWid] }]);
   }
 
   async setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
-    const chat = await this.requireClient().getChatById(chatId);
-    await chat.setMessagesAdminsOnly(enabled);
+    await this.callGroupChatMethod(chatId, 'setMessagesAdminsOnly', [enabled]);
   }
 
   async setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
-    const chat = await this.requireClient().getChatById(chatId);
-    await chat.setInfoAdminsOnly(enabled);
+    await this.callGroupChatMethod(chatId, 'setInfoAdminsOnly', [enabled]);
+  }
+
+  async setGroupSubject(chatId: string, subject: string): Promise<void> {
+    await this.callGroupChatMethod(chatId, 'setSubject', [subject]);
+  }
+
+  async setGroupDescription(chatId: string, description: string): Promise<void> {
+    await this.callGroupChatMethod(chatId, 'setDescription', [description]);
   }
 
   async revokeGroupInvite(chatId: string): Promise<string | null> {
@@ -359,6 +414,15 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error('WhatsApp client has not been started');
     }
     return this.client;
+  }
+
+  private async callGroupChatMethod(chatId: string, method: string, args: unknown[]): Promise<unknown> {
+    const chat = await this.requireClient().getChatById(chatId);
+    const fn = chat?.[method];
+    if (typeof fn !== 'function') {
+      throw new Error(`Transport method not supported by current whatsapp-web.js GroupChat: ${method}`);
+    }
+    return fn.apply(chat, args);
   }
 
   private async runEventHandler(event: string, handler: () => Promise<void>): Promise<void> {
@@ -642,6 +706,112 @@ function normalizeSerializedWid(value: unknown): string | undefined {
   }
 
   return undefined;
+}
+
+function normalizeParticipantChangeEvent(
+  eventName: string,
+  payload: unknown
+): NormalizedParticipantChangeEvent | undefined {
+  const record = isRecord(payload) ? payload : {};
+  const chatId = firstString([
+    record.chatId,
+    nestedValue(record, ['id', 'remote']),
+    nestedValue(record, ['id', '_serialized']),
+    nestedValue(record, ['chat', 'id', '_serialized']),
+    nestedValue(record, ['notification', 'chatId'])
+  ]);
+  const action = participantActionFromEvent(eventName, firstString([record.type, record.action]));
+  const affectedWids = unique([
+    ...stringArray(record.recipientIds),
+    ...stringArray(record.participants),
+    firstString([record.recipientId, record.participant, record.author, nestedValue(record, ['id', 'participant'])])
+  ]);
+
+  if (!chatId || affectedWids.length === 0) {
+    return undefined;
+  }
+
+  const timestampSeconds = typeof record.timestamp === 'number' ? record.timestamp : Math.floor(Date.now() / 1000);
+  return {
+    id: firstString([nestedValue(record, ['id', '_serialized']), record.id]) ?? `${chatId}:${action}:${affectedWids.join(',')}:${timestampSeconds}`,
+    chatId,
+    affectedWids,
+    action,
+    timestamp: new Date(timestampSeconds * 1000),
+    ...(firstString([record.actor, record.author, record.by]) ? { actorWid: firstString([record.actor, record.author, record.by]) } : {}),
+    raw: payload
+  };
+}
+
+function participantActionFromEvent(
+  eventName: string,
+  type: string | undefined
+): NormalizedParticipantChangeEvent['action'] {
+  const normalizedType = type?.toLowerCase();
+  if (normalizedType === 'add') {
+    return 'add';
+  }
+  if (normalizedType === 'remove') {
+    return 'remove';
+  }
+  if (normalizedType === 'promote') {
+    return 'promote';
+  }
+  if (normalizedType === 'demote') {
+    return 'demote';
+  }
+  if (normalizedType === 'approve' || normalizedType === 'approved') {
+    return 'membership_approved';
+  }
+  if (normalizedType === 'reject' || normalizedType === 'rejected') {
+    return 'membership_rejected';
+  }
+  if (normalizedType === 'membership_request') {
+    return 'membership_request';
+  }
+  switch (eventName) {
+    case 'group_join':
+      return 'join';
+    case 'group_leave':
+      return 'leave';
+    case 'group_admin_changed':
+      return 'unknown';
+    case 'group_membership_request':
+      return 'membership_request';
+    default:
+      return 'unknown';
+  }
+}
+
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item) => {
+    const serialized = normalizeSerializedWid(item);
+    return serialized ? [serialized] : [];
+  });
+}
+
+function firstString(values: unknown[]): string | undefined {
+  for (const value of values) {
+    const serialized = normalizeSerializedWid(value);
+    if (serialized) {
+      return serialized;
+    }
+  }
+  return undefined;
+}
+
+function nestedValue(value: Record<string, unknown>, path: string[]): unknown {
+  let current: unknown = value;
+  for (const segment of path) {
+    if (!isRecord(current)) {
+      return undefined;
+    }
+    current = current[segment];
+  }
+  return current;
 }
 
 function optionalBoolean(value: unknown): boolean | undefined {

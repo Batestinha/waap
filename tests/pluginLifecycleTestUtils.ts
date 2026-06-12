@@ -171,7 +171,7 @@ export function createPluginPackage(root: string, manifestInput: Partial<PluginP
     name: manifestInput.pluginId,
     description: `${manifestInput.pluginId} description`,
     kind: 'managed_group',
-    coreApiRange: '^0.1.0',
+    coreApiRange: '>=0.1.0 <1.0.0',
     entrypoint: 'dist/index.js',
     messageNamespace: manifestInput.pluginId,
     descriptionKey: `${manifestInput.pluginId}.description`,

@@ -16,7 +16,7 @@ const TEST_MANIFEST: PluginManifest = {
   pluginId: 'example.plugin',
   kind: 'managed_group',
   version: '0.1.0',
-  coreApiRange: '^0.1.0',
+  coreApiRange: '>=0.1.0 <1.0.0',
   messageNamespace: 'example.plugin',
   descriptionKey: 'example.plugin.description',
   defaultMessages: {
@@ -396,6 +396,7 @@ function message(body: string): NormalizedMessage {
     type: 'chat',
     body,
     hasMedia: false,
+    links: [],
     mentionedWids: [],
     context: 'private'
   };

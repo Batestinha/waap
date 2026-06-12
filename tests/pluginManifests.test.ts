@@ -34,7 +34,7 @@ describe('plugin manifests', () => {
 
   it('validates compatibility and dependency declarations', () => {
     expect(() => validatePluginManifest(testManifest({
-      coreApiRange: '^0.1.0',
+      coreApiRange: '>=0.1.0 <1.0.0',
       dependencies: [
         { pluginId: 'vendor.other', versionRange: '^1.0.0' },
         { pluginId: 'vendor.optional', versionRange: '>=1.2.3', optional: true }
@@ -76,7 +76,7 @@ function testManifest(overrides: Partial<PluginManifest> = {}): PluginManifest {
     pluginId: 'vendor.plugin',
     kind: 'managed_group',
     version: '1.2.3',
-    coreApiRange: '^0.1.0',
+    coreApiRange: '>=0.1.0 <1.0.0',
     messageNamespace: 'vendor.plugin',
     descriptionKey: 'vendor.plugin.description',
     defaultMessages: {

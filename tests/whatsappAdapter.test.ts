@@ -443,6 +443,7 @@ function rawMessage(input: {
     type: 'chat',
     body: input.body,
     hasMedia: false,
+    links: [],
     mentionedIds: []
   };
 }
@@ -457,6 +458,7 @@ function rawMediaMessage(id: string) {
       body: ''
     }),
     hasMedia: true,
+    links: [],
     downloadMedia: async () => ({
       filename: `${id}.txt`,
       mimetype: 'text/plain',

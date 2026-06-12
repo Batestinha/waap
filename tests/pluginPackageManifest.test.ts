@@ -27,7 +27,7 @@ describe('plugin package manifest', () => {
     await expect(readPluginPackageManifest(dir)).resolves.toMatchObject({
       pluginId: 'vendor.plugin',
       version: '1.2.3',
-      coreApiRange: '^0.1.0',
+      coreApiRange: '^0.2.0',
       entrypoint: 'dist/index.js'
     });
   });
@@ -48,7 +48,7 @@ describe('plugin package manifest', () => {
   });
 
   it('reports core compatibility from the package manifest', () => {
-    expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^0.1.0' }))).toBe(true);
+    expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^0.2.0' }))).toBe(true);
     expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^2.0.0' }))).toBe(false);
   });
 
@@ -63,6 +63,7 @@ describe('plugin package manifest', () => {
       descriptionKey: safe.descriptionKey,
       defaultMessages: { [safe.descriptionKey]: safe.description },
       commands: safe.commands,
+      eventSubscriptions: safe.eventSubscriptions,
       requiredPermissions: safe.requiredPermissions,
       requiredBotCapabilities: safe.requiredBotCapabilities,
       configSchema: { parse: (value: unknown) => value },
@@ -115,11 +116,12 @@ function packageManifest(overrides: Record<string, unknown> = {}) {
     description: 'Safe description text',
     kind: 'managed_group' as const,
     version: '1.2.3',
-    coreApiRange: '^0.1.0',
+    coreApiRange: '>=0.1.0 <1.0.0',
     entrypoint: 'dist/index.js',
     messageNamespace: 'vendor.plugin',
     descriptionKey: 'vendor.plugin.description',
     commands: ['/vendor run'],
+    eventSubscriptions: [],
     requiredPermissions: [],
     requiredBotCapabilities: [],
     dangerousActions: [],

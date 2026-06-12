@@ -9,7 +9,7 @@ const TEST_PLUGIN_MANIFESTS = [
     pluginId: 'example.plugin',
     kind: 'managed_group',
     version: '0.1.0',
-    coreApiRange: '^0.1.0',
+    coreApiRange: '>=0.1.0 <1.0.0',
     messageNamespace: 'example.plugin',
     descriptionKey: 'example.plugin.description',
     defaultMessages: {

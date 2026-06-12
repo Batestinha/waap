@@ -39,6 +39,7 @@ function message(): NormalizedMessage {
     type: 'chat',
     body: '/help',
     hasMedia: false,
+    links: [],
     mentionedWids: [],
     context: 'group'
   };

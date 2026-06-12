@@ -503,6 +503,7 @@ function message(input: { body: string; chatId: string; context: 'private' | 'gr
     type: 'chat',
     body: input.body,
     hasMedia: false,
+    links: [],
     mentionedWids: [],
     context: input.context
   };

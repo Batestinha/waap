@@ -143,6 +143,7 @@ function message(input: {
     type: 'chat',
     body: input.body,
     hasMedia: false,
+    links: [],
     quotedMsgId: input.quotedMsgId,
     mentionedWids: [],
     context: input.context

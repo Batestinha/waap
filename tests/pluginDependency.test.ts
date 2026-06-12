@@ -110,7 +110,7 @@ function registryPlugin(pluginId: string, sourceDir: string, dependencies: any[]
     trust: 'local-dev',
     versions: [{
       version,
-      coreApiRange: '^0.1.0',
+      coreApiRange: '>=0.1.0 <1.0.0',
       source: { kind: 'directory', uri: sourceDir },
       dependencies
     }]

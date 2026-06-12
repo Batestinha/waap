@@ -309,6 +309,7 @@ function privateMessage(body = ''): NormalizedMessage {
     type: 'chat',
     body,
     hasMedia: false,
+    links: [],
     mentionedWids: [],
     context: 'private'
   };

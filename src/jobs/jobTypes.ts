@@ -2,7 +2,8 @@ export const JOB_TYPES = [
   'decisionPoll.reconcile',
   'outbox.send',
   'group.capabilityCheck',
-  'contacts.refresh'
+  'contacts.refresh',
+  'plugin.job'
 ] as const;
 
 export type JobType = (typeof JOB_TYPES)[number];
@@ -12,6 +13,14 @@ export interface BotJobPayloads {
   'outbox.send': { limit?: number };
   'group.capabilityCheck': { chatId: string };
   'contacts.refresh': Record<string, never>;
+  'plugin.job': {
+    pluginId: string;
+    jobName: string;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    payload: unknown;
+  };
 }
 
 export type BotJob<T extends JobType = JobType> = T extends JobType

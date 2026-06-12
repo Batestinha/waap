@@ -98,6 +98,7 @@ function normalizedMessage(input: {
     type: 'chat',
     body: input.body,
     hasMedia: false,
+    links: [],
     mentionedWids: [],
     context: 'private'
   };

@@ -29,6 +29,9 @@ import { registerPluginCommands } from './platform/plugins/manager/commands';
 import { DEFAULT_PLUGINS } from './platform/plugins/registry';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from './platform/plugins/manager/pluginConfig';
 import { PluginRuntimeLoader } from './platform/plugins/manager/pluginRuntimeLoader';
+import { PluginActionExecutor } from './platform/plugins/runtime/pluginActionExecutor';
+import { PluginEventDispatcher } from './platform/plugins/runtime/pluginEventDispatcher';
+import { PluginScopeResolver } from './platform/plugins/runtime/pluginScopeResolver';
 import { FlowEngine } from './flows/flowEngine';
 import { DecisionPollManager, type DecisionPollLock } from './core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from './core/decisionPolls/decisionPollLockDispatcher';
@@ -81,6 +84,21 @@ async function main(): Promise<void> {
     new PrismaAuditLogger(prisma),
     pluginManagerOptionsFromConfig(config)
   );
+  const pluginEventDispatcher = new PluginEventDispatcher({
+    plugins: loadedPlugins,
+    pluginManager,
+    actionExecutor: new PluginActionExecutor({
+      transport,
+      queue,
+      audit: new PrismaAuditLogger(prisma),
+      outbox
+    }),
+    scopeResolver: new PluginScopeResolver(prisma),
+    logger,
+    audit: new PrismaAuditLogger(prisma),
+    queue,
+    i18n
+  });
   const flowEngine = new FlowEngine(transport);
   const decisionPollManager = new DecisionPollManager(undefined, undefined, queue);
   const decisionPollLocks = new DecisionPollLockDispatcher();
@@ -170,7 +188,7 @@ async function main(): Promise<void> {
   registerPluginCommands(router, pluginManager, permissionManager);
   registerLanguageCommands(router, i18n);
   for (const plugin of loadedPlugins) {
-    plugin.registerCommands({
+    plugin.registerCommands?.({
       router,
       permissions: permissionManager,
       config,
@@ -179,6 +197,7 @@ async function main(): Promise<void> {
       i18n
     });
   }
+  await pluginEventDispatcher.initialize();
   assertHelpCoverage(router.listCommands(), loadedPluginManifests);
 
   await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
@@ -248,6 +267,12 @@ async function main(): Promise<void> {
           displayName: actorMessage.senderDisplayName,
           chatId: actorMessage.chatId
         });
+        await pluginEventDispatcher.dispatchMessage({
+          message: actorMessage,
+          actorWid: actorMessage.senderWid,
+          isCommandLike: actorMessage.body.trim().startsWith('/'),
+          receivedAt: new Date()
+        });
       }
 
       if (claimCode && await ownerManager.hasAcceptedNewOwnerSession(actorMessage.senderWid)) {
@@ -280,6 +305,10 @@ async function main(): Promise<void> {
           await dispatchDecisionPollLock(decision.lock);
         }
       }
+      await pluginEventDispatcher.dispatchPollVote({ vote, receivedAt: new Date() });
+    },
+    onParticipantChange: async (event) => {
+      await pluginEventDispatcher.dispatchParticipantChange({ event, receivedAt: new Date() });
     }
   });
 
