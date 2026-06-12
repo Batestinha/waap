@@ -2,6 +2,7 @@ import type { OutboxStatus } from '@prisma/client';
 import type { TranslateFn } from '../i18n';
 import type { CommandRouter } from '../../router/commandRouter';
 import type { ParsedCommand } from '../../router/commandParser';
+import { OutboxService, type OutboxRetryResult } from '../../outbox/outboxService';
 import {
   formatOutboxTarget,
   OpsService,
@@ -14,7 +15,7 @@ const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 25;
 const MAX_LINE_LENGTH = 320;
 
-export function registerOpsCommands(router: CommandRouter, ops: OpsService): void {
+export function registerOpsCommands(router: CommandRouter, ops: OpsService, outbox: OutboxService): void {
   const readOnly = {
     plane: 'bot_admin' as const,
     interaction: 'private_same_chat' as const,
@@ -71,6 +72,48 @@ export function registerOpsCommands(router: CommandRouter, ops: OpsService): voi
     return {
       handled: true,
       text: formatOutboxDetail(row)
+    };
+  });
+
+  router.register('ops', 'outbox-retry', {
+    ...readOnly,
+    permission: 'ops.retry',
+    auditAction: 'ops.outbox.retry',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.ops',
+      familyOrder: 80,
+      order: 30,
+      usage: '/ops outbox-retry outboxId [CONFIRM]',
+      descriptionKey: 'core.help.description.opsOutboxRetry'
+    }
+  }, async ({ command, message, t }) => {
+    const outboxId = command.args[0];
+    const confirmed = command.args.slice(1).some((arg) => arg.toUpperCase() === 'CONFIRM');
+    if (!outboxId) {
+      return { handled: true, text: t('core.ops.usageOutboxRetry') };
+    }
+
+    const row = await ops.getOutbox(outboxId);
+    if (!row) {
+      return { handled: true, text: t('core.ops.outboxNotFound', { outboxId }) };
+    }
+
+    if (row.status === 'FAILED' && !confirmed) {
+      return {
+        handled: true,
+        text: formatOutboxRetryPreview(row, t)
+      };
+    }
+
+    const result = await outbox.retryOutboxMessage({
+      id: outboxId,
+      actorWid: message.senderWid
+    });
+    return {
+      handled: true,
+      text: formatOutboxRetryResult(result, row, t)
     };
   });
 }
@@ -151,6 +194,47 @@ function formatOutboxDetail(row: OutboxStatusRecord): string {
     row.sentAt ? `sentAt=${row.sentAt.toISOString()}` : 'sentAt=not-sent',
     row.lastError ? `lastError=${row.lastError}` : undefined
   ].filter((entry): entry is string => Boolean(entry)).join('\n');
+}
+
+function formatOutboxRetryPreview(row: OutboxStatusRecord, t: TranslateFn): string {
+  return [
+    t('core.ops.retryPreviewHeader'),
+    `id=${row.id}`,
+    `status=${row.status}`,
+    `target=${formatOutboxTarget(row)}`,
+    `kind=${row.payload.kind}`,
+    row.payload.textLength !== undefined ? `textLength=${row.payload.textLength}` : undefined,
+    row.payload.questionLength !== undefined ? `questionLength=${row.payload.questionLength}` : undefined,
+    row.payload.optionsCount !== undefined ? `options=${row.payload.optionsCount}` : undefined,
+    `attempts=${row.attempts}`,
+    `createdAt=${row.createdAt.toISOString()}`,
+    row.sentAt ? `sentAt=${row.sentAt.toISOString()}` : 'sentAt=not-sent',
+    row.lastError ? `lastError=${row.lastError}` : undefined,
+    t('core.ops.retryPreviewConfirm', { outboxId: row.id })
+  ].filter((entry): entry is string => Boolean(entry)).join('\n');
+}
+
+function formatOutboxRetryResult(result: OutboxRetryResult, row: OutboxStatusRecord, t: TranslateFn): string {
+  switch (result.kind) {
+    case 'not-found':
+      return t('core.ops.outboxNotFound', { outboxId: result.id });
+    case 'noop':
+      switch (result.reason) {
+        case 'already-pending':
+          return t('core.ops.outboxRetryAlreadyPending', { outboxId: result.outboxId });
+        case 'already-retrying':
+          return t('core.ops.outboxRetryAlreadyRetrying', { outboxId: result.outboxId });
+        case 'already-sent':
+          return t('core.ops.outboxRetryAlreadySent', { outboxId: result.outboxId });
+      }
+    case 'updated':
+      return t('core.ops.outboxRetryQueued', {
+        outboxId: result.outboxId,
+        previousStatus: result.previousStatus,
+        newStatus: result.status,
+        target: formatOutboxTarget(row)
+      });
+  }
 }
 
 function truncateInline(value: string, maxLength: number): string {

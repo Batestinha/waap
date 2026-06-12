@@ -2,6 +2,7 @@ import { OutboxStatus, type OutboxMessage } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { redactAuditValue } from '../src/core/audit';
 import { I18nService } from '../src/core/i18n';
+import type { OutboxRetryResult, OutboxService } from '../src/outbox/outboxService';
 import { registerOpsCommands, OpsService, type OutboxStatusRecord } from '../src/core/ops';
 import { parseCommand } from '../src/router/commandParser';
 import { CommandRouter } from '../src/router/commandRouter';
@@ -11,7 +12,7 @@ import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transpor
 describe('ops commands', () => {
   it('registers visible bot-admin help entries only for eligible callers', () => {
     const router = new CommandRouter();
-    registerOpsCommands(router, {} as never);
+    registerOpsCommands(router, {} as never, {} as never);
 
     const adminHelp = buildHelpMessages(router.listCommands(), {
       knownType: 'bot_admin',
@@ -24,8 +25,10 @@ describe('ops commands', () => {
 
     expect(adminHelp).toContain('/ops outbox [status] [limit] - List recent sanitized outbox records.');
     expect(adminHelp).toContain('/ops outbox-show outboxId - Show one sanitized outbox record in detail.');
+    expect(adminHelp).toContain('/ops outbox-retry outboxId [CONFIRM] - Queue one failed outbox record for retry through the normal worker path. [dangerous]');
     expect(contactHelp).not.toContain('/ops outbox');
     expect(contactHelp).not.toContain('/ops outbox-show');
+    expect(contactHelp).not.toContain('/ops outbox-retry');
   });
 
   it('does not execute ops handlers when central authorization denies access', async () => {
@@ -33,7 +36,7 @@ describe('ops commands', () => {
     const router = new CommandRouter({
       authorize: async () => ({ allowed: false, reason: 'denied' })
     } as never);
-    registerOpsCommands(router, { listOutbox } as unknown as OpsService);
+    registerOpsCommands(router, { listOutbox } as unknown as OpsService, {} as never);
 
     await expect(route(router, '/ops outbox')).resolves.toMatchObject({
       handled: true,
@@ -114,6 +117,83 @@ describe('ops commands', () => {
     expect(result.response.text).not.toContain('Top Secret Poll');
   });
 
+  it('previews and retries failed outbox records while rejecting other statuses', async () => {
+    const getOutbox = vi.fn(async (outboxId: string) => {
+      if (outboxId === 'missing') {
+        return null;
+      }
+      if (outboxId === 'pending') {
+        return outboxRecord({ id: outboxId, status: OutboxStatus.PENDING });
+      }
+      if (outboxId === 'retrying') {
+        return outboxRecord({ id: outboxId, status: OutboxStatus.RETRYING });
+      }
+      if (outboxId === 'sent') {
+        return outboxRecord({ id: outboxId, status: OutboxStatus.SENT });
+      }
+      return outboxRecord({
+        id: outboxId,
+        status: OutboxStatus.FAILED,
+        payload: { kind: 'poll', questionLength: 23, optionsCount: 3 },
+        lastError: '[redacted]'
+      });
+    });
+    const retryOutboxMessage = vi.fn(async (input: { id: string; actorWid?: string }): Promise<OutboxRetryResult> => {
+      if (input.id === 'pending') {
+        return { kind: 'noop', reason: 'already-pending', outboxId: input.id, status: OutboxStatus.PENDING, attempts: 1 };
+      }
+      if (input.id === 'retrying') {
+        return { kind: 'noop', reason: 'already-retrying', outboxId: input.id, status: OutboxStatus.RETRYING, attempts: 1 };
+      }
+      if (input.id === 'sent') {
+        return { kind: 'noop', reason: 'already-sent', outboxId: input.id, status: OutboxStatus.SENT, attempts: 1 };
+      }
+      return {
+        kind: 'updated',
+        outboxId: input.id,
+        previousStatus: OutboxStatus.FAILED,
+        status: OutboxStatus.PENDING,
+        attempts: 2,
+        lastError: 'cookie=session'
+      };
+    });
+    const router = opsRouter({ getOutbox }, { retryOutboxMessage });
+
+    await expect(route(router, '/ops outbox-retry')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Usage: /ops outbox-retry outboxId [CONFIRM]' }
+    });
+    await expect(route(router, '/ops outbox-retry missing')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Outbox record not found: missing' }
+    });
+
+    const preview = await route(router, '/ops outbox-retry failed-1');
+    if (preview.response?.kind !== 'text' || typeof preview.response.text !== 'string') {
+      throw new Error('expected text response');
+    }
+    expect(preview.response.text).toContain('FAILED outbox record is eligible for retry.');
+    expect(preview.response.text).toContain('Repeat /ops outbox-retry failed-1 CONFIRM');
+    expect(preview.response.text).not.toContain('Top Secret Poll');
+    expect(retryOutboxMessage).not.toHaveBeenCalled();
+
+    await expect(route(router, '/ops outbox-retry pending CONFIRM')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Outbox record pending is already pending.' }
+    });
+    await expect(route(router, '/ops outbox-retry retrying CONFIRM')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Outbox record retrying is already retrying.' }
+    });
+    await expect(route(router, '/ops outbox-retry sent CONFIRM')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Outbox record sent is already SENT and cannot be retried.' }
+    });
+
+    await expect(route(router, '/ops outbox-retry failed-1 CONFIRM')).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Outbox retry queued for failed-1: FAILED -> PENDING, target=Ops Group(120363000000000000@g.us). The normal outbox worker will pick it up.'
+      }
+    });
+    expect(retryOutboxMessage).toHaveBeenLastCalledWith({ id: 'failed-1', actorWid: 'admin@c.us' });
+  });
+
   it('queries persisted outbox rows with deterministic ordering and safe summaries', async () => {
     const rows = [
       outboxRow({
@@ -187,7 +267,7 @@ describe('ops commands', () => {
   });
 });
 
-function opsRouter(overrides: Partial<OpsService>): CommandRouter {
+function opsRouter(overrides: Partial<OpsService>, outboxOverrides: Partial<OutboxService> = {}): CommandRouter {
   const router = new CommandRouter({
     authorize: async () => ({ allowed: true })
   } as never);
@@ -195,7 +275,13 @@ function opsRouter(overrides: Partial<OpsService>): CommandRouter {
     listOutbox: vi.fn(async () => []),
     getOutbox: vi.fn(async () => null),
     ...overrides
-  } as unknown as OpsService);
+  } as unknown as OpsService, {
+    retryOutboxMessage: vi.fn(async (): Promise<OutboxRetryResult> => ({
+      kind: 'not-found',
+      id: 'missing'
+    })),
+    ...outboxOverrides
+  } as unknown as OutboxService);
   return router;
 }
 

@@ -19,7 +19,7 @@ describe('command inventory', () => {
   it('keeps the core runtime command family inventory intentional', () => {
     const commands = registeredRuntimeCommands();
 
-    expect(commands).toHaveLength(76);
+    expect(commands).toHaveLength(77);
     expect(namespaceCounts(commands)).toEqual({
       am: 7,
       audit: 3,
@@ -28,7 +28,7 @@ describe('command inventory', () => {
       help: 1,
       language: 9,
       om: 7,
-      ops: 2,
+      ops: 3,
       plugin: 9,
       pm: 13,
       scope: 3,
@@ -61,7 +61,7 @@ function registeredRuntimeCommands(): RegisteredCommand[] {
   registerPermissionCommands(router, {} as never);
   registerGroupCommands(router, {} as never);
   registerScopeCommands(router, {} as never);
-  registerOpsCommands(router, {} as never);
+  registerOpsCommands(router, {} as never, {} as never);
   registerPluginCommands(router, {} as never, {} as never);
   registerLanguageCommands(router, i18n);
   for (const plugin of DEFAULT_PLUGINS) {

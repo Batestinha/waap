@@ -21,6 +21,7 @@
     "language-pack:generate": "tsx src/tools/generateLanguagePack.ts",
     "lint": "tsc --noEmit",
     "outbox:status": "tsx scripts/outbox-status.ts",
+    "outbox:retry": "tsx scripts/outbox-retry.ts",
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",
     "prisma:migrate": "XDG_CACHE_HOME=.cache prisma migrate deploy",
     "prisma:migrate:dev": "XDG_CACHE_HOME=.cache prisma migrate dev",

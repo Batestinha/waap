@@ -55,6 +55,108 @@ describe('OutboxService', () => {
     expect(transport.sendText).not.toHaveBeenCalled();
     expect(db.outboxMessage.update).not.toHaveBeenCalled();
   });
+
+  it('moves one FAILED row back to PENDING and audits the retry request', async () => {
+    const row = outboxRow({
+      id: 'outbox-failed',
+      status: OutboxStatus.FAILED,
+      attempts: 5,
+      lastError: 'cookie=session-secret'
+    });
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = {
+      outboxMessage: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => where.id === row.id ? row : null),
+        updateMany: vi.fn(async () => ({ count: 1 }))
+      },
+      waIdentity: {
+        findUnique: vi.fn(async () => ({ id: 'identity-admin' }))
+      }
+    };
+    const service = new OutboxService(db as never, audit as never);
+
+    await expect(service.retryOutboxMessage({ id: row.id, actorWid: 'admin@c.us' })).resolves.toEqual({
+      kind: 'updated',
+      outboxId: row.id,
+      previousStatus: OutboxStatus.FAILED,
+      status: OutboxStatus.PENDING,
+      attempts: 5,
+      lastError: 'cookie=session-secret'
+    });
+    expect(db.outboxMessage.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: row.id,
+        status: OutboxStatus.FAILED
+      },
+      data: {
+        status: OutboxStatus.PENDING
+      }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      actorIdentityId: 'identity-admin',
+      action: 'ops.outbox.retry',
+      targetJson: expect.objectContaining({
+        outboxId: row.id,
+        previousStatus: OutboxStatus.FAILED,
+        newStatus: OutboxStatus.PENDING,
+        attempts: 5
+      }),
+      metadataJson: { lastError: 'cookie=session-secret' }
+    }));
+  });
+
+  it('keeps retry idempotent and rejects PENDING, RETRYING, SENT, or missing rows', async () => {
+    const pending = outboxRow({ id: 'pending', status: OutboxStatus.PENDING });
+    const retrying = outboxRow({ id: 'retrying', status: OutboxStatus.RETRYING });
+    const sent = outboxRow({ id: 'sent', status: OutboxStatus.SENT, sentAt: new Date('2026-06-10T01:00:00.000Z') });
+    const db = {
+      outboxMessage: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+          switch (where.id) {
+            case 'pending':
+              return pending;
+            case 'retrying':
+              return retrying;
+            case 'sent':
+              return sent;
+            default:
+              return null;
+          }
+        }),
+        updateMany: vi.fn(async () => ({ count: 0 }))
+      }
+    };
+    const audit = { record: vi.fn(async () => undefined) };
+    const service = new OutboxService(db as never, audit as never);
+
+    await expect(service.retryOutboxMessage({ id: 'missing' })).resolves.toEqual({
+      kind: 'not-found',
+      id: 'missing'
+    });
+    await expect(service.retryOutboxMessage({ id: 'pending' })).resolves.toEqual({
+      kind: 'noop',
+      reason: 'already-pending',
+      outboxId: 'pending',
+      status: OutboxStatus.PENDING,
+      attempts: 0
+    });
+    await expect(service.retryOutboxMessage({ id: 'retrying' })).resolves.toEqual({
+      kind: 'noop',
+      reason: 'already-retrying',
+      outboxId: 'retrying',
+      status: OutboxStatus.RETRYING,
+      attempts: 0
+    });
+    await expect(service.retryOutboxMessage({ id: 'sent' })).resolves.toEqual({
+      kind: 'noop',
+      reason: 'already-sent',
+      outboxId: 'sent',
+      status: OutboxStatus.SENT,
+      attempts: 0
+    });
+    expect(db.outboxMessage.updateMany).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
 });
 
 function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {

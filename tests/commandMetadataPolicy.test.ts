@@ -47,6 +47,7 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['gm:unignore', 'durable'],
   ['gm:community-inherit', 'durable'],
   ['gm:community-map', 'durable'],
+  ['ops:outbox-retry', 'durable'],
   ['plugin:enable', 'durable'],
   ['plugin:disable', 'durable'],
   ['plugin:config', 'durable'],
@@ -126,7 +127,7 @@ describe('command metadata policy', () => {
     }
   });
 
-  it('keeps ops outbox inspection commands read-only and centrally authorized', () => {
+  it('keeps ops inspection and retry commands intentional and centrally authorized', () => {
     const commands = coreCommandMetadata();
 
     for (const key of ['ops:outbox', 'ops:outbox-show']) {
@@ -140,6 +141,16 @@ describe('command metadata policy', () => {
       });
       expect(commands.get(key)?.dangerous, key).toBeFalsy();
     }
+
+    expect(commands.get('ops:outbox-retry')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'ops.retry',
+      auditAction: 'ops.outbox.retry',
+      mutation: 'durable',
+      dangerous: true
+    });
   });
 
   it('keeps permission inspection commands read-only and centrally authorized', () => {
@@ -296,7 +307,7 @@ function coreCommandMetadata() {
   registerPermissionCommands(router, {} as never);
   registerGroupCommands(router, {} as never);
   registerScopeCommands(router, {} as never);
-  registerOpsCommands(router, {} as never);
+  registerOpsCommands(router, {} as never, {} as never);
   registerPluginCommands(router, {} as never, {} as never);
   registerLanguageCommands(router, i18n);
 

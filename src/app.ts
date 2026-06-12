@@ -152,7 +152,7 @@ async function main(): Promise<void> {
   registerGroupCommands(router, groupManager);
   registerScopeCommands(router, scopeManager);
   registerAuditCommands(router, auditService);
-  registerOpsCommands(router, opsService);
+  registerOpsCommands(router, opsService, outbox);
   registerPluginCommands(router, pluginManager, permissionManager);
   registerLanguageCommands(router, i18n);
   for (const plugin of DEFAULT_PLUGINS) {
