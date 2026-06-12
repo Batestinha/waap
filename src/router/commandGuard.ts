@@ -15,6 +15,8 @@ export interface GuardDecision {
   silent?: boolean | undefined;
   scopeId?: string | undefined;
   groupId?: string | undefined;
+  groupWid?: string | undefined;
+  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
 }
 
 export class CommandGuard {
@@ -129,11 +131,23 @@ export class CommandGuard {
             reason: context.t('core.guard.rateLimitExceeded', { retryAfterSeconds })
           };
         }
-        return { allowed: true, scopeId, groupId: resolved.groupId };
+        return {
+          allowed: true,
+          scopeId,
+          groupId: resolved.groupId,
+          groupWid: resolved.groupWid,
+          managementMode: resolved.managementMode
+        };
       }
     }
 
-    return { allowed: true, scopeId, groupId: resolved.groupId };
+    return {
+      allowed: true,
+      scopeId,
+      groupId: resolved.groupId,
+      groupWid: resolved.groupWid,
+      managementMode: resolved.managementMode
+    };
   }
 
   private async anyActorWid(context: CommandContext, predicate: (wid: string) => Promise<boolean>): Promise<boolean> {
@@ -236,7 +250,12 @@ export class CommandGuard {
       : undefined;
   }
 
-  private async resolveScope(context: CommandContext): Promise<{ scopeId?: string | undefined; groupId?: string | undefined }> {
+  private async resolveScope(context: CommandContext): Promise<{
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  }> {
     if (context.scopeId) {
       return { scopeId: context.scopeId };
     }
@@ -251,7 +270,9 @@ export class CommandGuard {
     }
     return {
       groupId: resolved.groupId,
-      scopeId: resolved.scopeId
+      scopeId: resolved.scopeId,
+      groupWid: resolved.groupWid,
+      managementMode: resolved.managementMode
     };
   }
 }

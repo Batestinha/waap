@@ -6,7 +6,7 @@ import { WhatsappWebJsAdapter } from './wa/whatsappAdapter';
 import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter } from './wa/transportTypes';
 import { CommandRouter } from './router/commandRouter';
 import { routeReplyOrCommand } from './router/replyRouter';
-import { createJobQueue } from './jobs/queue';
+import { createJobQueue, enqueuePluginJob } from './jobs/queue';
 import { recoverStartupJobs } from './jobs/startupRecovery';
 import { registerHelpCommand } from './router/help';
 import { assertHelpCoverage } from './router/helpCoverage';
@@ -33,6 +33,7 @@ import { PluginActionExecutor } from './platform/plugins/runtime/pluginActionExe
 import { PluginEventDispatcher } from './platform/plugins/runtime/pluginEventDispatcher';
 import { PluginScopeResolver } from './platform/plugins/runtime/pluginScopeResolver';
 import { createRedisPluginEphemeralStoreFactory } from './platform/plugins/runtime/pluginEphemeralStore';
+import { PrismaPluginDataStore } from './platform/plugins/manager/pluginDataStore';
 import { FlowEngine } from './flows/flowEngine';
 import { DecisionPollManager, type DecisionPollLock } from './core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from './core/decisionPolls/decisionPollLockDispatcher';
@@ -86,15 +87,16 @@ async function main(): Promise<void> {
     pluginManagerOptionsFromConfig(config)
   );
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
+  const pluginActionExecutor = new PluginActionExecutor({
+    transport,
+    queue,
+    audit: new PrismaAuditLogger(prisma),
+    outbox
+  });
   const pluginEventDispatcher = new PluginEventDispatcher({
     plugins: loadedPlugins,
     pluginManager,
-    actionExecutor: new PluginActionExecutor({
-      transport,
-      queue,
-      audit: new PrismaAuditLogger(prisma),
-      outbox
-    }),
+    actionExecutor: pluginActionExecutor,
     scopeResolver: new PluginScopeResolver(prisma),
     logger,
     audit: new PrismaAuditLogger(prisma),
@@ -191,13 +193,29 @@ async function main(): Promise<void> {
   registerPluginCommands(router, pluginManager, permissionManager);
   registerLanguageCommands(router, i18n);
   for (const plugin of loadedPlugins) {
+    const pluginId = plugin.manifest.pluginId;
+    const dataStore = new PrismaPluginDataStore(pluginId, prisma);
     plugin.registerCommands?.({
       router,
       permissions: permissionManager,
       config,
       flowEngine,
       queue,
-      i18n
+      i18n,
+      pluginId,
+      manifest: plugin.manifest,
+      dataStore,
+      ephemeralStore: pluginEphemeralStores.create(pluginId),
+      configFor: async (scopeId) => (await pluginManager.resolveConfig(pluginId, scopeId)).config,
+      enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+      setConfig: async (scopeId, patch) => {
+        const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
+        await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
+      },
+      enqueuePluginJob: (input) => enqueuePluginJob(queue, {
+        pluginId,
+        ...input
+      })
     });
   }
   await pluginEventDispatcher.initialize();
@@ -298,7 +316,9 @@ async function main(): Promise<void> {
         onDecisionPollLock: dispatchDecisionPollLock,
         transport,
         outbox,
-        queue
+        queue,
+        pluginActionExecutor,
+        pluginManifests: loadedPluginManifests
       });
     },
     onPollVote: async (vote) => {

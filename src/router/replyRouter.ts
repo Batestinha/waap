@@ -6,6 +6,8 @@ import type { DecisionPollLock, DecisionPollManager } from '../core/decisionPoll
 import type { OutboxService } from '../outbox/outboxService';
 import type { BotJobQueue } from '../jobs/queue';
 import { messageWithActor, resolveMessageActor } from '../identity/messageActor';
+import type { PluginManifest } from '../platform/plugins/manifest';
+import type { PluginActionExecutor } from '../platform/plugins/runtime/pluginActionExecutor';
 
 export interface ActiveFlowLookup {
   hasActiveFlow(message: NormalizedMessage): Promise<boolean>;
@@ -22,6 +24,8 @@ export async function routeReplyOrCommand(input: {
   outbox?: OutboxService | undefined;
   queue?: BotJobQueue | undefined;
   scopeId?: string | undefined;
+  pluginActionExecutor?: PluginActionExecutor | undefined;
+  pluginManifests?: PluginManifest[] | undefined;
 }): Promise<void> {
   const actor = await resolveMessageActor(input.message, input.transport);
   const message = messageWithActor(input.message, actor);
@@ -80,6 +84,22 @@ export async function routeReplyOrCommand(input: {
     actor,
     scopeId: input.scopeId
   });
+
+  if (result.pluginActions?.length) {
+    const pluginId = result.metadata.pluginId;
+    const manifest = input.pluginManifests?.find((candidate) => candidate.pluginId === pluginId);
+    if (pluginId && manifest && result.scopeId && input.pluginActionExecutor) {
+      await input.pluginActionExecutor.executeMany({
+        pluginId,
+        manifest,
+        scopeId: result.scopeId,
+        ...(result.groupId ? { groupId: result.groupId } : {}),
+        ...(result.groupWid ? { groupWid: result.groupWid } : {}),
+        ...(result.managementMode ? { managementMode: result.managementMode } : {}),
+        actions: result.pluginActions
+      });
+    }
+  }
 
   await dispatchCommandResponse({
     message,

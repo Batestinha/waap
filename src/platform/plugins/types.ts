@@ -10,6 +10,7 @@ import type { NormalizedMessage, PollVoteUpdate } from '../../wa/transportTypes'
 import type { PluginManifest } from './manifest';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
+import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginRuntimeContext } from './runtime/pluginRuntimeContext';
 
 export interface PluginCommandContext {
@@ -19,6 +20,23 @@ export interface PluginCommandContext {
   flowEngine: FlowEngine;
   queue: BotJobQueue;
   i18n: I18nService;
+  pluginId?: string | undefined;
+  manifest?: PluginManifest | undefined;
+  dataStore?: PluginDataStore | undefined;
+  ephemeralStore?: PluginEphemeralStore | undefined;
+  configFor?(scopeId: string): Promise<Record<string, unknown>>;
+  enabledFor?(scopeId: string): Promise<boolean>;
+  setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
+  enqueuePluginJob?(input: {
+    jobName: string;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    payload: unknown;
+    runAt?: Date | undefined;
+    delayMs?: number | undefined;
+    dedupeKey?: string | undefined;
+  }): Promise<void>;
 }
 
 export interface BotPlugin {

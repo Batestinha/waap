@@ -14,6 +14,7 @@ import { messageWithActor, resolveMessageActor, type MessageActor } from '../ide
 import type { AuditLogger } from '../audit/auditLog';
 import { IdentityResolver } from '../identity/identityResolver';
 import { I18nService, type TranslateFn } from '../core/i18n';
+import type { PluginAction } from '../platform/plugins/runtime/pluginActionTypes';
 
 export interface CommandRouteInput {
   message: NormalizedMessage;
@@ -32,12 +33,17 @@ export interface CommandResult {
   handled: boolean;
   text?: UserFacingText;
   response?: CommandResponse | undefined;
+  pluginActions?: PluginAction[] | undefined;
 }
 
 export type CommandHandler = (context: CommandContext) => Promise<CommandResult>;
 
 export interface RoutedCommandResult extends CommandResult {
   metadata: ResolvedCommandMetadata;
+  scopeId?: string | undefined;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
 }
 
 export interface RegisteredCommand {
@@ -140,6 +146,10 @@ export class CommandRouter {
       return {
         metadata: registration.metadata,
         handled: true,
+        ...(decision.scopeId ? { scopeId: decision.scopeId } : {}),
+        ...(decision.groupId ? { groupId: decision.groupId } : {}),
+        ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
+        ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
         response: decision.silent ? { kind: 'none' } : { kind: 'text', text: decision.reason ?? t('core.router.notAuthorized') }
       };
     }
@@ -167,6 +177,10 @@ export class CommandRouter {
       return {
         metadata: registration.metadata,
         handled: true,
+        ...(context.scopeId ?? decision.scopeId ? { scopeId: context.scopeId ?? decision.scopeId } : {}),
+        ...(decision.groupId ? { groupId: decision.groupId } : {}),
+        ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
+        ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
         response: { kind: 'text', text: t('core.router.commandFailed') }
       };
     }
@@ -174,6 +188,10 @@ export class CommandRouter {
     return {
       ...result,
       metadata: registration.metadata,
+      ...(context.scopeId ?? decision.scopeId ? { scopeId: context.scopeId ?? decision.scopeId } : {}),
+      ...(decision.groupId ? { groupId: decision.groupId } : {}),
+      ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
+      ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
       response: result.response ?? (result.text ? { kind: 'text', text: result.text } : undefined)
     };
   }
