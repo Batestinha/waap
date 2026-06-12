@@ -8,6 +8,7 @@ import {
   pluginPackageManifestSchema,
   readPluginPackageManifest
 } from '../src/core/pluginManager/pluginPackageManifest';
+import { GitClonePluginResolver, NpmPackPluginResolver, type ExecFile } from '../src/core/pluginManager/pluginPackageSource';
 
 const tempDirs: string[] = [];
 
@@ -77,6 +78,27 @@ describe('plugin package manifest', () => {
       commands: ['/vendor other']
     } as never, safe)).toThrow('commands');
   });
+
+  it('keeps npm and git source resolution behind mockable execFile resolvers', async () => {
+    const calls: Array<{ file: string; args: readonly string[] }> = [];
+    const execFile: ExecFile = async (file, args) => {
+      calls.push({ file, args });
+      return file === 'npm'
+        ? { stdout: 'vendor-plugin-1.0.0.tgz\n', stderr: '' }
+        : { stdout: '', stderr: '' };
+    };
+    const temp = tempDir();
+
+    await expect(new NpmPackPluginResolver(execFile).resolve({ kind: 'npm', uri: '@vendor/plugin' }, temp))
+      .resolves.toBe(path.join(temp, 'vendor-plugin-1.0.0.tgz'));
+    await expect(new GitClonePluginResolver(execFile).resolve({ kind: 'git', uri: 'ssh://git.example/plugin.git', ref: 'main' }, temp))
+      .resolves.toBe(path.join(temp, 'repo'));
+
+    expect(calls).toEqual([
+      { file: 'npm', args: ['pack', '@vendor/plugin', '--pack-destination', temp] },
+      { file: 'git', args: ['clone', '--depth', '1', '--branch', 'main', 'ssh://git.example/plugin.git', path.join(temp, 'repo')] }
+    ]);
+  });
 });
 
 function tempDir(): string {
@@ -87,11 +109,11 @@ function tempDir(): string {
 
 function packageManifest(overrides: Record<string, unknown> = {}) {
   return {
-    schemaVersion: 1,
+    schemaVersion: 1 as const,
     pluginId: 'vendor.plugin',
     name: 'Vendor Plugin',
     description: 'Safe description text',
-    kind: 'managed_group',
+    kind: 'managed_group' as const,
     version: '1.2.3',
     coreApiRange: '^0.1.0',
     entrypoint: 'dist/index.js',

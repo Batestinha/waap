@@ -1,0 +1,322 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+import type { PrismaClient } from '@prisma/client';
+import { vi } from 'vitest';
+import type { PluginPackageManifest } from '../src/core/pluginManager/pluginPackageManifest';
+
+export interface TestPluginDb {
+  pluginInstallations: Array<Record<string, any>>;
+  pluginDefinitions: Array<Record<string, any>>;
+  pluginInstances: Array<{ pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> }>;
+  pluginDataMigrations: Array<Record<string, any>>;
+  pluginDataRecords: Array<Record<string, any>>;
+  db: PrismaClient;
+}
+
+export function createPluginDb(): TestPluginDb {
+  const state: Omit<TestPluginDb, 'db'> = {
+    pluginInstallations: [],
+    pluginDefinitions: [],
+    pluginInstances: [],
+    pluginDataMigrations: [],
+    pluginDataRecords: []
+  };
+  const db = {
+    pluginInstallation: {
+      create: vi.fn(async ({ data }: { data: Record<string, any> }) => {
+        const row = {
+          id: `installation-${state.pluginInstallations.length + 1}`,
+          installedAt: new Date(),
+          updatedAt: new Date(),
+          removedAt: null,
+          lastVerifiedAt: null,
+          lastError: null,
+          ...data
+        };
+        state.pluginInstallations.push(row);
+        return row;
+      }),
+      findFirst: vi.fn(async ({ where }: { where: Record<string, any> }) =>
+        state.pluginInstallations.find((row) => matchesWhere(row, where)) ?? null
+      ),
+      findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginInstallations.filter((row) => matchesWhere(row, where ?? {}))
+      ),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, any> }) => {
+        const row = state.pluginInstallations.find((candidate) => candidate.id === where.id);
+        if (!row) {
+          throw new Error(`missing installation ${where.id}`);
+        }
+        Object.assign(row, data, { updatedAt: new Date() });
+        return row;
+      }),
+      updateMany: vi.fn(async ({ where, data }: { where: Record<string, any>; data: Record<string, any> }) => {
+        const rows = state.pluginInstallations.filter((row) => matchesWhere(row, where));
+        for (const row of rows) {
+          Object.assign(row, data, { updatedAt: new Date() });
+        }
+        return { count: rows.length };
+      })
+    },
+    pluginDefinition: {
+      upsert: vi.fn(async ({ where, create, update }: { where: { pluginId_version: { pluginId: string; version: string } }; create: Record<string, any>; update: Record<string, any> }) => {
+        const key = where.pluginId_version;
+        const row = state.pluginDefinitions.find((candidate) => candidate.pluginId === key.pluginId && candidate.version === key.version);
+        if (row) {
+          Object.assign(row, update);
+          return row;
+        }
+        const next = { id: `definition-${state.pluginDefinitions.length + 1}`, ...create };
+        state.pluginDefinitions.push(next);
+        return next;
+      })
+    },
+    pluginInstance: {
+      findUnique: vi.fn(async ({ where }: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } } }) => {
+        const key = where.pluginId_scopeId;
+        return state.pluginInstances.find((row) => row.pluginId === key.pluginId && row.scopeId === key.scopeId) ?? null;
+      }),
+      findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginInstances.filter((row) => matchesWhere(row, where ?? {}))
+      ),
+      updateMany: vi.fn(async ({ where, data }: { where: Record<string, any>; data: Record<string, any> }) => {
+        const rows = state.pluginInstances.filter((row) => matchesWhere(row, where));
+        for (const row of rows) {
+          Object.assign(row, data);
+        }
+        return { count: rows.length };
+      }),
+      upsert: vi.fn(async ({ where, create, update }: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } }; create: any; update: any }) => {
+        const key = where.pluginId_scopeId;
+        const row = state.pluginInstances.find((candidate) => candidate.pluginId === key.pluginId && candidate.scopeId === key.scopeId);
+        if (row) {
+          Object.assign(row, update);
+          return row;
+        }
+        state.pluginInstances.push(create);
+        return create;
+      })
+    },
+    pluginDataMigration: {
+      findUnique: vi.fn(async ({ where }: { where: { pluginId_toDataVersion: { pluginId: string; toDataVersion: string } } }) => {
+        const key = where.pluginId_toDataVersion;
+        return state.pluginDataMigrations.find((row) => row.pluginId === key.pluginId && row.toDataVersion === key.toDataVersion) ?? null;
+      }),
+      upsert: vi.fn(async ({ where, create, update }: { where: { pluginId_toDataVersion: { pluginId: string; toDataVersion: string } }; create: any; update: any }) => {
+        const key = where.pluginId_toDataVersion;
+        const row = state.pluginDataMigrations.find((candidate) => candidate.pluginId === key.pluginId && candidate.toDataVersion === key.toDataVersion);
+        if (row) {
+          Object.assign(row, update);
+          return row;
+        }
+        const next = { id: `migration-${state.pluginDataMigrations.length + 1}`, ...create };
+        state.pluginDataMigrations.push(next);
+        return next;
+      }),
+      update: vi.fn(async ({ where, data }: { where: { pluginId_toDataVersion: { pluginId: string; toDataVersion: string } }; data: any }) => {
+        const key = where.pluginId_toDataVersion;
+        const row = state.pluginDataMigrations.find((candidate) => candidate.pluginId === key.pluginId && candidate.toDataVersion === key.toDataVersion);
+        if (!row) {
+          throw new Error('missing migration');
+        }
+        Object.assign(row, data);
+        return row;
+      })
+    },
+    pluginDataRecord: {
+      findFirst: vi.fn(async ({ where }: { where: Record<string, any> }) =>
+        state.pluginDataRecords.find((row) => matchesWhere(row, where)) ?? null
+      ),
+      create: vi.fn(async ({ data }: { data: any }) => {
+        const row = { id: `data-${state.pluginDataRecords.length + 1}`, ...data };
+        state.pluginDataRecords.push(row);
+        return row;
+      }),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: any }) => {
+        const row = state.pluginDataRecords.find((candidate) => candidate.id === where.id);
+        if (!row) {
+          throw new Error('missing data record');
+        }
+        Object.assign(row, data);
+        return row;
+      }),
+      deleteMany: vi.fn(async ({ where }: { where: any }) => {
+        const before = state.pluginDataRecords.length;
+        state.pluginDataRecords = state.pluginDataRecords.filter((row) => !matchesWhere(row, where));
+        return { count: before - state.pluginDataRecords.length };
+      })
+    },
+    scope: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id, parentScopeId: null }))
+    }
+  } as unknown as PrismaClient;
+
+  return { ...state, db };
+}
+
+export function makeTempDir(prefix = 'wa-plugin-test-'): string {
+  return mkdtempSync(path.join(tmpdir(), prefix));
+}
+
+export function cleanupDir(dir: string): void {
+  rmSync(dir, { recursive: true, force: true });
+}
+
+export function createPluginPackage(root: string, manifestInput: Partial<PluginPackageManifest> & { pluginId: string; version: string }): string {
+  mkdirSync(path.join(root, 'dist'), { recursive: true });
+  const manifest = {
+    schemaVersion: 1,
+    name: manifestInput.pluginId,
+    description: `${manifestInput.pluginId} description`,
+    kind: 'managed_group',
+    coreApiRange: '^0.1.0',
+    entrypoint: 'dist/index.js',
+    messageNamespace: manifestInput.pluginId,
+    descriptionKey: `${manifestInput.pluginId}.description`,
+    commands: [`/${manifestInput.pluginId.split('.').at(-1)} run`],
+    requiredPermissions: [],
+    requiredBotCapabilities: [],
+    dangerousActions: [],
+    backgroundJobs: [],
+    dependencies: [],
+    ...manifestInput
+  };
+  writeFileSync(path.join(root, 'wa-plugin.json'), JSON.stringify(manifest, null, 2));
+  writeFileSync(path.join(root, 'dist', 'index.js'), runtimePluginSource(manifest));
+  return root;
+}
+
+export function createArchiveFromDirectory(sourceDir: string, archivePath: string): string {
+  const entries: TarEntry[] = [];
+  collectTarEntries(sourceDir, sourceDir, entries);
+  createTarGzArchive(archivePath, entries);
+  return archivePath;
+}
+
+export interface TarEntry {
+  name: string;
+  type: 'file' | 'directory' | 'symlink';
+  content?: Buffer | undefined;
+}
+
+export function createTarGzArchive(archivePath: string, entries: TarEntry[]): string {
+  const chunks: Buffer[] = [];
+  for (const entry of entries) {
+    const content = entry.content ?? Buffer.alloc(0);
+    chunks.push(tarHeader(entry.name, entry.type, content.length));
+    if (entry.type === 'file') {
+      chunks.push(content);
+      const padding = (512 - (content.length % 512)) % 512;
+      if (padding > 0) {
+        chunks.push(Buffer.alloc(padding));
+      }
+    }
+  }
+  chunks.push(Buffer.alloc(1024));
+  writeFileSync(archivePath, gzipSync(Buffer.concat(chunks)));
+  return archivePath;
+}
+
+function runtimePluginSource(manifest: Record<string, any>): string {
+  const hookCode = manifest.pluginId === 'vendor.migrator'
+    ? `
+  hooks: {
+    async migrateData(ctx) {
+      const count = (await ctx.pluginDataStore.get('count')) || 0;
+      await ctx.pluginDataStore.set('count', count + 1);
+    }
+  },
+`
+    : manifest.pluginId === 'vendor.fail' && manifest.version !== '1.0.0'
+      ? `
+  hooks: {
+    async migrateData() {
+      throw new Error('migration failed');
+    }
+  },
+`
+      : '';
+  return `
+const manifest = ${JSON.stringify({
+    pluginId: manifest.pluginId,
+    kind: manifest.kind,
+    version: manifest.version,
+    coreApiRange: manifest.coreApiRange,
+    messageNamespace: manifest.messageNamespace,
+    descriptionKey: manifest.descriptionKey,
+    defaultMessages: { [manifest.descriptionKey]: manifest.description },
+    commands: manifest.commands,
+    requiredPermissions: manifest.requiredPermissions,
+    requiredBotCapabilities: manifest.requiredBotCapabilities,
+    dangerousActions: manifest.dangerousActions,
+    backgroundJobs: manifest.backgroundJobs,
+    dependencies: manifest.dependencies,
+    dataVersion: manifest.dataVersion
+  })};
+module.exports = {
+  manifest: { ...manifest, configSchema: { parse(value) { return value || {}; } } },
+${hookCode}
+  registerCommands() {}
+};
+`;
+}
+
+function collectTarEntries(root: string, current: string, entries: TarEntry[]): void {
+  for (const name of readdirSync(current)) {
+    const fullPath = path.join(current, name);
+    const relative = path.relative(root, fullPath).replace(/\\/g, '/');
+    const stat = statSync(fullPath);
+    if (stat.isDirectory()) {
+      entries.push({ name: `${relative}/`, type: 'directory' });
+      collectTarEntries(root, fullPath, entries);
+    } else if (stat.isFile()) {
+      entries.push({ name: relative, type: 'file', content: readFileSync(fullPath) });
+    }
+  }
+}
+
+function tarHeader(name: string, type: TarEntry['type'], size: number): Buffer {
+  const header = Buffer.alloc(512);
+  writeTarString(header, 0, 100, name);
+  writeTarString(header, 100, 8, '0000777');
+  writeTarString(header, 108, 8, '0000000');
+  writeTarString(header, 116, 8, '0000000');
+  writeTarString(header, 124, 12, size.toString(8).padStart(11, '0'));
+  writeTarString(header, 136, 12, '00000000000');
+  header.fill(' ', 148, 156);
+  writeTarString(header, 156, 1, type === 'directory' ? '5' : type === 'symlink' ? '2' : '0');
+  writeTarString(header, 257, 6, 'ustar');
+  writeTarString(header, 263, 2, '00');
+  const checksum = header.reduce((sum, byte) => sum + byte, 0);
+  writeTarString(header, 148, 8, checksum.toString(8).padStart(6, '0'));
+  header[154] = 0;
+  header[155] = 32;
+  return header;
+}
+
+function writeTarString(header: Buffer, offset: number, length: number, value: string): void {
+  header.write(value.slice(0, length), offset, length, 'utf8');
+}
+
+function matchesWhere(row: Record<string, any>, where: Record<string, any>): boolean {
+  for (const [key, expected] of Object.entries(where)) {
+    if (expected && typeof expected === 'object' && !Array.isArray(expected)) {
+      if ('in' in expected) {
+        if (!expected.in.includes(row[key])) {
+          return false;
+        }
+        continue;
+      }
+      if (!matchesWhere(row[key] ?? {}, expected as Record<string, any>)) {
+        return false;
+      }
+      continue;
+    }
+    if (row[key] !== expected) {
+      return false;
+    }
+  }
+  return true;
+}

@@ -32,7 +32,7 @@ export function compareSemver(left: string, right: string): number {
   const leftParts = semverParts(left);
   const rightParts = semverParts(right);
   for (let index = 0; index < 3; index += 1) {
-    const delta = leftParts[index] - rightParts[index];
+    const delta = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
     if (delta !== 0) {
       return delta > 0 ? 1 : -1;
     }

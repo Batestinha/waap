@@ -1,16 +1,68 @@
-import { Prisma, type PrismaClient, type Scope } from '@prisma/client';
+import {
+  PluginInstallationStatus,
+  PluginMigrationStatus,
+  type PluginInstallation,
+  type PluginTrustLevel,
+  Prisma,
+  type PrismaClient,
+  type Scope
+} from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { PLUGIN_MANIFESTS } from '../../plugins/pluginRegistry';
 import type { PluginManifest } from '../../plugins/pluginManifest';
+import { validatePluginManifest, type PluginDependency } from '../../plugins/pluginManifest';
 import type { TranslateFn } from '../i18n';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { IdentityRepository } from '../ownerManager/identityRepository';
+import { logger as defaultLogger } from '../../logger';
+import type { BotPlugin, PluginLifecycleContext } from '../../plugins/pluginTypes';
+import { satisfiesSemverRange } from '../../plugins/semver';
+import { PLUGIN_CORE_API_VERSION } from '../../plugins/pluginCoreApi';
+import {
+  assertRuntimeManifestMatchesPackage,
+  extractBotPlugin,
+  isPackageCompatibleWithCore,
+  normalizePluginDependency,
+  packageManifestToStoredManifest,
+  pluginPackageManifestSchema,
+  resolvePluginEntrypoint,
+  type PluginPackageManifest
+} from './pluginPackageManifest';
+import {
+  loadPluginRegistryIndexes,
+  registryVersions,
+  selectCompatibleRegistryVersion,
+  type PluginRegistryIndex,
+  type RegistryPluginVersion
+} from './pluginRegistryIndex';
+import {
+  PluginPackageSourceService,
+  type PluginInstallSource,
+  type PreparedPluginPackage
+} from './pluginPackageSource';
+import { PrismaPluginDataStore } from './pluginDataStore';
+import {
+  isTrustLevelLoadable,
+  parseTrustedPublicKeys,
+  type PluginLoadPolicy
+} from './pluginTrust';
+import { pathToFileURL } from 'node:url';
 
 type ScopeConfigEntry = {
   scopeId: string;
   config: Record<string, unknown>;
 };
+
+export interface PluginManagerOptions {
+  installDir?: string | undefined;
+  registryIndexPaths?: string[] | undefined;
+  registryIndexes?: PluginRegistryIndex[] | undefined;
+  allowLocalDev?: boolean | undefined;
+  allowUnverifiedLoad?: boolean | undefined;
+  trustedPublicKeysJson?: string | undefined;
+  packageSource?: PluginPackageSourceService | undefined;
+}
 
 export type PluginConfigMutationResult =
   | { kind: 'unknown-plugin'; pluginId: string }
@@ -32,31 +84,80 @@ export type PluginConfigMutationResult =
       removedKey?: string | undefined;
     };
 
+export interface PluginLifecycleSummary {
+  pluginId: string;
+  version: string;
+  status: string;
+  trustLevel: PluginTrustLevel;
+  sourceKind: string;
+}
+
+export type PluginRemoveResult =
+  | { kind: 'not-installed'; pluginId: string }
+  | { kind: 'enabled'; pluginId: string; enabledScopes: string[] }
+  | { kind: 'required-by'; pluginId: string; dependents: string[] }
+  | { kind: 'removed'; pluginId: string; disabledPlugins: string[] };
+
+export type PluginVerifyResult =
+  | { kind: 'not-installed'; pluginId: string }
+  | { kind: 'verified'; pluginId: string; checksumSha256: string; trustLevel: PluginTrustLevel };
+
+export type PluginTrustResult =
+  | { kind: 'not-installed'; pluginId: string }
+  | { kind: 'updated'; pluginId: string; trustLevel: PluginTrustLevel };
+
 export class PluginManager {
   private readonly identities: IdentityRepository;
+  private readonly policy: PluginLoadPolicy;
+  private readonly packageSource: PluginPackageSourceService;
+  private registryIndexes?: PluginRegistryIndex[] | undefined;
 
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly manifests: PluginManifest[] = PLUGIN_MANIFESTS,
-    private readonly audit: AuditLogger = new PrismaAuditLogger(db)
+    private readonly audit: AuditLogger = new PrismaAuditLogger(db),
+    private readonly options: PluginManagerOptions = {}
   ) {
     this.identities = new IdentityRepository(db);
+    this.policy = {
+      allowLocalDev: options.allowLocalDev ?? false,
+      allowUnverifiedLoad: options.allowUnverifiedLoad ?? false,
+      trustedPublicKeys: parseTrustedPublicKeys(options.trustedPublicKeysJson)
+    };
+    this.packageSource = options.packageSource ?? new PluginPackageSourceService({
+      installDir: options.installDir ?? './plugin-installations',
+      policy: this.policy
+    });
+    this.registryIndexes = options.registryIndexes;
   }
 
   async syncDefinitions(): Promise<void> {
     for (const manifest of this.manifests) {
+      validatePluginManifest(manifest);
       await this.db.pluginDefinition.upsert({
         where: { pluginId_version: { pluginId: manifest.pluginId, version: manifest.version } },
         create: {
           pluginId: manifest.pluginId,
           version: manifest.version,
-          description: this.defaultDescription(manifest)
+          name: manifest.package?.name ?? manifest.pluginId,
+          description: this.defaultDescription(manifest),
+          manifestJson: toJsonInput(storedManifestFromRuntime(manifest)),
+          compatibilityJson: toJsonInput({ coreApiRange: manifest.coreApiRange, coreApiVersion: PLUGIN_CORE_API_VERSION }),
+          dependencyJson: toJsonInput(manifest.dependencies ?? []),
+          checksumSha256: manifest.package?.checksumSha256 ?? null
         },
         update: {
-          description: this.defaultDescription(manifest)
+          name: manifest.package?.name ?? manifest.pluginId,
+          description: this.defaultDescription(manifest),
+          manifestJson: toJsonInput(storedManifestFromRuntime(manifest)),
+          compatibilityJson: toJsonInput({ coreApiRange: manifest.coreApiRange, coreApiVersion: PLUGIN_CORE_API_VERSION }),
+          dependencyJson: toJsonInput(manifest.dependencies ?? []),
+          checksumSha256: manifest.package?.checksumSha256 ?? null
         }
       });
+      await this.syncBundledInstallation(manifest);
     }
+    await this.syncInstalledDefinitions();
   }
 
   listManifests(): PluginManifest[] {
@@ -71,10 +172,164 @@ export class PluginManager {
     return t ? t(manifest.descriptionKey) : this.defaultDescription(manifest);
   }
 
+  async listRegistry(pluginId?: string | undefined): Promise<string[]> {
+    const indexes = await this.getRegistryIndexes();
+    return registryVersions(indexes, pluginId).map((entry) => [
+      `${entry.plugin.pluginId}@${entry.version.version}`,
+      `registry=${entry.registry.registryName}`,
+      `compatible=${entry.compatible}`,
+      `trust=${entry.plugin.trust}`,
+      `checksum=${entry.version.checksumSha256 ? 'yes' : 'no'}`,
+      `source=${entry.version.source.kind}`
+    ].join(' '));
+  }
+
+  async listPluginSummaries(scopeId?: string | undefined): Promise<string[]> {
+    const installed = await this.installedPluginMap();
+    const registry = await this.getRegistryIndexes().catch(() => []);
+    const registryIds = new Set(registryVersions(registry).map((entry) => entry.plugin.pluginId));
+    const pluginIds = new Set([
+      ...this.manifests.map((manifest) => manifest.pluginId),
+      ...installed.keys(),
+      ...registryIds
+    ]);
+    const enabledInstances = scopeId
+      ? await this.db.pluginInstance.findMany({ where: { scopeId, enabled: true } })
+      : [];
+    const enabledIds = new Set(enabledInstances.map((instance) => instance.pluginId));
+    return [...pluginIds].sort().map((pluginId) => {
+      const manifest = this.getManifest(pluginId);
+      const installation = installed.get(pluginId);
+      return [
+        `${pluginId}${manifest ? `: ${this.defaultDescription(manifest)}` : ''}`,
+        `registry=${registryIds.has(pluginId)}`,
+        `installed=${Boolean(installation)}`,
+        `enabled=${enabledIds.has(pluginId)}`
+      ].join(' ');
+    });
+  }
+
+  async install(pluginId: string, version?: string | undefined, actorWid?: string | undefined): Promise<PluginLifecycleSummary> {
+    return this.installFromRegistry(pluginId, version, actorWid, []);
+  }
+
+  async installSource(
+    sourceKind: string,
+    sourceUri: string,
+    trustLevel?: PluginTrustLevel | undefined,
+    actorWid?: string | undefined
+  ): Promise<PluginLifecycleSummary> {
+    const source = parseInstallSource(sourceKind, sourceUri);
+    const prepared = await this.packageSource.prepare({ source, trustLevel });
+    return this.installPreparedPackage(prepared, actorWid);
+  }
+
+  async update(pluginId: string, version?: string | undefined, actorWid?: string | undefined): Promise<PluginLifecycleSummary> {
+    const previous = await this.activeInstallation(pluginId);
+    if (!previous) {
+      return this.install(pluginId, version, actorWid);
+    }
+    return this.installFromRegistry(pluginId, version, actorWid, []);
+  }
+
+  async remove(pluginId: string, input: { force?: boolean | undefined; actorWid?: string | undefined } = {}): Promise<PluginRemoveResult> {
+    const installation = await this.activeInstallation(pluginId);
+    if (!installation) {
+      return { kind: 'not-installed', pluginId };
+    }
+    const enabled = await this.db.pluginInstance.findMany({ where: { pluginId, enabled: true } });
+    if (enabled.length > 0 && !input.force) {
+      return { kind: 'enabled', pluginId, enabledScopes: enabled.map((instance) => instance.scopeId) };
+    }
+    const dependents = await this.requiredDependents(pluginId);
+    if (dependents.length > 0 && !input.force) {
+      return { kind: 'required-by', pluginId, dependents };
+    }
+    const disabledPlugins = unique([pluginId, ...dependents]);
+    if (input.force) {
+      await this.db.pluginInstance.updateMany({
+        where: { pluginId: { in: disabledPlugins }, enabled: true },
+        data: { enabled: false }
+      });
+    }
+    await this.db.pluginInstallation.update({
+      where: { id: installation.id },
+      data: {
+        status: PluginInstallationStatus.REMOVED,
+        removedAt: new Date()
+      }
+    });
+    await this.recordLifecycleAudit({
+      actorWid: input.actorWid,
+      action: 'plugin.removed',
+      targetJson: { pluginId, version: installation.version, force: input.force ?? false, disabledPlugins }
+    });
+    return { kind: 'removed', pluginId, disabledPlugins: input.force ? disabledPlugins : [] };
+  }
+
+  async verify(pluginId: string, actorWid?: string | undefined): Promise<PluginVerifyResult> {
+    const installation = await this.activeInstallation(pluginId);
+    if (!installation) {
+      return { kind: 'not-installed', pluginId };
+    }
+    const checksumSha256 = installation.installedPath
+      ? await this.packageSource.checksumPath(installation.installedPath)
+      : installation.checksumSha256 ?? '';
+    const trustLevel = checksumSha256 === installation.checksumSha256
+      ? installation.trustLevel
+      : 'UNSAFE';
+    await this.db.pluginInstallation.update({
+      where: { id: installation.id },
+      data: {
+        checksumSha256,
+        trustLevel,
+        lastVerifiedAt: new Date(),
+        lastError: trustLevel === 'UNSAFE' ? 'Checksum changed since installation.' : null
+      }
+    });
+    await this.recordLifecycleAudit({
+      actorWid,
+      action: 'plugin.verified',
+      targetJson: { pluginId, checksumSha256, trustLevel }
+    });
+    return { kind: 'verified', pluginId, checksumSha256, trustLevel };
+  }
+
+  async trust(pluginId: string, trustLevel: Exclude<PluginTrustLevel, 'OFFICIAL'>, actorWid?: string | undefined): Promise<PluginTrustResult> {
+    const installation = await this.activeInstallation(pluginId);
+    if (!installation) {
+      return { kind: 'not-installed', pluginId };
+    }
+    await this.db.pluginInstallation.update({
+      where: { id: installation.id },
+      data: { trustLevel }
+    });
+    await this.recordLifecycleAudit({
+      actorWid,
+      action: 'plugin.trust.updated',
+      targetJson: { pluginId, previousTrustLevel: installation.trustLevel, trustLevel }
+    });
+    return { kind: 'updated', pluginId, trustLevel };
+  }
+
+  async reload(pluginId?: string | undefined): Promise<{ pluginIds: string[] }> {
+    const installed = await this.db.pluginInstallation.findMany({
+      where: {
+        status: PluginInstallationStatus.INSTALLED,
+        ...(pluginId ? { pluginId } : {})
+      },
+      orderBy: [{ pluginId: 'asc' }]
+    });
+    return { pluginIds: installed.map((installation) => installation.pluginId) };
+  }
+
   async setEnabled(pluginId: string, scopeId: string, enabled: boolean): Promise<void> {
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
       throw new Error(`Unknown plugin: ${pluginId}`);
+    }
+    if (enabled) {
+      await this.assertPluginCanEnable(pluginId, scopeId);
     }
     await this.db.pluginInstance.upsert({
       where: { pluginId_scopeId: { pluginId, scopeId } },
@@ -217,20 +472,35 @@ export class PluginManager {
 
   async status(pluginId: string, scopeId: string): Promise<string> {
     const manifest = this.getManifest(pluginId);
-    if (!manifest) {
+    const installation = await this.activeInstallation(pluginId);
+    if (!manifest && !installation) {
       return `Unknown plugin: ${pluginId}`;
     }
     const instance = await this.db.pluginInstance.findUnique({
       where: { pluginId_scopeId: { pluginId, scopeId } }
     });
-    const effective = await this.resolveConfig(pluginId, scopeId);
-    return [
-      `${pluginId}@${manifest.version}`,
+    const effective = manifest
+      ? await this.resolveConfig(pluginId, scopeId)
+      : { config: {}, sources: [] };
+    const dependencyStatus = await this.dependencyStatus(pluginId, scopeId);
+    const lines = [
+      `${pluginId}@${manifest?.version ?? installation?.version ?? 'unknown'}`,
+      ...(this.hasInstallationModel()
+        ? [
+            `installed=${Boolean(installation)}`,
+            `installationVersion=${installation?.version ?? 'none'}`,
+            `trustLevel=${installation?.trustLevel ?? 'none'}`,
+            `sourceKind=${installation?.sourceKind ?? 'none'}`,
+            `compatible=${installation ? this.installationCompatible(installation) : false} core=${PLUGIN_CORE_API_VERSION} range=${installation ? this.installationCoreRange(installation) : 'none'}`,
+            `dependencies=${dependencyStatus}`
+          ]
+        : []),
       `enabled=${instance?.enabled ?? false}`,
       `directConfig=${JSON.stringify(redactSensitiveConfig(asConfigRecord(instance?.configJson)))}`,
       `effectiveConfig=${JSON.stringify(redactSensitiveConfig(effective.config))}`,
       `inheritance=${effective.sources.map((source) => source.scopeId).join(' -> ') || 'none'}`
-    ].join('\n');
+    ];
+    return lines.join('\n');
   }
 
   async resolveConfig(pluginId: string, scopeId: string): Promise<{ config: Record<string, unknown>; sources: ScopeConfigEntry[] }> {
@@ -262,6 +532,474 @@ export class PluginManager {
       config: manifest.configSchema.parse(merged),
       sources
     };
+  }
+
+  private async installFromRegistry(
+    pluginId: string,
+    version: string | undefined,
+    actorWid: string | undefined,
+    stack: string[]
+  ): Promise<PluginLifecycleSummary> {
+    if (stack.includes(pluginId)) {
+      throw new Error(`Plugin dependency cycle detected: ${[...stack, pluginId].join(' -> ')}`);
+    }
+    const indexes = await this.getRegistryIndexes();
+    const selection = selectCompatibleRegistryVersion(indexes, pluginId, version);
+    if (!selection) {
+      throw new Error(`Plugin ${pluginId}${version ? `@${version}` : ''} was not found in configured registries.`);
+    }
+    if (!selection.compatible) {
+      throw new Error(`Plugin ${pluginId}@${selection.version.version} requires core API ${selection.version.coreApiRange}; current core API is ${PLUGIN_CORE_API_VERSION}.`);
+    }
+    for (const dependency of selection.version.dependencies.map(normalizePluginDependency)) {
+      if (dependency.optional) {
+        continue;
+      }
+      const installed = await this.activeInstallation(dependency.pluginId);
+      if (installed && satisfiesSemverRange(installed.version, dependency.versionRange)) {
+        continue;
+      }
+      const dependencySelection = selectCompatibleRegistryVersion(indexes, dependency.pluginId);
+      if (!dependencySelection) {
+        throw new Error(`Plugin ${pluginId} requires missing dependency ${dependency.pluginId}@${dependency.versionRange}.`);
+      }
+      if (!satisfiesSemverRange(dependencySelection.version.version, dependency.versionRange)) {
+        throw new Error(`Plugin ${pluginId} requires ${dependency.pluginId}@${dependency.versionRange}, but registry offers ${dependencySelection.version.version}.`);
+      }
+      await this.installFromRegistry(dependency.pluginId, dependencySelection.version.version, actorWid, [...stack, pluginId]);
+    }
+
+    const prepared = await this.packageSource.prepare({
+      source: registrySourceToInstallSource(selection.version),
+      registryVersion: selection.version,
+      trustLevel: registryTrustToInstallationTrust(selection.plugin.trust)
+    });
+    return this.installPreparedPackage(prepared, actorWid);
+  }
+
+  private async installPreparedPackage(prepared: PreparedPluginPackage, actorWid?: string | undefined): Promise<PluginLifecycleSummary> {
+    const previous = await this.activeInstallation(prepared.packageManifest.pluginId);
+    const runtimePlugin = await this.loadPreparedRuntimePlugin(prepared);
+    if (runtimePlugin) {
+      await this.runLifecycleHooks(runtimePlugin, prepared, previous);
+      this.rememberManifest(runtimePlugin.manifest);
+    }
+    await this.markPreviousInstallationsRemoved(prepared.packageManifest.pluginId);
+    const installation = await this.db.pluginInstallation.create({
+      data: {
+        pluginId: prepared.packageManifest.pluginId,
+        version: prepared.packageManifest.version,
+        status: PluginInstallationStatus.INSTALLED,
+        sourceKind: prepared.sourceKind,
+        sourceUri: prepared.sourceUri,
+        installedPath: prepared.packageDir,
+        packageName: prepared.packageName ?? null,
+        checksumSha256: prepared.checksumSha256,
+        signatureJson: prepared.signature ? toJsonInput(prepared.signature) : Prisma.JsonNull,
+        signerKeyId: prepared.signerKeyId ?? null,
+        trustLevel: prepared.trustLevel,
+        manifestJson: toJsonInput(packageManifestToStoredManifest(prepared.packageManifest)),
+        packageManifestJson: toJsonInput(prepared.packageManifest),
+        compatibilityJson: toJsonInput({
+          coreApiVersion: PLUGIN_CORE_API_VERSION,
+          coreApiRange: prepared.packageManifest.coreApiRange,
+          compatible: isPackageCompatibleWithCore(prepared.packageManifest)
+        }),
+        dependencyJson: toJsonInput(prepared.packageManifest.dependencies),
+        dataVersion: prepared.packageManifest.dataVersion ?? null
+      }
+    });
+    await this.upsertDefinitionFromPackage(prepared);
+    await this.recordLifecycleAudit({
+      actorWid,
+      action: previous ? 'plugin.updated' : 'plugin.installed',
+      targetJson: {
+        pluginId: installation.pluginId,
+        previousVersion: previous?.version,
+        version: installation.version,
+        trustLevel: installation.trustLevel,
+        sourceKind: installation.sourceKind
+      }
+    });
+    return {
+      pluginId: installation.pluginId,
+      version: installation.version,
+      status: installation.status,
+      trustLevel: installation.trustLevel,
+      sourceKind: installation.sourceKind
+    };
+  }
+
+  private async loadPreparedRuntimePlugin(prepared: PreparedPluginPackage): Promise<BotPlugin | undefined> {
+    if (!isTrustLevelLoadable(prepared.trustLevel, this.policy)) {
+      return undefined;
+    }
+    if (!isPackageCompatibleWithCore(prepared.packageManifest)) {
+      throw new Error(`Plugin ${prepared.packageManifest.pluginId} is not compatible with core API ${PLUGIN_CORE_API_VERSION}.`);
+    }
+    const entrypoint = await resolvePluginEntrypoint(prepared.packageDir, prepared.packageManifest.entrypoint);
+    const moduleValue = await import(pathToFileURL(entrypoint).href);
+    const plugin = extractBotPlugin(moduleValue);
+    validatePluginManifest(plugin.manifest);
+    assertRuntimeManifestMatchesPackage(plugin.manifest, prepared.packageManifest);
+    return plugin;
+  }
+
+  private async runLifecycleHooks(
+    plugin: BotPlugin,
+    prepared: PreparedPluginPackage,
+    previous: PluginInstallation | undefined
+  ): Promise<void> {
+    const context = this.lifecycleContext(plugin, prepared, previous);
+    if (previous) {
+      await plugin.hooks?.onUpdate?.(context);
+    } else {
+      await plugin.hooks?.onInstall?.(context);
+    }
+    await this.runDataMigration(plugin, prepared, previous, context);
+  }
+
+  private async runDataMigration(
+    plugin: BotPlugin,
+    prepared: PreparedPluginPackage,
+    previous: PluginInstallation | undefined,
+    context: PluginLifecycleContext
+  ): Promise<void> {
+    const toDataVersion = prepared.packageManifest.dataVersion;
+    if (!toDataVersion || previous?.dataVersion === toDataVersion) {
+      return;
+    }
+    const existing = await this.db.pluginDataMigration.findUnique({
+      where: {
+        pluginId_toDataVersion: {
+          pluginId: prepared.packageManifest.pluginId,
+          toDataVersion
+        }
+      }
+    });
+    if (existing?.status === PluginMigrationStatus.APPLIED) {
+      return;
+    }
+    await this.db.pluginDataMigration.upsert({
+      where: {
+        pluginId_toDataVersion: {
+          pluginId: prepared.packageManifest.pluginId,
+          toDataVersion
+        }
+      },
+      create: {
+        pluginId: prepared.packageManifest.pluginId,
+        fromDataVersion: previous?.dataVersion ?? null,
+        toDataVersion,
+        status: PluginMigrationStatus.RUNNING,
+        startedAt: new Date()
+      },
+      update: {
+        fromDataVersion: previous?.dataVersion ?? null,
+        status: PluginMigrationStatus.RUNNING,
+        error: null,
+        startedAt: new Date()
+      }
+    });
+    try {
+      await plugin.hooks?.migrateData?.(context);
+      await this.db.pluginDataMigration.update({
+        where: {
+          pluginId_toDataVersion: {
+            pluginId: prepared.packageManifest.pluginId,
+            toDataVersion
+          }
+        },
+        data: {
+          status: PluginMigrationStatus.APPLIED,
+          error: null,
+          appliedAt: new Date()
+        }
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      await this.db.pluginDataMigration.update({
+        where: {
+          pluginId_toDataVersion: {
+            pluginId: prepared.packageManifest.pluginId,
+            toDataVersion
+          }
+        },
+        data: {
+          status: PluginMigrationStatus.FAILED,
+          error: reason
+        }
+      });
+      throw error;
+    }
+  }
+
+  private lifecycleContext(
+    plugin: BotPlugin,
+    prepared: PreparedPluginPackage,
+    previous: PluginInstallation | undefined
+  ): PluginLifecycleContext {
+    const trustAllowsPrisma = prepared.trustLevel === 'OFFICIAL' || prepared.trustLevel === 'VERIFIED';
+    return {
+      pluginId: prepared.packageManifest.pluginId,
+      ...(previous?.version ? { fromVersion: previous.version } : {}),
+      toVersion: prepared.packageManifest.version,
+      ...(previous?.dataVersion ? { fromDataVersion: previous.dataVersion } : {}),
+      ...(prepared.packageManifest.dataVersion ? { toDataVersion: prepared.packageManifest.dataVersion } : {}),
+      logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId }),
+      pluginDataStore: new PrismaPluginDataStore(prepared.packageManifest.pluginId, this.db),
+      ...(trustAllowsPrisma ? { prisma: this.db } : {})
+    };
+  }
+
+  private async markPreviousInstallationsRemoved(pluginId: string): Promise<void> {
+    await this.db.pluginInstallation.updateMany({
+      where: { pluginId, status: PluginInstallationStatus.INSTALLED },
+      data: {
+        status: PluginInstallationStatus.REMOVED,
+        removedAt: new Date()
+      }
+    });
+  }
+
+  private async upsertDefinitionFromPackage(prepared: PreparedPluginPackage): Promise<void> {
+    const manifest = prepared.packageManifest;
+    await this.db.pluginDefinition.upsert({
+      where: { pluginId_version: { pluginId: manifest.pluginId, version: manifest.version } },
+      create: {
+        pluginId: manifest.pluginId,
+        version: manifest.version,
+        name: manifest.name,
+        description: manifest.description,
+        manifestJson: toJsonInput(packageManifestToStoredManifest(manifest)),
+        compatibilityJson: toJsonInput({
+          coreApiVersion: PLUGIN_CORE_API_VERSION,
+          coreApiRange: manifest.coreApiRange
+        }),
+        dependencyJson: toJsonInput(manifest.dependencies),
+        checksumSha256: prepared.checksumSha256,
+        signatureJson: prepared.signature ? toJsonInput(prepared.signature) : Prisma.JsonNull
+      },
+      update: {
+        name: manifest.name,
+        description: manifest.description,
+        manifestJson: toJsonInput(packageManifestToStoredManifest(manifest)),
+        compatibilityJson: toJsonInput({
+          coreApiVersion: PLUGIN_CORE_API_VERSION,
+          coreApiRange: manifest.coreApiRange
+        }),
+        dependencyJson: toJsonInput(manifest.dependencies),
+        checksumSha256: prepared.checksumSha256,
+        signatureJson: prepared.signature ? toJsonInput(prepared.signature) : Prisma.JsonNull
+      }
+    });
+  }
+
+  private async getRegistryIndexes(): Promise<PluginRegistryIndex[]> {
+    if (this.registryIndexes) {
+      return this.registryIndexes;
+    }
+    this.registryIndexes = await loadPluginRegistryIndexes(this.options.registryIndexPaths ?? []);
+    return this.registryIndexes;
+  }
+
+  private async installedPluginMap(): Promise<Map<string, PluginInstallation>> {
+    if (!this.hasInstallationModel()) {
+      return new Map();
+    }
+    const installations = await this.db.pluginInstallation.findMany({
+      where: { status: PluginInstallationStatus.INSTALLED },
+      orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
+    });
+    const byId = new Map<string, PluginInstallation>();
+    for (const installation of installations) {
+      if (!byId.has(installation.pluginId)) {
+        byId.set(installation.pluginId, installation);
+      }
+    }
+    return byId;
+  }
+
+  private async activeInstallation(pluginId: string): Promise<PluginInstallation | undefined> {
+    if (!this.hasInstallationModel()) {
+      return undefined;
+    }
+    return (await this.db.pluginInstallation.findFirst({
+      where: { pluginId, status: PluginInstallationStatus.INSTALLED },
+      orderBy: [{ installedAt: 'desc' }]
+    })) ?? undefined;
+  }
+
+  private hasInstallationModel(): boolean {
+    return Boolean((this.db as PrismaClient & { pluginInstallation?: unknown }).pluginInstallation);
+  }
+
+  private async assertPluginCanEnable(pluginId: string, scopeId: string): Promise<void> {
+    if (!this.hasInstallationModel()) {
+      return;
+    }
+    const installation = await this.activeInstallation(pluginId);
+    if (!installation) {
+      throw new Error(`Plugin ${pluginId} is not installed.`);
+    }
+    if (!this.installationCompatible(installation)) {
+      throw new Error(`Plugin ${pluginId}@${installation.version} is not compatible with core API ${PLUGIN_CORE_API_VERSION}.`);
+    }
+    if (!isTrustLevelLoadable(installation.trustLevel, this.policy)) {
+      throw new Error(`Plugin ${pluginId}@${installation.version} is not trusted enough to load.`);
+    }
+    const dependencies = dependenciesFromInstallation(installation);
+    for (const dependency of dependencies.map(normalizePluginDependency)) {
+      if (dependency.optional) {
+        continue;
+      }
+      const dependencyInstallation = await this.activeInstallation(dependency.pluginId);
+      if (!dependencyInstallation || !satisfiesSemverRange(dependencyInstallation.version, dependency.versionRange)) {
+        throw new Error(`Plugin ${pluginId} requires ${dependency.pluginId}@${dependency.versionRange}.`);
+      }
+      if (!this.installationCompatible(dependencyInstallation) || !isTrustLevelLoadable(dependencyInstallation.trustLevel, this.policy)) {
+        throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} is not compatible or trusted.`);
+      }
+      const instance = await this.db.pluginInstance.findUnique({
+        where: { pluginId_scopeId: { pluginId: dependency.pluginId, scopeId } }
+      });
+      if (!instance?.enabled) {
+        throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} must be enabled in the same scope.`);
+      }
+    }
+  }
+
+  private async dependencyStatus(pluginId: string, scopeId: string): Promise<string> {
+    const installation = await this.activeInstallation(pluginId);
+    const dependencies = installation ? dependenciesFromInstallation(installation) : this.getManifest(pluginId)?.dependencies ?? [];
+    if (dependencies.length === 0) {
+      return 'none';
+    }
+    const parts: string[] = [];
+    for (const dependency of dependencies.map(normalizePluginDependency)) {
+      const installed = await this.activeInstallation(dependency.pluginId);
+      const instance = await this.db.pluginInstance.findUnique({
+        where: { pluginId_scopeId: { pluginId: dependency.pluginId, scopeId } }
+      });
+      parts.push([
+        `${dependency.pluginId}@${dependency.versionRange}`,
+        dependency.optional ? 'optional' : 'required',
+        `installed=${Boolean(installed && satisfiesSemverRange(installed.version, dependency.versionRange))}`,
+        `enabled=${instance?.enabled ?? false}`
+      ].join(':'));
+    }
+    return parts.join(',');
+  }
+
+  private async requiredDependents(pluginId: string): Promise<string[]> {
+    const installed = await this.installedPluginMap();
+    const dependents: string[] = [];
+    for (const installation of installed.values()) {
+      if (installation.pluginId === pluginId) {
+        continue;
+      }
+      const required = dependenciesFromInstallation(installation)
+        .map(normalizePluginDependency)
+        .some((dependency) => !dependency.optional && dependency.pluginId === pluginId);
+      if (required) {
+        dependents.push(installation.pluginId);
+      }
+    }
+    return dependents.sort();
+  }
+
+  private installationCompatible(installation: PluginInstallation): boolean {
+    return satisfiesSemverRange(PLUGIN_CORE_API_VERSION, this.installationCoreRange(installation));
+  }
+
+  private installationCoreRange(installation: PluginInstallation): string {
+    const packageManifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
+    if (packageManifest.success) {
+      return packageManifest.data.coreApiRange;
+    }
+    const compatibility = asConfigRecord(installation.compatibilityJson);
+    return typeof compatibility.coreApiRange === 'string' ? compatibility.coreApiRange : '*';
+  }
+
+  private async syncBundledInstallation(manifest: PluginManifest): Promise<void> {
+    if (!this.hasInstallationModel()) {
+      return;
+    }
+    const packageManifest = packageManifestFromRuntime(manifest);
+    const existing = await this.activeInstallation(manifest.pluginId);
+    if (existing?.version === manifest.version && existing.sourceKind === 'BUNDLED') {
+      return;
+    }
+    await this.markPreviousInstallationsRemoved(manifest.pluginId);
+    await this.db.pluginInstallation.create({
+      data: {
+        pluginId: manifest.pluginId,
+        version: manifest.version,
+        status: PluginInstallationStatus.INSTALLED,
+        sourceKind: 'BUNDLED',
+        sourceUri: null,
+        installedPath: null,
+        packageName: null,
+        checksumSha256: manifest.package?.checksumSha256 ?? null,
+        signatureJson: Prisma.JsonNull,
+        signerKeyId: null,
+        trustLevel: 'OFFICIAL',
+        manifestJson: toJsonInput(storedManifestFromRuntime(manifest)),
+        packageManifestJson: toJsonInput(packageManifest),
+        compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: manifest.coreApiRange, compatible: true }),
+        dependencyJson: toJsonInput(manifest.dependencies ?? []),
+        dataVersion: manifest.dataVersion ?? null
+      }
+    });
+  }
+
+  private async syncInstalledDefinitions(): Promise<void> {
+    if (!this.hasInstallationModel()) {
+      return;
+    }
+    const installed = await this.db.pluginInstallation.findMany({
+      where: { status: PluginInstallationStatus.INSTALLED }
+    });
+    for (const installation of installed) {
+      const packageManifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
+      if (!packageManifest.success) {
+        continue;
+      }
+      await this.db.pluginDefinition.upsert({
+        where: {
+          pluginId_version: {
+            pluginId: packageManifest.data.pluginId,
+            version: packageManifest.data.version
+          }
+        },
+        create: {
+          pluginId: packageManifest.data.pluginId,
+          version: packageManifest.data.version,
+          name: packageManifest.data.name,
+          description: packageManifest.data.description,
+          manifestJson: toJsonInput(packageManifestToStoredManifest(packageManifest.data)),
+          compatibilityJson: toJsonInput({
+            coreApiVersion: PLUGIN_CORE_API_VERSION,
+            coreApiRange: packageManifest.data.coreApiRange
+          }),
+          dependencyJson: toJsonInput(packageManifest.data.dependencies),
+          checksumSha256: installation.checksumSha256,
+          signatureJson: installation.signatureJson ?? Prisma.JsonNull
+        },
+        update: {
+          name: packageManifest.data.name,
+          description: packageManifest.data.description,
+          manifestJson: toJsonInput(packageManifestToStoredManifest(packageManifest.data)),
+          compatibilityJson: toJsonInput({
+            coreApiVersion: PLUGIN_CORE_API_VERSION,
+            coreApiRange: packageManifest.data.coreApiRange
+          }),
+          dependencyJson: toJsonInput(packageManifest.data.dependencies),
+          checksumSha256: installation.checksumSha256,
+          signatureJson: installation.signatureJson ?? Prisma.JsonNull
+        }
+      });
+    }
   }
 
   private async scopeLineage(scopeId: string): Promise<string[]> {
@@ -381,6 +1119,22 @@ export class PluginManager {
     });
   }
 
+  private async recordLifecycleAudit(input: {
+    actorWid?: string | undefined;
+    action: string;
+    targetJson: Record<string, unknown>;
+  }): Promise<void> {
+    if (!input.actorWid) {
+      return;
+    }
+    const actor = await this.identities.ensureIdentity(input.actorWid);
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      action: input.action,
+      targetJson: input.targetJson
+    });
+  }
+
   explain(pluginId: string): string {
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
@@ -402,6 +1156,15 @@ export class PluginManager {
     return this.manifests.find((manifest) => manifest.pluginId === pluginId);
   }
 
+  private rememberManifest(manifest: PluginManifest): void {
+    const index = this.manifests.findIndex((candidate) => candidate.pluginId === manifest.pluginId);
+    if (index >= 0) {
+      this.manifests[index] = manifest;
+      return;
+    }
+    this.manifests.push(manifest);
+  }
+
   private defaultDescription(manifest: PluginManifest): string {
     return manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey;
   }
@@ -412,6 +1175,139 @@ function asConfigRecord(value: unknown): Record<string, unknown> {
     return {};
   }
   return value as Record<string, unknown>;
+}
+
+function parseInstallSource(sourceKind: string, sourceUri: string): PluginInstallSource {
+  switch (sourceKind) {
+    case 'directory':
+      return { kind: 'directory', uri: sourceUri };
+    case 'archive':
+      return { kind: 'archive', uri: sourceUri };
+    case 'signed_bundle':
+      return { kind: 'signed_bundle', uri: sourceUri };
+    case 'npm':
+      return { kind: 'npm', uri: sourceUri };
+    case 'git':
+      return { kind: 'git', uri: sourceUri };
+    default:
+      throw new Error(`Unknown plugin source kind: ${sourceKind}`);
+  }
+}
+
+function registrySourceToInstallSource(version: RegistryPluginVersion): PluginInstallSource {
+  const source = version.source;
+  switch (source.kind) {
+    case 'directory':
+      return { kind: 'directory', uri: source.uri };
+    case 'archive':
+      return { kind: 'archive', uri: source.uri };
+    case 'signed_bundle':
+      return {
+        kind: 'signed_bundle',
+        uri: source.uri,
+        ...(version.checksumSha256 ? { checksumSha256: version.checksumSha256 } : {}),
+        ...(version.signature ? { signature: version.signature } : {})
+      };
+    case 'npm':
+      return {
+        kind: 'npm',
+        uri: source.uri,
+        ...(source.packageName ? { packageName: source.packageName } : {})
+      };
+    case 'git':
+      return {
+        kind: 'git',
+        uri: source.uri,
+        ...(source.ref ? { ref: source.ref } : {})
+      };
+  }
+}
+
+function registryTrustToInstallationTrust(trust: string): PluginTrustLevel | undefined {
+  switch (trust) {
+    case 'verified':
+      return 'VERIFIED';
+    case 'local-dev':
+      return 'LOCAL_DEV';
+    case 'unsafe':
+      return 'UNSAFE';
+    case 'official':
+    default:
+      return undefined;
+  }
+}
+
+function dependenciesFromInstallation(installation: PluginInstallation): PluginDependency[] {
+  const packageManifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
+  if (packageManifest.success) {
+    return packageManifest.data.dependencies;
+  }
+  if (Array.isArray(installation.dependencyJson)) {
+    const dependencies: PluginDependency[] = [];
+    for (const value of installation.dependencyJson as unknown[]) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        continue;
+      }
+      const dependency = value as Record<string, unknown>;
+      if (
+        typeof dependency.pluginId === 'string' &&
+        typeof dependency.versionRange === 'string' &&
+        (dependency.optional === undefined || typeof dependency.optional === 'boolean')
+      ) {
+        dependencies.push({
+          pluginId: dependency.pluginId,
+          versionRange: dependency.versionRange,
+          ...(typeof dependency.optional === 'boolean' ? { optional: dependency.optional } : {})
+        });
+      }
+    }
+    return dependencies;
+  }
+  return [];
+}
+
+function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageManifest {
+  return pluginPackageManifestSchema.parse({
+    schemaVersion: 1,
+    pluginId: manifest.pluginId,
+    name: manifest.package?.name ?? manifest.pluginId,
+    description: manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey,
+    kind: manifest.kind,
+    version: manifest.version,
+    coreApiRange: manifest.coreApiRange,
+    entrypoint: manifest.package?.entrypoint ?? 'bundled',
+    messageNamespace: manifest.messageNamespace,
+    descriptionKey: manifest.descriptionKey,
+    commands: manifest.commands,
+    requiredPermissions: manifest.requiredPermissions,
+    requiredBotCapabilities: manifest.requiredBotCapabilities,
+    dangerousActions: manifest.dangerousActions,
+    backgroundJobs: manifest.backgroundJobs,
+    dependencies: manifest.dependencies ?? [],
+    ...(manifest.dataVersion ? { dataVersion: manifest.dataVersion } : {})
+  });
+}
+
+function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unknown> {
+  return {
+    pluginId: manifest.pluginId,
+    kind: manifest.kind,
+    version: manifest.version,
+    coreApiRange: manifest.coreApiRange,
+    messageNamespace: manifest.messageNamespace,
+    descriptionKey: manifest.descriptionKey,
+    commands: manifest.commands,
+    requiredPermissions: manifest.requiredPermissions,
+    requiredBotCapabilities: manifest.requiredBotCapabilities,
+    dangerousActions: manifest.dangerousActions,
+    backgroundJobs: manifest.backgroundJobs,
+    dependencies: manifest.dependencies ?? [],
+    dataVersion: manifest.dataVersion
+  };
+}
+
+function toJsonInput(value: unknown): Prisma.InputJsonValue {
+  return value as Prisma.InputJsonValue;
 }
 
 function safeParseConfig(manifest: PluginManifest, config: unknown): { ok: true } | { ok: false; reason: string } {
