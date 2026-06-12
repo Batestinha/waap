@@ -96,7 +96,7 @@ function sendStatic(reply: FastifyReply, root: string, asset: string): FastifyRe
     return reply.code(404).send('Not found');
   }
   const body = readFileSync(filePath);
-  reply.header('Cache-Control', asset === 'index.html' ? 'no-store' : 'public, max-age=300');
+  reply.header('Cache-Control', 'no-store');
   reply.header('Content-Length', body.length);
   reply.type(contentType(asset));
   return reply.send(body);

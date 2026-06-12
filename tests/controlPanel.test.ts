@@ -122,16 +122,22 @@ describe('control panel', () => {
       operations: {} as never
     });
 
-    const [html, js] = await Promise.all([
+    const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
-      server.inject({ method: 'GET', url: '/app.js' })
+      server.inject({ method: 'GET', url: '/app.js' }),
+      server.inject({ method: 'GET', url: '/app.js?v=20260612-nav' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
+    expect(html.body).toContain('/app.js?v=20260612-nav');
+    expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
+    expect(js.headers['cache-control']).toBe('no-store');
+    expect(cacheBustedJs.statusCode).toBe(200);
+    expect(cacheBustedJs.body).toContain('location.hash = page.id;');
   });
 
   it('reports missing migration tables without calling table-specific models', async () => {
