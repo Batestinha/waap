@@ -1,0 +1,146 @@
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import {
+  pluginDependencySchema,
+  pluginIdSchema,
+  semverRangeSchema,
+  semverSchema
+} from './pluginPackageManifest';
+import { compareSemver, satisfiesSemverRange } from '../../plugins/semver';
+import { PLUGIN_CORE_API_VERSION } from '../../plugins/pluginCoreApi';
+
+export const pluginSourceKindSchema = z.enum(['directory', 'archive', 'signed_bundle', 'npm', 'git']);
+export type PluginSourceKind = z.infer<typeof pluginSourceKindSchema>;
+
+export const pluginTrustSchema = z.enum(['official', 'verified', 'local-dev', 'unsafe']);
+export type RegistryPluginTrust = z.infer<typeof pluginTrustSchema>;
+
+export const registrySourceSchema = z.object({
+  kind: pluginSourceKindSchema,
+  uri: z.string().min(1),
+  packageName: z.string().min(1).optional(),
+  ref: z.string().min(1).optional()
+});
+
+export const pluginSignatureSchema = z.object({
+  algorithm: z.literal('ed25519'),
+  keyId: z.string().min(1),
+  signature: z.string().min(1)
+});
+
+export const registryPluginVersionSchema = z.object({
+  version: semverSchema,
+  coreApiRange: semverRangeSchema,
+  source: registrySourceSchema,
+  checksumSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  signature: pluginSignatureSchema.optional(),
+  dependencies: z.array(pluginDependencySchema).default([])
+});
+
+export const registryPluginSchema = z.object({
+  pluginId: pluginIdSchema,
+  name: z.string().min(1),
+  description: z.string().min(1),
+  author: z.object({
+    name: z.string().min(1),
+    url: z.string().url().optional()
+  }).optional(),
+  trust: pluginTrustSchema,
+  versions: z.array(registryPluginVersionSchema).min(1)
+});
+
+export const pluginRegistryIndexSchema = z.object({
+  schemaVersion: z.literal(1),
+  registryName: z.string().min(1),
+  generatedAt: z.string().datetime(),
+  plugins: z.array(registryPluginSchema)
+});
+
+export type PluginRegistryIndex = z.infer<typeof pluginRegistryIndexSchema>;
+export type RegistryPluginVersion = z.infer<typeof registryPluginVersionSchema>;
+export type RegistryPluginEntry = z.infer<typeof registryPluginSchema>;
+
+export interface RegistryVersionSelection {
+  registry: PluginRegistryIndex;
+  plugin: RegistryPluginEntry;
+  version: RegistryPluginVersion;
+  compatible: boolean;
+}
+
+export interface RegistryIndexLoaderOptions {
+  fetchImpl?: typeof fetch | undefined;
+}
+
+export async function loadPluginRegistryIndex(
+  source: string,
+  options: RegistryIndexLoaderOptions = {}
+): Promise<PluginRegistryIndex> {
+  const raw = source.startsWith('https://') || source.startsWith('http://')
+    ? await readHttpRegistryIndex(source, options.fetchImpl ?? fetch)
+    : await readFile(localRegistryPath(source), 'utf8');
+  return pluginRegistryIndexSchema.parse(JSON.parse(raw));
+}
+
+export async function loadPluginRegistryIndexes(
+  sources: string[],
+  options: RegistryIndexLoaderOptions = {}
+): Promise<PluginRegistryIndex[]> {
+  const indexes: PluginRegistryIndex[] = [];
+  for (const source of sources) {
+    if (!source.trim()) {
+      continue;
+    }
+    indexes.push(await loadPluginRegistryIndex(source.trim(), options));
+  }
+  return indexes;
+}
+
+export function selectCompatibleRegistryVersion(
+  indexes: PluginRegistryIndex[],
+  pluginId: string,
+  requestedVersion?: string | undefined
+): RegistryVersionSelection | undefined {
+  const candidates = registryVersions(indexes, pluginId)
+    .filter((candidate) => !requestedVersion || candidate.version.version === requestedVersion)
+    .sort((left, right) => compareSemver(right.version.version, left.version.version));
+  return candidates.find((candidate) => candidate.compatible) ?? candidates[0];
+}
+
+export function registryVersions(
+  indexes: PluginRegistryIndex[],
+  pluginId?: string | undefined
+): RegistryVersionSelection[] {
+  const selections: RegistryVersionSelection[] = [];
+  for (const registry of indexes) {
+    for (const plugin of registry.plugins) {
+      if (pluginId && plugin.pluginId !== pluginId) {
+        continue;
+      }
+      for (const version of plugin.versions) {
+        selections.push({
+          registry,
+          plugin,
+          version,
+          compatible: satisfiesSemverRange(PLUGIN_CORE_API_VERSION, version.coreApiRange)
+        });
+      }
+    }
+  }
+  return selections.sort((left, right) =>
+    left.plugin.pluginId.localeCompare(right.plugin.pluginId) ||
+    compareSemver(right.version.version, left.version.version)
+  );
+}
+
+function localRegistryPath(source: string): string {
+  return source.startsWith('file://') ? fileURLToPath(source) : source;
+}
+
+async function readHttpRegistryIndex(source: string, fetchImpl: typeof fetch): Promise<string> {
+  const response = await fetchImpl(source);
+  if (!response.ok) {
+    throw new Error(`Registry index request failed for ${source}: ${response.status} ${response.statusText}`);
+  }
+  return response.text();
+}

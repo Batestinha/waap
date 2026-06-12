@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { DEFAULT_PERMISSION_ACTIONS } from '../src/authz/permissions';
 import { PLUGIN_MANIFESTS } from '../src/plugins/pluginRegistry';
-import { validatePluginManifest } from '../src/plugins/pluginManifest';
+import { validatePluginManifest, type PluginManifest } from '../src/plugins/pluginManifest';
 import { registerAccountCommands } from '../src/core/accountManager/commands';
 import { registerPluginCommands } from '../src/core/pluginManager/commands';
 import { registerGroupCommands } from '../src/core/groupManager/commands';
@@ -31,6 +32,27 @@ describe('plugin manifests', () => {
     }
   });
 
+  it('validates compatibility and dependency declarations', () => {
+    expect(() => validatePluginManifest(testManifest({
+      coreApiRange: '^0.1.0',
+      dependencies: [
+        { pluginId: 'vendor.other', versionRange: '^1.0.0' },
+        { pluginId: 'vendor.optional', versionRange: '>=1.2.3', optional: true }
+      ]
+    }))).not.toThrow();
+
+    expect(() => validatePluginManifest(testManifest({ coreApiRange: 'latest' })))
+      .toThrow('Invalid coreApiRange');
+    expect(() => validatePluginManifest(testManifest({ version: 'one' })))
+      .toThrow('Invalid plugin version');
+    expect(() => validatePluginManifest(testManifest({
+      dependencies: [{ pluginId: 'Bad.Plugin', versionRange: '^1.0.0' }]
+    }))).toThrow('Invalid dependency pluginId');
+    expect(() => validatePluginManifest(testManifest({
+      dependencies: [{ pluginId: 'vendor.other', versionRange: 'next' }]
+    }))).toThrow('Invalid dependency range');
+  });
+
   it('keeps plugin manifests, registered commands, and help metadata in sync', () => {
     const router = new CommandRouter();
     const i18n = new I18nService();
@@ -48,3 +70,24 @@ describe('plugin manifests', () => {
     expect(() => assertHelpCoverage(router.listCommands(), PLUGIN_MANIFESTS)).not.toThrow();
   });
 });
+
+function testManifest(overrides: Partial<PluginManifest> = {}): PluginManifest {
+  return {
+    pluginId: 'vendor.plugin',
+    kind: 'managed_group',
+    version: '1.2.3',
+    coreApiRange: '^0.1.0',
+    messageNamespace: 'vendor.plugin',
+    descriptionKey: 'vendor.plugin.description',
+    defaultMessages: {
+      'vendor.plugin.description': 'Test plugin.'
+    },
+    commands: ['/vendor run'],
+    requiredPermissions: [],
+    requiredBotCapabilities: [],
+    configSchema: z.object({}).strict(),
+    dangerousActions: [],
+    backgroundJobs: [],
+    ...overrides
+  };
+}

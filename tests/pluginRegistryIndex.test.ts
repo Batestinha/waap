@@ -1,0 +1,107 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  loadPluginRegistryIndex,
+  registryVersions,
+  selectCompatibleRegistryVersion
+} from '../src/core/pluginManager/pluginRegistryIndex';
+
+const tempDirs: string[] = [];
+
+describe('plugin registry index', () => {
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('loads a local registry index and selects the newest compatible version', async () => {
+    const file = registryFile(registryIndex());
+    const index = await loadPluginRegistryIndex(file);
+
+    expect(index.registryName).toBe('local');
+    expect(selectCompatibleRegistryVersion([index], 'vendor.plugin')).toMatchObject({
+      plugin: { pluginId: 'vendor.plugin' },
+      version: { version: '1.2.3' },
+      compatible: true
+    });
+  });
+
+  it('reports incompatible versions when no compatible version matches', async () => {
+    const file = registryFile(registryIndex({
+      versions: [
+        versionEntry({ version: '2.0.0', coreApiRange: '^2.0.0' })
+      ]
+    }));
+    const index = await loadPluginRegistryIndex(file);
+
+    expect(selectCompatibleRegistryVersion([index], 'vendor.plugin')).toMatchObject({
+      version: { version: '2.0.0' },
+      compatible: false
+    });
+    expect(registryVersions([index], 'vendor.plugin')).toEqual([
+      expect.objectContaining({ compatible: false })
+    ]);
+  });
+
+  it('supports HTTP loading through an injectable fetch implementation', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => JSON.stringify(registryIndex())
+    })) as unknown as typeof fetch;
+
+    await expect(loadPluginRegistryIndex('https://registry.example.test/index.json', { fetchImpl }))
+      .resolves.toMatchObject({ registryName: 'local' });
+    expect(fetchImpl).toHaveBeenCalledWith('https://registry.example.test/index.json');
+  });
+});
+
+function registryFile(value: unknown): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wa-plugin-registry-'));
+  tempDirs.push(dir);
+  const file = path.join(dir, 'index.json');
+  writeFileSync(file, JSON.stringify(value, null, 2));
+  return file;
+}
+
+function registryIndex(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    registryName: 'local',
+    generatedAt: '2026-06-11T00:00:00.000Z',
+    plugins: [
+      {
+        pluginId: 'vendor.plugin',
+        name: 'Vendor Plugin',
+        description: 'Safe description text',
+        author: { name: 'Author', url: 'https://example.test' },
+        trust: 'local-dev',
+        versions: [
+          versionEntry({ version: '1.0.0', coreApiRange: '^9.0.0' }),
+          versionEntry({ version: '1.2.3', coreApiRange: '^0.1.0' })
+        ],
+        ...overrides
+      }
+    ]
+  };
+}
+
+function versionEntry(overrides: Record<string, unknown> = {}) {
+  return {
+    version: '1.2.3',
+    coreApiRange: '^0.1.0',
+    source: { kind: 'archive', uri: 'file:///tmp/vendor-plugin.tgz' },
+    checksumSha256: 'a'.repeat(64),
+    signature: {
+      algorithm: 'ed25519',
+      keyId: 'example-key',
+      signature: 'base64signature'
+    },
+    dependencies: [],
+    ...overrides
+  };
+}
