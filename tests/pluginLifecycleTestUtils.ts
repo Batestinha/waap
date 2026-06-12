@@ -171,7 +171,7 @@ export function createPluginPackage(root: string, manifestInput: Partial<PluginP
     name: manifestInput.pluginId,
     description: `${manifestInput.pluginId} description`,
     kind: 'managed_group',
-    coreApiRange: '>=0.1.0 <1.0.0',
+    coreApiRange: '>=0.1.0',
     entrypoint: 'dist/index.js',
     messageNamespace: manifestInput.pluginId,
     descriptionKey: `${manifestInput.pluginId}.description`,
@@ -222,7 +222,7 @@ export function createTarGzArchive(archivePath: string, entries: TarEntry[]): st
 function runtimePluginSource(manifest: Record<string, any>): string {
   const hookCode = manifest.pluginId === 'vendor.migrator'
     ? `
-  hooks: {
+  lifecycle: {
     async migrateData(ctx) {
       const count = (await ctx.pluginDataStore.get('count')) || 0;
       await ctx.pluginDataStore.set('count', count + 1);
@@ -231,7 +231,7 @@ function runtimePluginSource(manifest: Record<string, any>): string {
 `
     : manifest.pluginId === 'vendor.fail' && manifest.version !== '1.0.0'
       ? `
-  hooks: {
+  lifecycle: {
     async migrateData() {
       throw new Error('migration failed');
     }

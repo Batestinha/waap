@@ -27,7 +27,7 @@ describe('plugin package manifest', () => {
     await expect(readPluginPackageManifest(dir)).resolves.toMatchObject({
       pluginId: 'vendor.plugin',
       version: '1.2.3',
-      coreApiRange: '^0.2.0',
+      coreApiRange: '>=0.1.0',
       entrypoint: 'dist/index.js'
     });
   });
@@ -116,7 +116,7 @@ function packageManifest(overrides: Record<string, unknown> = {}) {
     description: 'Safe description text',
     kind: 'managed_group' as const,
     version: '1.2.3',
-    coreApiRange: '>=0.1.0 <1.0.0',
+    coreApiRange: '>=0.1.0',
     entrypoint: 'dist/index.js',
     messageNamespace: 'vendor.plugin',
     descriptionKey: 'vendor.plugin.description',

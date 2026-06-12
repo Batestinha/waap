@@ -82,7 +82,7 @@ function registryIndex(overrides: Record<string, unknown> = {}) {
         trust: 'local-dev',
         versions: [
           versionEntry({ version: '1.0.0', coreApiRange: '^9.0.0' }),
-          versionEntry({ version: '1.2.3', coreApiRange: '>=0.1.0 <1.0.0' })
+          versionEntry({ version: '1.2.3', coreApiRange: '>=0.1.0' })
         ],
         ...overrides
       }
@@ -93,7 +93,7 @@ function registryIndex(overrides: Record<string, unknown> = {}) {
 function versionEntry(overrides: Record<string, unknown> = {}) {
   return {
     version: '1.2.3',
-    coreApiRange: '>=0.1.0 <1.0.0',
+    coreApiRange: '>=0.1.0',
     source: { kind: 'archive', uri: 'file:///tmp/vendor-plugin.tgz' },
     checksumSha256: 'a'.repeat(64),
     signature: {

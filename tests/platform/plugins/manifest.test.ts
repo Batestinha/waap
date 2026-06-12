@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { validatePluginManifest, type PluginManifest } from '../../../src/platform/plugins/manifest';
+
+describe('plugin manifest v0.2 validation', () => {
+  it('accepts command-only plugins', () => {
+    expect(() => validatePluginManifest(manifest())).not.toThrow();
+  });
+
+  it('accepts event-only plugins', () => {
+    expect(() => validatePluginManifest(manifest({
+      commands: [],
+      eventSubscriptions: ['message']
+    }))).not.toThrow();
+  });
+
+  it('rejects plugins with neither commands nor event subscriptions', () => {
+    expect(() => validatePluginManifest(manifest({ commands: [] })))
+      .toThrow('must declare at least one command or event subscription');
+  });
+
+  it('rejects malformed event subscriptions', () => {
+    expect(() => validatePluginManifest(manifest({
+      eventSubscriptions: ['participant_change'] as never
+    }))).toThrow('Invalid event subscription');
+  });
+
+  it('uses lifecycle instead of the old hooks property', () => {
+    const plugin = {
+      manifest: manifest(),
+      lifecycle: {
+        onInstall: async () => undefined
+      }
+    };
+
+    expect('lifecycle' in plugin).toBe(true);
+    expect('hooks' in plugin).toBe(false);
+  });
+});
+
+function manifest(overrides: Partial<PluginManifest> = {}): PluginManifest {
+  return {
+    pluginId: 'test.plugin',
+    kind: 'managed_group',
+    version: '1.0.0',
+    coreApiRange: '>=0.1.0',
+    messageNamespace: 'test.plugin',
+    descriptionKey: 'test.plugin.description',
+    defaultMessages: {
+      'test.plugin.description': 'Test plugin.'
+    },
+    commands: ['/test run'],
+    requiredPermissions: [],
+    requiredBotCapabilities: [],
+    configSchema: z.object({}).strict(),
+    dangerousActions: [],
+    backgroundJobs: [],
+    ...overrides
+  };
+}

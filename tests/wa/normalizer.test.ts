@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { normalizeWhatsAppMessage } from '../../src/wa/normalizer';
+
+describe('normalizeWhatsAppMessage', () => {
+  it('preserves existing core message fields', () => {
+    const message = normalizeWhatsAppMessage({
+      id: { _serialized: 'msg-1' },
+      from: 'group@g.us',
+      author: 'user@c.us',
+      timestamp: 1_700_000_000,
+      type: 'chat',
+      body: 'hello',
+      hasMedia: false,
+      mentionedIds: ['other@c.us']
+    });
+
+    expect(message).toMatchObject({
+      id: 'msg-1',
+      chatId: 'group@g.us',
+      authorWid: 'user@c.us',
+      senderWid: 'user@c.us',
+      body: 'hello',
+      context: 'group',
+      hasMedia: false,
+      mentionedWids: ['other@c.us'],
+      links: []
+    });
+  });
+
+  it('extracts links and lowercases hostnames', () => {
+    const message = normalizeWhatsAppMessage({
+      from: 'group@g.us',
+      author: 'user@c.us',
+      body: 'Read https://Example.COM/path?a=1 and www.OpenAI.com/docs.'
+    });
+
+    expect(message.links).toEqual([
+      {
+        raw: 'https://Example.COM/path?a=1',
+        url: 'https://example.com/path?a=1',
+        hostname: 'example.com'
+      },
+      {
+        raw: 'www.OpenAI.com/docs',
+        url: 'https://www.openai.com/docs',
+        hostname: 'www.openai.com'
+      }
+    ]);
+  });
+
+  it('sets forwarded and media metadata when available', () => {
+    const message = normalizeWhatsAppMessage({
+      from: 'group@g.us',
+      author: 'user@c.us',
+      body: '',
+      hasMedia: true,
+      forwardingScore: 2,
+      _data: {
+        mimetype: 'image/png'
+      }
+    });
+
+    expect(message.isForwarded).toBe(true);
+    expect(message.mediaMimeType).toBe('image/png');
+  });
+});

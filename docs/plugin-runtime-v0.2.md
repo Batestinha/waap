@@ -1,0 +1,49 @@
+# Plugin Runtime v0.2
+
+The plugin platform lives under `src/platform/plugins`. Plugins export a `BotPlugin` with a manifest plus optional `registerCommands` and `registerHooks` functions. Lifecycle install/update/remove hooks use the `lifecycle` property.
+
+## Manifest
+
+Use `eventSubscriptions` to opt into runtime hooks:
+
+- `message`
+- `participant.change`
+- `poll.vote`
+- `plugin.job`
+
+`commands` can be empty when at least one event subscription is declared. `backgroundJobs` lists plugin-local job names, and `dangerousActions` must list every mutating controlled action the plugin may request.
+
+## Hooks
+
+`registerHooks(context)` returns hook handlers. The context exposes logger, audit, scoped config lookup, persistent plugin data, ephemeral plugin data, queue, and i18n. It does not expose raw WhatsApp transport.
+
+Hooks receive scoped group events:
+
+- `onMessage(event)` for normalized group messages.
+- `onParticipantChange(event)` for joins, leaves, admin changes, removals, and membership requests.
+- `onPollVote(event)` after decision-poll handling.
+- `onPluginJob(event)` for queued plugin jobs.
+
+Hooks return `PluginAction[] | void`. They cannot consume messages or cancel command routing.
+
+## Controlled Actions
+
+Plugins request side effects by returning controlled actions such as `message.sendText`, `message.delete`, participant add/remove/promote/demote, group locks, invite revoke, subject/description updates, membership approval/rejection, `plugin.enqueueJob`, and `audit.record`.
+
+The executor audits every action as `plugin.action.executed`, `plugin.action.rejected`, or `plugin.action.failed`. Dangerous actions must be declared in `manifest.dangerousActions` and pass bot capability checks before transport mutation.
+
+## Management Modes
+
+- `OBSERVE`: only `audit.record` and `plugin.enqueueJob`.
+- `ASSIST`: also allows `message.sendText`.
+- `MANAGE`: allows declared dangerous actions when capabilities permit.
+
+This lets future moderation or onboarding plugins run in observation mode first, then assist an admin, then manage the group only when explicitly configured.
+
+## Jobs
+
+Use the `plugin.enqueueJob` action for delayed or scheduled work. The job name must appear in `manifest.backgroundJobs`; the worker dispatches `plugin.job` to the target plugin's `onPluginJob` hook.
+
+## Future Moderation Plugin Shape
+
+A basic moderation plugin should subscribe to `message` and optionally `participant.change`, keep flood/link counters in the ephemeral store, record observations through audit actions, send warnings in `ASSIST`, and request deletion/removal only in `MANAGE` with corresponding `dangerousActions` declared.
