@@ -106,20 +106,20 @@ export class PluginPackageSourceService {
     try {
       switch (input.source.kind) {
         case 'directory':
-          return this.prepareDirectory(input.source, input.trustLevel, input.registryVersion);
+          return await this.prepareDirectory(input.source, input.trustLevel, input.registryVersion);
         case 'archive':
         case 'signed_bundle':
-          return this.prepareArchive(input.source, tempDir, input.trustLevel, input.registryVersion);
+          return await this.prepareArchive(input.source, tempDir, input.trustLevel, input.registryVersion);
         case 'npm': {
           const archivePath = await this.npmResolver.resolve(input.source, tempDir);
-          return this.prepareArchive({
+          return await this.prepareArchive({
             kind: 'archive',
             uri: archivePath
           }, tempDir, input.trustLevel, input.registryVersion, input.source.packageName ?? input.source.uri, 'NPM', input.source.uri);
         }
         case 'git': {
           const directoryPath = await this.gitResolver.resolve(input.source, tempDir);
-          return this.preparePersistedDirectory({
+          return await this.preparePersistedDirectory({
             kind: 'directory',
             uri: directoryPath
           }, input.trustLevel, input.registryVersion, 'GIT', input.source.uri);

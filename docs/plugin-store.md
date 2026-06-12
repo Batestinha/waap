@@ -1,0 +1,123 @@
+# Plugin Store
+
+The plugin store is a local control-panel feature. It is not a hosted marketplace and it does not let a remote service push code into a bot.
+
+The bot owner opens their own private control panel, reviews plugin metadata from configured static registries, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. Registries provide metadata and package source URLs only. Package download, checksum/signature verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
+
+## Architecture
+
+- Local control panel: owns install, update, remove, trust, config, and scope enablement.
+- Static registries: JSON indexes hosted anywhere the owner can reach, such as GitHub Pages.
+- Package assets: archives or signed bundles hosted by plugin authors, commonly on GitHub Releases.
+- Local authority: registry metadata is advisory; the bot verifies package manifests and trust policy locally.
+- No remote mutation: a registry cannot install, enable, update, or trust a plugin by itself.
+
+The model is closest to HACS/Home Assistant Community Store: local admin UI, external community repositories, default or curated registry lists, custom registries, and owner-controlled installs. This bot is stricter because plugins can request group-admin actions such as sending or deleting messages, removing members, locking groups, approving joins, or revoking invite links.
+
+## No-Domain Registry Setup
+
+A plugin author or community can publish without owning a domain:
+
+1. Create a GitHub repository for registry metadata.
+2. Commit an `index.json` file matching the registry schema.
+3. Enable GitHub Pages for the repository.
+4. Publish plugin archives as GitHub Release assets.
+5. Reference release asset HTTPS URLs from the registry index.
+
+The bot owner adds the GitHub Pages URL under Plugins -> Registries in their local control panel. Adding a registry does not install anything.
+
+## Registry Index Example
+
+```json
+{
+  "schemaVersion": 1,
+  "registryName": "Example Community Plugins",
+  "generatedAt": "2026-06-12T00:00:00.000Z",
+  "plugins": [
+    {
+      "pluginId": "example.moderation-tools",
+      "name": "Moderation Tools",
+      "description": "Extra moderation workflows for managed groups.",
+      "author": {
+        "name": "Example Maintainers",
+        "url": "https://github.com/example"
+      },
+      "trust": "verified",
+      "homepageUrl": "https://github.com/example/wa-moderation-tools",
+      "docsUrl": "https://github.com/example/wa-moderation-tools#readme",
+      "license": "MIT",
+      "tags": ["moderation", "managed-groups"],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "coreApiRange": ">=0.2.0",
+          "source": {
+            "kind": "archive",
+            "uri": "https://github.com/example/wa-moderation-tools/releases/download/v1.0.0/plugin.tgz"
+          },
+          "checksumSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "commands": ["/moderation-tools status"],
+          "eventSubscriptions": ["message"],
+          "requiredPermissions": ["plugin.moderation-tools.manage"],
+          "requiredBotCapabilities": ["canDeleteMessages"],
+          "dangerousActions": ["message.delete"],
+          "backgroundJobs": [],
+          "dependencies": []
+        }
+      ]
+    }
+  ]
+}
+```
+
+Optional display fields include `category`, `tags`, `homepageUrl`, `docsUrl`, `changelogUrl`, `supportUrl`, `license`, `iconUrl`, `screenshots`, `privacyNotes`, `dataStored`, `networkAccess`, and `configUiSchema`. Do not rely on `configUiSchema` for security. Runtime config is still validated by the plugin config schema.
+
+## Third-Party Publishing
+
+Publishing is intentionally decentralized:
+
+1. The plugin author packages a plugin with a safe `wa-plugin.json` manifest.
+2. The author publishes a release asset, usually a `.tgz` archive.
+3. The author either submits a registry-index PR to a curated registry or hosts an independent registry URL.
+4. The bot owner adds the registry URL locally and chooses what to install.
+
+There are no public upload accounts, payments, ratings, comments, popularity metrics, or remote registry-driven bot mutations in this design.
+
+## Sideloading
+
+Sideloading is an Advanced/Developer escape hatch. It is owner-only, audited, visibly unsafe when appropriate, and never auto-enabled.
+
+Set:
+
+```env
+PLUGIN_ALLOW_SIDELOAD=true
+```
+
+Directory sideloads also require:
+
+```env
+PLUGIN_ALLOW_LOCAL_DEV=true
+```
+
+Loading unsafe runtime code also requires:
+
+```env
+PLUGIN_ALLOW_UNVERIFIED_LOAD=true
+```
+
+Supported sideload source kinds are `directory`, `archive`, `signed_bundle`, `npm`, and `git`. For this pass the panel accepts source URI/path input only; it does not support multipart binary upload.
+
+## Security Model
+
+- Installs and updates never enable a plugin in any scope.
+- Scope enablement is explicit and per scope.
+- Dangerous actions must be declared and shown before install or update when registry metadata provides them; the package manifest is verified locally before installation.
+- Checksum/signature verification is strict where metadata is provided.
+- Remote package archive downloads require HTTPS, HTTPS-preserving redirects, and the `PLUGIN_MAX_PACKAGE_BYTES` limit.
+- Registry metadata is not authority. The local package manifest and trust policy are authority.
+- Untrusted code is not imported for registry listing or install previews.
+- Runtime code is imported only through compatibility and trust policy.
+- `UNSAFE` installations do not load unless `PLUGIN_ALLOW_UNVERIFIED_LOAD=true`.
+- In-process Node plugins are not a strong sandbox. Once loaded, trusted plugin code runs with normal Node process privileges.
+- Updates that add dangerous actions should be reviewed before installation and before any scope is enabled.
+- All install, update, remove, trust, enable, config, registry-source, and sideload changes from the panel are audited with `source: "control-panel"` metadata.

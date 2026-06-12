@@ -28,7 +28,7 @@ The repository has a deliberate split:
 - `src/core`: bot infrastructure that every deployment needs, including owner/subowner management, identity aliases, access planes, RBAC, group/scope enrollment, plugin enablement, command routing, flows, jobs, outbox, and audit logging.
 - `src/platform/plugins`: plugin framework, registry, lifecycle manager, event runtime, controlled actions, and plugin job support. This repository ships with no operational plugins enabled by default.
 
-Plugins export a `BotPlugin` with a manifest, optional command registration, and optional runtime event hooks. Bundled first-party plugins are assembled in `src/platform/plugins/registry.ts`; installed runtime plugins are discovered from persisted `PluginInstallation` records after package and trust checks. See `docs/plugin-runtime-v0.2.md` for the event/action/job model and `docs/official-plugins.md` for the bundled moderation, onboarding, scheduler, insights, and natural-language assistant plugins.
+Plugins export a `BotPlugin` with a manifest, optional command registration, and optional runtime event hooks. Bundled first-party plugins are assembled in `src/platform/plugins/registry.ts`; installed runtime plugins are discovered from persisted `PluginInstallation` records after package and trust checks. See `docs/plugin-runtime-v0.2.md` for the event/action/job model, `docs/plugin-store.md` for the local control-panel plugin store, and `docs/official-plugins.md` for the bundled moderation, onboarding, scheduler, insights, and natural-language assistant plugins.
 
 ## Clean Setup
 
@@ -83,7 +83,7 @@ To start the control panel service if needed and open the panel UI, use the root
 ./start-and-open-control-panel
 ```
 
-The control panel opens `http://127.0.0.1:3100/` by default and provides instance management, Remote Access configuration, runtime settings, process start/stop, logs, group/scope inspection, plugin/package state, permissions inventory, audit, outbox, language-pack state, command inventory, and archived chat search when enabled. Process control writes runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and starts the bot with the same `tsx src/app.ts` entrypoint used by `npm run dev`.
+The control panel opens `http://127.0.0.1:3100/` by default and provides instance management, Remote Access configuration, runtime settings, process start/stop, logs, group/scope inspection, plugin/package state, permissions inventory, audit, outbox, language-pack state, command inventory, and archived chat search when enabled. The Plugins page has Discover, Installed, Scopes, Registries, and Advanced tabs for the local plugin store. Process control writes runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and starts the bot with the same `tsx src/app.ts` entrypoint used by `npm run dev`.
 
 Select a per-instance env file with `BOT_ENV_FILE`, for example:
 
@@ -139,6 +139,8 @@ Control panel growth is registry-driven. Domain modules contribute a manifest an
 `/ops outbox-retry` is a dangerous bot-admin command that moves one `FAILED` outbox record back to `PENDING` so the normal outbox worker can pick it up. It does not send directly from the command path, and it does not retry `SENT`, already-`PENDING`, or already-`RETRYING` rows.
 
 Plugin package lifecycle is distinct from scope activation. `/plugin install`, `/plugin install-source`, `/plugin update`, `/plugin remove`, `/plugin verify`, and `/plugin trust` mutate installation or review state and are dangerous private bot-admin commands. `/plugin enable` and `/plugin disable` only mutate `PluginInstance` enablement for the current scope. `/plugin config-unset` and `/plugin config-reset` remove explicit config overrides only; they do not install, remove, reload, or delete plugin config.
+
+The local/private control panel is the preferred plugin-store UI. It can discover bundled, installed, and registry plugins; add no-domain registry URLs such as GitHub Pages JSON indexes; install compatible registry packages locally; verify, update, remove, and trust installed packages; enable/configure plugins per scope; and sideload from Advanced when explicitly enabled. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
 
 `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
 
@@ -263,8 +265,10 @@ Plugin package env controls:
 
 - `PLUGIN_INSTALL_DIR`: local package installation directory.
 - `PLUGIN_REGISTRY_INDEX_PATHS`: comma-separated local paths or HTTPS registry index URLs.
+- `PLUGIN_ALLOW_SIDELOAD`: allows manual install-source and Advanced sideload operations. Defaults to false.
 - `PLUGIN_ALLOW_LOCAL_DEV`: allows directory installs and local-dev runtime loading.
 - `PLUGIN_ALLOW_UNVERIFIED_LOAD`: allows unsafe/unverified runtime loading. Defaults to false.
+- `PLUGIN_MAX_PACKAGE_BYTES`: maximum remote package archive size in bytes. Defaults to 52428800.
 - `PLUGIN_TRUSTED_PUBLIC_KEYS_JSON`: trusted public keys for signed bundles.
 
 The bundled `official.nl-assistant` plugin is disabled by default and advisory/read-only by default. Enable it explicitly for a managed scope, then use `/assistant on` to allow scoped mention replies. It can use the deterministic local model or the OpenAI Responses API when `model.provider=openai` and `OPENAI_API_KEY` are configured. The deterministic provider is unmetered; non-deterministic providers default to enforced request quotas of 20 daily and 500 monthly requests per account, plus 200 daily requests per account per scope. Use `/assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true` or `/assistant quota @user clear` for narrow per-account overrides. It may propose commands or config changes, but it does not execute them unless a future execution path routes through the existing command, confirmation, permission, capability, management-mode, rate-limit, and audit checks.

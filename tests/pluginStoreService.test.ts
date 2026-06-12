@@ -1,0 +1,297 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AppConfig } from '../src/config';
+import { PluginStoreService } from '../src/core/controlPanel/pluginStoreService';
+import { PluginManager } from '../src/platform/plugins/manager/pluginManager';
+import { cleanupDir, createPluginDb, createPluginPackage, makeTempDir } from './pluginLifecycleTestUtils';
+
+const tempDirs: string[] = [];
+
+describe('PluginStoreService', () => {
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('merges bundled, installed, and registry plugins while isolating registry failures', async () => {
+    const registryPath = registryFile(registryIndex('vendor.registry'));
+    const missingRegistry = path.join(tempDir(), 'missing.json');
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    store.pluginInstallations.push(installedPlugin('vendor.installed'));
+    registrySources(store).push({
+      id: 'db-failing',
+      name: 'Failing Registry',
+      url: missingRegistry,
+      enabled: true,
+      trustLabel: 'community',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      lastCheckedAt: null,
+      lastStatus: null,
+      lastError: null
+    });
+
+    const service = new PluginStoreService(store.db, config({
+      PLUGIN_REGISTRY_INDEX_PATHS: [registryPath]
+    }));
+    const response = await service.getStore();
+
+    expect(response.plugins.map((plugin) => plugin.pluginId)).toEqual(expect.arrayContaining([
+      'official.moderation-basic',
+      'vendor.installed',
+      'vendor.registry'
+    ]));
+    expect(response.registries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'env', readOnly: true, ok: true, pluginCount: 1 }),
+      expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
+    ]));
+  });
+
+  it('adds, checks, disables, and deletes DB registry sources', async () => {
+    const registryPath = registryFile(registryIndex('vendor.registry'));
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const service = new PluginStoreService(store.db, config());
+
+    await expect(service.addRegistrySource({
+      name: 'Local Registry',
+      url: pathToFileURL(registryPath).href,
+      trustLabel: 'test'
+    })).resolves.toMatchObject({ ok: true, pluginCount: 1, readOnly: false });
+
+    const row = registrySources(store)[0];
+    expect(row).toMatchObject({ name: 'Local Registry', enabled: true, lastStatus: 'ok' });
+    await expect(service.updateRegistrySource(row.id, { enabled: false })).resolves.toMatchObject({
+      id: row.id,
+      enabled: false
+    });
+    await expect(service.checkRegistrySource(row.id)).resolves.toMatchObject({
+      status: { ok: true, pluginCount: 1 }
+    });
+    await expect(service.deleteRegistrySource(row.id)).resolves.toEqual({ ok: true, id: row.id });
+    expect(registrySources(store)).toHaveLength(0);
+  });
+
+  it('rejects sideloads unless sideload policy is explicitly enabled', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const service = new PluginStoreService(store.db, config({ PLUGIN_ALLOW_SIDELOAD: false }));
+
+    await expect(service.sideload({
+      sourceKind: 'archive',
+      sourceUri: 'https://plugins.example.test/plugin.tgz',
+      trustLevel: 'UNSAFE'
+    })).rejects.toThrow('PLUGIN_ALLOW_SIDELOAD=true');
+  });
+
+  it('loads trusted installed runtime manifests for scope enable and config after service restart', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'vendor.restart', version: '1.0.0' });
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const installer = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      allowSideload: true,
+      allowLocalDev: true
+    });
+    await installer.installSource('directory', sourceDir);
+
+    const restartedService = new PluginStoreService(store.db, config({
+      PLUGIN_INSTALL_DIR: installDir,
+      PLUGIN_ALLOW_LOCAL_DEV: true
+    }));
+    await expect(restartedService.enable('vendor.restart', 'scope-1')).resolves.toMatchObject({
+      ok: true,
+      enabled: true
+    });
+    await expect(restartedService.configure('vendor.restart', 'scope-1', { enabled: true })).resolves.toMatchObject({
+      ok: true
+    });
+    expect(store.pluginInstances).toEqual([
+      expect.objectContaining({
+        pluginId: 'vendor.restart',
+        scopeId: 'scope-1',
+        enabled: true,
+        configJson: { enabled: true }
+      })
+    ]);
+  });
+});
+
+function addPluginStoreDbModels(store: ReturnType<typeof createPluginDb>): void {
+  const sources: any[] = [];
+  (store as any).pluginRegistrySources = sources;
+  (store.db as any).pluginRegistrySource = {
+    findMany: vi.fn(async () => sources),
+    create: vi.fn(async ({ data }: { data: any }) => {
+      const row = {
+        id: `registry-${sources.length + 1}`,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        lastCheckedAt: null,
+        lastStatus: null,
+        lastError: null,
+        ...data
+      };
+      sources.push(row);
+      return row;
+    }),
+    update: vi.fn(async ({ where, data }: { where: { id: string }; data: any }) => {
+      const row = sources.find((candidate) => candidate.id === where.id);
+      if (!row) throw new Error(`missing registry ${where.id}`);
+      Object.assign(row, data, { updatedAt: new Date() });
+      return row;
+    }),
+    delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+      const index = sources.findIndex((candidate) => candidate.id === where.id);
+      if (index < 0) throw new Error(`missing registry ${where.id}`);
+      const [row] = sources.splice(index, 1);
+      return row;
+    })
+  };
+  (store.db as any).auditLog = {
+    create: vi.fn(async ({ data }: { data: any }) => ({ id: 'audit-1', createdAt: new Date(), ...data }))
+  };
+}
+
+function registrySources(store: ReturnType<typeof createPluginDb>): any[] {
+  return (store as any).pluginRegistrySources;
+}
+
+function installedPlugin(pluginId: string) {
+  const manifest = packageManifest(pluginId, '1.0.0');
+  return {
+    id: `installation-${pluginId}`,
+    pluginId,
+    version: '1.0.0',
+    status: 'INSTALLED',
+    sourceKind: 'ARCHIVE',
+    sourceUri: 'https://plugins.example.test/plugin.tgz',
+    installedPath: null,
+    packageName: null,
+    checksumSha256: 'a'.repeat(64),
+    signatureJson: null,
+    signerKeyId: null,
+    trustLevel: 'UNSAFE',
+    manifestJson: manifest,
+    packageManifestJson: manifest,
+    compatibilityJson: { coreApiRange: '>=0.1.0', compatible: true },
+    dependencyJson: [],
+    dataVersion: null,
+    installedAt: new Date(),
+    updatedAt: new Date(),
+    removedAt: null,
+    lastVerifiedAt: null,
+    lastError: null
+  };
+}
+
+function registryFile(value: unknown): string {
+  const dir = tempDir();
+  const file = path.join(dir, 'index.json');
+  writeFileSync(file, JSON.stringify(value, null, 2));
+  return file;
+}
+
+function registryIndex(pluginId: string) {
+  return {
+    schemaVersion: 1,
+    registryName: 'test',
+    generatedAt: '2026-06-12T00:00:00.000Z',
+    plugins: [{
+      pluginId,
+      name: 'Registry Plugin',
+      description: 'Plugin from a registry',
+      trust: 'verified',
+      versions: [{
+        version: '1.0.0',
+        coreApiRange: '>=0.1.0',
+        source: { kind: 'archive', uri: 'https://plugins.example.test/registry.tgz' },
+        checksumSha256: 'b'.repeat(64),
+        commands: ['/registry run'],
+        eventSubscriptions: [],
+        requiredPermissions: ['plugin.registry.permission'],
+        requiredBotCapabilities: [],
+        dangerousActions: ['message.sendText'],
+        backgroundJobs: [],
+        dependencies: []
+      }]
+    }]
+  };
+}
+
+function packageManifest(pluginId: string, version: string) {
+  return {
+    schemaVersion: 1,
+    pluginId,
+    name: pluginId,
+    description: `${pluginId} description`,
+    kind: 'managed_group',
+    version,
+    coreApiRange: '>=0.1.0',
+    entrypoint: 'dist/index.js',
+    messageNamespace: pluginId,
+    descriptionKey: `${pluginId}.description`,
+    commands: [`/${pluginId.split('.').at(-1)} run`],
+    eventSubscriptions: [],
+    requiredPermissions: [],
+    requiredBotCapabilities: [],
+    dangerousActions: [],
+    backgroundJobs: [],
+    dependencies: []
+  };
+}
+
+function config(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
+    REDIS_URL: 'redis://localhost:6379',
+    BOT_INSTANCE_ID: 'test-bot',
+    WA_AUTH_STRATEGY: 'local',
+    WA_LOCAL_AUTH_PATH: '.wwebjs_auth',
+    WA_LINK_METHOD: 'pairing_code',
+    WA_PAIRING_PHONE_NUMBER: '',
+    WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
+    WA_PAIRING_CODE_INTERVAL_MS: 180000,
+    WA_REMOTE_AUTH_STORE_MODULE: '',
+    WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: 300000,
+    ENABLE_WHATSAPP_RUNTIME: false,
+    ALLOW_WA_REBIND_IN_DEV: false,
+    APP_HOST: '127.0.0.1',
+    APP_PORT: 3000,
+    APP_BASE_URL: 'http://localhost:3000',
+    SECRET_PROVIDER: 'local',
+    SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
+    VAULT_ADDR: '',
+    VAULT_TOKEN: '',
+    VAULT_TRANSIT_KEY: 'wa-bot',
+    MEDIA_STORAGE_DIR: './media-storage',
+    PLUGIN_INSTALL_DIR: './plugin-installations',
+    PLUGIN_REGISTRY_INDEX_PATHS: [],
+    PLUGIN_ALLOW_SIDELOAD: false,
+    PLUGIN_ALLOW_LOCAL_DEV: false,
+    PLUGIN_ALLOW_UNVERIFIED_LOAD: false,
+    PLUGIN_MAX_PACKAGE_BYTES: 52428800,
+    PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: '[]',
+    CHAT_ARCHIVE_ENABLED: false,
+    CHAT_ARCHIVE_RETENTION_DAYS: 90,
+    CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS: false,
+    CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES: false,
+    CHAT_ARCHIVE_INCLUDE_COMMANDS: false,
+    LOG_LEVEL: 'silent',
+    ...overrides
+  };
+}
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wa-plugin-store-'));
+  tempDirs.push(dir);
+  return dir;
+}

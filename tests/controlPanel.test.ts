@@ -75,6 +75,9 @@ describe('control panel', () => {
       'commands',
       'chat'
     ]);
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugins')).toMatchObject({
+      apiPath: '/api/v1/plugin-store'
+    });
   });
 
   it('serves the panel manifest without an authenticated session', async () => {
@@ -282,6 +285,73 @@ describe('control panel', () => {
 
     expect(app).toContain('location.hash = page.id;');
     expect(app).not.toContain('location.hash = id;');
+  });
+
+  it('uses the plugin store UI tabs and keeps sideloading under Advanced', () => {
+    const app = readFileSync(path.resolve('public/control-panel/app.js'), 'utf8');
+
+    expect(app).toContain('/api/v1/plugin-store');
+    for (const label of ['Discover', 'Installed', 'Scopes', 'Registries', 'Advanced']) {
+      expect(app).toContain(label);
+    }
+    expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginAdvanced'));
+    expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginDiscover'));
+  });
+
+  it('does not keep the legacy read-only plugins API route', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadControlPanelConfig({
+      repoRoot,
+      env: {
+        PANEL_HOST: '127.0.0.1',
+        PANEL_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const registry = new ControlPanelModuleRegistry(createDefaultControlPanelModules());
+    const server = createControlPanelServer({
+      config,
+      auth: new ControlPanelAuth(config),
+      registry,
+      instances: { launcherState: vi.fn() } as never,
+      operations: {} as never
+    });
+
+    const response = await server.inject({ method: 'GET', url: '/api/v1/plugins' });
+    await server.close();
+
+    expect(response.statusCode).toBe(404);
+  });
+
+  it('rejects OFFICIAL trust from the control panel trust endpoint', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadControlPanelConfig({
+      repoRoot,
+      env: {
+        PANEL_HOST: '127.0.0.1',
+        PANEL_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const registry = new ControlPanelModuleRegistry(createDefaultControlPanelModules());
+    const operations = {
+      trustPlugin: vi.fn()
+    };
+    const server = createControlPanelServer({
+      config,
+      auth: new ControlPanelAuth(config),
+      registry,
+      instances: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/trust',
+      payload: { pluginId: 'vendor.plugin', trustLevel: 'OFFICIAL' }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(400);
+    expect(operations.trustPlugin).not.toHaveBeenCalled();
   });
 });
 
