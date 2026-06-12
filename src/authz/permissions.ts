@@ -5,6 +5,10 @@ export const DEFAULT_PERMISSION_ACTIONS = [
   'ops.retry',
   'plugin.enable',
   'plugin.configure',
+  'plugin.install',
+  'plugin.update',
+  'plugin.remove',
+  'plugin.trust',
   'permission.grant',
   'permission.revoke',
   'permission.inspect'

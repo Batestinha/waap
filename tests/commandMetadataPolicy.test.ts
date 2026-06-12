@@ -48,11 +48,18 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['gm:community-inherit', 'durable'],
   ['gm:community-map', 'durable'],
   ['ops:outbox-retry', 'durable'],
+  ['plugin:install', 'durable'],
+  ['plugin:install-source', 'durable'],
   ['plugin:enable', 'durable'],
+  ['plugin:update', 'durable'],
   ['plugin:disable', 'durable'],
+  ['plugin:remove', 'durable'],
   ['plugin:config', 'durable'],
   ['plugin:config-unset', 'durable'],
   ['plugin:config-reset', 'durable'],
+  ['plugin:verify', 'durable'],
+  ['plugin:trust', 'durable'],
+  ['plugin:reload', 'cache'],
   ['language:install', 'durable'],
   ['language:enable', 'durable'],
   ['language:disable', 'durable'],
@@ -272,6 +279,56 @@ describe('command metadata policy', () => {
       mutation: 'durable',
       dangerous: true
     });
+  });
+
+  it('keeps plugin lifecycle commands dangerous and centrally authorized', () => {
+    const commands = coreCommandMetadata();
+
+    expect(commands.get('plugin:install')).toMatchObject({
+      plane: 'bot_admin',
+      invocation: 'private_only',
+      requiredAccessPlane: 'bot_admin',
+      permission: 'plugin.install',
+      auditAction: 'plugin.installed',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('plugin:install-source')).toMatchObject({
+      permission: 'plugin.install',
+      auditAction: 'plugin.installed',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('plugin:update')).toMatchObject({
+      permission: 'plugin.update',
+      auditAction: 'plugin.updated',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('plugin:remove')).toMatchObject({
+      permission: 'plugin.remove',
+      auditAction: 'plugin.removed',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('plugin:verify')).toMatchObject({
+      permission: 'plugin.trust',
+      auditAction: 'plugin.verified',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('plugin:trust')).toMatchObject({
+      permission: 'plugin.trust',
+      auditAction: 'plugin.trust.updated',
+      mutation: 'durable',
+      dangerous: true
+    });
+    expect(commands.get('plugin:reload')).toMatchObject({
+      permission: 'plugin.update',
+      auditAction: 'plugin.reloaded',
+      mutation: 'cache'
+    });
+    expect(commands.get('plugin:reload')?.dangerous).toBeFalsy();
   });
 
   it('keeps language lifecycle commands intentional and centrally authorized', () => {

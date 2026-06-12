@@ -19,6 +19,12 @@ const optionalUrlString = z
   .default('')
   .refine((value) => value === '' || z.string().url().safeParse(value).success, 'Invalid url');
 
+const commaSeparatedList = z
+  .string()
+  .optional()
+  .default('')
+  .transform((value) => value.split(',').map((entry) => entry.trim()).filter(Boolean));
+
 const configSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().url(),
@@ -43,6 +49,11 @@ const configSchema = z.object({
   VAULT_TOKEN: z.string().optional().default(''),
   VAULT_TRANSIT_KEY: z.string().optional().default('wa-bot'),
   MEDIA_STORAGE_DIR: z.string().min(1).default('./media-storage'),
+  PLUGIN_INSTALL_DIR: z.string().min(1).default('./plugin-installations'),
+  PLUGIN_REGISTRY_INDEX_PATHS: commaSeparatedList,
+  PLUGIN_ALLOW_LOCAL_DEV: booleanString,
+  PLUGIN_ALLOW_UNVERIFIED_LOAD: booleanString,
+  PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: z.string().optional().default('[]'),
   CHAT_ARCHIVE_ENABLED: booleanString,
   CHAT_ARCHIVE_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
   CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS: booleanString,

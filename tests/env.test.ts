@@ -101,6 +101,27 @@ describe('runtime env loading', () => {
     expect(defaultConfig.CHAT_ARCHIVE_ENABLED).toBe(false);
     expect(defaultConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
   });
+
+  it('loads plugin installation policy defaults and registry paths', () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      path.join(dir, '.env'),
+      [
+        'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
+        'REDIS_URL=redis://localhost:6379/2',
+        'SECRET_ENCRYPTION_KEY=test-secret-key-material',
+        'PLUGIN_REGISTRY_INDEX_PATHS=./registry-a.json, https://registry.example.test/index.json',
+        'PLUGIN_ALLOW_LOCAL_DEV=true'
+      ].join('\n')
+    );
+
+    const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
+    expect(config.PLUGIN_INSTALL_DIR).toBe('./plugin-installations');
+    expect(config.PLUGIN_REGISTRY_INDEX_PATHS).toEqual(['./registry-a.json', 'https://registry.example.test/index.json']);
+    expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(true);
+    expect(config.PLUGIN_ALLOW_UNVERIFIED_LOAD).toBe(false);
+    expect(config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON).toBe('[]');
+  });
 });
 
 function makeTempDir(): string {

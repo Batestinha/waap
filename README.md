@@ -28,7 +28,7 @@ The repository has a deliberate split:
 - `src/core`: bot infrastructure that every deployment needs, including owner/subowner management, identity aliases, access planes, RBAC, group/scope enrollment, plugin enablement, command routing, flows, jobs, outbox, and audit logging.
 - `src/plugins`: plugin framework and registry. This repository ships with no operational plugins enabled by default.
 
-Plugins export a `BotPlugin` with a manifest and a command registration function. The installed plugin list is assembled in `src/plugins/pluginRegistry.ts`.
+Plugins export a `BotPlugin` with a manifest and a command registration function. Bundled first-party plugins are assembled in `src/plugins/pluginRegistry.ts`; installed runtime plugins are discovered from persisted `PluginInstallation` records after package and trust checks.
 
 ## Clean Setup
 
@@ -97,7 +97,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 - `/scope list`, `/scope show`, `/scope tree`
 - `/audit recent`, `/audit search`, `/audit show`
 - `/ops outbox`, `/ops outbox-show`, `/ops outbox-retry`
-- `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, `/plugin status`, `/plugin test`, `/plugin explain`
+- `/plugin list`, `/plugin registry`, `/plugin install`, `/plugin install-source`, `/plugin enable`, `/plugin update`, `/plugin disable`, `/plugin remove`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, `/plugin status`, `/plugin verify`, `/plugin trust`, `/plugin reload`, `/plugin test`, `/plugin explain`
 - `/language list`, `/language install`, `/language validate`, `/language enable`, `/language disable`, `/language uninstall`, `/language set`, `/language reload`, `/language status`
 - `/pm roles`, `/pm grant`, `/pm revoke`, `/pm allow`, `/pm deny`, `/pm clear-override`, `/pm assignments`, `/pm overrides`, `/pm effective`, `/pm matrix`, `/pm who-can`, `/pm why`, `/pm simulate`
 <!-- runtime-command-list:end -->
@@ -112,7 +112,7 @@ If `BOT_ENV_FILE` is not set, `.env` is used. `BOT_SETTINGS_PORT` and `BOT_SETTI
 
 `/ops outbox-retry` is a dangerous bot-admin command that moves one `FAILED` outbox record back to `PENDING` so the normal outbox worker can pick it up. It does not send directly from the command path, and it does not retry `SENT`, already-`PENDING`, or already-`RETRYING` rows.
 
-`/plugin config-unset` and `/plugin config-reset` are dangerous bot-admin plugin configuration commands. They remove explicit config overrides only; they do not enable, disable, install, uninstall, reload, or restart plugins.
+Plugin package lifecycle is distinct from scope activation. `/plugin install`, `/plugin install-source`, `/plugin update`, `/plugin remove`, `/plugin verify`, and `/plugin trust` mutate installation or review state and are dangerous private bot-admin commands. `/plugin enable` and `/plugin disable` only mutate `PluginInstance` enablement for the current scope. `/plugin config-unset` and `/plugin config-reset` remove explicit config overrides only; they do not install, remove, reload, or delete plugin config.
 
 `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
 
@@ -223,7 +223,23 @@ Bot-wide runtime policy flags that are not scope- or community-specific can live
 
 ## Plugins And Permissions
 
-Each operational plugin has a manifest declaring ID, kind, version, commands, required permissions, required bot capabilities, config schema, dangerous actions, and jobs. Plugin config inherits through the scope tree from parent to child, with more specific scopes overriding parent keys. The platform ships with an empty installed-plugin registry; deployments opt into or provide their own plugins.
+Each operational plugin has a runtime manifest declaring ID, kind, version, core API compatibility range, commands, required permissions, required bot capabilities, config schema, dangerous actions, jobs, dependencies, and optional plugin-owned data version. Plugin config inherits through the scope tree from parent to child, with more specific scopes overriding parent keys.
+
+Plugin packages use a safe `wa-plugin.json` manifest that can be parsed without importing plugin code. Registry listing, package validation, checksum calculation, and trust verification do not execute third-party code. Runtime code is imported only after compatibility and trust policy checks, and the exported `BotPlugin.manifest` must match the safe package manifest for identity, version, commands, permissions, capabilities, dangerous actions, jobs, dependencies, core API range, and data version.
+
+The package lifecycle persists in `PluginInstallation`; scope enablement/config remains in `PluginInstance`. Installing or updating a package creates or updates installation and definition metadata but does not enable the plugin in any scope. Removing an installation refuses while the plugin is enabled or required by another installed plugin unless `force` is used; forced removal disables affected instances but preserves `PluginInstance.configJson` for possible reinstall.
+
+Dependencies are installed in registry order when resolvable. Enabling a plugin requires non-optional dependencies to be installed, compatible, trusted enough to load, and enabled in the same scope. This same-scope rule is intentionally simple to avoid surprising inherited activation semantics while config inheritance remains scope-based.
+
+Plugin-owned durable data belongs in `PluginDataRecord`, a namespaced key/value area used by lifecycle migration hooks. Third-party plugins do not need Prisma schema changes for their own data migrations.
+
+Plugin package env controls:
+
+- `PLUGIN_INSTALL_DIR`: local package installation directory.
+- `PLUGIN_REGISTRY_INDEX_PATHS`: comma-separated local paths or HTTPS registry index URLs.
+- `PLUGIN_ALLOW_LOCAL_DEV`: allows directory installs and local-dev runtime loading.
+- `PLUGIN_ALLOW_UNVERIFIED_LOAD`: allows unsafe/unverified runtime loading. Defaults to false.
+- `PLUGIN_TRUSTED_PUBLIC_KEYS_JSON`: trusted public keys for signed bundles.
 
 RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 
@@ -345,6 +361,8 @@ Keep Prisma migrations in Git. A future clone should be able to install, migrate
 ## Security Notes
 
 Do not paste secrets into group chats. Rotate `SECRET_ENCRYPTION_KEY` carefully because local encrypted secret refs depend on it. For production secret references, set `SECRET_PROVIDER=vault` with `VAULT_ADDR`, `VAULT_TOKEN`, and `VAULT_TRANSIT_KEY` to use Vault transit encrypt/decrypt operations. Run the bot account with the minimum WhatsApp group privileges needed. Review audit logs for owner, group, plugin, and permission changes.
+
+Plugin runtime loading is not a strong Node sandbox. The stronger default sandbox is to avoid importing untrusted code: `UNSAFE` installations are not loaded unless `PLUGIN_ALLOW_UNVERIFIED_LOAD=true`, and local development directories are not allowed unless `PLUGIN_ALLOW_LOCAL_DEV=true`. Signatures/checksums support review and tamper detection, but in-process plugins still run with normal Node privileges after they are trusted and loaded.
 
 Commands marked as dangerous are durably rate-limited per actor, action, and scope. Commands that declare `auditAction` are centrally audited in the application runtime, including allowed, denied, and failed outcomes. Commands that declare required bot capabilities are checked against live group capabilities before execution.
 

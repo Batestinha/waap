@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -107,14 +107,14 @@ export class PluginPackageSourceService {
           return this.prepareArchive({
             kind: 'archive',
             uri: archivePath
-          }, tempDir, input.trustLevel, input.registryVersion, input.source.packageName ?? input.source.uri);
+          }, tempDir, input.trustLevel, input.registryVersion, input.source.packageName ?? input.source.uri, 'NPM', input.source.uri);
         }
         case 'git': {
           const directoryPath = await this.gitResolver.resolve(input.source, tempDir);
-          return this.prepareDirectory({
+          return this.preparePersistedDirectory({
             kind: 'directory',
             uri: directoryPath
-          }, input.trustLevel, input.registryVersion);
+          }, input.trustLevel, input.registryVersion, 'GIT', input.source.uri);
         }
       }
     } finally {
@@ -166,7 +166,9 @@ export class PluginPackageSourceService {
     tempDir: string,
     trustLevel: PluginTrustLevel | undefined,
     registryVersion: RegistryPluginVersion | undefined,
-    packageName?: string | undefined
+    packageName?: string | undefined,
+    sourceKindOverride?: PrismaPluginSourceKind | undefined,
+    sourceUriOverride?: string | undefined
   ): Promise<PreparedPluginPackage> {
     const archivePath = localPath(source.uri);
     const checksumSha256 = await hashFile(archivePath);
@@ -185,8 +187,8 @@ export class PluginPackageSourceService {
       packageDir: installedPackageDir,
       packageManifest,
       checksumSha256,
-      sourceKind: source.kind === 'signed_bundle' ? 'SIGNED_BUNDLE' : 'ARCHIVE',
-      sourceUri: source.uri,
+      sourceKind: sourceKindOverride ?? (source.kind === 'signed_bundle' ? 'SIGNED_BUNDLE' : 'ARCHIVE'),
+      sourceUri: sourceUriOverride ?? source.uri,
       ...(packageName ? { packageName } : {}),
       ...(signature ? { signature } : {}),
       ...(signature?.keyId ? { signerKeyId: signature.keyId } : {}),
@@ -196,6 +198,42 @@ export class PluginPackageSourceService {
         policy: this.options.policy,
         fallback: 'UNSAFE'
       })
+    };
+  }
+
+  private async preparePersistedDirectory(
+    source: Extract<PluginInstallSource, { kind: 'directory' }>,
+    trustLevel: PluginTrustLevel | undefined,
+    registryVersion: RegistryPluginVersion | undefined,
+    sourceKind: PrismaPluginSourceKind,
+    sourceUri: string
+  ): Promise<PreparedPluginPackage> {
+    const sourceDir = await realpath(localPath(source.uri));
+    const packageManifest = await readPluginPackageManifest(sourceDir);
+    const destination = path.resolve(this.options.installDir, packageManifest.pluginId, packageManifest.version);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await rm(destination, { recursive: true, force: true });
+    await cp(sourceDir, destination, {
+      recursive: true,
+      dereference: false,
+      errorOnExist: false
+    });
+    const packageDir = await realpath(destination);
+    const checksumSha256 = await hashDirectory(packageDir);
+    return {
+      packageDir,
+      packageManifest,
+      checksumSha256,
+      sourceKind,
+      sourceUri,
+      trustLevel: trustLevel ?? trustFromRegistryOrSignature({
+        checksumSha256,
+        signature: registryVersion?.signature,
+        policy: this.options.policy,
+        fallback: 'UNSAFE'
+      }),
+      ...(registryVersion?.signature ? { signature: registryVersion.signature } : {}),
+      ...(registryVersion?.signature?.keyId ? { signerKeyId: registryVersion.signature.keyId } : {})
     };
   }
 

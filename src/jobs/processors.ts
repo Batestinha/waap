@@ -6,6 +6,9 @@ import { WhatsappWebJsAdapter } from '../wa/whatsappAdapter';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../core/ownerManager/ownerManager';
 import { PermissionManager } from '../core/permissionManager/permissionManager';
 import { PluginManager } from '../core/pluginManager/pluginManager';
+import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../core/pluginManager/pluginConfig';
+import { PluginRuntimeLoader } from '../core/pluginManager/pluginRuntimeLoader';
+import { DEFAULT_PLUGINS } from '../plugins/pluginRegistry';
 import { DecisionPollManager } from '../core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from '../core/decisionPolls/decisionPollLockDispatcher';
 import { GroupManager } from '../core/groupManager/groupManager';
@@ -23,7 +26,16 @@ async function main(): Promise<void> {
 
   const ownerManager = new OwnerManager(config);
   const permissionManager = new PermissionManager();
-  const pluginManager = new PluginManager();
+  const pluginRuntime = await new PluginRuntimeLoader({
+    bundledPlugins: DEFAULT_PLUGINS,
+    policy: pluginLoadPolicyFromConfig(config)
+  }).loadPlugins();
+  const pluginManager = new PluginManager(
+    undefined,
+    pluginRuntime.plugins.map((plugin) => plugin.manifest),
+    undefined,
+    pluginManagerOptionsFromConfig(config)
+  );
   const decisionPollLocks = new DecisionPollLockDispatcher();
   const queue = createJobQueue(config);
   const startupRecovery = await recoverStartupJobs(queue);

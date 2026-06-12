@@ -26,7 +26,9 @@ import { AuditService, registerAuditCommands } from './core/audit';
 import { OpsService, registerOpsCommands } from './core/ops';
 import { PluginManager } from './core/pluginManager/pluginManager';
 import { registerPluginCommands } from './core/pluginManager/commands';
-import { DEFAULT_PLUGINS, PLUGIN_MANIFESTS } from './plugins/pluginRegistry';
+import { DEFAULT_PLUGINS } from './plugins/pluginRegistry';
+import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from './core/pluginManager/pluginConfig';
+import { PluginRuntimeLoader } from './core/pluginManager/pluginRuntimeLoader';
 import { FlowEngine } from './flows/flowEngine';
 import { DecisionPollManager, type DecisionPollLock } from './core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from './core/decisionPolls/decisionPollLockDispatcher';
@@ -54,7 +56,14 @@ async function main(): Promise<void> {
   const outbox = new OutboxService();
   const i18n = new I18nService({ db: prisma });
   await i18n.loadInstalledLanguagePacks();
-  for (const manifest of PLUGIN_MANIFESTS) {
+  const pluginRuntime = await new PluginRuntimeLoader({
+    db: prisma,
+    bundledPlugins: DEFAULT_PLUGINS,
+    policy: pluginLoadPolicyFromConfig(config)
+  }).loadPlugins();
+  const loadedPlugins = pluginRuntime.plugins;
+  const loadedPluginManifests = loadedPlugins.map((plugin) => plugin.manifest);
+  for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
   const router = new CommandRouter(undefined, new PrismaAuditLogger(), true, i18n);
@@ -66,7 +75,12 @@ async function main(): Promise<void> {
   const scopeManager = new ScopeManager();
   const auditService = new AuditService();
   const opsService = new OpsService();
-  const pluginManager = new PluginManager();
+  const pluginManager = new PluginManager(
+    prisma,
+    loadedPluginManifests,
+    new PrismaAuditLogger(prisma),
+    pluginManagerOptionsFromConfig(config)
+  );
   const flowEngine = new FlowEngine(transport);
   const decisionPollManager = new DecisionPollManager(undefined, undefined, queue);
   const decisionPollLocks = new DecisionPollLockDispatcher();
@@ -155,7 +169,7 @@ async function main(): Promise<void> {
   registerOpsCommands(router, opsService, outbox);
   registerPluginCommands(router, pluginManager, permissionManager);
   registerLanguageCommands(router, i18n);
-  for (const plugin of DEFAULT_PLUGINS) {
+  for (const plugin of loadedPlugins) {
     plugin.registerCommands({
       router,
       permissions: permissionManager,
@@ -165,7 +179,7 @@ async function main(): Promise<void> {
       i18n
     });
   }
-  assertHelpCoverage(router.listCommands(), PLUGIN_MANIFESTS);
+  assertHelpCoverage(router.listCommands(), loadedPluginManifests);
 
   await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
   logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');

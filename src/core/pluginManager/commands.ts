@@ -1,5 +1,12 @@
 import type { CommandRouter } from '../../router/commandRouter';
-import type { PluginConfigMutationResult, PluginManager } from './pluginManager';
+import type {
+  PluginConfigMutationResult,
+  PluginLifecycleSummary,
+  PluginManager,
+  PluginRemoveResult,
+  PluginTrustResult,
+  PluginVerifyResult
+} from './pluginManager';
 import type { PermissionManager } from '../permissionManager/permissionManager';
 import { validatePluginManifest } from '../../plugins/pluginManifest';
 import type { TranslateFn } from '../i18n';
@@ -47,10 +54,117 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       usage: '/plugin list',
       descriptionKey: 'core.help.description.pluginList'
     }
-  }, async ({ t }) => ({
+  }, async ({ scopeId, t }) => ({
     handled: true,
-    text: plugins.listManifests().map((manifest) => `${manifest.pluginId}: ${plugins.describe(manifest.pluginId, t)}`).join('\n') || t('core.plugin.noneInstalled')
+    text: await formatPluginList(plugins, t, scopeId)
   }));
+
+  router.register('plugin', 'registry', {
+    ...admin,
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 15,
+      usage: '/plugin registry [plugin.id]',
+      descriptionKey: 'core.help.description.pluginRegistry'
+    }
+  }, async ({ command, t }) => {
+    const rows = await plugins.listRegistry(command.args[0]);
+    return { handled: true, text: rows.join('\n') || t('core.plugin.registryEmpty') };
+  });
+
+  router.register('plugin', 'install', {
+    ...admin,
+    permission: 'plugin.install',
+    auditAction: 'plugin.installed',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 18,
+      usage: '/plugin install plugin.id [version]',
+      descriptionKey: 'core.help.description.pluginInstall'
+    }
+  }, async ({ command, message, t }) => {
+    const pluginId = command.args[0];
+    if (!pluginId) {
+      return { handled: true, text: t('core.plugin.usageInstall') };
+    }
+    return { handled: true, text: formatLifecycleSummary(await plugins.install(pluginId, command.args[1], message.senderWid), t, 'installed') };
+  });
+
+  router.register('plugin', 'install-source', {
+    ...admin,
+    permission: 'plugin.install',
+    auditAction: 'plugin.installed',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 19,
+      usage: '/plugin install-source sourceKind sourceUri [trustLevel]',
+      descriptionKey: 'core.help.description.pluginInstallSource'
+    }
+  }, async ({ command, message, t }) => {
+    const sourceKind = command.args[0];
+    const sourceUri = command.args[1];
+    if (!sourceKind || !sourceUri) {
+      return { handled: true, text: t('core.plugin.usageInstallSource') };
+    }
+    const trustLevel = parseTrustLevel(command.args[2]);
+    if (command.args[2] && !trustLevel) {
+      return { handled: true, text: t('core.plugin.usageTrustLevel') };
+    }
+    return {
+      handled: true,
+      text: formatLifecycleSummary(await plugins.installSource(sourceKind, sourceUri, trustLevel, message.senderWid), t, 'installed')
+    };
+  });
+
+  router.register('plugin', 'update', {
+    ...admin,
+    permission: 'plugin.update',
+    auditAction: 'plugin.updated',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 21,
+      usage: '/plugin update plugin.id [version]',
+      descriptionKey: 'core.help.description.pluginUpdate'
+    }
+  }, async ({ command, message, t }) => {
+    const pluginId = command.args[0];
+    if (!pluginId) {
+      return { handled: true, text: t('core.plugin.usageUpdate') };
+    }
+    return { handled: true, text: formatLifecycleSummary(await plugins.update(pluginId, command.args[1], message.senderWid), t, 'updated') };
+  });
+
+  router.register('plugin', 'remove', {
+    ...admin,
+    permission: 'plugin.remove',
+    auditAction: 'plugin.removed',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 32,
+      usage: '/plugin remove plugin.id [force]',
+      descriptionKey: 'core.help.description.pluginRemove'
+    }
+  }, async ({ command, message, t }) => {
+    const pluginId = command.args[0];
+    if (!pluginId) {
+      return { handled: true, text: t('core.plugin.usageRemove') };
+    }
+    const force = command.args[1]?.toLowerCase() === 'force';
+    return { handled: true, text: formatRemoveResult(await plugins.remove(pluginId, { force, actorWid: message.senderWid }), t) };
+  });
 
   router.register('plugin', 'enable', {
     ...admin,
@@ -183,6 +297,67 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     return { handled: true, text: await plugins.status(pluginId, effectiveScopeId) };
   });
 
+  router.register('plugin', 'verify', {
+    ...admin,
+    permission: 'plugin.trust',
+    auditAction: 'plugin.verified',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 55,
+      usage: '/plugin verify plugin.id',
+      descriptionKey: 'core.help.description.pluginVerify'
+    }
+  }, async ({ command, message, t }) => {
+    const pluginId = command.args[0];
+    if (!pluginId) {
+      return { handled: true, text: t('core.plugin.usageVerify') };
+    }
+    return { handled: true, text: formatVerifyResult(await plugins.verify(pluginId, message.senderWid), t) };
+  });
+
+  router.register('plugin', 'trust', {
+    ...admin,
+    permission: 'plugin.trust',
+    auditAction: 'plugin.trust.updated',
+    mutation: 'durable',
+    dangerous: true,
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 56,
+      usage: '/plugin trust plugin.id verified|local-dev|unsafe',
+      descriptionKey: 'core.help.description.pluginTrust'
+    }
+  }, async ({ command, message, t }) => {
+    const pluginId = command.args[0];
+    const trustLevel = parseTrustLevel(command.args[1]);
+    if (!pluginId || !trustLevel) {
+      return { handled: true, text: t('core.plugin.usageTrust') };
+    }
+    return { handled: true, text: formatTrustResult(await plugins.trust(pluginId, trustLevel, message.senderWid), t) };
+  });
+
+  router.register('plugin', 'reload', {
+    ...admin,
+    permission: 'plugin.update',
+    auditAction: 'plugin.reloaded',
+    mutation: 'cache',
+    help: {
+      familyKey: 'core.help.family.plugins',
+      familyOrder: 60,
+      order: 57,
+      usage: '/plugin reload [plugin.id|all]',
+      descriptionKey: 'core.help.description.pluginReload'
+    }
+  }, async ({ command, t }) => {
+    const target = command.args[0];
+    const result = await plugins.reload(!target || target === 'all' ? undefined : target);
+    return { handled: true, text: t('core.plugin.reloaded', { pluginIds: result.pluginIds.join(', ') || 'none' }) };
+  });
+
   router.register('plugin', 'test', {
     ...admin,
     help: {
@@ -229,6 +404,86 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const pluginId = command.args[0];
     return { handled: true, text: pluginId ? plugins.explain(pluginId) : t('core.plugin.usageExplain') };
   });
+}
+
+async function formatPluginList(plugins: PluginManager, t: TranslateFn, scopeId?: string | undefined): Promise<string> {
+  const listPluginSummaries = (plugins as unknown as {
+    listPluginSummaries?: (scopeId?: string | undefined) => Promise<string[]>;
+  }).listPluginSummaries;
+  if (listPluginSummaries) {
+    const rows = await listPluginSummaries.call(plugins, scopeId);
+    return rows.join('\n') || t('core.plugin.noneInstalled');
+  }
+  return plugins.listManifests().map((manifest) => `${manifest.pluginId}: ${plugins.describe(manifest.pluginId, t)}`).join('\n') || t('core.plugin.noneInstalled');
+}
+
+function formatLifecycleSummary(result: PluginLifecycleSummary, t: TranslateFn, action: 'installed' | 'updated'): string {
+  return t(action === 'installed' ? 'core.plugin.installed' : 'core.plugin.updated', {
+    pluginId: result.pluginId,
+    version: result.version,
+    trustLevel: result.trustLevel,
+    sourceKind: result.sourceKind
+  });
+}
+
+function formatRemoveResult(result: PluginRemoveResult, t: TranslateFn): string {
+  switch (result.kind) {
+    case 'not-installed':
+      return t('core.plugin.notInstalled', { pluginId: result.pluginId });
+    case 'enabled':
+      return t('core.plugin.removeBlockedEnabled', {
+        pluginId: result.pluginId,
+        scopes: result.enabledScopes.join(', ')
+      });
+    case 'required-by':
+      return t('core.plugin.removeBlockedDependents', {
+        pluginId: result.pluginId,
+        dependents: result.dependents.join(', ')
+      });
+    case 'removed':
+      return t('core.plugin.removed', {
+        pluginId: result.pluginId,
+        disabledPlugins: result.disabledPlugins.join(', ') || 'none'
+      });
+  }
+}
+
+function formatVerifyResult(result: PluginVerifyResult, t: TranslateFn): string {
+  switch (result.kind) {
+    case 'not-installed':
+      return t('core.plugin.notInstalled', { pluginId: result.pluginId });
+    case 'verified':
+      return t('core.plugin.verified', {
+        pluginId: result.pluginId,
+        checksumSha256: result.checksumSha256,
+        trustLevel: result.trustLevel
+      });
+  }
+}
+
+function formatTrustResult(result: PluginTrustResult, t: TranslateFn): string {
+  switch (result.kind) {
+    case 'not-installed':
+      return t('core.plugin.notInstalled', { pluginId: result.pluginId });
+    case 'updated':
+      return t('core.plugin.trustUpdated', {
+        pluginId: result.pluginId,
+        trustLevel: result.trustLevel
+      });
+  }
+}
+
+function parseTrustLevel(input: string | undefined): 'VERIFIED' | 'LOCAL_DEV' | 'UNSAFE' | undefined {
+  switch (input?.toLowerCase()) {
+    case 'verified':
+      return 'VERIFIED';
+    case 'local-dev':
+      return 'LOCAL_DEV';
+    case 'unsafe':
+      return 'UNSAFE';
+    default:
+      return undefined;
+  }
 }
 
 function formatPluginConfigMutation(result: PluginConfigMutationResult, t: TranslateFn): string {
