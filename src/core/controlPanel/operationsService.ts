@@ -25,6 +25,7 @@ import { OpsService, registerOpsCommands } from '../ops';
 import { OutboxService } from '../../outbox/outboxService';
 import { PluginManager } from '../../platform/plugins/manager/pluginManager';
 import { registerPluginCommands } from '../../platform/plugins/manager/commands';
+import { pluginManagerOptionsFromConfig } from '../../platform/plugins/manager/pluginConfig';
 import { BUNDLED_PLUGINS } from '../../platform/plugins/registry';
 import { I18nService, registerLanguageCommands } from '../i18n';
 import { BotSettingsService } from '../botSettings';
@@ -33,11 +34,13 @@ import { DecisionPollManager } from '../decisionPolls/decisionPollManager';
 import { loadConfig, type AppConfig } from '../../config';
 import type { PanelCommandSummary, PanelDatabaseStatus, PanelOverview } from './types';
 import { PrismaAuditLogger } from '../../audit/auditLog';
+import { PluginStoreService } from './pluginStoreService';
 
 const REQUIRED_PANEL_TABLES = [
   'GroupRegistry',
   'PluginInstance',
   'PluginInstallation',
+  'PluginRegistrySource',
   'OutboxMessage',
   'AuditLog',
   'BotSetting',
@@ -51,7 +54,7 @@ export class ControlPanelOperationsService {
   private readonly permissions: PermissionManager;
   private readonly audit: AuditService;
   private readonly ops: OpsService;
-  private readonly plugins: PluginManager;
+  private readonly pluginStore: PluginStoreService;
   private readonly settings: BotSettingsService;
   private readonly chatArchive: ChatArchiveService;
 
@@ -64,7 +67,7 @@ export class ControlPanelOperationsService {
     this.permissions = new PermissionManager(db);
     this.audit = new AuditService(db);
     this.ops = new OpsService(db);
-    this.plugins = new PluginManager(db, BUNDLED_PLUGINS.map((plugin) => plugin.manifest));
+    this.pluginStore = new PluginStoreService(db, config);
     this.settings = new BotSettingsService(db);
     this.chatArchive = new ChatArchiveService(db);
   }
@@ -79,6 +82,7 @@ export class ControlPanelOperationsService {
             'GroupRegistry',
             'PluginInstance',
             'PluginInstallation',
+            'PluginRegistrySource',
             'OutboxMessage',
             'AuditLog',
             'BotSetting',
@@ -201,23 +205,95 @@ export class ControlPanelOperationsService {
     return this.scopes.buildTree(rootScopeId);
   }
 
-  async pluginsList(scopeId?: string | undefined) {
+  async pluginStoreOverview() {
     const database = await this.databaseStatus();
     if (!database.ok) {
-      return { summaries: [], installations: [], instances: [], database };
+      return {
+        generatedAt: new Date().toISOString(),
+        coreApiVersion: '',
+        policy: {
+          allowSideload: this.config.PLUGIN_ALLOW_SIDELOAD,
+          allowLocalDev: this.config.PLUGIN_ALLOW_LOCAL_DEV,
+          allowUnverifiedLoad: this.config.PLUGIN_ALLOW_UNVERIFIED_LOAD,
+          trustedKeyCount: 0
+        },
+        registries: [],
+        plugins: [],
+        installations: [],
+        instances: [],
+        skippedRuntimePlugins: [],
+        database
+      };
     }
-    const [summaries, installations, instances] = await Promise.all([
-      this.plugins.listPluginSummaries(scopeId),
-      this.db.pluginInstallation.findMany({
-        where: { status: PluginInstallationStatus.INSTALLED },
-        orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
-      }),
-      this.db.pluginInstance.findMany({
-        ...(scopeId ? { where: { scopeId } } : {}),
-        orderBy: [{ pluginId: 'asc' }]
-      })
-    ]);
-    return { summaries, installations, instances };
+    return this.pluginStore.getStore();
+  }
+
+  async pluginStoreDetail(pluginId: string) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return { plugin: null, registryVersions: [], installation: null, packageManifest: null, enabledScopes: [], dependencyStatus: [], database };
+    }
+    return this.pluginStore.getPlugin(pluginId);
+  }
+
+  async pluginRegistrySources() {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
+    return this.pluginStore.listRegistrySources();
+  }
+
+  async addPluginRegistrySource(input: Parameters<PluginStoreService['addRegistrySource']>[0]) {
+    return this.pluginStore.addRegistrySource(input);
+  }
+
+  async updatePluginRegistrySource(id: string, input: Parameters<PluginStoreService['updateRegistrySource']>[1]) {
+    return this.pluginStore.updateRegistrySource(id, input);
+  }
+
+  async deletePluginRegistrySource(id: string) {
+    return this.pluginStore.deleteRegistrySource(id);
+  }
+
+  async checkPluginRegistrySource(id: string) {
+    return (await this.pluginStore.checkRegistrySource(id)).status;
+  }
+
+  async installPlugin(input: { pluginId: string; version?: string | undefined }) {
+    return this.pluginStore.install(input.pluginId, input.version);
+  }
+
+  async updatePlugin(input: { pluginId: string; version?: string | undefined }) {
+    return this.pluginStore.update(input.pluginId, input.version);
+  }
+
+  async removePlugin(input: { pluginId: string; force?: boolean | undefined }) {
+    return this.pluginStore.remove(input.pluginId, input.force);
+  }
+
+  async verifyPlugin(input: { pluginId: string }) {
+    return this.pluginStore.verify(input.pluginId);
+  }
+
+  async trustPlugin(input: { pluginId: string; trustLevel: 'VERIFIED' | 'LOCAL_DEV' | 'UNSAFE' }) {
+    return this.pluginStore.trust(input.pluginId, input.trustLevel);
+  }
+
+  async sideloadPlugin(input: { sourceKind: string; sourceUri: string; trustLevel?: 'VERIFIED' | 'LOCAL_DEV' | 'UNSAFE' | undefined }) {
+    return this.pluginStore.sideload(input);
+  }
+
+  async enablePluginScope(input: { pluginId: string; scopeId: string }) {
+    return this.pluginStore.enable(input.pluginId, input.scopeId);
+  }
+
+  async disablePluginScope(input: { pluginId: string; scopeId: string }) {
+    return this.pluginStore.disable(input.pluginId, input.scopeId);
+  }
+
+  async configurePluginScope(input: { pluginId: string; scopeId: string; config?: unknown }) {
+    return this.pluginStore.configure(input.pluginId, input.scopeId, input.config ?? {});
   }
 
   async permissionsView(filter?: string | undefined) {
@@ -300,7 +376,12 @@ export class ControlPanelOperationsService {
     const i18n = new I18nService({ db: this.db });
     const ownerManager = new OwnerManager(this.config, this.db, new PrismaAuditLogger(this.db), i18n);
     const permissionManager = new PermissionManager(this.db);
-    const pluginManager = new PluginManager(this.db, BUNDLED_PLUGINS.map((plugin) => plugin.manifest));
+    const pluginManager = new PluginManager(
+      this.db,
+      BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
+      new PrismaAuditLogger(this.db),
+      pluginManagerOptionsFromConfig(this.config)
+    );
     const decisionPollManager = new DecisionPollManager();
 
     registerHelpCommand(router);

@@ -336,6 +336,116 @@ input[type="checkbox"] {
   margin-top: 12px;
 }
 
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+}
+
+.tab-button {
+  background: transparent;
+  color: var(--muted);
+}
+
+.tab-button.active {
+  background: color-mix(in srgb, var(--accent), transparent 88%);
+  border-color: color-mix(in srgb, var(--accent), transparent 60%);
+  color: var(--text);
+}
+
+.plugin-policy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.plugin-card,
+.registry-card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 14px;
+}
+
+.plugin-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plugin-card h3 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: 0;
+}
+
+.plugin-card p,
+.registry-card p {
+  margin: 0;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.plugin-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  color: var(--muted);
+}
+
+.plugin-meta span,
+.plugin-lists div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plugin-lists {
+  display: grid;
+  gap: 7px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.plugin-lists div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.plugin-lists b {
+  color: var(--muted);
+}
+
+.warning {
+  border: 1px solid color-mix(in srgb, var(--warn), var(--line) 45%);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn), transparent 92%);
+  color: var(--text);
+  padding: 10px;
+}
+
+.registry-list {
+  display: grid;
+  gap: 10px;
+}
+
 .table-wrap {
   overflow: auto;
   border: 1px solid var(--line);
@@ -438,7 +548,12 @@ pre {
     flex-direction: column;
   }
 
-  .grid.cols-2, .grid.cols-3, .form-grid {
+  .grid.cols-2, .grid.cols-3, .form-grid, .plugin-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .plugin-meta,
+  .plugin-lists div {
     grid-template-columns: 1fr;
   }
 

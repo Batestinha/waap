@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -59,10 +59,14 @@ export type ExecFile = (
 export interface PluginPackageSourceOptions {
   installDir: string;
   policy: PluginLoadPolicy;
+  maxPackageBytes?: number | undefined;
+  fetchImpl?: typeof fetch | undefined;
   execFile?: ExecFile | undefined;
   npmResolver?: NpmPluginResolver | undefined;
   gitResolver?: GitPluginResolver | undefined;
 }
+
+export const DEFAULT_PLUGIN_MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
 
 const defaultExecFile: ExecFile = async (file, args, options) => {
   const execFile = promisify(execFileCallback);
@@ -81,11 +85,15 @@ export class PluginPackageSourceService {
   private readonly execFile: ExecFile;
   private readonly npmResolver: NpmPluginResolver;
   private readonly gitResolver: GitPluginResolver;
+  private readonly fetchImpl: typeof fetch;
+  private readonly maxPackageBytes: number;
 
   constructor(private readonly options: PluginPackageSourceOptions) {
     this.execFile = options.execFile ?? defaultExecFile;
     this.npmResolver = options.npmResolver ?? new NpmPackPluginResolver(this.execFile);
     this.gitResolver = options.gitResolver ?? new GitClonePluginResolver(this.execFile);
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.maxPackageBytes = options.maxPackageBytes ?? DEFAULT_PLUGIN_MAX_PACKAGE_BYTES;
   }
 
   async prepare(input: {
@@ -170,7 +178,7 @@ export class PluginPackageSourceService {
     sourceKindOverride?: PrismaPluginSourceKind | undefined,
     sourceUriOverride?: string | undefined
   ): Promise<PreparedPluginPackage> {
-    const archivePath = localPath(source.uri);
+    const archivePath = await this.resolveArchivePath(source.uri, tempDir);
     const checksumSha256 = await hashFile(archivePath);
     const sourceChecksum = source.kind === 'signed_bundle' ? source.checksumSha256 : undefined;
     const sourceSignature = source.kind === 'signed_bundle' ? source.signature : undefined;
@@ -252,6 +260,21 @@ export class PluginPackageSourceService {
     const parent = path.resolve(this.options.installDir, '.tmp');
     await mkdir(parent, { recursive: true });
     return realpath(await mkdtemp(path.join(parent, 'plugin-')));
+  }
+
+  private async resolveArchivePath(uri: string, tempDir: string): Promise<string> {
+    if (uri.startsWith('http://')) {
+      throw new Error('Remote plugin archive downloads require HTTPS.');
+    }
+    if (uri.startsWith('https://')) {
+      return downloadHttpsArchive({
+        uri,
+        tempDir,
+        maxPackageBytes: this.maxPackageBytes,
+        fetchImpl: this.fetchImpl
+      });
+    }
+    return localPath(uri);
   }
 }
 
@@ -422,6 +445,78 @@ async function listDirectoryFiles(directoryPath: string): Promise<string[]> {
 
 function localPath(uri: string): string {
   return uri.startsWith('file://') ? fileURLToPath(uri) : uri;
+}
+
+async function downloadHttpsArchive(input: {
+  uri: string;
+  tempDir: string;
+  maxPackageBytes: number;
+  fetchImpl: typeof fetch;
+}): Promise<string> {
+  let currentUrl = new URL(input.uri);
+  if (currentUrl.protocol !== 'https:') {
+    throw new Error('Remote plugin archive downloads require HTTPS.');
+  }
+  for (let redirectCount = 0; redirectCount <= 5; redirectCount += 1) {
+    const response = await input.fetchImpl(currentUrl, { redirect: 'manual' });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) {
+        throw new Error(`Plugin archive redirect from ${currentUrl.href} did not include a location.`);
+      }
+      const nextUrl = new URL(location, currentUrl);
+      if (nextUrl.protocol !== 'https:') {
+        throw new Error('Plugin archive redirects must remain HTTPS.');
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+    if (!response.ok) {
+      throw new Error(`Plugin archive request failed for ${currentUrl.href}: ${response.status} ${response.statusText}`);
+    }
+    if (new URL(response.url || currentUrl.href).protocol !== 'https:') {
+      throw new Error('Plugin archive redirects must remain HTTPS.');
+    }
+    const contentLength = Number(response.headers.get('content-length') ?? 0);
+    if (contentLength > input.maxPackageBytes) {
+      throw new Error(`Plugin archive exceeds maximum size of ${input.maxPackageBytes} bytes.`);
+    }
+    if (!response.body) {
+      throw new Error(`Plugin archive response for ${currentUrl.href} did not include a body.`);
+    }
+    const destination = path.join(input.tempDir, 'downloaded-plugin-archive.tgz');
+    await writeResponseBodyToFile(response.body, destination, input.maxPackageBytes);
+    return destination;
+  }
+  throw new Error(`Plugin archive download exceeded redirect limit for ${input.uri}.`);
+}
+
+async function writeResponseBodyToFile(
+  body: ReadableStream<Uint8Array>,
+  destination: string,
+  maxPackageBytes: number
+): Promise<void> {
+  const file = await open(destination, 'w');
+  let bytes = 0;
+  try {
+    const reader = body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      bytes += value.byteLength;
+      if (bytes > maxPackageBytes) {
+        throw new Error(`Plugin archive exceeds maximum size of ${maxPackageBytes} bytes.`);
+      }
+      await file.write(Buffer.from(value));
+    }
+  } catch (error) {
+    await rm(destination, { force: true });
+    throw error;
+  } finally {
+    await file.close();
+  }
 }
 
 function isPathInside(candidate: string, root: string): boolean {

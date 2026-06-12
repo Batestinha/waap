@@ -67,8 +67,10 @@ export interface PluginManagerOptions {
   installDir?: string | undefined;
   registryIndexPaths?: string[] | undefined;
   registryIndexes?: PluginRegistryIndex[] | undefined;
+  allowSideload?: boolean | undefined;
   allowLocalDev?: boolean | undefined;
   allowUnverifiedLoad?: boolean | undefined;
+  maxPackageBytes?: number | undefined;
   trustedPublicKeysJson?: string | undefined;
   packageSource?: PluginPackageSourceService | undefined;
 }
@@ -135,7 +137,8 @@ export class PluginManager {
     };
     this.packageSource = options.packageSource ?? new PluginPackageSourceService({
       installDir: options.installDir ?? './plugin-installations',
-      policy: this.policy
+      policy: this.policy,
+      maxPackageBytes: options.maxPackageBytes
     });
     this.registryIndexes = options.registryIndexes;
   }
@@ -243,6 +246,9 @@ export class PluginManager {
     trustLevel?: PluginTrustLevel | undefined,
     actorWid?: string | undefined
   ): Promise<PluginLifecycleSummary> {
+    if (!this.options.allowSideload) {
+      throw new Error('Manual plugin source installs require PLUGIN_ALLOW_SIDELOAD=true.');
+    }
     const source = parseInstallSource(sourceKind, sourceUri);
     const prepared = await this.packageSource.prepare({ source, trustLevel });
     return this.installPreparedPackage(prepared, actorWid);

@@ -5,7 +5,8 @@ const state = {
   page: 'overview',
   authenticated: false,
   activeEnvFile: null,
-  lastInstances: null
+  lastInstances: null,
+  pluginTab: 'discover'
 };
 
 const nodes = {
@@ -266,12 +267,368 @@ async function renderScopes() {
 }
 
 async function renderPlugins() {
-  const data = await api('/api/v1/plugins');
+  const [data, scopes] = await Promise.all([
+    api('/api/v1/plugin-store'),
+    api('/api/v1/scopes').catch(() => [])
+  ]);
   nodes.content.innerHTML = `
-    ${panel('Plugin Summary', `<pre>${escapeHtml((data.summaries || []).join('\\n') || 'No plugins discovered.')}</pre>`)}
-    ${panel('Installations', simpleTable(data.installations || [], ['pluginId', 'version', 'status', 'trustLevel', 'sourceKind', 'installedAt', 'lastVerifiedAt']))}
-    ${panel('Scope Instances', simpleTable(data.instances || [], ['pluginId', 'scopeId', 'enabled', 'updatedAt']))}
+    ${pluginStoreHeader(data)}
+    <div class="tabs" role="tablist">
+      ${pluginTabButton('discover', 'Discover')}
+      ${pluginTabButton('installed', 'Installed')}
+      ${pluginTabButton('scopes', 'Scopes')}
+      ${pluginTabButton('registries', 'Registries')}
+      ${pluginTabButton('advanced', 'Advanced')}
+    </div>
+    <div id="pluginStorePane">${renderPluginStorePane(data, scopes)}</div>
   `;
+  wirePluginStore(data, scopes);
+}
+
+function pluginStoreHeader(data) {
+  const failed = (data.registries || []).filter((registry) => registry.enabled && !registry.ok);
+  const skipped = data.skippedRuntimePlugins?.length
+    ? `<p class="muted">Skipped runtime plugins: ${escapeHtml(data.skippedRuntimePlugins.map((entry) => `${entry.pluginId}: ${entry.reason}`).join('; '))}</p>`
+    : '';
+  return panel('Plugin Store', `
+    <div class="plugin-policy">
+      <span class="pill ${data.policy.allowSideload ? 'warn' : ''}">Sideload ${data.policy.allowSideload ? 'allowed' : 'off'}</span>
+      <span class="pill ${data.policy.allowLocalDev ? 'warn' : ''}">Local dev ${data.policy.allowLocalDev ? 'allowed' : 'off'}</span>
+      <span class="pill ${data.policy.allowUnverifiedLoad ? 'danger' : ''}">Unverified load ${data.policy.allowUnverifiedLoad ? 'allowed' : 'off'}</span>
+      <span class="pill">${escapeHtml(data.policy.trustedKeyCount)} trusted keys</span>
+    </div>
+    ${failed.length ? `<p class="warning">Some registries failed: ${escapeHtml(failed.map((registry) => registry.name || registry.url).join(', '))}</p>` : ''}
+    ${skipped}
+  `);
+}
+
+function pluginTabButton(id, label) {
+  return `<button type="button" class="tab-button ${state.pluginTab === id ? 'active' : ''}" data-plugin-tab="${id}">${escapeHtml(label)}</button>`;
+}
+
+function renderPluginStorePane(data, scopes) {
+  if (state.pluginTab === 'installed') return renderInstalledPlugins(data);
+  if (state.pluginTab === 'scopes') return renderPluginScopes(data, scopes);
+  if (state.pluginTab === 'registries') return renderPluginRegistries(data);
+  if (state.pluginTab === 'advanced') return renderPluginAdvanced(data);
+  return renderPluginDiscover(data);
+}
+
+function renderPluginDiscover(data) {
+  const plugins = data.plugins || [];
+  if (!plugins.length) return panel('Discover', '<p class="muted">No bundled, installed, or registry plugins were found.</p>');
+  return `<div class="plugin-grid">${plugins.map(pluginCard).join('')}</div>`;
+}
+
+function pluginCard(plugin) {
+  const installDisabled = plugin.installBlockedReason || plugin.installed;
+  const installText = plugin.installed ? 'Installed' : 'Install';
+  const version = plugin.latestCompatibleVersion || plugin.latestVersion || '';
+  return `
+    <article class="plugin-card">
+      <div class="plugin-card-head">
+        <div>
+          <h3>${escapeHtml(plugin.name)}</h3>
+          <p class="muted">${escapeHtml(plugin.pluginId)}</p>
+        </div>
+        <div class="badges">${pluginBadges(plugin)}</div>
+      </div>
+      <p>${escapeHtml(plugin.description || 'No description provided.')}</p>
+      <div class="plugin-meta">
+        <span>Version <b>${escapeHtml(version || 'unknown')}</b></span>
+        <span>Source <b>${escapeHtml(plugin.sourceSummary)}</b></span>
+        <span>Registry <b>${escapeHtml(plugin.registryNames?.join(', ') || 'none')}</b></span>
+      </div>
+      ${plugin.installBlockedReason ? `<p class="warning">${escapeHtml(plugin.installBlockedReason)}</p>` : ''}
+      ${pluginDetailLists(plugin)}
+      <div class="actions">
+        <button type="button" class="primary" data-plugin-action="install" data-plugin-id="${escapeAttr(plugin.pluginId)}" data-version="${escapeAttr(version)}" ${installDisabled ? 'disabled' : ''}>${installText}</button>
+        ${plugin.installed && plugin.updateAvailable ? `<button type="button" data-plugin-action="update" data-plugin-id="${escapeAttr(plugin.pluginId)}" data-version="${escapeAttr(plugin.latestCompatibleVersion || '')}">Update</button>` : ''}
+      </div>
+    </article>
+  `;
+}
+
+function pluginBadges(plugin) {
+  const badges = [];
+  if (plugin.sourceSummary === 'bundled' || plugin.trust === 'OFFICIAL') badges.push('<span class="pill ok">Official</span>');
+  if (plugin.trust === 'VERIFIED') badges.push('<span class="pill ok">Verified</span>');
+  if (plugin.trust === 'LOCAL_DEV') badges.push('<span class="pill warn">Local dev</span>');
+  if (plugin.trust === 'UNSAFE') badges.push('<span class="pill danger">Unsafe</span>');
+  if (plugin.installed) badges.push('<span class="pill">Installed</span>');
+  if (plugin.updateAvailable) badges.push('<span class="pill warn">Update available</span>');
+  if (!plugin.compatible) badges.push('<span class="pill danger">Incompatible</span>');
+  if (plugin.dangerousActions?.length) badges.push('<span class="pill danger">Dangerous actions</span>');
+  if (!plugin.hasChecksum) badges.push('<span class="pill warn">No checksum</span>');
+  if (plugin.hasSignature) badges.push('<span class="pill ok">Signed</span>');
+  return badges.join('');
+}
+
+function pluginDetailLists(plugin) {
+  return `
+    <div class="plugin-lists">
+      ${compactList('Dangerous', plugin.dangerousActions)}
+      ${compactList('Permissions', plugin.requiredPermissions)}
+      ${compactList('Capabilities', plugin.requiredBotCapabilities)}
+      ${compactList('Commands', plugin.commands)}
+      ${compactList('Events', plugin.eventSubscriptions)}
+      ${compactList('Jobs', plugin.backgroundJobs)}
+      ${compactList('Dependencies', (plugin.dependencies || []).map((dependency) => `${dependency.pluginId}@${dependency.versionRange}${dependency.optional ? ' optional' : ''}`))}
+    </div>
+  `;
+}
+
+function compactList(label, values) {
+  const list = values?.length ? values.join(', ') : 'none';
+  return `<div><b>${escapeHtml(label)}</b><span>${escapeHtml(list)}</span></div>`;
+}
+
+function renderInstalledPlugins(data) {
+  const installed = (data.plugins || []).filter((plugin) => plugin.installed);
+  if (!installed.length) return panel('Installed', '<p class="muted">No plugin packages are installed.</p>');
+  return `<div class="plugin-grid">${installed.map((plugin) => `
+    <article class="plugin-card">
+      <div class="plugin-card-head">
+        <div>
+          <h3>${escapeHtml(plugin.name)}</h3>
+          <p class="muted">${escapeHtml(plugin.pluginId)} ${escapeHtml(plugin.installedVersion || '')}</p>
+        </div>
+        <div class="badges">${pluginBadges(plugin)}</div>
+      </div>
+      ${pluginDetailLists(plugin)}
+      <label>Trust level<select data-trust-select="${escapeAttr(plugin.pluginId)}">
+        <option value="VERIFIED" ${plugin.installedTrustLevel === 'VERIFIED' ? 'selected' : ''}>Verified</option>
+        <option value="LOCAL_DEV" ${plugin.installedTrustLevel === 'LOCAL_DEV' ? 'selected' : ''}>Local dev</option>
+        <option value="UNSAFE" ${plugin.installedTrustLevel === 'UNSAFE' ? 'selected' : ''}>Unsafe</option>
+      </select></label>
+      <label class="check"><input type="checkbox" data-force-remove="${escapeAttr(plugin.pluginId)}">Force remove enabled/dependent plugins</label>
+      <div class="actions">
+        <button type="button" data-plugin-action="verify" data-plugin-id="${escapeAttr(plugin.pluginId)}">Verify</button>
+        ${plugin.updateAvailable ? `<button type="button" data-plugin-action="update" data-plugin-id="${escapeAttr(plugin.pluginId)}" data-version="${escapeAttr(plugin.latestCompatibleVersion || '')}">Update</button>` : ''}
+        <button type="button" data-plugin-action="trust" data-plugin-id="${escapeAttr(plugin.pluginId)}">Change Trust</button>
+        <button type="button" class="danger" data-plugin-action="remove" data-plugin-id="${escapeAttr(plugin.pluginId)}">Remove</button>
+      </div>
+    </article>
+  `).join('')}</div>`;
+}
+
+function renderPluginScopes(data, scopes) {
+  const installed = (data.plugins || []).filter((plugin) => plugin.installed);
+  return `
+    <div class="grid cols-2">
+      ${panel('Scope Enablement', `
+        <form id="pluginScopeForm" class="form-grid">
+          <label>Plugin<select name="pluginId">${installed.map((plugin) => `<option value="${escapeAttr(plugin.pluginId)}">${escapeHtml(plugin.name)} (${escapeHtml(plugin.pluginId)})</option>`).join('')}</select></label>
+          <label>Scope<select name="scopeId">${(scopes || []).map((scope) => `<option value="${escapeAttr(scope.id)}">${escapeHtml(scope.name)} (${escapeHtml(scope.kind)})</option>`).join('')}</select></label>
+          <label class="span-2">Raw JSON config<textarea name="config" rows="8">{}</textarea></label>
+          <div class="actions span-2">
+            <button type="button" class="primary" data-plugin-scope-action="enable">Enable</button>
+            <button type="button" data-plugin-scope-action="disable">Disable</button>
+            <button type="button" data-plugin-scope-action="config">Save Config</button>
+          </div>
+        </form>
+      `)}
+      ${panel('Enabled Instances', simpleTable((data.instances || []).filter((instance) => instance.enabled), ['pluginId', 'scopeId', 'enabled', 'updatedAt']))}
+    </div>
+    ${panel('All Plugin Instances', simpleTable(data.instances || [], ['pluginId', 'scopeId', 'enabled', 'configJson', 'updatedAt']))}
+  `;
+}
+
+function renderPluginRegistries(data) {
+  return `
+    <div class="grid cols-2">
+      ${panel('Registry Sources', `
+        <p class="muted">Adding a registry only reads metadata. It does not install or enable anything.</p>
+        <div class="registry-list">${(data.registries || []).map(registryCard).join('') || '<p class="muted">No registries configured.</p>'}</div>
+      `)}
+      ${panel('Add Registry', `
+        <form id="pluginRegistryForm" class="form-grid">
+          <label>Name<input name="name" placeholder="Community registry"></label>
+          <label>Trust label<input name="trustLabel" placeholder="curated, community, internal"></label>
+          <label class="span-2">Registry URL<input name="url" required placeholder="https://owner.github.io/plugins/index.json"></label>
+          <label class="check span-2"><input name="enabled" type="checkbox" checked>Enabled</label>
+          <div class="actions span-2"><button type="submit" class="primary">Add Registry</button></div>
+        </form>
+      `)}
+    </div>
+  `;
+}
+
+function registryCard(registry) {
+  return `
+    <article class="registry-card">
+      <div>
+        <b>${escapeHtml(registry.name || registry.registryName || registry.url)}</b>
+        <p class="muted">${escapeHtml(registry.url)}</p>
+        <p>${registry.ok ? '<span class="pill ok">OK</span>' : `<span class="pill danger">${escapeHtml(registry.lastStatus || 'error')}</span>`} <span class="pill">${escapeHtml(registry.pluginCount)} plugins</span> ${registry.readOnly ? '<span class="pill">Read-only</span>' : ''}</p>
+        ${registry.lastError ? `<p class="warning">${escapeHtml(registry.lastError)}</p>` : ''}
+      </div>
+      <div class="actions">
+        <button type="button" data-registry-action="check" data-registry-id="${escapeAttr(registry.id)}">Check</button>
+        ${registry.readOnly ? '' : `<button type="button" data-registry-action="toggle" data-registry-id="${escapeAttr(registry.id)}" data-enabled="${registry.enabled ? 'true' : 'false'}">${registry.enabled ? 'Disable' : 'Enable'}</button>`}
+        ${registry.readOnly ? '' : `<button type="button" class="danger" data-registry-action="delete" data-registry-id="${escapeAttr(registry.id)}">Delete</button>`}
+      </div>
+    </article>
+  `;
+}
+
+function renderPluginAdvanced(data) {
+  const disabled = !data.policy.allowSideload;
+  return `
+    <div class="grid cols-2">
+      ${panel('Policy', simpleTable([
+        { setting: 'Sideload allowed', value: data.policy.allowSideload },
+        { setting: 'Local dev allowed', value: data.policy.allowLocalDev },
+        { setting: 'Unverified runtime load allowed', value: data.policy.allowUnverifiedLoad },
+        { setting: 'Trusted public keys', value: data.policy.trustedKeyCount }
+      ], ['setting', 'value']))}
+      ${panel('Sideload', `
+        <p class="warning">Sideloading installs a local package but never enables any scope. Treat unverified packages as unsafe until reviewed.</p>
+        <form id="pluginSideloadForm" class="form-grid">
+          <label>Source kind<select name="sourceKind" ${disabled ? 'disabled' : ''}>
+            <option value="archive">archive</option>
+            <option value="signed_bundle">signed_bundle</option>
+            <option value="directory">directory</option>
+            <option value="npm">npm</option>
+            <option value="git">git</option>
+          </select></label>
+          <label>Trust level<select name="trustLevel" ${disabled ? 'disabled' : ''}>
+            <option value="UNSAFE">Unsafe</option>
+            <option value="VERIFIED">Verified</option>
+            <option value="LOCAL_DEV">Local dev</option>
+          </select></label>
+          <label class="span-2">Source URI or path<input name="sourceUri" ${disabled ? 'disabled' : ''} placeholder="https://example.invalid/plugin.tgz or /path/to/plugin"></label>
+          <div class="actions span-2"><button type="submit" class="primary" ${disabled ? 'disabled' : ''}>Sideload</button></div>
+        </form>
+      `)}
+    </div>
+  `;
+}
+
+function wirePluginStore(data, scopes) {
+  for (const button of nodes.content.querySelectorAll('[data-plugin-tab]')) {
+    button.addEventListener('click', async () => {
+      state.pluginTab = button.dataset.pluginTab;
+      await renderPlugins();
+    });
+  }
+  for (const button of nodes.content.querySelectorAll('[data-plugin-action]')) {
+    button.addEventListener('click', async () => handlePluginAction(button, data));
+  }
+  const scopeForm = document.getElementById('pluginScopeForm');
+  if (scopeForm) {
+    for (const button of scopeForm.querySelectorAll('[data-plugin-scope-action]')) {
+      button.addEventListener('click', async () => handlePluginScopeAction(button, scopeForm));
+    }
+  }
+  const registryForm = document.getElementById('pluginRegistryForm');
+  if (registryForm) registryForm.addEventListener('submit', addPluginRegistry);
+  for (const button of nodes.content.querySelectorAll('[data-registry-action]')) {
+    button.addEventListener('click', async () => handleRegistryAction(button));
+  }
+  const sideloadForm = document.getElementById('pluginSideloadForm');
+  if (sideloadForm) sideloadForm.addEventListener('submit', sideloadPlugin);
+}
+
+async function handlePluginAction(button, data) {
+  const pluginId = button.dataset.pluginId;
+  const plugin = (data.plugins || []).find((candidate) => candidate.pluginId === pluginId);
+  const action = button.dataset.pluginAction;
+  const version = button.dataset.version || undefined;
+  if ((action === 'install' || action === 'update') && pluginRequiresReview(plugin) && !confirm(`Review required for ${pluginId}. Continue?`)) return;
+  if (action === 'remove') {
+    const force = document.querySelector(`[data-force-remove="${cssEscape(pluginId)}"]`)?.checked || false;
+    if (!confirm(`Remove ${pluginId}${force ? ' and disable affected scopes/dependents' : ''}?`)) return;
+    await api('/api/v1/plugins/remove', { method: 'POST', body: { pluginId, force } });
+  } else if (action === 'trust') {
+    const trustLevel = document.querySelector(`[data-trust-select="${cssEscape(pluginId)}"]`)?.value;
+    if (!confirm(`Set ${pluginId} trust to ${trustLevel}?`)) return;
+    await api('/api/v1/plugins/trust', { method: 'POST', body: { pluginId, trustLevel } });
+  } else {
+    const endpoint = {
+      install: '/api/v1/plugins/install',
+      update: '/api/v1/plugins/update',
+      verify: '/api/v1/plugins/verify'
+    }[action];
+    await api(endpoint, { method: 'POST', body: { pluginId, ...(version ? { version } : {}) } });
+  }
+  toast('Plugin action completed.');
+  await renderPlugins();
+}
+
+function pluginRequiresReview(plugin) {
+  if (!plugin) return true;
+  return Boolean(plugin.dangerousActions?.length || !['OFFICIAL', 'VERIFIED'].includes(plugin.trust));
+}
+
+async function handlePluginScopeAction(button, form) {
+  const data = Object.fromEntries(new FormData(form));
+  const action = button.dataset.pluginScopeAction;
+  if (action === 'config') {
+    let config = {};
+    try {
+      config = JSON.parse(data.config || '{}');
+    } catch {
+      toast('Config must be valid JSON.');
+      return;
+    }
+    await api('/api/v1/plugins/scopes/config', { method: 'POST', body: { pluginId: data.pluginId, scopeId: data.scopeId, config } });
+  } else {
+    await api(`/api/v1/plugins/scopes/${action}`, { method: 'POST', body: { pluginId: data.pluginId, scopeId: data.scopeId } });
+  }
+  toast('Scope action completed.');
+  await renderPlugins();
+}
+
+async function addPluginRegistry(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form));
+  await api('/api/v1/plugin-store/registries', {
+    method: 'POST',
+    body: {
+      name: data.name || undefined,
+      url: data.url,
+      trustLabel: data.trustLabel || undefined,
+      enabled: form.enabled.checked
+    }
+  });
+  toast('Registry added.');
+  await renderPlugins();
+}
+
+async function handleRegistryAction(button) {
+  const id = button.dataset.registryId;
+  const action = button.dataset.registryAction;
+  if (action === 'check') {
+    await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}/check`, { method: 'POST', body: {} });
+  } else if (action === 'toggle') {
+    await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { enabled: button.dataset.enabled !== 'true' }
+    });
+  } else if (action === 'delete') {
+    if (!confirm('Delete this registry source?')) return;
+    await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+  toast('Registry action completed.');
+  await renderPlugins();
+}
+
+async function sideloadPlugin(event) {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.currentTarget));
+  if (!confirm('Sideload this package locally? It will not be enabled in any scope.')) return;
+  await api('/api/v1/plugins/sideload', {
+    method: 'POST',
+    body: {
+      sourceKind: data.sourceKind,
+      sourceUri: data.sourceUri,
+      trustLevel: data.trustLevel || 'UNSAFE'
+    }
+  });
+  toast('Sideload completed.');
+  await renderPlugins();
 }
 
 async function renderPermissions() {
@@ -630,6 +987,13 @@ function escapeHtml(value) {
 
 function escapeAttr(value) {
   return escapeHtml(value).replace(/`/g, '&#96;');
+}
+
+function cssEscape(value) {
+  if (window.CSS?.escape) {
+    return window.CSS.escape(value);
+  }
+  return String(value ?? '').replace(/["\\]/g, '\\$&');
 }
 
 function sumValues(record) {

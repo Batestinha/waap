@@ -10,6 +10,58 @@ const instanceActionBodySchema = z.object({
   settings: z.unknown().optional()
 });
 
+const pluginIdBodySchema = z.object({
+  pluginId: z.string().min(1),
+  version: z.string().min(1).optional()
+});
+
+const pluginIdParamSchema = z.object({
+  pluginId: z.string().min(1)
+});
+
+const pluginRegistryParamSchema = z.object({
+  id: z.string().min(1)
+});
+
+const pluginRegistryCreateSchema = z.object({
+  name: z.string().trim().min(1).optional(),
+  url: z.string().url(),
+  enabled: z.boolean().optional(),
+  trustLabel: z.string().trim().min(1).optional()
+});
+
+const pluginRegistryUpdateSchema = z.object({
+  name: z.string().trim().min(1).nullable().optional(),
+  url: z.string().url().optional(),
+  enabled: z.boolean().optional(),
+  trustLabel: z.string().trim().min(1).nullable().optional()
+});
+
+const pluginRemoveBodySchema = z.object({
+  pluginId: z.string().min(1),
+  force: z.boolean().optional().default(false)
+});
+
+const pluginTrustBodySchema = z.object({
+  pluginId: z.string().min(1),
+  trustLevel: z.enum(['VERIFIED', 'LOCAL_DEV', 'UNSAFE'])
+});
+
+const pluginSideloadBodySchema = z.object({
+  sourceKind: z.enum(['directory', 'archive', 'signed_bundle', 'npm', 'git']),
+  sourceUri: z.string().min(1),
+  trustLevel: z.enum(['VERIFIED', 'LOCAL_DEV', 'UNSAFE']).optional()
+});
+
+const pluginScopeBodySchema = z.object({
+  pluginId: z.string().min(1),
+  scopeId: z.string().min(1)
+});
+
+const pluginScopeConfigBodySchema = pluginScopeBodySchema.extend({
+  config: z.unknown().default({})
+});
+
 export function createDefaultControlPanelModules(): ControlPanelModule[] {
   return [
     overviewModule(),
@@ -217,21 +269,79 @@ function scopesModule(): ControlPanelModule {
 }
 
 function pluginsModule(): ControlPanelModule {
-  return readOnlyModule({
-    id: 'plugins',
-    title: 'Plugins',
-    description: 'Package lifecycle, trust, and scope enablement state.',
-    navOrder: 50,
-    apiPath: '/api/v1/plugins',
-    renderer: 'plugins',
-    permissions: ['panel.read', 'plugin.inspect'],
-    register(server, deps) {
-      server.get('/api/v1/plugins', async (request) => {
-        const query = request.query as { scopeId?: string | undefined };
-        return deps.operations.pluginsList(query.scopeId);
+  return {
+    manifest: {
+      id: 'plugins',
+      title: 'Plugins',
+      description: 'Discover, install, trust, configure, and scope-enable local plugin packages.',
+      navOrder: 50,
+      permissions: ['panel.read', 'plugin.inspect', 'plugin.install', 'plugin.update', 'plugin.remove', 'plugin.trust', 'plugin.enable', 'plugin.configure'],
+      pages: [{
+        id: 'plugins',
+        title: 'Plugins',
+        navLabel: 'Plugins',
+        description: 'Discover, install, trust, configure, and scope-enable local plugin packages.',
+        path: '#plugins',
+        apiPath: '/api/v1/plugin-store',
+        renderer: 'plugins',
+        order: 50,
+        mutation: 'durable',
+        dangerous: true,
+        permission: 'plugin.inspect'
+      }]
+    },
+    registerRoutes(server, deps) {
+      server.get('/api/v1/plugin-store', async () => deps.operations.pluginStoreOverview());
+      server.get('/api/v1/plugin-store/registries', async () => deps.operations.pluginRegistrySources());
+      server.post('/api/v1/plugin-store/registries', async (request) =>
+        deps.operations.addPluginRegistrySource(pluginRegistryCreateSchema.parse(request.body))
+      );
+      server.patch('/api/v1/plugin-store/registries/:id', async (request) => {
+        const { id } = pluginRegistryParamSchema.parse(request.params);
+        return deps.operations.updatePluginRegistrySource(id, pluginRegistryUpdateSchema.parse(request.body));
       });
+      server.delete('/api/v1/plugin-store/registries/:id', async (request) => {
+        const { id } = pluginRegistryParamSchema.parse(request.params);
+        return deps.operations.deletePluginRegistrySource(id);
+      });
+      server.post('/api/v1/plugin-store/registries/:id/check', async (request) => {
+        const { id } = pluginRegistryParamSchema.parse(request.params);
+        return deps.operations.checkPluginRegistrySource(id);
+      });
+      server.get('/api/v1/plugin-store/:pluginId', async (request) => {
+        const { pluginId } = pluginIdParamSchema.parse(request.params);
+        return deps.operations.pluginStoreDetail(pluginId);
+      });
+
+      server.post('/api/v1/plugins/install', async (request) =>
+        deps.operations.installPlugin(pluginIdBodySchema.parse(request.body))
+      );
+      server.post('/api/v1/plugins/update', async (request) =>
+        deps.operations.updatePlugin(pluginIdBodySchema.parse(request.body))
+      );
+      server.post('/api/v1/plugins/remove', async (request) =>
+        deps.operations.removePlugin(pluginRemoveBodySchema.parse(request.body))
+      );
+      server.post('/api/v1/plugins/verify', async (request) =>
+        deps.operations.verifyPlugin(z.object({ pluginId: z.string().min(1) }).parse(request.body))
+      );
+      server.post('/api/v1/plugins/trust', async (request) =>
+        deps.operations.trustPlugin(pluginTrustBodySchema.parse(request.body))
+      );
+      server.post('/api/v1/plugins/sideload', async (request) =>
+        deps.operations.sideloadPlugin(pluginSideloadBodySchema.parse(request.body))
+      );
+      server.post('/api/v1/plugins/scopes/enable', async (request) =>
+        deps.operations.enablePluginScope(pluginScopeBodySchema.parse(request.body))
+      );
+      server.post('/api/v1/plugins/scopes/disable', async (request) =>
+        deps.operations.disablePluginScope(pluginScopeBodySchema.parse(request.body))
+      );
+      server.post('/api/v1/plugins/scopes/config', async (request) =>
+        deps.operations.configurePluginScope(pluginScopeConfigBodySchema.parse(request.body))
+      );
     }
-  });
+  };
 }
 
 function permissionsModule(): ControlPanelModule {

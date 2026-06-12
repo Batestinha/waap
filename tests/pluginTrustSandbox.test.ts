@@ -23,7 +23,7 @@ describe('plugin trust and load policy', () => {
     writeFileSync(path.join(sourceDir, 'dist', 'index.js'), `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'yes'); module.exports = {};`);
     const archivePath = createArchiveFromDirectory(sourceDir, path.join(archiveDir, 'unsafe.tgz'));
     const store = createPluginDb();
-    const manager = new PluginManager(store.db, [], { record: async () => undefined }, { installDir });
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, { installDir, allowSideload: true });
 
     await manager.installSource('archive', archivePath);
     expect(existsSync(marker)).toBe(false);
@@ -46,6 +46,7 @@ describe('plugin trust and load policy', () => {
     const store = createPluginDb();
     const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
       installDir,
+      allowSideload: true,
       allowLocalDev: true
     });
     await manager.installSource('directory', sourceDir);
@@ -70,6 +71,7 @@ describe('plugin trust and load policy', () => {
     const store = createPluginDb();
     const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
       installDir,
+      allowSideload: true,
       allowLocalDev: true
     });
     await manager.installSource('directory', sourceDir);

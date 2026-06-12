@@ -118,8 +118,10 @@ describe('runtime env loading', () => {
     const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
     expect(config.PLUGIN_INSTALL_DIR).toBe('./plugin-installations');
     expect(config.PLUGIN_REGISTRY_INDEX_PATHS).toEqual(['./registry-a.json', 'https://registry.example.test/index.json']);
+    expect(config.PLUGIN_ALLOW_SIDELOAD).toBe(false);
     expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(true);
     expect(config.PLUGIN_ALLOW_UNVERIFIED_LOAD).toBe(false);
+    expect(config.PLUGIN_MAX_PACKAGE_BYTES).toBe(52428800);
     expect(config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON).toBe('[]');
   });
 });

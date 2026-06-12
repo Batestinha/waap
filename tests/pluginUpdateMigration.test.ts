@@ -26,6 +26,7 @@ describe('plugin update migrations', () => {
     });
     const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
       installDir,
+      allowSideload: true,
       allowLocalDev: true
     });
 
@@ -54,6 +55,7 @@ describe('plugin update migrations', () => {
     const store = createPluginDb();
     const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
       installDir,
+      allowSideload: true,
       allowLocalDev: true
     });
 

@@ -1,0 +1,765 @@
+import {
+  PluginInstallationStatus,
+  type PluginInstallation,
+  type PluginRegistrySource,
+  type PluginTrustLevel,
+  type PrismaClient
+} from '@prisma/client';
+import { prisma } from '../../db/prisma';
+import type { AppConfig } from '../../config';
+import { PLUGIN_CORE_API_VERSION } from '../../platform/plugins/coreApiVersion';
+import type { PluginDependency, PluginManifest } from '../../platform/plugins/manifest';
+import { BUNDLED_PLUGINS } from '../../platform/plugins/registry';
+import { compareSemver, satisfiesSemverRange } from '../../platform/plugins/semver';
+import { PrismaAuditLogger } from '../../audit/auditLog';
+import {
+  loadPluginRegistryIndex,
+  registryVersions,
+  type PluginRegistryIndex,
+  type RegistryPluginEntry,
+  type RegistryPluginVersion,
+  type RegistryVersionSelection
+} from '../../platform/plugins/manager/pluginRegistryIndex';
+import {
+  pluginPackageManifestSchema,
+  type PluginPackageManifest
+} from '../../platform/plugins/manager/pluginPackageManifest';
+import { PluginRuntimeLoader } from '../../platform/plugins/manager/pluginRuntimeLoader';
+import { PluginManager } from '../../platform/plugins/manager/pluginManager';
+import {
+  pluginLoadPolicyFromConfig,
+  pluginManagerOptionsFromConfig
+} from '../../platform/plugins/manager/pluginConfig';
+import { isTrustLevelLoadable, parseTrustedPublicKeys } from '../../platform/plugins/manager/pluginTrust';
+
+type RegistrySourceType = 'env' | 'db';
+type SourceSummary = 'bundled' | 'registry' | 'installed-only' | 'mixed';
+
+export interface PanelRegistrySource {
+  id: string;
+  type: RegistrySourceType;
+  name?: string | null | undefined;
+  url: string;
+  enabled: boolean;
+  trustLabel?: string | null | undefined;
+  readOnly: boolean;
+  lastCheckedAt?: string | null | undefined;
+  lastStatus?: string | null | undefined;
+  lastError?: string | null | undefined;
+}
+
+export interface PanelRegistryStatus extends PanelRegistrySource {
+  ok: boolean;
+  pluginCount: number;
+  registryName?: string | undefined;
+}
+
+export interface PluginStoreResponse {
+  generatedAt: string;
+  coreApiVersion: string;
+  policy: {
+    allowSideload: boolean;
+    allowLocalDev: boolean;
+    allowUnverifiedLoad: boolean;
+    trustedKeyCount: number;
+  };
+  registries: PanelRegistryStatus[];
+  plugins: StorePluginRow[];
+  installations: PluginInstallation[];
+  instances: Array<Record<string, unknown>>;
+  skippedRuntimePlugins: Array<{ pluginId: string; reason: string }>;
+}
+
+export interface StorePluginRow {
+  pluginId: string;
+  name: string;
+  description: string;
+  sourceSummary: SourceSummary;
+  registryNames: string[];
+  latestVersion?: string | undefined;
+  latestCompatibleVersion?: string | undefined;
+  compatible: boolean;
+  coreApiRange?: string | undefined;
+  installed: boolean;
+  installedVersion?: string | undefined;
+  installedTrustLevel?: PluginTrustLevel | undefined;
+  installedSourceKind?: string | undefined;
+  installedAt?: Date | undefined;
+  lastVerifiedAt?: Date | null | undefined;
+  updateAvailable: boolean;
+  enabledScopeCount: number;
+  hasChecksum: boolean;
+  hasSignature: boolean;
+  signerKeyId?: string | null | undefined;
+  trust: string;
+  commands: string[];
+  eventSubscriptions: string[];
+  requiredPermissions: string[];
+  requiredBotCapabilities: string[];
+  dangerousActions: string[];
+  backgroundJobs: string[];
+  dependencies: PluginDependency[];
+  installBlockedReason?: string | undefined;
+}
+
+interface RegistryLoadResult {
+  source: PanelRegistrySource;
+  status: PanelRegistryStatus;
+  index?: PluginRegistryIndex | undefined;
+}
+
+interface RuntimeCatalog {
+  manifests: PluginManifest[];
+  skipped: Array<{ pluginId: string; reason: string }>;
+}
+
+export class PluginStoreService {
+  private readonly audit: PrismaAuditLogger;
+
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly config: AppConfig
+  ) {
+    this.audit = new PrismaAuditLogger(db);
+  }
+
+  async getStore(): Promise<PluginStoreResponse> {
+    const [registries, installations, instances, runtime] = await Promise.all([
+      this.loadRegistryIndexes(),
+      this.activeInstallations(),
+      this.db.pluginInstance.findMany({ orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }] }),
+      this.loadRuntimeCatalog()
+    ]);
+    return {
+      generatedAt: new Date().toISOString(),
+      coreApiVersion: PLUGIN_CORE_API_VERSION,
+      policy: this.policySummary(),
+      registries: registries.map((entry) => entry.status),
+      plugins: buildPluginRows({
+        bundledManifests: BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
+        runtimeManifests: runtime.manifests,
+        registryIndexes: registries.flatMap((entry) => entry.index ? [entry.index] : []),
+        installations,
+        instances,
+        policy: pluginLoadPolicyFromConfig(this.config)
+      }),
+      installations,
+      instances: instances as unknown as Array<Record<string, unknown>>,
+      skippedRuntimePlugins: runtime.skipped
+    };
+  }
+
+  async getPlugin(pluginId: string) {
+    const store = await this.getStore();
+    const row = store.plugins.find((candidate) => candidate.pluginId === pluginId);
+    const registryLoads = await this.loadRegistryIndexes();
+    const versions = registryVersions(
+      registryLoads.flatMap((entry) => entry.index ? [entry.index] : []),
+      pluginId
+    ).map((entry) => ({
+      registryName: entry.registry.registryName,
+      version: entry.version.version,
+      compatible: entry.compatible,
+      coreApiRange: entry.version.coreApiRange,
+      source: entry.version.source,
+      checksumSha256: entry.version.checksumSha256,
+      signature: entry.version.signature,
+      dependencies: entry.version.dependencies
+    }));
+    const installation = store.installations.find((candidate) => candidate.pluginId === pluginId);
+    const packageManifest = installation ? parsePackageManifest(installation) : undefined;
+    const runtime = await this.loadRuntimeCatalog();
+    const runtimeManifest = runtime.manifests.find((manifest) => manifest.pluginId === pluginId);
+    const enabledScopes = store.instances
+      .filter((instance) => instance.pluginId === pluginId && instance.enabled === true)
+      .map((instance) => instance.scopeId);
+    return {
+      generatedAt: new Date().toISOString(),
+      coreApiVersion: PLUGIN_CORE_API_VERSION,
+      plugin: row ?? null,
+      registryVersions: versions,
+      installation: installation ?? null,
+      packageManifest: packageManifest ?? null,
+      runtimeConfigDefaults: runtimeManifest ? safeConfigDefaults(runtimeManifest) : null,
+      enabledScopes,
+      dependencyStatus: dependencyStatus(packageManifest?.dependencies ?? row?.dependencies ?? [], store.installations, store.instances),
+      safetyReview: safetyReview(row, installation, packageManifest),
+      skippedRuntimePlugins: runtime.skipped.filter((entry) => entry.pluginId === pluginId)
+    };
+  }
+
+  async listRegistrySources(): Promise<PanelRegistryStatus[]> {
+    return (await this.loadRegistryIndexes()).map((entry) => entry.status);
+  }
+
+  async enabledRegistryUrls(): Promise<string[]> {
+    const sources = await this.registrySources();
+    return sources.filter((source) => source.enabled).map((source) => source.url);
+  }
+
+  async addRegistrySource(input: {
+    name?: string | undefined;
+    url: string;
+    trustLabel?: string | undefined;
+    enabled?: boolean | undefined;
+  }): Promise<PanelRegistryStatus> {
+    const row = await this.db.pluginRegistrySource.create({
+      data: {
+        name: input.name?.trim() || null,
+        url: input.url.trim(),
+        trustLabel: input.trustLabel?.trim() || null,
+        enabled: input.enabled ?? true
+      }
+    });
+    await this.auditPanel('plugin.registry_source.added', { id: row.id, url: row.url, enabled: row.enabled });
+    return (await this.checkRegistrySource(row.id)).status;
+  }
+
+  async updateRegistrySource(
+    id: string,
+    input: {
+      name?: string | null | undefined;
+      url?: string | undefined;
+      enabled?: boolean | undefined;
+      trustLabel?: string | null | undefined;
+    }
+  ): Promise<PanelRegistryStatus> {
+    if (isEnvSourceId(id)) {
+      throw new Error('Environment registry sources are read-only.');
+    }
+    const row = await this.db.pluginRegistrySource.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined ? { name: input.name?.trim() || null } : {}),
+        ...(input.url !== undefined ? { url: input.url.trim() } : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.trustLabel !== undefined ? { trustLabel: input.trustLabel?.trim() || null } : {})
+      }
+    });
+    await this.auditPanel('plugin.registry_source.updated', { id: row.id, url: row.url, enabled: row.enabled });
+    return (await this.checkRegistrySource(row.id)).status;
+  }
+
+  async deleteRegistrySource(id: string): Promise<{ ok: true; id: string }> {
+    if (isEnvSourceId(id)) {
+      throw new Error('Environment registry sources are read-only.');
+    }
+    const row = await this.db.pluginRegistrySource.delete({ where: { id } });
+    await this.auditPanel('plugin.registry_source.deleted', { id: row.id, url: row.url });
+    return { ok: true, id };
+  }
+
+  async checkRegistrySource(id: string): Promise<RegistryLoadResult> {
+    const source = await this.registrySourceById(id);
+    if (!source) {
+      throw new Error(`Unknown registry source: ${id}`);
+    }
+    return this.loadRegistryIndexForSource(source, true);
+  }
+
+  async install(pluginId: string, version?: string | undefined) {
+    const manager = await this.createPluginManager();
+    const result = await manager.install(pluginId, version);
+    await this.auditPanel('plugin.installed', { pluginId, version, result });
+    return result;
+  }
+
+  async update(pluginId: string, version?: string | undefined) {
+    const manager = await this.createPluginManager();
+    const result = await manager.update(pluginId, version);
+    await this.auditPanel('plugin.updated', { pluginId, version, result });
+    return result;
+  }
+
+  async remove(pluginId: string, force?: boolean | undefined) {
+    const manager = await this.createPluginManager();
+    const result = await manager.remove(pluginId, { force });
+    if (result.kind === 'removed') {
+      await this.auditPanel('plugin.removed', { pluginId, force: force ?? false, result });
+    }
+    return result;
+  }
+
+  async verify(pluginId: string) {
+    const manager = await this.createPluginManager();
+    const result = await manager.verify(pluginId);
+    if (result.kind === 'verified') {
+      await this.auditPanel('plugin.verified', { pluginId, result });
+    }
+    return result;
+  }
+
+  async trust(pluginId: string, trustLevel: Exclude<PluginTrustLevel, 'OFFICIAL'>) {
+    const manager = await this.createPluginManager();
+    const result = await manager.trust(pluginId, trustLevel);
+    if (result.kind === 'updated') {
+      await this.auditPanel('plugin.trust.updated', { pluginId, trustLevel, result });
+    }
+    return result;
+  }
+
+  async sideload(input: {
+    sourceKind: string;
+    sourceUri: string;
+    trustLevel?: Exclude<PluginTrustLevel, 'OFFICIAL'> | undefined;
+  }) {
+    if (!this.config.PLUGIN_ALLOW_SIDELOAD) {
+      throw new Error('Sideloading requires PLUGIN_ALLOW_SIDELOAD=true.');
+    }
+    if (input.sourceKind === 'directory' && !this.config.PLUGIN_ALLOW_LOCAL_DEV) {
+      throw new Error('Directory sideloading requires PLUGIN_ALLOW_LOCAL_DEV=true.');
+    }
+    const manager = await this.createPluginManager();
+    const result = await manager.installSource(input.sourceKind, input.sourceUri, input.trustLevel ?? 'UNSAFE');
+    await this.auditPanel('plugin.sideloaded', {
+      sourceKind: input.sourceKind,
+      sourceUri: input.sourceUri,
+      trustLevel: input.trustLevel ?? 'UNSAFE',
+      result
+    });
+    return result;
+  }
+
+  async enable(pluginId: string, scopeId: string) {
+    const manager = await this.createPluginManager();
+    await manager.setEnabled(pluginId, scopeId, true);
+    await this.auditPanel('plugin.enabled', { pluginId, scopeId }, scopeId);
+    return { ok: true, pluginId, scopeId, enabled: true };
+  }
+
+  async disable(pluginId: string, scopeId: string) {
+    const manager = await this.createPluginManager();
+    await manager.setEnabled(pluginId, scopeId, false);
+    await this.auditPanel('plugin.disabled', { pluginId, scopeId }, scopeId);
+    return { ok: true, pluginId, scopeId, enabled: false };
+  }
+
+  async configure(pluginId: string, scopeId: string, config: unknown) {
+    const manager = await this.createPluginManager();
+    await manager.configure(pluginId, scopeId, config);
+    await this.auditPanel('plugin.config.updated', { pluginId, scopeId, updatedKeys: Object.keys(asRecord(config)) }, scopeId);
+    return { ok: true, pluginId, scopeId };
+  }
+
+  async createPluginManager(): Promise<PluginManager> {
+    const runtime = await this.loadRuntimeCatalog();
+    return new PluginManager(
+      this.db,
+      runtime.manifests,
+      this.audit,
+      {
+        ...pluginManagerOptionsFromConfig(this.config),
+        registryIndexPaths: await this.enabledRegistryUrls()
+      }
+    );
+  }
+
+  private async registrySources(): Promise<PanelRegistrySource[]> {
+    const envSources: PanelRegistrySource[] = this.config.PLUGIN_REGISTRY_INDEX_PATHS.map((url, index) => ({
+      id: `env:${index}`,
+      type: 'env',
+      name: `Environment registry ${index + 1}`,
+      url,
+      enabled: true,
+      readOnly: true
+    }));
+    const dbSources = await this.db.pluginRegistrySource.findMany({
+      orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }]
+    });
+    return [
+      ...envSources,
+      ...dbSources.map(dbRegistrySourceToPanel)
+    ];
+  }
+
+  private async registrySourceById(id: string): Promise<PanelRegistrySource | undefined> {
+    return (await this.registrySources()).find((source) => source.id === id);
+  }
+
+  private async loadRegistryIndexes(): Promise<RegistryLoadResult[]> {
+    const sources = await this.registrySources();
+    const results: RegistryLoadResult[] = [];
+    for (const source of sources) {
+      results.push(await this.loadRegistryIndexForSource(source, false));
+    }
+    return results;
+  }
+
+  private async loadRegistryIndexForSource(source: PanelRegistrySource, force: boolean): Promise<RegistryLoadResult> {
+    if (!source.enabled && !force) {
+      return {
+        source,
+        status: {
+          ...source,
+          ok: false,
+          pluginCount: 0,
+          lastStatus: 'disabled',
+          lastError: source.lastError ?? null
+        }
+      };
+    }
+    const checkedAt = new Date();
+    try {
+      const index = await loadPluginRegistryIndex(source.url);
+      const status: PanelRegistryStatus = {
+        ...source,
+        ok: true,
+        pluginCount: index.plugins.length,
+        registryName: index.registryName,
+        lastCheckedAt: checkedAt.toISOString(),
+        lastStatus: 'ok',
+        lastError: null
+      };
+      await this.persistRegistryStatus(source, checkedAt, 'ok', null);
+      return { source, status, index };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const status: PanelRegistryStatus = {
+        ...source,
+        ok: false,
+        pluginCount: 0,
+        lastCheckedAt: checkedAt.toISOString(),
+        lastStatus: 'error',
+        lastError: message
+      };
+      await this.persistRegistryStatus(source, checkedAt, 'error', message);
+      return { source, status };
+    }
+  }
+
+  private async persistRegistryStatus(
+    source: PanelRegistrySource,
+    checkedAt: Date,
+    status: string,
+    error: string | null
+  ): Promise<void> {
+    if (source.type !== 'db') {
+      return;
+    }
+    await this.db.pluginRegistrySource.update({
+      where: { id: source.id },
+      data: {
+        lastCheckedAt: checkedAt,
+        lastStatus: status,
+        lastError: error
+      }
+    });
+  }
+
+  private async activeInstallations(): Promise<PluginInstallation[]> {
+    return this.db.pluginInstallation.findMany({
+      where: { status: PluginInstallationStatus.INSTALLED },
+      orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
+    });
+  }
+
+  private async loadRuntimeCatalog(): Promise<RuntimeCatalog> {
+    const runtime = await new PluginRuntimeLoader({
+      db: this.db,
+      bundledPlugins: BUNDLED_PLUGINS,
+      policy: pluginLoadPolicyFromConfig(this.config)
+    }).loadPlugins();
+    return {
+      manifests: runtime.plugins.map((plugin) => plugin.manifest),
+      skipped: runtime.skipped
+    };
+  }
+
+  private policySummary(): PluginStoreResponse['policy'] {
+    return {
+      allowSideload: this.config.PLUGIN_ALLOW_SIDELOAD,
+      allowLocalDev: this.config.PLUGIN_ALLOW_LOCAL_DEV,
+      allowUnverifiedLoad: this.config.PLUGIN_ALLOW_UNVERIFIED_LOAD,
+      trustedKeyCount: parseTrustedPublicKeys(this.config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON).length
+    };
+  }
+
+  private async auditPanel(action: string, targetJson: Record<string, unknown>, scopeId?: string | undefined): Promise<void> {
+    await this.audit.record({
+      ...(scopeId ? { scopeId } : {}),
+      action,
+      targetJson,
+      metadataJson: { source: 'control-panel' }
+    });
+  }
+}
+
+function buildPluginRows(input: {
+  bundledManifests: PluginManifest[];
+  runtimeManifests: PluginManifest[];
+  registryIndexes: PluginRegistryIndex[];
+  installations: PluginInstallation[];
+  instances: Array<{ pluginId: string; enabled: boolean }>;
+  policy: ReturnType<typeof pluginLoadPolicyFromConfig>;
+}): StorePluginRow[] {
+  const bundledById = new Map(input.bundledManifests.map((manifest) => [manifest.pluginId, manifest]));
+  const runtimeById = new Map(input.runtimeManifests.map((manifest) => [manifest.pluginId, manifest]));
+  const installedById = new Map<string, PluginInstallation>();
+  for (const installation of input.installations) {
+    if (!installedById.has(installation.pluginId)) {
+      installedById.set(installation.pluginId, installation);
+    }
+  }
+  const registrySelections = registryVersions(input.registryIndexes);
+  const registryById = groupBy(registrySelections, (entry) => entry.plugin.pluginId);
+  const pluginIds = new Set([
+    ...bundledById.keys(),
+    ...runtimeById.keys(),
+    ...installedById.keys(),
+    ...registryById.keys()
+  ]);
+  return [...pluginIds].sort().map((pluginId) => {
+    const bundled = bundledById.get(pluginId);
+    const runtime = runtimeById.get(pluginId);
+    const installed = installedById.get(pluginId);
+    const packageManifest = installed ? parsePackageManifest(installed) : undefined;
+    const selections = registryById.get(pluginId) ?? [];
+    const latest = newestVersionSelection(selections);
+    const latestCompatible = newestVersionSelection(selections.filter((entry) => entry.compatible));
+    const selectedRegistry = latestCompatible ?? latest;
+    const manifestSummary = manifestSummaryFor({
+      bundled,
+      runtime,
+      installed,
+      packageManifest,
+      registryPlugin: selectedRegistry?.plugin,
+      registryVersion: selectedRegistry?.version
+    });
+    const sourceSummary = summarizeSources({
+      bundled: Boolean(bundled),
+      installed: Boolean(installed),
+      registry: selections.length > 0
+    });
+    const enabledScopeCount = input.instances.filter((instance) => instance.pluginId === pluginId && instance.enabled).length;
+    const compatible = installed
+      ? installationCompatible(installed, packageManifest)
+      : latestCompatible !== undefined || (bundled ? satisfiesSemverRange(PLUGIN_CORE_API_VERSION, bundled.coreApiRange) : false);
+    const updateAvailable = Boolean(
+      installed &&
+      latestCompatible &&
+      compareSemver(latestCompatible.version.version, installed.version) > 0
+    );
+    return {
+      pluginId,
+      name: manifestSummary.name,
+      description: manifestSummary.description,
+      sourceSummary,
+      registryNames: unique(selections.map((entry) => entry.registry.registryName)),
+      latestVersion: latest?.version.version ?? bundled?.version ?? packageManifest?.version ?? installed?.version,
+      latestCompatibleVersion: latestCompatible?.version.version ?? (bundled ? bundled.version : undefined),
+      compatible,
+      coreApiRange: selectedRegistry?.version.coreApiRange ?? packageManifest?.coreApiRange ?? bundled?.coreApiRange,
+      installed: Boolean(installed),
+      installedVersion: installed?.version,
+      installedTrustLevel: installed?.trustLevel,
+      installedSourceKind: installed?.sourceKind,
+      installedAt: installed?.installedAt,
+      lastVerifiedAt: installed?.lastVerifiedAt,
+      updateAvailable,
+      enabledScopeCount,
+      hasChecksum: Boolean(selectedRegistry?.version.checksumSha256 ?? installed?.checksumSha256 ?? bundled?.package?.checksumSha256),
+      hasSignature: Boolean(selectedRegistry?.version.signature ?? installed?.signatureJson),
+      signerKeyId: selectedRegistry?.version.signature?.keyId ?? installed?.signerKeyId,
+      trust: installed?.trustLevel ?? registryTrustToPanel(selectedRegistry?.plugin.trust) ?? (bundled ? 'OFFICIAL' : 'UNSAFE'),
+      commands: manifestSummary.commands,
+      eventSubscriptions: manifestSummary.eventSubscriptions,
+      requiredPermissions: manifestSummary.requiredPermissions,
+      requiredBotCapabilities: manifestSummary.requiredBotCapabilities,
+      dangerousActions: manifestSummary.dangerousActions,
+      backgroundJobs: manifestSummary.backgroundJobs,
+      dependencies: manifestSummary.dependencies,
+      ...(installBlockedReason({
+        installed,
+        bundled,
+        latest,
+        latestCompatible,
+        packageManifest,
+        policy: input.policy
+      }) ? {
+        installBlockedReason: installBlockedReason({
+          installed,
+          bundled,
+          latest,
+          latestCompatible,
+          packageManifest,
+          policy: input.policy
+        })
+      } : {})
+    };
+  });
+}
+
+function manifestSummaryFor(input: {
+  bundled?: PluginManifest | undefined;
+  runtime?: PluginManifest | undefined;
+  installed?: PluginInstallation | undefined;
+  packageManifest?: PluginPackageManifest | undefined;
+  registryPlugin?: RegistryPluginEntry | undefined;
+  registryVersion?: RegistryPluginVersion | undefined;
+}) {
+  const manifest = input.runtime ?? input.bundled;
+  const packageManifest = input.packageManifest;
+  const registryVersion = input.registryVersion;
+  return {
+    name: packageManifest?.name ?? input.registryPlugin?.name ?? manifest?.package?.name ?? manifest?.pluginId ?? input.installed?.pluginId ?? 'Unknown plugin',
+    description: packageManifest?.description ?? input.registryPlugin?.description ?? (manifest ? manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey : ''),
+    commands: packageManifest?.commands ?? manifest?.commands ?? registryManifestArray(registryVersion, 'commands'),
+    eventSubscriptions: packageManifest?.eventSubscriptions ?? manifest?.eventSubscriptions ?? registryManifestArray(registryVersion, 'eventSubscriptions'),
+    requiredPermissions: packageManifest?.requiredPermissions ?? manifest?.requiredPermissions ?? registryManifestArray(registryVersion, 'requiredPermissions'),
+    requiredBotCapabilities: packageManifest?.requiredBotCapabilities ?? manifest?.requiredBotCapabilities ?? registryManifestArray(registryVersion, 'requiredBotCapabilities'),
+    dangerousActions: packageManifest?.dangerousActions ?? manifest?.dangerousActions ?? registryManifestArray(registryVersion, 'dangerousActions'),
+    backgroundJobs: packageManifest?.backgroundJobs ?? manifest?.backgroundJobs ?? registryManifestArray(registryVersion, 'backgroundJobs'),
+    dependencies: packageManifest?.dependencies ?? registryVersion?.dependencies ?? manifest?.dependencies ?? []
+  };
+}
+
+function registryManifestArray(version: RegistryPluginVersion | undefined, key: string): string[] {
+  const value = version ? (version as unknown as Record<string, unknown>)[key] : undefined;
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+}
+
+function summarizeSources(input: { bundled: boolean; installed: boolean; registry: boolean }): SourceSummary {
+  const sources = [
+    input.bundled ? 'bundled' : undefined,
+    input.registry ? 'registry' : undefined,
+    input.installed && !input.bundled ? 'installed-only' : undefined
+  ].filter(Boolean);
+  return sources.length > 1 ? 'mixed' : (sources[0] as SourceSummary | undefined) ?? 'installed-only';
+}
+
+function installBlockedReason(input: {
+  installed?: PluginInstallation | undefined;
+  bundled?: PluginManifest | undefined;
+  latest?: RegistryVersionSelection | undefined;
+  latestCompatible?: RegistryVersionSelection | undefined;
+  packageManifest?: PluginPackageManifest | undefined;
+  policy: ReturnType<typeof pluginLoadPolicyFromConfig>;
+}): string | undefined {
+  if (input.latest && !input.latestCompatible) {
+    return `Requires core API ${input.latest.version.coreApiRange}; current core API is ${PLUGIN_CORE_API_VERSION}.`;
+  }
+  if (!input.installed && !input.bundled && !input.latestCompatible) {
+    return 'No compatible registry source is configured.';
+  }
+  if (input.installed && !isTrustLevelLoadable(input.installed.trustLevel, input.policy)) {
+    return `Installed trust level ${input.installed.trustLevel} is not loadable by current policy.`;
+  }
+  if (input.installed && input.packageManifest && !satisfiesSemverRange(PLUGIN_CORE_API_VERSION, input.packageManifest.coreApiRange)) {
+    return `Installed package requires core API ${input.packageManifest.coreApiRange}; current core API is ${PLUGIN_CORE_API_VERSION}.`;
+  }
+  return undefined;
+}
+
+function newestVersionSelection(selections: RegistryVersionSelection[]): RegistryVersionSelection | undefined {
+  return [...selections].sort((left, right) => compareSemver(right.version.version, left.version.version))[0];
+}
+
+function parsePackageManifest(installation: PluginInstallation): PluginPackageManifest | undefined {
+  const parsed = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function installationCompatible(installation: PluginInstallation, packageManifest: PluginPackageManifest | undefined): boolean {
+  if (packageManifest) {
+    return satisfiesSemverRange(PLUGIN_CORE_API_VERSION, packageManifest.coreApiRange);
+  }
+  const compatibility = asRecord(installation.compatibilityJson);
+  return compatibility.compatible === true || typeof compatibility.coreApiRange !== 'string' || satisfiesSemverRange(PLUGIN_CORE_API_VERSION, compatibility.coreApiRange);
+}
+
+function safeConfigDefaults(manifest: PluginManifest): Record<string, unknown> | null {
+  try {
+    return manifest.configSchema.parse({});
+  } catch {
+    return null;
+  }
+}
+
+function dependencyStatus(
+  dependencies: PluginDependency[],
+  installations: PluginInstallation[],
+  instances: Array<Record<string, unknown>>
+) {
+  return dependencies.map((dependency) => {
+    const pluginId = dependency.pluginId;
+    const versionRange = dependency.versionRange;
+    const installed = installations.find((installation) => installation.pluginId === pluginId);
+    return {
+      pluginId,
+      versionRange,
+      optional: dependency.optional === true,
+      installed: Boolean(installed && satisfiesSemverRange(installed.version, versionRange)),
+      installedVersion: installed?.version,
+      enabledScopes: instances
+        .filter((instance) => instance.pluginId === pluginId && instance.enabled === true)
+        .map((instance) => instance.scopeId)
+    };
+  });
+}
+
+function safetyReview(
+  row: StorePluginRow | undefined,
+  installation: PluginInstallation | undefined,
+  packageManifest: PluginPackageManifest | undefined
+) {
+  return {
+    dangerousActions: row?.dangerousActions ?? packageManifest?.dangerousActions ?? [],
+    requiredPermissions: row?.requiredPermissions ?? packageManifest?.requiredPermissions ?? [],
+    requiredBotCapabilities: row?.requiredBotCapabilities ?? packageManifest?.requiredBotCapabilities ?? [],
+    trustLevel: installation?.trustLevel ?? row?.trust ?? 'UNSAFE',
+    hasChecksum: row?.hasChecksum ?? Boolean(installation?.checksumSha256),
+    hasSignature: row?.hasSignature ?? Boolean(installation?.signatureJson),
+    note: 'Registry metadata is advisory. Package manifests, checksums, signatures, compatibility, and runtime trust are verified locally before loading.'
+  };
+}
+
+function dbRegistrySourceToPanel(row: PluginRegistrySource): PanelRegistrySource {
+  return {
+    id: row.id,
+    type: 'db',
+    name: row.name,
+    url: row.url,
+    enabled: row.enabled,
+    trustLabel: row.trustLabel,
+    readOnly: false,
+    lastCheckedAt: row.lastCheckedAt?.toISOString() ?? null,
+    lastStatus: row.lastStatus,
+    lastError: row.lastError
+  };
+}
+
+function registryTrustToPanel(trust: string | undefined): string | undefined {
+  switch (trust) {
+    case 'official':
+      return 'OFFICIAL';
+    case 'verified':
+      return 'VERIFIED';
+    case 'local-dev':
+      return 'LOCAL_DEV';
+    case 'unsafe':
+      return 'UNSAFE';
+    default:
+      return undefined;
+  }
+}
+
+function isEnvSourceId(id: string): boolean {
+  return id.startsWith('env:');
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function groupBy<T>(values: T[], keyFor: (value: T) => string): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const value of values) {
+    const key = keyFor(value);
+    grouped.set(key, [...(grouped.get(key) ?? []), value]);
+  }
+  return grouped;
+}
+
+function unique<T>(values: T[]): T[] {
+  return [...new Set(values)];
+}

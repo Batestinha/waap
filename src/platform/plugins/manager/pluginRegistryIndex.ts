@@ -35,6 +35,12 @@ export const registryPluginVersionSchema = z.object({
   source: registrySourceSchema,
   checksumSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   signature: pluginSignatureSchema.optional(),
+  commands: z.array(z.string().min(1)).default([]),
+  eventSubscriptions: z.array(z.string().min(1)).default([]),
+  requiredPermissions: z.array(z.string().min(1)).default([]),
+  requiredBotCapabilities: z.array(z.string().min(1)).default([]),
+  dangerousActions: z.array(z.string().min(1)).default([]),
+  backgroundJobs: z.array(z.string().min(1)).default([]),
   dependencies: z.array(pluginDependencySchema).default([])
 });
 
@@ -47,6 +53,19 @@ export const registryPluginSchema = z.object({
     url: z.string().url().optional()
   }).optional(),
   trust: pluginTrustSchema,
+  category: z.string().min(1).optional(),
+  tags: z.array(z.string().min(1)).optional(),
+  homepageUrl: z.string().url().optional(),
+  docsUrl: z.string().url().optional(),
+  changelogUrl: z.string().url().optional(),
+  supportUrl: z.string().url().optional(),
+  license: z.string().min(1).optional(),
+  iconUrl: z.string().url().optional(),
+  screenshots: z.array(z.string().url()).optional(),
+  privacyNotes: z.string().min(1).optional(),
+  dataStored: z.array(z.string().min(1)).optional(),
+  networkAccess: z.array(z.string().min(1)).optional(),
+  configUiSchema: z.unknown().optional(),
   versions: z.array(registryPluginVersionSchema).min(1)
 });
 

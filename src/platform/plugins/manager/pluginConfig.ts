@@ -6,8 +6,10 @@ export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManager
   return {
     installDir: config.PLUGIN_INSTALL_DIR,
     registryIndexPaths: config.PLUGIN_REGISTRY_INDEX_PATHS,
+    allowSideload: config.PLUGIN_ALLOW_SIDELOAD,
     allowLocalDev: config.PLUGIN_ALLOW_LOCAL_DEV,
     allowUnverifiedLoad: config.PLUGIN_ALLOW_UNVERIFIED_LOAD,
+    maxPackageBytes: config.PLUGIN_MAX_PACKAGE_BYTES,
     trustedPublicKeysJson: config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON
   };
 }

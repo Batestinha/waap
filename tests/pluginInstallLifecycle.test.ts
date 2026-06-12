@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PluginManager } from '../src/platform/plugins/manager/pluginManager';
+import { PluginPackageSourceService } from '../src/platform/plugins/manager/pluginPackageSource';
 import { createArchiveFromDirectory, cleanupDir, createPluginDb, createPluginPackage, createTarGzArchive, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
@@ -19,6 +22,7 @@ describe('plugin install lifecycle', () => {
     const store = createPluginDb();
     const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
       installDir,
+      allowSideload: true,
       allowLocalDev: true
     });
 
@@ -41,7 +45,7 @@ describe('plugin install lifecycle', () => {
     createPluginPackage(sourceDir, { pluginId: 'vendor.archive', version: '1.0.0' });
     const archivePath = createArchiveFromDirectory(sourceDir, path.join(archiveDir, 'plugin.tgz'));
     const store = createPluginDb();
-    const manager = new PluginManager(store.db, [], { record: async () => undefined }, { installDir });
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, { installDir, allowSideload: true });
 
     await expect(manager.installSource('archive', archivePath, 'VERIFIED')).resolves.toMatchObject({
       pluginId: 'vendor.archive',
@@ -53,6 +57,90 @@ describe('plugin install lifecycle', () => {
     const unsafeArchive = path.join(archiveDir, 'unsafe.tgz');
     await expect(createUnsafeArchive(archiveDir, unsafeArchive)).resolves.toBe(unsafeArchive);
     await expect(manager.installSource('archive', unsafeArchive, 'VERIFIED')).rejects.toThrow('unsafe path');
+  });
+
+  it('installs a registry HTTPS archive after checksum verification', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    const archiveDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'vendor.remote', version: '1.0.0' });
+    const archivePath = createArchiveFromDirectory(sourceDir, path.join(archiveDir, 'remote.tgz'));
+    const fetchImpl = archiveFetch(archivePath);
+    const store = createPluginDb();
+    const manager = registryArchiveManager({
+      store,
+      installDir,
+      uri: 'https://plugins.example.test/vendor.remote-1.0.0.tgz',
+      checksumSha256: sha256File(archivePath),
+      fetchImpl
+    });
+
+    await expect(manager.install('vendor.remote')).resolves.toMatchObject({
+      pluginId: 'vendor.remote',
+      version: '1.0.0',
+      sourceKind: 'ARCHIVE'
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(expect.any(URL), { redirect: 'manual' });
+    expect(store.pluginInstallations).toHaveLength(1);
+    expect(store.pluginInstances).toHaveLength(0);
+  });
+
+  it('rejects HTTPS archive checksum mismatch', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    const archiveDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'vendor.remote', version: '1.0.0' });
+    const archivePath = createArchiveFromDirectory(sourceDir, path.join(archiveDir, 'remote.tgz'));
+    const store = createPluginDb();
+    const manager = registryArchiveManager({
+      store,
+      installDir,
+      uri: 'https://plugins.example.test/vendor.remote-1.0.0.tgz',
+      checksumSha256: '0'.repeat(64),
+      fetchImpl: archiveFetch(archivePath)
+    });
+
+    await expect(manager.install('vendor.remote')).rejects.toThrow('checksum mismatch');
+    expect(store.pluginInstallations).toHaveLength(0);
+  });
+
+  it('rejects HTTP registry archive URLs', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    const archiveDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'vendor.remote', version: '1.0.0' });
+    const archivePath = createArchiveFromDirectory(sourceDir, path.join(archiveDir, 'remote.tgz'));
+    const store = createPluginDb();
+    const manager = registryArchiveManager({
+      store,
+      installDir,
+      uri: 'http://plugins.example.test/vendor.remote-1.0.0.tgz',
+      checksumSha256: sha256File(archivePath),
+      fetchImpl: archiveFetch(archivePath)
+    });
+
+    await expect(manager.install('vendor.remote')).rejects.toThrow('HTTPS');
+    expect(store.pluginInstallations).toHaveLength(0);
+  });
+
+  it('rejects oversized HTTPS archives', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    const archiveDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'vendor.remote', version: '1.0.0' });
+    const archivePath = createArchiveFromDirectory(sourceDir, path.join(archiveDir, 'remote.tgz'));
+    const store = createPluginDb();
+    const manager = registryArchiveManager({
+      store,
+      installDir,
+      uri: 'https://plugins.example.test/vendor.remote-1.0.0.tgz',
+      checksumSha256: sha256File(archivePath),
+      fetchImpl: archiveFetch(archivePath),
+      maxPackageBytes: Math.max(1, statSync(archivePath).size - 1)
+    });
+
+    await expect(manager.install('vendor.remote')).rejects.toThrow('maximum size');
+    expect(store.pluginInstallations).toHaveLength(0);
   });
 });
 
@@ -67,4 +155,61 @@ async function createUnsafeArchive(workDir: string, archivePath: string): Promis
     { name: '../wa-plugin.json', type: 'file', content: Buffer.from('{}') }
   ]);
   return archivePath;
+}
+
+function registryArchiveManager(input: {
+  store: ReturnType<typeof createPluginDb>;
+  installDir: string;
+  uri: string;
+  checksumSha256: string;
+  fetchImpl: typeof fetch;
+  maxPackageBytes?: number | undefined;
+}): PluginManager {
+  return new PluginManager(input.store.db, [], { record: async () => undefined }, {
+    installDir: input.installDir,
+    registryIndexes: [{
+      schemaVersion: 1,
+      registryName: 'remote',
+      generatedAt: '2026-06-12T00:00:00.000Z',
+      plugins: [{
+        pluginId: 'vendor.remote',
+        name: 'Vendor Remote',
+        description: 'Remote plugin',
+        trust: 'verified',
+        versions: [{
+          version: '1.0.0',
+          coreApiRange: '>=0.1.0',
+          source: { kind: 'archive', uri: input.uri },
+          checksumSha256: input.checksumSha256,
+          commands: ['/remote run'],
+          eventSubscriptions: [],
+          requiredPermissions: [],
+          requiredBotCapabilities: [],
+          dangerousActions: [],
+          backgroundJobs: [],
+          dependencies: []
+        }]
+      }]
+    }],
+    packageSource: new PluginPackageSourceService({
+      installDir: input.installDir,
+      policy: { allowLocalDev: false, allowUnverifiedLoad: false, trustedPublicKeys: [] },
+      fetchImpl: input.fetchImpl,
+      maxPackageBytes: input.maxPackageBytes
+    })
+  });
+}
+
+function archiveFetch(archivePath: string): typeof fetch {
+  return vi.fn(async (url: URL) => new Response(readFileSync(archivePath), {
+    status: 200,
+    statusText: 'OK',
+    headers: {
+      'content-length': String(statSync(archivePath).size)
+    }
+  })) as unknown as typeof fetch;
+}
+
+function sha256File(filePath: string): string {
+  return createHash('sha256').update(readFileSync(filePath)).digest('hex');
 }
