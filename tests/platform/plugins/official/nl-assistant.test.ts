@@ -9,7 +9,12 @@ import { nlAssistantPlugin } from '../../../../src/platform/plugins/official/nl-
 import { parseAssistantConfig } from '../../../../src/platform/plugins/official/nl-assistant/config';
 import { registerAssistantCommands } from '../../../../src/platform/plugins/official/nl-assistant/commands';
 import { createAssistantHooks } from '../../../../src/platform/plugins/official/nl-assistant/hooks';
-import type { AssistantModel } from '../../../../src/platform/plugins/official/nl-assistant/model';
+import {
+  DEFAULT_OPENAI_ASSISTANT_MODEL,
+  OpenAiAssistantModel,
+  createAssistantModel,
+  type AssistantModel
+} from '../../../../src/platform/plugins/official/nl-assistant/model';
 import { moderationManifest } from '../../../../src/platform/plugins/official/moderation-basic/manifest';
 import { insightsManifest } from '../../../../src/platform/plugins/official/insights/manifest';
 import { CommandRouter } from '../../../../src/router/commandRouter';
@@ -28,7 +33,9 @@ describe('official.nl-assistant', () => {
       allowCommandExecution: false,
       model: {
         provider: 'deterministic',
-        name: 'deterministic-local'
+        name: 'deterministic-local',
+        reasoningEffort: 'medium',
+        apiKeyEnv: 'OPENAI_API_KEY'
       }
     });
   });
@@ -160,6 +167,82 @@ describe('official.nl-assistant', () => {
 
     expect(result.text).toContain('No concrete commands are available');
     expect(result.pluginActions).toEqual([expect.objectContaining({ type: 'audit.record' })]);
+  });
+
+  it('builds an OpenAI assistant model from scoped config', () => {
+    const previousKey = process.env.OPENAI_API_KEY;
+    const previousModel = process.env.OPENAI_ASSISTANT_MODEL;
+    process.env.OPENAI_API_KEY = 'test-key';
+    process.env.OPENAI_ASSISTANT_MODEL = 'gpt-custom';
+    try {
+      const model = createAssistantModel(parseAssistantConfig({
+        model: {
+          provider: 'openai'
+        }
+      }));
+
+      expect(model).toBeInstanceOf(OpenAiAssistantModel);
+      expect((model as OpenAiAssistantModel).model).toBe('gpt-custom');
+    } finally {
+      restoreEnv('OPENAI_API_KEY', previousKey);
+      restoreEnv('OPENAI_ASSISTANT_MODEL', previousModel);
+    }
+  });
+
+  it('sends structured context to the OpenAI Responses API and parses structured output', async () => {
+    let request: { url: string; init: RequestInit } | undefined;
+    const model = new OpenAiAssistantModel({
+      apiKey: 'test-key',
+      model: DEFAULT_OPENAI_ASSISTANT_MODEL,
+      reasoningEffort: 'high',
+      fetchFn: vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        request = { url: String(url), init: init ?? {} };
+        return new Response(JSON.stringify({
+          output_text: JSON.stringify({
+            kind: 'proposal',
+            text: null,
+            question: null,
+            summary: 'Use audit mode first.',
+            proposedCommands: ['/mod set linkPolicy audit'],
+            requiresConfirmation: true,
+            reason: null
+          })
+        }), { status: 200 });
+      }) as typeof fetch
+    });
+
+    const decision = await model.decide({
+      question: 'how should we handle spam?',
+      context: assistantContextForModel()
+    });
+
+    expect(decision).toEqual({
+      kind: 'proposal',
+      summary: 'Use audit mode first.',
+      proposedCommands: ['/mod set linkPolicy audit'],
+      requiresConfirmation: true
+    });
+    expect(request?.url).toBe('https://api.openai.com/v1/responses');
+    expect(request?.init.headers).toMatchObject({
+      Authorization: 'Bearer test-key',
+      'Content-Type': 'application/json'
+    });
+    const body = JSON.parse(String(request?.init.body)) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      model: DEFAULT_OPENAI_ASSISTANT_MODEL,
+      reasoning: { effort: 'high' }
+    });
+    expect(body.text).toMatchObject({
+      format: {
+        type: 'json_schema',
+        name: 'assistant_decision',
+        strict: true
+      }
+    });
+  });
+
+  it('fails fast when OpenAI provider is selected without an API key', () => {
+    expect(() => new OpenAiAssistantModel({ apiKey: '' })).toThrow('OpenAI assistant model requires an API key.');
   });
 });
 
@@ -295,6 +378,52 @@ function fakeModel(decision: unknown): AssistantModel {
   return {
     decide: vi.fn().mockResolvedValue(decision)
   };
+}
+
+function assistantContextForModel() {
+  return {
+    scope: {
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE' as const
+    },
+    caller: {
+      actorWid: 'admin@c.us',
+      permission: {
+        allowed: true,
+        reasons: ['Allowed to perform plugin.configure.']
+      }
+    },
+    assistant: {
+      config: {
+        enabled: true,
+        respondToMentions: true,
+        advisoryOnly: true,
+        requireConfirmation: true,
+        allowCommandExecution: false
+      },
+      model: parseAssistantConfig({}).model
+    },
+    botCapabilities: capabilities(),
+    plugins: [],
+    commands: [{
+      usage: '/mod set',
+      pluginId: 'official.moderation-basic',
+      permission: 'plugin.configure',
+      dangerous: false,
+      mutation: 'durable' as const,
+      requiredBotCapabilities: []
+    }]
+  };
+}
+
+function restoreEnv(key: string, value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[key];
+  } else {
+    process.env[key] = value;
+  }
 }
 
 function capabilities(): GroupCapabilities {

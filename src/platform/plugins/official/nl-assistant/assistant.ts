@@ -3,7 +3,7 @@ import type { AssistantContext } from './context';
 import { knownCommandUsages, normalizeCommandUsage } from './context';
 import type { AssistantDecision } from './decision';
 import { parseAssistantDecision } from './decision';
-import { DeterministicAssistantModel, type AssistantModel } from './model';
+import { createAssistantModel, type AssistantModel } from './model';
 
 export interface AssistantRunInput {
   question: string;
@@ -18,7 +18,7 @@ export interface AssistantRunResult {
 }
 
 export async function runAssistant(input: AssistantRunInput): Promise<AssistantRunResult> {
-  const model = input.model ?? new DeterministicAssistantModel();
+  const model = input.model ?? createAssistantModel(input.config);
   const parsed = parseAssistantDecision(await model.decide({
     question: input.question,
     context: input.context

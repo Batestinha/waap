@@ -157,6 +157,9 @@ function formatAssistantConfig(config: AssistantConfig): string {
     `allowCommandExecution=${config.allowCommandExecution}`,
     `model.provider=${config.model.provider}`,
     `model.name=${config.model.name}`,
+    `model.reasoningEffort=${config.model.reasoningEffort}`,
+    `model.apiKeyEnv=${config.model.apiKeyEnv}`,
+    `model.endpoint=${config.model.endpoint}`,
     `maxQuestionLength=${config.maxQuestionLength}`,
     `audit.storeQuestionText=${config.audit.storeQuestionText}`
   ].join('\n');
@@ -192,6 +195,18 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
         break;
       case 'model.name':
         modelPatch = { ...(modelPatch ?? {}), name: value };
+        break;
+      case 'model.reasoningEffort':
+        if (!['minimal', 'low', 'medium', 'high'].includes(value)) {
+          return undefined;
+        }
+        modelPatch = { ...(modelPatch ?? {}), reasoningEffort: value };
+        break;
+      case 'model.apiKeyEnv':
+        modelPatch = { ...(modelPatch ?? {}), apiKeyEnv: value };
+        break;
+      case 'model.endpoint':
+        modelPatch = { ...(modelPatch ?? {}), endpoint: value };
         break;
       case 'maxQuestionLength': {
         const parsed = Number(value);

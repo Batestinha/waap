@@ -138,7 +138,7 @@ Dangerous actions: none
 
 Jobs: none
 
-Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, advisory-only mode enabled, confirmation required, command execution disabled, deterministic local model placeholder.
+Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, advisory-only mode enabled, confirmation required, command execution disabled, deterministic local model. Set `model.provider=openai` to use the OpenAI Responses API with structured output; `OPENAI_API_KEY` is the default credential environment variable.
 
 Commands:
 
@@ -148,11 +148,11 @@ Commands:
 - `/assistant config`
 - `/assistant ask <question>`
 
-Notes: mention-triggered natural language only runs in enrolled managed groups where `official.nl-assistant` is enabled for the scope and the plugin config has `enabled=true`. The caller must pass the existing `plugin.configure` permission path. By default the assistant answers, clarifies, refuses unsafe requests, or proposes commands/config changes; it does not execute those proposals. Dangerous operational changes still belong on the existing command/plugin/action paths with management-mode, permission, capability, confirmation, rate-limit, and audit checks.
+Notes: mention-triggered natural language only runs in enrolled managed groups where `official.nl-assistant` is enabled for the scope and the plugin config has `enabled=true`. The caller must pass the existing `plugin.configure` permission path. By default the assistant answers, clarifies, refuses unsafe requests, or proposes commands/config changes; it does not execute those proposals. Dangerous operational changes still belong on the existing command/plugin/action paths with management-mode, permission, capability, confirmation, rate-limit, and audit checks. The advisory-only toggle is scoped plugin config, so one managed scope can keep proposal-only behavior while another scope opts into a future execution path.
 
 ## Known Limitations
 
-- The natural-language assistant is advisory by default and uses a deterministic local model unless a deployment adds a provider behind the plugin-local model abstraction.
+- The natural-language assistant is advisory by default. It can use the deterministic local model or an OpenAI reasoning model through the Responses API, but it still validates output as structured decisions and does not execute proposals directly.
 - These plugins do not include a dashboard or external runtime services.
 - Scheduler local time parsing follows the server timezone unless an ISO 8601 timestamp is provided.
 - Moderation policies are deterministic substring/domain checks; no regex or NLP matching is used.

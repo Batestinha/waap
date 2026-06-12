@@ -257,7 +257,7 @@ Plugin package env controls:
 - `PLUGIN_ALLOW_UNVERIFIED_LOAD`: allows unsafe/unverified runtime loading. Defaults to false.
 - `PLUGIN_TRUSTED_PUBLIC_KEYS_JSON`: trusted public keys for signed bundles.
 
-The bundled `official.nl-assistant` plugin is disabled by default and advisory/read-only by default. Enable it explicitly for a managed scope, then use `/assistant on` to allow scoped mention replies. It may propose commands or config changes, but it does not execute them unless a future execution path routes through the existing command, confirmation, permission, capability, management-mode, rate-limit, and audit checks.
+The bundled `official.nl-assistant` plugin is disabled by default and advisory/read-only by default. Enable it explicitly for a managed scope, then use `/assistant on` to allow scoped mention replies. It can use the deterministic local model or the OpenAI Responses API when `model.provider=openai` and `OPENAI_API_KEY` are configured. It may propose commands or config changes, but it does not execute them unless a future execution path routes through the existing command, confirmation, permission, capability, management-mode, rate-limit, and audit checks.
 
 RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 

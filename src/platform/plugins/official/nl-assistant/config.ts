@@ -8,7 +8,10 @@ export const assistantConfigSchema = z.object({
   allowCommandExecution: z.boolean().default(false),
   model: z.object({
     provider: z.enum(['deterministic', 'openai']).default('deterministic'),
-    name: z.string().min(1).max(120).default('deterministic-local')
+    name: z.string().min(1).max(120).default('deterministic-local'),
+    reasoningEffort: z.enum(['minimal', 'low', 'medium', 'high']).default('medium'),
+    apiKeyEnv: z.string().min(1).max(120).default('OPENAI_API_KEY'),
+    endpoint: z.string().url().default('https://api.openai.com/v1/responses')
   }).default({}),
   maxQuestionLength: z.number().int().positive().max(4000).default(800),
   audit: z.object({

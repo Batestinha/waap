@@ -1,5 +1,7 @@
+import type { AssistantConfig } from './config';
 import type { AssistantContext, AssistantPluginSummary } from './context';
 import type { AssistantDecision } from './decision';
+import { parseAssistantDecision } from './decision';
 
 export interface AssistantModelInput {
   question: string;
@@ -8,6 +10,96 @@ export interface AssistantModelInput {
 
 export interface AssistantModel {
   decide(input: AssistantModelInput): Promise<unknown>;
+}
+
+export const DEFAULT_OPENAI_ASSISTANT_MODEL = 'gpt-5.5';
+
+export interface OpenAiAssistantModelOptions {
+  apiKey: string;
+  model?: string | undefined;
+  endpoint?: string | undefined;
+  reasoningEffort?: AssistantConfig['model']['reasoningEffort'] | undefined;
+  fetchFn?: typeof fetch | undefined;
+}
+
+export function createAssistantModel(config: AssistantConfig): AssistantModel {
+  if (config.model.provider !== 'openai') {
+    return new DeterministicAssistantModel();
+  }
+
+  const apiKey = process.env[config.model.apiKeyEnv] ?? '';
+  const model = config.model.name === 'deterministic-local'
+    ? process.env.OPENAI_ASSISTANT_MODEL ?? DEFAULT_OPENAI_ASSISTANT_MODEL
+    : config.model.name;
+
+  return new OpenAiAssistantModel({
+    apiKey,
+    model,
+    endpoint: config.model.endpoint,
+    reasoningEffort: config.model.reasoningEffort
+  });
+}
+
+export class OpenAiAssistantModel implements AssistantModel {
+  readonly model: string;
+  private readonly endpoint: string;
+  private readonly reasoningEffort: AssistantConfig['model']['reasoningEffort'];
+  private readonly fetchFn: typeof fetch;
+  private readonly apiKey: string;
+
+  constructor(options: OpenAiAssistantModelOptions) {
+    if (!options.apiKey.trim()) {
+      throw new Error('OpenAI assistant model requires an API key.');
+    }
+    this.apiKey = options.apiKey;
+    this.model = options.model ?? DEFAULT_OPENAI_ASSISTANT_MODEL;
+    this.endpoint = options.endpoint ?? 'https://api.openai.com/v1/responses';
+    this.reasoningEffort = options.reasoningEffort ?? 'medium';
+    this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  async decide(input: AssistantModelInput): Promise<AssistantDecision> {
+    const response = await this.fetchFn(this.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: this.model,
+        reasoning: { effort: this.reasoningEffort },
+        input: [
+          {
+            role: 'developer',
+            content: assistantDeveloperPrompt()
+          },
+          {
+            role: 'user',
+            content: JSON.stringify({
+              question: input.question,
+              context: input.context
+            })
+          }
+        ],
+        text: {
+          format: {
+            type: 'json_schema',
+            name: 'assistant_decision',
+            strict: true,
+            schema: assistantDecisionJsonSchema
+          }
+        }
+      })
+    });
+
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(`OpenAI assistant request failed with ${response.status}: ${body}`);
+    }
+
+    const body = await response.json() as unknown;
+    return parseOpenAiAssistantDecision(JSON.parse(extractOutputText(body)) as unknown);
+  }
 }
 
 export class DeterministicAssistantModel implements AssistantModel {
@@ -223,4 +315,118 @@ function scopeLine(context: AssistantContext): string {
 
 function isUnsafeRequest(input: string): boolean {
   return /\b(anti-detection|avoid detection|evade|ban evasion|bulk message|mass message|unsolicited|spam everyone|scrape)\b/.test(input);
+}
+
+function assistantDeveloperPrompt(): string {
+  return [
+    'You are the advisory natural-language assistant for a WhatsApp group-management bot.',
+    'Answer only from the supplied JSON context: scope, management mode, caller permission, bot capabilities, enabled plugins, plugin config summaries, and command inventory.',
+    'Do not invent capabilities, plugins, commands, or current group state.',
+    'If a capability is unavailable, say whether it is blocked by disabled plugin state, missing permission, management mode, or missing bot capability when that can be inferred.',
+    'For group-management advice, prefer staged, conservative plans: observe or audit first, then assist, then manage only after admin confirmation.',
+    'Never claim that changes have been applied.',
+    'Return proposals as commands only when the command appears in the command inventory. Arguments may be added to an inventoried command usage when the intent is clear.',
+    'Any proposal involving durable mutation, deletion, locking, member removal, invite revocation, permission changes, plugin installation/trust, or automation must set requiresConfirmation=true.',
+    'Refuse help with ban evasion, anti-detection, scraping, unsolicited messaging, spam, or mass messaging.',
+    'Do not expose secrets, tokens, raw environment values, or private implementation details.',
+    'Return only JSON matching the provided schema.'
+  ].join(' ');
+}
+
+const assistantDecisionJsonSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['kind', 'text', 'question', 'summary', 'proposedCommands', 'requiresConfirmation', 'reason'],
+  properties: {
+    kind: { enum: ['answer', 'clarify', 'proposal', 'refusal'] },
+    text: nullableString(4000),
+    question: nullableString(1000),
+    summary: nullableString(4000),
+    proposedCommands: {
+      type: 'array',
+      maxItems: 12,
+      items: {
+        type: 'string',
+        pattern: '^/[A-Za-z][A-Za-z0-9_-]*(?:\\s+.*)?$'
+      }
+    },
+    requiresConfirmation: {
+      anyOf: [
+        { type: 'boolean' },
+        { type: 'null' }
+      ]
+    },
+    reason: nullableString(2000)
+  }
+};
+
+function nullableString(maxLength: number) {
+  return {
+    anyOf: [
+      { type: 'string', minLength: 1, maxLength },
+      { type: 'null' }
+    ]
+  };
+}
+
+function parseOpenAiAssistantDecision(raw: unknown): AssistantDecision {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('OpenAI assistant response was not an object.');
+  }
+  const record = raw as Record<string, unknown>;
+  switch (record.kind) {
+    case 'answer':
+      return parseAssistantDecision({ kind: 'answer', text: record.text });
+    case 'clarify':
+      return parseAssistantDecision({ kind: 'clarify', question: record.question });
+    case 'proposal':
+      return parseAssistantDecision({
+        kind: 'proposal',
+        summary: record.summary,
+        proposedCommands: record.proposedCommands,
+        requiresConfirmation: record.requiresConfirmation
+      });
+    case 'refusal':
+      return parseAssistantDecision({ kind: 'refusal', reason: record.reason });
+    default:
+      throw new Error('OpenAI assistant response included an invalid decision kind.');
+  }
+}
+
+function extractOutputText(body: unknown): string {
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    const record = body as Record<string, unknown>;
+    if (typeof record.output_text === 'string') {
+      return record.output_text;
+    }
+    if (Array.isArray(record.output)) {
+      for (const outputItem of record.output) {
+        const text = extractTextFromOutputItem(outputItem);
+        if (text) {
+          return text;
+        }
+      }
+    }
+  }
+  throw new Error('OpenAI assistant response did not include text output.');
+}
+
+function extractTextFromOutputItem(outputItem: unknown): string | undefined {
+  if (!outputItem || typeof outputItem !== 'object' || Array.isArray(outputItem)) {
+    return undefined;
+  }
+  const item = outputItem as Record<string, unknown>;
+  if (!Array.isArray(item.content)) {
+    return undefined;
+  }
+  for (const contentItem of item.content) {
+    if (!contentItem || typeof contentItem !== 'object' || Array.isArray(contentItem)) {
+      continue;
+    }
+    const content = contentItem as Record<string, unknown>;
+    if ((content.type === 'output_text' || content.type === 'text') && typeof content.text === 'string') {
+      return content.text;
+    }
+  }
+  return undefined;
 }
