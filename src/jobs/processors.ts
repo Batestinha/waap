@@ -17,6 +17,7 @@ import { DecisionPollManager } from '../core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from '../core/decisionPolls/decisionPollLockDispatcher';
 import { GroupManager } from '../core/groupManager/groupManager';
 import { ContactCacheService } from '../authz/contactCache';
+import { PolicyEngine } from '../authz/policyEngine';
 import { createBotJobWorker } from './botJobProcessor';
 import { createJobQueue } from './queue';
 import { recoverStartupJobs } from './startupRecovery';
@@ -49,6 +50,7 @@ async function main(): Promise<void> {
     new PrismaAuditLogger(prisma),
     pluginManagerOptionsFromConfig(config)
   );
+  const pluginPolicy = new PolicyEngine(prisma);
   const decisionPollLocks = new DecisionPollLockDispatcher();
   const queue = createJobQueue(config);
   const outbox = new OutboxService();
@@ -67,7 +69,9 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     queue,
     i18n,
-    ephemeralStoreFactory: pluginEphemeralStores.create
+    ephemeralStoreFactory: pluginEphemeralStores.create,
+    botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+    explainPermission: (input) => pluginPolicy.explain(input)
   });
   await pluginEvents.initialize();
   const startupRecovery = await recoverStartupJobs(queue);

@@ -6,12 +6,16 @@ import type { PermissionManager } from '../../core/permissionManager/permissionM
 import type { FlowEngine } from '../../flows/flowEngine';
 import type { BotJobQueue } from '../../jobs/queue';
 import type { CommandRouter } from '../../router/commandRouter';
-import type { NormalizedMessage, PollVoteUpdate } from '../../wa/transportTypes';
+import type { GroupCapabilities, NormalizedMessage, PollVoteUpdate } from '../../wa/transportTypes';
 import type { PluginManifest } from './manifest';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
-import type { PluginRuntimeContext } from './runtime/pluginRuntimeContext';
+import type {
+  PluginPermissionExplanation,
+  PluginRuntimeCatalog,
+  PluginRuntimeContext
+} from './runtime/pluginRuntimeContext';
 
 export interface PluginCommandContext {
   router: CommandRouter;
@@ -27,6 +31,15 @@ export interface PluginCommandContext {
   configFor?(scopeId: string): Promise<Record<string, unknown>>;
   enabledFor?(scopeId: string): Promise<boolean>;
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
+  catalog?: PluginRuntimeCatalog | undefined;
+  botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
+  explainPermission?(input: {
+    actorWid: string;
+    action: string;
+    scopeId: string;
+    pluginId?: string | undefined;
+    groupId?: string | undefined;
+  }): Promise<PluginPermissionExplanation>;
   enqueuePluginJob?(input: {
     jobName: string;
     scopeId?: string | undefined;
@@ -59,6 +72,7 @@ export interface PluginMessageEvent extends PluginBaseEvent {
   message: NormalizedMessage;
   actorWid: string;
   isCommandLike: boolean;
+  botWid?: string | undefined;
 }
 
 export interface PluginParticipantChangeEvent extends PluginBaseEvent {

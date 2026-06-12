@@ -27,6 +27,9 @@ export interface CommandRouteInput {
 export interface CommandContext extends CommandRouteInput {
   locale: string;
   t: TranslateFn;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
 }
 
 export interface CommandResult {
@@ -158,7 +161,10 @@ export class CommandRouter {
     try {
       result = await registration.handler({
         ...actorContext,
-        scopeId: context.scopeId ?? decision.scopeId
+        scopeId: context.scopeId ?? decision.scopeId,
+        ...(decision.groupId ? { groupId: decision.groupId } : {}),
+        ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
+        ...(decision.managementMode ? { managementMode: decision.managementMode } : {})
       });
     } catch (error) {
       logger.error({

@@ -1,0 +1,23 @@
+import { z } from 'zod';
+
+export const assistantConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  respondToMentions: z.boolean().default(true),
+  advisoryOnly: z.boolean().default(true),
+  requireConfirmation: z.boolean().default(true),
+  allowCommandExecution: z.boolean().default(false),
+  model: z.object({
+    provider: z.enum(['deterministic', 'openai']).default('deterministic'),
+    name: z.string().min(1).max(120).default('deterministic-local')
+  }).default({}),
+  maxQuestionLength: z.number().int().positive().max(4000).default(800),
+  audit: z.object({
+    storeQuestionText: z.boolean().default(false)
+  }).default({})
+}).strict();
+
+export type AssistantConfig = z.infer<typeof assistantConfigSchema>;
+
+export function parseAssistantConfig(input: unknown): AssistantConfig {
+  return assistantConfigSchema.parse(input);
+}

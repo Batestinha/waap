@@ -5,7 +5,8 @@ import type { BotJobQueue } from '../../../jobs/queue';
 import type {
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
-  PollVoteUpdate
+  PollVoteUpdate,
+  GroupCapabilities
 } from '../../../wa/transportTypes';
 import type { PluginEventSubscription } from '../manifest';
 import { PrismaPluginDataStore, type PluginDataStore } from '../manager/pluginDataStore';
@@ -22,6 +23,7 @@ import type { PluginAction } from './pluginActionTypes';
 import { PluginActionExecutor } from './pluginActionExecutor';
 import { MemoryPluginEphemeralStore, type PluginEphemeralStore } from './pluginEphemeralStore';
 import { PluginScopeResolver, type ResolvedPluginScope } from './pluginScopeResolver';
+import type { PluginPermissionExplanation } from './pluginRuntimeContext';
 
 type HookName = keyof PluginRuntimeHooks;
 
@@ -43,12 +45,21 @@ export interface PluginEventDispatcherDeps {
   i18n: I18nService;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
+  botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
+  explainPermission?: ((input: {
+    actorWid: string;
+    action: string;
+    scopeId: string;
+    pluginId?: string | undefined;
+    groupId?: string | undefined;
+  }) => Promise<PluginPermissionExplanation>) | undefined;
 }
 
 export interface DispatchPluginMessageInput {
   message: NormalizedMessage;
   actorWid: string;
   isCommandLike: boolean;
+  botWid?: string | undefined;
   receivedAt?: Date | undefined;
 }
 
@@ -122,7 +133,8 @@ export class PluginEventDispatcher {
         receivedAt: input.receivedAt ?? new Date(),
         message: input.message,
         actorWid: input.actorWid,
-        isCommandLike: input.isCommandLike
+        isCommandLike: input.isCommandLike,
+        ...(input.botWid ? { botWid: input.botWid } : {})
       })
     });
   }
@@ -285,7 +297,16 @@ export class PluginEventDispatcher {
       queue: this.deps.queue,
       i18n: this.deps.i18n,
       configFor: async (scopeId: string) => (await this.deps.pluginManager.resolveConfig(pluginId, scopeId)).config,
-      enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId)
+      enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),
+      catalog: {
+        listManifests: () => this.deps.plugins.map((candidate) => candidate.manifest),
+        enabledFor: (candidatePluginId: string, scopeId: string) =>
+          this.deps.pluginManager.isEnabled(candidatePluginId, scopeId),
+        configFor: async (candidatePluginId: string, scopeId: string) =>
+          (await this.deps.pluginManager.resolveConfig(candidatePluginId, scopeId)).config
+      },
+      ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
+      ...(this.deps.explainPermission ? { explainPermission: this.deps.explainPermission } : {})
     };
   }
 }

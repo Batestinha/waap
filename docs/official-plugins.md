@@ -128,9 +128,32 @@ Commands:
 
 Notes: `/stats moderation` currently reports that moderation audit aggregation is not available. The plugin stores counts and metadata only, not raw message bodies.
 
+## `official.nl-assistant`
+
+Purpose: natural-language capability Q&A and advisory planning for managed groups. The assistant answers from the current scope, enabled plugin state, command inventory, management mode, caller permission check, and available bot capabilities. It validates model output as structured decisions and never lets free-form text directly cause side effects.
+
+Events: `message`
+
+Dangerous actions: none
+
+Jobs: none
+
+Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, advisory-only mode enabled, confirmation required, command execution disabled, deterministic local model placeholder.
+
+Commands:
+
+- `/assistant status`
+- `/assistant on`
+- `/assistant off`
+- `/assistant config`
+- `/assistant ask <question>`
+
+Notes: mention-triggered natural language only runs in enrolled managed groups where `official.nl-assistant` is enabled for the scope and the plugin config has `enabled=true`. The caller must pass the existing `plugin.configure` permission path. By default the assistant answers, clarifies, refuses unsafe requests, or proposes commands/config changes; it does not execute those proposals. Dangerous operational changes still belong on the existing command/plugin/action paths with management-mode, permission, capability, confirmation, rate-limit, and audit checks.
+
 ## Known Limitations
 
-- These plugins do not include AI, natural-language control, a dashboard, or external services.
+- The natural-language assistant is advisory by default and uses a deterministic local model unless a deployment adds a provider behind the plugin-local model abstraction.
+- These plugins do not include a dashboard or external runtime services.
 - Scheduler local time parsing follows the server timezone unless an ISO 8601 timestamp is provided.
 - Moderation policies are deterministic substring/domain checks; no regex or NLP matching is used.
 - Insights hashing is stable but not secret-backed.

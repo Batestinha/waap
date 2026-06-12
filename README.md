@@ -28,7 +28,7 @@ The repository has a deliberate split:
 - `src/core`: bot infrastructure that every deployment needs, including owner/subowner management, identity aliases, access planes, RBAC, group/scope enrollment, plugin enablement, command routing, flows, jobs, outbox, and audit logging.
 - `src/platform/plugins`: plugin framework, registry, lifecycle manager, event runtime, controlled actions, and plugin job support. This repository ships with no operational plugins enabled by default.
 
-Plugins export a `BotPlugin` with a manifest, optional command registration, and optional runtime event hooks. Bundled first-party plugins are assembled in `src/platform/plugins/registry.ts`; installed runtime plugins are discovered from persisted `PluginInstallation` records after package and trust checks. See `docs/plugin-runtime-v0.2.md` for the event/action/job model and `docs/official-plugins.md` for the bundled moderation, onboarding, scheduler, and insights plugins.
+Plugins export a `BotPlugin` with a manifest, optional command registration, and optional runtime event hooks. Bundled first-party plugins are assembled in `src/platform/plugins/registry.ts`; installed runtime plugins are discovered from persisted `PluginInstallation` records after package and trust checks. See `docs/plugin-runtime-v0.2.md` for the event/action/job model and `docs/official-plugins.md` for the bundled moderation, onboarding, scheduler, insights, and natural-language assistant plugins.
 
 ## Clean Setup
 
@@ -256,6 +256,8 @@ Plugin package env controls:
 - `PLUGIN_ALLOW_LOCAL_DEV`: allows directory installs and local-dev runtime loading.
 - `PLUGIN_ALLOW_UNVERIFIED_LOAD`: allows unsafe/unverified runtime loading. Defaults to false.
 - `PLUGIN_TRUSTED_PUBLIC_KEYS_JSON`: trusted public keys for signed bundles.
+
+The bundled `official.nl-assistant` plugin is disabled by default and advisory/read-only by default. Enable it explicitly for a managed scope, then use `/assistant on` to allow scoped mention replies. It may propose commands or config changes, but it does not execute them unless a future execution path routes through the existing command, confirmation, permission, capability, management-mode, rate-limit, and audit checks.
 
 RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 

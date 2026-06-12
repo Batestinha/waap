@@ -38,6 +38,7 @@ import { FlowEngine } from './flows/flowEngine';
 import { DecisionPollManager, type DecisionPollLock } from './core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from './core/decisionPolls/decisionPollLockDispatcher';
 import { IdentityAccessService } from './authz/accessPlanes';
+import { PolicyEngine } from './authz/policyEngine';
 import { KnownAccountService, type KnownAccountClassification } from './authz/knownAccounts';
 import { actorMatchesWid, messageWithActor, resolveMessageActor } from './identity/messageActor';
 import { IdentityResolver } from './identity/identityResolver';
@@ -102,7 +103,9 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     queue,
     i18n,
-    ephemeralStoreFactory: pluginEphemeralStores.create
+    ephemeralStoreFactory: pluginEphemeralStores.create,
+    botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+    explainPermission: (input) => pluginPolicy.explain(input)
   });
   const flowEngine = new FlowEngine(transport);
   const decisionPollManager = new DecisionPollManager(undefined, undefined, queue);
@@ -112,6 +115,8 @@ async function main(): Promise<void> {
   const knownAccounts = new KnownAccountService();
   const messageLedger = new MessageLedger();
   const chatArchive = new ChatArchiveService();
+  const pluginPolicy = new PolicyEngine(prisma);
+  let currentBotWid: string | undefined;
 
   const archiveIncomingMessage = async (message: NormalizedMessage): Promise<void> => {
     if (!config.CHAT_ARCHIVE_ENABLED) {
@@ -208,6 +213,14 @@ async function main(): Promise<void> {
       ephemeralStore: pluginEphemeralStores.create(pluginId),
       configFor: async (scopeId) => (await pluginManager.resolveConfig(pluginId, scopeId)).config,
       enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+      catalog: {
+        listManifests: () => loadedPluginManifests,
+        enabledFor: (candidatePluginId, scopeId) => pluginManager.isEnabled(candidatePluginId, scopeId),
+        configFor: async (candidatePluginId, scopeId) =>
+          (await pluginManager.resolveConfig(candidatePluginId, scopeId)).config
+      },
+      botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+      explainPermission: (input) => pluginPolicy.explain(input),
       setConfig: async (scopeId, patch) => {
         const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
         await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
@@ -226,6 +239,7 @@ async function main(): Promise<void> {
 
   await transport.start({
     onReady: async (botWid) => {
+      currentBotWid = botWid;
       await ownerManager.handleBotReady(botWid);
       await permissionManager.seedDefaults();
       await pluginManager.syncDefinitions();
@@ -292,6 +306,7 @@ async function main(): Promise<void> {
           message: actorMessage,
           actorWid: actorMessage.senderWid,
           isCommandLike: actorMessage.body.trim().startsWith('/'),
+          ...(currentBotWid ? { botWid: currentBotWid } : {}),
           receivedAt: new Date()
         });
       }

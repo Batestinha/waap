@@ -14,7 +14,8 @@ const officialPluginIds = [
   'official.moderation-basic',
   'official.onboarding-rules',
   'official.scheduler-announcements',
-  'official.insights'
+  'official.insights',
+  'official.nl-assistant'
 ];
 
 describe('official plugin registry', () => {
@@ -39,6 +40,7 @@ describe('official plugin registry', () => {
       }
     }
     expect(getPluginManifest('official.insights')?.dangerousActions).toEqual([]);
+    expect(getPluginManifest('official.nl-assistant')?.dangerousActions).toEqual([]);
   });
 
   it('does not import transport or old plugin paths from official plugins', () => {
