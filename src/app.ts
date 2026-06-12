@@ -32,6 +32,7 @@ import { PluginRuntimeLoader } from './platform/plugins/manager/pluginRuntimeLoa
 import { PluginActionExecutor } from './platform/plugins/runtime/pluginActionExecutor';
 import { PluginEventDispatcher } from './platform/plugins/runtime/pluginEventDispatcher';
 import { PluginScopeResolver } from './platform/plugins/runtime/pluginScopeResolver';
+import { createRedisPluginEphemeralStoreFactory } from './platform/plugins/runtime/pluginEphemeralStore';
 import { FlowEngine } from './flows/flowEngine';
 import { DecisionPollManager, type DecisionPollLock } from './core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from './core/decisionPolls/decisionPollLockDispatcher';
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
     new PrismaAuditLogger(prisma),
     pluginManagerOptionsFromConfig(config)
   );
+  const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
   const pluginEventDispatcher = new PluginEventDispatcher({
     plugins: loadedPlugins,
     pluginManager,
@@ -97,7 +99,8 @@ async function main(): Promise<void> {
     logger,
     audit: new PrismaAuditLogger(prisma),
     queue,
-    i18n
+    i18n,
+    ephemeralStoreFactory: pluginEphemeralStores.create
   });
   const flowEngine = new FlowEngine(transport);
   const decisionPollManager = new DecisionPollManager(undefined, undefined, queue);
@@ -320,6 +323,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     void Promise.all([
       queue.close(),
+      pluginEphemeralStores.close(),
       transport.stop(),
       server.close()
     ]).finally(() => {

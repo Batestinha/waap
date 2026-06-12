@@ -11,6 +11,7 @@ import { PluginRuntimeLoader } from '../platform/plugins/manager/pluginRuntimeLo
 import { DEFAULT_PLUGINS } from '../platform/plugins/registry';
 import { PluginActionExecutor } from '../platform/plugins/runtime/pluginActionExecutor';
 import { PluginEventDispatcher } from '../platform/plugins/runtime/pluginEventDispatcher';
+import { createRedisPluginEphemeralStoreFactory } from '../platform/plugins/runtime/pluginEphemeralStore';
 import { PluginScopeResolver } from '../platform/plugins/runtime/pluginScopeResolver';
 import { DecisionPollManager } from '../core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from '../core/decisionPolls/decisionPollLockDispatcher';
@@ -51,6 +52,7 @@ async function main(): Promise<void> {
   const decisionPollLocks = new DecisionPollLockDispatcher();
   const queue = createJobQueue(config);
   const outbox = new OutboxService();
+  const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
   const pluginEvents = new PluginEventDispatcher({
     plugins: pluginRuntime.plugins,
     pluginManager,
@@ -64,7 +66,8 @@ async function main(): Promise<void> {
     logger,
     audit: new PrismaAuditLogger(prisma),
     queue,
-    i18n
+    i18n,
+    ephemeralStoreFactory: pluginEphemeralStores.create
   });
   await pluginEvents.initialize();
   const startupRecovery = await recoverStartupJobs(queue);
@@ -98,7 +101,7 @@ async function main(): Promise<void> {
       return;
     }
     shuttingDown = true;
-    void Promise.all([worker.close(), queue.close(), transport.stop()]).finally(() => {
+    void Promise.all([worker.close(), queue.close(), pluginEphemeralStores.close(), transport.stop()]).finally(() => {
       process.exit(0);
     });
   };

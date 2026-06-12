@@ -88,3 +88,29 @@ export class RedisPluginEphemeralStore implements PluginEphemeralStore {
     return `plugin:${this.pluginId}:${key}`;
   }
 }
+
+export interface PluginEphemeralStoreFactory {
+  create(pluginId: string): PluginEphemeralStore;
+  close(): Promise<void>;
+}
+
+export function createRedisPluginEphemeralStoreFactory(redisUrl: string): PluginEphemeralStoreFactory {
+  const redis = new Redis(redisUrl, {
+    lazyConnect: true,
+    maxRetriesPerRequest: 1
+  });
+  redis.on('error', () => undefined);
+  return {
+    create: (pluginId: string) => new RedisPluginEphemeralStore(pluginId, redis),
+    close: async () => {
+      if (redis.status === 'end') {
+        return;
+      }
+      try {
+        await redis.quit();
+      } catch {
+        redis.disconnect();
+      }
+    }
+  };
+}
