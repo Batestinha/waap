@@ -10,6 +10,7 @@ export interface ControlPanelConfig {
   sessionSecret: string;
   allowedOrigins: string[];
   openBrowser: boolean;
+  allowBroadBind: boolean;
   maxBodyBytes: number;
   repoRoot: string;
   exampleEnvPath: string;
@@ -93,6 +94,27 @@ export interface LauncherState {
     requireAuth: boolean;
     logs: string;
   };
+}
+
+export interface RemoteAccessConfigView {
+  host: string;
+  port: number;
+  publicOrigin: string;
+  remoteEnabled: boolean;
+  requireAuth: boolean;
+  adminTokenConfigured: boolean;
+  allowedOrigins: string;
+  effectiveAllowedOrigins: string[];
+  openBrowser: boolean;
+  allowBroadBind: boolean;
+}
+
+export interface RemoteAccessSettingsState {
+  envFile: string;
+  envPath: string;
+  effective: RemoteAccessConfigView;
+  saved: RemoteAccessConfigView;
+  restartRequired: boolean;
 }
 
 export interface PanelOverview {
@@ -189,6 +211,7 @@ export type ControlPanelPageRenderer =
   | 'overview'
   | 'database'
   | 'instances'
+  | 'remoteAccess'
   | 'groups'
   | 'scopes'
   | 'plugins'

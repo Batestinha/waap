@@ -13,6 +13,7 @@ const panelEnvSchema = z.object({
   PANEL_ADMIN_TOKEN: z.string().optional(),
   PANEL_SESSION_SECRET: z.string().optional(),
   PANEL_ALLOWED_ORIGINS: z.string().optional(),
+  PANEL_ALLOW_BROAD_BIND: z.string().optional(),
   PANEL_OPEN_BROWSER: z.string().optional(),
   BOT_SETTINGS_HOST: z.string().optional(),
   BOT_SETTINGS_PORT: z.string().optional()
@@ -26,7 +27,8 @@ export function loadControlPanelConfig(input: {
   const host = env.PANEL_HOST || env.BOT_SETTINGS_HOST || '127.0.0.1';
   const port = parsePort(env.PANEL_PORT || env.BOT_SETTINGS_PORT, 3100);
   const remoteEnabled = parseBoolean(env.PANEL_REMOTE_ENABLED, false);
-  assertAllowedBind({ host, remoteEnabled });
+  const allowBroadBind = parseBoolean(env.PANEL_ALLOW_BROAD_BIND, false);
+  assertAllowedBind({ host, remoteEnabled, allowBroadBind });
 
   const publicOrigin = env.PANEL_PUBLIC_ORIGIN || `http://${hostForUrl(host)}:${port}`;
   const allowedOrigins = unique([
@@ -49,6 +51,7 @@ export function loadControlPanelConfig(input: {
     sessionSecret: env.PANEL_SESSION_SECRET?.trim() || randomBytes(32).toString('base64url'),
     allowedOrigins,
     openBrowser: parseBoolean(env.PANEL_OPEN_BROWSER, process.env.NO_OPEN !== '1'),
+    allowBroadBind,
     maxBodyBytes: parsePositiveInt(process.env.PANEL_MAX_BODY_BYTES, 64 * 1024),
     repoRoot: input.repoRoot,
     exampleEnvPath: path.join(input.repoRoot, '.env.example'),
@@ -71,7 +74,11 @@ export function isBroadHost(host: string): boolean {
   return normalized === '0.0.0.0' || normalized === '::' || normalized === '[::]';
 }
 
-export function assertAllowedBind(input: { host: string; remoteEnabled: boolean }): void {
+export function assertAllowedBind(input: {
+  host: string;
+  remoteEnabled: boolean;
+  allowBroadBind?: boolean | undefined;
+}): void {
   if (isLoopbackHost(input.host)) {
     return;
   }
@@ -80,7 +87,8 @@ export function assertAllowedBind(input: { host: string; remoteEnabled: boolean 
       `Refusing to bind control panel to ${input.host}. Set PANEL_REMOTE_ENABLED=true for private remote access.`
     );
   }
-  if (isBroadHost(input.host) && process.env.PANEL_ALLOW_BROAD_BIND !== 'true') {
+  const allowBroadBind = input.allowBroadBind ?? parseBoolean(process.env.PANEL_ALLOW_BROAD_BIND, false);
+  if (isBroadHost(input.host) && !allowBroadBind) {
     throw new Error(
       'Refusing to bind control panel to all interfaces. Use a private interface address, or set PANEL_ALLOW_BROAD_BIND=true behind a VPN/firewall.'
     );
@@ -97,4 +105,3 @@ function hostForUrl(host: string): string {
 function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
-

@@ -42,7 +42,7 @@ body {
   font-size: 14px;
 }
 
-button, input, select {
+button, input, select, textarea {
   font: inherit;
 }
 
@@ -73,7 +73,7 @@ button:disabled {
   opacity: .55;
 }
 
-input, select {
+input, select, textarea {
   width: 100%;
   min-height: 36px;
   border: 1px solid var(--line);
@@ -81,6 +81,10 @@ input, select {
   background: var(--panel);
   color: var(--text);
   padding: 7px 9px;
+}
+
+textarea {
+  resize: vertical;
 }
 
 #app {

@@ -123,6 +123,7 @@ async function loadPage() {
     if (page === 'overview') await renderOverview();
     else if (page === 'database') await renderDatabase();
     else if (page === 'instances') await renderInstances();
+    else if (page === 'remote-access') await renderRemoteAccess();
     else if (page === 'groups') await renderGroups();
     else if (page === 'scopes') await renderScopes();
     else if (page === 'plugins') await renderPlugins();
@@ -232,6 +233,23 @@ async function renderInstances() {
   if (stop) stop.addEventListener('click', stopActiveBot);
   const create = document.getElementById('createInstanceForm');
   if (create) create.addEventListener('submit', createInstance);
+}
+
+async function renderRemoteAccess() {
+  const data = await api('/api/v1/remote-access');
+  nodes.remoteMode.textContent = data.effective.remoteEnabled ? 'Private remote' : 'Local only';
+  const restart = data.restartRequired
+    ? panel('Restart Required', '<p class="muted">Saved Remote Access settings differ from the running process. Restart this control panel to apply host, port, origin, or auth changes.</p>')
+    : '';
+  nodes.content.innerHTML = `
+    ${restart}
+    <div class="grid cols-2">
+      ${panel('Running Access', remoteAccessSummary(data.effective))}
+      ${panel('Startup Access', remoteAccessForm(data.saved))}
+    </div>
+    ${panel('Effective Allowed Origins', simpleTable(data.saved.effectiveAllowedOrigins.map((origin) => ({ origin })), ['origin']))}
+  `;
+  document.getElementById('remoteAccessForm').addEventListener('submit', saveRemoteAccess);
 }
 
 async function renderGroups() {
@@ -361,6 +379,16 @@ async function createInstance(event) {
   await renderInstances();
 }
 
+async function saveRemoteAccess(event) {
+  event.preventDefault();
+  await api('/api/v1/remote-access', {
+    method: 'POST',
+    body: readRemoteAccessForm(event.currentTarget)
+  });
+  toast('Remote access settings saved. Restart required to apply changes.');
+  await renderRemoteAccess();
+}
+
 function readSettingsForm(form) {
   const data = Object.fromEntries(new FormData(form));
   return {
@@ -372,6 +400,22 @@ function readSettingsForm(form) {
   };
 }
 
+function readRemoteAccessForm(form) {
+  const data = Object.fromEntries(new FormData(form));
+  return {
+    panelHost: data.panelHost || '',
+    panelPort: Number(data.panelPort || 3100),
+    panelPublicOrigin: data.panelPublicOrigin || '',
+    panelRemoteEnabled: form.panelRemoteEnabled.checked,
+    panelAuthRequired: form.panelAuthRequired.checked,
+    panelAdminToken: data.panelAdminToken || '',
+    clearPanelAdminToken: form.clearPanelAdminToken.checked,
+    panelAllowedOrigins: data.panelAllowedOrigins || '',
+    panelOpenBrowser: form.panelOpenBrowser.checked,
+    panelAllowBroadBind: form.panelAllowBroadBind.checked
+  };
+}
+
 function instanceButton(instance) {
   const status = instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>';
   return `
@@ -380,6 +424,38 @@ function instanceButton(instance) {
       ${status}
     </button>
   `;
+}
+
+function remoteAccessForm(settings) {
+  const tokenPlaceholder = settings.adminTokenConfigured ? 'Configured; leave blank to keep current token' : 'Set a token before enabling authenticated remote access';
+  return `
+    <form id="remoteAccessForm" class="form-grid">
+      <label>Host<input name="panelHost" value="${escapeAttr(settings.host)}" placeholder="127.0.0.1 or 100.x.y.z"></label>
+      <label>Port<input name="panelPort" type="number" min="1" max="65535" value="${settings.port}"></label>
+      <label class="span-2">Public origin<input name="panelPublicOrigin" value="${escapeAttr(settings.publicOrigin)}" placeholder="http://100.x.y.z:3100"></label>
+      <label class="check"><input name="panelRemoteEnabled" type="checkbox" ${settings.remoteEnabled ? 'checked' : ''}>Private remote access</label>
+      <label class="check"><input name="panelAuthRequired" type="checkbox" ${settings.requireAuth ? 'checked' : ''}>Require token</label>
+      <label class="span-2">New admin token<input name="panelAdminToken" type="password" autocomplete="new-password" placeholder="${escapeAttr(tokenPlaceholder)}"></label>
+      <label class="check span-2"><input name="clearPanelAdminToken" type="checkbox">Clear saved token</label>
+      <label class="span-2">Additional allowed origins<textarea name="panelAllowedOrigins" rows="3" placeholder="http://100.x.y.z:3100">${escapeHtml(settings.allowedOrigins)}</textarea></label>
+      <label class="check"><input name="panelOpenBrowser" type="checkbox" ${settings.openBrowser ? 'checked' : ''}>Open browser on launch</label>
+      <label class="check"><input name="panelAllowBroadBind" type="checkbox" ${settings.allowBroadBind ? 'checked' : ''}>Allow all interfaces</label>
+      <div class="actions span-2"><button type="submit" class="primary">Save Remote Access</button></div>
+    </form>
+  `;
+}
+
+function remoteAccessSummary(settings) {
+  return simpleTable([
+    { field: 'Mode', value: settings.remoteEnabled ? 'private remote' : 'local only' },
+    { field: 'Host', value: settings.host },
+    { field: 'Port', value: settings.port },
+    { field: 'Public origin', value: settings.publicOrigin },
+    { field: 'Require token', value: settings.requireAuth },
+    { field: 'Admin token configured', value: settings.adminTokenConfigured },
+    { field: 'Open browser on launch', value: settings.openBrowser },
+    { field: 'Allow all interfaces', value: settings.allowBroadBind }
+  ], ['field', 'value']);
 }
 
 function instanceForm(instance) {
@@ -514,6 +590,7 @@ function subtitleFor(page) {
     overview: 'Health, workload, and operational state at a glance.',
     database: 'Database connectivity and migration readiness.',
     instances: 'Create, configure, start, stop, and inspect bot processes.',
+    'remote-access': 'Local, Tailscale, and private-network access settings for this control surface.',
     groups: 'Managed group inventory and latest capability snapshots.',
     scopes: 'Scope hierarchy used by plugins, permissions, and language settings.',
     plugins: 'Package lifecycle, trust, and scope enablement state.',

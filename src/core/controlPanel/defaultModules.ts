@@ -15,6 +15,7 @@ export function createDefaultControlPanelModules(): ControlPanelModule[] {
     overviewModule(),
     databaseModule(),
     instancesModule(),
+    remoteAccessModule(),
     groupsModule(),
     scopesModule(),
     pluginsModule(),
@@ -135,6 +136,35 @@ function instancesModule(): ControlPanelModule {
         const state = await deps.instances.instanceState(decodeURIComponent(envFile));
         return { envFile: state.envFile, logs: state.logs, logPath: state.logPath };
       });
+    }
+  };
+}
+
+function remoteAccessModule(): ControlPanelModule {
+  return {
+    manifest: {
+      id: 'remote-access',
+      title: 'Remote Access',
+      description: 'Local, Tailscale, and private-network access settings for this control surface.',
+      navOrder: 25,
+      permissions: ['panel.read', 'bot.runtime.manage'],
+      pages: [{
+        id: 'remote-access',
+        title: 'Remote Access',
+        navLabel: 'Remote Access',
+        description: 'Local, Tailscale, and private-network access settings for this control surface.',
+        path: '#remote-access',
+        apiPath: '/api/v1/remote-access',
+        renderer: 'remoteAccess',
+        order: 25,
+        mutation: 'durable',
+        dangerous: true,
+        permission: 'bot.runtime.manage'
+      }]
+    },
+    registerRoutes(server, deps) {
+      server.get('/api/v1/remote-access', async () => deps.instances.remoteAccessSettings());
+      server.post('/api/v1/remote-access', async (request) => deps.instances.saveRemoteAccessSettings(request.body));
     }
   };
 }

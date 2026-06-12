@@ -77,7 +77,7 @@ For the local control panel suite, run:
 npm run bot:settings
 ```
 
-The control panel opens `http://127.0.0.1:3100/` by default and provides instance management, runtime settings, process start/stop, logs, group/scope inspection, plugin/package state, permissions inventory, audit, outbox, language-pack state, command inventory, and archived chat search when enabled. Process control writes runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and starts the bot with the same `tsx src/app.ts` entrypoint used by `npm run dev`.
+The control panel opens `http://127.0.0.1:3100/` by default and provides instance management, Remote Access configuration, runtime settings, process start/stop, logs, group/scope inspection, plugin/package state, permissions inventory, audit, outbox, language-pack state, command inventory, and archived chat search when enabled. Process control writes runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and starts the bot with the same `tsx src/app.ts` entrypoint used by `npm run dev`.
 
 Select a per-instance env file with `BOT_ENV_FILE`, for example:
 
@@ -85,7 +85,7 @@ Select a per-instance env file with `BOT_ENV_FILE`, for example:
 BOT_ENV_FILE=.env.bot-a npm run bot:open-settings
 ```
 
-If `BOT_ENV_FILE` is not set, `.env` is used. `PANEL_PORT` and `PANEL_HOST` may be set in the selected env file or shell environment, so multiple local panels can run side by side when each instance has a distinct panel port and `APP_PORT`. Panel-managed bot logs default to `logs/<BOT_INSTANCE_ID>-settings.log`, and panel-managed bot processes are tracked with `tmp/<BOT_INSTANCE_ID>.pid`. Before starting a bot, the panel refuses duplicates when that PID is already alive or when the configured `APP_PORT` already responds on `/health`.
+If `BOT_ENV_FILE` is not set, `.env` is used. `PANEL_PORT` and `PANEL_HOST` may be set in the selected env file, shell environment, or the Remote Access page, so multiple local panels can run side by side when each instance has a distinct panel port and `APP_PORT`. Panel-managed bot logs default to `logs/<BOT_INSTANCE_ID>-settings.log`, and panel-managed bot processes are tracked with `tmp/<BOT_INSTANCE_ID>.pid`. Before starting a bot, the panel refuses duplicates when that PID is already alive or when the configured `APP_PORT` already responds on `/health`.
 
 The panel is local-only by default. For private remote access over Tailscale, WireGuard, SSH tunneling, or another trusted private network, bind it to a private interface and require a token:
 
@@ -98,6 +98,8 @@ PANEL_ADMIN_TOKEN=replace-with-a-long-random-token
 ```
 
 The panel refuses non-loopback binds unless `PANEL_REMOTE_ENABLED=true`, and refuses broad binds such as `0.0.0.0` unless `PANEL_ALLOW_BROAD_BIND=true` is explicitly set behind a VPN or firewall. Do not expose the control panel directly to the public internet.
+
+The Remote Access page can write these startup values to the selected env file. Restart the control panel after saving host, port, origin, or auth changes.
 
 Control panel growth is registry-driven. Domain modules contribute a manifest and routes through the control-panel module registry, and the frontend discovers pages from `GET /api/v1/panel/manifest`. As new core domains or trusted plugins gain panel surfaces, add a `panel.ts`/module contribution instead of editing a hardcoded dashboard.
 

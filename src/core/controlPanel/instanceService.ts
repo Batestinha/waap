@@ -10,7 +10,8 @@ import type {
   CreateBotInstanceInput,
   ExternalBotState,
   LauncherState,
-  ManagedExitState
+  ManagedExitState,
+  RemoteAccessSettingsState
 } from './types';
 import {
   DEFAULT_BOT_ENV_FILE,
@@ -26,6 +27,14 @@ import {
   settingsToEnvUpdates,
   writeEnvFile
 } from './envFile';
+import {
+  normalizeRemoteAccessSettings,
+  remoteAccessRestartRequired,
+  remoteAccessSettingsToEnvUpdates,
+  remoteAccessViewFromConfig,
+  remoteAccessViewFromEnvMap,
+  REMOTE_ACCESS_ENV_KEYS
+} from './remoteAccessSettings';
 import {
   cleanupPidFile,
   getPidFileState,
@@ -107,6 +116,36 @@ export class ControlPanelInstanceService {
   createInstance(rawInput: unknown): void {
     const input = normalizeCreateInstanceInput(rawInput);
     this.createNormalizedInstance(input);
+  }
+
+  remoteAccessSettings(): RemoteAccessSettingsState {
+    const envFile = selectedBotEnvFile(process.env);
+    this.assertKnownEnvFile(envFile);
+    const envMap = this.readEnvMap(envFile);
+    const effective = remoteAccessViewFromConfig(this.config);
+    const saved = remoteAccessViewFromEnvMap(envMap);
+    return {
+      envFile,
+      envPath: this.envPathForFile(envFile),
+      effective,
+      saved,
+      restartRequired: remoteAccessRestartRequired(effective, saved)
+    };
+  }
+
+  saveRemoteAccessSettings(rawSettings: unknown): RemoteAccessSettingsState {
+    const envFile = selectedBotEnvFile(process.env);
+    this.assertKnownEnvFile(envFile);
+    const envMap = this.readEnvMap(envFile);
+    const normalized = normalizeRemoteAccessSettings(rawSettings, envMap);
+    writeEnvFile(
+      this.envPathForFile(envFile),
+      this.readEnvText(envFile),
+      remoteAccessSettingsToEnvUpdates(normalized),
+      REMOTE_ACCESS_ENV_KEYS
+    );
+    this.appendLauncherLog(`[control-panel] Saved remote access settings to ${envFile}; restart required to apply bind/auth changes.`);
+    return this.remoteAccessSettings();
   }
 
   saveSettings(envFile: string, rawSettings: unknown): void {
@@ -623,4 +662,3 @@ function pidAlive(pid: number): boolean {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
-

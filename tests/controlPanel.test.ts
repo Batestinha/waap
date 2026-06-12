@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { createDefaultControlPanelModules } from '../src/core/controlPanel/defau
 import { ControlPanelModuleRegistry } from '../src/core/controlPanel/moduleRegistry';
 import { createControlPanelServer } from '../src/core/controlPanel/server';
 import { ControlPanelOperationsService } from '../src/core/controlPanel/operationsService';
+import { ControlPanelInstanceService } from '../src/core/controlPanel/instanceService';
 
 const tempDirs: string[] = [];
 
@@ -61,6 +62,7 @@ describe('control panel', () => {
       'overview',
       'database',
       'instances',
+      'remote-access',
       'groups',
       'scopes',
       'plugins',
@@ -125,19 +127,76 @@ describe('control panel', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260612-nav' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260612-remote-access' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260612-nav');
+    expect(html.body).toContain('/app.js?v=20260612-remote-access');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
     expect(js.headers['cache-control']).toBe('no-store');
     expect(cacheBustedJs.statusCode).toBe(200);
     expect(cacheBustedJs.body).toContain('location.hash = page.id;');
+  });
+
+  it('saves remote access settings without echoing the admin token', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'PANEL_HOST=127.0.0.1\nPANEL_PORT=3100\n', 'utf8');
+    vi.stubEnv('BOT_ENV_FILE', '.env');
+    const config = loadControlPanelConfig({
+      repoRoot,
+      env: {
+        PANEL_HOST: '127.0.0.1',
+        PANEL_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const registry = new ControlPanelModuleRegistry(createDefaultControlPanelModules());
+    const server = createControlPanelServer({
+      config,
+      auth: new ControlPanelAuth(config),
+      registry,
+      instances: new ControlPanelInstanceService(config),
+      operations: {} as never
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/remote-access',
+      payload: {
+        panelHost: '100.94.230.31',
+        panelPort: 3100,
+        panelPublicOrigin: 'http://100.94.230.31:3100',
+        panelRemoteEnabled: true,
+        panelAuthRequired: true,
+        panelAdminToken: 'secret-token',
+        clearPanelAdminToken: false,
+        panelAllowedOrigins: 'http://100.94.230.31:3100',
+        panelOpenBrowser: false,
+        panelAllowBroadBind: false
+      }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      saved: {
+        host: '100.94.230.31',
+        port: 3100,
+        publicOrigin: 'http://100.94.230.31:3100',
+        remoteEnabled: true,
+        requireAuth: true,
+        adminTokenConfigured: true
+      },
+      restartRequired: true
+    });
+    expect(response.body).not.toContain('secret-token');
+    const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
+    expect(envText).toContain('PANEL_HOST=100.94.230.31');
+    expect(envText).toContain('PANEL_REMOTE_ENABLED=true');
+    expect(envText).toContain('PANEL_ADMIN_TOKEN=secret-token');
   });
 
   it('reports missing migration tables without calling table-specific models', async () => {
