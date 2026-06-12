@@ -113,6 +113,35 @@ enum LocalePreferenceSubjectKind {
   IDENTITY
 }
 
+enum PluginSourceKind {
+  BUNDLED
+  DIRECTORY
+  ARCHIVE
+  NPM
+  GIT
+  SIGNED_BUNDLE
+}
+
+enum PluginTrustLevel {
+  OFFICIAL
+  VERIFIED
+  LOCAL_DEV
+  UNSAFE
+}
+
+enum PluginInstallationStatus {
+  INSTALLED
+  FAILED
+  REMOVED
+}
+
+enum PluginMigrationStatus {
+  PENDING
+  RUNNING
+  APPLIED
+  FAILED
+}
+
 model BotInstance {
   id          String    @id
   boundWid    String?   @unique
@@ -373,10 +402,17 @@ model GroupCapabilitySnapshot {
 }
 
 model PluginDefinition {
-  id          String @id @default(cuid())
-  pluginId    String
-  version     String
-  description String
+  id                String @id @default(cuid())
+  pluginId          String
+  version           String
+  name              String?
+  description       String
+  authorJson        Json?
+  manifestJson      Json?
+  compatibilityJson Json?
+  dependencyJson    Json?
+  checksumSha256    String?
+  signatureJson     Json?
 
   @@unique([pluginId, version])
 }
@@ -393,6 +429,63 @@ model PluginInstance {
 
   @@unique([pluginId, scopeId])
   @@index([scopeId, enabled])
+}
+
+model PluginInstallation {
+  id                  String                     @id @default(cuid())
+  pluginId            String
+  version             String
+  status              PluginInstallationStatus   @default(INSTALLED)
+  sourceKind          PluginSourceKind
+  sourceUri           String?
+  installedPath       String?
+  packageName         String?
+  checksumSha256      String?
+  signatureJson       Json?
+  signerKeyId         String?
+  trustLevel          PluginTrustLevel
+  manifestJson        Json
+  packageManifestJson Json
+  compatibilityJson   Json
+  dependencyJson      Json
+  dataVersion         String?
+  installedAt         DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+  removedAt           DateTime?
+  lastVerifiedAt      DateTime?
+  lastError           String?
+
+  @@index([pluginId, status])
+  @@index([trustLevel])
+  @@index([sourceKind])
+}
+
+model PluginDataRecord {
+  id        String   @id @default(cuid())
+  pluginId  String
+  scopeId   String?
+  key       String
+  valueJson Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([pluginId, scopeId, key])
+  @@index([pluginId])
+  @@index([scopeId])
+}
+
+model PluginDataMigration {
+  id              String                @id @default(cuid())
+  pluginId        String
+  fromDataVersion String?
+  toDataVersion   String
+  status          PluginMigrationStatus @default(PENDING)
+  error           String?
+  startedAt       DateTime?
+  appliedAt       DateTime?
+
+  @@unique([pluginId, toDataVersion])
+  @@index([pluginId, status])
 }
 
 model LanguagePackInstallation {
