@@ -12,6 +12,7 @@ import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type {
+  PluginIdentityConfigMutationResult,
   PluginPermissionExplanation,
   PluginRuntimeCatalog,
   PluginRuntimeContext
@@ -28,9 +29,21 @@ export interface PluginCommandContext {
   manifest?: PluginManifest | undefined;
   dataStore?: PluginDataStore | undefined;
   ephemeralStore?: PluginEphemeralStore | undefined;
-  configFor?(scopeId: string): Promise<Record<string, unknown>>;
+  configFor?(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor?(scopeId: string): Promise<boolean>;
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
+  configureIdentity?(
+    scopeId: string,
+    targetWid: string,
+    config: Record<string, unknown>,
+    actorWid: string
+  ): Promise<PluginIdentityConfigMutationResult>;
+  unsetIdentityConfig?(
+    scopeId: string,
+    targetWid: string,
+    key: string,
+    actorWid: string
+  ): Promise<PluginIdentityConfigMutationResult>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
   explainPermission?(input: {

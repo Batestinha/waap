@@ -16,7 +16,7 @@ const pluginId = 'official.insights';
 export function createInsightsHooks(context: PluginRuntimeContext): PluginRuntimeHooks {
   return {
     async onMessage(event) {
-      const config = parseInsightsConfig(await context.configFor(event.scopeId));
+      const config = parseInsightsConfig(await context.configFor(event.scopeId, event.actorWid));
       if (!config.enabled || !config.collect.messages) {
         return;
       }
@@ -34,7 +34,7 @@ export function createInsightsHooks(context: PluginRuntimeContext): PluginRuntim
       });
     },
     async onParticipantChange(event) {
-      const config = parseInsightsConfig(await context.configFor(event.scopeId));
+      const config = parseInsightsConfig(await context.configFor(event.scopeId, event.actorWid));
       if (!config.enabled || !config.collect.participants) {
         return;
       }

@@ -11,7 +11,7 @@ import { addWarning, pruneExpiredWarnings } from './warningStore';
 export function createModerationHooks(context: PluginRuntimeContext): PluginRuntimeHooks {
   return {
     async onMessage(event) {
-      const config = parseModerationConfig(await context.configFor(event.scopeId));
+      const config = parseModerationConfig(await context.configFor(event.scopeId, event.actorWid));
       if (!config.enabled || !event.groupWid) {
         return;
       }
@@ -62,7 +62,7 @@ export function createModerationHooks(context: PluginRuntimeContext): PluginRunt
     },
 
     async onParticipantChange(event) {
-      const config = parseModerationConfig(await context.configFor(event.scopeId));
+      const config = parseModerationConfig(await context.configFor(event.scopeId, event.actorWid));
       if (!config.enabled || !config.raid.enabled || !event.groupWid || !isJoinLike(event)) {
         return;
       }

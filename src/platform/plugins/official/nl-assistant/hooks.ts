@@ -5,12 +5,15 @@ import { runAssistant } from './assistant';
 import { assistantAuditInteraction } from './commands';
 import { buildAssistantContext } from './context';
 import { parseAssistantConfig } from './config';
-import type { AssistantModel } from './model';
+import { createAssistantModel, type AssistantModel } from './model';
+import { checkAssistantQuota, type AssistantQuotaStore } from './quota';
 
 const pluginId = 'official.nl-assistant';
 
 export interface AssistantHookOptions {
   model?: AssistantModel | undefined;
+  quotaStore?: AssistantQuotaStore | undefined;
+  now?: (() => Date) | undefined;
 }
 
 export function createAssistantHooks(
@@ -19,7 +22,7 @@ export function createAssistantHooks(
 ): PluginRuntimeHooks {
   return {
     async onMessage(event) {
-      const config = parseAssistantConfig(await context.configFor(event.scopeId));
+      const config = parseAssistantConfig(await context.configFor(event.scopeId, event.actorWid));
       if (!config.enabled || !config.respondToMentions || event.isCommandLike || !isBotMention(event)) {
         return;
       }
@@ -73,11 +76,41 @@ export function createAssistantHooks(
         catalog: context.catalog,
         botCapabilities
       });
+      const model = options.model ?? createAssistantModel(config);
+      const quota = await checkAssistantQuota({
+        config,
+        actorWid: event.actorWid,
+        scopeId: event.scopeId,
+        source: 'mention',
+        ...(options.quotaStore ? { store: options.quotaStore } : {}),
+        now: options.now?.() ?? event.receivedAt
+      });
+      if (quota.kind === 'blocked') {
+        if (event.managementMode === 'OBSERVE') {
+          return [{
+            type: 'audit.record',
+            action: 'assistant.reply.skipped',
+            metadataJson: {
+              reason: 'management mode OBSERVE permits audit-only plugin actions',
+              decisionKind: 'quota-blocked'
+            }
+          }, ...quota.auditActions];
+        }
+        return [
+          ...quota.auditActions,
+          {
+            type: 'message.sendText',
+            chatId: event.message.chatId,
+            quotedMessageId: event.message.id,
+            text: quota.text
+          }
+        ];
+      }
       const result = await runAssistant({
         question,
         context: assistantContext,
         config,
-        model: options.model
+        model
       });
       const audit = assistantAuditInteraction(
         'mention',
@@ -88,22 +121,30 @@ export function createAssistantHooks(
       );
 
       if (event.managementMode === 'OBSERVE') {
-        return [{
-          type: 'audit.record',
-          action: 'assistant.reply.skipped',
-          metadataJson: {
-            reason: 'management mode OBSERVE permits audit-only plugin actions',
-            decisionKind: result.decision.kind
-          }
-        }, audit];
+        return [
+          {
+            type: 'audit.record',
+            action: 'assistant.reply.skipped',
+            metadataJson: {
+              reason: 'management mode OBSERVE permits audit-only plugin actions',
+              decisionKind: result.decision.kind
+            }
+          },
+          ...(quota.kind === 'allowed' ? quota.auditActions : []),
+          audit
+        ];
       }
 
-      const actions: PluginAction[] = [audit, {
-        type: 'message.sendText',
-        chatId: event.message.chatId,
-        quotedMessageId: event.message.id,
-        text: result.text
-      }];
+      const actions: PluginAction[] = [
+        ...(quota.kind === 'allowed' ? quota.auditActions : []),
+        audit,
+        {
+          type: 'message.sendText',
+          chatId: event.message.chatId,
+          quotedMessageId: event.message.id,
+          text: result.text
+        }
+      ];
       return actions;
     }
   };

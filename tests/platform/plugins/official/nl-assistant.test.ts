@@ -15,6 +15,14 @@ import {
   createAssistantModel,
   type AssistantModel
 } from '../../../../src/platform/plugins/official/nl-assistant/model';
+import {
+  assistantQuotaDimensions,
+  type AssistantQuotaObservation,
+  type AssistantQuotaReservation,
+  type AssistantQuotaReservationInput,
+  type AssistantQuotaStore,
+  type AssistantQuotaUsageRecord
+} from '../../../../src/platform/plugins/official/nl-assistant/quota';
 import { moderationManifest } from '../../../../src/platform/plugins/official/moderation-basic/manifest';
 import { insightsManifest } from '../../../../src/platform/plugins/official/insights/manifest';
 import { CommandRouter } from '../../../../src/router/commandRouter';
@@ -36,6 +44,13 @@ describe('official.nl-assistant', () => {
         name: 'deterministic-local',
         reasoningEffort: 'medium',
         apiKeyEnv: 'OPENAI_API_KEY'
+      },
+      quota: {
+        enabled: true,
+        mode: 'enforce',
+        accountDailyLimit: 20,
+        accountMonthlyLimit: 500,
+        scopeDailyLimit: 200
       }
     });
   });
@@ -117,6 +132,221 @@ describe('official.nl-assistant', () => {
       context: expect.objectContaining({
         scope: expect.objectContaining({ scopeId: 'scope-1' })
       })
+    }));
+  });
+
+  it('does not meter deterministic provider requests', async () => {
+    const quotaStore = { reserve: vi.fn() } satisfies AssistantQuotaStore;
+    const model = fakeModel({ kind: 'answer', text: 'deterministic answer' });
+    const harness = assistantHarness({ model, quotaStore, config: { enabled: true } });
+
+    await expect(harness.run('/assistant ask how should we handle spam?')).resolves.toMatchObject({
+      text: 'deterministic answer'
+    });
+    expect(quotaStore.reserve).not.toHaveBeenCalled();
+    expect(model.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it('enforces non-deterministic account daily limits before calling the model', async () => {
+    const quotaStore = new MemoryAssistantQuotaStore();
+    const model = fakeModel({ kind: 'answer', text: 'openai answer' });
+    const harness = assistantHarness({
+      model,
+      quotaStore,
+      config: openAiConfig({
+        quota: {
+          accountDailyLimit: 1,
+          accountMonthlyLimit: 500,
+          scopeDailyLimit: null
+        }
+      })
+    });
+
+    await expect(harness.run('/assistant ask how should we handle spam?')).resolves.toMatchObject({
+      text: 'openai answer'
+    });
+    const blocked = await harness.run('/assistant ask how should we handle spam today?');
+
+    expect(blocked.text).toContain('Assistant request quota reached.');
+    expect(blocked.text).toContain('Account daily');
+    expect(model.decide).toHaveBeenCalledTimes(1);
+    expect(blocked.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.quota.blocked'
+    }));
+  });
+
+  it('enforces non-deterministic account monthly limits before calling the model', async () => {
+    const quotaStore = new MemoryAssistantQuotaStore();
+    const model = fakeModel({ kind: 'answer', text: 'openai answer' });
+    const harness = assistantHarness({
+      model,
+      quotaStore,
+      config: openAiConfig({
+        quota: {
+          accountDailyLimit: 20,
+          accountMonthlyLimit: 1,
+          scopeDailyLimit: null
+        }
+      })
+    });
+
+    await harness.run('/assistant ask how should we handle spam?');
+    const blocked = await harness.run('/assistant ask what about invite links?');
+
+    expect(blocked.text).toContain('Account monthly');
+    expect(blocked.text).toContain('2026-07-01');
+    expect(model.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares quota across account identity aliases', async () => {
+    const quotaStore = new MemoryAssistantQuotaStore((wid) =>
+      wid === 'admin@c.us' || wid === 'alias@lid' ? 'identity-1' : wid
+    );
+    const model = fakeModel({ kind: 'answer', text: 'openai answer' });
+    const harness = assistantHarness({
+      model,
+      quotaStore,
+      config: openAiConfig({
+        quota: {
+          accountDailyLimit: 1,
+          accountMonthlyLimit: 500,
+          scopeDailyLimit: null
+        }
+      })
+    });
+
+    await harness.run('/assistant ask how should we handle spam?', { actorWid: 'admin@c.us' });
+    const blocked = await harness.run('/assistant ask how should we handle spam?', { actorWid: 'alias@lid' });
+
+    expect(blocked.text).toContain('Assistant request quota reached.');
+    expect(model.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it('/assistant ask uses actor-aware config', async () => {
+    const model = fakeModel({ kind: 'answer', text: 'openai answer' });
+    const configFor = vi.fn(async (_scopeId: string, actorWid?: string) =>
+      actorWid === 'actor@c.us'
+        ? openAiConfig({ quota: { accountDailyLimit: 0, accountMonthlyLimit: 500, scopeDailyLimit: null } })
+        : { enabled: true }
+    );
+    const harness = assistantHarness({
+      model,
+      quotaStore: new MemoryAssistantQuotaStore(),
+      configFor
+    });
+
+    const result = await harness.run('/assistant ask how should we handle spam?', { actorWid: 'actor@c.us' });
+
+    expect(configFor).toHaveBeenCalledWith('scope-1', 'actor@c.us');
+    expect(result.text).toContain('Assistant request quota reached.');
+    expect(model.decide).not.toHaveBeenCalled();
+  });
+
+  it('enforces quota for mention-triggered assistant requests', async () => {
+    const model = fakeModel({ kind: 'answer', text: 'assistant answer' });
+    const enabled = createAssistantHooks(assistantRuntime(openAiConfig({
+      quota: {
+        accountDailyLimit: 0,
+        accountMonthlyLimit: 500,
+        scopeDailyLimit: null
+      }
+    })), {
+      model,
+      quotaStore: new MemoryAssistantQuotaStore()
+    });
+
+    const actions = await enabled.onMessage?.(messageEvent({
+      body: '@bot how should we handle spam?',
+      mentionedWids: ['bot@mock']
+    }));
+
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.quota.blocked'
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: expect.stringContaining('Assistant request quota reached.')
+    }));
+    expect(model.decide).not.toHaveBeenCalled();
+  });
+
+  it('records audit-mode over-limit observations without blocking', async () => {
+    const quotaStore = new MemoryAssistantQuotaStore();
+    const model = fakeModel({ kind: 'answer', text: 'openai answer' });
+    const harness = assistantHarness({
+      model,
+      quotaStore,
+      config: openAiConfig({
+        quota: {
+          mode: 'audit',
+          accountDailyLimit: 0,
+          accountMonthlyLimit: 500,
+          scopeDailyLimit: null
+        }
+      })
+    });
+
+    const result = await harness.run('/assistant ask how should we handle spam?');
+
+    expect(result.text).toBe('openai answer');
+    expect(model.decide).toHaveBeenCalledTimes(1);
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.quota.recorded'
+    }));
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.quota.audit_over_limit'
+    }));
+  });
+
+  it('validates and audits quota override commands', async () => {
+    const configureIdentity = vi.fn().mockResolvedValue({
+      kind: 'updated',
+      pluginId: assistantManifest.pluginId,
+      scopeId: 'scope-1',
+      identityId: 'identity-1',
+      updatedKeys: ['quota'],
+      removedKeys: 0
+    });
+    const unsetIdentityConfig = vi.fn().mockResolvedValue({
+      kind: 'updated',
+      pluginId: assistantManifest.pluginId,
+      scopeId: 'scope-1',
+      identityId: 'identity-1',
+      updatedKeys: [],
+      removedKeys: 1,
+      removedKey: 'quota'
+    });
+    const harness = assistantHarness({ configureIdentity, unsetIdentityConfig });
+
+    await expect(harness.run('/assistant quota target@c.us daily=-1')).resolves.toMatchObject({
+      text: 'Usage: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear'
+    });
+    expect(configureIdentity).not.toHaveBeenCalled();
+
+    const updated = await harness.run('/assistant quota target@c.us daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true');
+    expect(configureIdentity).toHaveBeenCalledWith('scope-1', 'target@c.us', {
+      quota: {
+        enabled: true,
+        mode: 'enforce',
+        accountDailyLimit: 20,
+        accountMonthlyLimit: 500,
+        scopeDailyLimit: 200
+      }
+    }, 'admin@c.us');
+    expect(updated.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.quota.config.changed'
+    }));
+
+    const cleared = await harness.run('/assistant quota target@c.us clear');
+    expect(unsetIdentityConfig).toHaveBeenCalledWith('scope-1', 'target@c.us', 'quota', 'admin@c.us');
+    expect(cleared.pluginActions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.quota.config.changed'
     }));
   });
 
@@ -251,6 +481,10 @@ function assistantHarness(input: {
   catalogEnabled?: Record<string, boolean> | undefined;
   catalogConfigs?: Record<string, Record<string, unknown>> | undefined;
   model?: AssistantModel | undefined;
+  quotaStore?: AssistantQuotaStore | undefined;
+  configFor?: ((scopeId: string, actorWid?: string | undefined) => Promise<Record<string, unknown>>) | undefined;
+  configureIdentity?: ReturnType<typeof vi.fn> | undefined;
+  unsetIdentityConfig?: ReturnType<typeof vi.fn> | undefined;
 } = {}) {
   const guard = {
     authorize: vi.fn().mockResolvedValue({
@@ -291,12 +525,29 @@ function assistantHarness(input: {
     manifest: assistantManifest,
     dataStore,
     ephemeralStore,
-    configFor: async () => config,
+    configFor: input.configFor ?? (async () => config),
     enabledFor: async () => true,
     setConfig: async (_scopeId, patch) => {
       config = deepMerge(config, patch);
       catalogConfigs['official.nl-assistant'] = config;
     },
+    configureIdentity: input.configureIdentity ?? vi.fn().mockResolvedValue({
+      kind: 'updated',
+      pluginId: assistantManifest.pluginId,
+      scopeId: 'scope-1',
+      identityId: 'identity-1',
+      updatedKeys: ['quota'],
+      removedKeys: 0
+    }),
+    unsetIdentityConfig: input.unsetIdentityConfig ?? vi.fn().mockResolvedValue({
+      kind: 'updated',
+      pluginId: assistantManifest.pluginId,
+      scopeId: 'scope-1',
+      identityId: 'identity-1',
+      updatedKeys: [],
+      removedKeys: 1,
+      removedKey: 'quota'
+    }),
     catalog: {
       listManifests: () => [assistantManifest, moderationManifest, insightsManifest],
       enabledFor: async (pluginId) => catalogEnabled[pluginId] ?? false,
@@ -308,15 +559,21 @@ function assistantHarness(input: {
       reasons: ['Allowed to perform plugin.configure.']
     }),
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
-  }, { model: input.model });
+  }, { model: input.model, quotaStore: input.quotaStore });
 
   return {
     router,
     get config() {
       return config;
     },
-    async run(body: string) {
-      const message = normalizedMessage({ body });
+    async run(body: string, options: { actorWid?: string | undefined; mentionedWids?: string[] | undefined } = {}) {
+      const actorWid = options.actorWid ?? 'admin@c.us';
+      const message = normalizedMessage({
+        body,
+        senderWid: actorWid,
+        authorWid: actorWid,
+        mentionedWids: options.mentionedWids ?? []
+      });
       const command = parseCommand(body, message.mentionedWids);
       if (!command) {
         throw new Error(`Not a command: ${body}`);
@@ -325,7 +582,7 @@ function assistantHarness(input: {
         message,
         command,
         transport: new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, capabilities()),
-        actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+        actor: { wid: actorWid, aliases: [actorWid], fromMe: false }
       });
     }
   };
@@ -372,6 +629,80 @@ function messageEvent(overrides: { body: string; mentionedWids: string[] }) {
     isCommandLike: false,
     botWid: 'bot@mock'
   };
+}
+
+function openAiConfig(overrides: {
+  quota?: Partial<ReturnType<typeof parseAssistantConfig>['quota']> | undefined;
+} = {}): Record<string, unknown> {
+  return {
+    enabled: true,
+    model: { provider: 'openai' },
+    ...(overrides.quota ? { quota: overrides.quota } : {})
+  };
+}
+
+class MemoryAssistantQuotaStore implements AssistantQuotaStore {
+  private readonly counts = new Map<string, number>();
+
+  constructor(private readonly identityForWid: (wid: string) => string = (wid) => wid) {}
+
+  async reserve(input: AssistantQuotaReservationInput): Promise<AssistantQuotaReservation> {
+    const identityId = this.identityForWid(input.actorWid);
+    const dimensions = assistantQuotaDimensions(input.scopeId, input.quota, input.now);
+    if (input.quota.mode === 'enforce') {
+      for (const dimension of dimensions) {
+        const count = this.count(identityId, input.provider, dimension);
+        if (count >= dimension.limit) {
+          return {
+            kind: 'blocked',
+            identityId,
+            blocked: this.observation({ ...dimension, requestCount: count })
+          };
+        }
+      }
+    }
+
+    const records = dimensions.map((dimension) => {
+      const key = this.key(identityId, input.provider, dimension);
+      const requestCount = (this.counts.get(key) ?? 0) + 1;
+      this.counts.set(key, requestCount);
+      return { ...dimension, requestCount };
+    });
+    return {
+      kind: 'allowed',
+      identityId,
+      records,
+      overLimit: input.quota.mode === 'audit'
+        ? records.filter((record) => record.requestCount > record.limit).map((record) => this.observation(record))
+        : []
+    };
+  }
+
+  private count(identityId: string, provider: string, dimension: AssistantQuotaUsageRecord | Omit<AssistantQuotaUsageRecord, 'requestCount'>): number {
+    return this.counts.get(this.key(identityId, provider, dimension)) ?? 0;
+  }
+
+  private key(identityId: string, provider: string, dimension: Omit<AssistantQuotaUsageRecord, 'requestCount'>): string {
+    return [
+      identityId,
+      provider,
+      dimension.kind,
+      dimension.scopeId ?? 'global',
+      dimension.periodKind,
+      dimension.periodKey
+    ].join('|');
+  }
+
+  private observation(record: AssistantQuotaUsageRecord): AssistantQuotaObservation {
+    return {
+      ...record,
+      label: record.kind === 'account-day'
+        ? 'account daily'
+        : record.kind === 'account-month'
+          ? 'account monthly'
+          : 'scope daily'
+    };
+  }
 }
 
 function fakeModel(decision: unknown): AssistantModel {

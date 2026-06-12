@@ -138,7 +138,7 @@ Dangerous actions: none
 
 Jobs: none
 
-Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, advisory-only mode enabled, confirmation required, command execution disabled, deterministic local model. Set `model.provider=openai` to use the OpenAI Responses API with structured output; `OPENAI_API_KEY` is the default credential environment variable.
+Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, advisory-only mode enabled, confirmation required, command execution disabled, deterministic local model. Set `model.provider=openai` to use the OpenAI Responses API with structured output; `OPENAI_API_KEY` is the default credential environment variable. The deterministic provider is unmetered. Any non-deterministic provider is governed by request-count quotas by default: mode `enforce`, per-account daily `20`, per-account monthly `500`, and per-account per-scope daily `200`.
 
 Commands:
 
@@ -146,9 +146,18 @@ Commands:
 - `/assistant on`
 - `/assistant off`
 - `/assistant config`
+- `/assistant quota`
 - `/assistant ask <question>`
 
 Notes: mention-triggered natural language only runs in enrolled managed groups where `official.nl-assistant` is enabled for the scope and the plugin config has `enabled=true`. The caller must pass the existing `plugin.configure` permission path. By default the assistant answers, clarifies, refuses unsafe requests, or proposes commands/config changes; it does not execute those proposals. Dangerous operational changes still belong on the existing command/plugin/action paths with management-mode, permission, capability, confirmation, rate-limit, and audit checks. The advisory-only toggle is scoped plugin config, so one managed scope can keep proposal-only behavior while another scope opts into a future execution path.
+
+Quota config lives under the assistant config `quota` branch. Use `/assistant config quota.enabled=true quota.mode=enforce quota.accountDailyLimit=20 quota.accountMonthlyLimit=500 quota.scopeDailyLimit=200` for scope defaults. `quota.mode=audit` records usage and over-limit observations without blocking. `quota.scopeDailyLimit=disabled` disables the scoped daily dimension; `0` means no requests are allowed for that dimension.
+
+Per-account quota overrides use the existing identity config layer and are intentionally narrow:
+
+- `/assistant quota` shows the caller's effective quota config.
+- `/assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true`
+- `/assistant quota @user clear`
 
 ## Known Limitations
 

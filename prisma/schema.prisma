@@ -176,6 +176,8 @@ model WaIdentity {
   roleAssignments          RoleAssignment[]     @relation("RoleAssignedTo")
   roleAssignmentsGranted   RoleAssignment[]     @relation("RoleGrantedBy")
   permissionOverrides      PermissionOverride[]
+  pluginIdentityConfigs    PluginIdentityConfig[]
+  pluginQuotaUsages        PluginQuotaUsage[]
   auditLogs                AuditLog[]           @relation("AuditActor")
   accessRecords            IdentityAccessRecord[]
 
@@ -289,14 +291,16 @@ model Scope {
   parent              Scope?            @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
   children            Scope[]           @relation("ScopeTree")
   createdBy           WaIdentity?       @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
-  groups              ScopeGroup[]
-  pluginInstances     PluginInstance[]
-  roleAssignments     RoleAssignment[]
-  permissionOverrides PermissionOverride[]
-  flowSessions        FlowSession[]
-  auditLogs           AuditLog[]
-  accessRecords       IdentityAccessRecord[]
-  communityPolicies   CommunityInheritancePolicy[]
+  groups                ScopeGroup[]
+  pluginInstances       PluginInstance[]
+  pluginIdentityConfigs PluginIdentityConfig[]
+  pluginQuotaUsages     PluginQuotaUsage[]
+  roleAssignments       RoleAssignment[]
+  permissionOverrides   PermissionOverride[]
+  flowSessions          FlowSession[]
+  auditLogs             AuditLog[]
+  accessRecords         IdentityAccessRecord[]
+  communityPolicies     CommunityInheritancePolicy[]
 
   @@index([parentScopeId])
   @@index([kind])
@@ -434,6 +438,43 @@ model PluginInstance {
 
   @@unique([pluginId, scopeId])
   @@index([scopeId, enabled])
+}
+
+model PluginIdentityConfig {
+  id         String     @id @default(cuid())
+  pluginId   String
+  identityId String
+  scopeId    String?
+  configJson Json       @default("{}")
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  identity   WaIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  scope      Scope?     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+
+  @@unique([pluginId, identityId, scopeId])
+  @@index([identityId])
+  @@index([scopeId])
+}
+
+model PluginQuotaUsage {
+  id           String     @id @default(cuid())
+  pluginId     String
+  identityId   String
+  scopeId      String?
+  scopeKey     String     @default("__global__")
+  provider     String
+  periodKind   String
+  periodKey    String
+  requestCount Int        @default(0)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  identity     WaIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  scope        Scope?     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+
+  @@unique([pluginId, identityId, scopeKey, provider, periodKind, periodKey])
+  @@index([identityId, periodKind, periodKey])
+  @@index([scopeId, periodKind, periodKey])
+  @@index([pluginId, provider, periodKind, periodKey])
 }
 
 model PluginInstallation {

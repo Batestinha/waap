@@ -296,14 +296,15 @@ export class PluginEventDispatcher {
       ephemeralStore: this.deps.ephemeralStoreFactory?.(pluginId) ?? new MemoryPluginEphemeralStore(pluginId),
       queue: this.deps.queue,
       i18n: this.deps.i18n,
-      configFor: async (scopeId: string) => (await this.deps.pluginManager.resolveConfig(pluginId, scopeId)).config,
+      configFor: async (scopeId: string, actorWid?: string | undefined) =>
+        (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
       enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),
       catalog: {
         listManifests: () => this.deps.plugins.map((candidate) => candidate.manifest),
         enabledFor: (candidatePluginId: string, scopeId: string) =>
           this.deps.pluginManager.isEnabled(candidatePluginId, scopeId),
-        configFor: async (candidatePluginId: string, scopeId: string) =>
-          (await this.deps.pluginManager.resolveConfig(candidatePluginId, scopeId)).config
+        configFor: async (candidatePluginId: string, scopeId: string, actorWid?: string | undefined) =>
+          (await this.deps.pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
       },
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
       ...(this.deps.explainPermission ? { explainPermission: this.deps.explainPermission } : {})

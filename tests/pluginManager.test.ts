@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { PluginManager } from '../src/platform/plugins/manager/pluginManager';
 import { validatePluginManifest } from '../src/platform/plugins/manifest';
+import { assistantManifest } from '../src/platform/plugins/official/nl-assistant/manifest';
 
 const TEST_PLUGIN_MANIFESTS = [
   validatePluginManifest({
@@ -69,6 +70,236 @@ describe('PluginManager', () => {
         }
       ]
     });
+  });
+
+  it('applies identity config after scope inheritance when an actor is provided', async () => {
+    const db = createDb({
+      scopes: {
+        global: null,
+        community: 'global',
+        group: 'community'
+      },
+      identities: [
+        { id: 'identity-1', wid: 'user@c.us' }
+      ],
+      pluginInstances: [
+        {
+          pluginId: 'example.plugin',
+          scopeId: 'global',
+          enabled: true,
+          configJson: { baseUrl: 'https://photos.example.test/', authMode: 'api_key' }
+        },
+        {
+          pluginId: 'example.plugin',
+          scopeId: 'group',
+          enabled: false,
+          configJson: { defaultCloseMinutes: 30 }
+        }
+      ],
+      pluginIdentityConfigs: [
+        {
+          pluginId: 'example.plugin',
+          identityId: 'identity-1',
+          scopeId: null,
+          configJson: { authMode: 'session_login' }
+        },
+        {
+          pluginId: 'example.plugin',
+          identityId: 'identity-1',
+          scopeId: 'group',
+          configJson: { defaultCloseMinutes: 10 }
+        }
+      ]
+    });
+    const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
+
+    await expect(manager.resolveConfig('example.plugin', 'group', 'user@c.us')).resolves.toEqual({
+      config: {
+        baseUrl: 'https://photos.example.test/',
+        authMode: 'session_login',
+        defaultCloseMinutes: 10
+      },
+      sources: [
+        {
+          scopeId: 'global',
+          config: { baseUrl: 'https://photos.example.test/', authMode: 'api_key' }
+        },
+        {
+          scopeId: 'group',
+          config: { defaultCloseMinutes: 30 }
+        },
+        {
+          identityId: 'identity-1',
+          scopeId: null,
+          config: { authMode: 'session_login' }
+        },
+        {
+          identityId: 'identity-1',
+          scopeId: 'group',
+          config: { defaultCloseMinutes: 10 }
+        }
+      ]
+    });
+  });
+
+  it('applies nl-assistant per-account quota overrides after scope config', async () => {
+    const db = createDb({
+      scopes: {
+        global: null,
+        group: 'global'
+      },
+      identities: [
+        { id: 'identity-1', wid: 'user@c.us' }
+      ],
+      pluginInstances: [
+        {
+          pluginId: assistantManifest.pluginId,
+          scopeId: 'global',
+          enabled: true,
+          configJson: {
+            enabled: true,
+            model: { provider: 'openai' },
+            quota: {
+              enabled: true,
+              mode: 'enforce',
+              accountDailyLimit: 20,
+              accountMonthlyLimit: 500,
+              scopeDailyLimit: 200
+            }
+          }
+        }
+      ],
+      pluginIdentityConfigs: [
+        {
+          pluginId: assistantManifest.pluginId,
+          identityId: 'identity-1',
+          scopeId: 'group',
+          configJson: {
+            quota: {
+              enabled: true,
+              mode: 'audit',
+              accountDailyLimit: 5,
+              accountMonthlyLimit: 50,
+              scopeDailyLimit: 25
+            }
+          }
+        }
+      ]
+    });
+    const manager = new PluginManager(db, [assistantManifest]);
+
+    await expect(manager.resolveConfig(assistantManifest.pluginId, 'group', 'user@c.us')).resolves.toMatchObject({
+      config: {
+        enabled: true,
+        model: { provider: 'openai' },
+        quota: {
+          enabled: true,
+          mode: 'audit',
+          accountDailyLimit: 5,
+          accountMonthlyLimit: 50,
+          scopeDailyLimit: 25
+        }
+      },
+      sources: [
+        {
+          scopeId: 'global'
+        },
+        {
+          identityId: 'identity-1',
+          scopeId: 'group'
+        }
+      ]
+    });
+  });
+
+  it('ignores identity config when no actor is provided', async () => {
+    const db = createDb({
+      scopes: {
+        global: null,
+        group: 'global'
+      },
+      identities: [
+        { id: 'identity-1', wid: 'user@c.us' }
+      ],
+      pluginInstances: [
+        {
+          pluginId: 'example.plugin',
+          scopeId: 'global',
+          enabled: true,
+          configJson: { authMode: 'api_key' }
+        }
+      ],
+      pluginIdentityConfigs: [
+        {
+          pluginId: 'example.plugin',
+          identityId: 'identity-1',
+          scopeId: null,
+          configJson: { authMode: 'session_login' }
+        }
+      ]
+    });
+    const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
+
+    await expect(manager.resolveConfig('example.plugin', 'group')).resolves.toEqual({
+      config: {
+        authMode: 'api_key'
+      },
+      sources: [
+        {
+          scopeId: 'global',
+          config: { authMode: 'api_key' }
+        }
+      ]
+    });
+  });
+
+  it('configures scoped identity config with validation and audit', async () => {
+    const db = createDb({
+      scopes: {
+        global: null,
+        group: 'global'
+      },
+      identities: [
+        { id: 'identity-1', wid: 'user@c.us' },
+        { id: 'identity-admin', wid: 'admin@c.us' }
+      ],
+      pluginInstances: [
+        {
+          pluginId: 'example.plugin',
+          scopeId: 'global',
+          enabled: true,
+          configJson: { authMode: 'api_key' }
+        }
+      ]
+    });
+    const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
+
+    await expect(manager.configureIdentity(
+      'example.plugin',
+      'group',
+      'user@c.us',
+      { defaultCloseMinutes: 15 },
+      'admin@c.us'
+    )).resolves.toMatchObject({
+      kind: 'updated',
+      pluginId: 'example.plugin',
+      scopeId: 'group',
+      identityId: 'identity-1',
+      updatedKeys: ['defaultCloseMinutes']
+    });
+    await expect(manager.resolveConfig('example.plugin', 'group', 'user@c.us')).resolves.toMatchObject({
+      config: {
+        authMode: 'api_key',
+        defaultCloseMinutes: 15
+      }
+    });
+    expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        actorIdentityId: 'identity-admin',
+        scopeId: 'group',
+        action: 'plugin.identity_config.updated'
+      })
+    }));
   });
 
   it('shows direct and effective config in plugin status', async () => {
@@ -200,6 +431,8 @@ describe('PluginManager', () => {
 function createDb(input: {
   scopes: Record<string, string | null>;
   pluginInstances: Array<{ pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> }>;
+  identities?: Array<{ id: string; wid: string }> | undefined;
+  pluginIdentityConfigs?: Array<{ pluginId: string; identityId: string; scopeId: string | null; configJson: Record<string, unknown> }> | undefined;
   groups?: Array<{
     id: string;
     chatId: string;
@@ -211,6 +444,11 @@ function createDb(input: {
   __groups: NonNullable<Parameters<typeof createDb>[0]['groups']>;
 } {
   const groups = input.groups ?? [];
+  const identities = [...(input.identities ?? [])];
+  const pluginIdentityConfigs = (input.pluginIdentityConfigs ?? []).map((config, index) => ({
+    id: `plugin-identity-config-${index}`,
+    ...config
+  }));
   return {
     __groups: groups,
     scope: {
@@ -233,6 +471,116 @@ function createDb(input: {
         input.pluginInstances.filter((instance) => instance.pluginId === where.pluginId && where.scopeId.in.includes(instance.scopeId))
       )
     },
+    pluginIdentityConfig: {
+      findFirst: vi.fn(async ({ where }: {
+        where: {
+          pluginId: string;
+          identityId: string;
+          scopeId: string | null;
+        };
+      }) =>
+        pluginIdentityConfigs.find((config) =>
+          config.pluginId === where.pluginId &&
+          config.identityId === where.identityId &&
+          config.scopeId === where.scopeId
+        ) ?? null
+      ),
+      findMany: vi.fn(async ({ where }: {
+        where: {
+          pluginId: string;
+          identityId: string;
+          OR: Array<{ scopeId: string | null }>;
+        };
+      }) => {
+        const scopeIds = where.OR.map((condition) => condition.scopeId);
+        return pluginIdentityConfigs.filter((config) =>
+          config.pluginId === where.pluginId &&
+          config.identityId === where.identityId &&
+          scopeIds.includes(config.scopeId)
+        );
+      }),
+      upsert: vi.fn(async ({ where, create, update }: {
+        where: { pluginId_identityId_scopeId: { pluginId: string; identityId: string; scopeId: string } };
+        create: { pluginId: string; identityId: string; scopeId: string; configJson: Record<string, unknown> };
+        update: { configJson: Record<string, unknown> };
+      }) => {
+        const key = where.pluginId_identityId_scopeId;
+        const existing = pluginIdentityConfigs.find((config) =>
+          config.pluginId === key.pluginId &&
+          config.identityId === key.identityId &&
+          config.scopeId === key.scopeId
+        );
+        if (existing) {
+          existing.configJson = update.configJson;
+          return existing;
+        }
+        const record = {
+          id: `plugin-identity-config-${pluginIdentityConfigs.length}`,
+          ...create
+        };
+        pluginIdentityConfigs.push(record);
+        return record;
+      }),
+      update: vi.fn(async ({ where, data }: {
+        where: { id: string };
+        data: { configJson: Record<string, unknown> };
+      }) => {
+        const existing = pluginIdentityConfigs.find((config) => config.id === where.id);
+        if (!existing) {
+          throw new Error(`missing plugin identity config ${where.id}`);
+        }
+        existing.configJson = data.configJson;
+        return existing;
+      }),
+      deleteMany: vi.fn(async ({ where }: {
+        where: { pluginId: string; identityId: string; scopeId: string };
+      }) => {
+        const before = pluginIdentityConfigs.length;
+        for (let index = pluginIdentityConfigs.length - 1; index >= 0; index -= 1) {
+          const config = pluginIdentityConfigs[index];
+          if (!config) {
+            continue;
+          }
+          if (
+            config.pluginId === where.pluginId &&
+            config.identityId === where.identityId &&
+            config.scopeId === where.scopeId
+          ) {
+            pluginIdentityConfigs.splice(index, 1);
+          }
+        }
+        return { count: before - pluginIdentityConfigs.length };
+      })
+    },
+    waIdentity: {
+      findUnique: vi.fn(async ({ where }: { where: { wid: string } }) =>
+        identities.find((identity) => identity.wid === where.wid) ?? null
+      ),
+      findFirst: vi.fn(async ({ where }: { where: { wid: { in: string[] } } }) =>
+        identities.find((identity) => where.wid.in.includes(identity.wid)) ?? null
+      ),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        const existing = identities.find((identity) => identity.id === where.id);
+        if (!existing) {
+          throw new Error(`missing identity ${where.id}`);
+        }
+        Object.assign(existing, data);
+        return existing;
+      }),
+      create: vi.fn(async ({ data }: { data: { wid: string; displayName?: string | null } }) => {
+        const identity = {
+          id: `identity-${identities.length + 1}`,
+          wid: data.wid
+        };
+        identities.push(identity);
+        return identity;
+      })
+    },
+    waIdentityAlias: {
+      findUnique: vi.fn(async () => null),
+      findFirst: vi.fn(async () => null),
+      upsert: vi.fn(async () => ({}))
+    },
     scopeGroup: {
       findMany: vi.fn(async ({ where }: { where: { scopeId: string } }) =>
         groups
@@ -254,6 +602,9 @@ function createDb(input: {
             }
           : null;
       })
+    },
+    auditLog: {
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data)
     }
   } as unknown as PrismaClient & { __groups: typeof groups };
 }

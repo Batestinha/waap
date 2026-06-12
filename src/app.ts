@@ -211,13 +211,13 @@ async function main(): Promise<void> {
       manifest: plugin.manifest,
       dataStore,
       ephemeralStore: pluginEphemeralStores.create(pluginId),
-      configFor: async (scopeId) => (await pluginManager.resolveConfig(pluginId, scopeId)).config,
+      configFor: async (scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
       enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId),
       catalog: {
         listManifests: () => loadedPluginManifests,
         enabledFor: (candidatePluginId, scopeId) => pluginManager.isEnabled(candidatePluginId, scopeId),
-        configFor: async (candidatePluginId, scopeId) =>
-          (await pluginManager.resolveConfig(candidatePluginId, scopeId)).config
+        configFor: async (candidatePluginId, scopeId, actorWid) =>
+          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
       },
       botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
       explainPermission: (input) => pluginPolicy.explain(input),
@@ -225,6 +225,10 @@ async function main(): Promise<void> {
         const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
         await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
       },
+      configureIdentity: (scopeId, targetWid, patch, actorWid) =>
+        pluginManager.configureIdentity(pluginId, scopeId, targetWid, patch, actorWid),
+      unsetIdentityConfig: (scopeId, targetWid, key, actorWid) =>
+        pluginManager.unsetIdentityConfig(pluginId, scopeId, targetWid, key, actorWid),
       enqueuePluginJob: (input) => enqueuePluginJob(queue, {
         pluginId,
         ...input

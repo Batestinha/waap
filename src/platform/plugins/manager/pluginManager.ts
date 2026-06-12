@@ -17,6 +17,7 @@ import { PrismaAuditLogger } from '../../../audit/auditLog';
 import { IdentityRepository } from '../../../core/ownerManager/identityRepository';
 import { logger as defaultLogger } from '../../../logger';
 import type { BotPlugin, PluginLifecycleContext } from '../types';
+import type { PluginIdentityConfigMutationResult } from '../runtime/pluginRuntimeContext';
 import { satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import {
@@ -53,6 +54,14 @@ type ScopeConfigEntry = {
   scopeId: string;
   config: Record<string, unknown>;
 };
+
+type IdentityConfigEntry = {
+  identityId: string;
+  scopeId: string | null;
+  config: Record<string, unknown>;
+};
+
+type ConfigEntry = ScopeConfigEntry | IdentityConfigEntry;
 
 export interface PluginManagerOptions {
   installDir?: string | undefined;
@@ -384,6 +393,153 @@ export class PluginManager {
     });
   }
 
+  async configureIdentity(
+    pluginId: string,
+    scopeId: string,
+    targetWid: string,
+    config: Record<string, unknown>,
+    actorWid: string
+  ): Promise<PluginIdentityConfigMutationResult> {
+    const manifest = this.getManifest(pluginId);
+    if (!manifest) {
+      return { kind: 'unknown-plugin', pluginId };
+    }
+    const knownKeys = manifestConfigKeys(manifest);
+    for (const key of Object.keys(config)) {
+      if (knownKeys.length > 0 && !knownKeys.includes(key)) {
+        return { kind: 'unknown-key', pluginId, key, knownKeys };
+      }
+    }
+
+    const target = await this.identities.ensureIdentity(targetWid);
+    const current = await this.db.pluginIdentityConfig.findFirst({
+      where: { pluginId, identityId: target.id, scopeId }
+    });
+    const currentConfig = asConfigRecord(current?.configJson);
+    const nextConfig = { ...currentConfig, ...config };
+    const validation = await this.validateEffectiveIdentityConfig(manifest, pluginId, scopeId, target.id, nextConfig);
+    if (!validation.ok) {
+      return { kind: 'invalid-config', pluginId, reason: validation.reason };
+    }
+
+    await this.db.pluginIdentityConfig.upsert({
+      where: {
+        pluginId_identityId_scopeId: {
+          pluginId,
+          identityId: target.id,
+          scopeId
+        }
+      },
+      create: {
+        pluginId,
+        identityId: target.id,
+        scopeId,
+        configJson: nextConfig as Prisma.InputJsonObject
+      },
+      update: {
+        configJson: nextConfig as Prisma.InputJsonObject
+      }
+    });
+    await this.auditPluginIdentityConfigMutation({
+      actorWid,
+      scopeId,
+      action: 'plugin.identity_config.updated',
+      pluginId,
+      targetIdentityId: target.id,
+      targetJson: {
+        pluginId,
+        scopeId,
+        identityId: target.id,
+        updatedKeys: Object.keys(config),
+        sensitiveKeysUpdated: Object.keys(config).filter(isSensitiveConfigKey)
+      }
+    });
+    return {
+      kind: 'updated',
+      pluginId,
+      scopeId,
+      identityId: target.id,
+      updatedKeys: Object.keys(config),
+      removedKeys: 0
+    };
+  }
+
+  async unsetIdentityConfig(
+    pluginId: string,
+    scopeId: string,
+    targetWid: string,
+    key: string,
+    actorWid: string
+  ): Promise<PluginIdentityConfigMutationResult> {
+    const manifest = this.getManifest(pluginId);
+    if (!manifest) {
+      return { kind: 'unknown-plugin', pluginId };
+    }
+    const knownKeys = manifestConfigKeys(manifest);
+    if (knownKeys.length > 0 && !knownKeys.includes(key)) {
+      return { kind: 'unknown-key', pluginId, key, knownKeys };
+    }
+
+    const target = await this.identities.ensureIdentity(targetWid);
+    const current = await this.db.pluginIdentityConfig.findFirst({
+      where: { pluginId, identityId: target.id, scopeId }
+    });
+    const currentConfig = asConfigRecord(current?.configJson);
+    if (!Object.hasOwn(currentConfig, key)) {
+      return {
+        kind: 'noop',
+        reason: 'key-not-set',
+        pluginId,
+        scopeId,
+        identityId: target.id,
+        key,
+        removedKeys: 0
+      };
+    }
+
+    const nextConfig = { ...currentConfig };
+    delete nextConfig[key];
+    const validation = await this.validateEffectiveIdentityConfig(manifest, pluginId, scopeId, target.id, nextConfig);
+    if (!validation.ok) {
+      return { kind: 'invalid-config', pluginId, reason: validation.reason };
+    }
+
+    if (Object.keys(nextConfig).length === 0) {
+      await this.db.pluginIdentityConfig.deleteMany({
+        where: { pluginId, identityId: target.id, scopeId }
+      });
+    } else if (current) {
+      await this.db.pluginIdentityConfig.update({
+        where: { id: current.id },
+        data: { configJson: nextConfig as Prisma.InputJsonObject }
+      });
+    }
+    await this.auditPluginIdentityConfigMutation({
+      actorWid,
+      scopeId,
+      action: 'plugin.identity_config.unset',
+      pluginId,
+      targetIdentityId: target.id,
+      targetJson: {
+        pluginId,
+        scopeId,
+        identityId: target.id,
+        removedKey: key,
+        removedKeys: 1,
+        sensitiveKey: isSensitiveConfigKey(key)
+      }
+    });
+    return {
+      kind: 'updated',
+      pluginId,
+      scopeId,
+      identityId: target.id,
+      updatedKeys: [],
+      removedKeys: 1,
+      removedKey: key
+    };
+  }
+
   async unsetConfig(pluginId: string, scopeId: string, key: string, actorWid: string): Promise<PluginConfigMutationResult> {
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
@@ -518,7 +674,7 @@ export class PluginManager {
     return lines.join('\n');
   }
 
-  async resolveConfig(pluginId: string, scopeId: string): Promise<{ config: Record<string, unknown>; sources: ScopeConfigEntry[] }> {
+  async resolveConfig(pluginId: string, scopeId: string, actorWid?: string | undefined): Promise<{ config: Record<string, unknown>; sources: ConfigEntry[] }> {
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
       throw new Error(`Unknown plugin: ${pluginId}`);
@@ -531,7 +687,7 @@ export class PluginManager {
       }
     });
     const byScope = new Map(instances.map((instance) => [instance.scopeId, asConfigRecord(instance.configJson)]));
-    const sources: ScopeConfigEntry[] = [];
+    const sources: ConfigEntry[] = [];
     const merged: Record<string, unknown> = {};
 
     for (const inheritedScopeId of scopeIds) {
@@ -541,6 +697,34 @@ export class PluginManager {
       }
       Object.assign(merged, config);
       sources.push({ scopeId: inheritedScopeId, config });
+    }
+
+    if (actorWid) {
+      const identity = await this.identities.findByWid(actorWid);
+      if (identity) {
+        const identityConfigs = await this.db.pluginIdentityConfig.findMany({
+          where: {
+            pluginId,
+            identityId: identity.id,
+            OR: [
+              { scopeId: null },
+              { scopeId }
+            ]
+          }
+        });
+        const userWide = identityConfigs.find((config) => config.scopeId === null);
+        if (userWide) {
+          const config = asConfigRecord(userWide.configJson);
+          Object.assign(merged, config);
+          sources.push({ identityId: identity.id, scopeId: null, config });
+        }
+        const scoped = identityConfigs.find((config) => config.scopeId === scopeId);
+        if (scoped) {
+          const config = asConfigRecord(scoped.configJson);
+          Object.assign(merged, config);
+          sources.push({ identityId: identity.id, scopeId, config });
+        }
+      }
     }
 
     return {
@@ -1118,6 +1302,49 @@ export class PluginManager {
     }
   }
 
+  private async validateEffectiveIdentityConfig(
+    manifest: PluginManifest,
+    pluginId: string,
+    scopeId: string,
+    identityId: string,
+    scopedIdentityConfig: Record<string, unknown>
+  ): Promise<{ ok: true } | { ok: false; reason: string }> {
+    try {
+      const scopeIds = await this.scopeLineage(scopeId);
+      const instances = await this.db.pluginInstance.findMany({
+        where: {
+          pluginId,
+          scopeId: { in: scopeIds }
+        }
+      });
+      const byScope = new Map(instances.map((instance) => [instance.scopeId, asConfigRecord(instance.configJson)]));
+      const merged: Record<string, unknown> = {};
+      for (const inheritedScopeId of scopeIds) {
+        Object.assign(merged, byScope.get(inheritedScopeId) ?? {});
+      }
+
+      const identityConfigs = await this.db.pluginIdentityConfig.findMany({
+        where: {
+          pluginId,
+          identityId,
+          OR: [
+            { scopeId: null },
+            { scopeId }
+          ]
+        }
+      });
+      const userWide = identityConfigs.find((config) => config.scopeId === null);
+      if (userWide) {
+        Object.assign(merged, asConfigRecord(userWide.configJson));
+      }
+      Object.assign(merged, scopedIdentityConfig);
+      manifest.configSchema.parse(merged);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   private async auditPluginConfigMutation(input: {
     actorWid: string;
     scopeId: string;
@@ -1131,6 +1358,26 @@ export class PluginManager {
       scopeId: input.scopeId,
       action: input.action,
       targetJson: input.targetJson
+    });
+  }
+
+  private async auditPluginIdentityConfigMutation(input: {
+    actorWid: string;
+    scopeId: string;
+    action: string;
+    pluginId: string;
+    targetIdentityId: string;
+    targetJson: Record<string, unknown>;
+  }): Promise<void> {
+    const actor = await this.identities.ensureIdentity(input.actorWid);
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      scopeId: input.scopeId,
+      action: input.action,
+      targetJson: input.targetJson,
+      metadataJson: {
+        targetIdentityId: input.targetIdentityId
+      }
     });
   }
 

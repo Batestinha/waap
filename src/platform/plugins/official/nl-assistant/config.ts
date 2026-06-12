@@ -1,5 +1,13 @@
 import { z } from 'zod';
 
+export const assistantQuotaConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  mode: z.enum(['enforce', 'audit']).default('enforce'),
+  accountDailyLimit: z.number().int().min(0).max(1_000_000).default(20),
+  accountMonthlyLimit: z.number().int().min(0).max(10_000_000).default(500),
+  scopeDailyLimit: z.number().int().min(0).max(1_000_000).nullable().default(200)
+}).strict();
+
 export const assistantConfigSchema = z.object({
   enabled: z.boolean().default(false),
   respondToMentions: z.boolean().default(true),
@@ -14,12 +22,14 @@ export const assistantConfigSchema = z.object({
     endpoint: z.string().url().default('https://api.openai.com/v1/responses')
   }).default({}),
   maxQuestionLength: z.number().int().positive().max(4000).default(800),
+  quota: assistantQuotaConfigSchema.default({}),
   audit: z.object({
     storeQuestionText: z.boolean().default(false)
   }).default({})
 }).strict();
 
 export type AssistantConfig = z.infer<typeof assistantConfigSchema>;
+export type AssistantQuotaConfig = z.infer<typeof assistantQuotaConfigSchema>;
 
 export function parseAssistantConfig(input: unknown): AssistantConfig {
   return assistantConfigSchema.parse(input);

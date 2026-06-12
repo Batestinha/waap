@@ -18,7 +18,7 @@ import {
 export function createOnboardingHooks(context: PluginRuntimeContext): PluginRuntimeHooks {
   return {
     async onParticipantChange(event) {
-      const config = parseOnboardingConfig(await context.configFor(event.scopeId));
+      const config = parseOnboardingConfig(await context.configFor(event.scopeId, event.actorWid));
       if (!config.enabled || !event.groupWid) {
         return;
       }
@@ -100,7 +100,7 @@ export function createOnboardingHooks(context: PluginRuntimeContext): PluginRunt
     },
 
     async onMessage(event) {
-      const config = parseOnboardingConfig(await context.configFor(event.scopeId));
+      const config = parseOnboardingConfig(await context.configFor(event.scopeId, event.actorWid));
       if (!config.enabled || !event.groupWid) {
         return;
       }

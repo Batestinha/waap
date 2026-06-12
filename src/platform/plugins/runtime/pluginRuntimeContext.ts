@@ -14,10 +14,33 @@ export interface PluginPermissionExplanation {
   reasons: string[];
 }
 
+export type PluginIdentityConfigMutationResult =
+  | { kind: 'unknown-plugin'; pluginId: string }
+  | { kind: 'unknown-key'; pluginId: string; key: string; knownKeys: string[] }
+  | { kind: 'invalid-config'; pluginId: string; reason: string }
+  | {
+      kind: 'noop';
+      reason: 'key-not-set' | 'already-default';
+      pluginId: string;
+      scopeId: string;
+      identityId: string;
+      key?: string | undefined;
+      removedKeys: number;
+    }
+  | {
+      kind: 'updated';
+      pluginId: string;
+      scopeId: string;
+      identityId: string;
+      updatedKeys: string[];
+      removedKeys: number;
+      removedKey?: string | undefined;
+    };
+
 export interface PluginRuntimeCatalog {
   listManifests(): PluginManifest[];
   enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
-  configFor(pluginId: string, scopeId: string): Promise<Record<string, unknown>>;
+  configFor(pluginId: string, scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
 }
 
 export interface PluginRuntimeContext {
@@ -30,7 +53,7 @@ export interface PluginRuntimeContext {
   queue: BotJobQueue;
   i18n: I18nService;
 
-  configFor(scopeId: string): Promise<Record<string, unknown>>;
+  configFor(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor(scopeId: string): Promise<boolean>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;

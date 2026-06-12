@@ -11,8 +11,10 @@ export interface OfficialPluginCommandRuntime {
   manifest: PluginManifest;
   dataStore: PluginDataStore;
   ephemeralStore: PluginEphemeralStore;
-  configFor(scopeId: string): Promise<Record<string, unknown>>;
+  configFor(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
   setConfig(scopeId: string, config: Record<string, unknown>): Promise<void>;
+  configureIdentity?: NonNullable<PluginCommandContext['configureIdentity']> | undefined;
+  unsetIdentityConfig?: NonNullable<PluginCommandContext['unsetIdentityConfig']> | undefined;
   enqueuePluginJob: NonNullable<PluginCommandContext['enqueuePluginJob']>;
 }
 
@@ -35,6 +37,8 @@ export function requireOfficialCommandRuntime(context: PluginCommandContext): Of
     ephemeralStore: context.ephemeralStore,
     configFor: context.configFor,
     setConfig: context.setConfig,
+    ...(context.configureIdentity ? { configureIdentity: context.configureIdentity } : {}),
+    ...(context.unsetIdentityConfig ? { unsetIdentityConfig: context.unsetIdentityConfig } : {}),
     enqueuePluginJob: context.enqueuePluginJob
   };
 }
