@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -156,6 +156,13 @@ describe('control panel', () => {
         installed: 0
       }
     });
+  });
+
+  it('wires manifest-driven navigation to page ids', () => {
+    const app = readFileSync(path.resolve('public/control-panel/app.js'), 'utf8');
+
+    expect(app).toContain('location.hash = page.id;');
+    expect(app).not.toContain('location.hash = id;');
   });
 });
 

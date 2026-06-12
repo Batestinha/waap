@@ -63,7 +63,7 @@ function renderNav() {
     button.textContent = page.navLabel;
     button.dataset.page = page.id;
     button.addEventListener('click', () => {
-      location.hash = id;
+      location.hash = page.id;
     });
     nodes.nav.append(button);
   }
