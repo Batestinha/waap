@@ -1,0 +1,184 @@
+import type { EnrollmentStatus, ManagementMode, OutboxStatus, PluginTrustLevel } from '@prisma/client';
+
+export interface ControlPanelConfig {
+  host: string;
+  port: number;
+  publicOrigin: string;
+  remoteEnabled: boolean;
+  requireAuth: boolean;
+  adminToken?: string | undefined;
+  sessionSecret: string;
+  allowedOrigins: string[];
+  openBrowser: boolean;
+  maxBodyBytes: number;
+  repoRoot: string;
+  exampleEnvPath: string;
+  logLimit: number;
+  stopTimeoutMs: {
+    graceful: number;
+    terminate: number;
+    kill: number;
+  };
+}
+
+export interface BotInstanceSettings {
+  enableWhatsappRuntime: boolean;
+  waLinkMethod: 'pairing_code' | 'qr';
+  waPairingPhoneNumber: string;
+  waPairingCodeShowNotification: boolean;
+  waPairingCodeIntervalMs: number;
+  envExists: boolean;
+}
+
+export interface CreateBotInstanceInput {
+  botInstanceId: string;
+  envFile?: string | undefined;
+  appPort: number;
+  appBaseUrl?: string | undefined;
+  waLocalAuthPath?: string | undefined;
+  settings: Omit<BotInstanceSettings, 'envExists'>;
+}
+
+export interface BotRuntimeState {
+  running: boolean;
+  managed: boolean;
+  external: ExternalBotState | null;
+  pid: number | null;
+  task: string | null;
+  startedAt: string | null;
+  exit: ManagedExitState | null;
+}
+
+export interface ExternalBotState {
+  source: 'pid-file' | 'health';
+  pid: number | null;
+  port: number;
+  message: string;
+}
+
+export interface ManagedExitState {
+  task: string;
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  exitedAt: string;
+  reason?: string | undefined;
+}
+
+export interface BotInstanceMetadata {
+  envFile: string;
+  envPath: string;
+  botInstanceId: string;
+  safeInstanceId: string;
+  appPort: number;
+  appBaseUrl: string;
+  logPath: string;
+  pidPath: string;
+}
+
+export interface BotInstanceState extends BotInstanceMetadata {
+  settings: BotInstanceSettings;
+  bot: BotRuntimeState;
+  logs: string;
+}
+
+export interface LauncherState {
+  selectedEnvFile: string;
+  selectedInstance?: BotInstanceState | undefined;
+  instances: BotInstanceState[];
+  launcher: {
+    host: string;
+    port: number;
+    publicOrigin: string;
+    remoteEnabled: boolean;
+    requireAuth: boolean;
+    logs: string;
+  };
+}
+
+export interface PanelOverview {
+  generatedAt: string;
+  instances: {
+    total: number;
+    running: number;
+    whatsappRuntimeEnabled: number;
+  };
+  groups: {
+    total: number;
+    byEnrollmentStatus: Record<EnrollmentStatus, number>;
+    byManagementMode: Record<ManagementMode, number>;
+  };
+  plugins: {
+    installed: number;
+    enabledInstances: number;
+    trust: Partial<Record<PluginTrustLevel, number>>;
+  };
+  outbox: {
+    byStatus: Record<OutboxStatus, number>;
+  };
+  recentAuditCount: number;
+}
+
+export interface PanelCommandSummary {
+  command: string;
+  namespace: string;
+  subcommand: string;
+  plane: string;
+  mutation: string;
+  dangerous: boolean;
+  permission?: string | undefined;
+  requiredAccessPlane?: string | undefined;
+  auditAction?: string | undefined;
+  usage?: string | undefined;
+  familyKey?: string | undefined;
+  descriptionKey?: string | undefined;
+}
+
+export interface ControlPanelManifest {
+  generatedAt: string;
+  product: {
+    name: string;
+    version: string;
+  };
+  remote: {
+    enabled: boolean;
+    mode: 'local' | 'private';
+  };
+  modules: ControlPanelModuleManifest[];
+}
+
+export interface ControlPanelModuleManifest {
+  id: string;
+  title: string;
+  description: string;
+  navOrder: number;
+  permissions: string[];
+  pages: ControlPanelPageDescriptor[];
+}
+
+export interface ControlPanelPageDescriptor {
+  id: string;
+  title: string;
+  navLabel: string;
+  description: string;
+  path: string;
+  apiPath: string;
+  renderer: ControlPanelPageRenderer;
+  order: number;
+  mutation?: 'none' | 'cache' | 'durable' | undefined;
+  dangerous?: boolean | undefined;
+  permission?: string | undefined;
+}
+
+export type ControlPanelPageRenderer =
+  | 'overview'
+  | 'instances'
+  | 'groups'
+  | 'scopes'
+  | 'plugins'
+  | 'permissions'
+  | 'audit'
+  | 'outbox'
+  | 'settings'
+  | 'language'
+  | 'commands'
+  | 'chat';

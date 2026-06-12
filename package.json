@@ -13,7 +13,7 @@
     "backup": "node scripts/backup.mjs",
     "backup:scheduler": "node scripts/backup-scheduler.mjs",
     "bot:open-settings": "node scripts/open-bot-settings.mjs",
-    "bot:settings": "node scripts/bot-settings-ui.mjs",
+    "bot:settings": "tsx src/tools/controlPanel.ts",
     "dev": "tsx src/app.ts",
     "deps:update": "node scripts/update-dependencies.mjs",
     "deps:update:scheduler": "node scripts/dependency-update-scheduler.mjs",

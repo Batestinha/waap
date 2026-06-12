@@ -1,0 +1,132 @@
+import { createReadStream, existsSync } from 'node:fs';
+import path from 'node:path';
+import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import type { ControlPanelConfig } from './types';
+import { ControlPanelAuth } from './auth';
+import { ControlPanelInstanceService } from './instanceService';
+import { ControlPanelOperationsService } from './operationsService';
+import { ControlPanelModuleRegistry } from './moduleRegistry';
+
+const authSessionSchema = z.object({
+  token: z.string().min(1)
+});
+
+export interface ControlPanelServerDeps {
+  config: ControlPanelConfig;
+  auth: ControlPanelAuth;
+  instances: ControlPanelInstanceService;
+  operations: ControlPanelOperationsService;
+  registry: ControlPanelModuleRegistry;
+}
+
+export function createControlPanelServer(deps: ControlPanelServerDeps): FastifyInstance {
+  const server = fastify({
+    logger: false,
+    bodyLimit: deps.config.maxBodyBytes
+  });
+  const staticRoot = path.join(deps.config.repoRoot, 'public', 'control-panel');
+
+  server.addHook('onRequest', async (request, reply) => {
+    assertTrustedOrigin(request, deps.config);
+    if (!request.url.startsWith('/api/')) {
+      return;
+    }
+    if (
+      request.url === '/api/v1/auth/status' ||
+      request.url === '/api/v1/auth/session' ||
+      request.url === '/api/v1/panel/manifest' ||
+      request.url === '/api/settings' ||
+      request.url === '/api/v1/health'
+    ) {
+      return;
+    }
+    try {
+      deps.auth.requireRequest(request);
+    } catch {
+      reply.code(401).send({ error: 'Authentication required.' });
+    }
+  });
+
+  server.setErrorHandler((error: FastifyError, _request, reply) => {
+    const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : 400;
+    reply.code(statusCode).send({ error: error.message });
+  });
+
+  server.get('/health', async () => ({ ok: true, service: 'control-panel' }));
+  server.get('/api/v1/health', async () => ({ ok: true, service: 'control-panel' }));
+  server.get('/api/settings', async () => deps.instances.launcherState());
+  server.get('/api/v1/panel/manifest', async () => deps.registry.manifest(deps.config));
+
+  server.get('/api/v1/auth/status', async () => deps.auth.authStatus());
+  server.post('/api/v1/auth/session', async (request, reply) => {
+    const body = authSessionSchema.parse(request.body);
+    const sessionId = deps.auth.createSession(body.token);
+    deps.auth.setSessionCookie(reply, sessionId);
+    return { ok: true };
+  });
+  server.delete('/api/v1/auth/session', async (request, reply) => {
+    deps.auth.logout(request);
+    deps.auth.clearSessionCookie(reply);
+    return { ok: true };
+  });
+
+  deps.registry.registerRoutes(server, {
+    config: deps.config,
+    instances: deps.instances,
+    operations: deps.operations
+  });
+
+  server.get('/', async (_request, reply) => sendStatic(reply, staticRoot, 'index.html'));
+  server.get('/:asset', async (request, reply) => {
+    const params = request.params as { asset?: string | undefined };
+    const asset = params.asset || 'index.html';
+    if (!/^[A-Za-z0-9_.-]+$/.test(asset)) {
+      reply.code(404).send('Not found');
+      return;
+    }
+    return sendStatic(reply, staticRoot, asset);
+  });
+
+  return server;
+}
+
+function sendStatic(reply: FastifyReply, root: string, asset: string): void {
+  const filePath = path.join(root, asset);
+  if (!filePath.startsWith(root) || !existsSync(filePath)) {
+    reply.code(404).send('Not found');
+    return;
+  }
+  reply.header('Cache-Control', asset === 'index.html' ? 'no-store' : 'public, max-age=300');
+  reply.type(contentType(asset));
+  reply.send(createReadStream(filePath));
+}
+
+function contentType(asset: string): string {
+  if (asset.endsWith('.html')) {
+    return 'text/html; charset=utf-8';
+  }
+  if (asset.endsWith('.css')) {
+    return 'text/css; charset=utf-8';
+  }
+  if (asset.endsWith('.js')) {
+    return 'text/javascript; charset=utf-8';
+  }
+  if (asset.endsWith('.json')) {
+    return 'application/json; charset=utf-8';
+  }
+  return 'application/octet-stream';
+}
+
+function assertTrustedOrigin(request: FastifyRequest, config: ControlPanelConfig): void {
+  if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') {
+    return;
+  }
+  const origin = request.headers.origin;
+  if (!origin) {
+    return;
+  }
+  if (!config.allowedOrigins.includes(origin)) {
+    throw new Error(`Untrusted request origin: ${origin}`);
+  }
+}

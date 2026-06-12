@@ -46,7 +46,8 @@ if (runningState) {
     }
   }
 } else {
-  settingsUi = spawn(process.execPath, ['scripts/bot-settings-ui.mjs'], {
+  const tsx = process.platform === 'win32' ? 'tsx.cmd' : 'tsx';
+  settingsUi = spawn(path.join(repoRoot, 'node_modules', '.bin', tsx), ['src/tools/controlPanel.ts'], {
     cwd: repoRoot,
     env: { ...process.env, BOT_ENV_FILE: metadata.envFile, NO_OPEN: '1' },
     stdio: 'inherit'

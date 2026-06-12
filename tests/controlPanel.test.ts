@@ -1,0 +1,111 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assertAllowedBind, loadControlPanelConfig } from '../src/core/controlPanel/config';
+import { ControlPanelAuth } from '../src/core/controlPanel/auth';
+import { createDefaultControlPanelModules } from '../src/core/controlPanel/defaultModules';
+import { ControlPanelModuleRegistry } from '../src/core/controlPanel/moduleRegistry';
+import { createControlPanelServer } from '../src/core/controlPanel/server';
+
+const tempDirs: string[] = [];
+
+describe('control panel', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('defaults to loopback and refuses private-interface bind unless remote mode is enabled', () => {
+    expect(() => assertAllowedBind({ host: '127.0.0.1', remoteEnabled: false })).not.toThrow();
+    expect(() => assertAllowedBind({ host: '192.168.10.20', remoteEnabled: false })).toThrow(
+      'PANEL_REMOTE_ENABLED=true'
+    );
+    expect(() => assertAllowedBind({ host: '192.168.10.20', remoteEnabled: true })).not.toThrow();
+  });
+
+  it('refuses broad remote binds unless explicitly allowed', () => {
+    expect(() => assertAllowedBind({ host: '0.0.0.0', remoteEnabled: true })).toThrow('all interfaces');
+
+    vi.stubEnv('PANEL_ALLOW_BROAD_BIND', 'true');
+    expect(() => assertAllowedBind({ host: '0.0.0.0', remoteEnabled: true })).not.toThrow();
+  });
+
+  it('requires a configured admin token for private remote mode', () => {
+    const repoRoot = makeTempDir();
+
+    expect(() =>
+      loadControlPanelConfig({
+        repoRoot,
+        env: {
+          PANEL_HOST: '192.168.10.20',
+          PANEL_REMOTE_ENABLED: 'true',
+          PANEL_AUTH_REQUIRED: 'true'
+        } as NodeJS.ProcessEnv
+      })
+    ).toThrow('PANEL_ADMIN_TOKEN is required');
+  });
+
+  it('builds a manifest from registered modules', () => {
+    const repoRoot = makeTempDir();
+    const config = loadControlPanelConfig({ repoRoot, env: { PANEL_HOST: '127.0.0.1' } as NodeJS.ProcessEnv });
+    const registry = new ControlPanelModuleRegistry(createDefaultControlPanelModules());
+    const manifest = registry.manifest(config);
+
+    expect(manifest.remote.mode).toBe('local');
+    expect(manifest.modules.map((module) => module.id)).toContain('instances');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
+      'overview',
+      'instances',
+      'groups',
+      'scopes',
+      'plugins',
+      'permissions',
+      'audit',
+      'outbox',
+      'settings',
+      'language',
+      'commands',
+      'chat'
+    ]);
+  });
+
+  it('serves the panel manifest without an authenticated session', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadControlPanelConfig({
+      repoRoot,
+      env: {
+        PANEL_HOST: '127.0.0.1',
+        PANEL_AUTH_REQUIRED: 'true'
+      } as NodeJS.ProcessEnv
+    });
+    const registry = new ControlPanelModuleRegistry(createDefaultControlPanelModules());
+    const server = createControlPanelServer({
+      config,
+      auth: new ControlPanelAuth(config),
+      registry,
+      instances: { launcherState: vi.fn() } as never,
+      operations: {} as never
+    });
+
+    const response = await server.inject({ method: 'GET', url: '/api/v1/panel/manifest' });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      product: { name: 'WA Bot Control Panel' },
+      modules: expect.arrayContaining([
+        expect.objectContaining({ id: 'instances' })
+      ])
+    });
+  });
+});
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wa-control-panel-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
