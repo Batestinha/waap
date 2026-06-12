@@ -28,7 +28,7 @@ The repository has a deliberate split:
 - `src/core`: bot infrastructure that every deployment needs, including owner/subowner management, identity aliases, access planes, RBAC, group/scope enrollment, plugin enablement, command routing, flows, jobs, outbox, and audit logging.
 - `src/platform/plugins`: plugin framework, registry, lifecycle manager, event runtime, controlled actions, and plugin job support. This repository ships with no operational plugins enabled by default.
 
-Plugins export a `BotPlugin` with a manifest, optional command registration, and optional runtime event hooks. Bundled first-party plugins are assembled in `src/platform/plugins/registry.ts`; installed runtime plugins are discovered from persisted `PluginInstallation` records after package and trust checks. See `docs/plugin-runtime-v0.2.md` for the event/action/job model.
+Plugins export a `BotPlugin` with a manifest, optional command registration, and optional runtime event hooks. Bundled first-party plugins are assembled in `src/platform/plugins/registry.ts`; installed runtime plugins are discovered from persisted `PluginInstallation` records after package and trust checks. See `docs/plugin-runtime-v0.2.md` for the event/action/job model and `docs/official-plugins.md` for the bundled moderation, onboarding, scheduler, and insights plugins.
 
 ## Clean Setup
 

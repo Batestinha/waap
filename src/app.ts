@@ -26,7 +26,7 @@ import { AuditService, registerAuditCommands } from './core/audit';
 import { OpsService, registerOpsCommands } from './core/ops';
 import { PluginManager } from './platform/plugins/manager/pluginManager';
 import { registerPluginCommands } from './platform/plugins/manager/commands';
-import { DEFAULT_PLUGINS } from './platform/plugins/registry';
+import { BUNDLED_PLUGINS } from './platform/plugins/registry';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from './platform/plugins/manager/pluginConfig';
 import { PluginRuntimeLoader } from './platform/plugins/manager/pluginRuntimeLoader';
 import { PluginActionExecutor } from './platform/plugins/runtime/pluginActionExecutor';
@@ -63,7 +63,7 @@ async function main(): Promise<void> {
   await i18n.loadInstalledLanguagePacks();
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
-    bundledPlugins: DEFAULT_PLUGINS,
+    bundledPlugins: BUNDLED_PLUGINS,
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
   const loadedPlugins = pluginRuntime.plugins;

@@ -1,0 +1,38 @@
+import { z } from 'zod';
+
+export const onboardingConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  welcome: z.object({
+    enabled: z.boolean().default(true),
+    message: z.string().default('Welcome, {user}. Please read the group rules.')
+  }).default({}),
+  rules: z.object({
+    enabled: z.boolean().default(true),
+    text: z.string().default(''),
+    requireAcceptance: z.boolean().default(false),
+    acceptancePhrase: z.string().default('I agree')
+  }).default({}),
+  captcha: z.object({
+    enabled: z.boolean().default(false),
+    ttlSeconds: z.number().int().positive().default(300),
+    removeOnTimeout: z.boolean().default(false)
+  }).default({}),
+  probation: z.object({
+    enabled: z.boolean().default(false),
+    durationSeconds: z.number().int().positive().default(86_400)
+  }).default({}),
+  membershipRequests: z.object({
+    autoApprove: z.boolean().default(false),
+    autoReject: z.boolean().default(false),
+    rejectKnownBlocked: z.boolean().default(true)
+  }).default({}),
+  joinLog: z.object({
+    enabled: z.boolean().default(true)
+  }).default({})
+}).default({});
+
+export type OnboardingConfig = z.infer<typeof onboardingConfigSchema>;
+
+export function parseOnboardingConfig(value: unknown): OnboardingConfig {
+  return onboardingConfigSchema.parse(value);
+}

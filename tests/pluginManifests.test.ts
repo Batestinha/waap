@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { DEFAULT_PERMISSION_ACTIONS } from '../src/authz/permissions';
-import { PLUGIN_MANIFESTS } from '../src/platform/plugins/registry';
+import { BUNDLED_PLUGINS, PLUGIN_MANIFESTS } from '../src/platform/plugins/registry';
 import { validatePluginManifest, type PluginManifest } from '../src/platform/plugins/manifest';
 import { registerAccountCommands } from '../src/core/accountManager/commands';
 import { registerPluginCommands } from '../src/platform/plugins/manager/commands';
@@ -14,6 +14,8 @@ import { I18nService, registerLanguageCommands } from '../src/core/i18n';
 import { CommandRouter } from '../src/router/commandRouter';
 import { registerHelpCommand } from '../src/router/help';
 import { assertHelpCoverage } from '../src/router/helpCoverage';
+import { MemoryPluginEphemeralStore } from '../src/platform/plugins/runtime/pluginEphemeralStore';
+import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 
 describe('plugin manifests', () => {
   it('declares valid installed plugin IDs and commands', () => {
@@ -66,6 +68,24 @@ describe('plugin manifests', () => {
     registerScopeCommands(router, {} as never);
     registerPluginCommands(router, {} as never, {} as never);
     registerLanguageCommands(router, i18n);
+    for (const plugin of BUNDLED_PLUGINS) {
+      plugin.registerCommands?.({
+        router,
+        permissions: {} as never,
+        config: {} as never,
+        flowEngine: {} as never,
+        queue: {} as never,
+        i18n,
+        pluginId: plugin.manifest.pluginId,
+        manifest: plugin.manifest,
+        dataStore: new MemoryPluginDataStore(),
+        ephemeralStore: new MemoryPluginEphemeralStore(plugin.manifest.pluginId),
+        configFor: async () => ({}),
+        enabledFor: async () => true,
+        setConfig: async () => undefined,
+        enqueuePluginJob: async () => undefined
+      });
+    }
 
     expect(() => assertHelpCoverage(router.listCommands(), PLUGIN_MANIFESTS)).not.toThrow();
   });

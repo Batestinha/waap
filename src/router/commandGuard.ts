@@ -80,7 +80,7 @@ export class CommandGuard {
       const plugin = await this.db.pluginInstance.findUnique({
         where: { pluginId_scopeId: { pluginId: metadata.pluginId, scopeId } }
       });
-      if (plugin && !plugin.enabled) {
+      if (!plugin?.enabled) {
         return { allowed: false, reason: context.t('core.guard.pluginDisabled', { pluginId: metadata.pluginId }) };
       }
     }

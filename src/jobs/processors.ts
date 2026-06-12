@@ -8,7 +8,7 @@ import { PermissionManager } from '../core/permissionManager/permissionManager';
 import { PluginManager } from '../platform/plugins/manager/pluginManager';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../platform/plugins/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../platform/plugins/manager/pluginRuntimeLoader';
-import { DEFAULT_PLUGINS } from '../platform/plugins/registry';
+import { BUNDLED_PLUGINS } from '../platform/plugins/registry';
 import { PluginActionExecutor } from '../platform/plugins/runtime/pluginActionExecutor';
 import { PluginEventDispatcher } from '../platform/plugins/runtime/pluginEventDispatcher';
 import { createRedisPluginEphemeralStoreFactory } from '../platform/plugins/runtime/pluginEphemeralStore';
@@ -37,7 +37,7 @@ async function main(): Promise<void> {
   await i18n.loadInstalledLanguagePacks();
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
-    bundledPlugins: DEFAULT_PLUGINS,
+    bundledPlugins: BUNDLED_PLUGINS,
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
   for (const plugin of pluginRuntime.plugins) {

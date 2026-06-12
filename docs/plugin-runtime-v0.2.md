@@ -26,6 +26,12 @@ Hooks receive scoped group events:
 
 Hooks return `PluginAction[] | void`. They cannot consume messages or cancel command routing.
 
+## Commands
+
+Plugin command handlers may continue returning ordinary command text. The command context also exposes plugin-scoped config/data/ephemeral-store helpers and `enqueuePluginJob` for bundled/runtime plugins that need stateful commands.
+
+When a plugin command returns `pluginActions`, the reply router passes those actions through `PluginActionExecutor` with the resolved scope, group, and management mode. Command handlers should not call transport directly.
+
 ## Controlled Actions
 
 Plugins request side effects by returning controlled actions such as `message.sendText`, `message.delete`, participant add/remove/promote/demote, group locks, invite revoke, subject/description updates, membership approval/rejection, `plugin.enqueueJob`, and `audit.record`.

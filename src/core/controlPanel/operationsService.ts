@@ -25,7 +25,7 @@ import { OpsService, registerOpsCommands } from '../ops';
 import { OutboxService } from '../../outbox/outboxService';
 import { PluginManager } from '../../platform/plugins/manager/pluginManager';
 import { registerPluginCommands } from '../../platform/plugins/manager/commands';
-import { DEFAULT_PLUGINS } from '../../platform/plugins/registry';
+import { BUNDLED_PLUGINS } from '../../platform/plugins/registry';
 import { I18nService, registerLanguageCommands } from '../i18n';
 import { BotSettingsService } from '../botSettings';
 import { ChatArchiveService } from '../chatArchive';
@@ -64,7 +64,7 @@ export class ControlPanelOperationsService {
     this.permissions = new PermissionManager(db);
     this.audit = new AuditService(db);
     this.ops = new OpsService(db);
-    this.plugins = new PluginManager(db, DEFAULT_PLUGINS.map((plugin) => plugin.manifest));
+    this.plugins = new PluginManager(db, BUNDLED_PLUGINS.map((plugin) => plugin.manifest));
     this.settings = new BotSettingsService(db);
     this.chatArchive = new ChatArchiveService(db);
   }
@@ -300,7 +300,7 @@ export class ControlPanelOperationsService {
     const i18n = new I18nService({ db: this.db });
     const ownerManager = new OwnerManager(this.config, this.db, new PrismaAuditLogger(this.db), i18n);
     const permissionManager = new PermissionManager(this.db);
-    const pluginManager = new PluginManager(this.db, DEFAULT_PLUGINS.map((plugin) => plugin.manifest));
+    const pluginManager = new PluginManager(this.db, BUNDLED_PLUGINS.map((plugin) => plugin.manifest));
     const decisionPollManager = new DecisionPollManager();
 
     registerHelpCommand(router);

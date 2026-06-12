@@ -1,0 +1,151 @@
+import { vi } from 'vitest';
+import type { Logger } from 'pino';
+import { I18nService } from '../../../../src/core/i18n';
+import { logger } from '../../../../src/logger';
+import type { PluginManifest } from '../../../../src/platform/plugins/manifest';
+import type { PluginDataStore } from '../../../../src/platform/plugins/manager/pluginDataStore';
+import { MemoryPluginEphemeralStore } from '../../../../src/platform/plugins/runtime/pluginEphemeralStore';
+import type { PluginRuntimeContext } from '../../../../src/platform/plugins/runtime/pluginRuntimeContext';
+import type { BotPlugin } from '../../../../src/platform/plugins/types';
+import type { CommandRouter } from '../../../../src/router/commandRouter';
+import { CommandRouter as Router } from '../../../../src/router/commandRouter';
+import { parseCommand } from '../../../../src/router/commandParser';
+import { MockTransportAdapter, type NormalizedMessage } from '../../../../src/wa/transportTypes';
+
+export class MemoryPluginDataStore implements PluginDataStore {
+  private readonly records = new Map<string, unknown>();
+
+  async get<T = unknown>(key: string, scopeId?: string | undefined): Promise<T | undefined> {
+    return this.records.get(this.key(key, scopeId)) as T | undefined;
+  }
+
+  async set(key: string, value: unknown, scopeId?: string | undefined): Promise<void> {
+    this.records.set(this.key(key, scopeId), value);
+  }
+
+  async delete(key: string, scopeId?: string | undefined): Promise<number> {
+    return this.records.delete(this.key(key, scopeId)) ? 1 : 0;
+  }
+
+  values(): unknown[] {
+    return [...this.records.values()];
+  }
+
+  private key(key: string, scopeId?: string | undefined): string {
+    return `${scopeId ?? 'global'}:${key}`;
+  }
+}
+
+export function runtimeContext(input: {
+  pluginId: string;
+  manifest: PluginManifest;
+  config?: Record<string, unknown> | undefined;
+  dataStore?: MemoryPluginDataStore | undefined;
+  ephemeralStore?: MemoryPluginEphemeralStore | undefined;
+}): PluginRuntimeContext {
+  return {
+    pluginId: input.pluginId,
+    manifest: input.manifest,
+    logger: logger as Logger,
+    audit: { record: vi.fn().mockResolvedValue(undefined) },
+    dataStore: input.dataStore ?? new MemoryPluginDataStore(),
+    ephemeralStore: input.ephemeralStore ?? new MemoryPluginEphemeralStore(input.pluginId),
+    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    i18n: new I18nService(),
+    configFor: vi.fn().mockResolvedValue(input.config ?? {}),
+    enabledFor: vi.fn().mockResolvedValue(true)
+  };
+}
+
+export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, unknown> = {}): {
+  router: CommandRouter;
+  dataStore: MemoryPluginDataStore;
+  config: Record<string, unknown>;
+  run(body: string): Promise<Awaited<ReturnType<CommandRouter['route']>>>;
+} {
+  const guard = {
+    authorize: vi.fn().mockResolvedValue({
+      allowed: true,
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE'
+    })
+  };
+  const router = new Router(guard as never, undefined, false, new I18nService());
+  const dataStore = new MemoryPluginDataStore();
+  const ephemeralStore = new MemoryPluginEphemeralStore(plugin.manifest.pluginId);
+  let config = { ...initialConfig };
+  plugin.registerCommands?.({
+    router,
+    permissions: {} as never,
+    config: {} as never,
+    flowEngine: {} as never,
+    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    i18n: new I18nService(),
+    pluginId: plugin.manifest.pluginId,
+    manifest: plugin.manifest,
+    dataStore,
+    ephemeralStore,
+    configFor: async () => config,
+    enabledFor: async () => true,
+    setConfig: async (_scopeId, patch) => {
+      config = deepMerge(config, patch);
+    },
+    enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
+  });
+  return {
+    router,
+    dataStore,
+    get config() {
+      return config;
+    },
+    async run(body: string) {
+      const message = normalizedMessage({ body });
+      const command = parseCommand(body, message.mentionedWids);
+      if (!command) {
+        throw new Error(`Not a command: ${body}`);
+      }
+      return router.route({
+        message,
+        command,
+        transport: new MockTransportAdapter(),
+        actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false }
+      });
+    }
+  };
+}
+
+export function normalizedMessage(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
+  return {
+    id: 'msg-1',
+    chatId: 'group@g.us',
+    authorWid: 'user@c.us',
+    senderWid: 'user@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-06-12T12:00:00Z'),
+    type: 'chat',
+    body: 'hello',
+    hasMedia: false,
+    links: [],
+    mentionedWids: [],
+    context: 'group',
+    ...overrides
+  };
+}
+
+function deepMerge(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (isRecord(value) && isRecord(next[key])) {
+      next[key] = deepMerge(next[key], value);
+    } else {
+      next[key] = value;
+    }
+  }
+  return next;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}

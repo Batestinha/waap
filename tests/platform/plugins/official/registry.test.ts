@@ -1,0 +1,64 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  BUNDLED_PLUGINS,
+  DEFAULT_PLUGINS,
+  PLUGIN_MANIFESTS,
+  getPluginManifest
+} from '../../../../src/platform/plugins/registry';
+import { DANGEROUS_PLUGIN_ACTION_TYPES } from '../../../../src/platform/plugins/runtime/pluginActionTypes';
+import { validatePluginManifest } from '../../../../src/platform/plugins/manifest';
+
+const officialPluginIds = [
+  'official.moderation-basic',
+  'official.onboarding-rules',
+  'official.scheduler-announcements',
+  'official.insights'
+];
+
+describe('official plugin registry', () => {
+  it('validates all bundled official manifests and keeps them discoverable', () => {
+    expect(DEFAULT_PLUGINS).toEqual([]);
+    expect(BUNDLED_PLUGINS.map((plugin) => plugin.manifest.pluginId)).toEqual(officialPluginIds);
+    expect(PLUGIN_MANIFESTS.map((manifest) => manifest.pluginId)).toEqual(officialPluginIds);
+
+    for (const pluginId of officialPluginIds) {
+      const manifest = getPluginManifest(pluginId);
+      expect(manifest?.pluginId).toBe(pluginId);
+      expect(() => validatePluginManifest(manifest!)).not.toThrow();
+    }
+  });
+
+  it('declares only known dangerous action types', () => {
+    const dangerous = new Set<string>(DANGEROUS_PLUGIN_ACTION_TYPES);
+
+    for (const manifest of PLUGIN_MANIFESTS) {
+      for (const action of manifest.dangerousActions) {
+        expect(dangerous.has(action), `${manifest.pluginId} declares ${action}`).toBe(true);
+      }
+    }
+    expect(getPluginManifest('official.insights')?.dangerousActions).toEqual([]);
+  });
+
+  it('does not import transport or old plugin paths from official plugins', () => {
+    const source = officialSource();
+
+    expect(source).not.toMatch(/from ['"].*wa\//);
+    expect(source).not.toContain('TransportAdapter');
+    expect(source).not.toContain('transport.');
+  });
+});
+
+function officialSource(): string {
+  const root = path.join(process.cwd(), 'src/platform/plugins/official');
+  const files = listFiles(root).filter((file) => file.endsWith('.ts'));
+  return files.map((file) => readFileSync(file, 'utf8')).join('\n');
+}
+
+function listFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((entry) => {
+    const fullPath = path.join(dir, entry);
+    return statSync(fullPath).isDirectory() ? listFiles(fullPath) : [fullPath];
+  });
+}

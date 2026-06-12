@@ -1,0 +1,136 @@
+# Official Bundled Plugins
+
+The bundled first-party plugins live under `src/platform/plugins/official` and are exported through `BUNDLED_PLUGINS`. They are discoverable to the plugin manager, but they are not enabled for scopes by default. `DEFAULT_PLUGINS` remains empty.
+
+Enable and configure them with the existing plugin lifecycle commands, for example `/plugin enable official.moderation-basic` and `/plugin config official.moderation-basic enabled=true dryRun=true`, using the current scoped plugin administration flow. Plugin-specific commands such as `/mod status` and `/stats today` require the plugin instance to be enabled for the resolved scope.
+
+## `official.moderation-basic`
+
+Purpose: deterministic group moderation for links, banned phrases, media/stickers, flood bursts, warnings, manual lock/unlock, rule testing, and basic raid locking.
+
+Events: `message`, `participant.change`, `plugin.job`
+
+Dangerous actions: `message.delete`, `group.removeParticipant`, `group.lockMessages`, `group.unlockMessages`, `group.revokeInvite`
+
+Jobs: `warning.expire`, `raid.unlock`, `temporary.lock.expire`
+
+Safety defaults: `enabled=false`, `dryRun=true`, link and phrase policies `off`, flood disabled, raid disabled.
+
+Commands:
+
+- `/mod status`
+- `/mod rules`
+- `/mod set <key> <value>`
+- `/mod allow-domain <domain>`
+- `/mod block-domain <domain>`
+- `/mod banned list|add|remove <phrase>`
+- `/mod warn <userWid-or-mention> <reason>`
+- `/mod pardon <userWid-or-mention> [warningId]`
+- `/mod warnings <userWid-or-mention>`
+- `/mod lock [durationSeconds] [reason]`
+- `/mod unlock [reason]`
+- `/mod test <message text>`
+
+Notes: the plugin only returns controlled actions. Destructive actions still require `MANAGE` mode, manifest declaration, and bot capabilities.
+
+## `official.onboarding-rules`
+
+Purpose: welcome messages, rules display and acceptance, local captcha, probation state, join/leave audit events, and membership request policy.
+
+Events: `message`, `participant.change`, `plugin.job`
+
+Dangerous actions: `group.removeParticipant`, `group.approveMembershipRequest`, `group.rejectMembershipRequest`
+
+Jobs: `captcha.timeout`, `probation.expire`
+
+Safety defaults: `enabled=false`, welcome/rules display enabled, no required acceptance, captcha disabled, no timeout removal, probation disabled, membership auto-approve/reject disabled.
+
+Commands:
+
+- `/welcome status`
+- `/welcome set <message>`
+- `/welcome test`
+- `/welcome on`
+- `/welcome off`
+- `/rules show`
+- `/rules set <text>`
+- `/rules require-acceptance on|off`
+- `/rules acceptance-phrase <phrase>`
+- `/captcha on`
+- `/captcha off`
+- `/captcha status`
+- `/joinpolicy status`
+- `/joinpolicy autoapprove on|off`
+- `/joinpolicy autoreject on|off`
+- `/probation on`
+- `/probation off`
+- `/probation status`
+
+Notes: captcha is deterministic and local. Pending captcha state uses the ephemeral store; longer-lived rules/probation state uses plugin data records.
+
+## `official.scheduler-announcements`
+
+Purpose: one-off and recurring announcements, immediate announcements, quiet-hours settings, scheduled group locks, and unlock jobs.
+
+Events: `plugin.job`
+
+Dangerous actions: `group.lockMessages`, `group.unlockMessages`
+
+Jobs: `announcement.send`, `announcement.reschedule`, `group-lock.lock`, `group-lock.unlock`, `quiet-hours.lock`, `quiet-hours.unlock`
+
+Safety defaults: `enabled=false`, quiet hours disabled, group locking disabled unless configured or explicitly scheduled.
+
+Commands:
+
+- `/schedule add once <ISO-or-local-time> <message>`
+- `/schedule add daily <HH:mm> <message>`
+- `/schedule add weekly <day> <HH:mm> <message>`
+- `/schedule list`
+- `/schedule remove <id>`
+- `/schedule pause <id>`
+- `/schedule resume <id>`
+- `/announce now <message>`
+- `/announce at <ISO-or-local-time> <message>`
+- `/quiet-hours status`
+- `/quiet-hours set <HH:mm> <HH:mm>`
+- `/quiet-hours on`
+- `/quiet-hours off`
+- `/group-lock at <ISO-or-local-time> <durationSeconds> [reason]`
+- `/group-lock list`
+- `/group-lock remove <id>`
+
+Notes: ISO 8601 is preferred for one-off times. Local date-time values use the server timezone.
+
+## `official.insights`
+
+Purpose: lightweight text analytics for message counts, command-like counts, link/media/forwarded counters, participant lifecycle counts, and weekly reports.
+
+Events: `message`, `participant.change`, `plugin.job`
+
+Dangerous actions: none
+
+Jobs: `weekly.report`
+
+Safety defaults: `enabled=false`, no message text storage, weekly reports disabled. Per-user activity stores user IDs unless `privacy.hashUserIds=true`, in which case a deterministic non-secret hash is used.
+
+Commands:
+
+- `/stats today`
+- `/stats week`
+- `/stats members`
+- `/stats activity`
+- `/stats links`
+- `/stats media`
+- `/stats moderation`
+- `/report weekly on|off`
+- `/report weekly`
+- `/report send-now`
+
+Notes: `/stats moderation` currently reports that moderation audit aggregation is not available. The plugin stores counts and metadata only, not raw message bodies.
+
+## Known Limitations
+
+- These plugins do not include AI, natural-language control, a dashboard, or external services.
+- Scheduler local time parsing follows the server timezone unless an ISO 8601 timestamp is provided.
+- Moderation policies are deterministic substring/domain checks; no regex or NLP matching is used.
+- Insights hashing is stable but not secret-backed.
