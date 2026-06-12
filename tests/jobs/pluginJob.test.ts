@@ -69,4 +69,34 @@ describe('plugin jobs', () => {
       runAt: new Date(1_700_000_000_000)
     });
   });
+
+  it('processes outbox sends with the provided runtime transport', async () => {
+    const transport = {
+      sendText: vi.fn().mockResolvedValue({ messageId: 'sent-1' })
+    };
+    const outbox = {
+      sendPending: vi.fn(async (runtimeTransport: typeof transport, limit?: number) => {
+        await runtimeTransport.sendText('owner@c.us', `limit=${limit ?? 'default'}`);
+        return 1;
+      })
+    };
+    const job = {
+      data: {
+        type: 'outbox.send',
+        payload: { limit: 1 }
+      }
+    } as never;
+
+    await processBotJob(job, {
+      transport: transport as never,
+      outbox: outbox as never,
+      decisionPolls: {} as never,
+      decisionPollLocks: {} as never,
+      groups: {} as never,
+      contacts: {} as never
+    });
+
+    expect(outbox.sendPending).toHaveBeenCalledWith(transport, 1);
+    expect(transport.sendText).toHaveBeenCalledWith('owner@c.us', 'limit=1');
+  });
 });

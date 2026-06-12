@@ -7,6 +7,7 @@ import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter } f
 import { CommandRouter } from './router/commandRouter';
 import { routeReplyOrCommand } from './router/replyRouter';
 import { createJobQueue, enqueuePluginJob } from './jobs/queue';
+import { createBotJobWorker } from './jobs/botJobProcessor';
 import { recoverStartupJobs } from './jobs/startupRecovery';
 import { registerHelpCommand } from './router/help';
 import { assertHelpCoverage } from './router/helpCoverage';
@@ -37,6 +38,7 @@ import { PrismaPluginDataStore } from './platform/plugins/manager/pluginDataStor
 import { FlowEngine } from './flows/flowEngine';
 import { DecisionPollManager, type DecisionPollLock } from './core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from './core/decisionPolls/decisionPollLockDispatcher';
+import { ContactCacheService } from './authz/contactCache';
 import { IdentityAccessService } from './authz/accessPlanes';
 import { PolicyEngine } from './authz/policyEngine';
 import { KnownAccountService, type KnownAccountClassification } from './authz/knownAccounts';
@@ -117,6 +119,23 @@ async function main(): Promise<void> {
   const chatArchive = new ChatArchiveService();
   const pluginPolicy = new PolicyEngine(prisma);
   let currentBotWid: string | undefined;
+  let worker: ReturnType<typeof createBotJobWorker> | undefined;
+
+  const startEmbeddedWorker = (): void => {
+    if (worker) {
+      return;
+    }
+    worker = createBotJobWorker(config, {
+      transport,
+      outbox,
+      decisionPolls: decisionPollManager,
+      decisionPollLocks,
+      groups: groupManager,
+      contacts: new ContactCacheService(),
+      pluginEvents: pluginEventDispatcher
+    });
+    logger.info('Embedded job worker started');
+  };
 
   const archiveIncomingMessage = async (message: NormalizedMessage): Promise<void> => {
     if (!config.CHAT_ARCHIVE_ENABLED) {
@@ -248,6 +267,7 @@ async function main(): Promise<void> {
       await permissionManager.seedDefaults();
       await pluginManager.syncDefinitions();
       await scheduleContactRefresh(queue);
+      startEmbeddedWorker();
     },
     onMessage: async (message) => {
       await messageLedger.remember(message);
@@ -361,6 +381,7 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     void Promise.all([
+      worker?.close() ?? Promise.resolve(),
       queue.close(),
       pluginEphemeralStores.close(),
       transport.stop(),
