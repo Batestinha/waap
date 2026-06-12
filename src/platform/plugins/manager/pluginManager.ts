@@ -7,18 +7,18 @@ import {
   type PrismaClient,
   type Scope
 } from '@prisma/client';
-import { prisma } from '../../db/prisma';
-import { PLUGIN_MANIFESTS } from '../../plugins/pluginRegistry';
-import type { PluginManifest } from '../../plugins/pluginManifest';
-import { validatePluginManifest, type PluginDependency } from '../../plugins/pluginManifest';
-import type { TranslateFn } from '../i18n';
-import type { AuditLogger } from '../../audit/auditLog';
-import { PrismaAuditLogger } from '../../audit/auditLog';
-import { IdentityRepository } from '../ownerManager/identityRepository';
-import { logger as defaultLogger } from '../../logger';
-import type { BotPlugin, PluginLifecycleContext } from '../../plugins/pluginTypes';
-import { satisfiesSemverRange } from '../../plugins/semver';
-import { PLUGIN_CORE_API_VERSION } from '../../plugins/pluginCoreApi';
+import { prisma } from '../../../db/prisma';
+import { PLUGIN_MANIFESTS } from '../registry';
+import type { PluginManifest } from '../manifest';
+import { validatePluginManifest, type PluginDependency } from '../manifest';
+import type { TranslateFn } from '../../../core/i18n';
+import type { AuditLogger } from '../../../audit/auditLog';
+import { PrismaAuditLogger } from '../../../audit/auditLog';
+import { IdentityRepository } from '../../../core/ownerManager/identityRepository';
+import { logger as defaultLogger } from '../../../logger';
+import type { BotPlugin, PluginLifecycleContext } from '../types';
+import { satisfiesSemverRange } from '../semver';
+import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import {
   assertRuntimeManifestMatchesPackage,
   extractBotPlugin,

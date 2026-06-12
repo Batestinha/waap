@@ -1,11 +1,11 @@
 import { pathToFileURL } from 'node:url';
 import { PluginInstallationStatus, type PluginInstallation, type PrismaClient } from '@prisma/client';
-import { prisma } from '../../db/prisma';
-import { logger } from '../../logger';
-import type { BotPlugin } from '../../plugins/pluginTypes';
-import { validatePluginManifest } from '../../plugins/pluginManifest';
-import { satisfiesSemverRange } from '../../plugins/semver';
-import { PLUGIN_CORE_API_VERSION } from '../../plugins/pluginCoreApi';
+import { prisma } from '../../../db/prisma';
+import { logger } from '../../../logger';
+import type { BotPlugin } from '../types';
+import { validatePluginManifest } from '../manifest';
+import { satisfiesSemverRange } from '../semver';
+import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import {
   assertRuntimeManifestMatchesPackage,
   extractBotPlugin,

@@ -1,8 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { PluginManager } from '../src/core/pluginManager/pluginManager';
-import { validatePluginManifest } from '../src/plugins/pluginManifest';
+import { PluginManager } from '../src/platform/plugins/manager/pluginManager';
+import { validatePluginManifest } from '../src/platform/plugins/manifest';
 
 const TEST_PLUGIN_MANIFESTS = [
   validatePluginManifest({

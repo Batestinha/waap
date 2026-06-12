@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { MessageCatalog } from '../core/i18n';
+import type { MessageCatalog } from '../../core/i18n';
 import { isSemver, isSemverRange } from './semver';
 
 export type PluginKind = 'managed_group';

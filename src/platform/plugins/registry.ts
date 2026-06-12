@@ -1,4 +1,4 @@
-import type { BotPlugin } from './pluginTypes';
+import type { BotPlugin } from './types';
 
 export const DEFAULT_PLUGINS: BotPlugin[] = [];
 

@@ -5,10 +5,10 @@ import { MockTransportAdapter, type TransportAdapter } from '../wa/transportType
 import { WhatsappWebJsAdapter } from '../wa/whatsappAdapter';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../core/ownerManager/ownerManager';
 import { PermissionManager } from '../core/permissionManager/permissionManager';
-import { PluginManager } from '../core/pluginManager/pluginManager';
-import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../core/pluginManager/pluginConfig';
-import { PluginRuntimeLoader } from '../core/pluginManager/pluginRuntimeLoader';
-import { DEFAULT_PLUGINS } from '../plugins/pluginRegistry';
+import { PluginManager } from '../platform/plugins/manager/pluginManager';
+import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../platform/plugins/manager/pluginConfig';
+import { PluginRuntimeLoader } from '../platform/plugins/manager/pluginRuntimeLoader';
+import { DEFAULT_PLUGINS } from '../platform/plugins/registry';
 import { DecisionPollManager } from '../core/decisionPolls/decisionPollManager';
 import { DecisionPollLockDispatcher } from '../core/decisionPolls/decisionPollLockDispatcher';
 import { GroupManager } from '../core/groupManager/groupManager';

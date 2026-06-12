@@ -7,7 +7,7 @@ import { I18nService, registerLanguageCommands } from '../src/core/i18n';
 import { registerOpsCommands } from '../src/core/ops';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { registerPermissionCommands } from '../src/core/permissionManager/commands';
-import { registerPluginCommands } from '../src/core/pluginManager/commands';
+import { registerPluginCommands } from '../src/platform/plugins/manager/commands';
 import { registerScopeCommands } from '../src/core/scopeManager/commands';
 import { registerSubownerCommands } from '../src/core/subownerManager/commands';
 import type { CommandMutation } from '../src/router/commandMetadata';

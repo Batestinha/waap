@@ -2,10 +2,10 @@ import { constants as fsConstants } from 'node:fs';
 import { access, lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import type { BotPlugin } from '../../plugins/pluginTypes';
-import type { PluginDependency, PluginKind, PluginManifest } from '../../plugins/pluginManifest';
-import { isSemver, isSemverRange, satisfiesSemverRange } from '../../plugins/semver';
-import { PLUGIN_CORE_API_VERSION } from '../../plugins/pluginCoreApi';
+import type { BotPlugin } from '../types';
+import type { PluginDependency, PluginKind, PluginManifest } from '../manifest';
+import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
+import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 
 export const PLUGIN_PACKAGE_MANIFEST_FILE = 'wa-plugin.json';
 export const MAX_PLUGIN_PACKAGE_MANIFEST_BYTES = 1024 * 1024;

@@ -1,4 +1,4 @@
-import type { AppConfig } from '../../config';
+import type { AppConfig } from '../../../config';
 import type { PluginManagerOptions } from './pluginManager';
 import { parseTrustedPublicKeys, type PluginLoadPolicy } from './pluginTrust';
 

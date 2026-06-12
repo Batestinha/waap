@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { DEFAULT_PERMISSION_ACTIONS } from '../src/authz/permissions';
-import { PLUGIN_MANIFESTS } from '../src/plugins/pluginRegistry';
-import { validatePluginManifest, type PluginManifest } from '../src/plugins/pluginManifest';
+import { PLUGIN_MANIFESTS } from '../src/platform/plugins/registry';
+import { validatePluginManifest, type PluginManifest } from '../src/platform/plugins/manifest';
 import { registerAccountCommands } from '../src/core/accountManager/commands';
-import { registerPluginCommands } from '../src/core/pluginManager/commands';
+import { registerPluginCommands } from '../src/platform/plugins/manager/commands';
 import { registerGroupCommands } from '../src/core/groupManager/commands';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { registerPermissionCommands } from '../src/core/permissionManager/commands';

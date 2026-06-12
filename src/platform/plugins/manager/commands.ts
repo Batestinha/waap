@@ -1,4 +1,4 @@
-import type { CommandRouter } from '../../router/commandRouter';
+import type { CommandRouter } from '../../../router/commandRouter';
 import type {
   PluginConfigMutationResult,
   PluginLifecycleSummary,
@@ -7,9 +7,9 @@ import type {
   PluginTrustResult,
   PluginVerifyResult
 } from './pluginManager';
-import type { PermissionManager } from '../permissionManager/permissionManager';
-import { validatePluginManifest } from '../../plugins/pluginManifest';
-import type { TranslateFn } from '../i18n';
+import type { PermissionManager } from '../../../core/permissionManager/permissionManager';
+import { validatePluginManifest } from '../manifest';
+import type { TranslateFn } from '../../../core/i18n';
 
 function parseKeyValueArgs(args: string[]): Record<string, unknown> {
   const parsed: Record<string, unknown> = {};

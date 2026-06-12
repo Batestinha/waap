@@ -10,10 +10,10 @@ import { I18nService, registerLanguageCommands } from '../src/core/i18n';
 import { registerOpsCommands } from '../src/core/ops';
 import { registerOwnerCommands } from '../src/core/ownerManager/commands';
 import { registerPermissionCommands } from '../src/core/permissionManager/commands';
-import { registerPluginCommands } from '../src/core/pluginManager/commands';
+import { registerPluginCommands } from '../src/platform/plugins/manager/commands';
 import { registerScopeCommands } from '../src/core/scopeManager/commands';
 import { registerSubownerCommands } from '../src/core/subownerManager/commands';
-import { DEFAULT_PLUGINS } from '../src/plugins/pluginRegistry';
+import { DEFAULT_PLUGINS } from '../src/platform/plugins/registry';
 
 describe('command inventory', () => {
   it('keeps the core runtime command family inventory intentional', () => {

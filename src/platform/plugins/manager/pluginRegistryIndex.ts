@@ -7,8 +7,8 @@ import {
   semverRangeSchema,
   semverSchema
 } from './pluginPackageManifest';
-import { compareSemver, satisfiesSemverRange } from '../../plugins/semver';
-import { PLUGIN_CORE_API_VERSION } from '../../plugins/pluginCoreApi';
+import { compareSemver, satisfiesSemverRange } from '../semver';
+import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 
 export const pluginSourceKindSchema = z.enum(['directory', 'archive', 'signed_bundle', 'npm', 'git']);
 export type PluginSourceKind = z.infer<typeof pluginSourceKindSchema>;

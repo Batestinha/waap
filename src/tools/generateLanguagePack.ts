@@ -8,7 +8,7 @@ import {
   type ObsoleteKeyStrategy
 } from '../core/i18n';
 import { loadRuntimeEnv } from '../env';
-import { PLUGIN_MANIFESTS } from '../plugins/pluginRegistry';
+import { PLUGIN_MANIFESTS } from '../platform/plugins/registry';
 
 interface CliOptions {
   outDir?: string | undefined;

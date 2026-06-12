@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/router/commandRouter';
 import { parseCommand } from '../src/router/commandParser';
-import { registerPluginCommands } from '../src/core/pluginManager/commands';
+import { registerPluginCommands } from '../src/platform/plugins/manager/commands';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
 
 describe('plugin lifecycle commands', () => {

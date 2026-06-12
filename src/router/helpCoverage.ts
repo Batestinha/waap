@@ -1,4 +1,4 @@
-import type { PluginManifest } from '../plugins/pluginManifest';
+import type { PluginManifest } from '../platform/plugins/manifest';
 import type { RegisteredCommand } from './commandRouter';
 
 export function assertHelpCoverage(commands: RegisteredCommand[], manifests: PluginManifest[]): void {

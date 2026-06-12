@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { prisma } from '../../db/prisma';
+import { prisma } from '../../../db/prisma';
 
 export interface PluginDataStore {
   get<T = unknown>(key: string, scopeId?: string | undefined): Promise<T | undefined>;

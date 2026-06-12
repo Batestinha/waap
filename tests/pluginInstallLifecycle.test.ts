@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PluginManager } from '../src/core/pluginManager/pluginManager';
+import { PluginManager } from '../src/platform/plugins/manager/pluginManager';
 import { createArchiveFromDirectory, cleanupDir, createPluginDb, createPluginPackage, createTarGzArchive, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];

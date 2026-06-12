@@ -1,11 +1,11 @@
-import type { AppConfig } from '../config';
-import type { CommandRouter } from '../router/commandRouter';
-import type { FlowEngine } from '../flows/flowEngine';
-import type { BotJobQueue } from '../jobs/queue';
-import type { PermissionManager } from '../core/permissionManager/permissionManager';
-import type { I18nService } from '../core/i18n';
-import type { PluginManifest } from './pluginManifest';
-import type { PluginDataStore } from '../core/pluginManager/pluginDataStore';
+import type { AppConfig } from '../../config';
+import type { CommandRouter } from '../../router/commandRouter';
+import type { FlowEngine } from '../../flows/flowEngine';
+import type { BotJobQueue } from '../../jobs/queue';
+import type { PermissionManager } from '../../core/permissionManager/permissionManager';
+import type { I18nService } from '../../core/i18n';
+import type { PluginManifest } from './manifest';
+import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PrismaClient } from '@prisma/client';
 import type { Logger } from 'pino';
 
