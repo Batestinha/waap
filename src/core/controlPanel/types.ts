@@ -97,6 +97,7 @@ export interface LauncherState {
 
 export interface PanelOverview {
   generatedAt: string;
+  database: PanelDatabaseStatus;
   instances: {
     total: number;
     running: number;
@@ -117,6 +118,21 @@ export interface PanelOverview {
   };
   recentAuditCount: number;
 }
+
+export type PanelDatabaseStatus =
+  | {
+      ok: true;
+      connected: true;
+      migrated: true;
+    }
+  | {
+      ok: false;
+      connected: boolean;
+      migrated: boolean;
+      reason: 'unreachable' | 'schema-missing' | 'unknown';
+      message: string;
+      missingTables?: string[] | undefined;
+    };
 
 export interface PanelCommandSummary {
   command: string;
@@ -171,6 +187,7 @@ export interface ControlPanelPageDescriptor {
 
 export type ControlPanelPageRenderer =
   | 'overview'
+  | 'database'
   | 'instances'
   | 'groups'
   | 'scopes'

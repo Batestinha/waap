@@ -121,6 +121,7 @@ async function loadPage() {
 
   try {
     if (page === 'overview') await renderOverview();
+    else if (page === 'database') await renderDatabase();
     else if (page === 'instances') await renderInstances();
     else if (page === 'groups') await renderGroups();
     else if (page === 'scopes') await renderScopes();
@@ -168,6 +169,7 @@ async function renderOverview() {
   state.lastInstances = instances;
   nodes.remoteMode.textContent = instances.launcher.remoteEnabled ? 'Private remote' : 'Local only';
   nodes.content.innerHTML = `
+    ${overview.database && !overview.database.ok ? panel('Database Attention', databaseStatusCard(overview.database)) : ''}
     <div class="grid cols-3">
       ${metric('Instances', overview.instances.total, `${overview.instances.running} running`)}
       ${metric('Groups', overview.groups.total, `${overview.groups.byEnrollmentStatus.ENROLLED || 0} enrolled`)}
@@ -177,6 +179,24 @@ async function renderOverview() {
       ${metric('Runtime', overview.instances.whatsappRuntimeEnabled, 'WhatsApp-enabled configs')}
     </div>
     ${panel('Instance Status', instanceTable(instances.instances))}
+  `;
+}
+
+async function renderDatabase() {
+  const status = await api('/api/v1/database');
+  nodes.content.innerHTML = panel('Database Status', databaseStatusCard(status));
+}
+
+function databaseStatusCard(status) {
+  if (status.ok) {
+    return '<p><span class="pill ok">Ready</span></p><p class="muted">Database is connected and required control-panel tables are present.</p>';
+  }
+  const missing = status.missingTables?.length ? `<p><b>Missing tables:</b> ${escapeHtml(status.missingTables.join(', '))}</p>` : '';
+  return `
+    <p><span class="pill danger">${escapeHtml(status.reason || 'not ready')}</span></p>
+    <p>${escapeHtml(status.message || 'Database is not ready.')}</p>
+    ${missing}
+    <pre>npm run prisma:migrate</pre>
   `;
 }
 
@@ -492,6 +512,7 @@ async function api(path, options = {}) {
 function subtitleFor(page) {
   const subtitles = {
     overview: 'Health, workload, and operational state at a glance.',
+    database: 'Database connectivity and migration readiness.',
     instances: 'Create, configure, start, stop, and inspect bot processes.',
     groups: 'Managed group inventory and latest capability snapshots.',
     scopes: 'Scope hierarchy used by plugins, permissions, and language settings.',

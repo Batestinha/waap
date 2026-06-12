@@ -7,6 +7,7 @@ import { ControlPanelAuth } from '../src/core/controlPanel/auth';
 import { createDefaultControlPanelModules } from '../src/core/controlPanel/defaultModules';
 import { ControlPanelModuleRegistry } from '../src/core/controlPanel/moduleRegistry';
 import { createControlPanelServer } from '../src/core/controlPanel/server';
+import { ControlPanelOperationsService } from '../src/core/controlPanel/operationsService';
 
 const tempDirs: string[] = [];
 
@@ -58,6 +59,7 @@ describe('control panel', () => {
     expect(manifest.modules.map((module) => module.id)).toContain('instances');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'overview',
+      'database',
       'instances',
       'groups',
       'scopes',
@@ -130,6 +132,30 @@ describe('control panel', () => {
     expect(html.body).toContain('<div id="app">');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
+  });
+
+  it('reports missing migration tables without calling table-specific models', async () => {
+    const db = {
+      $queryRaw: vi.fn(async () => [{ table_name: 'GroupRegistry' }])
+    };
+    const operations = new ControlPanelOperationsService(db as never, {} as never);
+
+    await expect(operations.databaseStatus()).resolves.toMatchObject({
+      ok: false,
+      connected: true,
+      migrated: false,
+      reason: 'schema-missing',
+      missingTables: expect.arrayContaining(['PluginInstallation'])
+    });
+    await expect(operations.overview()).resolves.toMatchObject({
+      database: {
+        ok: false,
+        reason: 'schema-missing'
+      },
+      plugins: {
+        installed: 0
+      }
+    });
   });
 });
 

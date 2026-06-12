@@ -13,6 +13,7 @@ const instanceActionBodySchema = z.object({
 export function createDefaultControlPanelModules(): ControlPanelModule[] {
   return [
     overviewModule(),
+    databaseModule(),
     instancesModule(),
     groupsModule(),
     scopesModule(),
@@ -25,6 +26,21 @@ export function createDefaultControlPanelModules(): ControlPanelModule[] {
     commandsModule(),
     chatModule()
   ];
+}
+
+function databaseModule(): ControlPanelModule {
+  return readOnlyModule({
+    id: 'database',
+    title: 'Database',
+    description: 'Database connectivity and migration readiness.',
+    navOrder: 15,
+    apiPath: '/api/v1/database',
+    renderer: 'database',
+    permissions: ['panel.read'],
+    register(server, deps) {
+      server.get('/api/v1/database', async () => deps.operations.databaseStatus());
+    }
+  });
 }
 
 function overviewModule(): ControlPanelModule {
@@ -363,4 +379,3 @@ function parseOutboxStatus(value: string | undefined): OutboxStatus | undefined 
   }
   return Object.values(OutboxStatus).find((status) => status === normalized);
 }
-

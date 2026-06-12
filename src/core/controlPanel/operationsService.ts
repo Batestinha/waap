@@ -31,8 +31,19 @@ import { BotSettingsService } from '../botSettings';
 import { ChatArchiveService } from '../chatArchive';
 import { DecisionPollManager } from '../decisionPolls/decisionPollManager';
 import { loadConfig, type AppConfig } from '../../config';
-import type { PanelCommandSummary, PanelOverview } from './types';
+import type { PanelCommandSummary, PanelDatabaseStatus, PanelOverview } from './types';
 import { PrismaAuditLogger } from '../../audit/auditLog';
+
+const REQUIRED_PANEL_TABLES = [
+  'GroupRegistry',
+  'PluginInstance',
+  'PluginInstallation',
+  'OutboxMessage',
+  'AuditLog',
+  'BotSetting',
+  'LanguagePackInstallation',
+  'WaMessageSearchDocument'
+] as const;
 
 export class ControlPanelOperationsService {
   private readonly groups: GroupManager;
@@ -58,7 +69,57 @@ export class ControlPanelOperationsService {
     this.chatArchive = new ChatArchiveService(db);
   }
 
+  async databaseStatus(): Promise<PanelDatabaseStatus> {
+    try {
+      const rows = await this.db.$queryRaw<Array<{ table_name: string }>>`
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = 'public'
+          AND table_name IN (
+            'GroupRegistry',
+            'PluginInstance',
+            'PluginInstallation',
+            'OutboxMessage',
+            'AuditLog',
+            'BotSetting',
+            'LanguagePackInstallation',
+            'WaMessageSearchDocument'
+          )
+      `;
+      const existing = new Set(rows.map((row) => row.table_name));
+      const missingTables = REQUIRED_PANEL_TABLES.filter((table) => !existing.has(table));
+      if (missingTables.length > 0) {
+        return {
+          ok: false,
+          connected: true,
+          migrated: false,
+          reason: 'schema-missing',
+          message: `Database schema is missing required table(s): ${missingTables.join(', ')}. Run npm run prisma:migrate.`,
+          missingTables
+        };
+      }
+      return {
+        ok: true,
+        connected: true,
+        migrated: true
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        connected: false,
+        migrated: false,
+        reason: 'unreachable',
+        message: error instanceof Error ? error.message : String(error)
+      };
+    }
+  }
+
   async overview(): Promise<PanelOverview> {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return emptyOverview(database);
+    }
+
     const [
       groups,
       enabledPluginInstances,
@@ -87,6 +148,7 @@ export class ControlPanelOperationsService {
 
     return {
       generatedAt: new Date().toISOString(),
+      database,
       instances: {
         total: 0,
         running: 0,
@@ -112,22 +174,38 @@ export class ControlPanelOperationsService {
         }
       },
       recentAuditCount: auditCount
-    } as PanelOverview;
+    };
   }
 
   async groupsList(filter?: string | undefined) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return { ok: true, groups: [], database };
+    }
     return this.groups.listGroups(filter);
   }
 
   async scopesList() {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
     return this.scopes.listScopes();
   }
 
   async scopeTree(rootScopeId?: string | undefined) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return { roots: [], database };
+    }
     return this.scopes.buildTree(rootScopeId);
   }
 
   async pluginsList(scopeId?: string | undefined) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return { summaries: [], installations: [], instances: [], database };
+    }
     const [summaries, installations, instances] = await Promise.all([
       this.plugins.listPluginSummaries(scopeId),
       this.db.pluginInstallation.findMany({
@@ -143,6 +221,10 @@ export class ControlPanelOperationsService {
   }
 
   async permissionsView(filter?: string | undefined) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return { roles: [], assignments: [], overrides: [], database };
+    }
     const parsedFilter = filter ? { kind: 'query' as const, value: filter } : undefined;
     const [roles, assignments, overrides] = await Promise.all([
       this.permissions.listRoles(),
@@ -153,6 +235,10 @@ export class ControlPanelOperationsService {
   }
 
   async auditRecent(input: { action?: string | undefined; limit?: number | undefined }) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
     return this.audit.listRecentAuditEvents({
       ...(input.action ? { action: input.action } : {}),
       limit: boundedLimit(input.limit, 50, 200)
@@ -160,6 +246,10 @@ export class ControlPanelOperationsService {
   }
 
   async outbox(input: { status?: OutboxStatus | undefined; limit?: number | undefined }) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
     return this.ops.listOutbox({
       ...(input.status ? { status: input.status } : {}),
       limit: boundedLimit(input.limit, 50, 200)
@@ -167,10 +257,18 @@ export class ControlPanelOperationsService {
   }
 
   async botSettings() {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
     return this.db.botSetting.findMany({ orderBy: [{ key: 'asc' }] });
   }
 
   async languagePacks() {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
     return this.db.languagePackInstallation.findMany({
       orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }]
     });
@@ -182,6 +280,10 @@ export class ControlPanelOperationsService {
     authorWid?: string | undefined;
     limit?: number | undefined;
   }) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
     if (!input.query?.trim()) {
       return [];
     }
@@ -228,6 +330,32 @@ export class ControlPanelOperationsService {
       descriptionKey: command.metadata.help?.descriptionKey
     }));
   }
+}
+
+function emptyOverview(database: PanelDatabaseStatus): PanelOverview {
+  return {
+    generatedAt: new Date().toISOString(),
+    database,
+    instances: {
+      total: 0,
+      running: 0,
+      whatsappRuntimeEnabled: 0
+    },
+    groups: {
+      total: 0,
+      byEnrollmentStatus: enumCounts(EnrollmentStatus, []),
+      byManagementMode: enumCounts(ManagementMode, [])
+    },
+    plugins: {
+      installed: 0,
+      enabledInstances: 0,
+      trust: {}
+    },
+    outbox: {
+      byStatus: enumCounts(OutboxStatus, [])
+    },
+    recentAuditCount: 0
+  };
 }
 
 function enumCounts<T extends string>(values: Record<string, T>, entries: T[]): Record<T, number> {
