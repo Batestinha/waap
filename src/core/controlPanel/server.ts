@@ -1,4 +1,4 @@
-import { createReadStream, existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -77,13 +77,12 @@ export function createControlPanelServer(deps: ControlPanelServerDeps): FastifyI
     operations: deps.operations
   });
 
-  server.get('/', async (_request, reply) => sendStatic(reply, staticRoot, 'index.html'));
-  server.get('/:asset', async (request, reply) => {
+  server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html'));
+  server.get('/:asset', (request, reply) => {
     const params = request.params as { asset?: string | undefined };
     const asset = params.asset || 'index.html';
     if (!/^[A-Za-z0-9_.-]+$/.test(asset)) {
-      reply.code(404).send('Not found');
-      return;
+      return reply.code(404).send('Not found');
     }
     return sendStatic(reply, staticRoot, asset);
   });
@@ -91,15 +90,16 @@ export function createControlPanelServer(deps: ControlPanelServerDeps): FastifyI
   return server;
 }
 
-function sendStatic(reply: FastifyReply, root: string, asset: string): void {
+function sendStatic(reply: FastifyReply, root: string, asset: string): FastifyReply {
   const filePath = path.join(root, asset);
   if (!filePath.startsWith(root) || !existsSync(filePath)) {
-    reply.code(404).send('Not found');
-    return;
+    return reply.code(404).send('Not found');
   }
+  const body = readFileSync(filePath);
   reply.header('Cache-Control', asset === 'index.html' ? 'no-store' : 'public, max-age=300');
+  reply.header('Content-Length', body.length);
   reply.type(contentType(asset));
-  reply.send(createReadStream(filePath));
+  return reply.send(body);
 }
 
 function contentType(asset: string): string {

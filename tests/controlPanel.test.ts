@@ -101,6 +101,36 @@ describe('control panel', () => {
       ])
     });
   });
+
+  it('serves non-empty static panel assets', async () => {
+    const repoRoot = process.cwd();
+    const config = loadControlPanelConfig({
+      repoRoot,
+      env: {
+        PANEL_HOST: '127.0.0.1',
+        PANEL_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const registry = new ControlPanelModuleRegistry(createDefaultControlPanelModules());
+    const server = createControlPanelServer({
+      config,
+      auth: new ControlPanelAuth(config),
+      registry,
+      instances: { launcherState: vi.fn() } as never,
+      operations: {} as never
+    });
+
+    const [html, js] = await Promise.all([
+      server.inject({ method: 'GET', url: '/' }),
+      server.inject({ method: 'GET', url: '/app.js' })
+    ]);
+    await server.close();
+
+    expect(html.statusCode).toBe(200);
+    expect(html.body).toContain('<div id="app">');
+    expect(js.statusCode).toBe(200);
+    expect(js.body).toContain('async function init()');
+  });
 });
 
 function makeTempDir(): string {
@@ -108,4 +138,3 @@ function makeTempDir(): string {
   tempDirs.push(dir);
   return dir;
 }
-
