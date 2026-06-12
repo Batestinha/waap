@@ -412,7 +412,8 @@ function readRemoteAccessForm(form) {
     clearPanelAdminToken: form.clearPanelAdminToken.checked,
     panelAllowedOrigins: data.panelAllowedOrigins || '',
     panelOpenBrowser: form.panelOpenBrowser.checked,
-    panelAllowBroadBind: form.panelAllowBroadBind.checked
+    panelAllowBroadBind: form.panelAllowBroadBind.checked,
+    panelStartOnBoot: form.panelStartOnBoot.checked
   };
 }
 
@@ -440,6 +441,7 @@ function remoteAccessForm(settings) {
       <label class="span-2">Additional allowed origins<textarea name="panelAllowedOrigins" rows="3" placeholder="http://100.x.y.z:3100">${escapeHtml(settings.allowedOrigins)}</textarea></label>
       <label class="check"><input name="panelOpenBrowser" type="checkbox" ${settings.openBrowser ? 'checked' : ''}>Open browser on launch</label>
       <label class="check"><input name="panelAllowBroadBind" type="checkbox" ${settings.allowBroadBind ? 'checked' : ''}>Allow all interfaces</label>
+      <label class="check span-2"><input name="panelStartOnBoot" type="checkbox" ${settings.startOnBoot ? 'checked' : ''}>Start control panel on machine boot</label>
       <div class="actions span-2"><button type="submit" class="primary">Save Remote Access</button></div>
     </form>
   `;

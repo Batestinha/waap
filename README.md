@@ -77,6 +77,12 @@ For the local control panel suite, run:
 npm run bot:settings
 ```
 
+To start the control panel service if needed and open the panel UI, use the root shortcut:
+
+```bash
+./start-and-open-control-panel
+```
+
 The control panel opens `http://127.0.0.1:3100/` by default and provides instance management, Remote Access configuration, runtime settings, process start/stop, logs, group/scope inspection, plugin/package state, permissions inventory, audit, outbox, language-pack state, command inventory, and archived chat search when enabled. Process control writes runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and starts the bot with the same `tsx src/app.ts` entrypoint used by `npm run dev`.
 
 Select a per-instance env file with `BOT_ENV_FILE`, for example:
@@ -100,6 +106,8 @@ PANEL_ADMIN_TOKEN=replace-with-a-long-random-token
 The panel refuses non-loopback binds unless `PANEL_REMOTE_ENABLED=true`, and refuses broad binds such as `0.0.0.0` unless `PANEL_ALLOW_BROAD_BIND=true` is explicitly set behind a VPN or firewall. Do not expose the control panel directly to the public internet.
 
 The Remote Access page can write these startup values to the selected env file. Restart the control panel after saving host, port, origin, or auth changes.
+
+The Remote Access page also has a `Start control panel on machine boot` toggle. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-control-panel-<env>.service`; the boot service starts the panel without opening a browser. The shortcut above is still the clearest way to open the UI during an interactive session, and it skips starting the service when the panel is already running.
 
 Control panel growth is registry-driven. Domain modules contribute a manifest and routes through the control-panel module registry, and the frontend discovers pages from `GET /api/v1/panel/manifest`. As new core domains or trusted plugins gain panel surfaces, add a `panel.ts`/module contribution instead of editing a hardcoded dashboard.
 

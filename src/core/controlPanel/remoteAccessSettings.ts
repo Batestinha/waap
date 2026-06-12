@@ -11,7 +11,8 @@ export const REMOTE_ACCESS_ENV_KEYS = [
   'PANEL_ADMIN_TOKEN',
   'PANEL_ALLOWED_ORIGINS',
   'PANEL_OPEN_BROWSER',
-  'PANEL_ALLOW_BROAD_BIND'
+  'PANEL_ALLOW_BROAD_BIND',
+  'PANEL_START_ON_BOOT'
 ] as const;
 
 export interface NormalizedRemoteAccessSettings {
@@ -31,7 +32,8 @@ export function remoteAccessViewFromConfig(config: ControlPanelConfig): RemoteAc
     allowedOrigins: allowedOrigins.join(', '),
     effectiveAllowedOrigins: config.allowedOrigins,
     openBrowser: config.openBrowser,
-    allowBroadBind: config.allowBroadBind
+    allowBroadBind: config.allowBroadBind,
+    startOnBoot: config.startOnBoot
   };
 }
 
@@ -50,7 +52,8 @@ export function remoteAccessViewFromEnvMap(envMap: Record<string, string>): Remo
     allowedOrigins,
     effectiveAllowedOrigins: unique([publicOrigin, ...originsFromList(allowedOrigins)]),
     openBrowser: parseBoolean(envMap.PANEL_OPEN_BROWSER, true),
-    allowBroadBind: parseBoolean(envMap.PANEL_ALLOW_BROAD_BIND, false)
+    allowBroadBind: parseBoolean(envMap.PANEL_ALLOW_BROAD_BIND, false),
+    startOnBoot: parseBoolean(envMap.PANEL_START_ON_BOOT, false)
   };
 }
 
@@ -84,6 +87,7 @@ export function normalizeRemoteAccessSettings(
   );
   const allowedOrigins = normalizeOriginsList(stringValue(value.panelAllowedOrigins, current.allowedOrigins));
   const openBrowser = booleanValue(value.panelOpenBrowser, current.openBrowser);
+  const startOnBoot = booleanValue(value.panelStartOnBoot, current.startOnBoot);
 
   const existingToken = currentEnvMap.PANEL_ADMIN_TOKEN?.trim() || '';
   const tokenInput = stringValue(value.panelAdminToken, '').trim();
@@ -104,7 +108,8 @@ export function normalizeRemoteAccessSettings(
       allowedOrigins,
       effectiveAllowedOrigins: unique([publicOrigin, ...originsFromList(allowedOrigins)]),
       openBrowser,
-      allowBroadBind
+      allowBroadBind,
+      startOnBoot
     },
     adminTokenUpdate: clearToken ? '' : tokenInput || undefined
   };
@@ -121,7 +126,8 @@ export function remoteAccessSettingsToEnvUpdates(
     PANEL_AUTH_REQUIRED: String(normalized.settings.requireAuth),
     PANEL_ALLOWED_ORIGINS: normalized.settings.allowedOrigins,
     PANEL_OPEN_BROWSER: String(normalized.settings.openBrowser),
-    PANEL_ALLOW_BROAD_BIND: String(normalized.settings.allowBroadBind)
+    PANEL_ALLOW_BROAD_BIND: String(normalized.settings.allowBroadBind),
+    PANEL_START_ON_BOOT: String(normalized.settings.startOnBoot)
   };
   if (normalized.adminTokenUpdate !== undefined) {
     updates.PANEL_ADMIN_TOKEN = normalized.adminTokenUpdate;

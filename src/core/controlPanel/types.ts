@@ -11,6 +11,7 @@ export interface ControlPanelConfig {
   allowedOrigins: string[];
   openBrowser: boolean;
   allowBroadBind: boolean;
+  startOnBoot: boolean;
   maxBodyBytes: number;
   repoRoot: string;
   exampleEnvPath: string;
@@ -107,6 +108,7 @@ export interface RemoteAccessConfigView {
   effectiveAllowedOrigins: string[];
   openBrowser: boolean;
   allowBroadBind: boolean;
+  startOnBoot: boolean;
 }
 
 export interface RemoteAccessSettingsState {

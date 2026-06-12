@@ -15,6 +15,7 @@ const panelEnvSchema = z.object({
   PANEL_ALLOWED_ORIGINS: z.string().optional(),
   PANEL_ALLOW_BROAD_BIND: z.string().optional(),
   PANEL_OPEN_BROWSER: z.string().optional(),
+  PANEL_START_ON_BOOT: z.string().optional(),
   BOT_SETTINGS_HOST: z.string().optional(),
   BOT_SETTINGS_PORT: z.string().optional()
 });
@@ -52,6 +53,7 @@ export function loadControlPanelConfig(input: {
     allowedOrigins,
     openBrowser: parseBoolean(env.PANEL_OPEN_BROWSER, process.env.NO_OPEN !== '1'),
     allowBroadBind,
+    startOnBoot: parseBoolean(env.PANEL_START_ON_BOOT, false),
     maxBodyBytes: parsePositiveInt(process.env.PANEL_MAX_BODY_BYTES, 64 * 1024),
     repoRoot: input.repoRoot,
     exampleEnvPath: path.join(input.repoRoot, '.env.example'),

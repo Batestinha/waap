@@ -47,6 +47,7 @@ import {
   writePidFile,
   type CommandSpec
 } from './processUtils';
+import { setControlPanelBootServiceEnabled } from './bootService';
 
 interface ManagedRuntime {
   process: ChildProcess | null;
@@ -57,6 +58,10 @@ interface ManagedRuntime {
   logs: string[];
 }
 
+interface ControlPanelInstanceServiceDeps {
+  setBootServiceEnabled?: typeof setControlPanelBootServiceEnabled | undefined;
+}
+
 export class ControlPanelInstanceService {
   private readonly managed = new Map<string, ManagedRuntime>();
   private readonly launcherLogs: string[] = [];
@@ -64,8 +69,11 @@ export class ControlPanelInstanceService {
   private readonly databasePreflightTimeoutMs = 500;
   private readonly databaseStartupTimeoutMs = 30000;
   private readonly databaseStartupPollMs = 1000;
+  private readonly setBootServiceEnabled: typeof setControlPanelBootServiceEnabled;
 
-  constructor(private readonly config: ControlPanelConfig) {}
+  constructor(private readonly config: ControlPanelConfig, deps: ControlPanelInstanceServiceDeps = {}) {
+    this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setControlPanelBootServiceEnabled;
+  }
 
   async launcherState(): Promise<LauncherState> {
     const instances = await Promise.all(this.listEnvFiles().map((envFile) => this.instanceState(envFile)));
@@ -137,7 +145,20 @@ export class ControlPanelInstanceService {
     const envFile = selectedBotEnvFile(process.env);
     this.assertKnownEnvFile(envFile);
     const envMap = this.readEnvMap(envFile);
+    const current = remoteAccessViewFromEnvMap(envMap);
     const normalized = normalizeRemoteAccessSettings(rawSettings, envMap);
+    if (normalized.settings.startOnBoot || current.startOnBoot !== normalized.settings.startOnBoot) {
+      const result = this.setBootServiceEnabled({
+        repoRoot: this.config.repoRoot,
+        envFile,
+        enabled: normalized.settings.startOnBoot
+      });
+      const action = normalized.settings.startOnBoot ? 'Enabled' : 'Disabled';
+      this.appendLauncherLog(`[control-panel] ${action} machine boot service ${result.serviceName}.`);
+      for (const warning of result.warnings) {
+        this.appendLauncherLog(`[control-panel] ${warning}`);
+      }
+    }
     writeEnvFile(
       this.envPathForFile(envFile),
       this.readEnvText(envFile),

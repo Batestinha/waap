@@ -1,0 +1,185 @@
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { resolveControlPanelRunCommand, type CommandSpec } from './processUtils';
+
+export interface ControlPanelBootServiceResult {
+  serviceName: string;
+  unitPath: string;
+  warnings: string[];
+}
+
+interface CommandResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  error?: Error | undefined;
+}
+
+interface BootServiceDeps {
+  platform?: NodeJS.Platform | undefined;
+  env?: NodeJS.ProcessEnv | undefined;
+  homeDir?: string | undefined;
+  commandSpec?: CommandSpec | undefined;
+  runCommand?: ((command: string, args: string[]) => CommandResult) | undefined;
+  commandExists?: ((command: string) => boolean) | undefined;
+}
+
+export function setControlPanelBootServiceEnabled(input: {
+  repoRoot: string;
+  envFile: string;
+  enabled: boolean;
+  deps?: BootServiceDeps | undefined;
+}): ControlPanelBootServiceResult {
+  const deps = input.deps ?? {};
+  const platform = deps.platform ?? process.platform;
+  const descriptor = resolveControlPanelBootService({
+    repoRoot: input.repoRoot,
+    envFile: input.envFile,
+    deps
+  });
+
+  if (platform !== 'linux') {
+    if (input.enabled) {
+      throw new Error('Starting the control panel on machine boot is supported on Linux systemd hosts.');
+    }
+    return { ...descriptor, warnings: [] };
+  }
+
+  const commandExists = deps.commandExists ?? defaultCommandExists;
+  if (!commandExists('systemctl')) {
+    if (input.enabled) {
+      throw new Error('systemctl is required to start the control panel on machine boot.');
+    }
+    return { ...descriptor, warnings: [] };
+  }
+
+  if (input.enabled) {
+    mkdirSync(path.dirname(descriptor.unitPath), { recursive: true });
+    writeFileSync(descriptor.unitPath, systemdUnit(input.repoRoot, input.envFile, deps.commandSpec), 'utf8');
+    runSystemctl(['--user', 'daemon-reload'], deps);
+    runSystemctl(['--user', 'enable', descriptor.serviceName], deps);
+    const warnings = enableLingerBestEffort(deps);
+    return { ...descriptor, warnings };
+  }
+
+  if (existsSync(descriptor.unitPath)) {
+    const disableResult = runSystemctl(['--user', 'disable', descriptor.serviceName], deps, { allowFailure: true });
+    rmSync(descriptor.unitPath, { force: true });
+    runSystemctl(['--user', 'daemon-reload'], deps, { allowFailure: true });
+    const warnings = disableResult.status === 0 ? [] : [`systemctl disable reported: ${commandDetail(disableResult)}`];
+    return { ...descriptor, warnings };
+  }
+
+  return { ...descriptor, warnings: [] };
+}
+
+export function resolveControlPanelBootService(input: {
+  repoRoot: string;
+  envFile: string;
+  deps?: BootServiceDeps | undefined;
+}): {
+  serviceName: string;
+  unitPath: string;
+} {
+  const deps = input.deps ?? {};
+  const env = deps.env ?? process.env;
+  const homeDir = deps.homeDir ?? os.homedir();
+  const configHome = env.XDG_CONFIG_HOME || path.join(homeDir, '.config');
+  const serviceName = `wa-bot-control-panel-${serviceSuffix(input.envFile)}.service`;
+  return {
+    serviceName,
+    unitPath: path.join(configHome, 'systemd', 'user', serviceName)
+  };
+}
+
+function systemdUnit(repoRoot: string, envFile: string, commandSpec: CommandSpec | undefined): string {
+  const resolvedCommand = commandSpec ?? resolveControlPanelRunCommand(repoRoot);
+  return [
+    '[Unit]',
+    'Description=WA Bot Control Panel',
+    'After=network-online.target',
+    '',
+    '[Service]',
+    'Type=simple',
+    `WorkingDirectory=${systemdQuote(repoRoot)}`,
+    `Environment=${systemdQuote(`BOT_ENV_FILE=${envFile}`)}`,
+    `Environment=${systemdQuote('NO_OPEN=1')}`,
+    `Environment=${systemdQuote('PANEL_OPEN_BROWSER=false')}`,
+    `ExecStart=${[resolvedCommand.command, ...resolvedCommand.args].map(systemdQuote).join(' ')}`,
+    'Restart=on-failure',
+    'RestartSec=5',
+    '',
+    '[Install]',
+    'WantedBy=default.target',
+    ''
+  ].join('\n');
+}
+
+function serviceSuffix(envFile: string): string {
+  const raw = envFile === '.env' ? 'default' : envFile.replace(/^\.+/, '');
+  return raw
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'default';
+}
+
+function systemdQuote(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function runSystemctl(
+  args: string[],
+  deps: BootServiceDeps,
+  options: { allowFailure?: boolean | undefined } = {}
+): CommandResult {
+  const runCommand = deps.runCommand ?? defaultRunCommand;
+  const result = runCommand('systemctl', args);
+  if (!options.allowFailure && result.status !== 0) {
+    throw new Error(`systemctl ${args.join(' ')} failed: ${commandDetail(result)}`);
+  }
+  return result;
+}
+
+function enableLingerBestEffort(deps: BootServiceDeps): string[] {
+  const commandExists = deps.commandExists ?? defaultCommandExists;
+  if (!commandExists('loginctl')) {
+    return ['loginctl was not found; the user service may start on login instead of machine boot.'];
+  }
+
+  const user = (deps.env ?? process.env).USER || os.userInfo().username;
+  const runCommand = deps.runCommand ?? defaultRunCommand;
+  const current = runCommand('loginctl', ['show-user', user, '--property=Linger', '--value']);
+  if (current.status === 0 && current.stdout.trim() === 'yes') {
+    return [];
+  }
+
+  const enable = runCommand('loginctl', ['enable-linger', user]);
+  if (enable.status === 0) {
+    return [];
+  }
+  return [`loginctl enable-linger failed; the service may start on login instead of machine boot: ${commandDetail(enable)}`];
+}
+
+function commandDetail(result: CommandResult): string {
+  return result.stderr.trim() || result.stdout.trim() || result.error?.message || `exit ${result.status ?? 'unknown'}`;
+}
+
+function defaultRunCommand(command: string, args: string[]): CommandResult {
+  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 10000 });
+  return {
+    status: result.status,
+    stdout: result.stdout || '',
+    stderr: result.stderr || '',
+    error: result.error
+  };
+}
+
+function defaultCommandExists(command: string): boolean {
+  for (const directory of (process.env.PATH || '').split(path.delimiter)) {
+    if (directory && existsSync(path.join(directory, command))) {
+      return true;
+    }
+  }
+  return false;
+}

@@ -9,6 +9,7 @@ import { ControlPanelModuleRegistry } from '../src/core/controlPanel/moduleRegis
 import { createControlPanelServer } from '../src/core/controlPanel/server';
 import { ControlPanelOperationsService } from '../src/core/controlPanel/operationsService';
 import { ControlPanelInstanceService } from '../src/core/controlPanel/instanceService';
+import { setControlPanelBootServiceEnabled } from '../src/core/controlPanel/bootService';
 
 const tempDirs: string[] = [];
 
@@ -127,13 +128,13 @@ describe('control panel', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260612-remote-access' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260612-boot-start' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260612-remote-access');
+    expect(html.body).toContain('/app.js?v=20260612-boot-start');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
@@ -153,12 +154,17 @@ describe('control panel', () => {
         PANEL_AUTH_REQUIRED: 'false'
       } as NodeJS.ProcessEnv
     });
+    const setBootServiceEnabled = vi.fn(() => ({
+      serviceName: 'wa-bot-control-panel-default.service',
+      unitPath: path.join(repoRoot, 'user.service'),
+      warnings: []
+    }));
     const registry = new ControlPanelModuleRegistry(createDefaultControlPanelModules());
     const server = createControlPanelServer({
       config,
       auth: new ControlPanelAuth(config),
       registry,
-      instances: new ControlPanelInstanceService(config),
+      instances: new ControlPanelInstanceService(config, { setBootServiceEnabled }),
       operations: {} as never
     });
 
@@ -175,7 +181,8 @@ describe('control panel', () => {
         clearPanelAdminToken: false,
         panelAllowedOrigins: 'http://100.94.230.31:3100',
         panelOpenBrowser: false,
-        panelAllowBroadBind: false
+        panelAllowBroadBind: false,
+        panelStartOnBoot: true
       }
     });
     await server.close();
@@ -188,15 +195,62 @@ describe('control panel', () => {
         publicOrigin: 'http://100.94.230.31:3100',
         remoteEnabled: true,
         requireAuth: true,
-        adminTokenConfigured: true
+        adminTokenConfigured: true,
+        startOnBoot: true
       },
       restartRequired: true
+    });
+    expect(setBootServiceEnabled).toHaveBeenCalledWith({
+      repoRoot,
+      envFile: '.env',
+      enabled: true
     });
     expect(response.body).not.toContain('secret-token');
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
     expect(envText).toContain('PANEL_HOST=100.94.230.31');
     expect(envText).toContain('PANEL_REMOTE_ENABLED=true');
     expect(envText).toContain('PANEL_ADMIN_TOKEN=secret-token');
+    expect(envText).toContain('PANEL_START_ON_BOOT=true');
+  });
+
+  it('writes a browser-free user systemd service for control panel boot start', () => {
+    const repoRoot = makeTempDir();
+    const homeDir = makeTempDir();
+    const calls: Array<{ command: string; args: string[] }> = [];
+
+    const result = setControlPanelBootServiceEnabled({
+      repoRoot,
+      envFile: '.env.bot-a',
+      enabled: true,
+      deps: {
+        platform: 'linux',
+        homeDir,
+        env: { USER: 'sidecar' } as NodeJS.ProcessEnv,
+        commandExists: (command) => ['systemctl', 'loginctl'].includes(command),
+        commandSpec: {
+          command: '/repo/node_modules/.bin/tsx',
+          args: ['src/tools/controlPanel.ts'],
+          display: 'tsx src/tools/controlPanel.ts'
+        },
+        runCommand: (command, args) => {
+          calls.push({ command, args });
+          return { status: 0, stdout: command === 'loginctl' && args.includes('--value') ? 'yes\n' : '', stderr: '' };
+        }
+      }
+    });
+
+    const unit = readFileSync(result.unitPath, 'utf8');
+    expect(result.serviceName).toBe('wa-bot-control-panel-env-bot-a.service');
+    expect(unit).toContain('Environment="BOT_ENV_FILE=.env.bot-a"');
+    expect(unit).toContain('Environment="NO_OPEN=1"');
+    expect(unit).toContain('Environment="PANEL_OPEN_BROWSER=false"');
+    expect(unit).toContain('ExecStart="/repo/node_modules/.bin/tsx" "src/tools/controlPanel.ts"');
+    expect(unit).toContain('WantedBy=default.target');
+    expect(calls).toEqual([
+      { command: 'systemctl', args: ['--user', 'daemon-reload'] },
+      { command: 'systemctl', args: ['--user', 'enable', result.serviceName] },
+      { command: 'loginctl', args: ['show-user', 'sidecar', '--property=Linger', '--value'] }
+    ]);
   });
 
   it('reports missing migration tables without calling table-specific models', async () => {
