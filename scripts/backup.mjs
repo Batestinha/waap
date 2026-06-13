@@ -124,6 +124,9 @@ function pgDumpArgs(databaseUrl) {
     if (schema) {
       parsed.searchParams.delete('schema');
       args.push(`--schema=${schema}`);
+      if (schema === 'public') {
+        args.push('--extension=pg_trgm');
+      }
     }
     args.push(parsed.toString());
   } catch {

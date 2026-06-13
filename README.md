@@ -290,7 +290,9 @@ DecisionPoll rules:
 
 ## Jobs And Outbox
 
-BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, `group.capabilityCheck`, and `contacts.refresh`. The app enqueues durable work; run workers as a separate supervised process to consume it:
+BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, `group.capabilityCheck`, and `contacts.refresh`. The app starts an embedded worker after WhatsApp is ready so live `whatsapp-web.js` LocalAuth sessions reuse the app-owned browser profile. Do not run `npm run worker` concurrently with the app when `ENABLE_WHATSAPP_RUNTIME=true` and `WA_AUTH_STRATEGY=local`; a separate worker process will try to open the same LocalAuth profile.
+
+For mock-runtime development or future transport-sharing deployments, a standalone worker entrypoint remains available:
 
 ```bash
 npm run worker
@@ -344,6 +346,8 @@ BACKUP_RUN_ON_START=true
 BACKUP_RETENTION_COUNT=14
 BACKUP_INCLUDE_PATHS=.env,.wwebjs_auth,media-storage
 ```
+
+`npm run backup` requires the host running the script to have PostgreSQL client tools, including `pg_dump`, installed and available on `PATH`. Use a `pg_dump` major version compatible with the PostgreSQL server major version; mismatched newer clients can generate dumps that older servers cannot restore. A Docker-based fallback is not implemented yet. Because backups include `.env` and `.wwebjs_auth` by default, treat every backup archive as secret material: store it encrypted, restrict access, and do not attach it to issues or logs.
 
 Run periodic automatic backups as a separate supervised process:
 
