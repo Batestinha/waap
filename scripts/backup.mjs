@@ -71,11 +71,21 @@ function run(name, args, options = {}) {
   }
 
   if (result.status !== 0) {
-    const stderr = result.stderr?.trim();
-    throw new Error(`${name} ${args.join(' ')} failed${stderr ? `: ${stderr}` : ''}`);
+    const stderr = redactSensitiveText(result.stderr?.trim() ?? '');
+    throw new Error(`${formatCommandForError(name, args)} failed${stderr ? `: ${stderr}` : ''}`);
   }
 
   return result;
+}
+
+function formatCommandForError(name, args) {
+  return [name, ...args.map((arg) => redactSensitiveText(arg))].join(' ');
+}
+
+function redactSensitiveText(value) {
+  return String(value)
+    .replace(/\bpostgres(?:ql)?:\/\/([^:\s/@]+):([^@\s]+)@/gi, 'postgresql://<redacted>@')
+    .replace(/([?&](?:password|pass|token|secret)=)[^&\s]+/gi, '$1<redacted>');
 }
 
 function copyIfPresent(sourcePath, targetRoot, copiedPaths) {
@@ -102,8 +112,24 @@ function createDatabaseDump(targetPath) {
     throw new Error('DATABASE_URL is required for database backups');
   }
 
-  const result = run('pg_dump', ['--format=plain', '--no-owner', '--no-privileges', databaseUrl]);
+  const result = run('pg_dump', pgDumpArgs(databaseUrl));
   writeFileSync(targetPath, result.stdout);
+}
+
+function pgDumpArgs(databaseUrl) {
+  const args = ['--format=plain', '--no-owner', '--no-privileges'];
+  try {
+    const parsed = new URL(databaseUrl);
+    const schema = parsed.searchParams.get('schema');
+    if (schema) {
+      parsed.searchParams.delete('schema');
+      args.push(`--schema=${schema}`);
+    }
+    args.push(parsed.toString());
+  } catch {
+    args.push(databaseUrl);
+  }
+  return args;
 }
 
 function createArchive(sourceDir, archivePath) {

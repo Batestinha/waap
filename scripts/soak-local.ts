@@ -1646,8 +1646,8 @@ function componentMap() {
     {
       component: 'Language/audit/backup scripts',
       entrypoints: ['src/core/i18n/**', 'scripts/*.ts', 'scripts/*.mjs'],
-      tested: 'language install/enable/reload, audit export, outbox scripts, backup script attempt',
-      gaps: 'dependency updater intentionally not run; pg_dump unavailable for full backup'
+      tested: 'language install/enable/reload, audit export, outbox scripts, full backup when pg_dump is available',
+      gaps: 'dependency updater intentionally not run; backup restore drill not run'
     }
   ];
 }
@@ -1658,7 +1658,6 @@ function coverageGaps(): string[] {
     'OpenAI, Vault, Piwigo, remote plugin registries, GitHub, npm registry, and paid/external APIs were not called.',
     'Control-panel browser rendering was not automated with Playwright.',
     'True multi-process app plus separate worker mode was not soaked.',
-    'Full database backup through npm run backup depends on host pg_dump, which is unavailable in this environment.',
     'Backup restore, chaos/restart under load, and long 10+ minute run should be repeated in CI or a supervised shell.'
   ];
 }
