@@ -25,6 +25,7 @@
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",
     "prisma:migrate": "XDG_CACHE_HOME=.cache prisma migrate deploy",
     "prisma:migrate:dev": "XDG_CACHE_HOME=.cache prisma migrate dev",
+    "soak:local": "tsx scripts/soak-local.ts",
     "start": "node dist/src/app.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

@@ -5,6 +5,11 @@
   "displayName": "Portuguese (Portugal)",
   "fallbackLocale": "pt",
   "namespaces": [
-    "core"
+    "core",
+    "official.moderation-basic",
+    "official.onboarding-rules",
+    "official.scheduler-announcements",
+    "official.insights",
+    "official.nl-assistant"
   ]
 }
