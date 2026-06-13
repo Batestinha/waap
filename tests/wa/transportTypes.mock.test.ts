@@ -5,6 +5,15 @@ describe('MockTransportAdapter plugin runtime support', () => {
   it('records new group and message operations', async () => {
     const transport = new MockTransportAdapter();
 
+    await expect(transport.createGroup('Created Group', ['user@c.us'])).resolves.toMatchObject({
+      chatId: 'mock-created-group-1@g.us',
+      title: 'Created Group',
+      participants: {
+        'user@c.us': {
+          statusCode: 200
+        }
+      }
+    });
     await transport.deleteMessage('msg-1');
     await transport.addParticipant('group@g.us', 'user@c.us');
     await transport.promoteParticipant('group@g.us', 'user@c.us');
@@ -15,6 +24,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
     await transport.setGroupDescription('group@g.us', 'Description');
 
     expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'createGroup',
       'deleteMessage',
       'addParticipant',
       'promoteParticipant',
@@ -24,6 +34,10 @@ describe('MockTransportAdapter plugin runtime support', () => {
       'setGroupSubject',
       'setGroupDescription'
     ]);
+    await expect(transport.getKnownGroups()).resolves.toContainEqual({
+      chatId: 'mock-created-group-1@g.us',
+      displayName: 'Created Group'
+    });
   });
 
   it('injects participant change events', async () => {

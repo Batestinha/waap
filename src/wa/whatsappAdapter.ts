@@ -5,6 +5,8 @@ import { createWhatsappClient } from './clientFactory';
 import { normalizeWhatsAppMessage } from './normalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
 import type {
+  CreatedGroup,
+  CreatedGroupParticipantResult,
   DownloadedMedia,
   GroupCapabilities,
   GroupMetadataSnapshot,
@@ -30,6 +32,7 @@ type WhatsappClientLike = {
   destroy(): Promise<void>;
   on(event: string, listener: (...args: any[]) => void): void;
   sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
+  createGroup?(title: string, participants?: string[], options?: Record<string, unknown>): Promise<any>;
   getChats(): Promise<any[]>;
   getContacts?(): Promise<any[]>;
   getContactLidAndPhone?(userIds: string | string[]): Promise<Array<{ lid?: string; pn?: string }>>;
@@ -294,6 +297,28 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       logger.debug({ error, wid }, 'Unable to resolve WhatsApp contact');
       return false;
     }
+  }
+
+  async createGroup(title: string, participantWids: string[]): Promise<CreatedGroup> {
+    const client = this.requireClient();
+    if (typeof client.createGroup !== 'function') {
+      throw new Error('Transport method not supported by current whatsapp-web.js Client: createGroup');
+    }
+    const result = await client.createGroup(title, participantWids);
+    if (typeof result === 'string') {
+      throw new Error('WhatsApp createGroup failed.');
+    }
+
+    const chatId = normalizeCreatedGroupChatId(result?.gid);
+    if (!chatId) {
+      throw new Error('WhatsApp createGroup did not return a group chat id.');
+    }
+
+    return {
+      chatId,
+      title: typeof result?.title === 'string' ? result.title : title,
+      participants: normalizeCreateGroupParticipants(result?.participants)
+    };
   }
 
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
@@ -859,6 +884,39 @@ function toJsonValue(value: unknown, seen = new WeakSet<object>()): JsonValue | 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeCreatedGroupChatId(gid: unknown): string {
+  if (!isRecord(gid)) {
+    return '';
+  }
+  if (typeof gid._serialized === 'string') {
+    return gid._serialized;
+  }
+  if (typeof gid.user === 'string' && typeof gid.server === 'string') {
+    return `${gid.user}@${gid.server}`;
+  }
+  return '';
+}
+
+function normalizeCreateGroupParticipants(raw: unknown): Record<string, CreatedGroupParticipantResult> {
+  if (!isRecord(raw)) {
+    return {};
+  }
+  return Object.fromEntries(Object.entries(raw).map(([participantWid, value]) => {
+    const row = isRecord(value) ? value : {};
+    const participant: CreatedGroupParticipantResult = {
+      isGroupCreator: Boolean(row.isGroupCreator),
+      isInviteV4Sent: Boolean(row.isInviteV4Sent)
+    };
+    if (typeof row.statusCode === 'number' && Number.isFinite(row.statusCode)) {
+      participant.statusCode = row.statusCode;
+    }
+    if (typeof row.message === 'string') {
+      participant.message = row.message;
+    }
+    return [participantWid, participant];
+  }));
 }
 
 function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {

@@ -42,6 +42,19 @@ export interface KnownGroup {
   displayName: string;
 }
 
+export interface CreatedGroupParticipantResult {
+  statusCode?: number | undefined;
+  message?: string | undefined;
+  isGroupCreator: boolean;
+  isInviteV4Sent: boolean;
+}
+
+export interface CreatedGroup {
+  chatId: string;
+  title: string;
+  participants: Record<string, CreatedGroupParticipantResult>;
+}
+
 export type JsonValue =
   | string
   | number
@@ -188,6 +201,7 @@ export interface TransportAdapter {
   getKnownGroups(): Promise<KnownGroup[]>;
   getKnownContacts(): Promise<KnownContact[]>;
   isKnownContact(wid: string): Promise<boolean>;
+  createGroup(title: string, participantWids: string[]): Promise<CreatedGroup>;
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
@@ -209,6 +223,7 @@ export class MockTransportAdapter implements TransportAdapter {
   private handlers: TransportEventHandlers = {};
   private sent: Array<{ chatId: string; kind: string; payload: unknown }> = [];
   private pollVotes = new Map<string, PollVoteUpdate[]>();
+  private createdGroupCounter = 0;
 
   constructor(
     private readonly botWid = 'bot@mock',
@@ -303,6 +318,26 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async isKnownContact(wid: string): Promise<boolean> {
     return wid === this.botWid || this.contacts.some((contact) => contact.wid === wid);
+  }
+
+  async createGroup(title: string, participantWids: string[]): Promise<CreatedGroup> {
+    this.createdGroupCounter += 1;
+    const chatId = `mock-created-group-${this.createdGroupCounter}@g.us`;
+    this.groups.push({ chatId, displayName: title });
+    this.sent.push({ chatId, kind: 'createGroup', payload: { title, participantWids } });
+    return {
+      chatId,
+      title,
+      participants: Object.fromEntries(participantWids.map((participantWid) => [
+        participantWid,
+        {
+          statusCode: 200,
+          message: 'The participant was added successfully',
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      ]))
+    };
   }
 
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {

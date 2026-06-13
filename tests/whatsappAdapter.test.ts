@@ -271,6 +271,56 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
+  it('creates groups through the whatsapp-web.js client and normalizes the result', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.createGroupResult = {
+      title: 'BOT-SOAK-20260614-0037-A',
+      gid: { _serialized: 'created-group@g.us' },
+      participants: {
+        'tester@c.us': {
+          statusCode: 200,
+          message: 'The participant was added successfully',
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      }
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.createGroup('BOT-SOAK-20260614-0037-A', ['tester@c.us'])).resolves.toEqual({
+      chatId: 'created-group@g.us',
+      title: 'BOT-SOAK-20260614-0037-A',
+      participants: {
+        'tester@c.us': {
+          statusCode: 200,
+          message: 'The participant was added successfully',
+          isGroupCreator: false,
+          isInviteV4Sent: false
+        }
+      }
+    });
+    expect(fake.client.createGroupCalls).toEqual([
+      {
+        title: 'BOT-SOAK-20260614-0037-A',
+        participants: ['tester@c.us']
+      }
+    ]);
+  });
+
+  it('redacts raw create-group failure details from adapter errors', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.createGroupResult = 'CreateGroupError: could not add 123456789@c.us';
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.createGroup('BOT-SOAK-20260614-0037-A', ['123456789@c.us']))
+      .rejects
+      .toThrow('WhatsApp createGroup failed.');
+  });
+
   it('validates poll content from runtime poll limits when they are exposed', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -356,7 +406,13 @@ describe('WhatsappWebJsAdapter', () => {
 class FakeWhatsappClient {
   readonly listeners = new Map<string, (...args: any[]) => unknown>();
   readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown> }> = [];
+  readonly createGroupCalls: Array<{ title: string; participants: string[] }> = [];
   readonly info = { wid: { _serialized: 'owner@c.us' } };
+  createGroupResult: unknown = {
+    title: 'Created Group',
+    gid: { _serialized: 'created-group@g.us' },
+    participants: {}
+  };
   getContactByIdResult: unknown = { isMyContact: true };
   getChatByIdResult: unknown = { participants: [] };
   readonly pupPage = {
@@ -385,6 +441,11 @@ class FakeWhatsappClient {
       ...(options ? { options } : {})
     });
     return { id: { _serialized: 'sent-message-1' } };
+  }
+
+  async createGroup(title: string, participants: string[]): Promise<unknown> {
+    this.createGroupCalls.push({ title, participants });
+    return this.createGroupResult;
   }
 
   async getChats(): Promise<unknown[]> {
