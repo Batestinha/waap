@@ -5,6 +5,16 @@ export type CommandPlane = 'bot_admin' | 'group_operation' | 'system';
 export type InvocationMode = 'private_only' | 'group_only' | 'either';
 export type CommandPrincipal = 'bot_admin' | 'bound_owner' | 'active_subowner';
 export type CommandMutation = 'none' | 'cache' | 'durable';
+export type CommandTargetKind =
+  | 'scope'
+  | 'group'
+  | 'identity'
+  | 'plugin'
+  | 'permission'
+  | 'role'
+  | 'record'
+  | 'languageSubject';
+export type CommandTargetFallback = 'current_scope' | 'current_group' | 'sender';
 export type ConversationMode =
   | 'same_chat'
   | 'private_chat'
@@ -33,6 +43,17 @@ export interface CommandHelpMetadata {
   familyOrder?: number | undefined;
   knownTypes?: KnownAccountType[] | undefined;
   hidden?: boolean | undefined;
+}
+
+export interface CommandTargetSpec {
+  kind: CommandTargetKind;
+  name?: string | undefined;
+  required?: boolean | undefined;
+  position?: number | undefined;
+  flag?: string | readonly string[] | undefined;
+  mention?: boolean | undefined;
+  fallback?: CommandTargetFallback | readonly CommandTargetFallback[] | undefined;
+  currentOnlyJustification?: string | undefined;
 }
 
 export const INTERACTION_PROFILES: Record<InteractionProfileId, InteractionProfile> = {
@@ -73,6 +94,7 @@ export interface CommandMetadata {
   requiredPrincipal?: CommandPrincipal | readonly CommandPrincipal[] | undefined;
   requiresManagedGroup?: boolean | undefined;
   requiredBotCapabilities?: string[] | undefined;
+  targets?: readonly CommandTargetSpec[] | undefined;
   mutation: CommandMutation;
   auditAction?: string | undefined;
   dangerous?: boolean | undefined;

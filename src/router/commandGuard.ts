@@ -8,6 +8,7 @@ import type { CommandPrincipal, ResolvedCommandMetadata } from './commandMetadat
 import { ActionRateLimiter } from '../security/actionRateLimiter';
 import type { GroupCapabilities } from '../wa/transportTypes';
 import { PluginScopeResolver } from '../platform/plugins/runtime/pluginScopeResolver';
+import { resolveCommandTargets, type ResolvedCommandTargets } from './commandTargets';
 
 export interface GuardDecision {
   allowed: boolean;
@@ -17,6 +18,8 @@ export interface GuardDecision {
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  targets?: ResolvedCommandTargets | undefined;
+  remainingArgs?: string[] | undefined;
 }
 
 export class CommandGuard {
@@ -48,20 +51,39 @@ export class CommandGuard {
     }
 
     const resolved = await this.resolveScope(context);
+    const targetResolution = resolveCommandTargets({
+      metadata,
+      command: context.command,
+      message: context.message,
+      scopeId: context.scopeId ?? resolved.scopeId,
+      groupId: resolved.groupId,
+      groupWid: resolved.groupWid
+    });
+    if (!targetResolution.ok) {
+      return {
+        allowed: false,
+        reason: targetResolution.reason,
+        targets: targetResolution.targets,
+        remainingArgs: targetResolution.remainingArgs
+      };
+    }
+    const targetScope = targetResolution.targets.scope;
+    const scopeId = targetScope?.id ?? context.scopeId ?? resolved.scopeId;
+    const groupId = targetScope && targetScope.source !== 'current_scope' ? undefined : resolved.groupId;
+
     if (metadata.requiresManagedGroup ?? metadata.plane === 'group_operation') {
-      if (!resolved.groupId || !resolved.scopeId) {
+      if (!groupId || !scopeId) {
         return { allowed: false, reason: context.t('core.guard.managedGroupOnly') };
       }
     }
 
-    const scopeId = context.scopeId ?? resolved.scopeId;
     if (metadata.requiredAccessPlane) {
       const hasPlane = await this.anyActorWid(context, (wid) =>
         this.access.hasPlane({
           wid,
           plane: metadata.requiredAccessPlane!,
           scopeId,
-          groupId: resolved.groupId
+          groupId
         })
       );
       if (!hasPlane) {
@@ -70,7 +92,7 @@ export class CommandGuard {
     }
 
     if (metadata.requiredPrincipal) {
-      const allowedByPrincipal = await this.hasAnyRequiredPrincipal(context, metadata.requiredPrincipal, scopeId, resolved.groupId);
+      const allowedByPrincipal = await this.hasAnyRequiredPrincipal(context, metadata.requiredPrincipal, scopeId, groupId);
       if (!allowedByPrincipal) {
         return { allowed: false, reason: context.t('core.guard.principalUnauthorized') };
       }
@@ -94,7 +116,7 @@ export class CommandGuard {
           action: metadata.permission,
           scopeId,
           pluginId: metadata.pluginId,
-          groupId: resolved.groupId
+          groupId
         });
         if (decision.allowed) {
           permissionAllowed = true;
@@ -108,7 +130,7 @@ export class CommandGuard {
     }
 
     if (metadata.requiredBotCapabilities?.length) {
-      const capabilities = await this.resolveBotCapabilities(context, resolved.groupId);
+      const capabilities = await this.resolveBotCapabilities(context, groupId);
       for (const capability of metadata.requiredBotCapabilities) {
         if (!capabilityIsAvailable(capabilities, capability)) {
           return { allowed: false, reason: context.t('core.guard.botCapabilityMissing', { capability }) };
@@ -123,7 +145,7 @@ export class CommandGuard {
           actorWid,
           action,
           scopeId,
-          groupId: resolved.groupId
+          groupId
         });
         if (!rateLimit.allowed) {
           const retryAfterSeconds = Math.max(1, Math.ceil((rateLimit.retryAfterMs ?? 0) / 1000));
@@ -135,9 +157,11 @@ export class CommandGuard {
         return {
           allowed: true,
           scopeId,
-          groupId: resolved.groupId,
+          groupId,
           groupWid: resolved.groupWid,
-          managementMode: resolved.managementMode
+          managementMode: resolved.managementMode,
+          targets: targetResolution.targets,
+          remainingArgs: targetResolution.remainingArgs
         };
       }
     }
@@ -145,9 +169,11 @@ export class CommandGuard {
     return {
       allowed: true,
       scopeId,
-      groupId: resolved.groupId,
+      groupId,
       groupWid: resolved.groupWid,
-      managementMode: resolved.managementMode
+      managementMode: resolved.managementMode,
+      targets: targetResolution.targets,
+      remainingArgs: targetResolution.remainingArgs
     };
   }
 

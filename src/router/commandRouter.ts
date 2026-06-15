@@ -15,6 +15,7 @@ import type { AuditLogger } from '../audit/auditLog';
 import { IdentityResolver } from '../identity/identityResolver';
 import { I18nService, type TranslateFn } from '../core/i18n';
 import type { PluginAction } from '../platform/plugins/runtime/pluginActionTypes';
+import type { ResolvedCommandTargets } from './commandTargets';
 
 export interface CommandRouteInput {
   message: NormalizedMessage;
@@ -30,6 +31,8 @@ export interface CommandContext extends CommandRouteInput {
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  targets?: ResolvedCommandTargets | undefined;
+  remainingArgs?: string[] | undefined;
 }
 
 export interface CommandResult {
@@ -47,6 +50,8 @@ export interface RoutedCommandResult extends CommandResult {
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+  targets?: ResolvedCommandTargets | undefined;
+  remainingArgs?: string[] | undefined;
 }
 
 export interface RegisteredCommand {
@@ -128,7 +133,9 @@ export class CommandRouter {
       locale: resolvedLocale.locale,
       t,
       actor,
-      message: messageWithActor(context.message, actor)
+      message: messageWithActor(context.message, actor),
+      targets: {},
+      remainingArgs: context.command.args
     };
     const { namespace, subcommand } = context.command;
     const registration =
@@ -153,6 +160,8 @@ export class CommandRouter {
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
         ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
         ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
+        ...(decision.targets ? { targets: decision.targets } : {}),
+        ...(decision.remainingArgs ? { remainingArgs: decision.remainingArgs } : {}),
         response: decision.silent ? { kind: 'none' } : { kind: 'text', text: decision.reason ?? t('core.router.notAuthorized') }
       };
     }
@@ -164,7 +173,9 @@ export class CommandRouter {
         scopeId: context.scopeId ?? decision.scopeId,
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
         ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
-        ...(decision.managementMode ? { managementMode: decision.managementMode } : {})
+        ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
+        targets: decision.targets ?? {},
+        remainingArgs: decision.remainingArgs ?? context.command.args
       });
     } catch (error) {
       logger.error({
@@ -187,6 +198,8 @@ export class CommandRouter {
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
         ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
         ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
+        ...(decision.targets ? { targets: decision.targets } : {}),
+        ...(decision.remainingArgs ? { remainingArgs: decision.remainingArgs } : {}),
         response: { kind: 'text', text: t('core.router.commandFailed') }
       };
     }
@@ -198,6 +211,8 @@ export class CommandRouter {
       ...(decision.groupId ? { groupId: decision.groupId } : {}),
       ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
       ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
+      ...(decision.targets ? { targets: decision.targets } : {}),
+      ...(decision.remainingArgs ? { remainingArgs: decision.remainingArgs } : {}),
       response: result.response ?? (result.text ? { kind: 'text', text: result.text } : undefined)
     };
   }
