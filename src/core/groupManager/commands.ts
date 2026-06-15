@@ -1,6 +1,7 @@
 import { ManagementMode, ScopeKind } from '@prisma/client';
 import { z } from 'zod';
-import type { CommandRouter } from '../../router/commandRouter';
+import type { CommandContext, CommandRouter } from '../../router/commandRouter';
+import type { CommandTargetSpec } from '../../router/commandMetadata';
 import type { TranslateFn } from '../i18n';
 import type {
   CommunityInheritancePolicyMutationResult,
@@ -19,6 +20,14 @@ const groupChatIdSchema = z.string()
   .trim()
   .regex(/^[^\s@]+@g\.us$/i)
   .transform((value) => value.toLowerCase());
+
+const GROUP_FLAG_TARGET: CommandTargetSpec = {
+  kind: 'group',
+  flag: ['group', 'chat-id'],
+  fallback: 'current_group'
+};
+const GROUP_AT_POSITION_0: CommandTargetSpec = { ...GROUP_FLAG_TARGET, position: 0 };
+const GROUP_AT_POSITION_1: CommandTargetSpec = { ...GROUP_FLAG_TARGET, position: 1 };
 
 export function registerGroupCommands(router: CommandRouter, groups: GroupManager): void {
   const admin = {
@@ -181,22 +190,30 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
 
   router.register('gm', 'mode', {
     ...admin,
-    interaction: 'group_same_chat',
     mutation: 'durable',
     dangerous: true,
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
       order: 60,
-      usage: '/gm mode MODE',
+      usage: '/gm mode MODE [chatId|--group chatId]',
       descriptionKey: 'core.help.description.groupMode'
-    }
-  }, async ({ command, message, t }) => {
-    const mode = command.args[0] as ManagementMode | undefined;
+    },
+    targets: [GROUP_AT_POSITION_1]
+  }, async (context) => {
+    const { t } = context;
+    const mode = groupModeArg(context);
     if (!mode || !Object.values(ManagementMode).includes(mode)) {
       return { handled: true, text: t('core.group.usageMode', { modes: Object.values(ManagementMode).join('|') }) };
     }
-    await groups.setMode(message.chatId, mode);
+    const target = targetGroupChatId(context, 1);
+    if (!target.ok) {
+      return {
+        handled: true,
+        text: target.reason === 'group-required' ? t('core.group.usageMode', { modes: Object.values(ManagementMode).join('|') }) : t('core.group.invalidGroupChatId')
+      };
+    }
+    await groups.setMode(target.chatId, mode);
     return { handled: true, text: t('core.group.modeSet', { mode }) };
   });
 
@@ -227,19 +244,28 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
 
   router.register('gm', 'health', {
     ...admin,
-    interaction: 'group_same_chat',
     mutation: 'cache',
     help: {
       familyKey: 'core.help.family.groupManagement',
       familyOrder: 50,
       order: 70,
-      usage: '/gm health',
+      usage: '/gm health [chatId|--group chatId]',
       descriptionKey: 'core.help.description.groupHealth'
+    },
+    targets: [GROUP_AT_POSITION_0]
+  }, async (context) => {
+    const target = targetGroupChatId(context, 0);
+    if (!target.ok) {
+      return {
+        handled: true,
+        text: target.reason === 'group-required' ? context.t('core.group.usageHealth') : context.t('core.group.invalidGroupChatId')
+      };
     }
-  }, async ({ message, transport }) => ({
-    handled: true,
-    text: await groups.health(message.chatId, transport)
-  }));
+    return {
+      handled: true,
+      text: await groups.health(target.chatId, context.transport)
+    };
+  });
 
   router.register('gm', 'leave', {
     ...admin,
@@ -458,6 +484,15 @@ function resolveTargetGroupChatId(
     return { ok: false, reason: 'invalid-chat-id' };
   }
   return { ok: true, chatId: parsed.data };
+}
+
+function targetGroupChatId(context: CommandContext, fallbackArgIndex: number): TargetGroupChatId {
+  const explicit = context.targets?.group?.id ?? context.command.args[fallbackArgIndex];
+  return resolveTargetGroupChatId(explicit, context.message.context, context.message.chatId);
+}
+
+function groupModeArg(context: CommandContext): ManagementMode | undefined {
+  return (context.remainingArgs?.[0] ?? context.command.args[0]) as ManagementMode | undefined;
 }
 
 function parseExplicitGroupChatId(chatId: string): TargetGroupChatId {

@@ -1,5 +1,6 @@
 import { PermissionEffect } from '@prisma/client';
-import type { CommandRouter } from '../../router/commandRouter';
+import type { CommandContext, CommandRouter } from '../../router/commandRouter';
+import type { CommandTargetSpec } from '../../router/commandMetadata';
 import { formatUserLabel, UserLabelService } from '../../identity/userLabel';
 import type { TranslateFn } from '../i18n';
 import type {
@@ -13,6 +14,13 @@ import type {
 } from './permissionManager';
 
 const MAX_PERMISSION_INSPECTION_LINES = 80;
+const PERMISSION_ACTION_TARGET: CommandTargetSpec = { kind: 'permission', position: 0 };
+const SCOPE_FLAG_TARGET: CommandTargetSpec = {
+  kind: 'scope',
+  flag: ['scope', 'scope-id'],
+  fallback: 'current_scope'
+};
+const SCOPE_AT_POSITION_1: CommandTargetSpec = { ...SCOPE_FLAG_TARGET, position: 1 };
 
 export function registerPermissionCommands(router: CommandRouter, permissions: PermissionManager): void {
   const userLabels = new UserLabelService();
@@ -280,15 +288,17 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 50,
-      usage: '/pm who-can permission.action',
+      usage: '/pm who-can permission.action [scopeId|--scope scopeId]',
       descriptionKey: 'core.help.description.permissionWhoCan'
-    }
-  }, async ({ command, scopeId, t }) => {
-    const action = command.args[0];
+    },
+    targets: [PERMISSION_ACTION_TARGET, SCOPE_AT_POSITION_1]
+  }, async (context) => {
+    const { t } = context;
+    const action = permissionActionTarget(context);
     if (!action) {
       return { handled: true, text: t('core.permission.usageWhoCan') };
     }
-    const rows = await permissions.whoCan(action, scopeId);
+    const rows = await permissions.whoCan(action, scopeTarget(context));
     return { handled: true, text: rows.length > 0 ? rows.join('\n') : t('core.permission.noAssignments', { action }) };
   });
 
@@ -300,16 +310,18 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 60,
-      usage: '/pm why permission.action [@target]',
+      usage: '/pm why permission.action [@target] [--scope scopeId]',
       descriptionKey: 'core.help.description.permissionWhy'
-    }
-  }, async ({ message, command, scopeId, t }) => {
+    },
+    targets: [PERMISSION_ACTION_TARGET, SCOPE_FLAG_TARGET]
+  }, async (context) => {
+    const { message, command, t } = context;
     const targetWid = command.mentions[0];
-    const action = command.args[0];
+    const action = permissionActionTarget(context);
     if (!action) {
       return { handled: true, text: t('core.permission.usageWhy') };
     }
-    return { handled: true, text: await permissions.why(message.senderWid, action, scopeId, targetWid) };
+    return { handled: true, text: await permissions.why(message.senderWid, action, scopeTarget(context), targetWid) };
   });
 
   router.register('pm', 'simulate', {
@@ -320,17 +332,27 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 70,
-      usage: '/pm simulate permission.action [@target]',
+      usage: '/pm simulate permission.action [@target] [--scope scopeId]',
       descriptionKey: 'core.help.description.permissionSimulate'
-    }
-  }, async ({ message, command, scopeId, t }) => {
+    },
+    targets: [PERMISSION_ACTION_TARGET, SCOPE_FLAG_TARGET]
+  }, async (context) => {
+    const { message, command, t } = context;
     const targetWid = command.mentions[0];
-    const action = command.args[0];
+    const action = permissionActionTarget(context);
     if (!action) {
       return { handled: true, text: t('core.permission.usageSimulate') };
     }
-    return { handled: true, text: await permissions.why(message.senderWid, action, scopeId, targetWid) };
+    return { handled: true, text: await permissions.why(message.senderWid, action, scopeTarget(context), targetWid) };
   });
+}
+
+function permissionActionTarget(context: CommandContext): string | undefined {
+  return context.targets?.permission?.id ?? context.command.args[0];
+}
+
+function scopeTarget(context: CommandContext): string | undefined {
+  return context.targets?.scope?.id ?? context.scopeId;
 }
 
 function inspectionFilter(command: { mentions: string[]; args: string[] }): PermissionInspectionFilter | undefined {

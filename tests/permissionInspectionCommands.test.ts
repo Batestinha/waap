@@ -151,6 +151,54 @@ describe('permission inspection commands', () => {
     });
   });
 
+  it('uses explicit scope targets for who-can inspection', async () => {
+    const whoCan = vi.fn(async () => ['admin@c.us']);
+    const router = new CommandRouter({
+      authorize: async () => ({
+        allowed: true,
+        targets: {
+          permission: { kind: 'permission', name: 'permission', id: 'plugin.configure', source: 'position' },
+          scope: { kind: 'scope', name: 'scope', id: 'scope-1', source: 'position' }
+        },
+        remainingArgs: []
+      })
+    } as never);
+    registerPermissionCommands(router, {
+      whoCan,
+      seedDefaults: vi.fn(),
+      listRoles: vi.fn(async () => [])
+    } as unknown as PermissionManager);
+
+    await expect(route(router, '/pm who-can plugin.configure scope-1')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'admin@c.us' }
+    });
+    expect(whoCan).toHaveBeenCalledWith('plugin.configure', 'scope-1');
+  });
+
+  it('uses explicit scope targets for why inspection', async () => {
+    const why = vi.fn(async () => 'allowed by test');
+    const router = new CommandRouter({
+      authorize: async () => ({
+        allowed: true,
+        targets: {
+          permission: { kind: 'permission', name: 'permission', id: 'plugin.configure', source: 'position' },
+          scope: { kind: 'scope', name: 'scope', id: 'scope-1', source: 'flag' }
+        },
+        remainingArgs: []
+      })
+    } as never);
+    registerPermissionCommands(router, {
+      why,
+      seedDefaults: vi.fn(),
+      listRoles: vi.fn(async () => [])
+    } as unknown as PermissionManager);
+
+    await expect(route(router, '/pm why plugin.configure --scope scope-1')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'allowed by test' }
+    });
+    expect(why).toHaveBeenCalledWith('admin@c.us', 'plugin.configure', 'scope-1', undefined);
+  });
+
   it('computes effective permissions from role grants and explicit overrides', async () => {
     const db = {
       waIdentity: {

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ManagementMode } from '@prisma/client';
 import { registerGroupCommands } from '../src/core/groupManager/commands';
 import type { GroupManager } from '../src/core/groupManager/groupManager';
 import { CommandRouter } from '../src/router/commandRouter';
@@ -18,6 +19,18 @@ describe('group management commands', () => {
     expect(addGroup?.metadata.help?.usage).toBe('/gm add-group [chatId]');
     expect(leave?.metadata.invocation).toBe('either');
     expect(leave?.metadata.help?.usage).toBe('/gm leave [chatId]');
+  });
+
+  it('allows mode and health to be invoked with explicit group chat ids', () => {
+    const { router } = createHarness();
+
+    const mode = findCommand(router, 'mode');
+    const health = findCommand(router, 'health');
+
+    expect(mode?.metadata.invocation).toBe('either');
+    expect(mode?.metadata.help?.usage).toBe('/gm mode MODE [chatId|--group chatId]');
+    expect(health?.metadata.invocation).toBe('either');
+    expect(health?.metadata.help?.usage).toBe('/gm health [chatId|--group chatId]');
   });
 
   it('enrolls an explicit group chat id from private chat', async () => {
@@ -108,6 +121,37 @@ describe('group management commands', () => {
 
     expect(attach).not.toHaveBeenCalled();
   });
+
+  it('sets management mode for an explicit group chat id from private chat', async () => {
+    const { router, setMode } = createHarness();
+
+    await expect(route(router, `/gm mode MANAGE ${TARGET_GROUP_ID}`, privateMessage()))
+      .resolves.toMatchObject({
+        handled: true,
+        response: {
+          kind: 'text',
+          text: 'Management mode set to MANAGE.'
+        }
+      });
+
+    expect(setMode).toHaveBeenCalledWith(TARGET_GROUP_ID, ManagementMode.MANAGE);
+  });
+
+  it('checks health for an explicit group chat id from private chat', async () => {
+    const { router, health } = createHarness();
+    const transport = new MockTransportAdapter();
+
+    await expect(route(router, `/gm health ${TARGET_GROUP_ID}`, privateMessage(), transport))
+      .resolves.toMatchObject({
+        handled: true,
+        response: {
+          kind: 'text',
+          text: 'healthy'
+        }
+      });
+
+    expect(health).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
+  });
 });
 
 function createHarness(): {
@@ -117,12 +161,16 @@ function createHarness(): {
   syncCurrentGroupMembers: ReturnType<typeof vi.fn>;
   attach: ReturnType<typeof vi.fn>;
   markLeft: ReturnType<typeof vi.fn>;
+  setMode: ReturnType<typeof vi.fn>;
+  health: ReturnType<typeof vi.fn>;
 } {
   const addCurrentGroup = vi.fn(async () => 'scope-1');
   const syncGroupCommunityMetadata = vi.fn(async () => null);
   const syncCurrentGroupMembers = vi.fn(async () => 0);
   const attach = vi.fn(async () => undefined);
   const markLeft = vi.fn(async () => undefined);
+  const setMode = vi.fn(async () => undefined);
+  const health = vi.fn(async () => 'healthy');
   const router = new CommandRouter({
     authorize: async () => ({ allowed: true })
   } as never);
@@ -132,7 +180,9 @@ function createHarness(): {
     syncGroupCommunityMetadata,
     syncCurrentGroupMembers,
     attach,
-    markLeft
+    markLeft,
+    setMode,
+    health
   } as unknown as GroupManager);
 
   return {
@@ -141,7 +191,9 @@ function createHarness(): {
     syncGroupCommunityMetadata,
     syncCurrentGroupMembers,
     attach,
-    markLeft
+    markLeft,
+    setMode,
+    health
   };
 }
 

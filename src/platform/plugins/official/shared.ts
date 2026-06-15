@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { CommandMetadata } from '../../../router/commandMetadata';
+import type { CommandMetadata, CommandTargetSpec } from '../../../router/commandMetadata';
 import type { CommandContext } from '../../../router/commandRouter';
 import type { PluginManifest } from '../manifest';
 import type { PluginDataStore } from '../manager/pluginDataStore';
@@ -49,6 +49,7 @@ export function groupPluginCommand(pluginId: string, input: {
   mutation?: CommandMetadata['mutation'] | undefined;
   dangerous?: boolean | undefined;
   help?: CommandMetadata['help'] | undefined;
+  targets?: readonly CommandTargetSpec[] | undefined;
 } = {}): CommandMetadata {
   const namespace = pluginId;
   return {
@@ -57,6 +58,10 @@ export function groupPluginCommand(pluginId: string, input: {
     pluginId,
     permission: input.permission ?? 'plugin.configure',
     requiresManagedGroup: true,
+    targets: [
+      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope' },
+      ...(input.targets ?? [])
+    ],
     mutation: input.mutation ?? 'durable',
     ...(input.auditAction ? { auditAction: input.auditAction } : {}),
     ...(input.dangerous !== undefined ? { dangerous: input.dangerous } : {}),
@@ -68,10 +73,11 @@ export function groupPluginCommand(pluginId: string, input: {
 }
 
 export function requireScopeId(context: CommandContext): string {
-  if (!context.scopeId) {
+  const scopeId = context.targets?.scope?.id ?? context.scopeId;
+  if (!scopeId) {
     throw new Error('This plugin command requires a managed group scope.');
   }
-  return context.scopeId;
+  return scopeId;
 }
 
 export function parseBoolean(input: string | undefined): boolean | undefined {

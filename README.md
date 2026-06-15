@@ -132,7 +132,7 @@ Control panel growth is registry-driven. Domain modules contribute a manifest an
 
 `/gm list`, `/gm status`, `/gm ignored`, `/scope list`, `/scope show`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for group, scope, and RBAC state.
 
-`/gm restore`, `/gm ignore`, and `/gm unignore` are dangerous bot-admin group state commands. Restore changes persisted management state only; it does not rejoin WhatsApp groups, use invite links, or refresh live participant state. Ignored groups do not store reasons in the current schema.
+`/gm mode` and `/gm health` accept an explicit group chat id or `--group chatId`, while still falling back to the current group in group chat. `/gm restore`, `/gm ignore`, and `/gm unignore` are dangerous bot-admin group state commands. Restore changes persisted management state only; it does not rejoin WhatsApp groups, use invite links, or refresh live participant state. Ignored groups do not store reasons in the current schema.
 
 `/ops outbox` and `/ops outbox-show` are private, bounded, sanitized read-only operations commands for persisted outbox state.
 
@@ -142,7 +142,7 @@ Plugin package lifecycle is distinct from scope activation. `/plugin install`, `
 
 The local/private control panel is the preferred plugin-store UI. It can discover bundled, installed, and registry plugins; add no-domain registry URLs such as GitHub Pages JSON indexes; install compatible registry packages locally; verify, update, remove, and trust installed packages; enable/configure plugins per scope; and sideload from Advanced when explicitly enabled. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
 
-`/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
+`/pm who-can` accepts an explicit scope id or `--scope scopeId`; `/pm why` and `/pm simulate` accept `--scope scopeId`. `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
 
 `/audit recent`, `/audit search`, and `/audit show` are private, bounded, sanitized audit inspection commands. Bulk export stays operator-only through `npm run audit:export`, which writes redacted output locally by default and does not expose audit history over WhatsApp.
 
