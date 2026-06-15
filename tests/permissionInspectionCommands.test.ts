@@ -197,6 +197,9 @@ describe('permission inspection commands', () => {
       },
       botInstance: {
         findFirst: vi.fn(async () => null)
+      },
+      identityAccessRecord: {
+        findFirst: vi.fn(async () => null)
       }
     };
     const manager = new PermissionManager(db as never);
@@ -212,6 +215,53 @@ describe('permission inspection commands', () => {
       effectiveAllows: ['plugin.configure', 'plugin.enable'],
       effectiveDenies: ['permission.inspect'],
       conflicts: ['permission.inspect: explicit deny overrides grant']
+    });
+  });
+
+  it('reports active bot-admin access records as broad effective permission access', async () => {
+    const db = {
+      waIdentity: {
+        findUnique: vi.fn(async ({ where }: { where: { wid?: string; id?: string } }) => {
+          if (where.wid === 'admin@c.us' || where.id === 'identity-admin') {
+            return {
+              id: 'identity-admin',
+              wid: 'admin@c.us',
+              displayName: 'Admin',
+              firstSeenAt: new Date('2026-06-10T00:00:00.000Z'),
+              lastSeenAt: new Date('2026-06-10T00:00:00.000Z'),
+              aliases: [],
+              subowner: null
+            };
+          }
+          return null;
+        })
+      },
+      waIdentityAlias: {
+        findUnique: vi.fn(async () => null)
+      },
+      scope: {
+        findUnique: vi.fn(async () => ({ id: 'scope-1', name: 'Ops' })),
+        findFirst: vi.fn(async () => ({ id: 'scope-global', name: 'Global' }))
+      },
+      roleAssignment: {
+        findMany: vi.fn(async () => [])
+      },
+      permissionOverride: {
+        findMany: vi.fn(async () => [])
+      },
+      botInstance: {
+        findFirst: vi.fn(async () => null)
+      },
+      identityAccessRecord: {
+        findFirst: vi.fn(async () => ({ id: 'access-1' }))
+      }
+    };
+    const manager = new PermissionManager(db as never);
+
+    await expect(manager.effectivePermissions('admin@c.us', 'scope-1')).resolves.toMatchObject({
+      kind: 'ok',
+      actorHasBotAdminAccessPlane: true,
+      effectiveAllows: expect.arrayContaining(['permission.inspect', 'plugin.enable'])
     });
   });
 });
@@ -294,7 +344,8 @@ function effectiveSummary(): EffectivePermissionSummary {
     notGranted: ['group.scope.manage'],
     conflicts: ['permission.inspect: explicit deny overrides grant'],
     actorIsOwner: false,
-    actorIsSubowner: false
+    actorIsSubowner: false,
+    actorHasBotAdminAccessPlane: false
   };
 }
 

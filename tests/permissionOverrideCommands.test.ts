@@ -574,6 +574,9 @@ function permissionOverrideDb() {
     },
     botInstance: {
       findFirst: vi.fn(async (): Promise<unknown> => null)
+    },
+    identityAccessRecord: {
+      findFirst: vi.fn(async () => null)
     }
   };
 }

@@ -500,7 +500,8 @@ function formatEffectivePermissions(
         `scope=${summary.scopeName}(${summary.scopeId})`,
         `broadAccess=${[
           summary.actorIsOwner ? 'owner' : undefined,
-          summary.actorIsSubowner ? 'subowner' : undefined
+          summary.actorIsSubowner ? 'subowner' : undefined,
+          summary.actorHasBotAdminAccessPlane ? 'bot_admin' : undefined
         ].filter(Boolean).join(', ') || 'none'}`,
         `roles=${formatList(summary.roles)}`,
         `roleAllows=${formatList(summary.roleAllows)}`,

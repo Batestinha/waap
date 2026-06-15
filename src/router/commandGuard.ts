@@ -93,7 +93,8 @@ export class CommandGuard {
           actorWid,
           action: metadata.permission,
           scopeId,
-          pluginId: metadata.pluginId
+          pluginId: metadata.pluginId,
+          groupId: resolved.groupId
         });
         if (decision.allowed) {
           permissionAllowed = true;

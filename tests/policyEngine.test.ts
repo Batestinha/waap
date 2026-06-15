@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { evaluatePolicySnapshot } from '../src/authz/policyEngine';
+import { KnownAccessPlane } from '@prisma/client';
+import { evaluatePolicySnapshot, PolicyEngine } from '../src/authz/policyEngine';
 import { canActorTarget, highestRoleLevel } from '../src/authz/roleHierarchy';
 
 describe('policy engine', () => {
@@ -10,6 +11,18 @@ describe('policy engine', () => {
       actorRoles: ['scope_admin'],
       actorPermissionEffects: [],
       rolePermissionEffects: ['ALLOW']
+    });
+    expect(decision.allowed).toBe(true);
+  });
+
+  it('allows an action granted by bot-admin access plane', () => {
+    const decision = evaluatePolicySnapshot({
+      actorWid: 'admin@c.us',
+      action: 'permission.inspect',
+      actorRoles: [],
+      actorHasBotAdminAccessPlane: true,
+      actorPermissionEffects: [],
+      rolePermissionEffects: []
     });
     expect(decision.allowed).toBe(true);
   });
@@ -37,6 +50,58 @@ describe('policy engine', () => {
       rolePermissionEffects: ['ALLOW']
     });
     expect(decision.allowed).toBe(false);
+  });
+
+  it('resolves active bot-admin access records as broad permission grants', async () => {
+    const db = {
+      waIdentity: {
+        findUnique: async ({ where }: { where: { wid?: string; id?: string } }) => {
+          if (where.wid === 'admin@c.us' || where.id === 'identity-admin') {
+            return {
+              id: 'identity-admin',
+              wid: 'admin@c.us',
+              displayName: null,
+              firstSeenAt: new Date('2026-06-10T00:00:00.000Z'),
+              lastSeenAt: new Date('2026-06-10T00:00:00.000Z'),
+              aliases: [],
+              subowner: null
+            };
+          }
+          return null;
+        }
+      },
+      waIdentityAlias: {
+        findUnique: async () => null
+      },
+      permission: {
+        findUnique: async ({ where }: { where: { action: string } }) => ({ id: `permission-${where.action}`, action: where.action })
+      },
+      pluginInstance: {
+        findUnique: async () => null
+      },
+      permissionOverride: {
+        findMany: async () => []
+      },
+      roleAssignment: {
+        findMany: async () => []
+      },
+      botInstance: {
+        findFirst: async () => null
+      },
+      identityAccessRecord: {
+        findFirst: async () => ({ id: 'access-1', plane: KnownAccessPlane.BOT_ADMIN })
+      }
+    };
+    const policy = new PolicyEngine(db as never);
+
+    await expect(policy.explain({
+      actorWid: 'admin@c.us',
+      action: 'plugin.enable',
+      scopeId: 'scope-1'
+    })).resolves.toMatchObject({
+      allowed: true,
+      reasons: ['Allowed to perform plugin.enable.']
+    });
   });
 
   it('protects equal or higher role targets unless actor is subowner', () => {

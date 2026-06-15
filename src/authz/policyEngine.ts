@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import { KnownAccessPlane, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { canActorTarget } from './roleHierarchy';
 import { IdentityResolver } from '../identity/identityResolver';
@@ -13,6 +13,7 @@ export interface PolicySnapshot {
   actorRoles: string[];
   actorIsOwner?: boolean | undefined;
   actorIsSubowner?: boolean | undefined;
+  actorHasBotAdminAccessPlane?: boolean | undefined;
   actorPermissionEffects: Array<'ALLOW' | 'DENY'>;
   rolePermissionEffects: Array<'ALLOW' | 'DENY'>;
   targetWid?: string | undefined;
@@ -55,6 +56,7 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
   const hasAllow =
     snapshot.actorIsOwner ||
     snapshot.actorIsSubowner ||
+    snapshot.actorHasBotAdminAccessPlane ||
     snapshot.actorPermissionEffects.includes('ALLOW') ||
     snapshot.rolePermissionEffects.includes('ALLOW');
 
@@ -82,6 +84,7 @@ export class PolicyEngine {
     pluginId?: string | undefined;
     requiredBotCapability?: string | undefined;
     botCapabilityOk?: boolean | undefined;
+    groupId?: string | undefined;
     targetWid?: string | undefined;
   }): Promise<PolicyDecision> {
     const actorBase = await this.identityResolver.findByWid(input.actorWid);
@@ -106,7 +109,7 @@ export class PolicyEngine {
     const actorWids = unique([input.actorWid, actor.wid, ...actor.aliases.map((alias) => alias.wid)]);
     const targetBase = input.targetWid ? await this.identityResolver.findByWid(input.targetWid) : null;
 
-    const [pluginInstance, overrides, assignments, target, ownerBinding] = await Promise.all([
+    const [pluginInstance, overrides, assignments, target, ownerBinding, botAdminAccessRecord] = await Promise.all([
       input.pluginId
         ? this.db.pluginInstance.findUnique({
             where: { pluginId_scopeId: { pluginId: input.pluginId, scopeId: input.scopeId } }
@@ -152,9 +155,19 @@ export class PolicyEngine {
               }
             }
           })
-        : Promise.resolve(null)
-      ,
-      this.db.botInstance.findFirst({ where: { boundWid: { in: actorWids } } })
+        : Promise.resolve(null),
+      this.db.botInstance.findFirst({ where: { boundWid: { in: actorWids } } }),
+      this.db.identityAccessRecord.findFirst({
+        where: {
+          identityId: actor.id,
+          active: true,
+          plane: KnownAccessPlane.BOT_ADMIN,
+          AND: [
+            { OR: [{ scopeId: input.scopeId }, { scopeId: null }] },
+            ...(input.groupId ? [{ OR: [{ groupId: input.groupId }, { groupId: null }] }] : [])
+          ]
+        }
+      })
     ]);
 
     return evaluatePolicySnapshot({
@@ -167,6 +180,7 @@ export class PolicyEngine {
       actorRoles: assignments.map((assignment) => assignment.role.name),
       actorIsOwner: Boolean(ownerBinding),
       actorIsSubowner: actor.subowner?.status === 'ACTIVE',
+      actorHasBotAdminAccessPlane: Boolean(botAdminAccessRecord),
       actorPermissionEffects: overrides.map((override) => override.effect),
       rolePermissionEffects: assignments.flatMap((assignment) =>
         assignment.role.permissions.map((permissionRow) => permissionRow.effect)

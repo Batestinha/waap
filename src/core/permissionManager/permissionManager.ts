@@ -1,4 +1,4 @@
-import { PermissionEffect, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
+import { KnownAccessPlane, PermissionEffect, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { DEFAULT_PERMISSION_ACTIONS, DEFAULT_ROLES, ROLE_DESCRIPTIONS, ROLE_PERMISSION_GRANTS } from '../../authz/permissions';
 import { IdentityRepository } from '../ownerManager/identityRepository';
@@ -57,6 +57,7 @@ export type EffectivePermissionSummary =
       conflicts: string[];
       actorIsOwner: boolean;
       actorIsSubowner: boolean;
+      actorHasBotAdminAccessPlane: boolean;
     };
 
 export interface PermissionOverrideMutationInput {
@@ -385,7 +386,7 @@ export class PermissionManager {
     }
 
     const now = new Date();
-    const [assignments, overrides, ownerBinding] = await Promise.all([
+    const [assignments, overrides, ownerBinding, botAdminAccessRecord] = await Promise.all([
       this.db.roleAssignment.findMany({
         where: {
           identityId: identity.id,
@@ -416,6 +417,14 @@ export class PermissionManager {
           boundWid: {
             in: unique([targetWid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])
           }
+        }
+      }),
+      this.db.identityAccessRecord.findFirst({
+        where: {
+          identityId: identity.id,
+          active: true,
+          plane: KnownAccessPlane.BOT_ADMIN,
+          OR: [{ scopeId: scope.id }, { scopeId: null }]
         }
       })
     ]);
@@ -450,7 +459,8 @@ export class PermissionManager {
     ]).sort();
     const actorIsOwner = Boolean(ownerBinding);
     const actorIsSubowner = identity.subowner?.status === 'ACTIVE';
-    const broadAllow = actorIsOwner || actorIsSubowner;
+    const actorHasBotAdminAccessPlane = Boolean(botAdminAccessRecord);
+    const broadAllow = actorIsOwner || actorIsSubowner || actorHasBotAdminAccessPlane;
     const effectiveAllows: string[] = [];
     const effectiveDenies: string[] = [];
     const notGranted: string[] = [];
@@ -488,7 +498,8 @@ export class PermissionManager {
       notGranted,
       conflicts,
       actorIsOwner,
-      actorIsSubowner
+      actorIsSubowner,
+      actorHasBotAdminAccessPlane
     };
   }
 
