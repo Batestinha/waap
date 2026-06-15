@@ -1,3 +1,4 @@
+import { KnownAccessPlane } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandGuard } from '../src/router/commandGuard';
 import { resolveCommandMetadata } from '../src/router/commandMetadata';
@@ -83,6 +84,45 @@ describe('CommandGuard principal authorization', () => {
   });
 });
 
+describe('CommandGuard permission authorization', () => {
+  it('allows permission-gated bot-admin commands through an active bot-admin access record', async () => {
+    const db = permissionDb({
+      identity: identity({ id: 'identity-admin', wid: 'admin@lid' }),
+      botAdminAccessRecord: true
+    });
+    const guard = new CommandGuard(db as never);
+
+    await expect(guard.authorize(context({
+      actor: { wid: 'admin@lid', aliases: ['admin@lid'], fromMe: false }
+    }), resolveCommandMetadata(botAdminPermissionMetadata())))
+      .resolves.toMatchObject({ allowed: true, scopeId: 'scope-global' });
+
+    expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith({
+      where: {
+        identityId: 'identity-admin',
+        active: true,
+        AND: [{ OR: [{ scopeId: 'scope-global' }, { scopeId: null }] }]
+      }
+    });
+  });
+
+  it('includes resolved scope details when a permission check denies access', async () => {
+    const db = permissionDb({
+      identity: identity({ id: 'identity-user', wid: 'user@c.us' })
+    });
+    const guard = new CommandGuard(db as never);
+
+    await expect(guard.authorize(context(), resolveCommandMetadata(permissionMetadata())))
+      .resolves.toEqual({
+        allowed: false,
+        reason: 'No role or override grants permission.inspect.',
+        scopeId: 'scope-global',
+        targets: {},
+        remainingArgs: []
+      });
+  });
+});
+
 function principalDb(input: {
   boundOwner: unknown | ((args: { where: { boundWid: { in: string[] } } }) => unknown);
   activeSubownerIdentity: unknown;
@@ -99,6 +139,92 @@ function principalDb(input: {
     waIdentity: {
       findFirst: vi.fn(async () => input.activeSubownerIdentity)
     }
+  };
+}
+
+function permissionDb(input: {
+  identity: ReturnType<typeof identity>;
+  botAdminAccessRecord?: boolean | undefined;
+}) {
+  return {
+    scope: {
+      findFirst: vi.fn(async () => ({ id: 'scope-global' }))
+    },
+    waIdentity: {
+      findUnique: vi.fn(async ({ where }: { where: { wid?: string; id?: string } }) => {
+        if (where.id === input.identity.id || where.wid === input.identity.wid) {
+          return input.identity;
+        }
+        return null;
+      }),
+      findFirst: vi.fn(async ({ where }: { where: { wid?: { in?: string[] } } }) => {
+        if (where.wid?.in?.includes(input.identity.wid)) {
+          return input.identity;
+        }
+        return null;
+      })
+    },
+    waIdentityAlias: {
+      findUnique: vi.fn(async () => null),
+      findFirst: vi.fn(async () => null)
+    },
+    botInstance: {
+      findFirst: vi.fn(async () => null)
+    },
+    roleAssignment: {
+      findMany: vi.fn(async () => [])
+    },
+    permissionOverride: {
+      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => [])
+    },
+    identityAccessRecord: {
+      findMany: vi.fn(async () =>
+        input.botAdminAccessRecord ? [{ id: 'access-1', plane: KnownAccessPlane.BOT_ADMIN }] : []
+      ),
+      findFirst: vi.fn(async () =>
+        input.botAdminAccessRecord ? { id: 'access-1', plane: KnownAccessPlane.BOT_ADMIN } : null
+      )
+    },
+    permission: {
+      findUnique: vi.fn(async ({ where }: { where: { action: string } }) => ({
+        id: `permission-${where.action}`,
+        action: where.action
+      }))
+    },
+    pluginInstance: {
+      findUnique: vi.fn(async () => null)
+    }
+  };
+}
+
+function permissionMetadata() {
+  return {
+    plane: 'system' as const,
+    interaction: 'private_same_chat' as const,
+    permission: 'permission.inspect',
+    auditAction: 'scope.inspect',
+    mutation: 'none' as const
+  };
+}
+
+function botAdminPermissionMetadata() {
+  return {
+    ...permissionMetadata(),
+    plane: 'bot_admin' as const,
+    requiredAccessPlane: 'bot_admin' as const
+  };
+}
+
+function identity(input: { id: string; wid: string }) {
+  return {
+    id: input.id,
+    wid: input.wid,
+    displayName: null,
+    firstSeenAt: new Date('2026-06-10T00:00:00.000Z'),
+    lastSeenAt: new Date('2026-06-10T00:00:00.000Z'),
+    aliases: [],
+    subowner: null
   };
 }
 

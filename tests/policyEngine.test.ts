@@ -80,6 +80,7 @@ describe('policy engine', () => {
         findUnique: async () => null
       },
       permissionOverride: {
+        findFirst: async () => null,
         findMany: async () => []
       },
       roleAssignment: {
@@ -89,7 +90,7 @@ describe('policy engine', () => {
         findFirst: async () => null
       },
       identityAccessRecord: {
-        findFirst: async () => ({ id: 'access-1', plane: KnownAccessPlane.BOT_ADMIN })
+        findMany: async () => [{ id: 'access-1', plane: KnownAccessPlane.BOT_ADMIN }]
       }
     };
     const policy = new PolicyEngine(db as never);

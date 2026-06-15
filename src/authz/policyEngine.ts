@@ -1,7 +1,8 @@
-import { KnownAccessPlane, type PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { canActorTarget } from './roleHierarchy';
 import { IdentityResolver } from '../identity/identityResolver';
+import { IdentityAccessService } from './accessPlanes';
 
 export interface PolicySnapshot {
   actorWid: string;
@@ -72,9 +73,11 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
 
 export class PolicyEngine {
   private readonly identityResolver: IdentityResolver;
+  private readonly access: IdentityAccessService;
 
   constructor(private readonly db: PrismaClient = prisma) {
     this.identityResolver = new IdentityResolver(db);
+    this.access = new IdentityAccessService(db);
   }
 
   async explain(input: {
@@ -87,6 +90,12 @@ export class PolicyEngine {
     groupId?: string | undefined;
     targetWid?: string | undefined;
   }): Promise<PolicyDecision> {
+    const actorHasBotAdminAccessPlane = await this.access.hasPlane({
+      wid: input.actorWid,
+      plane: 'bot_admin',
+      scopeId: input.scopeId,
+      groupId: input.groupId
+    });
     const actorBase = await this.identityResolver.findByWid(input.actorWid);
     const actor = actorBase
       ? await this.db.waIdentity.findUnique({
@@ -95,7 +104,7 @@ export class PolicyEngine {
         })
       : null;
 
-    if (!actor) {
+    if (!actor && !actorHasBotAdminAccessPlane) {
       return { allowed: false, reasons: ['Sender identity is unknown to the bot.'] };
     }
 
@@ -106,40 +115,47 @@ export class PolicyEngine {
       return { allowed: false, reasons: [`Unknown permission action: ${input.action}.`] };
     }
 
-    const actorWids = unique([input.actorWid, actor.wid, ...actor.aliases.map((alias) => alias.wid)]);
     const targetBase = input.targetWid ? await this.identityResolver.findByWid(input.targetWid) : null;
 
-    const [pluginInstance, overrides, assignments, target, ownerBinding, botAdminAccessRecord] = await Promise.all([
+    const actorWids = actor
+      ? unique([input.actorWid, actor.wid, ...actor.aliases.map((alias) => alias.wid)])
+      : [input.actorWid];
+
+    const [pluginInstance, overrides, assignments, target, ownerBinding] = await Promise.all([
       input.pluginId
         ? this.db.pluginInstance.findUnique({
             where: { pluginId_scopeId: { pluginId: input.pluginId, scopeId: input.scopeId } }
           })
         : Promise.resolve(null),
-      this.db.permissionOverride.findMany({
-        where: {
-          identityId: actor.id,
-          scopeId: input.scopeId,
-          permissionId: permission.id,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
-        }
-      }),
-      this.db.roleAssignment.findMany({
-        where: {
-          identityId: actor.id,
-          scopeId: input.scopeId,
-          revokedAt: null,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
-        },
-        include: {
-          role: {
+      actor
+        ? this.db.permissionOverride.findMany({
+            where: {
+              identityId: actor.id,
+              scopeId: input.scopeId,
+              permissionId: permission.id,
+              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+            }
+          })
+        : Promise.resolve([]),
+      actor
+        ? this.db.roleAssignment.findMany({
+            where: {
+              identityId: actor.id,
+              scopeId: input.scopeId,
+              revokedAt: null,
+              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+            },
             include: {
-              permissions: {
-                where: { permissionId: permission.id }
+              role: {
+                include: {
+                  permissions: {
+                    where: { permissionId: permission.id }
+                  }
+                }
               }
             }
-          }
-        }
-      }),
+          })
+        : Promise.resolve([]),
       targetBase
         ? this.db.waIdentity.findUnique({
             where: { id: targetBase.id },
@@ -156,18 +172,7 @@ export class PolicyEngine {
             }
           })
         : Promise.resolve(null),
-      this.db.botInstance.findFirst({ where: { boundWid: { in: actorWids } } }),
-      this.db.identityAccessRecord.findFirst({
-        where: {
-          identityId: actor.id,
-          active: true,
-          plane: KnownAccessPlane.BOT_ADMIN,
-          AND: [
-            { OR: [{ scopeId: input.scopeId }, { scopeId: null }] },
-            ...(input.groupId ? [{ OR: [{ groupId: input.groupId }, { groupId: null }] }] : [])
-          ]
-        }
-      })
+      this.db.botInstance.findFirst({ where: { boundWid: { in: actorWids } } })
     ]);
 
     return evaluatePolicySnapshot({
@@ -179,8 +184,8 @@ export class PolicyEngine {
       botCapabilityOk: input.botCapabilityOk,
       actorRoles: assignments.map((assignment) => assignment.role.name),
       actorIsOwner: Boolean(ownerBinding),
-      actorIsSubowner: actor.subowner?.status === 'ACTIVE',
-      actorHasBotAdminAccessPlane: Boolean(botAdminAccessRecord),
+      actorIsSubowner: actor?.subowner?.status === 'ACTIVE',
+      actorHasBotAdminAccessPlane,
       actorPermissionEffects: overrides.map((override) => override.effect),
       rolePermissionEffects: assignments.flatMap((assignment) =>
         assignment.role.permissions.map((permissionRow) => permissionRow.effect)

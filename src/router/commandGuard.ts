@@ -125,7 +125,16 @@ export class CommandGuard {
         firstReasons ??= decision.reasons;
       }
       if (!permissionAllowed) {
-        return { allowed: false, reason: firstReasons?.join('\n') ?? context.t('core.router.notAuthorized') };
+        return {
+          allowed: false,
+          reason: firstReasons?.join('\n') ?? context.t('core.router.notAuthorized'),
+          scopeId,
+          groupId,
+          groupWid: resolved.groupWid,
+          managementMode: resolved.managementMode,
+          targets: targetResolution.targets,
+          remainingArgs: targetResolution.remainingArgs
+        };
       }
     }
 
