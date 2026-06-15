@@ -1,25 +1,25 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CommandRouter, type RegisteredCommand } from '../src/router/commandRouter';
-import { registerHelpCommand } from '../src/router/help';
-import { registerAccountCommands } from '../src/core/accountManager/commands';
-import { registerAuditCommands } from '../src/core/audit';
-import { registerGroupCommands } from '../src/core/groupManager/commands';
-import { I18nService, registerLanguageCommands } from '../src/core/i18n';
-import { registerOpsCommands } from '../src/core/ops';
-import { registerOwnerCommands } from '../src/core/ownerManager/commands';
-import { registerPermissionCommands } from '../src/core/permissionManager/commands';
-import { registerPluginCommands } from '../src/platform/plugins/manager/commands';
-import { registerScopeCommands } from '../src/core/scopeManager/commands';
-import { registerSubownerCommands } from '../src/core/subownerManager/commands';
-import { DEFAULT_PLUGINS } from '../src/platform/plugins/registry';
+import { CommandRouter, type RegisteredCommand } from '../src/adminBot/router/commandRouter';
+import { registerHelpCommand } from '../src/adminBot/router/help';
+import { registerAccountCommands } from '../src/adminBot/commands/accountCommands';
+import { registerAuditCommands } from '../src/platform/audit';
+import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
+import { I18nService, registerLanguageCommands } from '../src/platform/i18n';
+import { registerOpsCommands } from '../src/platform/operations';
+import { registerOwnerCommands } from '../src/adminBot/commands/ownerCommands';
+import { registerPermissionCommands } from '../src/adminBot/commands/permissionCommands';
+import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
+import { registerScopeCommands } from '../src/adminBot/commands/scopeCommands';
+import { registerSubownerCommands } from '../src/adminBot/commands/subownerCommands';
+import { DEFAULT_PLUGINS } from '../src/platform/pluginRuntime/registry';
 
 describe('command inventory', () => {
   it('keeps the core runtime command family inventory intentional', () => {
     const commands = registeredRuntimeCommands();
 
-    expect(commands).toHaveLength(85);
+    expect(commands).toHaveLength(86);
     expect(namespaceCounts(commands)).toEqual({
       am: 7,
       audit: 3,
@@ -31,7 +31,7 @@ describe('command inventory', () => {
       ops: 3,
       plugin: 17,
       pm: 13,
-      scope: 3,
+      scope: 4,
       so: 3,
       whoami: 1
     });

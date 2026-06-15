@@ -1,0 +1,1205 @@
+let operatorConsoleManifest = null;
+let pages = [];
+let actions = [];
+
+const state = {
+  page: 'overview',
+  authenticated: false,
+  activeEnvFile: null,
+  lastInstances: null,
+  pluginTab: 'discover'
+};
+
+const nodes = {
+  nav: document.getElementById('nav'),
+  content: document.getElementById('content'),
+  title: document.getElementById('pageTitle'),
+  subtitle: document.getElementById('pageSubtitle'),
+  refresh: document.getElementById('refreshButton'),
+  logout: document.getElementById('logoutButton'),
+  loginPanel: document.getElementById('loginPanel'),
+  loginForm: document.getElementById('loginForm'),
+  loginToken: document.getElementById('loginToken'),
+  remoteMode: document.getElementById('remoteMode'),
+  toast: document.getElementById('toast')
+};
+
+init();
+
+async function init() {
+  nodes.refresh.addEventListener('click', () => loadPage());
+  nodes.logout.addEventListener('click', logout);
+  nodes.loginForm.addEventListener('submit', login);
+  window.addEventListener('hashchange', () => {
+    state.page = location.hash.replace(/^#/, '') || 'overview';
+    loadPage();
+  });
+
+  const token = new URL(location.href).searchParams.get('token');
+  if (token) {
+    nodes.loginToken.value = token;
+    history.replaceState({}, '', location.pathname + location.hash);
+    await loginWithToken(token);
+  }
+  await loadManifest();
+  renderNav();
+  state.page = location.hash.replace(/^#/, '') || 'overview';
+  await loadAuthStatus();
+  await loadPage();
+}
+
+async function loadManifest() {
+  operatorConsoleManifest = await api('/api/v1/operator-console/manifest', { authOptional: true });
+  pages = operatorConsoleManifest.modules
+    .flatMap((module) => module.pages.map((page) => ({ ...page, moduleId: module.id })))
+    .sort((left, right) => left.order - right.order || left.title.localeCompare(right.title));
+  actions = operatorConsoleManifest.modules
+    .flatMap((module) => (module.actions || []).map((action) => ({ ...action, moduleId: module.id })))
+    .sort((left, right) => left.domain.localeCompare(right.domain) || left.title.localeCompare(right.title));
+  nodes.remoteMode.textContent = operatorConsoleManifest.remote.mode === 'private' ? 'Private remote' : 'Local only';
+}
+
+function renderNav() {
+  nodes.nav.innerHTML = '';
+  for (const page of pages) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'nav-button';
+    button.textContent = page.navLabel;
+    button.dataset.page = page.id;
+    button.addEventListener('click', () => {
+      location.hash = page.id;
+    });
+    nodes.nav.append(button);
+  }
+}
+
+async function loadAuthStatus() {
+  try {
+    const status = await api('/api/v1/auth/status', { authOptional: true });
+    nodes.logout.hidden = !status.required;
+  } catch {
+    nodes.logout.hidden = true;
+  }
+}
+
+async function login(event) {
+  event.preventDefault();
+  await loginWithToken(nodes.loginToken.value);
+}
+
+async function loginWithToken(token) {
+  try {
+    await api('/api/v1/auth/session', {
+      method: 'POST',
+      body: { token },
+      authOptional: true
+    });
+    state.authenticated = true;
+    nodes.loginPanel.classList.add('hidden');
+    toast('Signed in.');
+  } catch (error) {
+    state.authenticated = false;
+    nodes.loginPanel.classList.remove('hidden');
+    toast(error.message);
+  }
+}
+
+async function logout() {
+  await api('/api/v1/auth/session', { method: 'DELETE', authOptional: true }).catch(() => {});
+  state.authenticated = false;
+  nodes.loginPanel.classList.remove('hidden');
+  nodes.content.innerHTML = '';
+}
+
+async function loadPage() {
+  syncNav();
+  if (pages.length === 0) {
+    await loadManifest();
+    renderNav();
+  }
+  const descriptor = pages.find((candidate) => candidate.id === state.page) || pages[0];
+  const page = descriptor?.id || 'overview';
+  nodes.title.textContent = descriptor?.title || 'Overview';
+  nodes.subtitle.textContent = descriptor?.description || '';
+  nodes.content.innerHTML = '<div class="panel muted">Loading...</div>';
+
+  try {
+    if (page === 'overview') await renderOverview();
+    else if (page === 'database') await renderDatabase();
+    else if (page === 'instances') await renderInstances();
+    else if (page === 'remote-access') await renderRemoteAccess();
+    else if (page === 'groups') await renderGroups();
+    else if (page === 'scopes') await renderScopes();
+    else if (page === 'plugins') await renderPlugins();
+    else if (page === 'permissions') await renderPermissions();
+    else if (page === 'audit') await renderAudit();
+    else if (page === 'outbox') await renderOutbox();
+    else if (page === 'settings') await renderSettings();
+    else if (page === 'language') await renderLanguage();
+    else if (page === 'commands') await renderCommands();
+    else if (page === 'chat') await renderChat();
+    else await renderGenericPage(descriptor);
+  } catch (error) {
+    if (error.status === 401) {
+      nodes.loginPanel.classList.remove('hidden');
+      nodes.content.innerHTML = '';
+      return;
+    }
+    nodes.content.innerHTML = panel('Error', `<p class="muted">${escapeHtml(error.message)}</p>`);
+  }
+}
+
+async function renderGenericPage(descriptor) {
+  if (!descriptor?.apiPath) {
+    nodes.content.innerHTML = panel('Unavailable', '<p class="muted">This operator-console page does not expose an API path.</p>');
+    return;
+  }
+  const data = await api(descriptor.apiPath);
+  const rows = Array.isArray(data) ? data : [data];
+  const columns = unique(rows.flatMap((row) => row && typeof row === 'object' ? Object.keys(row) : ['value']));
+  nodes.content.innerHTML = panel(descriptor.title, simpleTable(rows, columns));
+}
+
+function syncNav() {
+  for (const button of nodes.nav.querySelectorAll('button')) {
+    button.classList.toggle('active', button.dataset.page === state.page);
+  }
+}
+
+async function renderOverview() {
+  const [overview, instances] = await Promise.all([
+    api('/api/v1/overview'),
+    api('/api/v1/instances')
+  ]);
+  state.lastInstances = instances;
+  nodes.remoteMode.textContent = instances.launcher.remoteEnabled ? 'Private remote' : 'Local only';
+  nodes.content.innerHTML = `
+    ${overview.database && !overview.database.ok ? panel('Database Attention', databaseStatusCard(overview.database)) : ''}
+    <div class="grid cols-3">
+      ${metric('Instances', overview.instances.total, `${overview.instances.running} running`)}
+      ${metric('Groups', overview.groups.total, `${overview.groups.byEnrollmentStatus.ENROLLED || 0} enrolled`)}
+      ${metric('Plugins', overview.plugins.installed, `${overview.plugins.enabledInstances} enabled scopes`)}
+      ${metric('Outbox', sumValues(overview.outbox.byStatus), `${overview.outbox.byStatus.FAILED || 0} failed`)}
+      ${metric('Audit', overview.recentAuditCount, 'events in last 24h')}
+      ${metric('Runtime', overview.instances.whatsappRuntimeEnabled, 'WhatsApp-enabled configs')}
+    </div>
+    ${panel('Instance Status', instanceTable(instances.instances))}
+  `;
+}
+
+async function renderDatabase() {
+  const status = await api('/api/v1/database');
+  nodes.content.innerHTML = panel('Database Status', databaseStatusCard(status));
+}
+
+function databaseStatusCard(status) {
+  if (status.ok) {
+    return '<p><span class="pill ok">Ready</span></p><p class="muted">Database is connected and required operator-console tables are present.</p>';
+  }
+  const missing = status.missingTables?.length ? `<p><b>Missing tables:</b> ${escapeHtml(status.missingTables.join(', '))}</p>` : '';
+  return `
+    <p><span class="pill danger">${escapeHtml(status.reason || 'not ready')}</span></p>
+    <p>${escapeHtml(status.message || 'Database is not ready.')}</p>
+    ${missing}
+    <pre>npm run prisma:migrate</pre>
+  `;
+}
+
+async function renderInstances() {
+  const data = await api('/api/v1/instances');
+  state.lastInstances = data;
+  if (!state.activeEnvFile) {
+    state.activeEnvFile = data.selectedEnvFile || data.instances[0]?.envFile || '.env';
+  }
+  const active = data.instances.find((instance) => instance.envFile === state.activeEnvFile) || data.instances[0];
+  nodes.remoteMode.textContent = data.launcher.remoteEnabled ? 'Private remote' : 'Local only';
+  nodes.content.innerHTML = `
+    <div class="grid cols-2">
+      ${panel('Bot Instances', `<div class="instance-list">${data.instances.map(instanceButton).join('')}</div>`)}
+      ${panel('Create Instance', createInstanceForm())}
+    </div>
+    ${active ? panel(`Manage ${escapeHtml(active.botInstanceId)}`, instanceForm(active)) : ''}
+    ${active ? panel('Logs', `<pre>${escapeHtml(active.logs || 'No logs for this session.')}</pre>`) : ''}
+  `;
+  for (const row of nodes.content.querySelectorAll('[data-env-file]')) {
+    row.addEventListener('click', () => {
+      state.activeEnvFile = row.dataset.envFile;
+      renderInstances();
+    });
+  }
+  const form = document.getElementById('settingsForm');
+  if (form) {
+    form.addEventListener('submit', saveActiveSettings);
+  }
+  const start = document.getElementById('startBot');
+  const stop = document.getElementById('stopBot');
+  if (start) start.addEventListener('click', startActiveBot);
+  if (stop) stop.addEventListener('click', stopActiveBot);
+  const create = document.getElementById('createInstanceForm');
+  if (create) create.addEventListener('submit', createInstance);
+}
+
+async function renderRemoteAccess() {
+  const data = await api('/api/v1/remote-access');
+  nodes.remoteMode.textContent = data.effective.remoteEnabled ? 'Private remote' : 'Local only';
+  const restart = data.restartRequired
+    ? panel('Restart Required', '<p class="muted">Saved Remote Access settings differ from the running process. Restart this operator console to apply host, port, origin, or auth changes.</p>')
+    : '';
+  nodes.content.innerHTML = `
+    ${restart}
+    <div class="grid cols-2">
+      ${panel('Running Access', remoteAccessSummary(data.effective))}
+      ${panel('Startup Access', remoteAccessForm(data.saved))}
+    </div>
+    ${panel('Effective Allowed Origins', simpleTable(data.saved.effectiveAllowedOrigins.map((origin) => ({ origin })), ['origin']))}
+  `;
+  document.getElementById('remoteAccessForm').addEventListener('submit', saveRemoteAccess);
+}
+
+async function renderGroups() {
+  const data = await api('/api/v1/groups');
+  nodes.content.innerHTML = panel('Groups', data.ok ? groupTable(data.groups) : `<p>${escapeHtml(data.filter)} is not a known filter.</p>`);
+}
+
+async function renderScopes() {
+  const [list, tree] = await Promise.all([api('/api/v1/scopes'), api('/api/v1/scopes/tree')]);
+  nodes.content.innerHTML = `
+    ${panel('Scope Tree', renderScopeTree(tree?.roots || []))}
+    ${panel('Delete Scope', scopeDeleteForm(list))}
+    ${panel('Scopes', simpleTable(list, ['kind', 'name', 'id', 'parentName', 'groupCount', 'createdAt']))}
+  `;
+  document.getElementById('scopeDeleteForm')?.addEventListener('submit', deleteScope);
+}
+
+async function renderPlugins() {
+  const [data, scopes] = await Promise.all([
+    api('/api/v1/plugin-store'),
+    api('/api/v1/scopes').catch(() => [])
+  ]);
+  nodes.content.innerHTML = `
+    ${pluginStoreHeader(data)}
+    <div class="tabs" role="tablist">
+      ${pluginTabButton('discover', 'Discover')}
+      ${pluginTabButton('installed', 'Installed')}
+      ${pluginTabButton('scopes', 'Scopes')}
+      ${pluginTabButton('registries', 'Registries')}
+      ${pluginTabButton('advanced', 'Advanced')}
+    </div>
+    <div id="pluginStorePane">${renderPluginStorePane(data, scopes)}</div>
+  `;
+  wirePluginStore(data, scopes);
+}
+
+function pluginStoreHeader(data) {
+  const failed = (data.registries || []).filter((registry) => registry.enabled && !registry.ok);
+  const skipped = data.skippedRuntimePlugins?.length
+    ? `<p class="muted">Skipped runtime plugins: ${escapeHtml(data.skippedRuntimePlugins.map((entry) => `${entry.pluginId}: ${entry.reason}`).join('; '))}</p>`
+    : '';
+  return panel('Plugin Store', `
+    <div class="plugin-policy">
+      <span class="pill ${data.policy.allowSideload ? 'warn' : ''}">Sideload ${data.policy.allowSideload ? 'allowed' : 'off'}</span>
+      <span class="pill ${data.policy.allowLocalDev ? 'warn' : ''}">Local dev ${data.policy.allowLocalDev ? 'allowed' : 'off'}</span>
+      <span class="pill ${data.policy.allowUnverifiedLoad ? 'danger' : ''}">Unverified load ${data.policy.allowUnverifiedLoad ? 'allowed' : 'off'}</span>
+      <span class="pill">${escapeHtml(data.policy.trustedKeyCount)} trusted keys</span>
+    </div>
+    ${failed.length ? `<p class="warning">Some registries failed: ${escapeHtml(failed.map((registry) => registry.name || registry.url).join(', '))}</p>` : ''}
+    ${skipped}
+  `);
+}
+
+function pluginTabButton(id, label) {
+  return `<button type="button" class="tab-button ${state.pluginTab === id ? 'active' : ''}" data-plugin-tab="${id}">${escapeHtml(label)}</button>`;
+}
+
+function renderPluginStorePane(data, scopes) {
+  if (state.pluginTab === 'installed') return renderInstalledPlugins(data);
+  if (state.pluginTab === 'scopes') return renderPluginScopes(data, scopes);
+  if (state.pluginTab === 'registries') return renderPluginRegistries(data);
+  if (state.pluginTab === 'advanced') return renderPluginAdvanced(data);
+  return renderPluginDiscover(data);
+}
+
+function renderPluginDiscover(data) {
+  const plugins = data.plugins || [];
+  if (!plugins.length) return panel('Discover', '<p class="muted">No bundled, installed, or registry plugins were found.</p>');
+  return `<div class="plugin-grid">${plugins.map(pluginCard).join('')}</div>`;
+}
+
+function pluginCard(plugin) {
+  const installDisabled = plugin.installBlockedReason || plugin.installed;
+  const installText = plugin.installed ? 'Installed' : 'Install';
+  const version = plugin.latestCompatibleVersion || plugin.latestVersion || '';
+  return `
+    <article class="plugin-card">
+      <div class="plugin-card-head">
+        <div>
+          <h3>${escapeHtml(plugin.name)}</h3>
+          <p class="muted">${escapeHtml(plugin.pluginId)}</p>
+        </div>
+        <div class="badges">${pluginBadges(plugin)}</div>
+      </div>
+      <p>${escapeHtml(plugin.description || 'No description provided.')}</p>
+      <div class="plugin-meta">
+        <span>Version <b>${escapeHtml(version || 'unknown')}</b></span>
+        <span>Source <b>${escapeHtml(plugin.sourceSummary)}</b></span>
+        <span>Registry <b>${escapeHtml(plugin.registryNames?.join(', ') || 'none')}</b></span>
+      </div>
+      ${plugin.installBlockedReason ? `<p class="warning">${escapeHtml(plugin.installBlockedReason)}</p>` : ''}
+      ${pluginDetailLists(plugin)}
+      <div class="actions">
+        <button type="button" class="primary" data-plugin-action="install" data-plugin-id="${escapeAttr(plugin.pluginId)}" data-version="${escapeAttr(version)}" ${installDisabled ? 'disabled' : ''}>${installText}</button>
+        ${plugin.installed && plugin.updateAvailable ? `<button type="button" data-plugin-action="update" data-plugin-id="${escapeAttr(plugin.pluginId)}" data-version="${escapeAttr(plugin.latestCompatibleVersion || '')}">Update</button>` : ''}
+      </div>
+    </article>
+  `;
+}
+
+function pluginBadges(plugin) {
+  const badges = [];
+  if (plugin.sourceSummary === 'bundled' || plugin.trust === 'OFFICIAL') badges.push('<span class="pill ok">Official</span>');
+  if (plugin.trust === 'VERIFIED') badges.push('<span class="pill ok">Verified</span>');
+  if (plugin.trust === 'LOCAL_DEV') badges.push('<span class="pill warn">Local dev</span>');
+  if (plugin.trust === 'UNSAFE') badges.push('<span class="pill danger">Unsafe</span>');
+  if (plugin.installed) badges.push('<span class="pill">Installed</span>');
+  if (plugin.updateAvailable) badges.push('<span class="pill warn">Update available</span>');
+  if (!plugin.compatible) badges.push('<span class="pill danger">Incompatible</span>');
+  if (plugin.dangerousActions?.length) badges.push('<span class="pill danger">Dangerous actions</span>');
+  if (!plugin.hasChecksum) badges.push('<span class="pill warn">No checksum</span>');
+  if (plugin.hasSignature) badges.push('<span class="pill ok">Signed</span>');
+  return badges.join('');
+}
+
+function pluginDetailLists(plugin) {
+  return `
+    <div class="plugin-lists">
+      ${compactList('Dangerous', plugin.dangerousActions)}
+      ${compactList('Permissions', plugin.requiredPermissions)}
+      ${compactList('Capabilities', plugin.requiredBotCapabilities)}
+      ${compactList('Commands', plugin.commands)}
+      ${compactList('Events', plugin.eventSubscriptions)}
+      ${compactList('Jobs', plugin.backgroundJobs)}
+      ${compactList('Dependencies', (plugin.dependencies || []).map((dependency) => `${dependency.pluginId}@${dependency.versionRange}${dependency.optional ? ' optional' : ''}`))}
+    </div>
+  `;
+}
+
+function compactList(label, values) {
+  const list = values?.length ? values.join(', ') : 'none';
+  return `<div><b>${escapeHtml(label)}</b><span>${escapeHtml(list)}</span></div>`;
+}
+
+function renderInstalledPlugins(data) {
+  const installed = (data.plugins || []).filter((plugin) => plugin.installed);
+  if (!installed.length) return panel('Installed', '<p class="muted">No plugin packages are installed.</p>');
+  return `<div class="plugin-grid">${installed.map((plugin) => `
+    <article class="plugin-card">
+      <div class="plugin-card-head">
+        <div>
+          <h3>${escapeHtml(plugin.name)}</h3>
+          <p class="muted">${escapeHtml(plugin.pluginId)} ${escapeHtml(plugin.installedVersion || '')}</p>
+        </div>
+        <div class="badges">${pluginBadges(plugin)}</div>
+      </div>
+      ${pluginDetailLists(plugin)}
+      <label>Trust level<select data-trust-select="${escapeAttr(plugin.pluginId)}">
+        <option value="VERIFIED" ${plugin.installedTrustLevel === 'VERIFIED' ? 'selected' : ''}>Verified</option>
+        <option value="LOCAL_DEV" ${plugin.installedTrustLevel === 'LOCAL_DEV' ? 'selected' : ''}>Local dev</option>
+        <option value="UNSAFE" ${plugin.installedTrustLevel === 'UNSAFE' ? 'selected' : ''}>Unsafe</option>
+      </select></label>
+      <label class="check"><input type="checkbox" data-force-remove="${escapeAttr(plugin.pluginId)}">Force remove enabled/dependent plugins</label>
+      <div class="actions">
+        <button type="button" data-plugin-action="verify" data-plugin-id="${escapeAttr(plugin.pluginId)}">Verify</button>
+        ${plugin.updateAvailable ? `<button type="button" data-plugin-action="update" data-plugin-id="${escapeAttr(plugin.pluginId)}" data-version="${escapeAttr(plugin.latestCompatibleVersion || '')}">Update</button>` : ''}
+        <button type="button" data-plugin-action="trust" data-plugin-id="${escapeAttr(plugin.pluginId)}">Change Trust</button>
+        <button type="button" class="danger" data-plugin-action="remove" data-plugin-id="${escapeAttr(plugin.pluginId)}">Remove</button>
+      </div>
+    </article>
+  `).join('')}</div>`;
+}
+
+function renderPluginScopes(data, scopes) {
+  const installed = (data.plugins || []).filter((plugin) => plugin.installed);
+  return `
+    <div class="grid cols-2">
+      ${panel('Scope Enablement', `
+        <form id="pluginScopeForm" class="form-grid">
+          <label>Plugin<select name="pluginId">${installed.map((plugin) => `<option value="${escapeAttr(plugin.pluginId)}">${escapeHtml(plugin.name)} (${escapeHtml(plugin.pluginId)})</option>`).join('')}</select></label>
+          <label>Scope<select name="scopeId">${(scopes || []).map((scope) => `<option value="${escapeAttr(scope.id)}">${escapeHtml(scope.name)} (${escapeHtml(scope.kind)})</option>`).join('')}</select></label>
+          <label class="span-2">Raw JSON config<textarea name="config" rows="8">{}</textarea></label>
+          <div class="actions span-2">
+            <button type="button" class="primary" data-plugin-scope-action="enable">Enable</button>
+            <button type="button" data-plugin-scope-action="disable">Disable</button>
+            <button type="button" data-plugin-scope-action="config">Save Config</button>
+          </div>
+        </form>
+      `)}
+      ${panel('Enabled Instances', simpleTable((data.instances || []).filter((instance) => instance.enabled), ['pluginId', 'scopeId', 'enabled', 'updatedAt']))}
+    </div>
+    ${panel('All Plugin Instances', simpleTable(data.instances || [], ['pluginId', 'scopeId', 'enabled', 'configJson', 'updatedAt']))}
+  `;
+}
+
+function renderPluginRegistries(data) {
+  return `
+    <div class="grid cols-2">
+      ${panel('Registry Sources', `
+        <p class="muted">Adding a registry only reads metadata. It does not install or enable anything.</p>
+        <div class="registry-list">${(data.registries || []).map(registryCard).join('') || '<p class="muted">No registries configured.</p>'}</div>
+      `)}
+      ${panel('Add Registry', `
+        <form id="pluginRegistryForm" class="form-grid">
+          <label>Name<input name="name" placeholder="Community registry"></label>
+          <label>Trust label<input name="trustLabel" placeholder="curated, community, internal"></label>
+          <label class="span-2">Registry URL<input name="url" required placeholder="https://owner.github.io/plugins/index.json"></label>
+          <label class="check span-2"><input name="enabled" type="checkbox" checked>Enabled</label>
+          <div class="actions span-2"><button type="submit" class="primary">Add Registry</button></div>
+        </form>
+      `)}
+    </div>
+  `;
+}
+
+function registryCard(registry) {
+  return `
+    <article class="registry-card">
+      <div>
+        <b>${escapeHtml(registry.name || registry.registryName || registry.url)}</b>
+        <p class="muted">${escapeHtml(registry.url)}</p>
+        <p>${registry.ok ? '<span class="pill ok">OK</span>' : `<span class="pill danger">${escapeHtml(registry.lastStatus || 'error')}</span>`} <span class="pill">${escapeHtml(registry.pluginCount)} plugins</span></p>
+        ${registry.lastError ? `<p class="warning">${escapeHtml(registry.lastError)}</p>` : ''}
+      </div>
+      <div class="actions">
+        <button type="button" data-registry-action="check" data-registry-id="${escapeAttr(registry.id)}">Check</button>
+        <button type="button" data-registry-action="toggle" data-registry-id="${escapeAttr(registry.id)}" data-enabled="${registry.enabled ? 'true' : 'false'}">${registry.enabled ? 'Disable' : 'Enable'}</button>
+        <button type="button" class="danger" data-registry-action="delete" data-registry-id="${escapeAttr(registry.id)}">Delete</button>
+      </div>
+    </article>
+  `;
+}
+
+function renderPluginAdvanced(data) {
+  const disabled = !data.policy.allowSideload;
+  return `
+    <div class="grid cols-2">
+      ${panel('Policy', simpleTable([
+        { setting: 'Sideload allowed', value: data.policy.allowSideload },
+        { setting: 'Local dev allowed', value: data.policy.allowLocalDev },
+        { setting: 'Unverified runtime load allowed', value: data.policy.allowUnverifiedLoad },
+        { setting: 'Trusted public keys', value: data.policy.trustedKeyCount }
+      ], ['setting', 'value']))}
+      ${panel('Sideload', `
+        <p class="warning">Sideloading installs a local package but never enables any scope. Treat unverified packages as unsafe until reviewed.</p>
+        <form id="pluginSideloadForm" class="form-grid">
+          <label>Source kind<select name="sourceKind" ${disabled ? 'disabled' : ''}>
+            <option value="archive">archive</option>
+            <option value="signed_bundle">signed_bundle</option>
+            <option value="directory">directory</option>
+            <option value="npm">npm</option>
+            <option value="git">git</option>
+          </select></label>
+          <label>Trust level<select name="trustLevel" ${disabled ? 'disabled' : ''}>
+            <option value="UNSAFE">Unsafe</option>
+            <option value="VERIFIED">Verified</option>
+            <option value="LOCAL_DEV">Local dev</option>
+          </select></label>
+          <label class="span-2">Source URI or path<input name="sourceUri" ${disabled ? 'disabled' : ''} placeholder="https://example.invalid/plugin.tgz or /path/to/plugin"></label>
+          <div class="actions span-2"><button type="submit" class="primary" ${disabled ? 'disabled' : ''}>Sideload</button></div>
+        </form>
+      `)}
+    </div>
+  `;
+}
+
+function wirePluginStore(data, scopes) {
+  for (const button of nodes.content.querySelectorAll('[data-plugin-tab]')) {
+    button.addEventListener('click', async () => {
+      state.pluginTab = button.dataset.pluginTab;
+      await renderPlugins();
+    });
+  }
+  for (const button of nodes.content.querySelectorAll('[data-plugin-action]')) {
+    button.addEventListener('click', async () => handlePluginAction(button, data));
+  }
+  const scopeForm = document.getElementById('pluginScopeForm');
+  if (scopeForm) {
+    for (const button of scopeForm.querySelectorAll('[data-plugin-scope-action]')) {
+      button.addEventListener('click', async () => handlePluginScopeAction(button, scopeForm));
+    }
+  }
+  const registryForm = document.getElementById('pluginRegistryForm');
+  if (registryForm) registryForm.addEventListener('submit', addPluginRegistry);
+  for (const button of nodes.content.querySelectorAll('[data-registry-action]')) {
+    button.addEventListener('click', async () => handleRegistryAction(button));
+  }
+  const sideloadForm = document.getElementById('pluginSideloadForm');
+  if (sideloadForm) sideloadForm.addEventListener('submit', sideloadPlugin);
+}
+
+async function handlePluginAction(button, data) {
+  const pluginId = button.dataset.pluginId;
+  const plugin = (data.plugins || []).find((candidate) => candidate.pluginId === pluginId);
+  const action = button.dataset.pluginAction;
+  const version = button.dataset.version || undefined;
+  if ((action === 'install' || action === 'update') && pluginRequiresReview(plugin) && !confirm(`Review required for ${pluginId}. Continue?`)) return;
+  if (action === 'remove') {
+    const force = document.querySelector(`[data-force-remove="${cssEscape(pluginId)}"]`)?.checked || false;
+    if (!confirm(`Remove ${pluginId}${force ? ' and disable affected scopes/dependents' : ''}?`)) return;
+    await api('/api/v1/plugins/remove', { method: 'POST', body: { pluginId, force } });
+  } else if (action === 'trust') {
+    const trustLevel = document.querySelector(`[data-trust-select="${cssEscape(pluginId)}"]`)?.value;
+    if (!confirm(`Set ${pluginId} trust to ${trustLevel}?`)) return;
+    await api('/api/v1/plugins/trust', { method: 'POST', body: { pluginId, trustLevel } });
+  } else {
+    const endpoint = {
+      install: '/api/v1/plugins/install',
+      update: '/api/v1/plugins/update',
+      verify: '/api/v1/plugins/verify'
+    }[action];
+    await api(endpoint, { method: 'POST', body: { pluginId, ...(version ? { version } : {}) } });
+  }
+  toast('Plugin action completed.');
+  await renderPlugins();
+}
+
+function pluginRequiresReview(plugin) {
+  if (!plugin) return true;
+  return Boolean(plugin.dangerousActions?.length || !['OFFICIAL', 'VERIFIED'].includes(plugin.trust));
+}
+
+async function handlePluginScopeAction(button, form) {
+  const data = Object.fromEntries(new FormData(form));
+  const action = button.dataset.pluginScopeAction;
+  if (action === 'config') {
+    let config = {};
+    try {
+      config = JSON.parse(data.config || '{}');
+    } catch {
+      toast('Config must be valid JSON.');
+      return;
+    }
+    await api('/api/v1/plugins/scopes/config', { method: 'POST', body: { pluginId: data.pluginId, scopeId: data.scopeId, config } });
+  } else {
+    await api(`/api/v1/plugins/scopes/${action}`, { method: 'POST', body: { pluginId: data.pluginId, scopeId: data.scopeId } });
+  }
+  toast('Scope action completed.');
+  await renderPlugins();
+}
+
+async function addPluginRegistry(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form));
+  await api('/api/v1/plugin-store/registries', {
+    method: 'POST',
+    body: {
+      name: data.name || undefined,
+      url: data.url,
+      trustLabel: data.trustLabel || undefined,
+      enabled: form.enabled.checked
+    }
+  });
+  toast('Registry added.');
+  await renderPlugins();
+}
+
+async function handleRegistryAction(button) {
+  const id = button.dataset.registryId;
+  const action = button.dataset.registryAction;
+  if (action === 'check') {
+    await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}/check`, { method: 'POST', body: {} });
+  } else if (action === 'toggle') {
+    await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { enabled: button.dataset.enabled !== 'true' }
+    });
+  } else if (action === 'delete') {
+    if (!confirm('Delete this registry source?')) return;
+    await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+  toast('Registry action completed.');
+  await renderPlugins();
+}
+
+async function sideloadPlugin(event) {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.currentTarget));
+  if (!confirm('Sideload this package locally? It will not be enabled in any scope.')) return;
+  await api('/api/v1/plugins/sideload', {
+    method: 'POST',
+    body: {
+      sourceKind: data.sourceKind,
+      sourceUri: data.sourceUri,
+      trustLevel: data.trustLevel || 'UNSAFE'
+    }
+  });
+  toast('Sideload completed.');
+  await renderPlugins();
+}
+
+async function renderPermissions() {
+  const data = await api('/api/v1/permissions');
+  nodes.content.innerHTML = `
+    ${panel('Roles', simpleTable(data.roles || [], ['name', 'description', 'builtIn']))}
+    ${panel('Assignments', simpleTable(data.assignments || [], ['principalWid', 'principalDisplayName', 'roleName', 'scopeName', 'createdAt']))}
+    ${panel('Overrides', simpleTable(data.overrides || [], ['principalWid', 'permissionAction', 'effect', 'scopeName', 'createdAt']))}
+  `;
+}
+
+async function renderAudit() {
+  const data = await api('/api/v1/audit?limit=100');
+  nodes.content.innerHTML = panel('Recent Audit', simpleTable(data, ['createdAt', 'action', 'actorWid', 'scopeName', 'groupDisplayName', 'targetJson', 'metadataJson']));
+}
+
+async function renderOutbox() {
+  const data = await api('/api/v1/outbox?limit=100');
+  nodes.content.innerHTML = panel('Outbox', simpleTable(data, ['createdAt', 'status', 'attempts', 'chatId', 'groupDisplayName', 'payload', 'lastError']));
+}
+
+async function renderSettings() {
+  const data = await api('/api/v1/settings');
+  nodes.content.innerHTML = panel('Durable Bot Settings', simpleTable(data, ['key', 'valueJson', 'description', 'updatedAt']));
+}
+
+async function renderLanguage() {
+  const data = await api('/api/v1/language-packs');
+  nodes.content.innerHTML = panel('Language Packs', simpleTable(data, ['locale', 'displayName', 'scopeKind', 'scopeId', 'packId', 'version', 'enabled', 'updatedAt']));
+}
+
+async function renderCommands() {
+  const data = await api('/api/v1/commands');
+  const botAdminCommands = data.filter((command) => command.plane === 'bot_admin');
+  const gaps = botAdminCommands.filter((command) => !['implemented'].includes(command.operatorConsoleStatus));
+  nodes.content.innerHTML = `
+    <div class="grid cols-3">
+      ${metric('Bot Admin Commands', botAdminCommands.length, `${gaps.length} gaps`)}
+      ${metric('Operator Actions', actions.length, `${actions.filter((action) => action.dangerous).length} dangerous`)}
+      ${metric('Runtime Actions', actions.filter((action) => action.runtime === 'bot').length, 'bot bridge')}
+    </div>
+    ${panel('Run Operator Action', actionRunner())}
+    ${panel('Command Inventory', commandTable(data))}
+  `;
+  const form = document.getElementById('operatorConsoleActionForm');
+  const select = document.getElementById('operatorConsoleActionId');
+  select.addEventListener('change', syncActionForm);
+  form.addEventListener('submit', runOperatorConsoleAction);
+  syncActionForm();
+}
+
+function actionRunner() {
+  if (actions.length === 0) {
+    return '<p class="muted">No operator-console actions registered.</p>';
+  }
+  return `
+    <form id="operatorConsoleActionForm" class="form-grid">
+      <label class="span-2">Action
+        <select id="operatorConsoleActionId" name="actionId">
+          ${actions.map((action) => `<option value="${escapeAttr(action.id)}">${escapeHtml(action.domain)} / ${escapeHtml(action.title)}</option>`).join('')}
+        </select>
+      </label>
+      <label class="check span-2"><input id="operatorConsoleActionConfirm" type="checkbox"> Confirm dangerous action</label>
+      <label class="span-2">JSON body<textarea id="operatorConsoleActionBody" name="body" rows="7">{}</textarea></label>
+      <div id="operatorConsoleActionMeta" class="action-meta span-2"></div>
+      <div class="actions span-2"><button type="submit" class="primary">Run</button></div>
+    </form>
+    <pre id="operatorConsoleActionResult">{}</pre>
+  `;
+}
+
+function syncActionForm() {
+  const action = actions.find((candidate) => candidate.id === document.getElementById('operatorConsoleActionId').value);
+  const confirmInput = document.getElementById('operatorConsoleActionConfirm');
+  const bodyInput = document.getElementById('operatorConsoleActionBody');
+  const meta = document.getElementById('operatorConsoleActionMeta');
+  if (!action) return;
+  confirmInput.checked = false;
+  confirmInput.disabled = !action.dangerous;
+  bodyInput.value = defaultActionBody(action);
+  meta.innerHTML = `
+    ${statusPill(action.mutation, action.dangerous ? 'danger' : action.mutation === 'cache' ? 'warn' : 'ok')}
+    ${statusPill(action.runtime === 'bot' ? 'bot runtime' : action.runtime)}
+    ${action.permission ? statusPill(action.permission) : ''}
+    <span class="muted">${escapeHtml(action.description)}</span>
+  `;
+  document.getElementById('operatorConsoleActionResult').textContent = '{}';
+}
+
+function defaultActionBody(action) {
+  const body = action.dangerous ? { confirm: true } : {};
+  if (action.id.includes('group') || action.id.includes('outbox') || action.id.includes('owner') || action.id.includes('account')) {
+    return JSON.stringify(body, null, 2);
+  }
+  return JSON.stringify(body, null, 2);
+}
+
+async function runOperatorConsoleAction(event) {
+  event.preventDefault();
+  const action = actions.find((candidate) => candidate.id === document.getElementById('operatorConsoleActionId').value);
+  if (!action) return;
+  let body;
+  try {
+    body = JSON.parse(document.getElementById('operatorConsoleActionBody').value || '{}');
+  } catch {
+    toast('Invalid JSON body.');
+    return;
+  }
+  if (action.dangerous) {
+    if (!document.getElementById('operatorConsoleActionConfirm').checked) {
+      toast('Confirmation required.');
+      return;
+    }
+    body.confirm = true;
+    if (!confirm(`Run ${action.title}?`)) return;
+  }
+  const result = await api(action.apiPath, { method: action.method || 'POST', body });
+  document.getElementById('operatorConsoleActionResult').textContent = JSON.stringify(result, null, 2);
+  toast('Operator-console action completed.');
+}
+
+function commandTable(rows) {
+  if (!rows || rows.length === 0) return '<p class="muted">No records.</p>';
+  return `
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            ${['command', 'plane', 'mutation', 'console', 'actions', 'dangerous', 'permission', 'usage'].map((column) => `<th>${escapeHtml(column)}</th>`).join('')}
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((row) => `
+            <tr>
+              <td>${escapeHtml(row.command)}</td>
+              <td>${escapeHtml(row.plane)}</td>
+              <td>${escapeHtml(row.mutation)}</td>
+              <td>${operatorConsoleStatusPill(row.operatorConsoleStatus)}</td>
+              <td>${escapeHtml((row.operatorConsoleActionIds || []).join(', '))}</td>
+              <td>${row.dangerous ? statusPill('dangerous', 'danger') : ''}</td>
+              <td>${escapeHtml(row.permission || '')}</td>
+              <td>${escapeHtml(row.usage || '')}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function operatorConsoleStatusPill(status) {
+  const kind = status === 'implemented'
+    ? 'ok'
+    : status === 'runtime_bridge_required'
+      ? 'warn'
+      : 'danger';
+  return statusPill(status, kind);
+}
+
+function statusPill(label, kind = '') {
+  return `<span class="pill ${escapeAttr(kind)}">${escapeHtml(label)}</span>`;
+}
+
+async function renderChat() {
+  const policyState = await api('/api/v1/chat/archive-policy');
+  const policy = policyState.policy || {};
+  nodes.content.innerHTML = `
+  ${panel('Archive Policy', `
+    <form id="chatArchivePolicyForm" class="form-grid">
+      <label class="check"><input name="enabled" type="checkbox" ${policy.enabled ? 'checked' : ''}>Archive chats</label>
+      <label class="check"><input name="includePrivateChats" type="checkbox" ${policy.includePrivateChats ? 'checked' : ''}>Include private chats</label>
+      <label class="check"><input name="includeBotMessages" type="checkbox" ${policy.includeBotMessages ? 'checked' : ''}>Include bot messages</label>
+      <label class="check"><input name="includeCommands" type="checkbox" ${policy.includeCommands ? 'checked' : ''}>Include commands</label>
+      <label>Retention days<input name="retentionDays" type="number" min="1" value="${escapeAttr(policy.retentionDays || 90)}"></label>
+      <div>${statusPill(policyState.restartRequirement || 'no restart', 'ok')}</div>
+      <div class="actions span-2"><button type="submit" class="primary">Save Policy</button></div>
+    </form>
+  `)}
+  ${panel('Chat Search', `
+    <form id="chatSearchForm" class="form-grid">
+      <label class="span-2">Search text<input id="chatQuery" name="q" placeholder="Search archived messages"></label>
+      <label>Chat ID<input id="chatId" name="chatId" placeholder="optional"></label>
+      <label>Author WID<input id="authorWid" name="authorWid" placeholder="optional"></label>
+      <div class="actions span-2"><button type="submit" class="primary">Search</button></div>
+    </form>
+    <div id="chatResults"></div>
+  `)}
+  `;
+  document.getElementById('chatArchivePolicyForm').addEventListener('submit', saveChatArchivePolicy);
+  document.getElementById('chatSearchForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const params = new URLSearchParams(new FormData(event.currentTarget));
+    const results = await api(`/api/v1/chat/search?${params.toString()}`);
+    document.getElementById('chatResults').innerHTML = simpleTable(results, ['timestamp', 'chatDisplayName', 'chatId', 'authorWid', 'bodyText']);
+  });
+}
+
+function scopeDeleteForm(scopes) {
+  if (!scopes?.length) return '<p class="muted">No scopes found.</p>';
+  return `
+    <form id="scopeDeleteForm" class="form-grid">
+      <label class="span-2">Scope<select name="scopeId">${scopes.map((scope) => `<option value="${escapeAttr(scope.id)}">${escapeHtml(scope.name)} (${escapeHtml(scope.kind)})</option>`).join('')}</select></label>
+      <label class="check"><input name="detachGroups" type="checkbox">Detach groups</label>
+      <label class="check"><input name="deleteChildren" type="checkbox">Delete children</label>
+      <label class="check"><input name="clearPluginConfig" type="checkbox">Clear plugin config</label>
+      <label class="check"><input name="clearPermissions" type="checkbox">Clear permissions</label>
+      <label class="check"><input name="clearRuntimeData" type="checkbox">Clear runtime data</label>
+      <label class="check"><input name="confirm" type="checkbox">Confirm deletion</label>
+      <div class="actions span-2"><button type="submit" class="danger">Delete Scope</button></div>
+    </form>
+    <pre id="scopeDeleteResult">{}</pre>
+  `;
+}
+
+async function deleteScope(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form));
+  const body = {
+    scopeId: data.scopeId,
+    confirm: form.confirm.checked,
+    detachGroups: form.detachGroups.checked,
+    deleteChildren: form.deleteChildren.checked,
+    clearPluginConfig: form.clearPluginConfig.checked,
+    clearPermissions: form.clearPermissions.checked,
+    clearRuntimeData: form.clearRuntimeData.checked
+  };
+  if (body.confirm && !confirm(`Delete scope ${body.scopeId}?`)) return;
+  const result = await api('/api/v1/operator-console/actions/scope.delete', { method: 'POST', body });
+  document.getElementById('scopeDeleteResult').textContent = JSON.stringify(result, null, 2);
+  toast(result.deleted ? 'Scope deleted.' : 'Scope deletion blocked.');
+  if (result.deleted) await renderScopes();
+}
+
+async function saveChatArchivePolicy(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const retentionDays = Number(new FormData(form).get('retentionDays') || 90);
+  await api('/api/v1/chat/archive-policy', {
+    method: 'POST',
+    body: {
+      enabled: form.enabled.checked,
+      includePrivateChats: form.includePrivateChats.checked,
+      includeBotMessages: form.includeBotMessages.checked,
+      includeCommands: form.includeCommands.checked,
+      retentionDays
+    }
+  });
+  toast('Archive policy saved.');
+  await renderChat();
+}
+
+async function saveActiveSettings(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const envFile = form.dataset.envFile;
+  const settings = readSettingsForm(form);
+  await api(`/api/v1/instances/${encodeURIComponent(envFile)}/settings`, { method: 'POST', body: settings });
+  toast('Settings saved.');
+  await renderInstances();
+}
+
+async function startActiveBot() {
+  const form = document.getElementById('settingsForm');
+  const envFile = form.dataset.envFile;
+  await api(`/api/v1/instances/${encodeURIComponent(envFile)}/start`, {
+    method: 'POST',
+    body: { settings: readSettingsForm(form) }
+  });
+  toast('Start requested.');
+  await renderInstances();
+}
+
+async function stopActiveBot() {
+  const form = document.getElementById('settingsForm');
+  const envFile = form.dataset.envFile;
+  await api(`/api/v1/instances/${encodeURIComponent(envFile)}/stop`, { method: 'POST', body: {} });
+  toast('Stop requested.');
+  await renderInstances();
+}
+
+async function createInstance(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form));
+  const input = {
+    botInstanceId: data.botInstanceId,
+    envFile: data.envFile || undefined,
+    appPort: Number(data.appPort),
+    appBaseUrl: data.appBaseUrl || undefined,
+    waLocalAuthPath: data.waLocalAuthPath || undefined,
+    settings: {
+      enableWhatsappRuntime: form.enableWhatsappRuntime.checked,
+      waLinkMethod: data.waLinkMethod,
+      waPairingPhoneNumber: data.waPairingPhoneNumber || '',
+      waPairingCodeShowNotification: form.waPairingCodeShowNotification.checked,
+      waPairingCodeIntervalMs: Number(data.waPairingCodeIntervalMs || 180000)
+    }
+  };
+  await api('/api/v1/instances', { method: 'POST', body: input });
+  state.activeEnvFile = input.envFile || `.env.${input.botInstanceId}`;
+  toast('Instance created.');
+  await renderInstances();
+}
+
+async function saveRemoteAccess(event) {
+  event.preventDefault();
+  await api('/api/v1/remote-access', {
+    method: 'POST',
+    body: readRemoteAccessForm(event.currentTarget)
+  });
+  toast('Remote access settings saved. Restart required to apply changes.');
+  await renderRemoteAccess();
+}
+
+function readSettingsForm(form) {
+  const data = Object.fromEntries(new FormData(form));
+  return {
+    enableWhatsappRuntime: form.enableWhatsappRuntime.checked,
+    waLinkMethod: data.waLinkMethod,
+    waPairingPhoneNumber: data.waPairingPhoneNumber || '',
+    waPairingCodeShowNotification: form.waPairingCodeShowNotification.checked,
+    waPairingCodeIntervalMs: Number(data.waPairingCodeIntervalMs || 180000)
+  };
+}
+
+function readRemoteAccessForm(form) {
+  const data = Object.fromEntries(new FormData(form));
+  return {
+    operatorConsoleHost: data.operatorConsoleHost || '',
+    operatorConsolePort: Number(data.operatorConsolePort || 3100),
+    operatorConsolePublicOrigin: data.operatorConsolePublicOrigin || '',
+    operatorConsoleRemoteEnabled: form.operatorConsoleRemoteEnabled.checked,
+    operatorConsoleAuthRequired: form.operatorConsoleAuthRequired.checked,
+    operatorConsoleAdminToken: data.operatorConsoleAdminToken || '',
+    clearOperatorConsoleAdminToken: form.clearOperatorConsoleAdminToken.checked,
+    operatorConsoleAllowedOrigins: data.operatorConsoleAllowedOrigins || '',
+    operatorConsoleOpenBrowser: form.operatorConsoleOpenBrowser.checked,
+    operatorConsoleAllowBroadBind: form.operatorConsoleAllowBroadBind.checked,
+    operatorConsoleStartOnBoot: form.operatorConsoleStartOnBoot.checked
+  };
+}
+
+function instanceButton(instance) {
+  const status = instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>';
+  return `
+    <button class="instance-row ${instance.envFile === state.activeEnvFile ? 'active' : ''}" type="button" data-env-file="${escapeAttr(instance.envFile)}">
+      <span><b>${escapeHtml(instance.botInstanceId)}</b><span class="muted">${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
+      ${status}
+    </button>
+  `;
+}
+
+function remoteAccessForm(settings) {
+  const tokenPlaceholder = settings.adminTokenConfigured ? 'Configured; leave blank to keep current token' : 'Set a token before enabling authenticated remote access';
+  return `
+    <form id="remoteAccessForm" class="form-grid">
+      <label>Host<input name="operatorConsoleHost" value="${escapeAttr(settings.host)}" placeholder="127.0.0.1 or 100.x.y.z"></label>
+      <label>Port<input name="operatorConsolePort" type="number" min="1" max="65535" value="${settings.port}"></label>
+      <label class="span-2">Public origin<input name="operatorConsolePublicOrigin" value="${escapeAttr(settings.publicOrigin)}" placeholder="http://100.x.y.z:3100"></label>
+      <label class="check"><input name="operatorConsoleRemoteEnabled" type="checkbox" ${settings.remoteEnabled ? 'checked' : ''}>Private remote access</label>
+      <label class="check"><input name="operatorConsoleAuthRequired" type="checkbox" ${settings.requireAuth ? 'checked' : ''}>Require token</label>
+      <label class="span-2">New admin token<input name="operatorConsoleAdminToken" type="password" autocomplete="new-password" placeholder="${escapeAttr(tokenPlaceholder)}"></label>
+      <label class="check span-2"><input name="clearOperatorConsoleAdminToken" type="checkbox">Clear saved token</label>
+      <label class="span-2">Additional allowed origins<textarea name="operatorConsoleAllowedOrigins" rows="3" placeholder="http://100.x.y.z:3100">${escapeHtml(settings.allowedOrigins)}</textarea></label>
+      <label class="check"><input name="operatorConsoleOpenBrowser" type="checkbox" ${settings.openBrowser ? 'checked' : ''}>Open browser on launch</label>
+      <label class="check"><input name="operatorConsoleAllowBroadBind" type="checkbox" ${settings.allowBroadBind ? 'checked' : ''}>Allow all interfaces</label>
+      <label class="check span-2"><input name="operatorConsoleStartOnBoot" type="checkbox" ${settings.startOnBoot ? 'checked' : ''}>Start operator console on machine boot</label>
+      <div class="actions span-2"><button type="submit" class="primary">Save Remote Access</button></div>
+    </form>
+  `;
+}
+
+function remoteAccessSummary(settings) {
+  return simpleTable([
+    { field: 'Mode', value: settings.remoteEnabled ? 'private remote' : 'local only' },
+    { field: 'Host', value: settings.host },
+    { field: 'Port', value: settings.port },
+    { field: 'Public origin', value: settings.publicOrigin },
+    { field: 'Require token', value: settings.requireAuth },
+    { field: 'Admin token configured', value: settings.adminTokenConfigured },
+    { field: 'Open browser on launch', value: settings.openBrowser },
+    { field: 'Allow all interfaces', value: settings.allowBroadBind }
+  ], ['field', 'value']);
+}
+
+function instanceForm(instance) {
+  const settings = instance.settings;
+  return `
+    <div class="panel-header">
+      <div>
+        <h2>${escapeHtml(instance.botInstanceId)}</h2>
+        <p class="muted">${escapeHtml(instance.envPath)}</p>
+      </div>
+      ${instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>'}
+    </div>
+    <form id="settingsForm" data-env-file="${escapeAttr(instance.envFile)}" class="form-grid">
+      <label class="check span-2"><input name="enableWhatsappRuntime" type="checkbox" ${settings.enableWhatsappRuntime ? 'checked' : ''}>WhatsApp runtime</label>
+      <label>Link method<select name="waLinkMethod">
+        <option value="pairing_code" ${settings.waLinkMethod === 'pairing_code' ? 'selected' : ''}>Pairing code</option>
+        <option value="qr" ${settings.waLinkMethod === 'qr' ? 'selected' : ''}>QR</option>
+      </select></label>
+      <label>Pairing phone<input name="waPairingPhoneNumber" value="${escapeAttr(settings.waPairingPhoneNumber)}"></label>
+      <label class="check"><input name="waPairingCodeShowNotification" type="checkbox" ${settings.waPairingCodeShowNotification ? 'checked' : ''}>Show pairing notification</label>
+      <label>Pairing interval ms<input name="waPairingCodeIntervalMs" type="number" min="1" value="${settings.waPairingCodeIntervalMs}"></label>
+      <div class="actions span-2">
+        <button type="submit">Save</button>
+        <button id="startBot" type="button" class="primary">Start</button>
+        <button id="stopBot" type="button" class="danger">Stop</button>
+      </div>
+    </form>
+  `;
+}
+
+function createInstanceForm() {
+  return `
+    <form id="createInstanceForm" class="form-grid">
+      <label>Instance ID<input name="botInstanceId" required placeholder="bot-a"></label>
+      <label>Env file<input name="envFile" placeholder=".env.bot-a"></label>
+      <label>App port<input name="appPort" type="number" min="1" max="65535" required placeholder="3210"></label>
+      <label>App base URL<input name="appBaseUrl" placeholder="http://localhost:3210"></label>
+      <label>Local auth path<input name="waLocalAuthPath" placeholder=".wwebjs_auth/bot-a"></label>
+      <label>Link method<select name="waLinkMethod"><option value="pairing_code">Pairing code</option><option value="qr">QR</option></select></label>
+      <label class="check"><input name="enableWhatsappRuntime" type="checkbox">WhatsApp runtime</label>
+      <label class="check"><input name="waPairingCodeShowNotification" type="checkbox" checked>Show pairing notification</label>
+      <label>Pairing phone<input name="waPairingPhoneNumber"></label>
+      <label>Pairing interval ms<input name="waPairingCodeIntervalMs" type="number" min="1" value="180000"></label>
+      <div class="actions span-2"><button type="submit" class="primary">Create</button></div>
+    </form>
+  `;
+}
+
+function instanceTable(instances) {
+  return simpleTable(instances.map((instance) => ({
+    botInstanceId: instance.botInstanceId,
+    envFile: instance.envFile,
+    appPort: instance.appPort,
+    runtime: instance.settings.enableWhatsappRuntime ? 'whatsapp-web.js' : 'mock',
+    status: instance.bot.running ? 'running' : 'stopped',
+    task: instance.bot.task || '',
+    logPath: instance.logPath
+  })), ['botInstanceId', 'envFile', 'appPort', 'runtime', 'status', 'task', 'logPath']);
+}
+
+function groupTable(groups) {
+  return simpleTable(groups, ['displayName', 'chatId', 'enrollmentStatus', 'managementMode', 'scopes', 'latestCapability', 'updatedAt']);
+}
+
+function renderScopeTree(roots) {
+  if (!roots.length) return '<p class="muted">No scopes found.</p>';
+  return `<div>${roots.map(scopeNode).join('')}</div>`;
+}
+
+function scopeNode(node) {
+  return `
+    <div style="padding:4px 0 4px 14px;border-left:1px solid var(--line)">
+      <b>${escapeHtml(node.name)}</b> <span class="muted">${escapeHtml(node.kind)} ${escapeHtml(node.id)}</span>
+      ${node.children?.length ? node.children.map(scopeNode).join('') : ''}
+    </div>
+  `;
+}
+
+function metric(label, value, detail) {
+  return `<div class="panel metric"><strong>${escapeHtml(value)}</strong><span>${escapeHtml(label)}</span><span>${escapeHtml(detail)}</span></div>`;
+}
+
+function panel(title, body) {
+  return `<div class="panel"><div class="panel-header"><h2>${escapeHtml(title)}</h2></div>${body}</div>`;
+}
+
+function simpleTable(rows, columns) {
+  if (!rows || rows.length === 0) return '<p class="muted">No records.</p>';
+  return `
+    <div class="table-wrap">
+      <table>
+        <thead><tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((row) => `<tr>${columns.map((column) => `<td>${formatCell(row[column])}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+function formatCell(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  if (typeof value === 'object') return escapeHtml(JSON.stringify(value));
+  return escapeHtml(String(value));
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    method: options.method || 'GET',
+    headers: {
+      ...(options.body ? { 'content-type': 'application/json' } : {})
+    },
+    credentials: 'same-origin',
+    body: options.body ? JSON.stringify(options.body) : undefined
+  });
+  let payload = null;
+  const text = await response.text();
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch {
+    payload = text;
+  }
+  if (!response.ok) {
+    const error = new Error(payload?.error || response.statusText);
+    error.status = response.status;
+    throw error;
+  }
+  return payload;
+}
+
+function subtitleFor(page) {
+  const subtitles = {
+    overview: 'Health, workload, and operational state at a glance.',
+    database: 'Database connectivity and migration readiness.',
+    instances: 'Create, configure, start, stop, and inspect bot processes.',
+    'remote-access': 'Local, Tailscale, and private-network access settings for this control surface.',
+    groups: 'Managed group inventory and latest capability snapshots.',
+    scopes: 'Scope hierarchy used by plugins, permissions, and language settings.',
+    plugins: 'Package lifecycle, trust, and scope enablement state.',
+    permissions: 'Roles, assignments, overrides, and access control inventory.',
+    audit: 'Recent administrative and dangerous action audit trail.',
+    outbox: 'Queued, sent, retrying, and failed outbound messages.',
+    settings: 'Durable bot-wide settings stored in the database.',
+    language: 'Installed language packs and locale scopes.',
+    commands: 'Runtime command metadata generated from the bot router.',
+    chat: 'Search archived message text when chat archive is enabled.'
+  };
+  return subtitles[page] || '';
+}
+
+function unique(values) {
+  return [...new Set(values)];
+}
+
+function toast(message) {
+  nodes.toast.textContent = message;
+  nodes.toast.classList.remove('hidden');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => nodes.toast.classList.add('hidden'), 3500);
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[char]);
+}
+
+function escapeAttr(value) {
+  return escapeHtml(value).replace(/`/g, '&#96;');
+}
+
+function cssEscape(value) {
+  if (window.CSS?.escape) {
+    return window.CSS.escape(value);
+  }
+  return String(value ?? '').replace(/["\\]/g, '\\$&');
+}
+
+function sumValues(record) {
+  return Object.values(record || {}).reduce((total, value) => total + Number(value || 0), 0);
+}

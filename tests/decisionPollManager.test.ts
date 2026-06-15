@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DecisionPollStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
-import type { AuditLogger, AuditRecordInput } from '../src/audit/auditLog';
-import { DecisionPollManager } from '../src/core/decisionPolls/decisionPollManager';
-import { MockTransportAdapter, type PollVoteUpdate } from '../src/wa/transportTypes';
+import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditLog';
+import { DecisionPollManager } from '../src/platform/decisionPolls/decisionPollManager';
+import { MockTransportAdapter, type PollVoteUpdate } from '../src/platform/transport/transportTypes';
 
 const TEST_POLL_TITLE_CHARACTER_LIMIT = 16;
 const TEST_POLL_OPTION_CHARACTER_LIMIT = 12;

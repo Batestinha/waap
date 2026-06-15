@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ContactCacheService } from '../src/authz/contactCache';
+import { ContactCacheService } from '../src/platform/governance/authz/contactCache';
 
 describe('ContactCacheService', () => {
   it('uses active cached contacts without a live transport lookup', async () => {

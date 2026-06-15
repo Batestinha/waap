@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { KnownAccessPlane } from '@prisma/client';
-import { evaluatePolicySnapshot, PolicyEngine } from '../src/authz/policyEngine';
-import { canActorTarget, highestRoleLevel } from '../src/authz/roleHierarchy';
+import { evaluatePolicySnapshot, PolicyEngine } from '../src/platform/governance/authz/policyEngine';
+import { canActorTarget, highestRoleLevel } from '../src/platform/governance/authz/roleHierarchy';
 
 describe('policy engine', () => {
   it('allows an action granted by role permission', () => {

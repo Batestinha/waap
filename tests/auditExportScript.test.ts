@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { parseAuditExportArgs, runAuditExport, type AuditExportService } from '../scripts/audit-export';
-import type { AuditEventRecord } from '../src/core/audit';
+import type { AuditEventRecord } from '../src/platform/audit';
 
 describe('audit export script', () => {
   it('rejects invalid flags and unsafe output paths', () => {

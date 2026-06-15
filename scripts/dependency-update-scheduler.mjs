@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadSelectedEnv } from './bot-settings-lib.mjs';
+import { loadSelectedEnv } from './operator-console-lib.mjs';
 
 const DEFAULT_INTERVAL_MINUTES = 60 * 24;
 const currentDir = dirname(fileURLToPath(import.meta.url));

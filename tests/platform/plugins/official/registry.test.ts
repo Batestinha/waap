@@ -6,9 +6,9 @@ import {
   DEFAULT_PLUGINS,
   PLUGIN_MANIFESTS,
   getPluginManifest
-} from '../../../../src/platform/plugins/registry';
-import { DANGEROUS_PLUGIN_ACTION_TYPES } from '../../../../src/platform/plugins/runtime/pluginActionTypes';
-import { validatePluginManifest } from '../../../../src/platform/plugins/manifest';
+} from '../../../../src/platform/pluginRuntime/registry';
+import { DANGEROUS_PLUGIN_ACTION_TYPES } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
+import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 
 const officialPluginIds = [
   'official.moderation-basic',
@@ -53,7 +53,7 @@ describe('official plugin registry', () => {
 });
 
 function officialSource(): string {
-  const root = path.join(process.cwd(), 'src/platform/plugins/official');
+  const root = path.join(process.cwd(), 'src/plugins/official');
   const files = listFiles(root).filter((file) => file.endsWith('.ts'));
   return files.map((file) => readFileSync(file, 'utf8')).join('\n');
 }

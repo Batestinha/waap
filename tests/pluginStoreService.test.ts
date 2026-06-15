@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AppConfig } from '../src/config';
-import { PluginStoreService } from '../src/core/controlPanel/pluginStoreService';
-import { PluginManager } from '../src/platform/plugins/manager/pluginManager';
+import type { AppConfig } from '../src/platform/config/runtimeConfig';
+import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
+import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { cleanupDir, createPluginDb, createPluginPackage, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
@@ -47,9 +47,16 @@ describe('PluginStoreService', () => {
       'vendor.registry'
     ]));
     expect(response.registries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'env', readOnly: true, ok: true, pluginCount: 1 }),
+      expect.objectContaining({ type: 'db', name: 'Bootstrap registry 1', ok: true, pluginCount: 1 }),
       expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
     ]));
+    const imported = registrySources(store).find((source) => source.url === registryPath);
+    expect(imported).toMatchObject({ name: 'Bootstrap registry 1', enabled: true });
+    await expect(service.updateRegistrySource(imported.id, { enabled: false })).resolves.toMatchObject({
+      id: imported.id,
+      enabled: false
+    });
+    await expect(service.deleteRegistrySource(imported.id)).resolves.toEqual({ ok: true, id: imported.id });
   });
 
   it('adds, checks, disables, and deletes DB registry sources', async () => {
@@ -62,7 +69,7 @@ describe('PluginStoreService', () => {
       name: 'Local Registry',
       url: pathToFileURL(registryPath).href,
       trustLabel: 'test'
-    })).resolves.toMatchObject({ ok: true, pluginCount: 1, readOnly: false });
+    })).resolves.toMatchObject({ ok: true, pluginCount: 1 });
 
     const row = registrySources(store)[0];
     expect(row).toMatchObject({ name: 'Local Registry', enabled: true, lastStatus: 'ok' });

@@ -1,8 +1,8 @@
 import { KnownAccessPlane } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { CommandGuard } from '../src/router/commandGuard';
-import { resolveCommandMetadata } from '../src/router/commandMetadata';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { CommandGuard } from '../src/adminBot/router/commandGuard';
+import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('CommandGuard principal authorization', () => {
   it('allows bound-owner principal through actor aliases', async () => {

@@ -3,7 +3,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statS
 import { basename, dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadSelectedEnv } from './bot-settings-lib.mjs';
+import { loadSelectedEnv } from './operator-console-lib.mjs';
 
 const DEFAULT_BACKUP_DIR = './backups';
 const DEFAULT_RETENTION_COUNT = 14;

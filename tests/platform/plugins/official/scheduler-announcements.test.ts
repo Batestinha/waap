@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { schedulerAnnouncementsPlugin } from '../../../../src/platform/plugins/official/scheduler-announcements';
-import { createSchedulerHooks } from '../../../../src/platform/plugins/official/scheduler-announcements/hooks';
-import { schedulerManifest } from '../../../../src/platform/plugins/official/scheduler-announcements/manifest';
-import { getSchedule, listSchedules, saveSchedule, type ScheduleRecord } from '../../../../src/platform/plugins/official/scheduler-announcements/scheduleStore';
-import { nextDailyRun, nextWeeklyRun, parseOneOffDate, parseScheduleSpec } from '../../../../src/platform/plugins/official/scheduler-announcements/timeParser';
+import { schedulerAnnouncementsPlugin } from '../../../../src/plugins/official/scheduler-announcements';
+import { createSchedulerHooks } from '../../../../src/plugins/official/scheduler-announcements/hooks';
+import { schedulerManifest } from '../../../../src/plugins/official/scheduler-announcements/manifest';
+import { getSchedule, listSchedules, saveSchedule, type ScheduleRecord } from '../../../../src/plugins/official/scheduler-announcements/scheduleStore';
+import { nextDailyRun, nextWeeklyRun, parseOneOffDate, parseScheduleSpec } from '../../../../src/plugins/official/scheduler-announcements/timeParser';
 import { commandHarness, MemoryPluginDataStore, runtimeContext } from './testUtils';
 
 describe('official.scheduler-announcements', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrismaClient, WaIdentity } from '@prisma/client';
-import { IdentityResolver } from '../src/identity/identityResolver';
+import { IdentityResolver } from '../src/platform/identity/identityResolver';
 
 describe('IdentityResolver', () => {
   it('finds identities by primary wid or alias wid', async () => {

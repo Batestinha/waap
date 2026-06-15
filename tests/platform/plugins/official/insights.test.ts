@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createInsightsHooks, nextWeeklyReportRun } from '../../../../src/platform/plugins/official/insights/hooks';
-import { insightsManifest } from '../../../../src/platform/plugins/official/insights/manifest';
+import { createInsightsHooks, nextWeeklyReportRun } from '../../../../src/plugins/official/insights/hooks';
+import { insightsManifest } from '../../../../src/plugins/official/insights/manifest';
 import {
   getDailyInsights,
   incrementMessageInsights,
   userActivityKey
-} from '../../../../src/platform/plugins/official/insights/insightsStore';
-import { renderInsightsReport } from '../../../../src/platform/plugins/official/insights/reportRenderer';
+} from '../../../../src/plugins/official/insights/insightsStore';
+import { renderInsightsReport } from '../../../../src/plugins/official/insights/reportRenderer';
 import { MemoryPluginDataStore, normalizedMessage, runtimeContext } from './testUtils';
 
 describe('official.insights', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MemoryPluginEphemeralStore } from '../../../src/platform/plugins/runtime/pluginEphemeralStore';
+import { MemoryPluginEphemeralStore } from '../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 
 describe('MemoryPluginEphemeralStore', () => {
   it('stores, increments, and deletes values', async () => {

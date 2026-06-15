@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { registerPluginCommands } from '../src/platform/plugins/manager/commands';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('plugin lifecycle commands', () => {
   it('does not call lifecycle services when authorization denies access', async () => {

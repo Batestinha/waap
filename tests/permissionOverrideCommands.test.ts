@@ -1,13 +1,13 @@
 import { PermissionEffect } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import type { AuditLogger } from '../src/audit/auditLog';
-import { registerPermissionCommands } from '../src/core/permissionManager/commands';
-import { PermissionManager } from '../src/core/permissionManager/permissionManager';
-import type { TranslateFn } from '../src/core/i18n';
-import { parseCommand } from '../src/router/commandParser';
-import { CommandRouter } from '../src/router/commandRouter';
-import { buildHelpMessages } from '../src/router/help';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import type { AuditLogger } from '../src/platform/audit/auditLog';
+import { registerPermissionCommands } from '../src/adminBot/commands/permissionCommands';
+import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
+import type { TranslateFn } from '../src/platform/i18n';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { buildHelpMessages } from '../src/adminBot/router/help';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 vi.mock('../src/db/prisma', () => ({
   prisma: {

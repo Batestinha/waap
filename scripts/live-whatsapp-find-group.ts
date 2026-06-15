@@ -2,9 +2,9 @@
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { loadConfig } from '../src/config';
-import { WhatsappWebJsAdapter } from '../src/wa/whatsappAdapter';
-import type { KnownGroup } from '../src/wa/transportTypes';
+import { loadConfig } from '../src/platform/config/runtimeConfig';
+import { WhatsappWebJsAdapter } from '../src/platform/transport/whatsappAdapter';
+import type { KnownGroup } from '../src/platform/transport/transportTypes';
 
 interface Args {
   name: string;

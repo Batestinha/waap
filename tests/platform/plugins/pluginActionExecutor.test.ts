@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { PluginActionExecutor } from '../../../src/platform/plugins/runtime/pluginActionExecutor';
-import type { PluginManifest } from '../../../src/platform/plugins/manifest';
-import { MockTransportAdapter, type GroupCapabilities } from '../../../src/wa/transportTypes';
+import { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
+import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
+import { MockTransportAdapter, type GroupCapabilities } from '../../../src/platform/transport/transportTypes';
 
 describe('PluginActionExecutor', () => {
   it('rejects destructive actions in OBSERVE mode', async () => {

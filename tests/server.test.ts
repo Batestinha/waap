@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AppConfig } from '../src/config';
-import { createServer } from '../src/server';
+import type { AppConfig } from '../src/platform/config/runtimeConfig';
+import { createServer } from '../src/runtime/botInstance/httpServer';
 
 describe('app server runtime admin actions', () => {
   it('dispatches runtime admin actions when the configured token matches', async () => {

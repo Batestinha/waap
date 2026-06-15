@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MessageLedger } from '../src/wa/messageLedger';
-import type { NormalizedMessage } from '../src/wa/transportTypes';
+import { MessageLedger } from '../src/platform/transport/messageLedger';
+import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('MessageLedger', () => {
   it('stores a hashed inbound message body and processed timestamp', async () => {

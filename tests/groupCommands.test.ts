@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ManagementMode } from '@prisma/client';
-import { registerGroupCommands } from '../src/core/groupManager/commands';
-import type { GroupManager } from '../src/core/groupManager/groupManager';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
+import type { GroupManager } from '../src/platform/governance/groups/groupManager';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 const TARGET_GROUP_ID = '120363427548927966@g.us';
 

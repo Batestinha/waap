@@ -1,0 +1,517 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assertAllowedBind, loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
+import { OperatorConsoleAuth } from '../src/platform/operatorConsole/auth';
+import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
+import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/moduleRegistry';
+import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
+import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
+import { OperatorConsoleInstanceService } from '../src/platform/operatorConsole/instanceService';
+import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
+
+const tempDirs: string[] = [];
+
+describe('operator console', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('defaults to loopback and refuses private-interface bind unless remote mode is enabled', () => {
+    expect(() => assertAllowedBind({ host: '127.0.0.1', remoteEnabled: false })).not.toThrow();
+    expect(() => assertAllowedBind({ host: '192.168.10.20', remoteEnabled: false })).toThrow(
+      'OPERATOR_CONSOLE_REMOTE_ENABLED=true'
+    );
+    expect(() => assertAllowedBind({ host: '192.168.10.20', remoteEnabled: true })).not.toThrow();
+  });
+
+  it('refuses broad remote binds unless explicitly allowed', () => {
+    expect(() => assertAllowedBind({ host: '0.0.0.0', remoteEnabled: true })).toThrow('all interfaces');
+
+    vi.stubEnv('OPERATOR_CONSOLE_ALLOW_BROAD_BIND', 'true');
+    expect(() => assertAllowedBind({ host: '0.0.0.0', remoteEnabled: true })).not.toThrow();
+  });
+
+  it('requires a configured admin token for private remote mode', () => {
+    const repoRoot = makeTempDir();
+
+    expect(() =>
+      loadOperatorConsoleConfig({
+        repoRoot,
+        env: {
+          OPERATOR_CONSOLE_HOST: '192.168.10.20',
+          OPERATOR_CONSOLE_REMOTE_ENABLED: 'true',
+          OPERATOR_CONSOLE_AUTH_REQUIRED: 'true'
+        } as NodeJS.ProcessEnv
+      })
+    ).toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN is required');
+  });
+
+  it('builds a manifest from registered modules', () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({ repoRoot, env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const manifest = registry.manifest(config);
+
+    expect(manifest.remote.mode).toBe('local');
+    expect(manifest.modules.map((module) => module.id)).toContain('instances');
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
+      'overview',
+      'database',
+      'instances',
+      'remote-access',
+      'groups',
+      'scopes',
+      'plugins',
+      'permissions',
+      'audit',
+      'outbox',
+      'settings',
+      'language',
+      'commands',
+      'chat'
+    ]);
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugins')).toMatchObject({
+      apiPath: '/api/v1/plugin-store'
+    });
+    const groupActions = manifest.modules.find((module) => module.id === 'groups')?.actions ?? [];
+    expect(groupActions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'group.restore',
+        commands: ['/gm restore'],
+        status: 'implemented'
+      }),
+      expect.objectContaining({
+        id: 'group.discover',
+        commands: ['/gm discover'],
+        status: 'implemented'
+      })
+    ]));
+  });
+
+  it('serves the operator-console manifest without an authenticated session', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'true'
+      } as NodeJS.ProcessEnv
+    });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      instances: { launcherState: vi.fn() } as never,
+      operations: {} as never
+    });
+
+    const response = await server.inject({ method: 'GET', url: '/api/v1/operator-console/manifest' });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      product: { name: 'WA Bot Operator Console' },
+      modules: expect.arrayContaining([
+        expect.objectContaining({ id: 'instances' })
+      ])
+    });
+  });
+
+  it('serves non-empty static operator-console assets', async () => {
+    const repoRoot = process.cwd();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      instances: { launcherState: vi.fn() } as never,
+      operations: {} as never
+    });
+
+    const [html, js, cacheBustedJs] = await Promise.all([
+      server.inject({ method: 'GET', url: '/' }),
+      server.inject({ method: 'GET', url: '/app.js' }),
+      server.inject({ method: 'GET', url: '/app.js?v=20260612-boot-start' })
+    ]);
+    await server.close();
+
+    expect(html.statusCode).toBe(200);
+    expect(html.body).toContain('<div id="app">');
+    expect(html.body).toContain('/app.js?v=20260612-boot-start');
+    expect(html.headers['cache-control']).toBe('no-store');
+    expect(js.statusCode).toBe(200);
+    expect(js.body).toContain('async function init()');
+    expect(js.headers['cache-control']).toBe('no-store');
+    expect(cacheBustedJs.statusCode).toBe(200);
+    expect(cacheBustedJs.body).toContain('location.hash = page.id;');
+  });
+
+  it('saves remote access settings without echoing the admin token', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_HOST=127.0.0.1\nOPERATOR_CONSOLE_PORT=3100\n', 'utf8');
+    vi.stubEnv('BOT_ENV_FILE', '.env');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const setBootServiceEnabled = vi.fn(() => ({
+      serviceName: 'wa-bot-operator-console-default.service',
+      unitPath: path.join(repoRoot, 'user.service'),
+      warnings: []
+    }));
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      instances: new OperatorConsoleInstanceService(config, { setBootServiceEnabled }),
+      operations: {} as never
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/remote-access',
+      payload: {
+        operatorConsoleHost: '100.94.230.31',
+        operatorConsolePort: 3100,
+        operatorConsolePublicOrigin: 'http://100.94.230.31:3100',
+        operatorConsoleRemoteEnabled: true,
+        operatorConsoleAuthRequired: true,
+        operatorConsoleAdminToken: 'secret-token',
+        clearOperatorConsoleAdminToken: false,
+        operatorConsoleAllowedOrigins: 'http://100.94.230.31:3100',
+        operatorConsoleOpenBrowser: false,
+        operatorConsoleAllowBroadBind: false,
+        operatorConsoleStartOnBoot: true
+      }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      saved: {
+        host: '100.94.230.31',
+        port: 3100,
+        publicOrigin: 'http://100.94.230.31:3100',
+        remoteEnabled: true,
+        requireAuth: true,
+        adminTokenConfigured: true,
+        startOnBoot: true
+      },
+      restartRequired: true
+    });
+    expect(setBootServiceEnabled).toHaveBeenCalledWith({
+      repoRoot,
+      envFile: '.env',
+      enabled: true
+    });
+    expect(response.body).not.toContain('secret-token');
+    const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
+    expect(envText).toContain('OPERATOR_CONSOLE_HOST=100.94.230.31');
+    expect(envText).toContain('OPERATOR_CONSOLE_REMOTE_ENABLED=true');
+    expect(envText).toContain('OPERATOR_CONSOLE_ADMIN_TOKEN=secret-token');
+    expect(envText).toContain('OPERATOR_CONSOLE_START_ON_BOOT=true');
+  });
+
+  it('writes a browser-free user systemd service for operator console boot start', () => {
+    const repoRoot = makeTempDir();
+    const homeDir = makeTempDir();
+    const calls: Array<{ command: string; args: string[] }> = [];
+
+    const result = setOperatorConsoleBootServiceEnabled({
+      repoRoot,
+      envFile: '.env.bot-a',
+      enabled: true,
+      deps: {
+        platform: 'linux',
+        homeDir,
+        env: { USER: 'sidecar' } as NodeJS.ProcessEnv,
+        commandExists: (command) => ['systemctl', 'loginctl'].includes(command),
+        commandSpec: {
+          command: '/repo/node_modules/.bin/tsx',
+          args: ['src/platform/operatorConsole/main.ts'],
+          display: 'tsx src/platform/operatorConsole/main.ts'
+        },
+        runCommand: (command, args) => {
+          calls.push({ command, args });
+          return { status: 0, stdout: command === 'loginctl' && args.includes('--value') ? 'yes\n' : '', stderr: '' };
+        }
+      }
+    });
+
+    const unit = readFileSync(result.unitPath, 'utf8');
+    expect(result.serviceName).toBe('wa-bot-operator-console-env-bot-a.service');
+    expect(unit).toContain('Environment="BOT_ENV_FILE=.env.bot-a"');
+    expect(unit).toContain('Environment="NO_OPEN=1"');
+    expect(unit).toContain('Environment="OPERATOR_CONSOLE_OPEN_BROWSER=false"');
+    expect(unit).toContain('ExecStart="/repo/node_modules/.bin/tsx" "src/platform/operatorConsole/main.ts"');
+    expect(unit).toContain('WantedBy=default.target');
+    expect(calls).toEqual([
+      { command: 'systemctl', args: ['--user', 'daemon-reload'] },
+      { command: 'systemctl', args: ['--user', 'enable', result.serviceName] },
+      { command: 'loginctl', args: ['show-user', 'sidecar', '--property=Linger', '--value'] }
+    ]);
+  });
+
+  it('reports missing migration tables without calling table-specific models', async () => {
+    const db = {
+      $queryRaw: vi.fn(async () => [{ table_name: 'GroupRegistry' }])
+    };
+    const operations = new OperatorConsoleOperationsService(db as never, {} as never);
+
+    await expect(operations.databaseStatus()).resolves.toMatchObject({
+      ok: false,
+      connected: true,
+      migrated: false,
+      reason: 'schema-missing',
+      missingTables: expect.arrayContaining(['PluginInstallation'])
+    });
+    await expect(operations.overview()).resolves.toMatchObject({
+      database: {
+        ok: false,
+        reason: 'schema-missing'
+      },
+      plugins: {
+        installed: 0
+      }
+    });
+  });
+
+  it('wires manifest-driven navigation to page ids', () => {
+    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+
+    expect(app).toContain('location.hash = page.id;');
+    expect(app).not.toContain('location.hash = id;');
+  });
+
+  it('opens the generated operator console launch URL instead of the bare origin', () => {
+    const script = readFileSync(path.resolve('scripts/start-and-open-operator-console.mjs'), 'utf8');
+
+    expect(script).toContain('const openUrl = await resolveOperatorConsoleOpenUrl();');
+    expect(script).toContain("path: '/api/settings'");
+    expect(script).toContain('latestOperatorConsoleUrl(payload?.launcher?.logs)');
+    expect(script).toContain('latestOperatorConsoleUrl(readFileSync(operatorConsoleLogPath,');
+    expect(script).toContain('openBrowser(openUrl);');
+    expect(script).not.toContain('openBrowser(panel.url);');
+  });
+
+  it('uses the plugin store UI tabs and keeps sideloading under Advanced', () => {
+    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+
+    expect(app).toContain('/api/v1/plugin-store');
+    for (const label of ['Discover', 'Installed', 'Scopes', 'Registries', 'Advanced']) {
+      expect(app).toContain(label);
+    }
+    expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginAdvanced'));
+    expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginDiscover'));
+  });
+
+  it('exposes a generic command action runner in the operator-console UI', () => {
+    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+
+    expect(app).toContain('operatorConsoleActionForm');
+    expect(app).toContain('action.apiPath');
+    expect(app).toContain('operatorConsoleStatus');
+  });
+
+  it('does not keep the legacy read-only plugins API route', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      instances: { launcherState: vi.fn() } as never,
+      operations: {} as never
+    });
+
+    const response = await server.inject({ method: 'GET', url: '/api/v1/plugins' });
+    await server.close();
+
+    expect(response.statusCode).toBe(404);
+  });
+
+  it('rejects OFFICIAL trust from the operator console trust endpoint', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const operations = {
+      trustPlugin: vi.fn()
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      instances: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/trust',
+      payload: { pluginId: 'vendor.plugin', trustLevel: 'OFFICIAL' }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(400);
+    expect(operations.trustPlugin).not.toHaveBeenCalled();
+  });
+
+  it('routes generic operator-console actions through the operations service', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const operations = {
+      executeOperatorConsoleAction: vi.fn(async (actionId: string, body: unknown) => ({ ok: true, actionId, body }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      instances: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/operator-console/actions/group.restore',
+      payload: { chatId: '123@g.us', confirm: true }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(operations.executeOperatorConsoleAction).toHaveBeenCalledWith('group.restore', {
+      chatId: '123@g.us',
+      confirm: true
+    });
+  });
+
+  it('reports command-to-console parity status', () => {
+    const inventory = new OperatorConsoleOperationsService({} as never, {} as never).commandInventory();
+    const byCommand = new Map(inventory.map((command) => [command.command, command]));
+
+    expect(byCommand.get('/gm restore')).toMatchObject({
+      operatorConsoleStatus: 'implemented',
+      operatorConsoleActionIds: ['group.restore']
+    });
+    expect(byCommand.get('/gm discover')).toMatchObject({
+      operatorConsoleStatus: 'implemented',
+      operatorConsoleActionIds: ['group.discover']
+    });
+    expect(byCommand.get('/ops outbox-retry')).toMatchObject({
+      operatorConsoleStatus: 'implemented',
+      operatorConsoleActionIds: ['outbox.retry']
+    });
+    expect(byCommand.get('/language install')).toMatchObject({
+      operatorConsoleStatus: 'implemented',
+      operatorConsoleActionIds: ['language.install']
+    });
+    expect(byCommand.get('/om revoke')).toMatchObject({
+      operatorConsoleStatus: 'implemented',
+      operatorConsoleActionIds: ['owner.revoke']
+    });
+    expect(byCommand.get('/om accept')).toMatchObject({
+      operatorConsoleStatus: 'implemented',
+      operatorConsoleActionIds: ['owner.accept']
+    });
+    expect(byCommand.get('/so revoke')).toMatchObject({
+      operatorConsoleStatus: 'implemented',
+      operatorConsoleActionIds: ['subowner.revoke']
+    });
+    expect(byCommand.get('/am inspect')).toMatchObject({
+      operatorConsoleStatus: 'implemented',
+      operatorConsoleActionIds: ['account.inspect']
+    });
+    expect(byCommand.get('/am refresh-contacts')).toMatchObject({
+      operatorConsoleStatus: 'implemented',
+      operatorConsoleActionIds: ['account.refreshContacts']
+    });
+    expect(
+      inventory.filter((command) =>
+        command.plane === 'bot_admin' &&
+        command.operatorConsoleStatus !== 'implemented'
+      )
+    ).toEqual([]);
+  });
+
+  it('requires confirmation for dangerous operator-console actions and forwards runtime actions', async () => {
+    const operations = new OperatorConsoleOperationsService({} as never, {} as never);
+
+    await expect(operations.executeOperatorConsoleAction('group.newScope', { kind: 'TEAM', name: 'Ops' })).rejects.toMatchObject({
+      statusCode: 409
+    });
+
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      ok: true,
+      actionId: 'group.discover',
+      result: [{ chatId: '123@g.us', displayName: 'Group' }]
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const db = {
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
+    } as never);
+
+    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', {})).resolves.toMatchObject({
+      ok: true,
+      result: [{ chatId: '123@g.us' }]
+    });
+    expect(fetchMock).toHaveBeenCalledWith(new URL('http://localhost:3000/internal/admin/actions/group.discover'), expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({
+        'x-wa-bot-admin-token': 'bridge-token'
+      })
+    }));
+  });
+});
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wa-operator-console-'));
+  tempDirs.push(dir);
+  return dir;
+}

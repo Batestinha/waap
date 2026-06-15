@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MockTransportAdapter, type NormalizedParticipantChangeEvent } from '../../src/wa/transportTypes';
+import { MockTransportAdapter, type NormalizedParticipantChangeEvent } from '../../src/platform/transport/transportTypes';
 
 describe('MockTransportAdapter plugin runtime support', () => {
   it('records new group and message operations', async () => {

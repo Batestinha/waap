@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
-import { dispatchCommandResponse, type CommandResponse } from '../src/router/responseDispatcher';
-import { resolveCommandMetadata } from '../src/router/commandMetadata';
-import type { OutboxService } from '../src/outbox/outboxService';
-import type { BotJobQueue } from '../src/jobs/queue';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { dispatchCommandResponse, type CommandResponse } from '../src/adminBot/router/responseDispatcher';
+import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
+import type { OutboxService } from '../src/platform/outbox/outboxService';
+import type { BotJobQueue } from '../src/platform/jobs/queue';
 
 describe('dispatchCommandResponse', () => {
   it('enqueues text replies through the outbox when provided', async () => {

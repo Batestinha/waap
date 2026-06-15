@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { DEFAULT_PERMISSION_ACTIONS } from '../src/authz/permissions';
-import { BUNDLED_PLUGINS, PLUGIN_MANIFESTS } from '../src/platform/plugins/registry';
-import { validatePluginManifest, type PluginManifest } from '../src/platform/plugins/manifest';
-import { registerAccountCommands } from '../src/core/accountManager/commands';
-import { registerPluginCommands } from '../src/platform/plugins/manager/commands';
-import { registerGroupCommands } from '../src/core/groupManager/commands';
-import { registerOwnerCommands } from '../src/core/ownerManager/commands';
-import { registerPermissionCommands } from '../src/core/permissionManager/commands';
-import { registerScopeCommands } from '../src/core/scopeManager/commands';
-import { registerSubownerCommands } from '../src/core/subownerManager/commands';
-import { I18nService, registerLanguageCommands } from '../src/core/i18n';
-import { CommandRouter } from '../src/router/commandRouter';
-import { registerHelpCommand } from '../src/router/help';
-import { assertHelpCoverage } from '../src/router/helpCoverage';
-import { MemoryPluginEphemeralStore } from '../src/platform/plugins/runtime/pluginEphemeralStore';
+import { DEFAULT_PERMISSION_ACTIONS } from '../src/platform/governance/authz/permissions';
+import { BUNDLED_PLUGINS, PLUGIN_MANIFESTS } from '../src/platform/pluginRuntime/registry';
+import { validatePluginManifest, type PluginManifest } from '../src/platform/pluginRuntime/manifest';
+import { registerAccountCommands } from '../src/adminBot/commands/accountCommands';
+import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
+import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
+import { registerOwnerCommands } from '../src/adminBot/commands/ownerCommands';
+import { registerPermissionCommands } from '../src/adminBot/commands/permissionCommands';
+import { registerScopeCommands } from '../src/adminBot/commands/scopeCommands';
+import { registerSubownerCommands } from '../src/adminBot/commands/subownerCommands';
+import { I18nService, registerLanguageCommands } from '../src/platform/i18n';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { registerHelpCommand } from '../src/adminBot/router/help';
+import { assertHelpCoverage } from '../src/adminBot/router/helpCoverage';
+import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 
 describe('plugin manifests', () => {

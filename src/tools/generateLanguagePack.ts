@@ -1,4 +1,4 @@
-import { CORE_EN_MESSAGES, CORE_MESSAGE_NAMESPACE } from '../core/i18n/defaultCatalog';
+import { CORE_EN_MESSAGES, CORE_MESSAGE_NAMESPACE } from '../platform/i18n/defaultCatalog';
 import {
   DEFAULT_OPENAI_TRANSLATION_MODEL,
   OpenAiTranslationProvider,
@@ -6,9 +6,9 @@ import {
   type LanguagePackPlaceholderMode,
   type MessageCatalog,
   type ObsoleteKeyStrategy
-} from '../core/i18n';
-import { loadRuntimeEnv } from '../env';
-import { PLUGIN_MANIFESTS } from '../platform/plugins/registry';
+} from '../platform/i18n';
+import { loadRuntimeEnv } from '../platform/config/env';
+import { PLUGIN_MANIFESTS } from '../platform/pluginRuntime/registry';
 
 interface CliOptions {
   outDir?: string | undefined;

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { parseCommand } from '../src/router/commandParser';
-import { resolveCommandMetadata } from '../src/router/commandMetadata';
-import { resolveCommandTargets } from '../src/router/commandTargets';
-import type { NormalizedMessage } from '../src/wa/transportTypes';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
+import { resolveCommandTargets } from '../src/adminBot/router/commandTargets';
+import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('command target resolution', () => {
   it('resolves explicit flag targets and removes them from remaining args', () => {

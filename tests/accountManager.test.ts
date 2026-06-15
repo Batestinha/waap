@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeAccessPlane, normalizeKnownType } from '../src/core/accountManager/accountManager';
+import { normalizeAccessPlane, normalizeKnownType } from '../src/platform/governance/accounts/accountManager';
 
 describe('account manager command parsing', () => {
   it('normalizes known-type filters', () => {

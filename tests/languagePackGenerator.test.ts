@@ -6,13 +6,13 @@ import {
   TRANSLATION_META_FILE_NAME,
   generateLanguagePack,
   readLanguagePackDirectory
-} from '../src/core/i18n';
+} from '../src/platform/i18n';
 import type {
   MessageCatalog,
   TranslationProvider,
   TranslationProviderInput,
   TranslationProviderResult
-} from '../src/core/i18n';
+} from '../src/platform/i18n';
 
 describe('generateLanguagePack', () => {
   it('generates a valid language pack from source catalogs', async () => {

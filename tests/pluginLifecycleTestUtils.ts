@@ -4,7 +4,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { PrismaClient } from '@prisma/client';
 import { vi } from 'vitest';
-import type { PluginPackageManifest } from '../src/platform/plugins/manager/pluginPackageManifest';
+import type { PluginPackageManifest } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
 
 export interface TestPluginDb {
   pluginInstallations: Array<Record<string, any>>;

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { registerAccountCommands } from '../src/core/accountManager/commands';
-import { ACCESS_INVENTORY_HEADER, type AccountManager } from '../src/core/accountManager/accountManager';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { registerAccountCommands } from '../src/adminBot/commands/accountCommands';
+import { ACCESS_INVENTORY_HEADER, type AccountManager } from '../src/platform/governance/accounts/accountManager';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('account manager commands', () => {
   it('lists the full access inventory when /am list has no arguments', async () => {

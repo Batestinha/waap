@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { resolveFlowStepInput } from '../src/flows/flowEngine';
-import type { FlowDefinition, FlowState } from '../src/flows/flowTypes';
+import { resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
+import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
 
 const definition: FlowDefinition = {
   flowType: 'test.flow',

@@ -1,7 +1,7 @@
 import { DecisionPollStatus, OutboxStatus, type PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { recoverStartupJobs } from '../src/jobs/startupRecovery';
-import type { BotJobQueue } from '../src/jobs/queue';
+import { recoverStartupJobs } from '../src/platform/jobs/startupRecovery';
+import type { BotJobQueue } from '../src/platform/jobs/queue';
 
 describe('recoverStartupJobs', () => {
   it('does not enqueue jobs when there is no durable work to recover', async () => {

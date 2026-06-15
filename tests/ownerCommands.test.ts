@@ -1,17 +1,17 @@
 import { PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
 import {
   buildClaimCompatibilityCommand,
   buildOwnerDecisionPollQuestion,
   parseBareClaim,
   registerOwnerCommands,
   routeClaimCompatibility
-} from '../src/core/ownerManager/commands';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
-import { formatUserLabel } from '../src/identity/userLabel';
-import { I18nService } from '../src/core/i18n';
+} from '../src/adminBot/commands/ownerCommands';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import { formatUserLabel } from '../src/platform/identity/userLabel';
+import { I18nService } from '../src/platform/i18n';
 
 describe('owner manager commands', () => {
   it('formats user labels with display name followed by WID', () => {

@@ -1,12 +1,12 @@
 import { PermissionEffect } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { registerPermissionCommands } from '../src/core/permissionManager/commands';
-import { PermissionManager, type EffectivePermissionSummary } from '../src/core/permissionManager/permissionManager';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { buildHelpMessages } from '../src/router/help';
-import type { TranslateFn } from '../src/core/i18n';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { registerPermissionCommands } from '../src/adminBot/commands/permissionCommands';
+import { PermissionManager, type EffectivePermissionSummary } from '../src/platform/governance/permissions/permissionManager';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { buildHelpMessages } from '../src/adminBot/router/help';
+import type { TranslateFn } from '../src/platform/i18n';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('permission inspection commands', () => {
   it('registers visible bot-admin help entries only for eligible callers', () => {

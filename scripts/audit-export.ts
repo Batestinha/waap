@@ -3,10 +3,10 @@ import { createWriteStream } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
-import { AuditService, type AuditEventRecord } from '../src/core/audit';
-import { redactAuditValue } from '../src/core/audit/redaction';
+import { AuditService, type AuditEventRecord } from '../src/platform/audit';
+import { redactAuditValue } from '../src/platform/audit/redaction';
 
-const { loadSelectedEnv } = require('./bot-settings-lib.mjs') as {
+const { loadSelectedEnv } = require('./operator-console-lib.mjs') as {
   loadSelectedEnv: (repoRoot: string) => void;
 };
 

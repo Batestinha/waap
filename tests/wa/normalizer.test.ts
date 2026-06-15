@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeWhatsAppMessage } from '../../src/wa/normalizer';
+import { normalizeWhatsAppMessage } from '../../src/platform/transport/normalizer';
 
 describe('normalizeWhatsAppMessage', () => {
   it('preserves existing core message fields', () => {

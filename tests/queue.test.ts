@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getBotQueueName } from '../src/jobs/queue';
+import { getBotQueueName } from '../src/platform/jobs/queue';
 
 describe('getBotQueueName', () => {
   it('scopes queue names by bot instance id', () => {

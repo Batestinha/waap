@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BotSettingsService } from '../src/core/botSettings';
+import { BotSettingsService } from '../src/platform/settings';
 
 describe('BotSettingsService', () => {
   it('returns null for missing generic settings and default values for missing booleans', async () => {

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { MemoryPluginEphemeralStore } from '../../../../src/platform/plugins/runtime/pluginEphemeralStore';
-import { createModerationHooks } from '../../../../src/platform/plugins/official/moderation-basic/hooks';
-import { evaluateMessageRules } from '../../../../src/platform/plugins/official/moderation-basic/ruleEngine';
-import { parseModerationConfig } from '../../../../src/platform/plugins/official/moderation-basic/config';
-import { countMessageInWindow } from '../../../../src/platform/plugins/official/moderation-basic/floodStore';
-import { addWarning, listWarnings } from '../../../../src/platform/plugins/official/moderation-basic/warningStore';
-import { moderationBasicPlugin } from '../../../../src/platform/plugins/official/moderation-basic';
-import { moderationManifest } from '../../../../src/platform/plugins/official/moderation-basic/manifest';
+import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { createModerationHooks } from '../../../../src/plugins/official/moderation-basic/hooks';
+import { evaluateMessageRules } from '../../../../src/plugins/official/moderation-basic/ruleEngine';
+import { parseModerationConfig } from '../../../../src/plugins/official/moderation-basic/config';
+import { countMessageInWindow } from '../../../../src/plugins/official/moderation-basic/floodStore';
+import { addWarning, listWarnings } from '../../../../src/plugins/official/moderation-basic/warningStore';
+import { moderationBasicPlugin } from '../../../../src/plugins/official/moderation-basic';
+import { moderationManifest } from '../../../../src/plugins/official/moderation-basic/manifest';
 import { commandHarness, MemoryPluginDataStore, normalizedMessage, runtimeContext } from './testUtils';
 
 describe('official.moderation-basic', () => {

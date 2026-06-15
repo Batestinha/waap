@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PluginManager } from '../src/platform/plugins/manager/pluginManager';
-import { PluginPackageSourceService } from '../src/platform/plugins/manager/pluginPackageSource';
+import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
+import { PluginPackageSourceService } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 import { createArchiveFromDirectory, cleanupDir, createPluginDb, createPluginPackage, createTarGzArchive, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];

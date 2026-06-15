@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WA Bot Operator Console</title>
+  <link rel="stylesheet" href="/styles.css?v=20260612-boot-start">
+</head>
+<body>
+  <div id="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">WA</span>
+        <div>
+          <strong>Operator Console</strong>
+          <span id="remoteMode">Loading</span>
+        </div>
+      </div>
+      <nav id="nav"></nav>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">Overview</h1>
+          <p id="pageSubtitle">Operational operator console for local and private bot deployments.</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="refreshButton" type="button">Refresh</button>
+          <button id="logoutButton" type="button">Sign out</button>
+        </div>
+      </header>
+      <section id="loginPanel" class="login-panel hidden">
+        <h2>Operator Access</h2>
+        <p>Enter the operator-console token from the launcher output or environment.</p>
+        <form id="loginForm">
+          <input id="loginToken" name="token" type="password" autocomplete="current-password" placeholder="Operator-console token">
+          <button type="submit">Continue</button>
+        </form>
+      </section>
+      <section id="content" class="content"></section>
+    </main>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js?v=20260612-boot-start"></script>
+</body>
+</html>

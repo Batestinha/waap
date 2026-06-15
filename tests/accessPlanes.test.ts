@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { IdentityAccessService } from '../src/authz/accessPlanes';
+import { IdentityAccessService } from '../src/platform/governance/authz/accessPlanes';
 
 describe('IdentityAccessService', () => {
   it('keeps scope and group filters when resolving access records', async () => {

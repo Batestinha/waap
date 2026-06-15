@@ -4,16 +4,17 @@ import { describe, expect, it } from 'vitest';
 
 describe('plugin platform path migration', () => {
   it('does not leave old plugin platform directories', () => {
-    expect(existsSync(path.join(process.cwd(), 'src', 'plugins'))).toBe(false);
+    expect(existsSync(path.join(process.cwd(), 'src', 'plugins', 'official'))).toBe(true);
+    expect(existsSync(path.join(process.cwd(), 'src', 'platform', 'plugins'))).toBe(false);
     expect(existsSync(path.join(process.cwd(), 'src', 'core', 'pluginManager'))).toBe(false);
   });
 
   it('does not import old plugin platform paths', () => {
     const oldFragments = [
       ['core', 'pluginManager'].join('/'),
-      ['src', 'plugins'].join('/'),
-      ['..', 'plugins'].join('/'),
-      ['..', '..', 'plugins'].join('/')
+      ['src', 'platform', 'plugins'].join('/'),
+      ['..', 'platform', 'plugins'].join('/'),
+      ['..', '..', 'platform', 'plugins'].join('/')
     ];
     const files = sourceFiles([
       path.join(process.cwd(), 'src'),

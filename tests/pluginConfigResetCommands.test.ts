@@ -1,16 +1,16 @@
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import type { AuditLogger } from '../src/audit/auditLog';
-import { registerPluginCommands } from '../src/platform/plugins/manager/commands';
-import { PluginManager, type PluginConfigMutationResult } from '../src/platform/plugins/manager/pluginManager';
-import type { PermissionManager } from '../src/core/permissionManager/permissionManager';
-import type { TranslateFn } from '../src/core/i18n';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { buildHelpMessages } from '../src/router/help';
-import type { PluginManifest } from '../src/platform/plugins/manifest';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import type { AuditLogger } from '../src/platform/audit/auditLog';
+import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
+import { PluginManager, type PluginConfigMutationResult } from '../src/platform/pluginRuntime/manager/pluginManager';
+import type { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
+import type { TranslateFn } from '../src/platform/i18n';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { buildHelpMessages } from '../src/adminBot/router/help';
+import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 const TEST_MANIFEST: PluginManifest = {
   pluginId: 'example.plugin',

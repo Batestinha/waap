@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PollSelectionRule } from '@prisma/client';
-import type { DecisionPollLock, DecisionPollManager } from '../src/core/decisionPolls/decisionPollManager';
-import type { CommandRouter } from '../src/router/commandRouter';
-import { routeReplyOrCommand } from '../src/router/replyRouter';
-import { MockTransportAdapter, type ChatContext, type NormalizedMessage } from '../src/wa/transportTypes';
+import type { DecisionPollLock, DecisionPollManager } from '../src/platform/decisionPolls/decisionPollManager';
+import type { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { routeReplyOrCommand } from '../src/adminBot/router/replyRouter';
+import { MockTransportAdapter, type ChatContext, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('routeReplyOrCommand decision poll replies', () => {
   it('accepts unquoted decision poll replies in private chats', async () => {

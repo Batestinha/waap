@@ -1,9 +1,9 @@
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { PluginManager } from '../src/platform/plugins/manager/pluginManager';
-import { validatePluginManifest } from '../src/platform/plugins/manifest';
-import { assistantManifest } from '../src/platform/plugins/official/nl-assistant/manifest';
+import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
+import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
+import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
 
 const TEST_PLUGIN_MANIFESTS = [
   validatePluginManifest({

@@ -1,8 +1,8 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PluginManager } from '../src/platform/plugins/manager/pluginManager';
-import { PluginRuntimeLoader } from '../src/platform/plugins/manager/pluginRuntimeLoader';
+import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
+import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { cleanupDir, createArchiveFromDirectory, createPluginDb, createPluginPackage, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];

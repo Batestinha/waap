@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizePollVote } from '../src/wa/pollVoteNormalizer';
+import { normalizePollVote } from '../src/platform/transport/pollVoteNormalizer';
 
 describe('poll vote normalizer', () => {
   it('keeps runtime localId and option names from whatsapp-web.js votes', () => {

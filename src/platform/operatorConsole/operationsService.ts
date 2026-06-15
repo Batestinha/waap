@@ -1,0 +1,1114 @@
+import {
+  EnrollmentStatus,
+  ManagementMode,
+  OutboxStatus,
+  PermissionEffect,
+  PluginInstallationStatus,
+  ScopeKind,
+  type PrismaClient
+} from '@prisma/client';
+import { z } from 'zod';
+import { prisma } from '../db/prisma';
+import { CommandRouter } from '../../adminBot/router/commandRouter';
+import { registerHelpCommand } from '../../adminBot/router/help';
+import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
+import { OwnerManager } from '../governance/owners/ownerManager';
+import { SubownerManager } from '../governance/subowners/subownerManager';
+import { registerSubownerCommands } from '../../adminBot/commands/subownerCommands';
+import { PermissionManager } from '../governance/permissions/permissionManager';
+import { registerPermissionCommands } from '../../adminBot/commands/permissionCommands';
+import { AccountManager, type AccessPlaneFilter, type KnownTypeFilter } from '../governance/accounts/accountManager';
+import { registerAccountCommands } from '../../adminBot/commands/accountCommands';
+import { GroupManager } from '../governance/groups/groupManager';
+import { registerGroupCommands } from '../../adminBot/commands/groupCommands';
+import { ScopeManager } from '../governance/scopes/scopeManager';
+import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
+import { AuditService, registerAuditCommands } from '../audit';
+import { OpsService, registerOpsCommands } from '../operations';
+import { OutboxService } from '../outbox/outboxService';
+import { PluginManager } from '../pluginRuntime/manager/pluginManager';
+import { registerPluginCommands } from '../../adminBot/commands/pluginCommands';
+import { pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
+import { BUNDLED_PLUGINS } from '../pluginRuntime/registry';
+import { I18nService, registerLanguageCommands } from '../i18n';
+import type { LanguagePackScope, LocalePreferenceSubjectKind } from '../i18n';
+import { BotSettingsService } from '../settings';
+import { ChatArchiveService } from '../chatArchive';
+import { DecisionPollManager } from '../decisionPolls/decisionPollManager';
+import { loadConfig, type AppConfig } from '../config/runtimeConfig';
+import { RuntimeConfigService } from '../config/configModel';
+import type { OperatorConsoleCommandSummary, OperatorConsoleCommandSurfaceStatus, OperatorConsoleDatabaseStatus, OperatorConsoleOverview } from './types';
+import { PrismaAuditLogger } from '../audit/auditLog';
+import { PluginStoreService } from './pluginStoreService';
+import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
+import { validatePluginManifest } from '../pluginRuntime/manifest';
+import type { TransportAdapter } from '../transport/transportTypes';
+
+const REQUIRED_OPERATOR_CONSOLE_TABLES = [
+  'GroupRegistry',
+  'PluginInstance',
+  'PluginInstallation',
+  'PluginRegistrySource',
+  'OutboxMessage',
+  'AuditLog',
+  'BotSetting',
+  'LanguagePackInstallation',
+  'WaMessageSearchDocument'
+] as const;
+
+const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
+
+const actionEnvelopeSchema = z.object({
+  confirm: z.boolean().optional()
+}).passthrough();
+
+const groupChatIdSchema = z.string()
+  .trim()
+  .regex(/^[^\s@]+@g\.us$/i)
+  .transform((value) => value.toLowerCase());
+
+const languageScopeSchema = z.object({
+  kind: z.enum(['GLOBAL', 'SCOPE', 'GROUP', 'IDENTITY']),
+  subjectId: z.string().min(1)
+});
+
+const optionalScopeIdSchema = z.object({
+  scopeId: z.string().min(1).optional()
+});
+
+const actionSchemas = {
+  groupStatus: z.object({ chatId: groupChatIdSchema }),
+  groupNewScope: z.object({ kind: z.nativeEnum(ScopeKind), name: z.string().trim().min(1) }),
+  groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
+  groupMode: z.object({ chatId: groupChatIdSchema, mode: z.nativeEnum(ManagementMode) }),
+  groupChat: z.object({ chatId: groupChatIdSchema }),
+  groupCommunityInherit: z.object({ chatId: groupChatIdSchema, enabled: z.boolean() }),
+  groupCommunityMap: z.object({ chatId: groupChatIdSchema, scopeId: z.string().min(1) }),
+  ownerSession: z.object({ sessionId: z.string().trim().min(1) }),
+  ownerTarget: z.object({ targetWid: z.string().trim().min(1) }),
+  subownerAudit: z.object({ limit: z.number().int().positive().optional() }),
+  accountTarget: z.object({
+    wid: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional(),
+    groupId: z.string().trim().min(1).optional()
+  }),
+  accountList: z.object({
+    mode: z.enum(['known-type', 'access-plane']).optional(),
+    value: z.string().trim().min(1).optional(),
+    scopeId: z.string().trim().min(1).optional()
+  }),
+  permissionRole: z.object({
+    targetWid: z.string().trim().min(1),
+    roleName: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional()
+  }),
+  permissionOverride: z.object({
+    targetWid: z.string().trim().min(1),
+    action: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional(),
+    reason: z.string().trim().min(1).optional()
+  }),
+  permissionEffective: z.object({
+    targetWid: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional()
+  }),
+  permissionWhoCan: z.object({
+    action: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional()
+  }),
+  permissionWhy: z.object({
+    actorWid: z.string().trim().min(1),
+    action: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional(),
+    targetWid: z.string().trim().min(1).optional()
+  }),
+  auditRecent: z.object({
+    action: z.string().trim().min(1).optional(),
+    limit: z.number().int().positive().optional()
+  }),
+  auditSearch: z.object({
+    action: z.string().trim().min(1),
+    actorWid: z.string().trim().min(1).optional(),
+    target: z.string().trim().min(1).optional(),
+    since: z.string().datetime().optional(),
+    until: z.string().datetime().optional(),
+    limit: z.number().int().positive().optional()
+  }),
+  auditShow: z.object({ id: z.string().trim().min(1) }),
+  outboxList: z.object({
+    status: z.nativeEnum(OutboxStatus).optional(),
+    limit: z.number().int().positive().optional()
+  }),
+  outboxShow: z.object({ id: z.string().trim().min(1) }),
+  languageSource: z.object({ sourcePath: z.string().trim().min(1) }),
+  languageInstall: z.object({
+    sourcePath: z.string().trim().min(1),
+    scope: languageScopeSchema.optional()
+  }),
+  languageLocaleScope: z.object({
+    locale: z.string().trim().min(1),
+    scope: languageScopeSchema.optional()
+  }),
+  languageSet: z.object({
+    subjectKind: z.enum(['GLOBAL', 'SCOPE', 'GROUP', 'IDENTITY']),
+    subjectId: z.string().trim().min(1),
+    locale: z.string().trim().min(1)
+  }),
+  languageReload: z.object({ locale: z.string().trim().min(1).optional() }),
+  pluginId: z.object({ pluginId: z.string().trim().min(1) }),
+  pluginVersion: z.object({
+    pluginId: z.string().trim().min(1),
+    version: z.string().trim().min(1).optional()
+  }),
+  pluginRemove: z.object({
+    pluginId: z.string().trim().min(1),
+    force: z.boolean().optional()
+  }),
+  pluginSource: z.object({
+    sourceKind: z.string().trim().min(1),
+    sourceUri: z.string().trim().min(1),
+    trustLevel: z.enum(['VERIFIED', 'LOCAL_DEV', 'UNSAFE']).optional()
+  }),
+  pluginScope: z.object({
+    pluginId: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1)
+  }),
+  pluginConfig: z.object({
+    pluginId: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1),
+    config: z.unknown().default({})
+  }),
+  pluginConfigUnset: z.object({
+    pluginId: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1),
+    key: z.string().trim().min(1)
+  }),
+  pluginTrust: z.object({
+    pluginId: z.string().trim().min(1),
+    trustLevel: z.enum(['VERIFIED', 'LOCAL_DEV', 'UNSAFE'])
+  }),
+  pluginReload: z.object({ pluginId: z.string().trim().min(1).optional() }),
+  scopeDelete: z.object({
+    scopeId: z.string().trim().min(1),
+    confirm: z.boolean().optional(),
+    detachGroups: z.boolean().optional(),
+    deleteChildren: z.boolean().optional(),
+    clearPluginConfig: z.boolean().optional(),
+    clearPermissions: z.boolean().optional(),
+    clearRuntimeData: z.boolean().optional()
+  })
+};
+
+export class OperatorConsoleOperationsService {
+  private readonly groups: GroupManager;
+  private readonly scopes: ScopeManager;
+  private readonly permissions: PermissionManager;
+  private readonly ownerManager: OwnerManager;
+  private readonly subownerManager: SubownerManager;
+  private readonly accountManager: AccountManager;
+  private readonly audit: AuditService;
+  private readonly ops: OpsService;
+  private readonly pluginStore: PluginStoreService;
+  private readonly settings: BotSettingsService;
+  private readonly chatArchive: ChatArchiveService;
+  private readonly runtimeConfig: RuntimeConfigService;
+
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly config: AppConfig = loadConfig()
+  ) {
+    this.groups = new GroupManager(db);
+    this.scopes = new ScopeManager(db);
+    this.permissions = new PermissionManager(db);
+    this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({ db }));
+    this.subownerManager = new SubownerManager(db);
+    this.accountManager = new AccountManager(db);
+    this.audit = new AuditService(db);
+    this.ops = new OpsService(db);
+    this.pluginStore = new PluginStoreService(db, config);
+    this.settings = new BotSettingsService(db);
+    this.chatArchive = new ChatArchiveService(db);
+    this.runtimeConfig = new RuntimeConfigService(db, config.BOT_INSTANCE_ID);
+  }
+
+  async databaseStatus(): Promise<OperatorConsoleDatabaseStatus> {
+    try {
+      const rows = await this.db.$queryRaw<Array<{ table_name: string }>>`
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = 'public'
+          AND table_name IN (
+            'GroupRegistry',
+            'PluginInstance',
+            'PluginInstallation',
+            'PluginRegistrySource',
+            'OutboxMessage',
+            'AuditLog',
+            'BotSetting',
+            'LanguagePackInstallation',
+            'WaMessageSearchDocument'
+          )
+      `;
+      const existing = new Set(rows.map((row) => row.table_name));
+      const missingTables = REQUIRED_OPERATOR_CONSOLE_TABLES.filter((table) => !existing.has(table));
+      if (missingTables.length > 0) {
+        return {
+          ok: false,
+          connected: true,
+          migrated: false,
+          reason: 'schema-missing',
+          message: `Database schema is missing required table(s): ${missingTables.join(', ')}. Run npm run prisma:migrate.`,
+          missingTables
+        };
+      }
+      return {
+        ok: true,
+        connected: true,
+        migrated: true
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        connected: false,
+        migrated: false,
+        reason: 'unreachable',
+        message: error instanceof Error ? error.message : String(error)
+      };
+    }
+  }
+
+  async overview(): Promise<OperatorConsoleOverview> {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return emptyOverview(database);
+    }
+
+    const [
+      groups,
+      enabledPluginInstances,
+      pluginInstallations,
+      outboxCounts,
+      auditCount
+    ] = await Promise.all([
+      this.db.groupRegistry.findMany({ select: { enrollmentStatus: true, managementMode: true } }),
+      this.db.pluginInstance.count({ where: { enabled: true } }),
+      this.db.pluginInstallation.findMany({
+        where: { status: PluginInstallationStatus.INSTALLED },
+        select: { trustLevel: true }
+      }),
+      this.db.outboxMessage.groupBy({
+        by: ['status'],
+        _count: { status: true }
+      }),
+      this.db.auditLog.count({
+        where: {
+          createdAt: {
+            gte: new Date(Date.now() - 24 * 60 * 60 * 1000)
+          }
+        }
+      })
+    ]);
+
+    return {
+      generatedAt: new Date().toISOString(),
+      database,
+      instances: {
+        total: 0,
+        running: 0,
+        whatsappRuntimeEnabled: 0
+      },
+      groups: {
+        total: groups.length,
+        byEnrollmentStatus: enumCounts(EnrollmentStatus, groups.map((group) => group.enrollmentStatus)),
+        byManagementMode: enumCounts(ManagementMode, groups.map((group) => group.managementMode))
+      },
+      plugins: {
+        installed: pluginInstallations.length,
+        enabledInstances: enabledPluginInstances,
+        trust: pluginInstallations.reduce<Record<string, number>>((counts, installation) => {
+          counts[installation.trustLevel] = (counts[installation.trustLevel] ?? 0) + 1;
+          return counts;
+        }, {})
+      },
+      outbox: {
+        byStatus: {
+          ...enumCounts(OutboxStatus, []),
+          ...Object.fromEntries(outboxCounts.map((entry) => [entry.status, entry._count.status]))
+        }
+      },
+      recentAuditCount: auditCount
+    };
+  }
+
+  async groupsList(filter?: string | undefined) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return { ok: true, groups: [], database };
+    }
+    return this.groups.listGroups(filter);
+  }
+
+  async scopesList() {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
+    return this.scopes.listScopes();
+  }
+
+  async scopeTree(rootScopeId?: string | undefined) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return { roots: [], database };
+    }
+    return this.scopes.buildTree(rootScopeId);
+  }
+
+  async pluginStoreOverview() {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return {
+        generatedAt: new Date().toISOString(),
+        coreApiVersion: '',
+        policy: {
+          allowSideload: this.config.PLUGIN_ALLOW_SIDELOAD,
+          allowLocalDev: this.config.PLUGIN_ALLOW_LOCAL_DEV,
+          allowUnverifiedLoad: this.config.PLUGIN_ALLOW_UNVERIFIED_LOAD,
+          trustedKeyCount: 0
+        },
+        registries: [],
+        plugins: [],
+        installations: [],
+        instances: [],
+        skippedRuntimePlugins: [],
+        database
+      };
+    }
+    return this.pluginStore.getStore();
+  }
+
+  async pluginStoreDetail(pluginId: string) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return { plugin: null, registryVersions: [], installation: null, packageManifest: null, enabledScopes: [], dependencyStatus: [], database };
+    }
+    return this.pluginStore.getPlugin(pluginId);
+  }
+
+  async pluginRegistrySources() {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
+    return this.pluginStore.listRegistrySources();
+  }
+
+  async addPluginRegistrySource(input: Parameters<PluginStoreService['addRegistrySource']>[0]) {
+    return this.pluginStore.addRegistrySource(input);
+  }
+
+  async updatePluginRegistrySource(id: string, input: Parameters<PluginStoreService['updateRegistrySource']>[1]) {
+    return this.pluginStore.updateRegistrySource(id, input);
+  }
+
+  async deletePluginRegistrySource(id: string) {
+    return this.pluginStore.deleteRegistrySource(id);
+  }
+
+  async checkPluginRegistrySource(id: string) {
+    return (await this.pluginStore.checkRegistrySource(id)).status;
+  }
+
+  async installPlugin(input: { pluginId: string; version?: string | undefined }) {
+    return this.pluginStore.install(input.pluginId, input.version);
+  }
+
+  async updatePlugin(input: { pluginId: string; version?: string | undefined }) {
+    return this.pluginStore.update(input.pluginId, input.version);
+  }
+
+  async removePlugin(input: { pluginId: string; force?: boolean | undefined }) {
+    return this.pluginStore.remove(input.pluginId, input.force);
+  }
+
+  async verifyPlugin(input: { pluginId: string }) {
+    return this.pluginStore.verify(input.pluginId);
+  }
+
+  async trustPlugin(input: { pluginId: string; trustLevel: 'VERIFIED' | 'LOCAL_DEV' | 'UNSAFE' }) {
+    return this.pluginStore.trust(input.pluginId, input.trustLevel);
+  }
+
+  async sideloadPlugin(input: { sourceKind: string; sourceUri: string; trustLevel?: 'VERIFIED' | 'LOCAL_DEV' | 'UNSAFE' | undefined }) {
+    return this.pluginStore.sideload(input);
+  }
+
+  async enablePluginScope(input: { pluginId: string; scopeId: string }) {
+    return this.pluginStore.enable(input.pluginId, input.scopeId);
+  }
+
+  async disablePluginScope(input: { pluginId: string; scopeId: string }) {
+    return this.pluginStore.disable(input.pluginId, input.scopeId);
+  }
+
+  async configurePluginScope(input: { pluginId: string; scopeId: string; config?: unknown }) {
+    return this.pluginStore.configure(input.pluginId, input.scopeId, input.config ?? {});
+  }
+
+  async executeOperatorConsoleAction(actionId: string, body: unknown) {
+    const action = OPERATOR_CONSOLE_ACTIONS.find((entry) => entry.id === actionId);
+    if (!action) {
+      throw httpError(404, `Unknown operator-console action: ${actionId}`);
+    }
+    if (action.status === 'runtime_bridge_required') {
+      throw httpError(501, `Operator-console action ${actionId} requires the bot runtime bridge.`);
+    }
+
+    const envelope = actionEnvelopeSchema.parse(body ?? {});
+    if (action.dangerous && envelope.confirm !== true) {
+      throw httpError(409, `Operator-console action ${actionId} requires confirm=true.`);
+    }
+
+    const result = action.runtime === 'bot'
+      ? await this.executeRuntimeBridgeAction(actionId, body ?? {})
+      : await this.executeImplementedOperatorConsoleAction(actionId, body ?? {});
+    if (action.mutation !== 'none') {
+      await this.auditOperatorConsoleAction(actionId, body);
+    }
+    return {
+      ok: true,
+      actionId,
+      result
+    };
+  }
+
+  private async executeImplementedOperatorConsoleAction(actionId: string, body: unknown): Promise<unknown> {
+    switch (actionId) {
+      case 'group.list':
+        return this.groupsList(z.object({ filter: z.string().optional() }).parse(body).filter);
+      case 'group.status': {
+        const input = actionSchemas.groupStatus.parse(body);
+        return this.groups.getGroupStatus(input.chatId);
+      }
+      case 'group.ignored':
+        return this.groups.listIgnoredGroups();
+      case 'group.newScope': {
+        const input = actionSchemas.groupNewScope.parse(body);
+        const scopeId = await this.groups.newScope(OPERATOR_CONSOLE_ACTOR_WID, input.kind, input.name);
+        return { scopeId };
+      }
+      case 'group.attach': {
+        const input = actionSchemas.groupScopeLink.parse(body);
+        await this.groups.attach(input.scopeId, input.chatId);
+        return { scopeId: input.scopeId, chatId: input.chatId, attached: true };
+      }
+      case 'group.detach': {
+        const input = actionSchemas.groupScopeLink.parse(body);
+        const count = await this.groups.detach(input.scopeId, input.chatId);
+        return { scopeId: input.scopeId, chatId: input.chatId, count };
+      }
+      case 'group.mode': {
+        const input = actionSchemas.groupMode.parse(body);
+        await this.groups.setMode(input.chatId, input.mode);
+        return { chatId: input.chatId, mode: input.mode };
+      }
+      case 'group.leave': {
+        const input = actionSchemas.groupChat.parse(body);
+        await this.groups.markLeft(input.chatId);
+        return { chatId: input.chatId, status: EnrollmentStatus.LEFT };
+      }
+      case 'group.restore':
+        return this.groups.restoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
+      case 'group.ignore':
+        return this.groups.ignoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
+      case 'group.unignore':
+        return this.groups.unignoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
+      case 'group.communityPolicy':
+        return this.groups.getCommunityInheritancePolicy(actionSchemas.groupChat.parse(body).chatId);
+      case 'group.communityInherit': {
+        const input = actionSchemas.groupCommunityInherit.parse(body);
+        return this.groups.setCommunityInheritanceEnabled(input.chatId, input.enabled, OPERATOR_CONSOLE_ACTOR_WID);
+      }
+      case 'group.communityMap': {
+        const input = actionSchemas.groupCommunityMap.parse(body);
+        return this.groups.mapCommunityInheritanceScope(input.chatId, input.scopeId, OPERATOR_CONSOLE_ACTOR_WID);
+      }
+
+      case 'owner.unblock': {
+        const input = actionSchemas.ownerTarget.parse(body);
+        return { unblocked: await this.ownerManager.unblockNewOwnerRequester(await this.boundOwnerWid(), input.targetWid) };
+      }
+      case 'owner.list':
+        return this.ownerManager.listOwnerState();
+      case 'owner.revoke': {
+        const input = actionSchemas.ownerTarget.parse(body);
+        return { revoked: await this.ownerManager.revokeSubownerByOwner(await this.boundOwnerWid(), input.targetWid) };
+      }
+      case 'subowner.list':
+        return this.subownerManager.listSubowners();
+      case 'subowner.revoke': {
+        const input = actionSchemas.ownerTarget.parse(body);
+        return { revoked: await this.ownerManager.revokeSubownerByOwner(await this.boundOwnerWid(), input.targetWid) };
+      }
+      case 'subowner.audit':
+        return this.subownerManager.recentAudit(boundedLimit(actionSchemas.subownerAudit.parse(body).limit, 10, 100));
+      case 'account.inspect': {
+        const input = actionSchemas.accountTarget.parse(body);
+        return this.accountManager.profile({
+          wid: input.wid,
+          transport: this.cachedContactTransport(),
+          ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+          ...(input.groupId ? { groupId: input.groupId } : {})
+        });
+      }
+      case 'account.sources': {
+        const input = actionSchemas.accountTarget.parse(body);
+        return this.accountManager.sourceLines(input.wid);
+      }
+      case 'account.explain': {
+        const input = actionSchemas.accountTarget.parse(body);
+        return {
+          text: await this.accountManager.explain({
+            wid: input.wid,
+            transport: this.cachedContactTransport(),
+            ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+            ...(input.groupId ? { groupId: input.groupId } : {})
+          })
+        };
+      }
+      case 'account.list': {
+        const input = actionSchemas.accountList.parse(body);
+        if (!input.mode) {
+          return this.accountManager.listKnownAccounts(this.cachedContactTransport());
+        }
+        if (input.mode === 'known-type') {
+          const value = parseKnownType(input.value);
+          if (!value) {
+            throw httpError(400, 'Expected value to be one of bot_admin, bot_group, or bot_contact.');
+          }
+          return this.accountManager.listKnownType(value, this.cachedContactTransport());
+        }
+        const accessPlane = parseAccessPlane(input.value);
+        if (!accessPlane) {
+          throw httpError(400, 'Expected value to be one of bot_admin, group_admin, or group_member.');
+        }
+        return this.accountManager.listAccessPlane(accessPlane, input.scopeId);
+      }
+
+      case 'scope.list':
+        return this.scopesList();
+      case 'scope.show':
+        return this.scopes.getScope(z.object({ scopeId: z.string().min(1) }).parse(body).scopeId);
+      case 'scope.tree':
+        return this.scopeTree(optionalScopeIdSchema.parse(body).scopeId);
+      case 'scope.delete': {
+        const input = actionSchemas.scopeDelete.parse(body);
+        return this.scopes.deleteScope(input.scopeId, input);
+      }
+
+      case 'permission.roles':
+        await this.permissions.seedDefaults();
+        return this.permissions.listRoles();
+      case 'permission.assignments':
+        return (await this.permissionsView(z.object({ filter: z.string().optional() }).parse(body).filter)).assignments;
+      case 'permission.overrides':
+        return (await this.permissionsView(z.object({ filter: z.string().optional() }).parse(body).filter)).overrides;
+      case 'permission.grant': {
+        const input = actionSchemas.permissionRole.parse(body);
+        await this.permissions.grantRole({ actorWid: OPERATOR_CONSOLE_ACTOR_WID, ...input });
+        return { ok: true, targetWid: input.targetWid, roleName: input.roleName, scopeId: input.scopeId };
+      }
+      case 'permission.revoke': {
+        const input = actionSchemas.permissionRole.parse(body);
+        const count = await this.permissions.revokeRole({ actorWid: OPERATOR_CONSOLE_ACTOR_WID, ...input });
+        return { ok: true, targetWid: input.targetWid, roleName: input.roleName, scopeId: input.scopeId, count };
+      }
+      case 'permission.allow': {
+        const input = actionSchemas.permissionOverride.parse(body);
+        return this.permissions.setOverride({
+          actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+          targetWid: input.targetWid,
+          action: input.action,
+          effect: PermissionEffect.ALLOW,
+          ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+          ...(input.reason ? { reason: input.reason } : {})
+        });
+      }
+      case 'permission.deny': {
+        const input = actionSchemas.permissionOverride.parse(body);
+        return this.permissions.setOverride({
+          actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+          targetWid: input.targetWid,
+          action: input.action,
+          effect: PermissionEffect.DENY,
+          ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+          ...(input.reason ? { reason: input.reason } : {})
+        });
+      }
+      case 'permission.clearOverride': {
+        const input = actionSchemas.permissionOverride.parse(body);
+        return this.permissions.clearOverride({
+          actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+          targetWid: input.targetWid,
+          action: input.action,
+          ...(input.scopeId ? { scopeId: input.scopeId } : {})
+        });
+      }
+      case 'permission.effective': {
+        const input = actionSchemas.permissionEffective.parse(body);
+        return this.permissions.effectivePermissions(input.targetWid, input.scopeId);
+      }
+      case 'permission.matrix':
+        await this.permissions.seedDefaults();
+        return { text: await this.permissions.permissionMatrix() };
+      case 'permission.whoCan': {
+        const input = actionSchemas.permissionWhoCan.parse(body);
+        return this.permissions.whoCan(input.action, input.scopeId);
+      }
+      case 'permission.why':
+      case 'permission.simulate': {
+        const input = actionSchemas.permissionWhy.parse(body);
+        return {
+          text: await this.permissions.why(input.actorWid, input.action, input.scopeId, input.targetWid)
+        };
+      }
+
+      case 'audit.recent':
+        return this.auditRecent(actionSchemas.auditRecent.parse(body));
+      case 'audit.search': {
+        const input = actionSchemas.auditSearch.parse(body);
+        return this.audit.searchAuditEvents({
+          action: input.action,
+          ...(input.actorWid ? { actorWid: input.actorWid } : {}),
+          ...(input.target ? { target: input.target } : {}),
+          ...(input.since ? { since: new Date(input.since) } : {}),
+          ...(input.until ? { until: new Date(input.until) } : {}),
+          limit: boundedLimit(input.limit, 50, 200)
+        });
+      }
+      case 'audit.show':
+        return this.audit.getAuditEvent(actionSchemas.auditShow.parse(body).id);
+
+      case 'outbox.list':
+        return this.outbox(actionSchemas.outboxList.parse(body));
+      case 'outbox.show':
+        return this.ops.getOutbox(actionSchemas.outboxShow.parse(body).id);
+      case 'outbox.retry':
+        return new OutboxService(this.db).retryOutboxMessage({
+          id: actionSchemas.outboxShow.parse(body).id,
+          actorWid: OPERATOR_CONSOLE_ACTOR_WID
+        });
+
+      case 'language.list':
+        return this.languagePacks();
+      case 'language.validate':
+        return new I18nService({ db: this.db }).validateDirectory(actionSchemas.languageSource.parse(body).sourcePath);
+      case 'language.install': {
+        const input = actionSchemas.languageInstall.parse(body);
+        return new I18nService({ db: this.db }).installFromDirectory(input.sourcePath, languageScope(input.scope));
+      }
+      case 'language.enable': {
+        const input = actionSchemas.languageLocaleScope.parse(body);
+        const count = await new I18nService({ db: this.db }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
+        return { locale: input.locale, count, enabled: true };
+      }
+      case 'language.disable': {
+        const input = actionSchemas.languageLocaleScope.parse(body);
+        const count = await new I18nService({ db: this.db }).setPackLocaleEnabled(input.locale, false, languageScope(input.scope));
+        return { locale: input.locale, count, enabled: false };
+      }
+      case 'language.uninstall': {
+        const input = actionSchemas.languageLocaleScope.parse(body);
+        return new I18nService({ db: this.db }).uninstallLanguagePack({
+          locale: input.locale,
+          scope: languageScope(input.scope),
+          actorWid: OPERATOR_CONSOLE_ACTOR_WID
+        });
+      }
+      case 'language.set': {
+        const input = actionSchemas.languageSet.parse(body);
+        const i18n = new I18nService({ db: this.db });
+        await i18n.loadInstalledLanguagePacks();
+        await i18n.setLocalePreference(input.subjectKind, input.subjectId, input.locale);
+        return { subjectKind: input.subjectKind, subjectId: input.subjectId, locale: input.locale };
+      }
+      case 'language.reload':
+        return new I18nService({ db: this.db }).reloadLanguagePacks({
+          ...actionSchemas.languageReload.parse(body),
+          actorWid: OPERATOR_CONSOLE_ACTOR_WID
+        });
+      case 'language.status': {
+        const i18n = new I18nService({ db: this.db });
+        await i18n.loadInstalledLanguagePacks();
+        return { defaultLocale: i18n.getDefaultLocale(), installedLocales: i18n.installedLocales() };
+      }
+
+      case 'plugin.list':
+      case 'plugin.registry':
+        return this.pluginStoreOverview();
+      case 'plugin.install':
+        return this.installPlugin(actionSchemas.pluginVersion.parse(body));
+      case 'plugin.installSource':
+        return this.sideloadPlugin(actionSchemas.pluginSource.parse(body));
+      case 'plugin.update':
+        return this.updatePlugin(actionSchemas.pluginVersion.parse(body));
+      case 'plugin.remove':
+        return this.removePlugin(actionSchemas.pluginRemove.parse(body));
+      case 'plugin.enable':
+        return this.enablePluginScope(actionSchemas.pluginScope.parse(body));
+      case 'plugin.disable':
+        return this.disablePluginScope(actionSchemas.pluginScope.parse(body));
+      case 'plugin.config':
+        return this.configurePluginScope(actionSchemas.pluginConfig.parse(body));
+      case 'plugin.configUnset': {
+        const input = actionSchemas.pluginConfigUnset.parse(body);
+        return (await this.pluginStore.createPluginManager()).unsetConfig(
+          input.pluginId,
+          input.scopeId,
+          input.key,
+          OPERATOR_CONSOLE_ACTOR_WID
+        );
+      }
+      case 'plugin.configReset': {
+        const input = actionSchemas.pluginScope.parse(body);
+        return (await this.pluginStore.createPluginManager()).resetConfig(
+          input.pluginId,
+          input.scopeId,
+          OPERATOR_CONSOLE_ACTOR_WID
+        );
+      }
+      case 'plugin.status': {
+        const input = actionSchemas.pluginScope.parse(body);
+        return { text: await (await this.pluginStore.createPluginManager()).status(input.pluginId, input.scopeId) };
+      }
+      case 'plugin.verify':
+        return this.verifyPlugin(actionSchemas.pluginId.parse(body));
+      case 'plugin.trust':
+        return this.trustPlugin(actionSchemas.pluginTrust.parse(body));
+      case 'plugin.reload': {
+        const input = actionSchemas.pluginReload.parse(body);
+        return (await this.pluginStore.createPluginManager()).reload(input.pluginId);
+      }
+      case 'plugin.test': {
+        const input = actionSchemas.pluginId.parse(body);
+        const manifest = (await this.pluginStore.createPluginManager())
+          .listManifests()
+          .find((candidate) => candidate.pluginId === input.pluginId);
+        if (!manifest) {
+          return { ok: false, reason: 'unknown-plugin', pluginId: input.pluginId };
+        }
+        validatePluginManifest(manifest);
+        manifest.configSchema.parse({});
+        return { ok: true, pluginId: input.pluginId, version: manifest.version };
+      }
+      case 'plugin.explain': {
+        const input = actionSchemas.pluginId.parse(body);
+        return { text: (await this.pluginStore.createPluginManager()).explain(input.pluginId) };
+      }
+      default:
+        throw httpError(501, `Operator-console action ${actionId} is not implemented.`);
+    }
+  }
+
+  private async executeRuntimeBridgeAction(actionId: string, body: unknown): Promise<unknown> {
+    const url = new URL(`/internal/admin/actions/${encodeURIComponent(actionId)}`, this.config.APP_BASE_URL);
+    const headers: Record<string, string> = {
+      'content-type': 'application/json'
+    };
+    const token = this.config.BOT_INTERNAL_ADMIN_TOKEN?.trim();
+    if (token) {
+      headers['x-wa-bot-admin-token'] = token;
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body ?? {})
+      });
+    } catch (error) {
+      throw httpError(502, `Unable to reach bot runtime bridge: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
+    const payload = await response.json().catch(() => null) as {
+      ok?: boolean;
+      result?: unknown;
+      error?: string;
+    } | null;
+    if (!response.ok) {
+      throw httpError(response.status, payload?.error ?? `Bot runtime bridge returned HTTP ${response.status}.`);
+    }
+    return payload?.result;
+  }
+
+  async permissionsView(filter?: string | undefined) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return { roles: [], assignments: [], overrides: [], database };
+    }
+    const parsedFilter = filter ? { kind: 'query' as const, value: filter } : undefined;
+    const [roles, assignments, overrides] = await Promise.all([
+      this.permissions.listRoles(),
+      this.permissions.listAssignments(parsedFilter),
+      this.permissions.listOverrides(parsedFilter)
+    ]);
+    return { roles, assignments, overrides };
+  }
+
+  async auditRecent(input: { action?: string | undefined; limit?: number | undefined }) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
+    return this.audit.listRecentAuditEvents({
+      ...(input.action ? { action: input.action } : {}),
+      limit: boundedLimit(input.limit, 50, 200)
+    });
+  }
+
+  async outbox(input: { status?: OutboxStatus | undefined; limit?: number | undefined }) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
+    return this.ops.listOutbox({
+      ...(input.status ? { status: input.status } : {}),
+      limit: boundedLimit(input.limit, 50, 200)
+    });
+  }
+
+  async botSettings() {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
+    return this.db.botSetting.findMany({ orderBy: [{ key: 'asc' }] });
+  }
+
+  async languagePacks() {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
+    return this.db.languagePackInstallation.findMany({
+      orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }]
+    });
+  }
+
+  async chatSearch(input: {
+    query?: string | undefined;
+    chatId?: string | undefined;
+    authorWid?: string | undefined;
+    limit?: number | undefined;
+  }) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
+    if (!input.query?.trim()) {
+      return [];
+    }
+    return this.chatArchive.search({
+      query: input.query,
+      ...(input.chatId ? { chatIds: [input.chatId] } : {}),
+      ...(input.authorWid ? { authorWid: input.authorWid } : {}),
+      limit: boundedLimit(input.limit, 20, 100)
+    });
+  }
+
+  async chatArchivePolicy() {
+    return {
+      restartRequirement: 'no restart',
+      policy: await this.runtimeConfig.chatArchivePolicy(this.config)
+    };
+  }
+
+  async setChatArchivePolicy(input: unknown) {
+    const policy = z.object({
+      enabled: z.boolean().optional(),
+      includePrivateChats: z.boolean().optional(),
+      includeBotMessages: z.boolean().optional(),
+      includeCommands: z.boolean().optional(),
+      retentionDays: z.number().int().positive().optional()
+    }).parse(input);
+    return {
+      restartRequirement: 'no restart',
+      policy: await this.runtimeConfig.setChatArchivePolicy(policy)
+    };
+  }
+
+  commandInventory(): OperatorConsoleCommandSummary[] {
+    const router = new CommandRouter();
+    const i18n = new I18nService({ db: this.db });
+    const ownerManager = new OwnerManager(this.config, this.db, new PrismaAuditLogger(this.db), i18n);
+    const permissionManager = new PermissionManager(this.db);
+    const pluginManager = new PluginManager(
+      this.db,
+      BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
+      new PrismaAuditLogger(this.db),
+      pluginManagerOptionsFromConfig(this.config)
+    );
+    const decisionPollManager = new DecisionPollManager();
+
+    registerHelpCommand(router);
+    registerOwnerCommands(router, ownerManager, decisionPollManager, async () => false);
+    registerSubownerCommands(router, new SubownerManager(this.db));
+    registerAccountCommands(router, new AccountManager(this.db));
+    registerPermissionCommands(router, permissionManager);
+    registerGroupCommands(router, new GroupManager(this.db));
+    registerScopeCommands(router, new ScopeManager(this.db));
+    registerAuditCommands(router, new AuditService(this.db));
+    registerOpsCommands(router, new OpsService(this.db), new OutboxService(this.db));
+    registerPluginCommands(router, pluginManager, permissionManager);
+    registerLanguageCommands(router, i18n);
+
+    const actionsByCommand = operatorConsoleActionsByCommand();
+    return router.listCommands().map((command) => {
+      const commandName = `/${command.namespace}${command.subcommand === '*' ? '' : ` ${command.subcommand}`}`;
+      const operatorConsoleActions = actionsByCommand.get(commandName) ?? [];
+      return {
+        command: commandName,
+        namespace: command.namespace,
+        subcommand: command.subcommand,
+        plane: command.metadata.plane,
+        mutation: command.metadata.mutation,
+        dangerous: command.metadata.dangerous ?? false,
+        permission: command.metadata.permission,
+        requiredAccessPlane: command.metadata.requiredAccessPlane,
+        auditAction: command.metadata.auditAction,
+        usage: command.metadata.help?.usage,
+        familyKey: command.metadata.help?.familyKey,
+        descriptionKey: command.metadata.help?.descriptionKey,
+        operatorConsoleStatus: operatorConsoleCommandStatus(command.metadata.plane, command.metadata.mutation, operatorConsoleActions),
+        operatorConsoleActionIds: operatorConsoleActions.map((action) => action.id)
+      };
+    });
+  }
+
+  private async auditOperatorConsoleAction(actionId: string, body: unknown): Promise<void> {
+    const actor = await this.db.waIdentity.upsert({
+      where: { wid: OPERATOR_CONSOLE_ACTOR_WID },
+      create: {
+        wid: OPERATOR_CONSOLE_ACTOR_WID,
+        displayName: 'Operator Console',
+        firstSeenAt: new Date(),
+        lastSeenAt: new Date()
+      },
+      update: { lastSeenAt: new Date() },
+      select: { id: true }
+    });
+    await new PrismaAuditLogger(this.db).record({
+      actorIdentityId: actor.id,
+      action: 'operator_console.action',
+      targetJson: { actionId },
+      metadataJson: {
+        source: 'operator-console',
+        inputKeys: body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : []
+      }
+    });
+  }
+
+  private async boundOwnerWid(): Promise<string> {
+    const ownerWid = await this.ownerManager.getOwnerWid();
+    if (!ownerWid) {
+      throw httpError(409, 'No bound owner is available for this operator-console action.');
+    }
+    return ownerWid;
+  }
+
+  private cachedContactTransport(): TransportAdapter {
+    return {
+      getKnownContacts: async () => {
+        const contacts = await this.db.waContactSnapshot.findMany({
+          where: { active: true },
+          select: { wid: true, displayName: true },
+          orderBy: { wid: 'asc' }
+        });
+        return contacts.map((contact) => ({
+          wid: contact.wid,
+          ...(contact.displayName ? { displayName: contact.displayName } : {})
+        }));
+      },
+      isKnownContact: async (wid: string) => Boolean(
+        await this.db.waContactSnapshot.findFirst({
+          where: { wid, active: true },
+          select: { wid: true }
+        })
+      )
+    } as TransportAdapter;
+  }
+}
+
+function languageScope(scope?: { kind: LocalePreferenceSubjectKind; subjectId: string } | undefined): LanguagePackScope {
+  return scope ?? { kind: 'GLOBAL', subjectId: 'global' };
+}
+
+function parseKnownType(value: string | undefined): KnownTypeFilter | undefined {
+  return value === 'bot_admin' || value === 'bot_group' || value === 'bot_contact' ? value : undefined;
+}
+
+function parseAccessPlane(value: string | undefined): AccessPlaneFilter | undefined {
+  return value === 'bot_admin' || value === 'group_admin' || value === 'group_member' ? value : undefined;
+}
+
+function operatorConsoleCommandStatus(
+  plane: string,
+  mutation: string,
+  actions: Array<{ mutation: string; status: string }>
+): OperatorConsoleCommandSurfaceStatus {
+  if (actions.some((action) => action.status === 'runtime_bridge_required')) {
+    return 'runtime_bridge_required';
+  }
+  if (actions.length > 0) {
+    return 'implemented';
+  }
+  return plane === 'bot_admin' ? 'missing' : 'intentionally_excluded';
+}
+
+function httpError(statusCode: number, message: string): Error & { statusCode: number } {
+  const error = new Error(message) as Error & { statusCode: number };
+  error.statusCode = statusCode;
+  return error;
+}
+
+function emptyOverview(database: OperatorConsoleDatabaseStatus): OperatorConsoleOverview {
+  return {
+    generatedAt: new Date().toISOString(),
+    database,
+    instances: {
+      total: 0,
+      running: 0,
+      whatsappRuntimeEnabled: 0
+    },
+    groups: {
+      total: 0,
+      byEnrollmentStatus: enumCounts(EnrollmentStatus, []),
+      byManagementMode: enumCounts(ManagementMode, [])
+    },
+    plugins: {
+      installed: 0,
+      enabledInstances: 0,
+      trust: {}
+    },
+    outbox: {
+      byStatus: enumCounts(OutboxStatus, [])
+    },
+    recentAuditCount: 0
+  };
+}
+
+function enumCounts<T extends string>(values: Record<string, T>, entries: T[]): Record<T, number> {
+  const counts = Object.fromEntries(Object.values(values).map((value) => [value, 0])) as Record<T, number>;
+  for (const entry of entries) {
+    counts[entry] = (counts[entry] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function boundedLimit(value: number | undefined, fallback: number, max: number): number {
+  if (!Number.isInteger(value) || !value || value <= 0) {
+    return fallback;
+  }
+  return Math.min(value, max);
+}

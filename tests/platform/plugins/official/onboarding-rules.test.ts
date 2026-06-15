@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { MemoryPluginEphemeralStore } from '../../../../src/platform/plugins/runtime/pluginEphemeralStore';
-import { createOnboardingHooks } from '../../../../src/platform/plugins/official/onboarding-rules/hooks';
-import { generateCaptcha } from '../../../../src/platform/plugins/official/onboarding-rules/captcha';
+import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { createOnboardingHooks } from '../../../../src/plugins/official/onboarding-rules/hooks';
+import { generateCaptcha } from '../../../../src/plugins/official/onboarding-rules/captcha';
 import {
   getCaptcha,
   hasPendingRules,
   setCaptcha,
   setPendingRules,
   setProbation
-} from '../../../../src/platform/plugins/official/onboarding-rules/onboardingStore';
-import { onboardingManifest } from '../../../../src/platform/plugins/official/onboarding-rules/manifest';
+} from '../../../../src/plugins/official/onboarding-rules/onboardingStore';
+import { onboardingManifest } from '../../../../src/plugins/official/onboarding-rules/manifest';
 import { MemoryPluginDataStore, normalizedMessage, runtimeContext } from './testUtils';
 
 describe('official.onboarding-rules', () => {

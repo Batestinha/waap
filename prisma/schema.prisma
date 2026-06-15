@@ -142,12 +142,50 @@ enum PluginMigrationStatus {
   FAILED
 }
 
+enum ConfigRestartRequirement {
+  NO_RESTART
+  BOT_INSTANCE_RESTART
+  PLATFORM_RESTART
+}
+
 model BotInstance {
   id          String    @id
   boundWid    String?   @unique
   createdAt   DateTime  @default(now())
   firstSeenAt DateTime?
   lastReadyAt DateTime?
+  config      BotInstanceConfig?
+  runtimeSettings RuntimeSetting[]
+}
+
+model BotInstanceConfig {
+  id                 String                   @id @default(cuid())
+  botInstanceId      String                   @unique
+  configJson         Json
+  restartRequirement ConfigRestartRequirement @default(BOT_INSTANCE_RESTART)
+  importedFromEnvAt  DateTime?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  botInstance        BotInstance              @relation(fields: [botInstanceId], references: [id], onDelete: Cascade)
+
+  @@index([updatedAt])
+}
+
+model RuntimeSetting {
+  id                 String                   @id @default(cuid())
+  botInstanceId      String?
+  key                String
+  valueJson          Json
+  restartRequirement ConfigRestartRequirement @default(NO_RESTART)
+  description        String?
+  importedFromEnvAt  DateTime?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  botInstance        BotInstance?             @relation(fields: [botInstanceId], references: [id], onDelete: Cascade)
+
+  @@unique([botInstanceId, key])
+  @@index([key])
+  @@index([restartRequirement])
 }
 
 model BotSetting {

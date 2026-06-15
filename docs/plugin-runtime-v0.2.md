@@ -1,6 +1,6 @@
 # Plugin Runtime v0.2
 
-The plugin platform lives under `src/platform/plugins`. Plugins export a `BotPlugin` with a manifest plus optional `registerCommands` and `registerHooks` functions. Lifecycle install/update/remove hooks use the `lifecycle` property.
+The plugin runtime platform lives under `src/platform/pluginRuntime`. Bundled first-party plugins live under `src/plugins/official`; installed plugin packages are loaded through the runtime manager. Plugins export a `BotPlugin` with a manifest plus optional `registerCommands` and `registerHooks` functions. Lifecycle install/update/remove hooks use the `lifecycle` property.
 
 ## Manifest
 

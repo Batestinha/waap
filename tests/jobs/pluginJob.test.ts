@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { processBotJob } from '../../src/jobs/botJobProcessor';
-import { enqueuePluginJob } from '../../src/jobs/queue';
+import { processBotJob } from '../../src/platform/jobs/botJobProcessor';
+import { enqueuePluginJob } from '../../src/platform/jobs/queue';
 
 describe('plugin jobs', () => {
   it('enqueuePluginJob creates plugin.job entries with dedupe keys', async () => {

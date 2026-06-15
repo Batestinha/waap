@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ActionRateLimiter } from '../src/security/actionRateLimiter';
+import { ActionRateLimiter } from '../src/platform/security/actionRateLimiter';
 
 describe('ActionRateLimiter', () => {
   it('blocks repeated dangerous actions inside the same scope window', async () => {

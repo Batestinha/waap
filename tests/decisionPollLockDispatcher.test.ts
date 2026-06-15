@@ -1,8 +1,8 @@
 import { PollSelectionRule } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
-import { DecisionPollLockDispatcher } from '../src/core/decisionPolls/decisionPollLockDispatcher';
-import type { DecisionPollLock } from '../src/core/decisionPolls/decisionPollManager';
-import { MockTransportAdapter } from '../src/wa/transportTypes';
+import { DecisionPollLockDispatcher } from '../src/platform/decisionPolls/decisionPollLockDispatcher';
+import type { DecisionPollLock } from '../src/platform/decisionPolls/decisionPollManager';
+import { MockTransportAdapter } from '../src/platform/transport/transportTypes';
 
 describe('DecisionPollLockDispatcher', () => {
   it('dispatches locks to handlers registered for the lock purpose', async () => {

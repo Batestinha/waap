@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-This is a TypeScript/Node.js WhatsApp group-management bot platform. It uses `whatsapp-web.js` only through a transport adapter. Bot infrastructure belongs under `src/core`; optional managed-group behavior belongs under `src/plugins`.
+This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-web.js` only through the transport adapter under `src/platform/transport`. Platform services live under `src/platform`; the admin/control bot command surface lives under `src/adminBot`; runtime-specific bot-instance process code lives under `src/runtime/botInstance`; optional managed-group behavior lives under `src/plugins`.
 
 ## Build And Test Commands
 
@@ -17,7 +17,7 @@ This is a TypeScript/Node.js WhatsApp group-management bot platform. It uses `wh
 
 ## Style Rules
 
-- Keep WhatsApp runtime code inside `src/wa`.
+- Keep WhatsApp runtime adapter code inside `src/platform/transport`.
 - Do not import `whatsapp-web.js` from plugins or core business modules.
 - Validate runtime inputs with Zod where practical.
 - Keep command handlers small and delegate domain behavior to services.
@@ -34,7 +34,7 @@ This is a TypeScript/Node.js WhatsApp group-management bot platform. It uses `wh
 4. Add policy checks before state changes or transport operations.
 5. Add tests for parser, authorization, flow, and manifest behavior.
 6. Update `README.md` when commands or setup change.
-7. Register the plugin in `src/plugins/pluginRegistry.ts`; do not wire optional behavior directly in `src/app.ts`.
+7. Register first-party plugins through `src/plugins/official/index.ts` and `src/platform/pluginRuntime/registry.ts`; do not wire optional behavior directly in `src/runtime/botInstance/main.ts`.
 
 ## Adding A Prisma Migration
 

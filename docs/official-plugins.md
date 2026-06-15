@@ -1,6 +1,6 @@
 # Official Bundled Plugins
 
-The bundled first-party plugins live under `src/platform/plugins/official` and are exported through `BUNDLED_PLUGINS`. They are discoverable to the plugin manager, but they are not enabled for scopes by default. `DEFAULT_PLUGINS` remains empty.
+The bundled first-party plugins live under `src/plugins/official` and are exported through `BUNDLED_PLUGINS` by `src/platform/pluginRuntime/registry.ts`. They are discoverable to the plugin manager, but they are not enabled for scopes by default. `DEFAULT_PLUGINS` remains empty.
 
 Enable and configure them with the existing plugin lifecycle commands, for example `/plugin enable official.moderation-basic` and `/plugin config official.moderation-basic enabled=true dryRun=true`, using the current scoped plugin administration flow. Plugin-specific commands such as `/mod status` and `/stats today` require the plugin instance to be enabled for the resolved scope.
 

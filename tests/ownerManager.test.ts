@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OtpPurpose, OwnerOtpSessionStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
-import type { AppConfig } from '../src/config';
-import type { AuditLogger, AuditRecordInput } from '../src/audit/auditLog';
-import { OwnerManager } from '../src/core/ownerManager/ownerManager';
-import { MockTransportAdapter } from '../src/wa/transportTypes';
+import type { AppConfig } from '../src/platform/config/runtimeConfig';
+import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditLog';
+import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
+import { MockTransportAdapter } from '../src/platform/transport/transportTypes';
 
 const NOW = new Date('2026-06-09T12:00:00.000Z');
 

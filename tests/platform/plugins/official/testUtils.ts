@@ -1,16 +1,16 @@
 import { vi } from 'vitest';
 import type { Logger } from 'pino';
-import { I18nService } from '../../../../src/core/i18n';
-import { logger } from '../../../../src/logger';
-import type { PluginManifest } from '../../../../src/platform/plugins/manifest';
-import type { PluginDataStore } from '../../../../src/platform/plugins/manager/pluginDataStore';
-import { MemoryPluginEphemeralStore } from '../../../../src/platform/plugins/runtime/pluginEphemeralStore';
-import type { PluginRuntimeContext } from '../../../../src/platform/plugins/runtime/pluginRuntimeContext';
-import type { BotPlugin } from '../../../../src/platform/plugins/types';
-import type { CommandRouter } from '../../../../src/router/commandRouter';
-import { CommandRouter as Router } from '../../../../src/router/commandRouter';
-import { parseCommand } from '../../../../src/router/commandParser';
-import { MockTransportAdapter, type NormalizedMessage } from '../../../../src/wa/transportTypes';
+import { I18nService } from '../../../../src/platform/i18n';
+import { logger } from '../../../../src/platform/logging/logger';
+import type { PluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
+import type { PluginDataStore } from '../../../../src/platform/pluginRuntime/manager/pluginDataStore';
+import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { BotPlugin } from '../../../../src/platform/pluginRuntime/types';
+import type { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
+import { CommandRouter as Router } from '../../../../src/adminBot/router/commandRouter';
+import { parseCommand } from '../../../../src/adminBot/router/commandParser';
+import { MockTransportAdapter, type NormalizedMessage } from '../../../../src/platform/transport/transportTypes';
 
 export class MemoryPluginDataStore implements PluginDataStore {
   private readonly records = new Map<string, unknown>();

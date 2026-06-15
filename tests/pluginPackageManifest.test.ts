@@ -7,8 +7,8 @@ import {
   isPackageCompatibleWithCore,
   pluginPackageManifestSchema,
   readPluginPackageManifest
-} from '../src/platform/plugins/manager/pluginPackageManifest';
-import { GitClonePluginResolver, NpmPackPluginResolver, type ExecFile } from '../src/platform/plugins/manager/pluginPackageSource';
+} from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
+import { GitClonePluginResolver, NpmPackPluginResolver, type ExecFile } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 
 const tempDirs: string[] = [];
 

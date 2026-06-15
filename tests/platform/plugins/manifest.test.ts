@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { validatePluginManifest, type PluginManifest } from '../../../src/platform/plugins/manifest';
+import { validatePluginManifest, type PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
 
 describe('plugin manifest v0.2 validation', () => {
   it('accepts command-only plugins', () => {

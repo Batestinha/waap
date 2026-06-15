@@ -6,7 +6,7 @@ import {
   loadPluginRegistryIndex,
   registryVersions,
   selectCompatibleRegistryVersion
-} from '../src/platform/plugins/manager/pluginRegistryIndex';
+} from '../src/platform/pluginRuntime/manager/pluginRegistryIndex';
 
 const tempDirs: string[] = [];
 

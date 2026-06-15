@@ -1,0 +1,79 @@
+import { KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
+import { prisma } from '../../db/prisma';
+import type { TransportAdapter } from '../../transport/transportTypes';
+import { IdentityResolver } from '../../identity/identityResolver';
+import { IdentityAccessService, type AccessPlane } from './accessPlanes';
+import { ContactCacheService } from './contactCache';
+
+export type KnownAccountType = 'bot_admin' | 'bot_group' | 'bot_contact';
+
+export interface KnownAccountClassification {
+  known: boolean;
+  type?: KnownAccountType | undefined;
+  accessPlanes: AccessPlane[];
+}
+
+export class KnownAccountService {
+  private readonly access: IdentityAccessService;
+  private readonly identityResolver: IdentityResolver;
+
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    access?: IdentityAccessService,
+    private readonly contacts: ContactCacheService = new ContactCacheService(db)
+  ) {
+    this.access = access ?? new IdentityAccessService(db);
+    this.identityResolver = new IdentityResolver(db);
+  }
+
+  async classify(input: {
+    wid: string;
+    transport?: TransportAdapter | undefined;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+  }): Promise<KnownAccountClassification> {
+    const accessPlanes = await this.access.getAccessPlanes({
+      wid: input.wid,
+      scopeId: input.scopeId,
+      groupId: input.groupId
+    });
+
+    if (accessPlanes.includes('bot_admin')) {
+      return { known: true, type: 'bot_admin', accessPlanes };
+    }
+
+    if (accessPlanes.includes('group_admin') || accessPlanes.includes('group_member')) {
+      return { known: true, type: 'bot_group', accessPlanes };
+    }
+
+    if (await this.hasManagedGroupRecord(input.wid, input.groupId)) {
+      return { known: true, type: 'bot_group', accessPlanes };
+    }
+
+    if (await this.contacts.isKnownContact(input.wid, input.transport)) {
+      return { known: true, type: 'bot_contact', accessPlanes: [] };
+    }
+
+    return { known: false, accessPlanes: [] };
+  }
+
+  private async hasManagedGroupRecord(wid: string, groupId?: string | undefined): Promise<boolean> {
+    const identity = await this.identityResolver.findByWid(wid);
+    if (!identity) {
+      return false;
+    }
+
+    return Boolean(
+      await this.db.identityAccessRecord.findFirst({
+        where: {
+          identityId: identity.id,
+          active: true,
+          sourceKind: {
+            in: [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER]
+          },
+          ...(groupId ? { groupId } : {})
+        }
+      })
+    );
+  }
+}

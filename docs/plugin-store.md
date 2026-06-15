@@ -1,12 +1,12 @@
 # Plugin Store
 
-The plugin store is a local control-panel feature. It is not a hosted marketplace and it does not let a remote service push code into a bot.
+The plugin store is a local operator-console feature. It is not a hosted marketplace and it does not let a remote service push code into a bot.
 
-The bot owner opens their own private control panel, reviews plugin metadata from configured static registries, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. Registries provide metadata and package source URLs only. Package download, checksum/signature verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
+The bot owner opens their own private operator console, reviews plugin metadata from configured static registries, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. Registries provide metadata and package source URLs only. Package download, checksum/signature verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
 
 ## Architecture
 
-- Local control panel: owns install, update, remove, trust, config, and scope enablement.
+- Local operator console: owns install, update, remove, trust, config, and scope enablement.
 - Static registries: JSON indexes hosted anywhere the owner can reach, such as GitHub Pages.
 - Package assets: archives or signed bundles hosted by plugin authors, commonly on GitHub Releases.
 - Local authority: registry metadata is advisory; the bot verifies package manifests and trust policy locally.
@@ -24,7 +24,7 @@ A plugin author or community can publish without owning a domain:
 4. Publish plugin archives as GitHub Release assets.
 5. Reference release asset HTTPS URLs from the registry index.
 
-The bot owner adds the GitHub Pages URL under Plugins -> Registries in their local control panel. Adding a registry does not install anything.
+The bot owner adds the GitHub Pages URL under Plugins -> Registries in their local operator console. Adding a registry does not install anything.
 
 ## Registry Index Example
 
@@ -105,7 +105,7 @@ Loading unsafe runtime code also requires:
 PLUGIN_ALLOW_UNVERIFIED_LOAD=true
 ```
 
-Supported sideload source kinds are `directory`, `archive`, `signed_bundle`, `npm`, and `git`. For this pass the panel accepts source URI/path input only; it does not support multipart binary upload.
+Supported sideload source kinds are `directory`, `archive`, `signed_bundle`, `npm`, and `git`. For this pass the operator console accepts source URI/path input only; it does not support multipart binary upload.
 
 ## Security Model
 
@@ -120,4 +120,4 @@ Supported sideload source kinds are `directory`, `archive`, `signed_bundle`, `np
 - `UNSAFE` installations do not load unless `PLUGIN_ALLOW_UNVERIFIED_LOAD=true`.
 - In-process Node plugins are not a strong sandbox. Once loaded, trusted plugin code runs with normal Node process privileges.
 - Updates that add dangerous actions should be reviewed before installation and before any scope is enabled.
-- All install, update, remove, trust, enable, config, registry-source, and sideload changes from the panel are audited with `source: "control-panel"` metadata.
+- All install, update, remove, trust, enable, config, registry-source, and sideload changes from the operator console are audited with `source: "operator-console"` metadata.

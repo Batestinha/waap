@@ -16,15 +16,15 @@ import {
   PrismaClient,
   ScopeKind
 } from '@prisma/client';
-import { loadRuntimeEnv } from '../src/env';
-import { loadConfig, resetConfigForTests, type AppConfig } from '../src/config';
+import { loadRuntimeEnv } from '../src/platform/config/env';
+import { loadConfig, resetConfigForTests, type AppConfig } from '../src/platform/config/runtimeConfig';
 import type {
   GroupCapabilities,
   GroupParticipant,
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
   PollVoteUpdate
-} from '../src/wa/transportTypes';
+} from '../src/platform/transport/transportTypes';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -147,7 +147,7 @@ async function main(): Promise<void> {
     const startupResults = await runStartupShutdownLoops(config, options.appPort);
     sampleMemory();
 
-    await exerciseControlPanel(runtime, options.panelPort);
+    await exerciseOperatorConsole(runtime, options.panelPort);
     sampleMemory();
 
     await exerciseCommands(runtime, options.durationSeconds, options.concurrency);
@@ -255,7 +255,7 @@ function soakOptions() {
     durationSeconds,
     concurrency: parsePositiveInt(process.env.SOAK_CONCURRENCY, 5),
     appPort: parsePort(process.env.SOAK_APP_PORT ?? process.env.APP_PORT, 3000),
-    panelPort: parsePort(process.env.SOAK_PANEL_PORT ?? process.env.PANEL_PORT, 3100),
+    panelPort: parsePort(process.env.SOAK_OPERATOR_CONSOLE_PORT ?? process.env.OPERATOR_CONSOLE_PORT, 3100),
     seed: process.env.SOAK_SEED || `seed-${Date.now()}`
   };
 }
@@ -263,7 +263,7 @@ function soakOptions() {
 function applyEnvironmentOverrides(): void {
   const overrides: Record<string, string | undefined> = {
     APP_PORT: process.env.SOAK_APP_PORT,
-    PANEL_PORT: process.env.SOAK_PANEL_PORT
+    OPERATOR_CONSOLE_PORT: process.env.SOAK_OPERATOR_CONSOLE_PORT
   };
   for (const [key, value] of Object.entries(overrides)) {
     if (value) {
@@ -348,55 +348,55 @@ async function createRuntime(config: AppConfig, db: PrismaClient): Promise<SoakR
     languageCommands,
     loggerModule
   ] = await Promise.all([
-    import('../src/wa/transportTypes'),
-    import('../src/jobs/queue'),
-    import('../src/jobs/botJobProcessor'),
-    import('../src/jobs/startupRecovery'),
-    import('../src/jobs/contactRefresh'),
-    import('../src/outbox/outboxService'),
-    import('../src/core/i18n'),
-    import('../src/platform/plugins/manager/pluginRuntimeLoader'),
-    import('../src/platform/plugins/registry'),
-    import('../src/platform/plugins/manager/pluginConfig'),
-    import('../src/platform/plugins/manager/pluginManager'),
-    import('../src/platform/plugins/manager/pluginDataStore'),
-    import('../src/platform/plugins/runtime/pluginActionExecutor'),
-    import('../src/platform/plugins/runtime/pluginEventDispatcher'),
-    import('../src/platform/plugins/runtime/pluginScopeResolver'),
-    import('../src/platform/plugins/runtime/pluginEphemeralStore'),
-    import('../src/flows/flowEngine'),
-    import('../src/core/decisionPolls/decisionPollManager'),
-    import('../src/core/decisionPolls/decisionPollLockDispatcher'),
-    import('../src/authz/contactCache'),
-    import('../src/authz/accessPlanes'),
-    import('../src/authz/policyEngine'),
-    import('../src/authz/knownAccounts'),
-    import('../src/identity/messageActor'),
-    import('../src/identity/identityResolver'),
-    import('../src/wa/messageLedger'),
-    import('../src/core/chatArchive'),
-    import('../src/audit/auditLog'),
-    import('../src/router/commandRouter'),
-    import('../src/router/replyRouter'),
-    import('../src/router/help'),
-    import('../src/router/helpCoverage'),
-    import('../src/core/ownerManager/ownerManager'),
-    import('../src/core/ownerManager/commands'),
-    import('../src/core/subownerManager/subownerManager'),
-    import('../src/core/subownerManager/commands'),
-    import('../src/core/permissionManager/permissionManager'),
-    import('../src/core/permissionManager/commands'),
-    import('../src/core/accountManager/accountManager'),
-    import('../src/core/accountManager/commands'),
-    import('../src/core/groupManager/groupManager'),
-    import('../src/core/groupManager/commands'),
-    import('../src/core/scopeManager/scopeManager'),
-    import('../src/core/scopeManager/commands'),
-    import('../src/core/audit'),
-    import('../src/core/ops'),
-    import('../src/platform/plugins/manager/commands'),
-    import('../src/core/i18n/commands'),
-    import('../src/logger')
+    import('../src/platform/transport/transportTypes'),
+    import('../src/platform/jobs/queue'),
+    import('../src/platform/jobs/botJobProcessor'),
+    import('../src/platform/jobs/startupRecovery'),
+    import('../src/platform/jobs/contactRefresh'),
+    import('../src/platform/outbox/outboxService'),
+    import('../src/platform/i18n'),
+    import('../src/platform/pluginRuntime/manager/pluginRuntimeLoader'),
+    import('../src/platform/pluginRuntime/registry'),
+    import('../src/platform/pluginRuntime/manager/pluginConfig'),
+    import('../src/platform/pluginRuntime/manager/pluginManager'),
+    import('../src/platform/pluginRuntime/manager/pluginDataStore'),
+    import('../src/platform/pluginRuntime/runtime/pluginActionExecutor'),
+    import('../src/platform/pluginRuntime/runtime/pluginEventDispatcher'),
+    import('../src/platform/pluginRuntime/runtime/pluginScopeResolver'),
+    import('../src/platform/pluginRuntime/runtime/pluginEphemeralStore'),
+    import('../src/adminBot/flows/flowEngine'),
+    import('../src/platform/decisionPolls/decisionPollManager'),
+    import('../src/platform/decisionPolls/decisionPollLockDispatcher'),
+    import('../src/platform/governance/authz/contactCache'),
+    import('../src/platform/governance/authz/accessPlanes'),
+    import('../src/platform/governance/authz/policyEngine'),
+    import('../src/platform/governance/authz/knownAccounts'),
+    import('../src/platform/identity/messageActor'),
+    import('../src/platform/identity/identityResolver'),
+    import('../src/platform/transport/messageLedger'),
+    import('../src/platform/chatArchive'),
+    import('../src/platform/audit/auditLog'),
+    import('../src/adminBot/router/commandRouter'),
+    import('../src/adminBot/router/replyRouter'),
+    import('../src/adminBot/router/help'),
+    import('../src/adminBot/router/helpCoverage'),
+    import('../src/platform/governance/owners/ownerManager'),
+    import('../src/adminBot/commands/ownerCommands'),
+    import('../src/platform/governance/subowners/subownerManager'),
+    import('../src/adminBot/commands/subownerCommands'),
+    import('../src/platform/governance/permissions/permissionManager'),
+    import('../src/adminBot/commands/permissionCommands'),
+    import('../src/platform/governance/accounts/accountManager'),
+    import('../src/adminBot/commands/accountCommands'),
+    import('../src/platform/governance/groups/groupManager'),
+    import('../src/adminBot/commands/groupCommands'),
+    import('../src/platform/governance/scopes/scopeManager'),
+    import('../src/adminBot/commands/scopeCommands'),
+    import('../src/platform/audit'),
+    import('../src/platform/operations'),
+    import('../src/adminBot/commands/pluginCommands'),
+    import('../src/adminBot/commands/languageCommands'),
+    import('../src/platform/logging/logger')
   ]);
 
   class SoakTransportAdapter extends transportTypes.MockTransportAdapter {
@@ -779,11 +779,11 @@ async function observePrivateDecisionPollReply(
 
 async function seedSandbox(runtime: SoakRuntime): Promise<void> {
   const { db, config } = runtime;
-  const { IdentityRepository } = await import('../src/core/ownerManager/identityRepository');
-  const { PermissionManager } = await import('../src/core/permissionManager/permissionManager');
-  const { GroupManager } = await import('../src/core/groupManager/groupManager');
-  const { IdentityAccessService } = await import('../src/authz/accessPlanes');
-  const { PrismaAuditLogger } = await import('../src/audit/auditLog');
+  const { IdentityRepository } = await import('../src/platform/governance/owners/identityRepository');
+  const { PermissionManager } = await import('../src/platform/governance/permissions/permissionManager');
+  const { GroupManager } = await import('../src/platform/governance/groups/groupManager');
+  const { IdentityAccessService } = await import('../src/platform/governance/authz/accessPlanes');
+  const { PrismaAuditLogger } = await import('../src/platform/audit/auditLog');
 
   const audit = new PrismaAuditLogger(db);
   const identities = new IdentityRepository(db);
@@ -837,7 +837,7 @@ async function runStartupShutdownLoops(config: AppConfig, appPort: number) {
   const results: JsonRecord[] = [];
   for (let index = 0; index < 2; index += 1) {
     const logPath = path.join(LOG_DIR, `app-loop-${index + 1}.log`);
-    const app = spawnProcess('app', ['node_modules/.bin/tsx', 'src/app.ts'], logPath, {
+    const app = spawnProcess('app', ['node_modules/.bin/tsx', 'src/runtime/botInstance/main.ts'], logPath, {
       ...process.env,
       BOT_ENV_FILE: process.env.BOT_ENV_FILE,
       APP_PORT: String(appPort),
@@ -866,7 +866,7 @@ async function runStartupShutdownLoops(config: AppConfig, appPort: number) {
   return results;
 }
 
-async function exerciseControlPanel(runtime: SoakRuntime, panelPort: number): Promise<void> {
+async function exerciseOperatorConsole(runtime: SoakRuntime, panelPort: number): Promise<void> {
   const [
     configModule,
     authModule,
@@ -876,32 +876,32 @@ async function exerciseControlPanel(runtime: SoakRuntime, panelPort: number): Pr
     instanceModule,
     operationsModule
   ] = await Promise.all([
-    import('../src/core/controlPanel/config'),
-    import('../src/core/controlPanel/auth'),
-    import('../src/core/controlPanel/defaultModules'),
-    import('../src/core/controlPanel/moduleRegistry'),
-    import('../src/core/controlPanel/server'),
-    import('../src/core/controlPanel/instanceService'),
-    import('../src/core/controlPanel/operationsService')
+    import('../src/platform/operatorConsole/config'),
+    import('../src/platform/operatorConsole/auth'),
+    import('../src/platform/operatorConsole/defaultModules'),
+    import('../src/platform/operatorConsole/moduleRegistry'),
+    import('../src/platform/operatorConsole/server'),
+    import('../src/platform/operatorConsole/instanceService'),
+    import('../src/platform/operatorConsole/operationsService')
   ]);
-  process.env.PANEL_PORT = String(panelPort);
-  process.env.PANEL_PUBLIC_ORIGIN = `http://127.0.0.1:${panelPort}`;
-  process.env.PANEL_AUTH_REQUIRED = 'true';
-  process.env.PANEL_OPEN_BROWSER = 'false';
-  const panelConfig = configModule.loadControlPanelConfig({ repoRoot: ROOT, env: process.env });
-  const auth = new authModule.ControlPanelAuth(panelConfig);
-  const server = serverModule.createControlPanelServer({
+  process.env.OPERATOR_CONSOLE_PORT = String(panelPort);
+  process.env.OPERATOR_CONSOLE_PUBLIC_ORIGIN = `http://127.0.0.1:${panelPort}`;
+  process.env.OPERATOR_CONSOLE_AUTH_REQUIRED = 'true';
+  process.env.OPERATOR_CONSOLE_OPEN_BROWSER = 'false';
+  const panelConfig = configModule.loadOperatorConsoleConfig({ repoRoot: ROOT, env: process.env });
+  const auth = new authModule.OperatorConsoleAuth(panelConfig);
+  const server = serverModule.createOperatorConsoleServer({
     config: panelConfig,
     auth,
-    registry: new registryModule.ControlPanelModuleRegistry(defaultModules.createDefaultControlPanelModules()),
-    instances: new instanceModule.ControlPanelInstanceService(panelConfig),
-    operations: new operationsModule.ControlPanelOperationsService(runtime.db, runtime.config)
+    registry: new registryModule.OperatorConsoleModuleRegistry(defaultModules.createDefaultOperatorConsoleModules()),
+    instances: new instanceModule.OperatorConsoleInstanceService(panelConfig),
+    operations: new operationsModule.OperatorConsoleOperationsService(runtime.db, runtime.config)
   });
   await server.listen({ host: '127.0.0.1', port: panelPort });
   try {
     await expectHttp(`http://127.0.0.1:${panelPort}/health`, 200);
     await expectHttp(`http://127.0.0.1:${panelPort}/api/v1/health`, 200);
-    await expectHttp(`http://127.0.0.1:${panelPort}/api/v1/panel/manifest`, 200);
+    await expectHttp(`http://127.0.0.1:${panelPort}/api/v1/operator-console/manifest`, 200);
     await expectHttp(`http://127.0.0.1:${panelPort}/`, 200);
     await expectHttp(`http://127.0.0.1:${panelPort}/app.js`, 200);
     await expectHttp(`http://127.0.0.1:${panelPort}/styles.css`, 200);
@@ -909,7 +909,7 @@ async function exerciseControlPanel(runtime: SoakRuntime, panelPort: number): Pr
 
     const token = new URL(auth.loginUrl()).searchParams.get('token');
     if (!token) {
-      throw new Error('Expected launch token for local auth-enabled panel.');
+      throw new Error('Expected launch token for local auth-enabled operator console.');
     }
     const login = await fetchJson(`http://127.0.0.1:${panelPort}/api/v1/auth/session`, {
       method: 'POST',
@@ -918,7 +918,7 @@ async function exerciseControlPanel(runtime: SoakRuntime, panelPort: number): Pr
     });
     const cookie = login.headers.get('set-cookie')?.split(';')[0];
     if (!cookie) {
-      throw new Error('Panel auth did not set a session cookie.');
+      throw new Error('Operator-console auth did not set a session cookie.');
     }
     const authHeaders = { Cookie: cookie };
     for (const endpoint of [
@@ -1239,7 +1239,7 @@ async function exerciseChatArchive(runtime: SoakRuntime): Promise<void> {
   await runtime.transport.injectMessage(groupMessage(MEMBER_WID, 'archive alpha searchable message'));
   await runtime.transport.injectMessage(privateMessage(MEMBER_WID, 'archive private should not store'));
   await runtime.transport.injectMessage(groupMessage(MEMBER_WID, '/archive command should not store'));
-  const results = await new (await import('../src/core/chatArchive')).ChatArchiveService(runtime.db).search({
+  const results = await new (await import('../src/platform/chatArchive')).ChatArchiveService(runtime.db).search({
     query: 'alpha searchable',
     limit: 10
   });
@@ -1602,20 +1602,20 @@ function markdownReport(report: any): string {
 function componentMap() {
   return [
     {
-      component: 'Main app runtime',
-      entrypoints: ['src/app.ts', 'src/server.ts'],
+      component: 'Bot instance runtime',
+      entrypoints: ['src/runtime/botInstance/main.ts', 'src/runtime/botInstance/httpServer.ts'],
       tested: 'mock startup/shutdown loops, /health, startup recovery, embedded worker startup',
       gaps: 'no live WhatsApp browser/auth path'
     },
     {
       component: 'Transport',
-      entrypoints: ['src/wa/transportTypes.ts', 'src/wa/whatsappAdapter.ts', 'src/wa/normalizer.ts'],
+      entrypoints: ['src/platform/transport/transportTypes.ts', 'src/platform/transport/whatsappAdapter.ts', 'src/platform/transport/normalizer.ts'],
       tested: 'MockTransport message, poll-vote, participant-change, text/poll/document sends, ledger',
       gaps: 'whatsapp-web.js live events not exercised'
     },
     {
       component: 'Commands and RBAC',
-      entrypoints: ['src/router/**', 'src/core/*/commands.ts', 'src/authz/**'],
+      entrypoints: ['src/adminBot/router/**', 'src/adminBot/commands/**', 'src/platform/governance/**'],
       tested: 'owner/contact/unknown sender, private and group commands through guards/audit/outbox',
       gaps: 'no human WhatsApp sender'
     },
@@ -1627,25 +1627,25 @@ function componentMap() {
     },
     {
       component: 'Queues/workers/outbox',
-      entrypoints: ['src/jobs/**', 'src/outbox/outboxService.ts'],
+      entrypoints: ['src/platform/jobs/**', 'src/platform/outbox/outboxService.ts'],
       tested: 'BullMQ scoped queue, outbox send/dedupe/failure/retry, decision reconcile, plugin.job',
       gaps: 'no multi-process worker race test'
     },
     {
       component: 'Plugins',
-      entrypoints: ['src/platform/plugins/**'],
+      entrypoints: ['src/platform/pluginRuntime/**', 'src/plugins/official/**'],
       tested: 'definition sync, official plugin enable/config, message/participant/poll/job events, action audit',
       gaps: 'no untrusted package runtime load'
     },
     {
-      component: 'Control panel',
-      entrypoints: ['src/core/controlPanel/**', 'public/control-panel/**'],
-      tested: 'static assets, auth, read APIs, registry lifecycle, plugin scope lifecycle',
+      component: 'Operator console',
+      entrypoints: ['src/platform/operatorConsole/**', 'public/operator-console/**'],
+      tested: 'static assets, auth, operator actions, registry lifecycle, plugin scope lifecycle',
       gaps: 'no browser UI automation'
     },
     {
       component: 'Language/audit/backup scripts',
-      entrypoints: ['src/core/i18n/**', 'scripts/*.ts', 'scripts/*.mjs'],
+      entrypoints: ['src/platform/i18n/**', 'scripts/*.ts', 'scripts/*.mjs'],
       tested: 'language install/enable/reload, audit export, outbox scripts, full backup when pg_dump is available',
       gaps: 'dependency updater intentionally not run; backup restore drill not run'
     }
@@ -1656,7 +1656,7 @@ function coverageGaps(): string[] {
   return [
     'Live WhatsApp runtime, QR/pairing, real groups, contacts, and external side effects were not exercised.',
     'OpenAI, Vault, Piwigo, remote plugin registries, GitHub, npm registry, and paid/external APIs were not called.',
-    'Control-panel browser rendering was not automated with Playwright.',
+    'Operator-console browser rendering was not automated with Playwright.',
     'True multi-process app plus separate worker mode was not soaked.',
     'Backup restore, chaos/restart under load, and long 10+ minute run should be repeated in CI or a supervised shell.'
   ];

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AuditService, redactAuditValue, registerAuditCommands, type AuditEventRecord } from '../src/core/audit';
-import { I18nService } from '../src/core/i18n';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { buildHelpMessages } from '../src/router/help';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { AuditService, redactAuditValue, registerAuditCommands, type AuditEventRecord } from '../src/platform/audit';
+import { I18nService } from '../src/platform/i18n';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { buildHelpMessages } from '../src/adminBot/router/help';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('audit commands', () => {
   it('registers private audit help entries only for eligible audit readers', () => {

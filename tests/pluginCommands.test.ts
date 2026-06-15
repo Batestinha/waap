@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { registerPluginCommands } from '../src/platform/plugins/manager/commands';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
-import type { PluginManifest } from '../src/platform/plugins/manifest';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
+import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
 
 const TEST_MANIFEST: PluginManifest = {
   pluginId: 'test.plugin',

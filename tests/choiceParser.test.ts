@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseNumberedChoices } from '../src/flows/choiceParser';
+import { parseNumberedChoices } from '../src/adminBot/flows/choiceParser';
 
 describe('choice parser', () => {
   it.each(['1', '1 2 3', '1,2,3', '1.2.3', '1/2/3', '1;2;3', '1|2|3', '1 + 2 + 3', '1 and 2 and 3'])(

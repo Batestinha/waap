@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { messageWithActor, resolveMessageActor } from '../src/identity/messageActor';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { messageWithActor, resolveMessageActor } from '../src/platform/identity/messageActor';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('message actor resolution', () => {
   it('keeps from-me private message aliases and uses the chat as the command actor', async () => {

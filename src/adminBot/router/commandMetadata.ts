@@ -1,0 +1,139 @@
+import type { AccessPlane } from '../../platform/governance/authz/accessPlanes';
+import type { KnownAccountType } from '../../platform/governance/authz/knownAccounts';
+
+export type CommandPlane = 'bot_admin' | 'group_operation' | 'system';
+export type InvocationMode = 'private_only' | 'group_only' | 'either';
+export type CommandPrincipal = 'bot_admin' | 'bound_owner' | 'active_subowner';
+export type CommandMutation = 'none' | 'cache' | 'durable';
+export type CommandTargetKind =
+  | 'scope'
+  | 'group'
+  | 'identity'
+  | 'plugin'
+  | 'permission'
+  | 'role'
+  | 'record'
+  | 'languageSubject';
+export type CommandTargetFallback = 'current_scope' | 'current_group' | 'sender';
+export type ConversationMode =
+  | 'same_chat'
+  | 'private_chat'
+  | 'group_to_private'
+  | 'group_ack_then_private'
+  | 'silent';
+
+export type InteractionProfileId =
+  | 'private_same_chat'
+  | 'group_same_chat'
+  | 'group_private_continuation'
+  | 'group_ack_private_continuation'
+  | 'either_same_chat'
+  | 'silent';
+
+export interface InteractionProfile {
+  invocation: InvocationMode;
+  conversation: ConversationMode;
+}
+
+export interface CommandHelpMetadata {
+  familyKey: string;
+  descriptionKey: string;
+  usage?: string | undefined;
+  order?: number | undefined;
+  familyOrder?: number | undefined;
+  knownTypes?: KnownAccountType[] | undefined;
+  hidden?: boolean | undefined;
+}
+
+export interface CommandTargetSpec {
+  kind: CommandTargetKind;
+  name?: string | undefined;
+  required?: boolean | undefined;
+  position?: number | undefined;
+  flag?: string | readonly string[] | undefined;
+  mention?: boolean | undefined;
+  fallback?: CommandTargetFallback | readonly CommandTargetFallback[] | undefined;
+  currentOnlyJustification?: string | undefined;
+}
+
+export const INTERACTION_PROFILES: Record<InteractionProfileId, InteractionProfile> = {
+  private_same_chat: {
+    invocation: 'private_only',
+    conversation: 'same_chat'
+  },
+  group_same_chat: {
+    invocation: 'group_only',
+    conversation: 'same_chat'
+  },
+  group_private_continuation: {
+    invocation: 'group_only',
+    conversation: 'group_to_private'
+  },
+  group_ack_private_continuation: {
+    invocation: 'group_only',
+    conversation: 'group_ack_then_private'
+  },
+  either_same_chat: {
+    invocation: 'either',
+    conversation: 'same_chat'
+  },
+  silent: {
+    invocation: 'either',
+    conversation: 'silent'
+  }
+};
+
+export interface CommandMetadata {
+  plane: CommandPlane;
+  interaction?: InteractionProfileId | undefined;
+  invocation?: InvocationMode | undefined;
+  conversation?: ConversationMode | undefined;
+  pluginId?: string | undefined;
+  permission?: string | undefined;
+  requiredAccessPlane?: AccessPlane | undefined;
+  requiredPrincipal?: CommandPrincipal | readonly CommandPrincipal[] | undefined;
+  requiresManagedGroup?: boolean | undefined;
+  requiredBotCapabilities?: string[] | undefined;
+  targets?: readonly CommandTargetSpec[] | undefined;
+  mutation: CommandMutation;
+  auditAction?: string | undefined;
+  dangerous?: boolean | undefined;
+  help?: CommandHelpMetadata | undefined;
+}
+
+export interface ResolvedCommandMetadata extends Omit<CommandMetadata, 'interaction'> {
+  invocation: InvocationMode;
+  conversation: ConversationMode;
+}
+
+export function resolveCommandMetadata(metadata: CommandMetadata): ResolvedCommandMetadata {
+  const profile = metadata.interaction ? INTERACTION_PROFILES[metadata.interaction] : undefined;
+  return {
+    ...metadata,
+    invocation: metadata.invocation ?? profile?.invocation ?? defaultInvocation(metadata.plane),
+    conversation: metadata.conversation ?? profile?.conversation ?? defaultConversation(metadata.plane)
+  };
+}
+
+function defaultInvocation(plane: CommandPlane): InvocationMode {
+  if (plane === 'bot_admin') {
+    return 'private_only';
+  }
+  if (plane === 'group_operation') {
+    return 'group_only';
+  }
+  return 'either';
+}
+
+function defaultConversation(plane: CommandPlane): ConversationMode {
+  if (plane === 'system') {
+    return 'same_chat';
+  }
+  return 'same_chat';
+}
+
+export const SYSTEM_SAME_CHAT: CommandMetadata = {
+  plane: 'system',
+  interaction: 'either_same_chat',
+  mutation: 'none'
+};

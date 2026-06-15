@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { I18nService } from '../../../src/core/i18n';
-import { logger } from '../../../src/logger';
-import { PluginEventDispatcher } from '../../../src/platform/plugins/runtime/pluginEventDispatcher';
-import type { PluginActionExecutor } from '../../../src/platform/plugins/runtime/pluginActionExecutor';
-import type { PluginScopeResolver } from '../../../src/platform/plugins/runtime/pluginScopeResolver';
-import type { BotPlugin } from '../../../src/platform/plugins/types';
-import type { NormalizedMessage } from '../../../src/wa/transportTypes';
+import { I18nService } from '../../../src/platform/i18n';
+import { logger } from '../../../src/platform/logging/logger';
+import { PluginEventDispatcher } from '../../../src/platform/pluginRuntime/runtime/pluginEventDispatcher';
+import type { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
+import type { PluginScopeResolver } from '../../../src/platform/pluginRuntime/runtime/pluginScopeResolver';
+import type { BotPlugin } from '../../../src/platform/pluginRuntime/types';
+import type { NormalizedMessage } from '../../../src/platform/transport/transportTypes';
 
 describe('PluginEventDispatcher', () => {
   it('calls onMessage only for subscribed and enabled plugins', async () => {

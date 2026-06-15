@@ -1,8 +1,8 @@
 import { OutboxStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { parseOutboxRetryArgs, runOutboxRetry } from '../scripts/outbox-retry';
-import type { OpsService, OutboxStatusRecord } from '../src/core/ops';
-import type { OutboxRetryResult, OutboxService } from '../src/outbox/outboxService';
+import type { OpsService, OutboxStatusRecord } from '../src/platform/operations';
+import type { OutboxRetryResult, OutboxService } from '../src/platform/outbox/outboxService';
 
 describe('outbox retry script', () => {
   it('rejects invalid flags and missing ids', () => {

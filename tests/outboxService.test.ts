@@ -1,7 +1,7 @@
 import { OutboxStatus, type OutboxMessage } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { OutboxService } from '../src/outbox/outboxService';
-import type { TransportAdapter } from '../src/wa/transportTypes';
+import { OutboxService } from '../src/platform/outbox/outboxService';
+import type { TransportAdapter } from '../src/platform/transport/transportTypes';
 
 describe('OutboxService', () => {
   it('claims a pending row before sending it', async () => {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { PrismaClient } from '@prisma/client';
-import { loadConfig } from '../src/config';
-import { createJobQueue } from '../src/jobs/queue';
+import { loadConfig } from '../src/platform/config/runtimeConfig';
+import { createJobQueue } from '../src/platform/jobs/queue';
 
 async function main(): Promise<void> {
   const label = process.argv[2] ?? process.env.SOAK_LABEL ?? 'snapshot';

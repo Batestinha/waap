@@ -1,0 +1,256 @@
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
+import type { BotInstanceMetadata, BotInstanceSettings, CreateBotInstanceInput } from './types';
+
+export const DEFAULT_BOT_ENV_FILE = '.env';
+export const DEFAULT_BOT_INSTANCE_ID = 'local-dev';
+
+export const EDITABLE_ENV_KEYS = [
+  'BOT_INSTANCE_ID',
+  'APP_PORT',
+  'APP_BASE_URL',
+  'WA_AUTH_STRATEGY',
+  'WA_LOCAL_AUTH_PATH',
+  'ENABLE_WHATSAPP_RUNTIME',
+  'WA_LINK_METHOD',
+  'WA_PAIRING_PHONE_NUMBER',
+  'WA_PAIRING_CODE_SHOW_NOTIFICATION',
+  'WA_PAIRING_CODE_INTERVAL_MS'
+] as const;
+
+export function selectedBotEnvFile(env: NodeJS.ProcessEnv = process.env): string {
+  return env.BOT_ENV_FILE?.trim() || DEFAULT_BOT_ENV_FILE;
+}
+
+export function resolveEnvPath(repoRoot: string, env: NodeJS.ProcessEnv = process.env): string {
+  return path.resolve(repoRoot, selectedBotEnvFile(env));
+}
+
+export function loadSelectedEnv(repoRoot: string, env: NodeJS.ProcessEnv = process.env): {
+  env: NodeJS.ProcessEnv;
+  envFile: string;
+  envPath: string;
+} {
+  const envFile = selectedBotEnvFile(env);
+  const envPath = resolveEnvPath(repoRoot, env);
+  dotenv.config({
+    path: envPath,
+    processEnv: env,
+    quiet: true
+  });
+  return { env, envFile, envPath };
+}
+
+export function listBotEnvFiles(repoRoot: string): string[] {
+  const files = new Set([DEFAULT_BOT_ENV_FILE]);
+  for (const entry of readdirSync(repoRoot, { withFileTypes: true })) {
+    if (!entry.isFile()) {
+      continue;
+    }
+    if (entry.name === '.env.example' || entry.name.endsWith('.example')) {
+      continue;
+    }
+    if (entry.name === '.env' || entry.name.startsWith('.env.')) {
+      files.add(entry.name);
+    }
+  }
+  return [...files].sort((left, right) => left.localeCompare(right));
+}
+
+export function readEnvText(envPath: string, exampleEnvPath: string): string {
+  if (existsSync(envPath)) {
+    return readFileSync(envPath, 'utf8');
+  }
+  if (existsSync(exampleEnvPath)) {
+    return readFileSync(exampleEnvPath, 'utf8');
+  }
+  return '';
+}
+
+export function readEnvMap(envPath: string, exampleEnvPath: string): Record<string, string> {
+  return readEnvMapFromText(readEnvText(envPath, exampleEnvPath));
+}
+
+export function readEnvMapFromText(text: string): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+    if (!match || !match[1] || match[2] === undefined) {
+      continue;
+    }
+    map[match[1]] = unquoteEnvValue(match[2]);
+  }
+  return map;
+}
+
+export function writeEnvFile(
+  envPath: string,
+  sourceText: string,
+  updates: Record<string, string>,
+  editableKeys: readonly string[] = EDITABLE_ENV_KEYS
+): void {
+  const sourceLines = sourceText ? sourceText.split(/\r?\n/) : [];
+  const seen = new Set<string>();
+  const lines = sourceLines.map((line) => {
+    const match = line.match(/^(\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*)=(.*)$/);
+    if (!match || !match[2] || !Object.hasOwn(updates, match[2])) {
+      return line;
+    }
+    const key = match[2];
+    seen.add(key);
+    return `${match[1] ?? ''}${key}${match[3] ?? ''}=${quoteEnvValue(updates[key] ?? '')}`;
+  });
+
+  for (const key of editableKeys) {
+    if (Object.hasOwn(updates, key) && !seen.has(key)) {
+      lines.push(`${key}=${quoteEnvValue(updates[key] ?? '')}`);
+    }
+  }
+
+  writeFileSync(envPath, `${lines.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
+}
+
+export function resolveInstanceMetadata(input: {
+  repoRoot: string;
+  env?: NodeJS.ProcessEnv | undefined;
+  envMap?: Record<string, string> | undefined;
+}): BotInstanceMetadata {
+  const env = input.env ?? process.env;
+  const envMap = input.envMap ?? {};
+  const botInstanceId = envMap.BOT_INSTANCE_ID || env.BOT_INSTANCE_ID || DEFAULT_BOT_INSTANCE_ID;
+  const safeInstanceId = safeFileComponent(botInstanceId);
+  const appPort = parsePort(envMap.APP_PORT ?? env.APP_PORT, 3000);
+  return {
+    envFile: selectedBotEnvFile(env),
+    envPath: resolveEnvPath(input.repoRoot, env),
+    botInstanceId,
+    safeInstanceId,
+    appPort,
+    appBaseUrl: envMap.APP_BASE_URL || env.APP_BASE_URL || `http://localhost:${appPort}`,
+    logPath:
+      env.BOT_INSTANCE_LOG_PATH ||
+      envMap.BOT_INSTANCE_LOG_PATH ||
+      env.BOT_SETTINGS_LOG_PATH ||
+      envMap.BOT_SETTINGS_LOG_PATH ||
+      path.join(input.repoRoot, 'logs', `${safeInstanceId}-bot-instance.log`),
+    pidPath: path.join(input.repoRoot, 'tmp', `${safeInstanceId}.pid`)
+  };
+}
+
+export function loadInstanceSettings(envMap: Record<string, string>, envPath: string): BotInstanceSettings {
+  return {
+    enableWhatsappRuntime: parseBoolean(envMap.ENABLE_WHATSAPP_RUNTIME, false),
+    waLinkMethod: envMap.WA_LINK_METHOD === 'qr' ? 'qr' : 'pairing_code',
+    waPairingPhoneNumber: envMap.WA_PAIRING_PHONE_NUMBER || '',
+    waPairingCodeShowNotification: parseBoolean(envMap.WA_PAIRING_CODE_SHOW_NOTIFICATION, true),
+    waPairingCodeIntervalMs: parsePositiveInt(envMap.WA_PAIRING_CODE_INTERVAL_MS, 180000),
+    envExists: existsSync(envPath)
+  };
+}
+
+export function normalizeCreateInstanceInput(input: unknown): CreateBotInstanceInput {
+  if (!input || typeof input !== 'object') {
+    throw new Error('Create instance input must be an object.');
+  }
+  const value = input as Record<string, unknown>;
+  const settings = normalizeSettings(value.settings);
+  const botInstanceId = String(value.botInstanceId || '').trim();
+  if (!botInstanceId) {
+    throw new Error('Bot instance ID is required.');
+  }
+  const appPort = parsePort(value.appPort, 0);
+  if (!appPort) {
+    throw new Error('A valid app port is required.');
+  }
+  const safeInstanceId = safeFileComponent(botInstanceId);
+  return {
+    botInstanceId,
+    envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeInstanceId}`,
+    appPort,
+    appBaseUrl: String(value.appBaseUrl || `http://localhost:${appPort}`).trim(),
+    waLocalAuthPath: String(value.waLocalAuthPath || `.wwebjs_auth/${safeInstanceId}`).trim(),
+    settings
+  };
+}
+
+export function normalizeSettings(input: unknown): Omit<BotInstanceSettings, 'envExists'> {
+  const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+  const settings = {
+    enableWhatsappRuntime: Boolean(value.enableWhatsappRuntime),
+    waLinkMethod: value.waLinkMethod === 'qr' ? 'qr' as const : 'pairing_code' as const,
+    waPairingPhoneNumber: String(value.waPairingPhoneNumber || '').trim(),
+    waPairingCodeShowNotification: value.waPairingCodeShowNotification !== false,
+    waPairingCodeIntervalMs: parsePositiveInt(value.waPairingCodeIntervalMs, 180000)
+  };
+  validatePairingSettings(settings);
+  return settings;
+}
+
+export function settingsToEnvUpdates(settings: Omit<BotInstanceSettings, 'envExists'>): Record<string, string> {
+  return {
+    ENABLE_WHATSAPP_RUNTIME: String(settings.enableWhatsappRuntime),
+    WA_LINK_METHOD: settings.waLinkMethod,
+    WA_PAIRING_PHONE_NUMBER: settings.waPairingPhoneNumber,
+    WA_PAIRING_CODE_SHOW_NOTIFICATION: String(settings.waPairingCodeShowNotification),
+    WA_PAIRING_CODE_INTERVAL_MS: String(settings.waPairingCodeIntervalMs)
+  };
+}
+
+export function parseBoolean(value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === '') {
+    return fallback;
+  }
+  return ['1', 'true', 'yes', 'on'].includes(String(value).toLowerCase());
+}
+
+export function parsePositiveInt(value: unknown, fallback: number): number {
+  const parsed = Number.parseInt(String(value ?? ''), 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function parsePort(value: unknown, fallback: number): number {
+  const parsed = Number.parseInt(String(value ?? ''), 10);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : fallback;
+}
+
+export function safeFileComponent(value: unknown): string {
+  const safe = String(value || DEFAULT_BOT_INSTANCE_ID)
+    .trim()
+    .replace(/[^A-Za-z0-9_.-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return safe || DEFAULT_BOT_INSTANCE_ID;
+}
+
+export function quoteEnvValue(value: unknown): string {
+  const raw = String(value ?? '');
+  if (!raw || /^[A-Za-z0-9_./:@-]+$/.test(raw)) {
+    return raw;
+  }
+  return JSON.stringify(raw);
+}
+
+export function unquoteEnvValue(value: string): string {
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function validatePairingSettings(settings: Omit<BotInstanceSettings, 'envExists'>): void {
+  if (
+    settings.enableWhatsappRuntime &&
+    settings.waLinkMethod === 'pairing_code' &&
+    !normalizePhoneNumber(settings.waPairingPhoneNumber)
+  ) {
+    throw new Error('WA_PAIRING_PHONE_NUMBER is required when WhatsApp runtime uses pairing code login.');
+  }
+}
+
+function normalizePhoneNumber(raw: string): string {
+  return raw.replace(/\D/g, '');
+}

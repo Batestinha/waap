@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { loadConfig } from '../src/config';
-import { createJobQueue, enqueueJob } from '../src/jobs/queue';
-import { OutboxService } from '../src/outbox/outboxService';
+import { loadConfig } from '../src/platform/config/runtimeConfig';
+import { createJobQueue, enqueueJob } from '../src/platform/jobs/queue';
+import { OutboxService } from '../src/platform/outbox/outboxService';
 
 interface Args {
   body: string;

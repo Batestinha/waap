@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { PrismaClient, type OutboxStatus } from '@prisma/client';
-import { OpsService, OUTBOX_STATUS_VALUES, parseOutboxStatus } from '../src/core/ops';
+import { OpsService, OUTBOX_STATUS_VALUES, parseOutboxStatus } from '../src/platform/operations';
 
-const { loadSelectedEnv } = require('./bot-settings-lib.mjs') as {
+const { loadSelectedEnv } = require('./operator-console-lib.mjs') as {
   loadSelectedEnv: (repoRoot: string) => void;
 };
 

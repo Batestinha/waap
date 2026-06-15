@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { AccessPlane } from '../src/authz/accessPlanes';
-import type { KnownAccountType } from '../src/authz/knownAccounts';
-import { resolveCommandMetadata, type CommandMetadata, type CommandPrincipal } from '../src/router/commandMetadata';
-import type { RegisteredCommand } from '../src/router/commandRouter';
-import { buildHelpMessages } from '../src/router/help';
-import type { TranslateFn } from '../src/core/i18n';
+import type { AccessPlane } from '../src/platform/governance/authz/accessPlanes';
+import type { KnownAccountType } from '../src/platform/governance/authz/knownAccounts';
+import { resolveCommandMetadata, type CommandMetadata, type CommandPrincipal } from '../src/adminBot/router/commandMetadata';
+import type { RegisteredCommand } from '../src/adminBot/router/commandRouter';
+import { buildHelpMessages } from '../src/adminBot/router/help';
+import type { TranslateFn } from '../src/platform/i18n';
 
 function command(
   namespace: string,

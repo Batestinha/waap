@@ -1,13 +1,13 @@
 import { OutboxStatus, type OutboxMessage } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { redactAuditValue } from '../src/core/audit';
-import { I18nService } from '../src/core/i18n';
-import type { OutboxRetryResult, OutboxService } from '../src/outbox/outboxService';
-import { registerOpsCommands, OpsService, type OutboxStatusRecord } from '../src/core/ops';
-import { parseCommand } from '../src/router/commandParser';
-import { CommandRouter } from '../src/router/commandRouter';
-import { buildHelpMessages } from '../src/router/help';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { redactAuditValue } from '../src/platform/audit';
+import { I18nService } from '../src/platform/i18n';
+import type { OutboxRetryResult, OutboxService } from '../src/platform/outbox/outboxService';
+import { registerOpsCommands, OpsService, type OutboxStatusRecord } from '../src/platform/operations';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { buildHelpMessages } from '../src/adminBot/router/help';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('ops commands', () => {
   it('registers visible bot-admin help entries only for eligible callers', () => {

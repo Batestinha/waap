@@ -1,0 +1,67 @@
+import type { Logger } from 'pino';
+import type { AuditLogger } from '../../audit/auditLog';
+import type { I18nService } from '../../i18n';
+import type { BotJobQueue } from '../../jobs/queue';
+import type { GroupCapabilities } from '../../transport/transportTypes';
+import type { PluginManifest } from '../manifest';
+import type { PluginDataStore } from '../manager/pluginDataStore';
+import type { PluginEphemeralStore } from './pluginEphemeralStore';
+
+export type PluginGroupCapabilities = GroupCapabilities;
+
+export interface PluginPermissionExplanation {
+  allowed: boolean;
+  reasons: string[];
+}
+
+export type PluginIdentityConfigMutationResult =
+  | { kind: 'unknown-plugin'; pluginId: string }
+  | { kind: 'unknown-key'; pluginId: string; key: string; knownKeys: string[] }
+  | { kind: 'invalid-config'; pluginId: string; reason: string }
+  | {
+      kind: 'noop';
+      reason: 'key-not-set' | 'already-default';
+      pluginId: string;
+      scopeId: string;
+      identityId: string;
+      key?: string | undefined;
+      removedKeys: number;
+    }
+  | {
+      kind: 'updated';
+      pluginId: string;
+      scopeId: string;
+      identityId: string;
+      updatedKeys: string[];
+      removedKeys: number;
+      removedKey?: string | undefined;
+    };
+
+export interface PluginRuntimeCatalog {
+  listManifests(): PluginManifest[];
+  enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
+  configFor(pluginId: string, scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
+}
+
+export interface PluginRuntimeContext {
+  pluginId: string;
+  manifest: PluginManifest;
+  logger: Logger;
+  audit: AuditLogger;
+  dataStore: PluginDataStore;
+  ephemeralStore: PluginEphemeralStore;
+  queue: BotJobQueue;
+  i18n: I18nService;
+
+  configFor(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
+  enabledFor(scopeId: string): Promise<boolean>;
+  catalog?: PluginRuntimeCatalog | undefined;
+  botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
+  explainPermission?(input: {
+    actorWid: string;
+    action: string;
+    scopeId: string;
+    pluginId?: string | undefined;
+    groupId?: string | undefined;
+  }): Promise<PluginPermissionExplanation>;
+}

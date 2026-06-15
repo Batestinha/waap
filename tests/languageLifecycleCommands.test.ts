@@ -3,17 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import type { AuditLogger } from '../src/audit/auditLog';
+import type { AuditLogger } from '../src/platform/audit/auditLog';
 import {
   I18nService,
   registerLanguageCommands,
   type LanguagePackReloadResult,
   type LanguagePackUninstallResult
-} from '../src/core/i18n';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { buildHelpMessages } from '../src/router/help';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+} from '../src/platform/i18n';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { buildHelpMessages } from '../src/adminBot/router/help';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('language lifecycle commands', () => {
   it('registers lifecycle help entries only for eligible bot-admin callers', () => {

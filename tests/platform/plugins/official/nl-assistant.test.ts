@@ -1,20 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { GroupCapabilities } from '../../../../src/wa/transportTypes';
-import { I18nService } from '../../../../src/core/i18n';
-import { BUNDLED_PLUGINS } from '../../../../src/platform/plugins/registry';
-import { validatePluginManifest } from '../../../../src/platform/plugins/manifest';
-import { MemoryPluginEphemeralStore } from '../../../../src/platform/plugins/runtime/pluginEphemeralStore';
-import { assistantManifest } from '../../../../src/platform/plugins/official/nl-assistant/manifest';
-import { nlAssistantPlugin } from '../../../../src/platform/plugins/official/nl-assistant';
-import { parseAssistantConfig } from '../../../../src/platform/plugins/official/nl-assistant/config';
-import { registerAssistantCommands } from '../../../../src/platform/plugins/official/nl-assistant/commands';
-import { createAssistantHooks } from '../../../../src/platform/plugins/official/nl-assistant/hooks';
+import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
+import { I18nService } from '../../../../src/platform/i18n';
+import { BUNDLED_PLUGINS } from '../../../../src/platform/pluginRuntime/registry';
+import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
+import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { assistantManifest } from '../../../../src/plugins/official/nl-assistant/manifest';
+import { nlAssistantPlugin } from '../../../../src/plugins/official/nl-assistant';
+import { parseAssistantConfig } from '../../../../src/plugins/official/nl-assistant/config';
+import { registerAssistantCommands } from '../../../../src/plugins/official/nl-assistant/commands';
+import { createAssistantHooks } from '../../../../src/plugins/official/nl-assistant/hooks';
 import {
   DEFAULT_OPENAI_ASSISTANT_MODEL,
   OpenAiAssistantModel,
   createAssistantModel,
   type AssistantModel
-} from '../../../../src/platform/plugins/official/nl-assistant/model';
+} from '../../../../src/plugins/official/nl-assistant/model';
 import {
   assistantQuotaDimensions,
   type AssistantQuotaObservation,
@@ -22,12 +22,12 @@ import {
   type AssistantQuotaReservationInput,
   type AssistantQuotaStore,
   type AssistantQuotaUsageRecord
-} from '../../../../src/platform/plugins/official/nl-assistant/quota';
-import { moderationManifest } from '../../../../src/platform/plugins/official/moderation-basic/manifest';
-import { insightsManifest } from '../../../../src/platform/plugins/official/insights/manifest';
-import { CommandRouter } from '../../../../src/router/commandRouter';
-import { parseCommand } from '../../../../src/router/commandParser';
-import { MockTransportAdapter } from '../../../../src/wa/transportTypes';
+} from '../../../../src/plugins/official/nl-assistant/quota';
+import { moderationManifest } from '../../../../src/plugins/official/moderation-basic/manifest';
+import { insightsManifest } from '../../../../src/plugins/official/insights/manifest';
+import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
+import { parseCommand } from '../../../../src/adminBot/router/commandParser';
+import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
 import { MemoryPluginDataStore, normalizedMessage, runtimeContext } from './testUtils';
 
 describe('official.nl-assistant', () => {

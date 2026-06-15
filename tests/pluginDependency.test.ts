@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { PluginManager } from '../src/platform/plugins/manager/pluginManager';
+import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { cleanupDir, createPluginDb, createPluginPackage, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];

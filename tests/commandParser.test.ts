@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseCommand, parseIncomingMessage } from '../src/router/commandParser';
-import type { NormalizedMessage } from '../src/wa/transportTypes';
+import { parseCommand, parseIncomingMessage } from '../src/adminBot/router/commandParser';
+import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 function message(body: string): NormalizedMessage {
   return {

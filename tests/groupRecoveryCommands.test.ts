@@ -1,18 +1,18 @@
 import { EnrollmentStatus, ManagementMode, ScopeKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import type { AuditLogger } from '../src/audit/auditLog';
-import { registerGroupCommands } from '../src/core/groupManager/commands';
+import type { AuditLogger } from '../src/platform/audit/auditLog';
+import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
 import {
   GroupManager,
   type GroupInspectionSummary,
   type GroupListResult,
   type GroupStateMutationResult
-} from '../src/core/groupManager/groupManager';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { buildHelpMessages } from '../src/router/help';
-import type { TranslateFn } from '../src/core/i18n';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+} from '../src/platform/governance/groups/groupManager';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { buildHelpMessages } from '../src/adminBot/router/help';
+import type { TranslateFn } from '../src/platform/i18n';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 const GROUP_CHAT_ID = '120363427548927966@g.us';
 const OTHER_GROUP_CHAT_ID = '120363000000000000@g.us';

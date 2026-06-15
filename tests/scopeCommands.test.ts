@@ -1,12 +1,12 @@
 import { EnrollmentStatus, ManagementMode, ScopeKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { registerScopeCommands } from '../src/core/scopeManager/commands';
-import { ScopeManager } from '../src/core/scopeManager/scopeManager';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { buildHelpMessages } from '../src/router/help';
-import type { TranslateFn } from '../src/core/i18n';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { registerScopeCommands } from '../src/adminBot/commands/scopeCommands';
+import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { buildHelpMessages } from '../src/adminBot/router/help';
+import type { TranslateFn } from '../src/platform/i18n';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('scope inspection commands', () => {
   it('registers visible bot-admin help entries only for eligible callers', () => {
@@ -25,6 +25,7 @@ describe('scope inspection commands', () => {
     expect(adminHelp).toContain('/scope list - List scopes.');
     expect(adminHelp).toContain('/scope show scopeId - Show scope.');
     expect(adminHelp).toContain('/scope tree [scopeId] - Show scope tree.');
+    expect(adminHelp).toContain('/scope delete scopeId [--confirm] [--detach-groups] [--delete-children] [--clear-plugin-config] [--clear-permissions] [--clear-runtime-data] - Delete scope. [dangerous]');
     expect(contactHelp).not.toContain('/scope');
   });
 
@@ -182,6 +183,68 @@ describe('scope inspection commands', () => {
     expect(result.response.text).toContain('Scope tree truncated after 80 line(s).');
     expect(result.response.text.split('\n')).toHaveLength(81);
   });
+
+  it('routes guarded scope deletion through ScopeManager', async () => {
+    const deleteScope = vi.fn(async (_scopeId: string, options: unknown) => ({
+      deleted: Boolean((options as { confirm?: boolean }).confirm),
+      scopeId: 'scope-a',
+      blockers: {
+        children: 1,
+        groups: 2,
+        pluginInstances: 1,
+        pluginIdentityConfigs: 0,
+        pluginDataRecords: 0,
+        roleAssignments: 0,
+        permissionOverrides: 1,
+        languagePackInstallations: 0,
+        localePreferences: 0
+      },
+      deletedScopeIds: (options as { confirm?: boolean }).confirm ? ['scope-a', 'scope-child'] : []
+    }));
+    const router = scopeDeleteRouter(deleteScope);
+
+    await expect(route(router, '/scope delete')).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Usage: /scope delete scopeId [--confirm] [--detach-groups] [--delete-children] [--clear-plugin-config] [--clear-permissions] [--clear-runtime-data]'
+      }
+    });
+    expect(deleteScope).not.toHaveBeenCalled();
+
+    await expect(route(router, '/scope delete scope-a')).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: [
+          'Refusing to delete scope scope-a.',
+          'children=1 groups=2 pluginInstances=1 permissionOverrides=1',
+          'Re-run with --confirm and the cleanup flags needed for the listed blockers.'
+        ].join('\n')
+      }
+    });
+    expect(deleteScope).toHaveBeenLastCalledWith('scope-a', {
+      confirm: false,
+      detachGroups: false,
+      deleteChildren: false,
+      clearPluginConfig: false,
+      clearPermissions: false,
+      clearRuntimeData: false
+    });
+
+    await expect(route(router, '/scope delete scope-a --confirm --detach-groups --delete-children --clear-plugin-config --clear-permissions --clear-runtime-data')).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Deleted 2 scope(s), starting with scope-a.'
+      }
+    });
+    expect(deleteScope).toHaveBeenLastCalledWith('scope-a', {
+      confirm: true,
+      detachGroups: true,
+      deleteChildren: true,
+      clearPluginConfig: true,
+      clearPermissions: true,
+      clearRuntimeData: true
+    });
+  });
 });
 
 function scopeRouter(records: unknown[]): CommandRouter {
@@ -197,6 +260,14 @@ function scopeRouter(records: unknown[]): CommandRouter {
     authorize: async () => ({ allowed: true })
   } as never);
   registerScopeCommands(router, manager);
+  return router;
+}
+
+function scopeDeleteRouter(deleteScope: ReturnType<typeof vi.fn>): CommandRouter {
+  const router = new CommandRouter({
+    authorize: async () => ({ allowed: true })
+  } as never);
+  registerScopeCommands(router, { deleteScope } as unknown as ScopeManager);
   return router;
 }
 
@@ -274,7 +345,8 @@ function testTranslator(): TranslateFn {
     'core.help.family.scopes': 'Scopes',
     'core.help.description.scopeList': 'List scopes.',
     'core.help.description.scopeShow': 'Show scope.',
-    'core.help.description.scopeTree': 'Show scope tree.'
+    'core.help.description.scopeTree': 'Show scope tree.',
+    'core.help.description.scopeDelete': 'Delete scope.'
   };
   return (key) => messages[key] ?? key;
 }

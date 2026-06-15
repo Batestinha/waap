@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupPluginCommand, requireScopeId } from '../../src/platform/plugins/official/shared';
+import { groupPluginCommand, requireScopeId } from '../../src/plugins/official/shared';
 
 describe('official plugin command helpers', () => {
   it('adds explicit scope target support to group plugin commands', () => {

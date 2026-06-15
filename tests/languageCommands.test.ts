@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CommandRouter } from '../src/router/commandRouter';
-import { parseCommand } from '../src/router/commandParser';
-import { registerLanguageCommands } from '../src/core/i18n';
-import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
+import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { parseCommand } from '../src/adminBot/router/commandParser';
+import { registerLanguageCommands } from '../src/platform/i18n';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('language commands', () => {
   it('uses validate-specific usage text when /language validate is missing a path', async () => {

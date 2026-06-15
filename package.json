@@ -1,7 +1,7 @@
 {
-  "name": "wa-group-management-bot",
+  "name": "wa-bot-platform",
   "version": "0.1.0",
-  "description": "A TypeScript whatsapp-web.js group-management bot platform with scoped permissions, flows, jobs, and operational plugins.",
+  "description": "A TypeScript WhatsApp bot hosting platform with an admin bot, scoped governance, runtime jobs, and optional plugins.",
   "private": true,
   "license": "MIT",
   "engines": {
@@ -12,9 +12,10 @@
     "build": "tsc -p tsconfig.json",
     "backup": "node scripts/backup.mjs",
     "backup:scheduler": "node scripts/backup-scheduler.mjs",
-    "bot:open-settings": "node scripts/start-and-open-control-panel.mjs",
-    "bot:settings": "tsx src/tools/controlPanel.ts",
-    "dev": "tsx src/app.ts",
+    "config:import-env": "tsx scripts/import-env-config.ts",
+    "operator-console": "tsx src/platform/operatorConsole/main.ts",
+    "operator-console:open": "node scripts/start-and-open-operator-console.mjs",
+    "dev": "tsx src/runtime/botInstance/main.ts",
     "deps:update": "node scripts/update-dependencies.mjs",
     "deps:update:scheduler": "node scripts/dependency-update-scheduler.mjs",
     "language-pack:check": "tsx src/tools/generateLanguagePack.ts --check --locale pt-PT --out ./language-packs/pt-PT",
@@ -26,10 +27,10 @@
     "prisma:migrate": "XDG_CACHE_HOME=.cache prisma migrate deploy",
     "prisma:migrate:dev": "XDG_CACHE_HOME=.cache prisma migrate dev",
     "soak:local": "tsx scripts/soak-local.ts",
-    "start": "node dist/src/app.js",
+    "start": "node dist/src/runtime/botInstance/main.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "worker": "tsx src/jobs/processors.ts"
+    "worker": "tsx src/platform/jobs/processors.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.0.0",

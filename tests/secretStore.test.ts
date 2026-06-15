@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SecretStore } from '../src/security/secretStore';
-import type { AppConfig } from '../src/config';
+import { SecretStore } from '../src/platform/security/secretStore';
+import type { AppConfig } from '../src/platform/config/runtimeConfig';
 
 describe('SecretStore', () => {
   afterEach(() => {

@@ -1,6 +1,6 @@
-# WhatsApp Group Management Bot
+# WhatsApp Bot Platform
 
-A reproducible TypeScript/Node.js MVP for a WhatsApp group-management bot platform. It uses `whatsapp-web.js` behind a thin transport adapter, Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for health checks, Zod for config validation, Pino logging, Vitest tests, and a plugin boundary for optional managed-group behavior.
+A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a built-in admin/control bot, a bot-instance runtime, durable platform services, an operator console, and optional first-party plugins for managed-group behavior. It uses `whatsapp-web.js` behind a transport adapter, Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for HTTP surfaces, Zod for validation, Pino logging, and Vitest tests.
 
 ## Disclaimer
 
@@ -9,26 +9,27 @@ A reproducible TypeScript/Node.js MVP for a WhatsApp group-management bot platfo
 ## Architecture
 
 ```text
-WhatsApp Adapter
+Bot Instance Runtime
+  -> Platform Transport Adapter
   -> Message Normalizer
-  -> Command Router
-  -> Flow/Menu Engine
-  -> Authorization/Policy Engine
-  -> Plugin Boundary
-  -> Job Queue
-  -> External Integration Adapters
-  -> Database/Audit Log
-  -> Outbox
+  -> Admin Bot Router / Flow Engine
+  -> Platform Governance / Policy Services
+  -> Plugin Runtime
+  -> Jobs / Outbox / Audit
+  -> Database
 ```
 
-Business logic lives outside the WhatsApp adapter. Operational plugins depend on platform contracts such as `TransportAdapter`, not on `whatsapp-web.js`, so another chat transport can replace it later.
+Business logic lives outside the WhatsApp adapter. Platform services and plugins depend on contracts such as `TransportAdapter`, not on `whatsapp-web.js`, so another chat transport can replace it later.
 
 The repository has a deliberate split:
 
-- `src/core`: bot infrastructure that every deployment needs, including owner/subowner management, identity aliases, access planes, RBAC, group/scope enrollment, plugin enablement, command routing, flows, jobs, outbox, and audit logging.
-- `src/platform/plugins`: plugin framework, registry, lifecycle manager, event runtime, controlled actions, and plugin job support. This repository ships with no operational plugins enabled by default.
+- `src/runtime/botInstance`: executable bot-instance process, HTTP runtime bridge, and message loop.
+- `src/adminBot`: built-in admin/control bot command router, flows, command metadata, and command handlers.
+- `src/platform`: shared platform substrate: config, transport, database, governance, audit, jobs, outbox, operator console, security, settings, and plugin runtime.
+- `src/platform/pluginRuntime`: plugin contracts, registry, lifecycle manager, event runtime, controlled actions, and plugin job support.
+- `src/plugins/official`: bundled first-party optional managed-group behavior. These plugins are discoverable but not enabled by default.
 
-Plugins export a `BotPlugin` with a manifest, optional command registration, and optional runtime event hooks. Bundled first-party plugins are assembled in `src/platform/plugins/registry.ts`; installed runtime plugins are discovered from persisted `PluginInstallation` records after package and trust checks. See `docs/plugin-runtime-v0.2.md` for the event/action/job model, `docs/plugin-store.md` for the local control-panel plugin store, and `docs/official-plugins.md` for the bundled moderation, onboarding, scheduler, insights, and natural-language assistant plugins.
+Plugins export a `BotPlugin` with a manifest, optional command registration, and optional runtime event hooks. Bundled first-party plugins are assembled in `src/platform/pluginRuntime/registry.ts` from `src/plugins/official`; installed runtime plugins are discovered from persisted `PluginInstallation` records after package and trust checks. See `docs/plugin-runtime-v0.2.md` for the event/action/job model, `docs/plugin-store.md` for the local operator-console plugin store, and `docs/official-plugins.md` for the bundled moderation, onboarding, scheduler, insights, and natural-language assistant plugins.
 
 ## Clean Setup
 
@@ -47,9 +48,17 @@ npm run dev
 
 `npm install` skips Puppeteer browser download through `.npmrc`. For real WhatsApp runtime, provide a compatible browser environment for `whatsapp-web.js`.
 
-## Environment
+## Configuration
 
-Required values are documented in `.env.example`: database, Redis, bot instance ID, WhatsApp auth strategy, local auth path, WhatsApp link method, app base URL, local secret encryption key, media storage directory, log level, and `ENABLE_WHATSAPP_RUNTIME`.
+`.env` is a compatibility and local-development bootstrap file. It is still loaded at process start, but it should hold only values that must exist before the platform can read the database or start a process: database and Redis URLs, selected `BOT_INSTANCE_ID`, selected `BOT_ENV_FILE`, HTTP bind/bridge values, WhatsApp auth bootstrap, secret-provider bootstrap, plugin package paths/trust bootstrap, and operator-console bind/auth bootstrap.
+
+Runtime policy belongs in the database and can be edited without a platform reboot where the setting is marked `no restart`. Bot-instance bootstrap values are imported into `BotInstanceConfig` and take effect after a bot instance restart. Platform bootstrap values still require a platform/operator-console restart. To seed the database from an existing local env file without printing secret values, run:
+
+```bash
+npm run config:import-env
+```
+
+Required bootstrap values are documented in `.env.example`: database, Redis, bot instance ID, WhatsApp auth strategy, local auth path, WhatsApp link method, app base URL, local secret encryption key, media storage directory, log level, and `ENABLE_WHATSAPP_RUNTIME`.
 
 Mock transport is the default:
 
@@ -71,47 +80,47 @@ On startup the app requests a WhatsApp pairing code by default. `WA_PAIRING_PHON
 
 For deployments that need `whatsapp-web.js` RemoteAuth, set `WA_AUTH_STRATEGY=remote` and provide `WA_REMOTE_AUTH_STORE_MODULE` as a CommonJS module path that exports a RemoteAuth-compatible store, either as `module.exports`, `exports.store`, or `exports.default`. The platform loads the store inside the WhatsApp adapter boundary and passes it to `RemoteAuth` with `WA_REMOTE_AUTH_BACKUP_INTERVAL_MS`.
 
-For the local control panel suite, run:
+For the local operator console, run:
 
 ```bash
-npm run bot:settings
+npm run operator-console
 ```
 
-To start the control panel service if needed and open the panel UI, use the root shortcut:
+To start the operator console service if needed and open the UI, use the root shortcut:
 
 ```bash
-./start-and-open-control-panel
+./start-and-open-operator-console
 ```
 
-The control panel opens `http://127.0.0.1:3100/` by default and provides instance management, Remote Access configuration, runtime settings, process start/stop, logs, group/scope inspection and writes, plugin/package state and lifecycle, permissions inventory and writes, audit, outbox retry, language-pack state and lifecycle, owner/subowner/account administration, command inventory with panel parity status, and archived chat search when enabled. The Commands page includes a generic action runner for registered panel actions. The Plugins page has Discover, Installed, Scopes, Registries, and Advanced tabs for the local plugin store. Process control writes runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and starts the bot with the same `tsx src/app.ts` entrypoint used by `npm run dev`.
+The operator console opens `http://127.0.0.1:3100/` by default and provides instance management, Remote Access configuration, runtime settings, process start/stop, logs, group/scope inspection and writes, plugin/package state and lifecycle, permissions inventory and writes, audit, outbox retry, language-pack state and lifecycle, owner/subowner/account administration, command inventory with console parity status, and archived chat search/policy controls. The Commands page includes a generic action runner for registered operator-console actions, while primary workflows use dedicated buttons and forms. The Plugins page has Discover, Installed, Scopes, Registries, and Advanced tabs for the local plugin store. Process control writes bootstrap settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and starts the bot with the same `tsx src/runtime/botInstance/main.ts` entrypoint used by `npm run dev`.
 
 Select a per-instance env file with `BOT_ENV_FILE`, for example:
 
 ```bash
-BOT_ENV_FILE=.env.bot-a npm run bot:open-settings
+BOT_ENV_FILE=.env.bot-a npm run operator-console:open
 ```
 
-If `BOT_ENV_FILE` is not set, `.env` is used. `PANEL_PORT` and `PANEL_HOST` may be set in the selected env file, shell environment, or the Remote Access page, so multiple local panels can run side by side when each instance has a distinct panel port and `APP_PORT`. Panel-managed bot logs default to `logs/<BOT_INSTANCE_ID>-settings.log`, and panel-managed bot processes are tracked with `tmp/<BOT_INSTANCE_ID>.pid`. Before starting a bot, the panel refuses duplicates when that PID is already alive or when the configured `APP_PORT` already responds on `/health`.
+If `BOT_ENV_FILE` is not set, `.env` is used. `OPERATOR_CONSOLE_PORT` and `OPERATOR_CONSOLE_HOST` may be set in the selected env file, shell environment, or the Remote Access page, so multiple local consoles can run side by side when each instance has a distinct console port and `APP_PORT`. Operator-console-managed bot logs default to `logs/<BOT_INSTANCE_ID>-bot-instance.log`, and managed bot processes are tracked with `tmp/<BOT_INSTANCE_ID>.pid`. Before starting a bot, the console refuses duplicates when that PID is already alive or when the configured `APP_PORT` already responds on `/health`. Legacy `PANEL_*` env keys are still read as a transition fallback, but new writes use `OPERATOR_CONSOLE_*`.
 
-Panel actions that need live WhatsApp state are forwarded to the running bot over the bot app's internal runtime bridge at `APP_BASE_URL`. When `BOT_INTERNAL_ADMIN_TOKEN` is set, the bridge requires the same value in an internal header. When it is unset, the bridge accepts loopback callers only. Set `APP_BASE_URL` to a loopback or private-network URL reachable from the control panel process, and set `BOT_INTERNAL_ADMIN_TOKEN` when the bot app is reachable from anything other than local loopback.
+Operator-console actions that need live WhatsApp state are forwarded to the running bot over the bot app's internal runtime bridge at `APP_BASE_URL`. When `BOT_INTERNAL_ADMIN_TOKEN` is set, the bridge requires the same value in an internal header. When it is unset, the bridge accepts loopback callers only. Set `APP_BASE_URL` to a loopback or private-network URL reachable from the operator console process, and set `BOT_INTERNAL_ADMIN_TOKEN` when the bot app is reachable from anything other than local loopback.
 
-The panel is local-only by default. For private remote access over Tailscale, WireGuard, SSH tunneling, or another trusted private network, bind it to a private interface and require a token:
+The operator console is local-only by default. For private remote access over Tailscale, WireGuard, SSH tunneling, or another trusted private network, bind it to a private interface and require a token:
 
 ```env
-PANEL_HOST=100.x.y.z
-PANEL_PORT=3100
-PANEL_PUBLIC_ORIGIN=http://100.x.y.z:3100
-PANEL_REMOTE_ENABLED=true
-PANEL_ADMIN_TOKEN=replace-with-a-long-random-token
+OPERATOR_CONSOLE_HOST=100.x.y.z
+OPERATOR_CONSOLE_PORT=3100
+OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://100.x.y.z:3100
+OPERATOR_CONSOLE_REMOTE_ENABLED=true
+OPERATOR_CONSOLE_ADMIN_TOKEN=replace-with-a-long-random-token
 ```
 
-The panel refuses non-loopback binds unless `PANEL_REMOTE_ENABLED=true`, and refuses broad binds such as `0.0.0.0` unless `PANEL_ALLOW_BROAD_BIND=true` is explicitly set behind a VPN or firewall. Do not expose the control panel directly to the public internet.
+The console refuses non-loopback binds unless `OPERATOR_CONSOLE_REMOTE_ENABLED=true`, and refuses broad binds such as `0.0.0.0` unless `OPERATOR_CONSOLE_ALLOW_BROAD_BIND=true` is explicitly set behind a VPN or firewall. Do not expose the operator console directly to the public internet.
 
-The Remote Access page can write these startup values to the selected env file. Restart the control panel after saving host, port, origin, or auth changes.
+The Remote Access page can write these startup values to the selected env file. Restart the operator console after saving host, port, origin, or auth changes.
 
-The Remote Access page also has a `Start control panel on machine boot` toggle. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-control-panel-<env>.service`; the boot service starts the panel without opening a browser. The shortcut above is still the clearest way to open the UI during an interactive session, and it skips starting the service when the panel is already running.
+The Remote Access page also has a `Start operator console on machine boot` toggle. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-operator-console-<env>.service`; the boot service starts the console without opening a browser. The shortcut above is still the clearest way to open the UI during an interactive session, and it skips starting the service when the console is already running.
 
-Control panel growth is registry-driven. Domain modules contribute a manifest and routes through the control-panel module registry, and the frontend discovers pages from `GET /api/v1/panel/manifest`. As new core domains or trusted plugins gain panel surfaces, add a `panel.ts`/module contribution instead of editing a hardcoded dashboard.
+Operator console growth is registry-driven. Domain modules contribute a manifest and routes through the operator-console module registry, and the frontend discovers pages from `GET /api/v1/operator-console/manifest`. As new platform domains or trusted plugins gain console surfaces, add an operator-console module contribution instead of editing a hardcoded dashboard.
 
 ## Commands
 
@@ -122,7 +131,7 @@ Control panel growth is registry-driven. Domain modules contribute a manifest an
 - `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om unblock`, `/om list`, `/om revoke`
 - `/so list`, `/so revoke`, `/so audit`
 - `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`, `/gm community-policy`, `/gm community-inherit`, `/gm community-map`
-- `/scope list`, `/scope show`, `/scope tree`
+- `/scope list`, `/scope show`, `/scope tree`, `/scope delete`
 - `/audit recent`, `/audit search`, `/audit show`
 - `/ops outbox`, `/ops outbox-show`, `/ops outbox-retry`
 - `/plugin list`, `/plugin registry`, `/plugin install`, `/plugin install-source`, `/plugin enable`, `/plugin update`, `/plugin disable`, `/plugin remove`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, `/plugin status`, `/plugin verify`, `/plugin trust`, `/plugin reload`, `/plugin test`, `/plugin explain`
@@ -132,7 +141,7 @@ Control panel growth is registry-driven. Domain modules contribute a manifest an
 
 `/help` may be invoked by any known account in private chat, or from a managed group. The bot always continues the help conversation in private chat with the caller. Help output is grouped by command family, sends one message per family, and keeps numbering continuous across those messages. The list is filtered by the caller's known type and access planes; bot contacts currently see only `/om new-owner`.
 
-`/gm list`, `/gm status`, `/gm ignored`, `/scope list`, `/scope show`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for group, scope, and RBAC state.
+`/gm list`, `/gm status`, `/gm ignored`, `/scope list`, `/scope show`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for group, scope, and RBAC state. `/scope delete` is a guarded durable delete path that reports blockers unless called with explicit confirmation and cleanup flags.
 
 `/gm mode` and `/gm health` accept an explicit group chat id or `--group chatId`, while still falling back to the current group in group chat. `/gm restore`, `/gm ignore`, and `/gm unignore` are dangerous bot-admin group state commands. Restore changes persisted management state only; it does not rejoin WhatsApp groups, use invite links, or refresh live participant state. Ignored groups do not store reasons in the current schema.
 
@@ -142,7 +151,7 @@ Control panel growth is registry-driven. Domain modules contribute a manifest an
 
 Plugin package lifecycle is distinct from scope activation. `/plugin install`, `/plugin install-source`, `/plugin update`, `/plugin remove`, `/plugin verify`, and `/plugin trust` mutate installation or review state and are dangerous private bot-admin commands. `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, and `/plugin status` accept an explicit `scopeId` or `--scope scopeId` where applicable, while still falling back to the current/global scope. `/plugin config-unset` and `/plugin config-reset` remove explicit config overrides only; they do not install, remove, reload, or delete plugin config.
 
-The local/private control panel is the preferred plugin-store UI. It can discover bundled, installed, and registry plugins; add no-domain registry URLs such as GitHub Pages JSON indexes; install compatible registry packages locally; verify, update, remove, and trust installed packages; enable/configure plugins per scope; and sideload from Advanced when explicitly enabled. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
+The local/private operator console is the preferred plugin-store UI. It can discover bundled, installed, and registry plugins; add no-domain registry URLs such as GitHub Pages JSON indexes; install compatible registry packages locally; verify, update, remove, and trust installed packages; enable/configure plugins per scope; and sideload from Advanced when explicitly enabled. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
 
 `/pm grant`, `/pm revoke`, and `/pm who-can` accept an explicit scope id or `--scope scopeId`; `/pm why` and `/pm simulate` accept `--scope scopeId`. `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
 

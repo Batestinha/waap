@@ -1,7 +1,7 @@
 import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { ChatArchiveService } from '../src/core/chatArchive';
-import type { NormalizedMessage } from '../src/wa/transportTypes';
+import { ChatArchiveService } from '../src/platform/chatArchive';
+import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('ChatArchiveService', () => {
   it('skips plaintext archive for private, bot, command, and unmanaged group messages by default', async () => {

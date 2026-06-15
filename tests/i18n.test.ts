@@ -3,9 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { I18nService } from '../src/core/i18n';
-import type { LocalePreferenceSubjectKind } from '../src/core/i18n';
-import type { NormalizedMessage } from '../src/wa/transportTypes';
+import { I18nService } from '../src/platform/i18n';
+import type { LocalePreferenceSubjectKind } from '../src/platform/i18n';
+import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('I18nService', () => {
   it('installs a local language pack directory and uses its catalog', async () => {

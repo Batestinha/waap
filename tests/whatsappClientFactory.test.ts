@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizePairingPhoneNumber } from '../src/wa/clientFactory';
+import { normalizePairingPhoneNumber } from '../src/platform/transport/clientFactory';
 
 describe('WhatsApp client factory', () => {
   it('accepts formatted international pairing phone numbers', () => {

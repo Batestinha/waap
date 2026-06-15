@@ -2,15 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import type { AppConfig } from '../src/config';
-import { logger } from '../src/logger';
-import { WhatsappWebJsAdapter } from '../src/wa/whatsappAdapter';
+import type { AppConfig } from '../src/platform/config/runtimeConfig';
+import { logger } from '../src/platform/logging/logger';
+import { WhatsappWebJsAdapter } from '../src/platform/transport/whatsappAdapter';
 
 const fake = vi.hoisted(() => ({
   client: undefined as FakeWhatsappClient | undefined
 }));
 
-vi.mock('../src/wa/clientFactory', () => ({
+vi.mock('../src/platform/transport/clientFactory', () => ({
   createWhatsappClient: () => fake.client
 }));
 
