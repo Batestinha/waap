@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,7 @@ const exampleEnvPath = path.join(repoRoot, '.env.example');
 const envMap = readEnvMap(envPath, exampleEnvPath);
 const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap });
 const panel = resolvePanelTarget();
+const controlPanelLogPath = path.join(repoRoot, 'logs', `${safeFileComponent(metadata.botInstanceId)}-control-panel.log`);
 
 if (!(await isControlPanelRunning())) {
   const started = startControlPanel();
@@ -31,10 +32,11 @@ if (!(await isControlPanelRunning())) {
     console.error(`Control panel did not start on ${panel.url}. Logs: ${started.logPath}`);
     process.exit(1);
   }
-  console.log(`Control panel started: ${panel.url}`);
+  console.log('Control panel started.');
 }
 
-openBrowser(panel.url);
+const openUrl = await resolveControlPanelOpenUrl();
+openBrowser(openUrl);
 
 function resolvePanelTarget() {
   const host = process.env.PANEL_HOST || process.env.BOT_SETTINGS_HOST || envMap.PANEL_HOST || envMap.BOT_SETTINGS_HOST || '127.0.0.1';
@@ -49,9 +51,8 @@ function resolvePanelTarget() {
 
 function startControlPanel() {
   const tsx = process.platform === 'win32' ? 'tsx.cmd' : 'tsx';
-  const logPath = path.join(repoRoot, 'logs', `${safeFileComponent(metadata.botInstanceId)}-control-panel.log`);
-  mkdirSync(path.dirname(logPath), { recursive: true });
-  const out = openSync(logPath, 'a');
+  mkdirSync(path.dirname(controlPanelLogPath), { recursive: true });
+  const out = openSync(controlPanelLogPath, 'a');
   const child = spawn(path.join(repoRoot, 'node_modules', '.bin', tsx), ['src/tools/controlPanel.ts'], {
     cwd: repoRoot,
     detached: process.platform !== 'win32',
@@ -68,7 +69,7 @@ function startControlPanel() {
   });
   child.unref();
   closeSync(out);
-  return { child, logPath };
+  return { child, logPath: controlPanelLogPath };
 }
 
 async function waitForControlPanel(child) {
@@ -117,6 +118,80 @@ function isControlPanelRunning() {
     });
     req.end();
   });
+}
+
+async function resolveControlPanelOpenUrl() {
+  const deadline = Date.now() + 2000;
+  while (Date.now() <= deadline) {
+    const settingsUrl = await readControlPanelUrlFromSettings();
+    if (settingsUrl) {
+      return settingsUrl;
+    }
+    const logUrl = readControlPanelUrlFromLog();
+    if (logUrl) {
+      return logUrl;
+    }
+    await sleep(100);
+  }
+  return panel.url;
+}
+
+function readControlPanelUrlFromSettings() {
+  return new Promise((resolve) => {
+    const req = request(
+      {
+        host: panel.host,
+        port: panel.port,
+        path: '/api/settings',
+        method: 'GET',
+        timeout: 500
+      },
+      (response) => {
+        let body = '';
+        response.on('data', (chunk) => {
+          body += chunk;
+        });
+        response.on('end', () => {
+          try {
+            const payload = body ? JSON.parse(body) : null;
+            resolve(latestControlPanelUrl(payload?.launcher?.logs));
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+    );
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(null);
+    });
+    req.end();
+  });
+}
+
+function readControlPanelUrlFromLog() {
+  try {
+    return latestControlPanelUrl(readFileSync(controlPanelLogPath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function latestControlPanelUrl(text) {
+  if (typeof text !== 'string') {
+    return null;
+  }
+  const matches = [...text.matchAll(/Control panel:\s+(https?:\/\/[^\s]+)/g)];
+  const url = matches.at(-1)?.[1];
+  if (!url) {
+    return null;
+  }
+  try {
+    return new URL(url).toString();
+  } catch {
+    return null;
+  }
 }
 
 function openBrowser(targetUrl) {

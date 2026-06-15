@@ -287,6 +287,17 @@ describe('control panel', () => {
     expect(app).not.toContain('location.hash = id;');
   });
 
+  it('opens the generated control panel launch URL instead of the bare origin', () => {
+    const script = readFileSync(path.resolve('scripts/start-and-open-control-panel.mjs'), 'utf8');
+
+    expect(script).toContain('const openUrl = await resolveControlPanelOpenUrl();');
+    expect(script).toContain("path: '/api/settings'");
+    expect(script).toContain('latestControlPanelUrl(payload?.launcher?.logs)');
+    expect(script).toContain('latestControlPanelUrl(readFileSync(controlPanelLogPath,');
+    expect(script).toContain('openBrowser(openUrl);');
+    expect(script).not.toContain('openBrowser(panel.url);');
+  });
+
   it('uses the plugin store UI tabs and keeps sideloading under Advanced', () => {
     const app = readFileSync(path.resolve('public/control-panel/app.js'), 'utf8');
 
