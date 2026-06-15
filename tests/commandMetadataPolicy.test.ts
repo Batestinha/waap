@@ -281,6 +281,29 @@ describe('command metadata policy', () => {
     });
   });
 
+  it('declares explicit targets for migrated object-scoped commands', () => {
+    const commands = coreCommandMetadata();
+
+    expect(commands.get('plugin:enable')?.targets).toEqual([
+      { kind: 'plugin', position: 0 },
+      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', position: 1 }
+    ]);
+    expect(commands.get('plugin:config')?.targets).toEqual([
+      { kind: 'plugin', position: 0 },
+      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope' }
+    ]);
+    expect(commands.get('pm:who-can')?.targets).toEqual([
+      { kind: 'permission', position: 0 },
+      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', position: 1 }
+    ]);
+    expect(commands.get('gm:mode')?.targets).toEqual([
+      { kind: 'group', flag: ['group', 'chat-id'], fallback: 'current_group', position: 1 }
+    ]);
+    expect(commands.get('gm:health')?.targets).toEqual([
+      { kind: 'group', flag: ['group', 'chat-id'], fallback: 'current_group', position: 0 }
+    ]);
+  });
+
   it('keeps plugin lifecycle commands dangerous and centrally authorized', () => {
     const commands = coreCommandMetadata();
 
