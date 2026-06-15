@@ -1792,7 +1792,7 @@
   "core.plugin.usageConfig": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
-    "sourceHash": "3fd0d2771167cf037eb87f9bd2e68eeb52b9c6f1ce95fd08e6e12c6ebbc1bdbf",
+    "sourceHash": "e51fe740a40116aaadd8c858a4350bd933159338797a0b499e146e7a25e7720b",
     "provider": "openai",
     "translatedAt": "2026-06-10T23:11:59.606Z",
     "status": "machine",
@@ -1802,7 +1802,7 @@
   "core.plugin.usageDisable": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
-    "sourceHash": "2624367e783dec4ac29936c3444df1a7ebf60adfeedd02d7d157de1ccdccb88e",
+    "sourceHash": "2b9fab00c4d1169d21a2af046f74c196e26cec1fe71ffcc1c9206008229b5ab8",
     "provider": "openai",
     "translatedAt": "2026-06-10T23:11:59.606Z",
     "status": "machine",
@@ -1812,7 +1812,7 @@
   "core.plugin.usageEnable": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
-    "sourceHash": "0e3343c3889913b8888f0c917bb3126e63c54c4a5cdca5852162bbd26e49bfd2",
+    "sourceHash": "4c1dd923d1dfbec67e3bf1786ddd2c9d47f32d95f9f5c8c26f8457f3ae860d7d",
     "provider": "openai",
     "translatedAt": "2026-06-10T23:11:59.606Z",
     "status": "machine",
@@ -1862,7 +1862,7 @@
   "core.plugin.usageStatus": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
-    "sourceHash": "0565f877acb03f72453a52d699417a50a9baf472f3c4d6a514e808133735f23e",
+    "sourceHash": "81f94c263cab50e770af1c814c6f6c7b689a42dd46a6098e3f860db6876658c3",
     "provider": "openai",
     "translatedAt": "2026-06-10T23:11:59.606Z",
     "status": "machine",

@@ -1,4 +1,5 @@
-import type { CommandRouter } from '../../../router/commandRouter';
+import type { CommandContext, CommandRouter } from '../../../router/commandRouter';
+import type { CommandTargetSpec } from '../../../router/commandMetadata';
 import type {
   PluginConfigMutationResult,
   PluginLifecycleSummary,
@@ -36,6 +37,15 @@ function coerceValue(value: string): unknown {
   return Number.isFinite(numeric) && value.trim() !== '' ? numeric : value;
 }
 
+const PLUGIN_TARGET: CommandTargetSpec = { kind: 'plugin', position: 0 };
+const SCOPE_FLAG_TARGET: CommandTargetSpec = {
+  kind: 'scope',
+  flag: ['scope', 'scope-id'],
+  fallback: 'current_scope'
+};
+const SCOPE_AT_POSITION_0: CommandTargetSpec = { ...SCOPE_FLAG_TARGET, position: 0 };
+const SCOPE_AT_POSITION_1: CommandTargetSpec = { ...SCOPE_FLAG_TARGET, position: 1 };
+
 export function registerPluginCommands(router: CommandRouter, plugins: PluginManager, permissions: PermissionManager): void {
   const admin = {
     plane: 'bot_admin' as const,
@@ -51,12 +61,13 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 10,
-      usage: '/plugin list',
+      usage: '/plugin list [scopeId|--scope scopeId]',
       descriptionKey: 'core.help.description.pluginList'
-    }
-  }, async ({ scopeId, t }) => ({
+    },
+    targets: [SCOPE_AT_POSITION_0]
+  }, async (context) => ({
     handled: true,
-    text: await formatPluginList(plugins, t, scopeId)
+    text: await formatPluginList(plugins, context.t, context.targets?.scope?.id ?? context.scopeId)
   }));
 
   router.register('plugin', 'registry', {
@@ -175,15 +186,17 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 20,
-      usage: '/plugin enable plugin.id',
+      usage: '/plugin enable plugin.id [scopeId|--scope scopeId]',
       descriptionKey: 'core.help.description.pluginEnable'
-    }
-  }, async ({ command, message, scopeId, t }) => {
-    const pluginId = command.args[0];
+    },
+    targets: [PLUGIN_TARGET, SCOPE_AT_POSITION_1]
+  }, async (context) => {
+    const { t } = context;
+    const pluginId = pluginTargetId(context);
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageEnable') };
     }
-    const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
+    const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     await plugins.setEnabled(pluginId, effectiveScopeId, true);
     return { handled: true, text: t('core.plugin.enabled', { pluginId, scopeId: effectiveScopeId }) };
   });
@@ -197,15 +210,17 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 30,
-      usage: '/plugin disable plugin.id',
+      usage: '/plugin disable plugin.id [scopeId|--scope scopeId]',
       descriptionKey: 'core.help.description.pluginDisable'
-    }
-  }, async ({ command, message, scopeId, t }) => {
-    const pluginId = command.args[0];
+    },
+    targets: [PLUGIN_TARGET, SCOPE_AT_POSITION_1]
+  }, async (context) => {
+    const { t } = context;
+    const pluginId = pluginTargetId(context);
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageDisable') };
     }
-    const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
+    const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     await plugins.setEnabled(pluginId, effectiveScopeId, false);
     return { handled: true, text: t('core.plugin.disabled', { pluginId, scopeId: effectiveScopeId }) };
   });
@@ -219,16 +234,22 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 40,
-      usage: '/plugin config plugin.id key=value ...',
+      usage: '/plugin config plugin.id [--scope scopeId] key=value ...',
       descriptionKey: 'core.help.description.pluginConfig'
-    }
-  }, async ({ command, message, scopeId, t }) => {
-    const pluginId = command.args[0];
+    },
+    targets: [PLUGIN_TARGET, SCOPE_FLAG_TARGET]
+  }, async (context) => {
+    const { t } = context;
+    const pluginId = pluginTargetId(context);
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageConfig') };
     }
-    const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
-    await plugins.configure(pluginId, effectiveScopeId, parseKeyValueArgs(command.args.slice(1)));
+    const configPatch = parseKeyValueArgs(pluginRestArgs(context));
+    if (Object.keys(configPatch).length === 0) {
+      return { handled: true, text: t('core.plugin.usageConfig') };
+    }
+    const effectiveScopeId = await effectivePluginScopeId(context, permissions);
+    await plugins.configure(pluginId, effectiveScopeId, configPatch);
     return { handled: true, text: t('core.plugin.configured', { pluginId, scopeId: effectiveScopeId }) };
   });
 
@@ -242,16 +263,18 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 45,
-      usage: '/plugin config-unset plugin.id key',
+      usage: '/plugin config-unset plugin.id [--scope scopeId] key',
       descriptionKey: 'core.help.description.pluginConfigUnset'
-    }
-  }, async ({ command, message, scopeId, t }) => {
-    const pluginId = command.args[0];
-    const key = command.args[1];
+    },
+    targets: [PLUGIN_TARGET, SCOPE_FLAG_TARGET]
+  }, async (context) => {
+    const { message, t } = context;
+    const pluginId = pluginTargetId(context);
+    const key = pluginRestArgs(context)[0];
     if (!pluginId || !key) {
       return { handled: true, text: t('core.plugin.usageConfigUnset') };
     }
-    const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
+    const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     const result = await plugins.unsetConfig(pluginId, effectiveScopeId, key, message.senderWid);
     return { handled: true, text: formatPluginConfigMutation(result, t) };
   });
@@ -266,15 +289,17 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 46,
-      usage: '/plugin config-reset plugin.id',
+      usage: '/plugin config-reset plugin.id [scopeId|--scope scopeId]',
       descriptionKey: 'core.help.description.pluginConfigReset'
-    }
-  }, async ({ command, message, scopeId, t }) => {
-    const pluginId = command.args[0];
+    },
+    targets: [PLUGIN_TARGET, SCOPE_AT_POSITION_1]
+  }, async (context) => {
+    const { message, t } = context;
+    const pluginId = pluginTargetId(context);
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageConfigReset') };
     }
-    const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
+    const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     const result = await plugins.resetConfig(pluginId, effectiveScopeId, message.senderWid);
     return { handled: true, text: formatPluginConfigMutation(result, t) };
   });
@@ -285,15 +310,17 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 50,
-      usage: '/plugin status plugin.id',
+      usage: '/plugin status plugin.id [scopeId|--scope scopeId]',
       descriptionKey: 'core.help.description.pluginStatus'
-    }
-  }, async ({ command, message, scopeId, t }) => {
-    const pluginId = command.args[0];
+    },
+    targets: [PLUGIN_TARGET, SCOPE_AT_POSITION_1]
+  }, async (context) => {
+    const { t } = context;
+    const pluginId = pluginTargetId(context);
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageStatus') };
     }
-    const effectiveScopeId = scopeId ?? (await permissions.ensureGlobalScope(message.senderWid));
+    const effectiveScopeId = await effectivePluginScopeId(context, permissions);
     return { handled: true, text: await plugins.status(pluginId, effectiveScopeId) };
   });
 
@@ -404,6 +431,39 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     const pluginId = command.args[0];
     return { handled: true, text: pluginId ? plugins.explain(pluginId) : t('core.plugin.usageExplain') };
   });
+}
+
+function pluginTargetId(context: CommandContext): string | undefined {
+  return context.targets?.plugin?.id ?? context.command.args[0];
+}
+
+function pluginRestArgs(context: CommandContext): string[] {
+  if (context.targets?.plugin || context.targets?.scope) {
+    return context.remainingArgs ?? [];
+  }
+  return stripScopeFlagArgs(context.command.args.slice(1));
+}
+
+async function effectivePluginScopeId(context: CommandContext, permissions: PermissionManager): Promise<string> {
+  return context.targets?.scope?.id
+    ?? context.scopeId
+    ?? await permissions.ensureGlobalScope(context.message.senderWid);
+}
+
+function stripScopeFlagArgs(args: string[]): string[] {
+  const stripped: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? '';
+    if (arg === '--scope' || arg === '--scope-id') {
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--scope=') || arg.startsWith('--scope-id=')) {
+      continue;
+    }
+    stripped.push(arg);
+  }
+  return stripped;
 }
 
 async function formatPluginList(plugins: PluginManager, t: TranslateFn, scopeId?: string | undefined): Promise<string> {

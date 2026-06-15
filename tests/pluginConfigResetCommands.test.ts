@@ -49,8 +49,8 @@ describe('plugin config reset commands', () => {
       accessPlanes: []
     }, testTranslator()).join('\n');
 
-    expect(adminHelp).toContain('/plugin config-unset plugin.id key - Unset plugin config. [dangerous]');
-    expect(adminHelp).toContain('/plugin config-reset plugin.id - Reset plugin config. [dangerous]');
+    expect(adminHelp).toContain('/plugin config-unset plugin.id [--scope scopeId] key - Unset plugin config. [dangerous]');
+    expect(adminHelp).toContain('/plugin config-reset plugin.id [scopeId|--scope scopeId] - Reset plugin config. [dangerous]');
     expect(contactHelp).not.toContain('/plugin config-unset');
     expect(contactHelp).not.toContain('/plugin config-reset');
   });
@@ -80,10 +80,10 @@ describe('plugin config reset commands', () => {
     const router = pluginRouter({ unsetConfig });
 
     await expect(route(router, '/plugin config-unset')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Usage: /plugin config-unset plugin.id key' }
+      response: { kind: 'text', text: 'Usage: /plugin config-unset plugin.id [--scope scopeId] key' }
     });
     await expect(route(router, '/plugin config-unset example.plugin')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Usage: /plugin config-unset plugin.id key' }
+      response: { kind: 'text', text: 'Usage: /plugin config-unset plugin.id [--scope scopeId] key' }
     });
 
     unsetConfig.mockResolvedValueOnce({ kind: 'unknown-plugin', pluginId: 'missing.plugin' });
@@ -137,6 +137,51 @@ describe('plugin config reset commands', () => {
     expect(unsetConfig).toHaveBeenLastCalledWith('example.plugin', 'scope-global', 'apiKey', 'admin@c.us');
   });
 
+  it('uses explicit scope targets for plugin config mutations', async () => {
+    const unsetConfig = vi.fn(async (): Promise<PluginConfigMutationResult> => ({
+      kind: 'updated',
+      pluginId: 'example.plugin',
+      scopeId: 'scope-explicit',
+      removedKeys: 1,
+      removedKey: 'apiKey'
+    }));
+    const router = new CommandRouter({
+      authorize: async () => ({
+        allowed: true,
+        scopeId: 'scope-explicit',
+        targets: {
+          plugin: { kind: 'plugin', name: 'plugin', id: 'example.plugin', source: 'position' },
+          scope: { kind: 'scope', name: 'scope', id: 'scope-explicit', source: 'flag' }
+        },
+        remainingArgs: ['apiKey']
+      })
+    } as never);
+    const ensureGlobalScope = vi.fn(async () => 'scope-global');
+    registerPluginCommands(router, {
+      listManifests: vi.fn(() => [TEST_MANIFEST]),
+      unsetConfig
+    } as unknown as PluginManager, { ensureGlobalScope } as unknown as PermissionManager);
+
+    await expect(route(router, '/plugin config-unset example.plugin --scope scope-explicit apiKey')).resolves.toMatchObject({
+      response: {
+        kind: 'text',
+        text: 'Removed explicit config override apiKey for example.plugin in scope scope-explicit. It now falls back to inherited or default config.'
+      }
+    });
+    expect(unsetConfig).toHaveBeenCalledWith('example.plugin', 'scope-explicit', 'apiKey', 'admin@c.us');
+    expect(ensureGlobalScope).not.toHaveBeenCalled();
+  });
+
+  it('rejects empty plugin config patches without writing', async () => {
+    const configure = vi.fn();
+    const router = pluginRouter({ configure });
+
+    await expect(route(router, '/plugin config example.plugin')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Usage: /plugin config plugin.id [--scope scopeId] key=value ...' }
+    });
+    expect(configure).not.toHaveBeenCalled();
+  });
+
   it('validates and formats config-reset command outcomes', async () => {
     const resetConfig = vi.fn(async (): Promise<PluginConfigMutationResult> => ({
       kind: 'updated',
@@ -147,7 +192,7 @@ describe('plugin config reset commands', () => {
     const router = pluginRouter({ resetConfig });
 
     await expect(route(router, '/plugin config-reset')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Usage: /plugin config-reset plugin.id' }
+      response: { kind: 'text', text: 'Usage: /plugin config-reset plugin.id [scopeId|--scope scopeId]' }
     });
 
     resetConfig.mockResolvedValueOnce({ kind: 'unknown-plugin', pluginId: 'missing.plugin' });
