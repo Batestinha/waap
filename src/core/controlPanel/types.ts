@@ -171,7 +171,16 @@ export interface PanelCommandSummary {
   usage?: string | undefined;
   familyKey?: string | undefined;
   descriptionKey?: string | undefined;
+  panelStatus: PanelCommandSurfaceStatus;
+  panelActionIds: string[];
 }
+
+export type PanelCommandSurfaceStatus =
+  | 'implemented'
+  | 'read_only'
+  | 'runtime_bridge_required'
+  | 'missing'
+  | 'intentionally_excluded';
 
 export interface ControlPanelManifest {
   generatedAt: string;
@@ -193,6 +202,26 @@ export interface ControlPanelModuleManifest {
   navOrder: number;
   permissions: string[];
   pages: ControlPanelPageDescriptor[];
+  actions?: ControlPanelActionDescriptor[] | undefined;
+}
+
+export interface ControlPanelActionDescriptor {
+  id: string;
+  title: string;
+  description: string;
+  domain: string;
+  apiPath: string;
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  commands?: string[] | undefined;
+  mutation: 'none' | 'cache' | 'durable';
+  dangerous?: boolean | undefined;
+  permission?: string | undefined;
+  runtime: 'panel' | 'bot' | 'process';
+  status: 'implemented' | 'runtime_bridge_required';
+  confirmation?: {
+    required: boolean;
+    phrase?: string | undefined;
+  } | undefined;
 }
 
 export interface ControlPanelPageDescriptor {

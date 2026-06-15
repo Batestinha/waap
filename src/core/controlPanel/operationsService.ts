@@ -2,9 +2,12 @@ import {
   EnrollmentStatus,
   ManagementMode,
   OutboxStatus,
+  PermissionEffect,
   PluginInstallationStatus,
+  ScopeKind,
   type PrismaClient
 } from '@prisma/client';
+import { z } from 'zod';
 import { prisma } from '../../db/prisma';
 import { CommandRouter } from '../../router/commandRouter';
 import { registerHelpCommand } from '../../router/help';
@@ -28,13 +31,16 @@ import { registerPluginCommands } from '../../platform/plugins/manager/commands'
 import { pluginManagerOptionsFromConfig } from '../../platform/plugins/manager/pluginConfig';
 import { BUNDLED_PLUGINS } from '../../platform/plugins/registry';
 import { I18nService, registerLanguageCommands } from '../i18n';
+import type { LanguagePackScope, LocalePreferenceSubjectKind } from '../i18n';
 import { BotSettingsService } from '../botSettings';
 import { ChatArchiveService } from '../chatArchive';
 import { DecisionPollManager } from '../decisionPolls/decisionPollManager';
 import { loadConfig, type AppConfig } from '../../config';
-import type { PanelCommandSummary, PanelDatabaseStatus, PanelOverview } from './types';
+import type { PanelCommandSummary, PanelCommandSurfaceStatus, PanelDatabaseStatus, PanelOverview } from './types';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { PluginStoreService } from './pluginStoreService';
+import { PANEL_ACTIONS, panelActionsByCommand } from './actionDefinitions';
+import { validatePluginManifest } from '../../platform/plugins/manifest';
 
 const REQUIRED_PANEL_TABLES = [
   'GroupRegistry',
@@ -47,6 +53,127 @@ const REQUIRED_PANEL_TABLES = [
   'LanguagePackInstallation',
   'WaMessageSearchDocument'
 ] as const;
+
+const CONTROL_PANEL_ACTOR_WID = 'control-panel@system';
+
+const actionEnvelopeSchema = z.object({
+  confirm: z.boolean().optional()
+}).passthrough();
+
+const groupChatIdSchema = z.string()
+  .trim()
+  .regex(/^[^\s@]+@g\.us$/i)
+  .transform((value) => value.toLowerCase());
+
+const languageScopeSchema = z.object({
+  kind: z.enum(['GLOBAL', 'SCOPE', 'GROUP', 'IDENTITY']),
+  subjectId: z.string().min(1)
+});
+
+const optionalScopeIdSchema = z.object({
+  scopeId: z.string().min(1).optional()
+});
+
+const actionSchemas = {
+  groupStatus: z.object({ chatId: groupChatIdSchema }),
+  groupNewScope: z.object({ kind: z.nativeEnum(ScopeKind), name: z.string().trim().min(1) }),
+  groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
+  groupMode: z.object({ chatId: groupChatIdSchema, mode: z.nativeEnum(ManagementMode) }),
+  groupChat: z.object({ chatId: groupChatIdSchema }),
+  groupCommunityInherit: z.object({ chatId: groupChatIdSchema, enabled: z.boolean() }),
+  groupCommunityMap: z.object({ chatId: groupChatIdSchema, scopeId: z.string().min(1) }),
+  permissionRole: z.object({
+    targetWid: z.string().trim().min(1),
+    roleName: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional()
+  }),
+  permissionOverride: z.object({
+    targetWid: z.string().trim().min(1),
+    action: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional(),
+    reason: z.string().trim().min(1).optional()
+  }),
+  permissionEffective: z.object({
+    targetWid: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional()
+  }),
+  permissionWhoCan: z.object({
+    action: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional()
+  }),
+  permissionWhy: z.object({
+    actorWid: z.string().trim().min(1),
+    action: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional(),
+    targetWid: z.string().trim().min(1).optional()
+  }),
+  auditRecent: z.object({
+    action: z.string().trim().min(1).optional(),
+    limit: z.number().int().positive().optional()
+  }),
+  auditSearch: z.object({
+    action: z.string().trim().min(1),
+    actorWid: z.string().trim().min(1).optional(),
+    target: z.string().trim().min(1).optional(),
+    since: z.string().datetime().optional(),
+    until: z.string().datetime().optional(),
+    limit: z.number().int().positive().optional()
+  }),
+  auditShow: z.object({ id: z.string().trim().min(1) }),
+  outboxList: z.object({
+    status: z.nativeEnum(OutboxStatus).optional(),
+    limit: z.number().int().positive().optional()
+  }),
+  outboxShow: z.object({ id: z.string().trim().min(1) }),
+  languageSource: z.object({ sourcePath: z.string().trim().min(1) }),
+  languageInstall: z.object({
+    sourcePath: z.string().trim().min(1),
+    scope: languageScopeSchema.optional()
+  }),
+  languageLocaleScope: z.object({
+    locale: z.string().trim().min(1),
+    scope: languageScopeSchema.optional()
+  }),
+  languageSet: z.object({
+    subjectKind: z.enum(['GLOBAL', 'SCOPE', 'GROUP', 'IDENTITY']),
+    subjectId: z.string().trim().min(1),
+    locale: z.string().trim().min(1)
+  }),
+  languageReload: z.object({ locale: z.string().trim().min(1).optional() }),
+  pluginId: z.object({ pluginId: z.string().trim().min(1) }),
+  pluginVersion: z.object({
+    pluginId: z.string().trim().min(1),
+    version: z.string().trim().min(1).optional()
+  }),
+  pluginRemove: z.object({
+    pluginId: z.string().trim().min(1),
+    force: z.boolean().optional()
+  }),
+  pluginSource: z.object({
+    sourceKind: z.string().trim().min(1),
+    sourceUri: z.string().trim().min(1),
+    trustLevel: z.enum(['VERIFIED', 'LOCAL_DEV', 'UNSAFE']).optional()
+  }),
+  pluginScope: z.object({
+    pluginId: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1)
+  }),
+  pluginConfig: z.object({
+    pluginId: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1),
+    config: z.unknown().default({})
+  }),
+  pluginConfigUnset: z.object({
+    pluginId: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1),
+    key: z.string().trim().min(1)
+  }),
+  pluginTrust: z.object({
+    pluginId: z.string().trim().min(1),
+    trustLevel: z.enum(['VERIFIED', 'LOCAL_DEV', 'UNSAFE'])
+  }),
+  pluginReload: z.object({ pluginId: z.string().trim().min(1).optional() })
+};
 
 export class ControlPanelOperationsService {
   private readonly groups: GroupManager;
@@ -296,6 +423,294 @@ export class ControlPanelOperationsService {
     return this.pluginStore.configure(input.pluginId, input.scopeId, input.config ?? {});
   }
 
+  async executePanelAction(actionId: string, body: unknown) {
+    const action = PANEL_ACTIONS.find((entry) => entry.id === actionId);
+    if (!action) {
+      throw httpError(404, `Unknown panel action: ${actionId}`);
+    }
+    if (action.status === 'runtime_bridge_required') {
+      throw httpError(501, `Panel action ${actionId} requires the bot runtime bridge.`);
+    }
+
+    const envelope = actionEnvelopeSchema.parse(body ?? {});
+    if (action.dangerous && envelope.confirm !== true) {
+      throw httpError(409, `Panel action ${actionId} requires confirm=true.`);
+    }
+
+    const result = await this.executeImplementedPanelAction(actionId, body ?? {});
+    if (action.mutation !== 'none') {
+      await this.auditPanelAction(actionId, body);
+    }
+    return {
+      ok: true,
+      actionId,
+      result
+    };
+  }
+
+  private async executeImplementedPanelAction(actionId: string, body: unknown): Promise<unknown> {
+    switch (actionId) {
+      case 'group.list':
+        return this.groupsList(z.object({ filter: z.string().optional() }).parse(body).filter);
+      case 'group.status': {
+        const input = actionSchemas.groupStatus.parse(body);
+        return this.groups.getGroupStatus(input.chatId);
+      }
+      case 'group.ignored':
+        return this.groups.listIgnoredGroups();
+      case 'group.newScope': {
+        const input = actionSchemas.groupNewScope.parse(body);
+        const scopeId = await this.groups.newScope(CONTROL_PANEL_ACTOR_WID, input.kind, input.name);
+        return { scopeId };
+      }
+      case 'group.attach': {
+        const input = actionSchemas.groupScopeLink.parse(body);
+        await this.groups.attach(input.scopeId, input.chatId);
+        return { scopeId: input.scopeId, chatId: input.chatId, attached: true };
+      }
+      case 'group.detach': {
+        const input = actionSchemas.groupScopeLink.parse(body);
+        const count = await this.groups.detach(input.scopeId, input.chatId);
+        return { scopeId: input.scopeId, chatId: input.chatId, count };
+      }
+      case 'group.mode': {
+        const input = actionSchemas.groupMode.parse(body);
+        await this.groups.setMode(input.chatId, input.mode);
+        return { chatId: input.chatId, mode: input.mode };
+      }
+      case 'group.leave': {
+        const input = actionSchemas.groupChat.parse(body);
+        await this.groups.markLeft(input.chatId);
+        return { chatId: input.chatId, status: EnrollmentStatus.LEFT };
+      }
+      case 'group.restore':
+        return this.groups.restoreGroup(actionSchemas.groupChat.parse(body).chatId, CONTROL_PANEL_ACTOR_WID);
+      case 'group.ignore':
+        return this.groups.ignoreGroup(actionSchemas.groupChat.parse(body).chatId, CONTROL_PANEL_ACTOR_WID);
+      case 'group.unignore':
+        return this.groups.unignoreGroup(actionSchemas.groupChat.parse(body).chatId, CONTROL_PANEL_ACTOR_WID);
+      case 'group.communityPolicy':
+        return this.groups.getCommunityInheritancePolicy(actionSchemas.groupChat.parse(body).chatId);
+      case 'group.communityInherit': {
+        const input = actionSchemas.groupCommunityInherit.parse(body);
+        return this.groups.setCommunityInheritanceEnabled(input.chatId, input.enabled, CONTROL_PANEL_ACTOR_WID);
+      }
+      case 'group.communityMap': {
+        const input = actionSchemas.groupCommunityMap.parse(body);
+        return this.groups.mapCommunityInheritanceScope(input.chatId, input.scopeId, CONTROL_PANEL_ACTOR_WID);
+      }
+
+      case 'scope.list':
+        return this.scopesList();
+      case 'scope.show':
+        return this.scopes.buildTree(z.object({ scopeId: z.string().min(1) }).parse(body).scopeId);
+      case 'scope.tree':
+        return this.scopeTree(optionalScopeIdSchema.parse(body).scopeId);
+
+      case 'permission.roles':
+        await this.permissions.seedDefaults();
+        return this.permissions.listRoles();
+      case 'permission.assignments':
+        return (await this.permissionsView(z.object({ filter: z.string().optional() }).parse(body).filter)).assignments;
+      case 'permission.overrides':
+        return (await this.permissionsView(z.object({ filter: z.string().optional() }).parse(body).filter)).overrides;
+      case 'permission.grant': {
+        const input = actionSchemas.permissionRole.parse(body);
+        await this.permissions.grantRole({ actorWid: CONTROL_PANEL_ACTOR_WID, ...input });
+        return { ok: true, targetWid: input.targetWid, roleName: input.roleName, scopeId: input.scopeId };
+      }
+      case 'permission.revoke': {
+        const input = actionSchemas.permissionRole.parse(body);
+        const count = await this.permissions.revokeRole({ actorWid: CONTROL_PANEL_ACTOR_WID, ...input });
+        return { ok: true, targetWid: input.targetWid, roleName: input.roleName, scopeId: input.scopeId, count };
+      }
+      case 'permission.allow': {
+        const input = actionSchemas.permissionOverride.parse(body);
+        return this.permissions.setOverride({
+          actorWid: CONTROL_PANEL_ACTOR_WID,
+          targetWid: input.targetWid,
+          action: input.action,
+          effect: PermissionEffect.ALLOW,
+          ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+          ...(input.reason ? { reason: input.reason } : {})
+        });
+      }
+      case 'permission.deny': {
+        const input = actionSchemas.permissionOverride.parse(body);
+        return this.permissions.setOverride({
+          actorWid: CONTROL_PANEL_ACTOR_WID,
+          targetWid: input.targetWid,
+          action: input.action,
+          effect: PermissionEffect.DENY,
+          ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+          ...(input.reason ? { reason: input.reason } : {})
+        });
+      }
+      case 'permission.clearOverride': {
+        const input = actionSchemas.permissionOverride.parse(body);
+        return this.permissions.clearOverride({
+          actorWid: CONTROL_PANEL_ACTOR_WID,
+          targetWid: input.targetWid,
+          action: input.action,
+          ...(input.scopeId ? { scopeId: input.scopeId } : {})
+        });
+      }
+      case 'permission.effective': {
+        const input = actionSchemas.permissionEffective.parse(body);
+        return this.permissions.effectivePermissions(input.targetWid, input.scopeId);
+      }
+      case 'permission.matrix':
+        await this.permissions.seedDefaults();
+        return { text: await this.permissions.permissionMatrix() };
+      case 'permission.whoCan': {
+        const input = actionSchemas.permissionWhoCan.parse(body);
+        return this.permissions.whoCan(input.action, input.scopeId);
+      }
+      case 'permission.why':
+      case 'permission.simulate': {
+        const input = actionSchemas.permissionWhy.parse(body);
+        return {
+          text: await this.permissions.why(input.actorWid, input.action, input.scopeId, input.targetWid)
+        };
+      }
+
+      case 'audit.recent':
+        return this.auditRecent(actionSchemas.auditRecent.parse(body));
+      case 'audit.search': {
+        const input = actionSchemas.auditSearch.parse(body);
+        return this.audit.searchAuditEvents({
+          action: input.action,
+          ...(input.actorWid ? { actorWid: input.actorWid } : {}),
+          ...(input.target ? { target: input.target } : {}),
+          ...(input.since ? { since: new Date(input.since) } : {}),
+          ...(input.until ? { until: new Date(input.until) } : {}),
+          limit: boundedLimit(input.limit, 50, 200)
+        });
+      }
+      case 'audit.show':
+        return this.audit.getAuditEvent(actionSchemas.auditShow.parse(body).id);
+
+      case 'outbox.list':
+        return this.outbox(actionSchemas.outboxList.parse(body));
+      case 'outbox.show':
+        return this.ops.getOutbox(actionSchemas.outboxShow.parse(body).id);
+      case 'outbox.retry':
+        return new OutboxService(this.db).retryOutboxMessage({
+          id: actionSchemas.outboxShow.parse(body).id,
+          actorWid: CONTROL_PANEL_ACTOR_WID
+        });
+
+      case 'language.list':
+        return this.languagePacks();
+      case 'language.validate':
+        return new I18nService({ db: this.db }).validateDirectory(actionSchemas.languageSource.parse(body).sourcePath);
+      case 'language.install': {
+        const input = actionSchemas.languageInstall.parse(body);
+        return new I18nService({ db: this.db }).installFromDirectory(input.sourcePath, languageScope(input.scope));
+      }
+      case 'language.enable': {
+        const input = actionSchemas.languageLocaleScope.parse(body);
+        const count = await new I18nService({ db: this.db }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
+        return { locale: input.locale, count, enabled: true };
+      }
+      case 'language.disable': {
+        const input = actionSchemas.languageLocaleScope.parse(body);
+        const count = await new I18nService({ db: this.db }).setPackLocaleEnabled(input.locale, false, languageScope(input.scope));
+        return { locale: input.locale, count, enabled: false };
+      }
+      case 'language.uninstall': {
+        const input = actionSchemas.languageLocaleScope.parse(body);
+        return new I18nService({ db: this.db }).uninstallLanguagePack({
+          locale: input.locale,
+          scope: languageScope(input.scope),
+          actorWid: CONTROL_PANEL_ACTOR_WID
+        });
+      }
+      case 'language.set': {
+        const input = actionSchemas.languageSet.parse(body);
+        const i18n = new I18nService({ db: this.db });
+        await i18n.loadInstalledLanguagePacks();
+        await i18n.setLocalePreference(input.subjectKind, input.subjectId, input.locale);
+        return { subjectKind: input.subjectKind, subjectId: input.subjectId, locale: input.locale };
+      }
+      case 'language.reload':
+        return new I18nService({ db: this.db }).reloadLanguagePacks({
+          ...actionSchemas.languageReload.parse(body),
+          actorWid: CONTROL_PANEL_ACTOR_WID
+        });
+      case 'language.status': {
+        const i18n = new I18nService({ db: this.db });
+        await i18n.loadInstalledLanguagePacks();
+        return { defaultLocale: i18n.getDefaultLocale(), installedLocales: i18n.installedLocales() };
+      }
+
+      case 'plugin.list':
+      case 'plugin.registry':
+        return this.pluginStoreOverview();
+      case 'plugin.install':
+        return this.installPlugin(actionSchemas.pluginVersion.parse(body));
+      case 'plugin.installSource':
+        return this.sideloadPlugin(actionSchemas.pluginSource.parse(body));
+      case 'plugin.update':
+        return this.updatePlugin(actionSchemas.pluginVersion.parse(body));
+      case 'plugin.remove':
+        return this.removePlugin(actionSchemas.pluginRemove.parse(body));
+      case 'plugin.enable':
+        return this.enablePluginScope(actionSchemas.pluginScope.parse(body));
+      case 'plugin.disable':
+        return this.disablePluginScope(actionSchemas.pluginScope.parse(body));
+      case 'plugin.config':
+        return this.configurePluginScope(actionSchemas.pluginConfig.parse(body));
+      case 'plugin.configUnset': {
+        const input = actionSchemas.pluginConfigUnset.parse(body);
+        return (await this.pluginStore.createPluginManager()).unsetConfig(
+          input.pluginId,
+          input.scopeId,
+          input.key,
+          CONTROL_PANEL_ACTOR_WID
+        );
+      }
+      case 'plugin.configReset': {
+        const input = actionSchemas.pluginScope.parse(body);
+        return (await this.pluginStore.createPluginManager()).resetConfig(
+          input.pluginId,
+          input.scopeId,
+          CONTROL_PANEL_ACTOR_WID
+        );
+      }
+      case 'plugin.status': {
+        const input = actionSchemas.pluginScope.parse(body);
+        return { text: await (await this.pluginStore.createPluginManager()).status(input.pluginId, input.scopeId) };
+      }
+      case 'plugin.verify':
+        return this.verifyPlugin(actionSchemas.pluginId.parse(body));
+      case 'plugin.trust':
+        return this.trustPlugin(actionSchemas.pluginTrust.parse(body));
+      case 'plugin.reload': {
+        const input = actionSchemas.pluginReload.parse(body);
+        return (await this.pluginStore.createPluginManager()).reload(input.pluginId);
+      }
+      case 'plugin.test': {
+        const input = actionSchemas.pluginId.parse(body);
+        const manifest = (await this.pluginStore.createPluginManager())
+          .listManifests()
+          .find((candidate) => candidate.pluginId === input.pluginId);
+        if (!manifest) {
+          return { ok: false, reason: 'unknown-plugin', pluginId: input.pluginId };
+        }
+        validatePluginManifest(manifest);
+        manifest.configSchema.parse({});
+        return { ok: true, pluginId: input.pluginId, version: manifest.version };
+      }
+      case 'plugin.explain': {
+        const input = actionSchemas.pluginId.parse(body);
+        return { text: (await this.pluginStore.createPluginManager()).explain(input.pluginId) };
+      }
+      default:
+        throw httpError(501, `Panel action ${actionId} is not implemented.`);
+    }
+  }
+
   async permissionsView(filter?: string | undefined) {
     const database = await this.databaseStatus();
     if (!database.ok) {
@@ -396,21 +811,75 @@ export class ControlPanelOperationsService {
     registerPluginCommands(router, pluginManager, permissionManager);
     registerLanguageCommands(router, i18n);
 
-    return router.listCommands().map((command) => ({
-      command: `/${command.namespace}${command.subcommand === '*' ? '' : ` ${command.subcommand}`}`,
-      namespace: command.namespace,
-      subcommand: command.subcommand,
-      plane: command.metadata.plane,
-      mutation: command.metadata.mutation,
-      dangerous: command.metadata.dangerous ?? false,
-      permission: command.metadata.permission,
-      requiredAccessPlane: command.metadata.requiredAccessPlane,
-      auditAction: command.metadata.auditAction,
-      usage: command.metadata.help?.usage,
-      familyKey: command.metadata.help?.familyKey,
-      descriptionKey: command.metadata.help?.descriptionKey
-    }));
+    const actionsByCommand = panelActionsByCommand();
+    return router.listCommands().map((command) => {
+      const commandName = `/${command.namespace}${command.subcommand === '*' ? '' : ` ${command.subcommand}`}`;
+      const panelActions = actionsByCommand.get(commandName) ?? [];
+      return {
+        command: commandName,
+        namespace: command.namespace,
+        subcommand: command.subcommand,
+        plane: command.metadata.plane,
+        mutation: command.metadata.mutation,
+        dangerous: command.metadata.dangerous ?? false,
+        permission: command.metadata.permission,
+        requiredAccessPlane: command.metadata.requiredAccessPlane,
+        auditAction: command.metadata.auditAction,
+        usage: command.metadata.help?.usage,
+        familyKey: command.metadata.help?.familyKey,
+        descriptionKey: command.metadata.help?.descriptionKey,
+        panelStatus: panelCommandStatus(command.metadata.plane, command.metadata.mutation, panelActions),
+        panelActionIds: panelActions.map((action) => action.id)
+      };
+    });
   }
+
+  private async auditPanelAction(actionId: string, body: unknown): Promise<void> {
+    const actor = await this.db.waIdentity.upsert({
+      where: { wid: CONTROL_PANEL_ACTOR_WID },
+      create: {
+        wid: CONTROL_PANEL_ACTOR_WID,
+        displayName: 'Control Panel',
+        firstSeenAt: new Date(),
+        lastSeenAt: new Date()
+      },
+      update: { lastSeenAt: new Date() },
+      select: { id: true }
+    });
+    await new PrismaAuditLogger(this.db).record({
+      actorIdentityId: actor.id,
+      action: 'control_panel.action',
+      targetJson: { actionId },
+      metadataJson: {
+        source: 'control-panel',
+        inputKeys: body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : []
+      }
+    });
+  }
+}
+
+function languageScope(scope?: { kind: LocalePreferenceSubjectKind; subjectId: string } | undefined): LanguagePackScope {
+  return scope ?? { kind: 'GLOBAL', subjectId: 'global' };
+}
+
+function panelCommandStatus(
+  plane: string,
+  mutation: string,
+  actions: Array<{ mutation: string; status: string }>
+): PanelCommandSurfaceStatus {
+  if (actions.some((action) => action.status === 'runtime_bridge_required')) {
+    return 'runtime_bridge_required';
+  }
+  if (actions.length > 0) {
+    return mutation === 'none' ? 'read_only' : 'implemented';
+  }
+  return plane === 'bot_admin' ? 'missing' : 'intentionally_excluded';
+}
+
+function httpError(statusCode: number, message: string): Error & { statusCode: number } {
+  const error = new Error(message) as Error & { statusCode: number };
+  error.statusCode = statusCode;
+  return error;
 }
 
 function emptyOverview(database: PanelDatabaseStatus): PanelOverview {

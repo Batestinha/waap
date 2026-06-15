@@ -12,6 +12,10 @@ const authSessionSchema = z.object({
   token: z.string().min(1)
 });
 
+const panelActionParamsSchema = z.object({
+  actionId: z.string().min(1)
+});
+
 export interface ControlPanelServerDeps {
   config: ControlPanelConfig;
   auth: ControlPanelAuth;
@@ -69,6 +73,10 @@ export function createControlPanelServer(deps: ControlPanelServerDeps): FastifyI
     deps.auth.logout(request);
     deps.auth.clearSessionCookie(reply);
     return { ok: true };
+  });
+  server.post('/api/v1/panel/actions/:actionId', async (request) => {
+    const { actionId } = panelActionParamsSchema.parse(request.params);
+    return deps.operations.executePanelAction(actionId, request.body ?? {});
   });
 
   deps.registry.registerRoutes(server, {

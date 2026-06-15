@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { OutboxStatus } from '@prisma/client';
 import type { ControlPanelModule } from './moduleRegistry';
+import { panelActionsForDomain } from './actionDefinitions';
 
 const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
@@ -229,6 +230,7 @@ function groupsModule(): ControlPanelModule {
     navOrder: 30,
     apiPath: '/api/v1/groups',
     renderer: 'groups',
+    actions: panelActionsForDomain('groups'),
     register(server, deps) {
       server.get('/api/v1/groups', async (request) => {
         const query = request.query as { filter?: string | undefined };
@@ -246,6 +248,7 @@ function scopesModule(): ControlPanelModule {
       description: 'Scope hierarchy used by plugins, permissions, and language settings.',
       navOrder: 40,
       permissions: ['panel.read'],
+      actions: panelActionsForDomain('scopes'),
       pages: [{
         id: 'scopes',
         title: 'Scopes',
@@ -276,6 +279,7 @@ function pluginsModule(): ControlPanelModule {
       description: 'Discover, install, trust, configure, and scope-enable local plugin packages.',
       navOrder: 50,
       permissions: ['panel.read', 'plugin.inspect', 'plugin.install', 'plugin.update', 'plugin.remove', 'plugin.trust', 'plugin.enable', 'plugin.configure'],
+      actions: panelActionsForDomain('plugins'),
       pages: [{
         id: 'plugins',
         title: 'Plugins',
@@ -353,6 +357,7 @@ function permissionsModule(): ControlPanelModule {
     apiPath: '/api/v1/permissions',
     renderer: 'permissions',
     permissions: ['panel.read', 'permission.inspect'],
+    actions: panelActionsForDomain('permissions'),
     register(server, deps) {
       server.get('/api/v1/permissions', async (request) => {
         const query = request.query as { filter?: string | undefined };
@@ -371,6 +376,7 @@ function auditModule(): ControlPanelModule {
     apiPath: '/api/v1/audit',
     renderer: 'audit',
     permissions: ['panel.read', 'audit.inspect'],
+    actions: panelActionsForDomain('audit'),
     register(server, deps) {
       server.get('/api/v1/audit', async (request) => {
         const query = request.query as { action?: string | undefined; limit?: string | undefined };
@@ -389,6 +395,7 @@ function outboxModule(): ControlPanelModule {
     apiPath: '/api/v1/outbox',
     renderer: 'outbox',
     permissions: ['panel.read', 'ops.inspect'],
+    actions: panelActionsForDomain('outbox'),
     register(server, deps) {
       server.get('/api/v1/outbox', async (request) => {
         const query = request.query as { status?: string | undefined; limit?: string | undefined };
@@ -423,6 +430,7 @@ function languageModule(): ControlPanelModule {
     navOrder: 100,
     apiPath: '/api/v1/language-packs',
     renderer: 'language',
+    actions: panelActionsForDomain('language'),
     register(server, deps) {
       server.get('/api/v1/language-packs', async () => deps.operations.languagePacks());
     }
@@ -480,6 +488,7 @@ function readOnlyModule(input: {
   renderer: ControlPanelModule['manifest']['pages'][number]['renderer'];
   permissions?: string[] | undefined;
   register: ControlPanelModule['registerRoutes'];
+  actions?: ControlPanelModule['manifest']['actions'] | undefined;
 }): ControlPanelModule {
   return {
     manifest: {
@@ -488,6 +497,7 @@ function readOnlyModule(input: {
       description: input.description,
       navOrder: input.navOrder,
       permissions: input.permissions ?? ['panel.read'],
+      ...(input.actions ? { actions: input.actions } : {}),
       pages: [{
         id: input.id,
         title: input.title,

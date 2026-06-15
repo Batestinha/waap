@@ -78,6 +78,19 @@ describe('control panel', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugins')).toMatchObject({
       apiPath: '/api/v1/plugin-store'
     });
+    const groupActions = manifest.modules.find((module) => module.id === 'groups')?.actions ?? [];
+    expect(groupActions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'group.restore',
+        commands: ['/gm restore'],
+        status: 'implemented'
+      }),
+      expect.objectContaining({
+        id: 'group.discover',
+        commands: ['/gm discover'],
+        status: 'runtime_bridge_required'
+      })
+    ]));
   });
 
   it('serves the panel manifest without an authenticated session', async () => {
@@ -363,6 +376,77 @@ describe('control panel', () => {
 
     expect(response.statusCode).toBe(400);
     expect(operations.trustPlugin).not.toHaveBeenCalled();
+  });
+
+  it('routes generic panel actions through the operations service', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadControlPanelConfig({
+      repoRoot,
+      env: {
+        PANEL_HOST: '127.0.0.1',
+        PANEL_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const operations = {
+      executePanelAction: vi.fn(async (actionId: string, body: unknown) => ({ ok: true, actionId, body }))
+    };
+    const server = createControlPanelServer({
+      config,
+      auth: new ControlPanelAuth(config),
+      registry: new ControlPanelModuleRegistry(createDefaultControlPanelModules()),
+      instances: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/panel/actions/group.restore',
+      payload: { chatId: '123@g.us', confirm: true }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(operations.executePanelAction).toHaveBeenCalledWith('group.restore', {
+      chatId: '123@g.us',
+      confirm: true
+    });
+  });
+
+  it('reports command-to-panel parity status', () => {
+    const inventory = new ControlPanelOperationsService({} as never, {} as never).commandInventory();
+    const byCommand = new Map(inventory.map((command) => [command.command, command]));
+
+    expect(byCommand.get('/gm restore')).toMatchObject({
+      panelStatus: 'implemented',
+      panelActionIds: ['group.restore']
+    });
+    expect(byCommand.get('/gm discover')).toMatchObject({
+      panelStatus: 'runtime_bridge_required',
+      panelActionIds: ['group.discover']
+    });
+    expect(byCommand.get('/ops outbox-retry')).toMatchObject({
+      panelStatus: 'implemented',
+      panelActionIds: ['outbox.retry']
+    });
+    expect(byCommand.get('/language install')).toMatchObject({
+      panelStatus: 'implemented',
+      panelActionIds: ['language.install']
+    });
+    expect(byCommand.get('/om revoke')).toMatchObject({
+      panelStatus: 'missing',
+      panelActionIds: []
+    });
+  });
+
+  it('requires confirmation for dangerous panel actions and reports runtime bridge gaps', async () => {
+    const operations = new ControlPanelOperationsService({} as never, {} as never);
+
+    await expect(operations.executePanelAction('group.newScope', { kind: 'TEAM', name: 'Ops' })).rejects.toMatchObject({
+      statusCode: 409
+    });
+    await expect(operations.executePanelAction('group.discover', {})).rejects.toMatchObject({
+      statusCode: 501
+    });
   });
 });
 
