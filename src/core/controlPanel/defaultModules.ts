@@ -445,6 +445,11 @@ function commandsModule(): ControlPanelModule {
     navOrder: 110,
     apiPath: '/api/v1/commands',
     renderer: 'commands',
+    actions: [
+      ...panelActionsForDomain('owners'),
+      ...panelActionsForDomain('subowners'),
+      ...panelActionsForDomain('accounts')
+    ],
     register(server, deps) {
       server.get('/api/v1/commands', async () => deps.operations.commandInventory());
     }

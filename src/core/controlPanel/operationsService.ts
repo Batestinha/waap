@@ -17,7 +17,7 @@ import { SubownerManager } from '../subownerManager/subownerManager';
 import { registerSubownerCommands } from '../subownerManager/commands';
 import { PermissionManager } from '../permissionManager/permissionManager';
 import { registerPermissionCommands } from '../permissionManager/commands';
-import { AccountManager } from '../accountManager/accountManager';
+import { AccountManager, type AccessPlaneFilter, type KnownTypeFilter } from '../accountManager/accountManager';
 import { registerAccountCommands } from '../accountManager/commands';
 import { GroupManager } from '../groupManager/groupManager';
 import { registerGroupCommands } from '../groupManager/commands';
@@ -41,6 +41,7 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import { PluginStoreService } from './pluginStoreService';
 import { PANEL_ACTIONS, panelActionsByCommand } from './actionDefinitions';
 import { validatePluginManifest } from '../../platform/plugins/manifest';
+import type { TransportAdapter } from '../../wa/transportTypes';
 
 const REQUIRED_PANEL_TABLES = [
   'GroupRegistry',
@@ -82,6 +83,19 @@ const actionSchemas = {
   groupChat: z.object({ chatId: groupChatIdSchema }),
   groupCommunityInherit: z.object({ chatId: groupChatIdSchema, enabled: z.boolean() }),
   groupCommunityMap: z.object({ chatId: groupChatIdSchema, scopeId: z.string().min(1) }),
+  ownerSession: z.object({ sessionId: z.string().trim().min(1) }),
+  ownerTarget: z.object({ targetWid: z.string().trim().min(1) }),
+  subownerAudit: z.object({ limit: z.number().int().positive().optional() }),
+  accountTarget: z.object({
+    wid: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1).optional(),
+    groupId: z.string().trim().min(1).optional()
+  }),
+  accountList: z.object({
+    mode: z.enum(['known-type', 'access-plane']).optional(),
+    value: z.string().trim().min(1).optional(),
+    scopeId: z.string().trim().min(1).optional()
+  }),
   permissionRole: z.object({
     targetWid: z.string().trim().min(1),
     roleName: z.string().trim().min(1),
@@ -179,6 +193,9 @@ export class ControlPanelOperationsService {
   private readonly groups: GroupManager;
   private readonly scopes: ScopeManager;
   private readonly permissions: PermissionManager;
+  private readonly ownerManager: OwnerManager;
+  private readonly subownerManager: SubownerManager;
+  private readonly accountManager: AccountManager;
   private readonly audit: AuditService;
   private readonly ops: OpsService;
   private readonly pluginStore: PluginStoreService;
@@ -192,6 +209,9 @@ export class ControlPanelOperationsService {
     this.groups = new GroupManager(db);
     this.scopes = new ScopeManager(db);
     this.permissions = new PermissionManager(db);
+    this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({ db }));
+    this.subownerManager = new SubownerManager(db);
+    this.accountManager = new AccountManager(db);
     this.audit = new AuditService(db);
     this.ops = new OpsService(db);
     this.pluginStore = new PluginStoreService(db, config);
@@ -498,6 +518,67 @@ export class ControlPanelOperationsService {
       case 'group.communityMap': {
         const input = actionSchemas.groupCommunityMap.parse(body);
         return this.groups.mapCommunityInheritanceScope(input.chatId, input.scopeId, CONTROL_PANEL_ACTOR_WID);
+      }
+
+      case 'owner.unblock': {
+        const input = actionSchemas.ownerTarget.parse(body);
+        return { unblocked: await this.ownerManager.unblockNewOwnerRequester(await this.boundOwnerWid(), input.targetWid) };
+      }
+      case 'owner.list':
+        return this.ownerManager.listOwnerState();
+      case 'owner.revoke': {
+        const input = actionSchemas.ownerTarget.parse(body);
+        return { revoked: await this.ownerManager.revokeSubownerByOwner(await this.boundOwnerWid(), input.targetWid) };
+      }
+      case 'subowner.list':
+        return this.subownerManager.listSubowners();
+      case 'subowner.revoke': {
+        const input = actionSchemas.ownerTarget.parse(body);
+        return { revoked: await this.ownerManager.revokeSubownerByOwner(await this.boundOwnerWid(), input.targetWid) };
+      }
+      case 'subowner.audit':
+        return this.subownerManager.recentAudit(boundedLimit(actionSchemas.subownerAudit.parse(body).limit, 10, 100));
+      case 'account.inspect': {
+        const input = actionSchemas.accountTarget.parse(body);
+        return this.accountManager.profile({
+          wid: input.wid,
+          transport: this.cachedContactTransport(),
+          ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+          ...(input.groupId ? { groupId: input.groupId } : {})
+        });
+      }
+      case 'account.sources': {
+        const input = actionSchemas.accountTarget.parse(body);
+        return this.accountManager.sourceLines(input.wid);
+      }
+      case 'account.explain': {
+        const input = actionSchemas.accountTarget.parse(body);
+        return {
+          text: await this.accountManager.explain({
+            wid: input.wid,
+            transport: this.cachedContactTransport(),
+            ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+            ...(input.groupId ? { groupId: input.groupId } : {})
+          })
+        };
+      }
+      case 'account.list': {
+        const input = actionSchemas.accountList.parse(body);
+        if (!input.mode) {
+          return this.accountManager.listKnownAccounts(this.cachedContactTransport());
+        }
+        if (input.mode === 'known-type') {
+          const value = parseKnownType(input.value);
+          if (!value) {
+            throw httpError(400, 'Expected value to be one of bot_admin, bot_group, or bot_contact.');
+          }
+          return this.accountManager.listKnownType(value, this.cachedContactTransport());
+        }
+        const accessPlane = parseAccessPlane(input.value);
+        if (!accessPlane) {
+          throw httpError(400, 'Expected value to be one of bot_admin, group_admin, or group_member.');
+        }
+        return this.accountManager.listAccessPlane(accessPlane, input.scopeId);
       }
 
       case 'scope.list':
@@ -856,10 +937,48 @@ export class ControlPanelOperationsService {
       }
     });
   }
+
+  private async boundOwnerWid(): Promise<string> {
+    const ownerWid = await this.ownerManager.getOwnerWid();
+    if (!ownerWid) {
+      throw httpError(409, 'No bound owner is available for this panel action.');
+    }
+    return ownerWid;
+  }
+
+  private cachedContactTransport(): TransportAdapter {
+    return {
+      getKnownContacts: async () => {
+        const contacts = await this.db.waContactSnapshot.findMany({
+          where: { active: true },
+          select: { wid: true, displayName: true },
+          orderBy: { wid: 'asc' }
+        });
+        return contacts.map((contact) => ({
+          wid: contact.wid,
+          ...(contact.displayName ? { displayName: contact.displayName } : {})
+        }));
+      },
+      isKnownContact: async (wid: string) => Boolean(
+        await this.db.waContactSnapshot.findFirst({
+          where: { wid, active: true },
+          select: { wid: true }
+        })
+      )
+    } as TransportAdapter;
+  }
 }
 
 function languageScope(scope?: { kind: LocalePreferenceSubjectKind; subjectId: string } | undefined): LanguagePackScope {
   return scope ?? { kind: 'GLOBAL', subjectId: 'global' };
+}
+
+function parseKnownType(value: string | undefined): KnownTypeFilter | undefined {
+  return value === 'bot_admin' || value === 'bot_group' || value === 'bot_contact' ? value : undefined;
+}
+
+function parseAccessPlane(value: string | undefined): AccessPlaneFilter | undefined {
+  return value === 'bot_admin' || value === 'group_admin' || value === 'group_member' ? value : undefined;
 }
 
 function panelCommandStatus(

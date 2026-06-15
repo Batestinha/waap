@@ -433,8 +433,24 @@ describe('control panel', () => {
       panelActionIds: ['language.install']
     });
     expect(byCommand.get('/om revoke')).toMatchObject({
-      panelStatus: 'missing',
-      panelActionIds: []
+      panelStatus: 'implemented',
+      panelActionIds: ['owner.revoke']
+    });
+    expect(byCommand.get('/om accept')).toMatchObject({
+      panelStatus: 'runtime_bridge_required',
+      panelActionIds: ['owner.accept']
+    });
+    expect(byCommand.get('/so revoke')).toMatchObject({
+      panelStatus: 'implemented',
+      panelActionIds: ['subowner.revoke']
+    });
+    expect(byCommand.get('/am inspect')).toMatchObject({
+      panelStatus: 'read_only',
+      panelActionIds: ['account.inspect']
+    });
+    expect(byCommand.get('/am refresh-contacts')).toMatchObject({
+      panelStatus: 'runtime_bridge_required',
+      panelActionIds: ['account.refreshContacts']
     });
   });
 

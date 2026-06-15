@@ -206,6 +206,118 @@ export const PANEL_ACTIONS: ControlPanelActionDescriptor[] = [
     confirmation: { required: true }
   }),
 
+  ...([
+    ['owner.accept', '/om accept', 'Accept a pending owner onboarding session.'],
+    ['owner.refuse', '/om refuse', 'Refuse a pending owner onboarding session.'],
+    ['owner.block', '/om block', 'Block a pending owner onboarding requester.']
+  ] as const).map(([id, command, description]) => action({
+    id,
+    title: command.replace('/om ', ''),
+    description,
+    domain: 'owners',
+    commands: [command],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'runtime_bridge_required',
+    confirmation: { required: true }
+  })),
+  action({
+    id: 'owner.unblock',
+    title: 'Unblock requester',
+    description: 'Unblock an owner onboarding requester.',
+    domain: 'owners',
+    commands: ['/om unblock'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'panel',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'owner.list',
+    title: 'Owner state',
+    description: 'Read owner, subowner, onboarding session, and block state.',
+    domain: 'owners',
+    commands: ['/om list'],
+    mutation: 'none',
+    runtime: 'panel',
+    status: 'implemented'
+  }),
+  action({
+    id: 'owner.revoke',
+    title: 'Revoke subowner as owner',
+    description: 'Revoke an active subowner using bound-owner authority.',
+    domain: 'owners',
+    commands: ['/om revoke'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'panel',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+
+  action({
+    id: 'subowner.list',
+    title: 'List subowners',
+    description: 'Read active subowners.',
+    domain: 'subowners',
+    commands: ['/so list'],
+    mutation: 'none',
+    runtime: 'panel',
+    status: 'implemented'
+  }),
+  action({
+    id: 'subowner.revoke',
+    title: 'Revoke subowner',
+    description: 'Revoke an active subowner.',
+    domain: 'subowners',
+    commands: ['/so revoke'],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'panel',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'subowner.audit',
+    title: 'Subowner audit',
+    description: 'Read recent subowner audit events.',
+    domain: 'subowners',
+    commands: ['/so audit'],
+    mutation: 'none',
+    runtime: 'panel',
+    status: 'implemented'
+  }),
+
+  ...([
+    ['account.inspect', '/am inspect', 'Read one account access profile.'],
+    ['account.sources', '/am sources', 'Read access source lines for an account.'],
+    ['account.explain', '/am explain', 'Explain an account access profile.'],
+    ['account.list', '/am list', 'Read account inventory from cached state.']
+  ] as const).map(([id, command, description]) => action({
+    id,
+    title: command.replace('/am ', ''),
+    description,
+    domain: 'accounts',
+    commands: [command],
+    mutation: 'none',
+    permission: 'permission.inspect',
+    runtime: 'panel',
+    status: 'implemented'
+  })),
+  action({
+    id: 'account.refreshContacts',
+    title: 'Refresh contacts',
+    description: 'Refresh contact inventory from the live WhatsApp runtime.',
+    domain: 'accounts',
+    commands: ['/am refresh-contacts'],
+    mutation: 'cache',
+    permission: 'permission.inspect',
+    runtime: 'bot',
+    status: 'runtime_bridge_required'
+  }),
+
   action({
     id: 'scope.list',
     title: 'List scopes',
