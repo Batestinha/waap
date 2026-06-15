@@ -14,13 +14,16 @@ import type {
 } from './permissionManager';
 
 const MAX_PERMISSION_INSPECTION_LINES = 80;
+const IDENTITY_TARGET: CommandTargetSpec = { kind: 'identity', mention: true, position: 0 };
 const PERMISSION_ACTION_TARGET: CommandTargetSpec = { kind: 'permission', position: 0 };
+const ROLE_TARGET: CommandTargetSpec = { kind: 'role', position: 1 };
 const SCOPE_FLAG_TARGET: CommandTargetSpec = {
   kind: 'scope',
   flag: ['scope', 'scope-id'],
   fallback: 'current_scope'
 };
 const SCOPE_AT_POSITION_1: CommandTargetSpec = { ...SCOPE_FLAG_TARGET, position: 1 };
+const SCOPE_AT_POSITION_2: CommandTargetSpec = { ...SCOPE_FLAG_TARGET, position: 2 };
 
 export function registerPermissionCommands(router: CommandRouter, permissions: PermissionManager): void {
   const userLabels = new UserLabelService();
@@ -57,12 +60,14 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 20,
-      usage: '/pm grant @user role_name',
+      usage: '/pm grant @user role_name [scopeId|--scope scopeId]',
       descriptionKey: 'core.help.description.permissionGrant'
-    }
-  }, async ({ message, command, transport, scopeId, t }) => {
-    const targetWid = command.mentions[0] ?? command.args[0];
-    const roleName = command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
+    },
+    targets: [IDENTITY_TARGET, ROLE_TARGET, SCOPE_AT_POSITION_2]
+  }, async (context) => {
+    const { message, command, transport, t } = context;
+    const targetWid = identityTarget(context);
+    const roleName = roleTarget(context) ?? command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
     if (!targetWid || !roleName) {
       return { handled: true, text: t('core.permission.usageGrant') };
     }
@@ -70,7 +75,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       actorWid: message.senderWid,
       targetWid,
       roleName,
-      ...(scopeId ? { scopeId } : {})
+      ...(scopeTarget(context) ? { scopeId: scopeTarget(context) } : {})
     });
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return { handled: true, text: t('core.permission.granted', { roleName, targetLabel }) };
@@ -85,12 +90,14 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       familyKey: 'core.help.family.permissions',
       familyOrder: 70,
       order: 30,
-      usage: '/pm revoke @user role_name',
+      usage: '/pm revoke @user role_name [scopeId|--scope scopeId]',
       descriptionKey: 'core.help.description.permissionRevoke'
-    }
-  }, async ({ message, command, transport, scopeId, t }) => {
-    const targetWid = command.mentions[0] ?? command.args[0];
-    const roleName = command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
+    },
+    targets: [IDENTITY_TARGET, ROLE_TARGET, SCOPE_AT_POSITION_2]
+  }, async (context) => {
+    const { message, command, transport, t } = context;
+    const targetWid = identityTarget(context);
+    const roleName = roleTarget(context) ?? command.args.find((arg) => !arg.includes('@') && arg !== targetWid);
     if (!targetWid || !roleName) {
       return { handled: true, text: t('core.permission.usageRevoke') };
     }
@@ -98,7 +105,7 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
       actorWid: message.senderWid,
       targetWid,
       roleName,
-      ...(scopeId ? { scopeId } : {})
+      ...(scopeTarget(context) ? { scopeId: scopeTarget(context) } : {})
     });
     const targetLabel = await userLabels.label({ wid: targetWid, transport });
     return { handled: true, text: t('core.permission.revoked', { count, targetLabel }) };
@@ -349,6 +356,14 @@ export function registerPermissionCommands(router: CommandRouter, permissions: P
 
 function permissionActionTarget(context: CommandContext): string | undefined {
   return context.targets?.permission?.id ?? context.command.args[0];
+}
+
+function identityTarget(context: CommandContext): string | undefined {
+  return context.targets?.identity?.id ?? context.command.mentions[0] ?? context.command.args[0];
+}
+
+function roleTarget(context: CommandContext): string | undefined {
+  return context.targets?.role?.id;
 }
 
 function scopeTarget(context: CommandContext): string | undefined {

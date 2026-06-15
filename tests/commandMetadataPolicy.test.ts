@@ -284,6 +284,16 @@ describe('command metadata policy', () => {
   it('declares explicit targets for migrated object-scoped commands', () => {
     const commands = coreCommandMetadata();
 
+    expect(commands.get('pm:grant')?.targets).toEqual([
+      { kind: 'identity', mention: true, position: 0 },
+      { kind: 'role', position: 1 },
+      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', position: 2 }
+    ]);
+    expect(commands.get('pm:revoke')?.targets).toEqual([
+      { kind: 'identity', mention: true, position: 0 },
+      { kind: 'role', position: 1 },
+      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', position: 2 }
+    ]);
     expect(commands.get('plugin:enable')?.targets).toEqual([
       { kind: 'plugin', position: 0 },
       { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', position: 1 }

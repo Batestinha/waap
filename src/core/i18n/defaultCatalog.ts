@@ -207,9 +207,9 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'subowner.noAudit': 'No subowner audit entries yet.',
   'subowner.auditSystemActor': 'system',
 
-  'permission.usageGrant': 'Usage: /pm grant @user role_name',
+  'permission.usageGrant': 'Usage: /pm grant @user role_name [scopeId|--scope scopeId]',
   'permission.granted': 'Granted {roleName} to {targetLabel}.',
-  'permission.usageRevoke': 'Usage: /pm revoke @user role_name',
+  'permission.usageRevoke': 'Usage: /pm revoke @user role_name [scopeId|--scope scopeId]',
   'permission.revoked': 'Revoked {count} assignment(s) for {targetLabel}.',
   'permission.usageAllow': 'Usage: /pm allow @user permission.action [scopeId] [reason...]',
   'permission.usageDeny': 'Usage: /pm deny @user permission.action [scopeId] [reason...]',

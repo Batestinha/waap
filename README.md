@@ -142,7 +142,7 @@ Plugin package lifecycle is distinct from scope activation. `/plugin install`, `
 
 The local/private control panel is the preferred plugin-store UI. It can discover bundled, installed, and registry plugins; add no-domain registry URLs such as GitHub Pages JSON indexes; install compatible registry packages locally; verify, update, remove, and trust installed packages; enable/configure plugins per scope; and sideload from Advanced when explicitly enabled. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
 
-`/pm who-can` accepts an explicit scope id or `--scope scopeId`; `/pm why` and `/pm simulate` accept `--scope scopeId`. `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
+`/pm grant`, `/pm revoke`, and `/pm who-can` accept an explicit scope id or `--scope scopeId`; `/pm why` and `/pm simulate` accept `--scope scopeId`. `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
 
 `/audit recent`, `/audit search`, and `/audit show` are private, bounded, sanitized audit inspection commands. Bulk export stays operator-only through `npm run audit:export`, which writes redacted output locally by default and does not expose audit history over WhatsApp.
 

@@ -9,6 +9,15 @@ import { CommandRouter } from '../src/router/commandRouter';
 import { buildHelpMessages } from '../src/router/help';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/wa/transportTypes';
 
+vi.mock('../src/db/prisma', () => ({
+  prisma: {
+    waIdentity: {
+      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => [])
+    }
+  }
+}));
+
 describe('permission override mutation commands', () => {
   it('registers dangerous bot-admin help entries only for eligible callers', () => {
     const router = new CommandRouter();
@@ -43,6 +52,42 @@ describe('permission override mutation commands', () => {
       response: { kind: 'text', text: 'denied' }
     });
     expect(setOverride).not.toHaveBeenCalled();
+  });
+
+  it('uses explicit scope targets for role grants and revokes', async () => {
+    const grantRole = vi.fn(async () => undefined);
+    const revokeRole = vi.fn(async () => 1);
+    const router = new CommandRouter({
+      authorize: async () => ({
+        allowed: true,
+        targets: {
+          identity: { kind: 'identity', name: 'identity', id: 'target@c.us', source: 'mention' },
+          role: { kind: 'role', name: 'role', id: 'scope_admin', source: 'position' },
+          scope: { kind: 'scope', name: 'scope', id: 'scope-1', source: 'position' }
+        },
+        remainingArgs: []
+      })
+    } as never);
+    registerPermissionCommands(router, {
+      grantRole,
+      revokeRole
+    } as unknown as PermissionManager);
+
+    await route(router, '/pm grant @target scope_admin scope-1', ['target@c.us']);
+    expect(grantRole).toHaveBeenCalledWith({
+      actorWid: 'admin@c.us',
+      targetWid: 'target@c.us',
+      roleName: 'scope_admin',
+      scopeId: 'scope-1'
+    });
+
+    await route(router, '/pm revoke @target scope_admin scope-1', ['target@c.us']);
+    expect(revokeRole).toHaveBeenCalledWith({
+      actorWid: 'admin@c.us',
+      targetWid: 'target@c.us',
+      roleName: 'scope_admin',
+      scopeId: 'scope-1'
+    });
   });
 
   it('validates and applies explicit allow overrides', async () => {

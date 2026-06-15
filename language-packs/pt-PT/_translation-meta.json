@@ -1612,7 +1612,7 @@
   "core.permission.usageGrant": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
-    "sourceHash": "092e1dbb92d6d2f250269646d7bd02205c8ab0372c80751ddde5dd6b0fd70b31",
+    "sourceHash": "c94d725de30028f2468d8f5ba8a82f479ec25ace76030b194665b17779988f0f",
     "provider": "openai",
     "translatedAt": "2026-06-10T23:11:29.146Z",
     "status": "machine",
@@ -1622,7 +1622,7 @@
   "core.permission.usageRevoke": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
-    "sourceHash": "2d9165742a48affc5a928fab31a7aa75faeae4d493fc55585a264a98df07ea1a",
+    "sourceHash": "b79b72e1270c9643b7f614b0a9ff69fa75b6da4bc077c75499b720757731ae40",
     "provider": "openai",
     "translatedAt": "2026-06-10T23:11:29.146Z",
     "status": "machine",
