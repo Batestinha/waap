@@ -1,0 +1,111 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { AppConfig } from '../src/config';
+import { createServer } from '../src/server';
+
+describe('app server runtime admin actions', () => {
+  it('dispatches runtime admin actions when the configured token matches', async () => {
+    const execute = vi.fn(async (actionId: string, body: unknown) => ({ actionId, body }));
+    const server = createServer({
+      config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token' }),
+      runtimeActions: { execute }
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/internal/admin/actions/group.discover',
+      headers: { 'x-wa-bot-admin-token': 'secret-token' },
+      payload: { ok: true }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      ok: true,
+      actionId: 'group.discover',
+      result: {
+        actionId: 'group.discover',
+        body: { ok: true }
+      }
+    });
+    expect(execute).toHaveBeenCalledWith('group.discover', { ok: true });
+  });
+
+  it('rejects runtime admin actions when a configured token is missing', async () => {
+    const execute = vi.fn();
+    const server = createServer({
+      config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token' }),
+      runtimeActions: { execute }
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/internal/admin/actions/group.discover',
+      payload: {}
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(401);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('allows loopback runtime admin actions without a configured token', async () => {
+    const execute = vi.fn(async () => ({ ok: true }));
+    const server = createServer({
+      config: config({ BOT_INTERNAL_ADMIN_TOKEN: '' }),
+      runtimeActions: { execute }
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/internal/admin/actions/account.refreshContacts',
+      payload: {}
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(execute).toHaveBeenCalledWith('account.refreshContacts', {});
+  });
+});
+
+function config(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
+    REDIS_URL: 'redis://localhost:6379',
+    BOT_INSTANCE_ID: 'test-bot',
+    WA_AUTH_STRATEGY: 'local',
+    WA_LOCAL_AUTH_PATH: '.wwebjs_auth',
+    WA_LINK_METHOD: 'pairing_code',
+    WA_PAIRING_PHONE_NUMBER: '',
+    WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
+    WA_PAIRING_CODE_INTERVAL_MS: 180000,
+    WA_REMOTE_AUTH_STORE_MODULE: '',
+    WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: 300000,
+    ENABLE_WHATSAPP_RUNTIME: false,
+    ALLOW_WA_REBIND_IN_DEV: false,
+    APP_HOST: '127.0.0.1',
+    APP_PORT: 3000,
+    APP_BASE_URL: 'http://localhost:3000',
+    BOT_INTERNAL_ADMIN_TOKEN: '',
+    SECRET_PROVIDER: 'local',
+    SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
+    VAULT_ADDR: '',
+    VAULT_TOKEN: '',
+    VAULT_TRANSIT_KEY: 'wa-bot',
+    MEDIA_STORAGE_DIR: './media-storage',
+    PLUGIN_INSTALL_DIR: './plugin-installations',
+    PLUGIN_REGISTRY_INDEX_PATHS: [],
+    PLUGIN_ALLOW_SIDELOAD: false,
+    PLUGIN_ALLOW_LOCAL_DEV: false,
+    PLUGIN_ALLOW_UNVERIFIED_LOAD: false,
+    PLUGIN_MAX_PACKAGE_BYTES: 52428800,
+    PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: '[]',
+    CHAT_ARCHIVE_ENABLED: false,
+    CHAT_ARCHIVE_RETENTION_DAYS: 90,
+    CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS: false,
+    CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES: false,
+    CHAT_ARCHIVE_INCLUDE_COMMANDS: false,
+    LOG_LEVEL: 'silent',
+    ...overrides
+  };
+}

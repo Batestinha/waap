@@ -43,6 +43,7 @@ const configSchema = z.object({
   APP_HOST: z.string().min(1).default('0.0.0.0'),
   APP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   APP_BASE_URL: z.string().url().default('http://localhost:3000'),
+  BOT_INTERNAL_ADMIN_TOKEN: z.string().optional().default(''),
   SECRET_PROVIDER: z.enum(['local', 'vault']).default('local'),
   SECRET_ENCRYPTION_KEY: z.string().min(16),
   VAULT_ADDR: optionalUrlString,

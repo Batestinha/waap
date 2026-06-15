@@ -1,6 +1,7 @@
+import { z } from 'zod';
 import { loadConfig } from './config';
 import { logger } from './logger';
-import { createServer } from './server';
+import { createServer, type RuntimeAdminActionRegistry } from './server';
 import { OutboxService } from './outbox/outboxService';
 import { WhatsappWebJsAdapter } from './wa/whatsappAdapter';
 import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter } from './wa/transportTypes';
@@ -57,7 +58,6 @@ async function main(): Promise<void> {
     ? new WhatsappWebJsAdapter(config)
     : new MockTransportAdapter('bot@mock', [{ chatId: 'dev-group@g.us', displayName: 'Dev Group' }]);
 
-  const server = createServer({ config });
   const queue = createJobQueue(config);
   const startupRecovery = await recoverStartupJobs(queue);
   logger.info(startupRecovery, 'Startup job recovery completed');
@@ -120,6 +120,16 @@ async function main(): Promise<void> {
   const pluginPolicy = new PolicyEngine(prisma);
   let currentBotWid: string | undefined;
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
+  const server = createServer({
+    config,
+    runtimeActions: createRuntimeAdminActions({
+      groups: groupManager,
+      accounts: accountManager,
+      owners: ownerManager,
+      i18n,
+      transport
+    })
+  });
 
   const startEmbeddedWorker = (): void => {
     if (worker) {
@@ -399,6 +409,94 @@ void main().catch((error) => {
   logger.error({ error }, 'Application failed');
   process.exitCode = 1;
 });
+
+const CONTROL_PANEL_ACTOR_WID = 'control-panel@system';
+
+const runtimeActionSchemas = {
+  groupChat: z.object({
+    chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase())
+  }),
+  groupAdd: z.object({
+    chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase()),
+    displayName: z.string().trim().min(1).optional()
+  }),
+  ownerSession: z.object({
+    sessionId: z.string().trim().min(1)
+  })
+};
+
+function createRuntimeAdminActions(input: {
+  groups: GroupManager;
+  accounts: AccountManager;
+  owners: OwnerManager;
+  i18n: I18nService;
+  transport: TransportAdapter;
+}): RuntimeAdminActionRegistry {
+  return {
+    async execute(actionId, body) {
+      switch (actionId) {
+        case 'group.discover':
+          return input.groups.discover(input.transport);
+        case 'group.addGroup': {
+          const parsed = runtimeActionSchemas.groupAdd.parse(body);
+          const scopeId = await input.groups.addCurrentGroup(CONTROL_PANEL_ACTOR_WID, parsed.chatId, parsed.displayName);
+          const [communityMetadata, participantCount] = await Promise.all([
+            input.groups.syncGroupCommunityMetadata(parsed.chatId, input.transport),
+            input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport)
+          ]);
+          return { scopeId, chatId: parsed.chatId, communityMetadata, participantCount };
+        }
+        case 'group.health':
+          return { text: await input.groups.health(runtimeActionSchemas.groupChat.parse(body).chatId, input.transport) };
+        case 'account.refreshContacts':
+          return { count: await input.accounts.refreshContacts(input.transport) };
+        case 'owner.accept': {
+          const sessionId = runtimeActionSchemas.ownerSession.parse(body).sessionId;
+          const accepted = await input.owners.acceptNewOwnerSession(await boundOwnerWid(input.owners), sessionId);
+          if (accepted) {
+            const t = await input.i18n.translatorForIdentity(accepted.requesterWid);
+            await input.transport.sendText(accepted.requesterWid, t('core.owner.requestApprovedNotification'));
+          }
+          return { accepted };
+        }
+        case 'owner.refuse': {
+          const sessionId = runtimeActionSchemas.ownerSession.parse(body).sessionId;
+          const requesterWid = await input.owners.refuseNewOwnerSession(await boundOwnerWid(input.owners), sessionId);
+          if (requesterWid) {
+            const t = await input.i18n.translatorForIdentity(requesterWid);
+            await input.transport.sendText(requesterWid, t('core.owner.requestRefusedNotification'));
+          }
+          return { requesterWid };
+        }
+        case 'owner.block': {
+          const sessionId = runtimeActionSchemas.ownerSession.parse(body).sessionId;
+          const requesterWid = await input.owners.blockNewOwnerSession(await boundOwnerWid(input.owners), sessionId);
+          if (requesterWid) {
+            const t = await input.i18n.translatorForIdentity(requesterWid);
+            await input.transport.sendText(requesterWid, t('core.owner.requestBlockedNotification'));
+          }
+          return { requesterWid };
+        }
+        default:
+          throw httpError(404, `Unknown runtime admin action: ${actionId}`);
+      }
+    }
+  };
+}
+
+async function boundOwnerWid(owners: OwnerManager): Promise<string> {
+  const ownerWid = await owners.getOwnerWid();
+  if (!ownerWid) {
+    throw httpError(409, 'No bound owner is available for this runtime action.');
+  }
+  return ownerWid;
+}
+
+function httpError(statusCode: number, message: string): Error & { statusCode: number } {
+  const error = new Error(message) as Error & { statusCode: number };
+  error.statusCode = statusCode;
+  return error;
+}
 
 async function anyActorWid(wids: string[], predicate: (wid: string) => Promise<boolean>): Promise<boolean> {
   for (const wid of wids) {

@@ -51,7 +51,7 @@ export const PANEL_ACTIONS: ControlPanelActionDescriptor[] = [
     commands: ['/gm discover'],
     mutation: 'cache',
     runtime: 'bot',
-    status: 'runtime_bridge_required'
+    status: 'implemented'
   }),
   action({
     id: 'group.addGroup',
@@ -62,7 +62,7 @@ export const PANEL_ACTIONS: ControlPanelActionDescriptor[] = [
     mutation: 'durable',
     dangerous: true,
     runtime: 'bot',
-    status: 'runtime_bridge_required',
+    status: 'implemented',
     confirmation: { required: true }
   }),
   action({
@@ -121,7 +121,7 @@ export const PANEL_ACTIONS: ControlPanelActionDescriptor[] = [
     commands: ['/gm health'],
     mutation: 'cache',
     runtime: 'bot',
-    status: 'runtime_bridge_required'
+    status: 'implemented'
   }),
   action({
     id: 'group.leave',
@@ -219,7 +219,7 @@ export const PANEL_ACTIONS: ControlPanelActionDescriptor[] = [
     mutation: 'durable',
     dangerous: true,
     runtime: 'bot',
-    status: 'runtime_bridge_required',
+    status: 'implemented',
     confirmation: { required: true }
   })),
   action({
@@ -315,7 +315,7 @@ export const PANEL_ACTIONS: ControlPanelActionDescriptor[] = [
     mutation: 'cache',
     permission: 'permission.inspect',
     runtime: 'bot',
-    status: 'runtime_bridge_required'
+    status: 'implemented'
   }),
 
   action({

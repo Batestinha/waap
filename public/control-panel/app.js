@@ -1,5 +1,6 @@
 let panelManifest = null;
 let pages = [];
+let actions = [];
 
 const state = {
   page: 'overview',
@@ -52,6 +53,9 @@ async function loadManifest() {
   pages = panelManifest.modules
     .flatMap((module) => module.pages.map((page) => ({ ...page, moduleId: module.id })))
     .sort((left, right) => left.order - right.order || left.title.localeCompare(right.title));
+  actions = panelManifest.modules
+    .flatMap((module) => (module.actions || []).map((action) => ({ ...action, moduleId: module.id })))
+    .sort((left, right) => left.domain.localeCompare(right.domain) || left.title.localeCompare(right.title));
   nodes.remoteMode.textContent = panelManifest.remote.mode === 'private' ? 'Private remote' : 'Local only';
 }
 
@@ -662,7 +666,134 @@ async function renderLanguage() {
 
 async function renderCommands() {
   const data = await api('/api/v1/commands');
-  nodes.content.innerHTML = panel('Command Inventory', simpleTable(data, ['command', 'plane', 'mutation', 'dangerous', 'permission', 'requiredAccessPlane', 'auditAction', 'usage']));
+  const botAdminCommands = data.filter((command) => command.plane === 'bot_admin');
+  const gaps = botAdminCommands.filter((command) => !['implemented', 'read_only'].includes(command.panelStatus));
+  nodes.content.innerHTML = `
+    <div class="grid cols-3">
+      ${metric('Bot Admin Commands', botAdminCommands.length, `${gaps.length} gaps`)}
+      ${metric('Panel Actions', actions.length, `${actions.filter((action) => action.dangerous).length} dangerous`)}
+      ${metric('Runtime Actions', actions.filter((action) => action.runtime === 'bot').length, 'bot bridge')}
+    </div>
+    ${panel('Run Panel Action', actionRunner())}
+    ${panel('Command Inventory', commandTable(data))}
+  `;
+  const form = document.getElementById('panelActionForm');
+  const select = document.getElementById('panelActionId');
+  select.addEventListener('change', syncActionForm);
+  form.addEventListener('submit', runPanelAction);
+  syncActionForm();
+}
+
+function actionRunner() {
+  if (actions.length === 0) {
+    return '<p class="muted">No panel actions registered.</p>';
+  }
+  return `
+    <form id="panelActionForm" class="form-grid">
+      <label class="span-2">Action
+        <select id="panelActionId" name="actionId">
+          ${actions.map((action) => `<option value="${escapeAttr(action.id)}">${escapeHtml(action.domain)} / ${escapeHtml(action.title)}</option>`).join('')}
+        </select>
+      </label>
+      <label class="check span-2"><input id="panelActionConfirm" type="checkbox"> Confirm dangerous action</label>
+      <label class="span-2">JSON body<textarea id="panelActionBody" name="body" rows="7">{}</textarea></label>
+      <div id="panelActionMeta" class="action-meta span-2"></div>
+      <div class="actions span-2"><button type="submit" class="primary">Run</button></div>
+    </form>
+    <pre id="panelActionResult">{}</pre>
+  `;
+}
+
+function syncActionForm() {
+  const action = actions.find((candidate) => candidate.id === document.getElementById('panelActionId').value);
+  const confirmInput = document.getElementById('panelActionConfirm');
+  const bodyInput = document.getElementById('panelActionBody');
+  const meta = document.getElementById('panelActionMeta');
+  if (!action) return;
+  confirmInput.checked = false;
+  confirmInput.disabled = !action.dangerous;
+  bodyInput.value = defaultActionBody(action);
+  meta.innerHTML = `
+    ${statusPill(action.mutation, action.dangerous ? 'danger' : action.mutation === 'cache' ? 'warn' : 'ok')}
+    ${statusPill(action.runtime === 'bot' ? 'bot runtime' : action.runtime)}
+    ${action.permission ? statusPill(action.permission) : ''}
+    <span class="muted">${escapeHtml(action.description)}</span>
+  `;
+  document.getElementById('panelActionResult').textContent = '{}';
+}
+
+function defaultActionBody(action) {
+  const body = action.dangerous ? { confirm: true } : {};
+  if (action.id.includes('group') || action.id.includes('outbox') || action.id.includes('owner') || action.id.includes('account')) {
+    return JSON.stringify(body, null, 2);
+  }
+  return JSON.stringify(body, null, 2);
+}
+
+async function runPanelAction(event) {
+  event.preventDefault();
+  const action = actions.find((candidate) => candidate.id === document.getElementById('panelActionId').value);
+  if (!action) return;
+  let body;
+  try {
+    body = JSON.parse(document.getElementById('panelActionBody').value || '{}');
+  } catch {
+    toast('Invalid JSON body.');
+    return;
+  }
+  if (action.dangerous) {
+    if (!document.getElementById('panelActionConfirm').checked) {
+      toast('Confirmation required.');
+      return;
+    }
+    body.confirm = true;
+    if (!confirm(`Run ${action.title}?`)) return;
+  }
+  const result = await api(action.apiPath, { method: action.method || 'POST', body });
+  document.getElementById('panelActionResult').textContent = JSON.stringify(result, null, 2);
+  toast('Panel action completed.');
+}
+
+function commandTable(rows) {
+  if (!rows || rows.length === 0) return '<p class="muted">No records.</p>';
+  return `
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            ${['command', 'plane', 'mutation', 'panel', 'actions', 'dangerous', 'permission', 'usage'].map((column) => `<th>${escapeHtml(column)}</th>`).join('')}
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((row) => `
+            <tr>
+              <td>${escapeHtml(row.command)}</td>
+              <td>${escapeHtml(row.plane)}</td>
+              <td>${escapeHtml(row.mutation)}</td>
+              <td>${panelStatusPill(row.panelStatus)}</td>
+              <td>${escapeHtml((row.panelActionIds || []).join(', '))}</td>
+              <td>${row.dangerous ? statusPill('dangerous', 'danger') : ''}</td>
+              <td>${escapeHtml(row.permission || '')}</td>
+              <td>${escapeHtml(row.usage || '')}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function panelStatusPill(status) {
+  const kind = status === 'implemented' || status === 'read_only'
+    ? 'ok'
+    : status === 'runtime_bridge_required'
+      ? 'warn'
+      : 'danger';
+  return statusPill(status, kind);
+}
+
+function statusPill(label, kind = '') {
+  return `<span class="pill ${escapeAttr(kind)}">${escapeHtml(label)}</span>`;
 }
 
 async function renderChat() {

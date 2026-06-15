@@ -88,7 +88,7 @@ describe('control panel', () => {
       expect.objectContaining({
         id: 'group.discover',
         commands: ['/gm discover'],
-        status: 'runtime_bridge_required'
+        status: 'implemented'
       })
     ]));
   });
@@ -322,6 +322,14 @@ describe('control panel', () => {
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginDiscover'));
   });
 
+  it('exposes a generic command action runner in the panel UI', () => {
+    const app = readFileSync(path.resolve('public/control-panel/app.js'), 'utf8');
+
+    expect(app).toContain('panelActionForm');
+    expect(app).toContain('action.apiPath');
+    expect(app).toContain('panelStatus');
+  });
+
   it('does not keep the legacy read-only plugins API route', async () => {
     const repoRoot = makeTempDir();
     const config = loadControlPanelConfig({
@@ -421,7 +429,7 @@ describe('control panel', () => {
       panelActionIds: ['group.restore']
     });
     expect(byCommand.get('/gm discover')).toMatchObject({
-      panelStatus: 'runtime_bridge_required',
+      panelStatus: 'implemented',
       panelActionIds: ['group.discover']
     });
     expect(byCommand.get('/ops outbox-retry')).toMatchObject({
@@ -437,7 +445,7 @@ describe('control panel', () => {
       panelActionIds: ['owner.revoke']
     });
     expect(byCommand.get('/om accept')).toMatchObject({
-      panelStatus: 'runtime_bridge_required',
+      panelStatus: 'implemented',
       panelActionIds: ['owner.accept']
     });
     expect(byCommand.get('/so revoke')).toMatchObject({
@@ -449,20 +457,57 @@ describe('control panel', () => {
       panelActionIds: ['account.inspect']
     });
     expect(byCommand.get('/am refresh-contacts')).toMatchObject({
-      panelStatus: 'runtime_bridge_required',
+      panelStatus: 'implemented',
       panelActionIds: ['account.refreshContacts']
     });
+    expect(
+      inventory.filter((command) =>
+        command.plane === 'bot_admin' &&
+        command.panelStatus !== 'implemented' &&
+        command.panelStatus !== 'read_only'
+      )
+    ).toEqual([]);
   });
 
-  it('requires confirmation for dangerous panel actions and reports runtime bridge gaps', async () => {
+  it('requires confirmation for dangerous panel actions and forwards runtime actions', async () => {
     const operations = new ControlPanelOperationsService({} as never, {} as never);
 
     await expect(operations.executePanelAction('group.newScope', { kind: 'TEAM', name: 'Ops' })).rejects.toMatchObject({
       statusCode: 409
     });
-    await expect(operations.executePanelAction('group.discover', {})).rejects.toMatchObject({
-      statusCode: 501
+
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      ok: true,
+      actionId: 'group.discover',
+      result: [{ chatId: '123@g.us', displayName: 'Group' }]
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const db = {
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'panel-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const runtimeOperations = new ControlPanelOperationsService(db as never, {
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
+    } as never);
+
+    await expect(runtimeOperations.executePanelAction('group.discover', {})).resolves.toMatchObject({
+      ok: true,
+      result: [{ chatId: '123@g.us' }]
     });
+    expect(fetchMock).toHaveBeenCalledWith(new URL('http://localhost:3000/internal/admin/actions/group.discover'), expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({
+        'x-wa-bot-admin-token': 'bridge-token'
+      })
+    }));
   });
 });
 

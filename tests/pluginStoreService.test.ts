@@ -267,6 +267,7 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     APP_HOST: '127.0.0.1',
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',
+    BOT_INTERNAL_ADMIN_TOKEN: '',
     SECRET_PROVIDER: 'local',
     SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
     VAULT_ADDR: '',

@@ -83,7 +83,7 @@ To start the control panel service if needed and open the panel UI, use the root
 ./start-and-open-control-panel
 ```
 
-The control panel opens `http://127.0.0.1:3100/` by default and provides instance management, Remote Access configuration, runtime settings, process start/stop, logs, group/scope inspection, plugin/package state, permissions inventory, audit, outbox, language-pack state, command inventory, and archived chat search when enabled. The Plugins page has Discover, Installed, Scopes, Registries, and Advanced tabs for the local plugin store. Process control writes runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and starts the bot with the same `tsx src/app.ts` entrypoint used by `npm run dev`.
+The control panel opens `http://127.0.0.1:3100/` by default and provides instance management, Remote Access configuration, runtime settings, process start/stop, logs, group/scope inspection and writes, plugin/package state and lifecycle, permissions inventory and writes, audit, outbox retry, language-pack state and lifecycle, owner/subowner/account administration, command inventory with panel parity status, and archived chat search when enabled. The Commands page includes a generic action runner for registered panel actions. The Plugins page has Discover, Installed, Scopes, Registries, and Advanced tabs for the local plugin store. Process control writes runtime settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and starts the bot with the same `tsx src/app.ts` entrypoint used by `npm run dev`.
 
 Select a per-instance env file with `BOT_ENV_FILE`, for example:
 
@@ -92,6 +92,8 @@ BOT_ENV_FILE=.env.bot-a npm run bot:open-settings
 ```
 
 If `BOT_ENV_FILE` is not set, `.env` is used. `PANEL_PORT` and `PANEL_HOST` may be set in the selected env file, shell environment, or the Remote Access page, so multiple local panels can run side by side when each instance has a distinct panel port and `APP_PORT`. Panel-managed bot logs default to `logs/<BOT_INSTANCE_ID>-settings.log`, and panel-managed bot processes are tracked with `tmp/<BOT_INSTANCE_ID>.pid`. Before starting a bot, the panel refuses duplicates when that PID is already alive or when the configured `APP_PORT` already responds on `/health`.
+
+Panel actions that need live WhatsApp state are forwarded to the running bot over the bot app's internal runtime bridge at `APP_BASE_URL`. When `BOT_INTERNAL_ADMIN_TOKEN` is set, the bridge requires the same value in an internal header. When it is unset, the bridge accepts loopback callers only. Set `APP_BASE_URL` to a loopback or private-network URL reachable from the control panel process, and set `BOT_INTERNAL_ADMIN_TOKEN` when the bot app is reachable from anything other than local loopback.
 
 The panel is local-only by default. For private remote access over Tailscale, WireGuard, SSH tunneling, or another trusted private network, bind it to a private interface and require a token:
 

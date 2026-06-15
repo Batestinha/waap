@@ -336,6 +336,13 @@ input[type="checkbox"] {
   margin-top: 12px;
 }
 
+.action-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .tabs {
   display: flex;
   flex-wrap: wrap;

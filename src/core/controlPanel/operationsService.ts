@@ -457,7 +457,9 @@ export class ControlPanelOperationsService {
       throw httpError(409, `Panel action ${actionId} requires confirm=true.`);
     }
 
-    const result = await this.executeImplementedPanelAction(actionId, body ?? {});
+    const result = action.runtime === 'bot'
+      ? await this.executeRuntimeBridgeAction(actionId, body ?? {})
+      : await this.executeImplementedPanelAction(actionId, body ?? {});
     if (action.mutation !== 'none') {
       await this.auditPanelAction(actionId, body);
     }
@@ -790,6 +792,38 @@ export class ControlPanelOperationsService {
       default:
         throw httpError(501, `Panel action ${actionId} is not implemented.`);
     }
+  }
+
+  private async executeRuntimeBridgeAction(actionId: string, body: unknown): Promise<unknown> {
+    const url = new URL(`/internal/admin/actions/${encodeURIComponent(actionId)}`, this.config.APP_BASE_URL);
+    const headers: Record<string, string> = {
+      'content-type': 'application/json'
+    };
+    const token = this.config.BOT_INTERNAL_ADMIN_TOKEN?.trim();
+    if (token) {
+      headers['x-wa-bot-admin-token'] = token;
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body ?? {})
+      });
+    } catch (error) {
+      throw httpError(502, `Unable to reach bot runtime bridge: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
+    const payload = await response.json().catch(() => null) as {
+      ok?: boolean;
+      result?: unknown;
+      error?: string;
+    } | null;
+    if (!response.ok) {
+      throw httpError(response.status, payload?.error ?? `Bot runtime bridge returned HTTP ${response.status}.`);
+    }
+    return payload?.result;
   }
 
   async permissionsView(filter?: string | undefined) {
