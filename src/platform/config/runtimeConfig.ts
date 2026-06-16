@@ -25,6 +25,11 @@ const commaSeparatedList = z
   .default('')
   .transform((value) => value.split(',').map((entry) => entry.trim()).filter(Boolean));
 
+const optionalCommaSeparatedList = z
+  .string()
+  .optional()
+  .transform((value) => value?.split(',').map((entry) => entry.trim()).filter(Boolean));
+
 export const appConfigSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().url(),
@@ -40,6 +45,8 @@ export const appConfigSchema = z.object({
   WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: z.coerce.number().int().positive().default(300000),
   ENABLE_WHATSAPP_RUNTIME: booleanString,
   ALLOW_WA_REBIND_IN_DEV: booleanString,
+  PUPPETEER_EXECUTABLE_PATH: z.string().optional(),
+  PUPPETEER_ARGS: optionalCommaSeparatedList,
   APP_HOST: z.string().min(1).default('0.0.0.0'),
   APP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   APP_BASE_URL: z.string().url().default('http://localhost:3000'),

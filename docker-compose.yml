@@ -1,3 +1,22 @@
+x-wa-bot-app: &wa-bot-app
+  build:
+    context: .
+  image: wa-bot-platform:local
+  env_file:
+    - .env.docker
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  volumes:
+    - whatsapp-auth:/app/data/wwebjs_auth
+    - media-storage:/app/data/media-storage
+    - plugin-installations:/app/data/plugin-installations
+    - app-logs:/app/logs
+    - app-tmp:/app/tmp
+    - backups:/app/backups
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -27,6 +46,49 @@ services:
       timeout: 5s
       retries: 20
 
+  migrate:
+    <<: *wa-bot-app
+    command: ["npm", "run", "prisma:migrate"]
+    profiles:
+      - tools
+    restart: "no"
+
+  bot:
+    <<: *wa-bot-app
+    command: ["node", "dist/src/runtime/botInstance/main.js"]
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD-SHELL", 'node -e "fetch(''http://127.0.0.1:3000/health'').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  operator-console:
+    <<: *wa-bot-app
+    command: ["node", "dist/src/platform/operatorConsole/main.js"]
+    ports:
+      - "3100:3100"
+    depends_on:
+      bot:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    <<: *wa-bot-app
+    command: ["node", "dist/src/platform/jobs/processors.js"]
+    profiles:
+      - worker
+
 volumes:
   postgres-data:
   redis-data:
+  whatsapp-auth:
+  media-storage:
+  plugin-installations:
+  app-logs:
+  app-tmp:
+  backups:

@@ -131,6 +131,24 @@ describe('runtime env loading', () => {
     expect(config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON).toBe('[]');
   });
 
+  it('loads optional Puppeteer deployment overrides', () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      path.join(dir, '.env'),
+      [
+        'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
+        'REDIS_URL=redis://localhost:6379/2',
+        'SECRET_ENCRYPTION_KEY=test-secret-key-material',
+        'PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium',
+        'PUPPETEER_ARGS=--no-sandbox, --disable-setuid-sandbox'
+      ].join('\n')
+    );
+
+    const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
+    expect(config.PUPPETEER_EXECUTABLE_PATH).toBe('/usr/bin/chromium');
+    expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
+  });
+
   it('applies bot-instance bootstrap and no-restart runtime config from the database', async () => {
     const db = {
       botInstanceConfig: {

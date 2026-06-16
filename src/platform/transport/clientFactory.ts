@@ -13,9 +13,7 @@ export function createWhatsappClient(config: AppConfig): unknown {
 
   const clientOptions: Record<string, unknown> = {
     authStrategy: createAuthStrategy(wwebjs, config),
-    puppeteer: {
-      headless: true
-    }
+    puppeteer: createPuppeteerOptions(config)
   };
 
   if (config.WA_LINK_METHOD === 'pairing_code') {
@@ -31,6 +29,19 @@ export function createWhatsappClient(config: AppConfig): unknown {
   }
 
   return new wwebjs.Client(clientOptions);
+}
+
+export function createPuppeteerOptions(config: Pick<AppConfig, 'PUPPETEER_ARGS' | 'PUPPETEER_EXECUTABLE_PATH'>): Record<string, unknown> {
+  const options: Record<string, unknown> = {
+    headless: true
+  };
+  if (config.PUPPETEER_EXECUTABLE_PATH) {
+    options.executablePath = config.PUPPETEER_EXECUTABLE_PATH;
+  }
+  if (config.PUPPETEER_ARGS && config.PUPPETEER_ARGS.length > 0) {
+    options.args = config.PUPPETEER_ARGS;
+  }
+  return options;
 }
 
 function createAuthStrategy(wwebjs: WhatsappWebJsModule, config: AppConfig): unknown {

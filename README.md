@@ -48,6 +48,19 @@ npm run dev
 
 `npm install` skips Puppeteer browser download through `.npmrc`. For real WhatsApp runtime, provide a compatible browser environment for `whatsapp-web.js`.
 
+## Docker Setup
+
+For Docker-based local deployment, copy the Docker env template, edit secrets, run migrations, and start the bot plus operator console:
+
+```bash
+cp .env.docker.example .env.docker
+docker compose build
+docker compose --profile tools run --rm migrate
+docker compose up bot operator-console
+```
+
+The app image installs Debian Chromium for `whatsapp-web.js` and persists WhatsApp auth, media, plugins, logs, temp files, and backups in named Docker volumes. See `docs/docker.md` for runtime, worker, migration, and real WhatsApp linking details.
+
 ## Configuration
 
 `.env` is a compatibility and local-development bootstrap file. It is still loaded at process start, but it should hold only values that must exist before the platform can read the database or start a process: database and Redis URLs, selected `BOT_INSTANCE_ID`, selected `BOT_ENV_FILE`, HTTP bind/bridge values, WhatsApp auth bootstrap, secret-provider bootstrap, plugin package paths/trust bootstrap, and operator-console bind/auth bootstrap.
