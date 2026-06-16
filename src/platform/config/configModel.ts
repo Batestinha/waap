@@ -46,6 +46,7 @@ export const PLATFORM_BOOTSTRAP_KEYS = [
 
 const chatArchivePolicySchema = z.object({
   enabled: z.boolean().optional(),
+  scopeIds: z.array(z.string().trim().min(1)).optional(),
   includePrivateChats: z.boolean().optional(),
   includeBotMessages: z.boolean().optional(),
   includeCommands: z.boolean().optional(),
@@ -111,9 +112,12 @@ export class RuntimeConfigService {
       : {};
     return {
       enabled: configured.enabled ?? fallback.CHAT_ARCHIVE_ENABLED,
+      scopeIds: configured.scopeIds ?? [],
       includePrivateChats: configured.includePrivateChats ?? fallback.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS,
       includeBotMessages: configured.includeBotMessages ?? fallback.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES,
       includeCommands: configured.includeCommands ?? fallback.CHAT_ARCHIVE_INCLUDE_COMMANDS,
+      requireManagedGroup: configured.requireManagedGroup,
+      requireScope: configured.requireScope,
       retentionDays: configured.retentionDays ?? fallback.CHAT_ARCHIVE_RETENTION_DAYS
     };
   }
@@ -218,6 +222,7 @@ export function botInstanceBootstrapConfigFromAppConfig(config: AppConfig): Reco
 export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePolicy {
   return {
     enabled: config.CHAT_ARCHIVE_ENABLED,
+    scopeIds: [],
     includePrivateChats: config.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS,
     includeBotMessages: config.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES,
     includeCommands: config.CHAT_ARCHIVE_INCLUDE_COMMANDS,

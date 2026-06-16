@@ -166,6 +166,7 @@ describe('runtime env loading', () => {
         findUnique: vi.fn(async () => ({
           valueJson: {
             enabled: true,
+            scopeIds: ['scope-global'],
             includePrivateChats: true,
             includeBotMessages: false,
             includeCommands: true,
@@ -197,6 +198,7 @@ describe('runtime env loading', () => {
 
     await service.setChatArchivePolicy({
       enabled: true,
+      scopeIds: ['scope-global'],
       includePrivateChats: false,
       includeBotMessages: true,
       includeCommands: false,

@@ -309,7 +309,7 @@ The status and retry scripts are local-only, redacted by default, and bounded. `
 
 Inbound WhatsApp messages are recorded in `WaMessage` with a body hash and processed timestamp before command routing. This gives the platform a durable message ledger without storing full message text.
 
-The optional chat archive stores searchable plaintext for future query tooling. It is disabled by default and, when enabled, only archives non-command, non-bot messages from enrolled scoped groups unless the private-chat, bot-message, or command flags are explicitly enabled:
+The optional chat archive stores searchable plaintext for future query tooling. It is disabled by default and must be bound to one or more scope IDs through the live `chatArchive.policy` runtime setting. Bind it to the global scope for global archiving, or only to specific scopes when plaintext archival should be limited. When enabled and bound, it only archives non-command, non-bot messages from enrolled scoped groups unless the private-chat, bot-message, or command flags are explicitly enabled:
 
 ```env
 CHAT_ARCHIVE_ENABLED=false

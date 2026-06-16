@@ -945,6 +945,7 @@ export class OperatorConsoleOperationsService {
   async setChatArchivePolicy(input: unknown) {
     const policy = z.object({
       enabled: z.boolean().optional(),
+      scopeIds: z.array(z.string().trim().min(1)).optional(),
       includePrivateChats: z.boolean().optional(),
       includeBotMessages: z.boolean().optional(),
       includeCommands: z.boolean().optional(),

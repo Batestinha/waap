@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, type PrismaClient } from '@prisma/client';
+import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { ChatContext, NormalizedMessage } from '../transport/transportTypes';
 import { ensureBotInstance, resolveBotInstanceId } from '../tenancy/botInstanceTenant';
@@ -12,10 +12,12 @@ export type ChatArchiveSkipReason =
   | 'private-chat'
   | 'bot-message'
   | 'command-message'
-  | 'unmanaged-group';
+  | 'unmanaged-group'
+  | 'unbound-scope';
 
 export interface ChatArchivePolicy {
   enabled?: boolean | undefined;
+  scopeIds?: string[] | undefined;
   includePrivateChats?: boolean | undefined;
   includeBotMessages?: boolean | undefined;
   includeCommands?: boolean | undefined;
@@ -116,17 +118,29 @@ export class ChatArchiveService {
       return skipped(message, 'command-message');
     }
 
+    const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
+    if (boundScopeIds.length === 0) {
+      return skipped(message, 'unbound-scope');
+    }
+
     const bodyText = normalizeBodyText(message.body);
     if (!bodyText) {
       return skipped(message, 'empty-body');
     }
 
     let groupContext: EligibleGroupContext | null = null;
-    if (message.context === 'group' && policy.requireManagedGroup !== false) {
-      groupContext = await this.resolveEligibleGroup(message.chatId, policy.requireScope !== false);
-      if (!groupContext) {
-        return skipped(message, 'unmanaged-group');
+    if (message.context === 'group') {
+      const groupResolution = await this.resolveEligibleGroup(message.chatId, {
+        requireManagedGroup: policy.requireManagedGroup !== false,
+        requireScope: policy.requireScope !== false,
+        boundScopeIds
+      });
+      if (!groupResolution.eligible) {
+        return skipped(message, groupResolution.reason);
       }
+      groupContext = groupResolution;
+    } else if (!(await this.privateChatMatchesBoundScope(boundScopeIds))) {
+      return skipped(message, 'unbound-scope');
     }
 
     const result = await this.archiveMessage(message, {
@@ -386,12 +400,25 @@ export class ChatArchiveService {
     return deleted.count;
   }
 
-  private async resolveEligibleGroup(chatId: string, requireScope: boolean): Promise<EligibleGroupContext | null> {
+  private async resolveEligibleGroup(
+    chatId: string,
+    options: {
+      requireManagedGroup: boolean;
+      requireScope: boolean;
+      boundScopeIds: string[];
+    }
+  ): Promise<EligibleGroupResolution> {
     const group = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(chatId),
       select: {
         id: true,
+        chatId: true,
         enrollmentStatus: true,
+        communityMetadata: {
+          select: {
+            linkedParentChatId: true
+          }
+        },
         scopes: {
           select: {
             scopeId: true
@@ -399,17 +426,113 @@ export class ChatArchiveService {
         }
       }
     });
-    if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
-      return null;
+    if (options.requireManagedGroup && (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED)) {
+      return { eligible: false, reason: 'unmanaged-group' };
     }
-    const scopeIds = uniqueStrings(group.scopes.map((scope) => scope.scopeId));
-    if (requireScope && scopeIds.length === 0) {
-      return null;
+    if (!group) {
+      return { eligible: false, reason: 'unbound-scope' };
+    }
+    const inheritedCommunityScopeId = await this.resolveCommunityInheritanceScopeForGroup(
+      group.chatId,
+      group.communityMetadata?.linkedParentChatId ?? undefined
+    );
+    const groupScopeIds = uniqueStrings([
+      ...(inheritedCommunityScopeId ? [inheritedCommunityScopeId] : []),
+      ...group.scopes.map((scope) => scope.scopeId)
+    ]);
+    if (options.requireScope && groupScopeIds.length === 0) {
+      return { eligible: false, reason: 'unmanaged-group' };
+    }
+    if (intersects(groupScopeIds, options.boundScopeIds)) {
+      return {
+        eligible: true,
+        groupId: group.id,
+        scopeIds: groupScopeIds
+      };
+    }
+    const effectiveScopeIds = await this.resolveEffectiveScopeIds(groupScopeIds);
+    if (!intersects(effectiveScopeIds, options.boundScopeIds)) {
+      return { eligible: false, reason: 'unbound-scope' };
     }
     return {
+      eligible: true,
       groupId: group.id,
-      scopeIds
+      scopeIds: effectiveScopeIds
     };
+  }
+
+  private async privateChatMatchesBoundScope(boundScopeIds: string[]): Promise<boolean> {
+    const globalScope = await this.db.scope.findFirst({
+      where: {
+        id: { in: boundScopeIds },
+        botInstanceId: this.botInstanceId,
+        kind: ScopeKind.GLOBAL
+      },
+      select: { id: true }
+    });
+    return Boolean(globalScope);
+  }
+
+  private async resolveCommunityInheritanceScopeForGroup(
+    childChatId: string,
+    linkedParentChatId: string | undefined
+  ): Promise<string | undefined> {
+    if (!linkedParentChatId || linkedParentChatId === childChatId) {
+      return undefined;
+    }
+    const communityGroup = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(linkedParentChatId),
+      include: {
+        communityPolicy: {
+          include: {
+            communityScope: {
+              select: {
+                id: true,
+                botInstanceId: true
+              }
+            }
+          }
+        }
+      }
+    });
+    const policy = communityGroup?.communityPolicy;
+    const communityScope = policy?.communityScope;
+    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.botInstanceId !== this.botInstanceId) {
+      return undefined;
+    }
+    return communityScope.id;
+  }
+
+  private async resolveEffectiveScopeIds(scopeIds: string[]): Promise<string[]> {
+    const effectiveScopeIds: string[] = [];
+    for (const scopeId of scopeIds) {
+      effectiveScopeIds.push(...(await this.resolveScopeLineage(scopeId)));
+    }
+    return uniqueStrings(effectiveScopeIds);
+  }
+
+  private async resolveScopeLineage(scopeId: string): Promise<string[]> {
+    const lineage: string[] = [];
+    const visited = new Set<string>();
+    let currentScopeId: string | null = scopeId;
+
+    while (currentScopeId) {
+      if (visited.has(currentScopeId)) {
+        throw new Error(`Scope tree cycle detected at ${currentScopeId}`);
+      }
+      visited.add(currentScopeId);
+      const scope: Pick<Scope, 'id' | 'parentScopeId'> | null = await this.db.scope.findFirst({
+        where: { id: currentScopeId, botInstanceId: this.botInstanceId },
+        select: { id: true, parentScopeId: true }
+      });
+      if (!scope) {
+        break;
+      }
+      lineage.unshift(scope.id);
+      currentScopeId = scope.parentScopeId;
+    }
+
+    return lineage;
   }
 
   private async resolveGroupId(chatId: string): Promise<string | undefined> {
@@ -467,9 +590,17 @@ export class ChatArchiveService {
 }
 
 interface EligibleGroupContext {
+  eligible: true;
   groupId: string;
   scopeIds: string[];
 }
+
+type EligibleGroupResolution =
+  | EligibleGroupContext
+  | {
+      eligible: false;
+      reason: Extract<ChatArchiveSkipReason, 'unmanaged-group' | 'unbound-scope'>;
+    };
 
 type SearchChatIdFilter =
   | { kind: 'all' }
@@ -581,6 +712,11 @@ function clampPositiveInt(value: number | undefined, fallback: number, max: numb
 
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function intersects(left: string[], right: string[]): boolean {
+  const rightValues = new Set(right);
+  return left.some((value) => rightValues.has(value));
 }
 
 function hashBody(body: string): string {
