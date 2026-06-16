@@ -159,7 +159,21 @@ textarea {
 
 nav {
   display: grid;
-  gap: 5px;
+  gap: 10px;
+}
+
+.nav-group {
+  display: grid;
+  gap: 4px;
+}
+
+.nav-group-label {
+  padding: 11px 10px 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: uppercase;
 }
 
 .nav-button {
@@ -171,7 +185,14 @@ nav {
   color: var(--muted);
 }
 
-.nav-button.active {
+.nav-button.nav-child {
+  padding-left: 24px;
+  min-height: 32px;
+  font-size: 13px;
+}
+
+.nav-button.active,
+.nav-button.active-parent {
   background: color-mix(in srgb, var(--accent), transparent 88%);
   border-color: color-mix(in srgb, var(--accent), transparent 68%);
   color: var(--text);
@@ -672,7 +693,7 @@ pre {
   }
 
   nav {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
   }
 
   .workspace {

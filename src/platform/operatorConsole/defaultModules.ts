@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { OutboxStatus } from '@prisma/client';
 import type { OperatorConsoleModule } from './moduleRegistry';
+import type { OperatorConsoleNavGroup } from './types';
 import { operatorConsoleActionsForDomain } from './actionDefinitions';
 
 const envFileParamsSchema = z.object({
@@ -63,6 +64,13 @@ const pluginScopeConfigBodySchema = pluginScopeBodySchema.extend({
   config: z.unknown().default({})
 });
 
+const NAV_GROUPS = {
+  runtimeRecovery: { id: 'runtime-recovery', label: 'Runtime & Recovery', order: 20 },
+  policyGovernance: { id: 'policy-governance', label: 'Policy & Governance', order: 30 },
+  plugins: { id: 'plugins', label: 'Plugins', order: 40 },
+  operationsData: { id: 'operations-data', label: 'Operations & Data', order: 50 }
+} satisfies Record<string, OperatorConsoleNavGroup>;
+
 export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
   return [
     overviewModule(),
@@ -75,7 +83,6 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     groupsScopesModule(),
     accessPermissionsModule(),
     pluginsModule(),
-    officialPluginSettingsModule(),
     languageModule(),
     auditOpsModule(),
     chatArchiveModule(),
@@ -101,6 +108,7 @@ function tailscaleAccessModule(): OperatorConsoleModule {
         apiPath: '/api/v1/tailscale-access',
         renderer: 'tailscaleAccess',
         order: 25,
+        navGroup: NAV_GROUPS.runtimeRecovery,
         mutation: 'durable',
         dangerous: true,
         permission: 'bot.runtime.manage'
@@ -122,6 +130,7 @@ function bootstrapRecoveryModule(): OperatorConsoleModule {
     navOrder: 20,
     apiPath: '/api/v1/operator-console/controls',
     renderer: 'bootstrapRecovery',
+    navGroup: NAV_GROUPS.runtimeRecovery,
     permissions: ['operator_console.read', 'bot.runtime.manage'],
     register(server, deps) {
       server.get('/api/v1/remote-access', async () => deps.instances.remoteAccessSettings());
@@ -148,6 +157,7 @@ function containerRuntimeModule(): OperatorConsoleModule {
         apiPath: '/api/v1/container-runtime',
         renderer: 'containerRuntime',
         order: 30,
+        navGroup: NAV_GROUPS.runtimeRecovery,
         mutation: 'durable',
         dangerous: true,
         permission: 'bot.runtime.manage'
@@ -197,6 +207,7 @@ function runtimeBridgeModule(): OperatorConsoleModule {
     navOrder: 40,
     apiPath: '/api/v1/runtime-bridge',
     renderer: 'runtimeBridge',
+    navGroup: NAV_GROUPS.runtimeRecovery,
     permissions: ['operator_console.read', 'bot.runtime.manage'],
     register(server, deps) {
       server.get('/api/v1/runtime-bridge', async () => deps.instances.runtimeBridgeStatus());
@@ -210,7 +221,8 @@ function whatsappConnectionModule(): OperatorConsoleModule {
     title: 'WhatsApp Connection',
     description: 'DB-backed WhatsApp runtime, auth, pairing, and Chromium controls for the bot service.',
     navOrder: 50,
-    renderer: 'whatsappConnection'
+    renderer: 'whatsappConnection',
+    navGroup: NAV_GROUPS.runtimeRecovery
   });
 }
 
@@ -222,6 +234,7 @@ function runtimePolicyModule(): OperatorConsoleModule {
     navOrder: 60,
     apiPath: '/api/v1/settings',
     renderer: 'runtimePolicy',
+    navGroup: NAV_GROUPS.policyGovernance,
     register(server, deps) {
       server.get('/api/v1/settings', async () => deps.operations.botSettings());
     }
@@ -236,6 +249,7 @@ function groupsScopesModule(): OperatorConsoleModule {
     navOrder: 70,
     apiPath: '/api/v1/groups',
     renderer: 'groupsScopes',
+    navGroup: NAV_GROUPS.policyGovernance,
     permissions: ['operator_console.read'],
     actions: [
       ...operatorConsoleActionsForDomain('groups'),
@@ -263,6 +277,7 @@ function accessPermissionsModule(): OperatorConsoleModule {
     navOrder: 80,
     apiPath: '/api/v1/permissions',
     renderer: 'permissions',
+    navGroup: NAV_GROUPS.policyGovernance,
     permissions: ['operator_console.read', 'permission.inspect'],
     actions: operatorConsoleActionsForDomain('permissions'),
     register(server, deps) {
@@ -274,16 +289,6 @@ function accessPermissionsModule(): OperatorConsoleModule {
   });
 }
 
-function officialPluginSettingsModule(): OperatorConsoleModule {
-  return catalogPageModule({
-    id: 'official-plugin-settings',
-    title: 'Official Plugin Settings',
-    description: 'Curated catalog controls for bundled official plugin configuration.',
-    navOrder: 100,
-    renderer: 'officialPluginSettings'
-  });
-}
-
 function auditOpsModule(): OperatorConsoleModule {
   return dataModule({
     id: 'audit-ops',
@@ -292,6 +297,7 @@ function auditOpsModule(): OperatorConsoleModule {
     navOrder: 120,
     apiPath: '/api/v1/audit',
     renderer: 'auditOps',
+    navGroup: NAV_GROUPS.operationsData,
     permissions: ['operator_console.read', 'audit.inspect', 'ops.inspect'],
     actions: [
       ...operatorConsoleActionsForDomain('audit'),
@@ -321,6 +327,7 @@ function chatArchiveModule(): OperatorConsoleModule {
     navOrder: 130,
     apiPath: '/api/v1/chat/search',
     renderer: 'chatArchive',
+    navGroup: NAV_GROUPS.operationsData,
     permissions: ['operator_console.read', 'chat.archive.search'],
     register(server, deps) {
       server.get('/api/v1/chat/search', async (request) => {
@@ -351,6 +358,7 @@ function commandParityModule(): OperatorConsoleModule {
     navOrder: 140,
     apiPath: '/api/v1/commands',
     renderer: 'commandParity',
+    navGroup: NAV_GROUPS.operationsData,
     actions: [
       ...operatorConsoleActionsForDomain('owners'),
       ...operatorConsoleActionsForDomain('subowners'),
@@ -368,7 +376,8 @@ function advancedCatalogModule(): OperatorConsoleModule {
     title: 'Advanced Catalog',
     description: 'Searchable raw control/action catalog, advanced JSON fallbacks, and internal classifications.',
     navOrder: 150,
-    renderer: 'advancedCatalog'
+    renderer: 'advancedCatalog',
+    navGroup: NAV_GROUPS.operationsData
   });
 }
 
@@ -566,23 +575,52 @@ function pluginsModule(): OperatorConsoleModule {
     manifest: {
       id: 'plugins',
       title: 'Plugins',
-      description: 'Discover, install, trust, and scope-enable plugin packages. Configuration lives in catalog controls.',
+      description: 'Plugin catalog, package lifecycle, trust, registries, scope enablement, and per-plugin settings.',
       navOrder: 90,
       permissions: ['operator_console.read', 'plugin.inspect', 'plugin.install', 'plugin.update', 'plugin.remove', 'plugin.trust', 'plugin.enable', 'plugin.configure'],
       actions: operatorConsoleActionsForDomain('plugins'),
-      pages: [{
-        id: 'plugins',
-        title: 'Plugins',
-        navLabel: 'Plugins',
-        description: 'Discover, install, trust, and scope-enable plugin packages. Configuration lives in catalog controls.',
-        path: '#plugins',
-        apiPath: '/api/v1/plugin-store',
-        renderer: 'plugins',
-        order: 90,
-        mutation: 'durable',
-        dangerous: true,
-        permission: 'plugin.inspect'
-      }]
+      pages: [
+        {
+          id: 'plugin-catalog',
+          title: 'Plugin Catalog',
+          navLabel: 'Plugin Catalog',
+          description: 'Browse bundled, installed, registry, and runtime-known plugin packages.',
+          path: '#plugin-catalog',
+          apiPath: '/api/v1/plugin-store',
+          renderer: 'pluginCatalog',
+          order: 90,
+          navGroup: NAV_GROUPS.plugins,
+          mutation: 'none',
+          permission: 'plugin.inspect'
+        },
+        {
+          id: 'plugin-management',
+          title: 'Plugin Management',
+          navLabel: 'Plugin Management',
+          description: 'Install, update, verify, trust, remove, registry, sideload, and scope-enable plugin packages.',
+          path: '#plugin-management',
+          apiPath: '/api/v1/plugin-store',
+          renderer: 'pluginManagement',
+          order: 91,
+          navGroup: NAV_GROUPS.plugins,
+          mutation: 'durable',
+          dangerous: true,
+          permission: 'plugin.inspect'
+        },
+        {
+          id: 'plugin-settings',
+          title: 'Plugin Settings',
+          navLabel: 'Plugin Settings',
+          description: 'Configure each plugin per scope with curated controls or schema-backed fallbacks.',
+          path: '#plugin-settings',
+          apiPath: '/api/v1/plugin-store',
+          renderer: 'pluginSettings',
+          order: 92,
+          navGroup: NAV_GROUPS.plugins,
+          mutation: 'durable',
+          permission: 'plugin.configure'
+        }
+      ]
     },
     registerRoutes(server, deps) {
       server.get('/api/v1/plugin-store', async () => deps.operations.pluginStoreOverview());
@@ -720,6 +758,7 @@ function languageModule(): OperatorConsoleModule {
     navOrder: 110,
     apiPath: '/api/v1/language-packs',
     renderer: 'language',
+    navGroup: NAV_GROUPS.policyGovernance,
     actions: operatorConsoleActionsForDomain('language'),
     register(server, deps) {
       server.get('/api/v1/language-packs', async () => deps.operations.languagePacks());
@@ -782,6 +821,7 @@ function catalogPageModule(input: {
   description: string;
   navOrder: number;
   renderer: OperatorConsoleModule['manifest']['pages'][number]['renderer'];
+  navGroup?: OperatorConsoleNavGroup | undefined;
 }): OperatorConsoleModule {
   return dataModule({
     id: input.id,
@@ -790,6 +830,7 @@ function catalogPageModule(input: {
     navOrder: input.navOrder,
     apiPath: '/api/v1/operator-console/catalog',
     renderer: input.renderer,
+    navGroup: input.navGroup,
     permissions: ['operator_console.read'],
     register() {}
   });
@@ -802,6 +843,8 @@ function dataModule(input: {
   navOrder: number;
   apiPath: string;
   renderer: OperatorConsoleModule['manifest']['pages'][number]['renderer'];
+  navGroup?: OperatorConsoleNavGroup | undefined;
+  navParentId?: string | undefined;
   permissions?: string[] | undefined;
   register: OperatorConsoleModule['registerRoutes'];
   actions?: OperatorConsoleModule['manifest']['actions'] | undefined;
@@ -823,6 +866,8 @@ function dataModule(input: {
         apiPath: input.apiPath,
         renderer: input.renderer,
         order: input.navOrder,
+        ...(input.navGroup ? { navGroup: input.navGroup } : {}),
+        ...(input.navParentId ? { navParentId: input.navParentId } : {}),
         mutation: 'none'
       }]
     },

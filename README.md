@@ -77,7 +77,7 @@ The operator console is started by Compose:
 docker compose up operator-console
 ```
 
-The operator console opens at `http://localhost:3100/` by default and is organized around explicit planes: Overview, Bootstrap & Recovery, Container Runtime, Runtime Bridge, WhatsApp Connection, Runtime Policy, Groups & Scopes, Access & Permissions, Plugins, Official Plugin Settings, Language, Audit & Ops, Chat Archive, Command Parity, and Advanced Catalog. Docker Compose lifecycle actions belong in Container Runtime. Bot-admin/domain operations belong in their domain pages or Command Parity. The generic action/catalog views are advanced fallbacks, not the primary workflow.
+The operator console opens at `http://localhost:3100/` by default and is organized into explicit side-panel sections: Runtime & Recovery, Policy & Governance, Plugins, and Operations & Data. Plugin surfaces are split into Plugin Catalog for discovery, Plugin Management for lifecycle/trust/registry/scope enablement, and Plugin Settings for per-plugin configuration. Docker Compose lifecycle actions belong in Container Runtime. Bot-admin/domain operations belong in their domain pages or Command Parity. The generic action/catalog views are advanced fallbacks, not the primary workflow.
 
 `OPERATOR_CONSOLE_PORT` and `OPERATOR_CONSOLE_HOST` may be set in `.env`, the container environment, or Bootstrap & Recovery, so multiple local Compose projects can run side by side when each instance has distinct published ports and `APP_PORT`. The old `PANEL_*` names are no longer read.
 

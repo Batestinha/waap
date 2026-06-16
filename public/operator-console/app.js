@@ -1,5 +1,6 @@
 let operatorConsoleManifest = null;
 let pages = [];
+let dynamicPluginPages = [];
 let actions = [];
 let catalogCache = null;
 
@@ -9,6 +10,7 @@ const state = {
   activeEnvFile: null,
   lastInstances: null,
   pluginTab: 'discover',
+  pluginSettingsScopeId: null,
   groupsActionResult: '{}'
 };
 
@@ -47,6 +49,7 @@ async function init() {
   renderNav();
   state.page = location.hash.replace(/^#/, '') || 'overview';
   await loadAuthStatus();
+  await refreshPluginNavPages();
   await loadPage();
 }
 
@@ -63,17 +66,53 @@ async function loadManifest() {
 
 function renderNav() {
   nodes.nav.innerHTML = '';
-  for (const page of pages) {
+  const navPages = allPages().sort(pageSort);
+  const ungrouped = navPages.filter((page) => !page.navGroup);
+  for (const page of ungrouped) {
+    nodes.nav.append(navButton(page));
+  }
+  const groups = unique(navPages
+    .filter((page) => page.navGroup)
+    .map((page) => page.navGroup.id))
+    .map((id) => navPages.find((page) => page.navGroup?.id === id)?.navGroup)
+    .filter(Boolean)
+    .sort((left, right) => left.order - right.order || left.label.localeCompare(right.label));
+  for (const group of groups) {
+    const section = document.createElement('section');
+    section.className = 'nav-group';
+    const label = document.createElement('div');
+    label.className = 'nav-group-label';
+    label.textContent = group.label;
+    section.append(label);
+    for (const page of navPages.filter((candidate) => candidate.navGroup?.id === group.id)) {
+      section.append(navButton(page));
+    }
+    nodes.nav.append(section);
+  }
+  syncNav();
+}
+
+function navButton(page) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'nav-button';
+    button.className = `nav-button${page.navParentId ? ' nav-child' : ''}`;
     button.textContent = page.navLabel;
     button.dataset.page = page.id;
+    if (page.navParentId) button.dataset.parentPage = page.navParentId;
     button.addEventListener('click', () => {
       location.hash = page.id;
     });
-    nodes.nav.append(button);
-  }
+  return button;
+}
+
+function allPages() {
+  return [...pages, ...dynamicPluginPages];
+}
+
+function pageSort(left, right) {
+  return (left.navGroup?.order ?? 0) - (right.navGroup?.order ?? 0) ||
+    left.order - right.order ||
+    left.title.localeCompare(right.title);
 }
 
 async function loadAuthStatus() {
@@ -99,6 +138,7 @@ async function loginWithToken(token) {
     });
     state.authenticated = true;
     nodes.loginPanel.classList.add('hidden');
+    await refreshPluginNavPages();
     toast('Signed in.');
   } catch (error) {
     state.authenticated = false;
@@ -120,7 +160,7 @@ async function loadPage() {
     await loadManifest();
     renderNav();
   }
-  const descriptor = pages.find((candidate) => candidate.id === state.page) || pages[0];
+  const descriptor = pageDescriptorFor(state.page) || pages[0];
   const page = descriptor?.id || 'overview';
   nodes.title.textContent = descriptor?.title || 'Overview';
   nodes.subtitle.textContent = descriptor?.description || '';
@@ -138,7 +178,10 @@ async function loadPage() {
     else if (page === 'groups-scopes') await renderGroupsScopes();
     else if (page === 'access-permissions') await renderPermissions();
     else if (page === 'audit-ops') await renderAuditOps();
-    else if (page === 'official-plugin-settings') await renderOfficialPluginSettings();
+    else if (page === 'plugin-catalog') await renderPluginCatalog();
+    else if (page === 'plugin-management') await renderPluginManagement();
+    else if (page === 'plugin-settings' || page.startsWith('plugin-settings:')) await renderPluginSettings();
+    else if (page === 'official-plugin-settings') await renderPluginSettings();
     else if (page === 'chat-archive') await renderChatArchive();
     else if (page === 'command-parity') await renderCommandParity();
     else if (page === 'advanced-catalog') await renderAdvancedCatalog();
@@ -176,9 +219,75 @@ async function renderGenericPage(descriptor) {
   nodes.content.innerHTML = panel(descriptor.title, simpleTable(rows, columns));
 }
 
+function pageDescriptorFor(pageId) {
+  const direct = allPages().find((candidate) => candidate.id === pageId);
+  if (direct) return direct;
+  if (pageId === 'plugins') return pages.find((candidate) => candidate.id === 'plugin-management');
+  if (pageId === 'official-plugin-settings') return pages.find((candidate) => candidate.id === 'plugin-settings');
+  if (pageId.startsWith('plugin-settings:')) {
+    const base = pages.find((candidate) => candidate.id === 'plugin-settings');
+    const pluginId = decodePluginSettingsPageId(pageId);
+    return {
+      ...(base || {}),
+      id: pageId,
+      title: 'Plugin Settings',
+      navLabel: pluginId,
+      description: base?.description || 'Configure plugin settings per scope.',
+      renderer: 'pluginSettings'
+    };
+  }
+  return null;
+}
+
+async function refreshPluginNavPages(data) {
+  try {
+    const pluginData = data || await api('/api/v1/plugin-store');
+    dynamicPluginPages = pluginSettingsNavPages(pluginData);
+    renderNav();
+  } catch {
+    dynamicPluginPages = [];
+  }
+}
+
+function pluginSettingsNavPages(data) {
+  const base = pages.find((page) => page.id === 'plugin-settings');
+  if (!base) return [];
+  return (data.plugins || [])
+    .slice()
+    .sort((left, right) => pluginDisplayName(left).localeCompare(pluginDisplayName(right)))
+    .map((plugin, index) => ({
+      ...base,
+      id: pluginSettingsPageId(plugin.pluginId),
+      title: pluginDisplayName(plugin),
+      navLabel: pluginDisplayName(plugin),
+      description: `Settings for ${pluginDisplayName(plugin)}.`,
+      order: base.order + ((index + 1) / 1000),
+      navParentId: 'plugin-settings'
+    }));
+}
+
+function pluginSettingsPageId(pluginId) {
+  return `plugin-settings:${encodeURIComponent(pluginId)}`;
+}
+
+function decodePluginSettingsPageId(pageId) {
+  return decodeURIComponent(pageId.replace(/^plugin-settings:/, ''));
+}
+
+function activePluginSettingsId() {
+  return state.page.startsWith('plugin-settings:') ? decodePluginSettingsPageId(state.page) : null;
+}
+
+function pluginDisplayName(plugin) {
+  return plugin?.name || plugin?.pluginId || 'Unknown plugin';
+}
+
 function syncNav() {
   for (const button of nodes.nav.querySelectorAll('button')) {
-    button.classList.toggle('active', button.dataset.page === state.page);
+    const active = button.dataset.page === state.page;
+    const parentActive = Boolean(button.dataset.page && state.page.startsWith(`${button.dataset.page}:`));
+    button.classList.toggle('active', active);
+    button.classList.toggle('active-parent', !active && parentActive);
   }
 }
 
@@ -238,9 +347,7 @@ async function renderRuntimePolicy() {
 }
 
 async function renderOfficialPluginSettings() {
-  await renderControlDomain('official-plugin-settings', {
-    intro: 'Bundled plugin config uses curated controls. Third-party plugin JSON fallback stays in Advanced.'
-  });
+  await renderPluginSettings();
 }
 
 async function renderAdvancedCatalog() {
@@ -283,19 +390,19 @@ async function renderControlDomain(domain, options = {}) {
   wireControlForms();
 }
 
-function controlSection(rows) {
+function controlSection(rows, options = {}) {
   if (!rows.length) return '<p class="muted">No catalog controls in this section.</p>';
-  return `<div class="control-list">${rows.map(controlField).join('')}</div>`;
+  return `<div class="control-list">${rows.map((row) => controlField(row, options)).join('')}</div>`;
 }
 
-function controlField(entry) {
+function controlField(entry, options = {}) {
   const descriptor = entry.descriptor;
   const value = entry.effectiveValue;
   const input = controlInput(descriptor, value);
   const source = `${entry.source}${entry.redacted ? ' / redacted' : ''}`;
   const manualSave = controlRequiresManualSave(descriptor);
   return `
-    <form class="control-field" data-control-id="${escapeAttr(descriptor.id)}">
+    <form class="control-field" data-control-id="${escapeAttr(descriptor.id)}"${options.scopeId ? ` data-scope-id="${escapeAttr(options.scopeId)}"` : ''}>
       <div>
         <h3>${escapeHtml(descriptor.label)}</h3>
         <p class="muted">${escapeHtml(descriptor.description)}</p>
@@ -407,7 +514,8 @@ function controlFormSignature(descriptor, form) {
   const data = new FormData(form);
   return JSON.stringify({
     value: readControlInputValue(descriptor, form, data),
-    clear: data.get('clear') === 'on'
+    clear: data.get('clear') === 'on',
+    ...(form.dataset.scopeId ? { scopeId: form.dataset.scopeId } : {})
   });
 }
 
@@ -657,14 +765,31 @@ async function renderScopes() {
 }
 
 async function renderPlugins() {
+  await renderPluginManagement();
+}
+
+async function renderPluginCatalog() {
+  const data = await api('/api/v1/plugin-store');
+  await refreshPluginNavPages(data);
+  nodes.content.innerHTML = `
+    ${pluginStoreHeader(data, 'Plugin Catalog')}
+    ${renderPluginDiscover(data)}
+  `;
+  wirePluginStore(data, []);
+}
+
+async function renderPluginManagement() {
   const [data, scopes] = await Promise.all([
     api('/api/v1/plugin-store'),
     api('/api/v1/scopes').catch(() => [])
   ]);
+  await refreshPluginNavPages(data);
+  if (!['installed', 'scopes', 'registries', 'advanced'].includes(state.pluginTab)) {
+    state.pluginTab = 'installed';
+  }
   nodes.content.innerHTML = `
-    ${pluginStoreHeader(data)}
+    ${pluginStoreHeader(data, 'Plugin Management')}
     <div class="tabs" role="tablist">
-      ${pluginTabButton('discover', 'Discover')}
       ${pluginTabButton('installed', 'Installed')}
       ${pluginTabButton('scopes', 'Scopes')}
       ${pluginTabButton('registries', 'Registries')}
@@ -675,12 +800,62 @@ async function renderPlugins() {
   wirePluginStore(data, scopes);
 }
 
-function pluginStoreHeader(data) {
+async function renderPluginSettings() {
+  const [data, scopes, controls] = await Promise.all([
+    api('/api/v1/plugin-store'),
+    api('/api/v1/scopes').catch(() => []),
+    api('/api/v1/operator-console/controls').catch(() => ({ controls: [] }))
+  ]);
+  await refreshPluginNavPages(data);
+  const pluginId = activePluginSettingsId();
+  if (!pluginId) {
+    nodes.content.innerHTML = `
+      ${pluginStoreHeader(data, 'Plugin Settings')}
+      ${panel('Plugins', `<div class="plugin-grid">${(data.plugins || []).map(pluginSettingsCard).join('') || '<p class="muted">No plugins were found.</p>'}</div>`)}
+    `;
+    for (const button of nodes.content.querySelectorAll('[data-plugin-settings-open]')) {
+      button.addEventListener('click', () => {
+        location.hash = pluginSettingsPageId(button.dataset.pluginSettingsOpen);
+      });
+    }
+    return;
+  }
+
+  const plugin = (data.plugins || []).find((candidate) => candidate.pluginId === pluginId);
+  const name = pluginDisplayName(plugin);
+  nodes.title.textContent = name;
+  nodes.subtitle.textContent = plugin ? `Plugin settings for ${plugin.pluginId}.` : `Plugin settings for ${pluginId}.`;
+  const selectedScopeId = selectPluginSettingsScope(scopes);
+  const scopedControls = (controls.controls || []).filter((entry) =>
+    entry.descriptor?.storage?.kind === 'plugin-scope-config' &&
+    entry.descriptor.storage.pluginId === pluginId
+  );
+  const scopePicker = pluginSettingsScopePicker(scopes, selectedScopeId);
+  const instance = (data.instances || []).find((candidate) =>
+    candidate.pluginId === pluginId && candidate.scopeId === selectedScopeId
+  );
+
+  nodes.content.innerHTML = `
+    ${panel('Scope', scopePicker)}
+    ${plugin ? panel('Plugin', pluginSettingsSummary(plugin)) : panel('Plugin', `<p class="warning">Plugin ${escapeHtml(pluginId)} was not found in the current catalog.</p>`)}
+    ${scopedControls.length
+      ? panel('Curated Settings', controlSection(scopedControls, { scopeId: selectedScopeId }))
+      : panel('Advanced JSON Config', pluginSettingsJsonForm(pluginId, selectedScopeId, instance?.configJson))}
+  `;
+  document.getElementById('pluginSettingsScope')?.addEventListener('change', (event) => {
+    state.pluginSettingsScopeId = event.currentTarget.value;
+    void renderPluginSettings();
+  });
+  wireControlForms();
+  wirePluginSettingsJsonForm();
+}
+
+function pluginStoreHeader(data, title = 'Plugin Catalog') {
   const failed = (data.registries || []).filter((registry) => registry.enabled && !registry.ok);
   const skipped = data.skippedRuntimePlugins?.length
     ? `<p class="muted">Skipped runtime plugins: ${escapeHtml(data.skippedRuntimePlugins.map((entry) => `${entry.pluginId}: ${entry.reason}`).join('; '))}</p>`
     : '';
-  return panel('Plugin Store', `
+  return panel(title, `
     <div class="plugin-policy">
       <span class="pill ${data.policy.allowSideload ? 'warn' : ''}">Sideload ${data.policy.allowSideload ? 'allowed' : 'off'}</span>
       <span class="pill ${data.policy.allowLocalDev ? 'warn' : ''}">Local dev ${data.policy.allowLocalDev ? 'allowed' : 'off'}</span>
@@ -736,6 +911,72 @@ function pluginCard(plugin) {
         ${plugin.installed && plugin.updateAvailable ? `<button type="button" data-plugin-action="update" data-plugin-id="${escapeAttr(plugin.pluginId)}" data-version="${escapeAttr(plugin.latestCompatibleVersion || '')}">Update</button>` : ''}
       </div>
     </article>
+  `;
+}
+
+function pluginSettingsCard(plugin) {
+  return `
+    <article class="plugin-card">
+      <div class="plugin-card-head">
+        <div>
+          <h3>${escapeHtml(pluginDisplayName(plugin))}</h3>
+          <p class="muted">${escapeHtml(plugin.pluginId)}</p>
+        </div>
+        <div class="badges">${pluginBadges(plugin)}</div>
+      </div>
+      <p>${escapeHtml(plugin.description || 'No description provided.')}</p>
+      <div class="plugin-meta">
+        <span>Installed <b>${plugin.installed ? 'yes' : 'no'}</b></span>
+        <span>Enabled scopes <b>${escapeHtml(plugin.enabledScopeCount ?? 0)}</b></span>
+        <span>Source <b>${escapeHtml(plugin.sourceSummary)}</b></span>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" data-plugin-settings-open="${escapeAttr(plugin.pluginId)}">Open Settings</button>
+      </div>
+    </article>
+  `;
+}
+
+function pluginSettingsSummary(plugin) {
+  return `
+    <div class="plugin-policy">
+      <span class="pill">${escapeHtml(plugin.pluginId)}</span>
+      <span class="pill ${plugin.installed ? 'ok' : ''}">${plugin.installed ? 'Installed' : 'Not installed'}</span>
+      <span class="pill">${escapeHtml(plugin.sourceSummary)}</span>
+      <span class="pill">${escapeHtml(plugin.enabledScopeCount ?? 0)} enabled scopes</span>
+    </div>
+    <p class="muted">${escapeHtml(plugin.description || 'No description provided.')}</p>
+    ${pluginDetailLists(plugin)}
+  `;
+}
+
+function pluginSettingsScopePicker(scopes, selectedScopeId) {
+  if (!scopes?.length) {
+    return '<p class="warning">Create a scope before configuring plugin settings.</p>';
+  }
+  return `
+    <label>Scope<select id="pluginSettingsScope">
+      ${scopes.map((scope) => `<option value="${escapeAttr(scope.id)}" ${scope.id === selectedScopeId ? 'selected' : ''}>${escapeHtml(scope.name)} (${escapeHtml(scope.kind)})</option>`).join('')}
+    </select></label>
+  `;
+}
+
+function selectPluginSettingsScope(scopes) {
+  if (!scopes?.length) return '';
+  if (state.pluginSettingsScopeId && scopes.some((scope) => scope.id === state.pluginSettingsScopeId)) {
+    return state.pluginSettingsScopeId;
+  }
+  state.pluginSettingsScopeId = scopes[0].id;
+  return state.pluginSettingsScopeId;
+}
+
+function pluginSettingsJsonForm(pluginId, scopeId, configJson = {}) {
+  if (!scopeId) return '<p class="warning">Select a scope before configuring this plugin.</p>';
+  return `
+    <form id="pluginSettingsJsonForm" class="form-grid" data-plugin-id="${escapeAttr(pluginId)}" data-scope-id="${escapeAttr(scopeId)}">
+      <label class="span-2">Config JSON<textarea name="config" rows="12">${escapeHtml(JSON.stringify(configJson || {}, null, 2))}</textarea></label>
+      <span class="control-save-status muted span-2" aria-live="polite">Auto-save on blur</span>
+    </form>
   `;
 }
 
@@ -899,7 +1140,7 @@ function wirePluginStore(data, scopes) {
   for (const button of nodes.content.querySelectorAll('[data-plugin-tab]')) {
     button.addEventListener('click', async () => {
       state.pluginTab = button.dataset.pluginTab;
-      await renderPlugins();
+      await renderCurrentPluginPage();
     });
   }
   for (const button of nodes.content.querySelectorAll('[data-plugin-action]')) {
@@ -943,7 +1184,7 @@ async function handlePluginAction(button, data) {
     await api(endpoint, { method: 'POST', body: { pluginId, ...(version ? { version } : {}) } });
   }
   toast('Plugin action completed.');
-  await renderPlugins();
+  await renderCurrentPluginPage();
 }
 
 function pluginRequiresReview(plugin) {
@@ -967,7 +1208,7 @@ async function handlePluginScopeAction(button, form) {
     await api(`/api/v1/plugins/scopes/${action}`, { method: 'POST', body: { pluginId: data.pluginId, scopeId: data.scopeId } });
   }
   toast('Scope action completed.');
-  await renderPlugins();
+  await renderCurrentPluginPage();
 }
 
 async function addPluginRegistry(event) {
@@ -984,7 +1225,7 @@ async function addPluginRegistry(event) {
     }
   });
   toast('Registry added.');
-  await renderPlugins();
+  await renderCurrentPluginPage();
 }
 
 async function handleRegistryAction(button) {
@@ -1002,7 +1243,7 @@ async function handleRegistryAction(button) {
     await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
   toast('Registry action completed.');
-  await renderPlugins();
+  await renderCurrentPluginPage();
 }
 
 async function sideloadPlugin(event) {
@@ -1018,7 +1259,54 @@ async function sideloadPlugin(event) {
     }
   });
   toast('Sideload completed.');
-  await renderPlugins();
+  await renderCurrentPluginPage();
+}
+
+async function renderCurrentPluginPage() {
+  if (state.page === 'plugin-catalog') {
+    await renderPluginCatalog();
+    return;
+  }
+  if (state.page === 'plugin-settings' || state.page.startsWith('plugin-settings:')) {
+    await renderPluginSettings();
+    return;
+  }
+  await renderPluginManagement();
+}
+
+function wirePluginSettingsJsonForm() {
+  const form = document.getElementById('pluginSettingsJsonForm');
+  if (!form) return;
+  const textarea = form.querySelector('textarea[name="config"]');
+  if (!textarea) return;
+  form.dataset.lastSavedValue = textarea.value;
+  textarea.addEventListener('blur', async () => {
+    if (textarea.value === form.dataset.lastSavedValue) return;
+    let config = {};
+    try {
+      config = JSON.parse(textarea.value || '{}');
+    } catch {
+      setControlStatus(form, 'Config must be valid JSON.', 'danger');
+      return;
+    }
+    setControlStatus(form, 'Saving...');
+    try {
+      await api('/api/v1/plugins/scopes/config', {
+        method: 'POST',
+        body: {
+          pluginId: form.dataset.pluginId,
+          scopeId: form.dataset.scopeId,
+          config
+        }
+      });
+      form.dataset.lastSavedValue = textarea.value;
+      setControlStatus(form, 'Saved');
+      toast('Plugin settings saved.');
+    } catch (error) {
+      setControlStatus(form, error.message, 'danger');
+      toast(error.message);
+    }
+  });
 }
 
 async function renderPermissions() {

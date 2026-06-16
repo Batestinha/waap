@@ -250,9 +250,17 @@ export interface OperatorConsolePageDescriptor {
   apiPath: string;
   renderer: OperatorConsolePageRenderer;
   order: number;
+  navGroup?: OperatorConsoleNavGroup | undefined;
+  navParentId?: string | undefined;
   mutation?: 'none' | 'cache' | 'durable' | undefined;
   dangerous?: boolean | undefined;
   permission?: string | undefined;
+}
+
+export interface OperatorConsoleNavGroup {
+  id: string;
+  label: string;
+  order: number;
 }
 
 export type OperatorConsolePageRenderer =
@@ -270,6 +278,9 @@ export type OperatorConsolePageRenderer =
   | 'groups'
   | 'scopes'
   | 'plugins'
+  | 'pluginCatalog'
+  | 'pluginManagement'
+  | 'pluginSettings'
   | 'officialPluginSettings'
   | 'permissions'
   | 'auditOps'

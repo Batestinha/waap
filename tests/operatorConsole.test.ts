@@ -89,16 +89,21 @@ describe('operator console', () => {
       'runtime-policy',
       'groups-scopes',
       'access-permissions',
-      'plugins',
-      'official-plugin-settings',
+      'plugin-catalog',
+      'plugin-management',
+      'plugin-settings',
       'language',
       'audit-ops',
       'chat-archive',
       'command-parity',
       'advanced-catalog'
     ]);
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugins')).toMatchObject({
-      apiPath: '/api/v1/plugin-store'
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
+      apiPath: '/api/v1/plugin-store',
+      navGroup: { label: 'Plugins' }
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'runtime-policy')).toMatchObject({
+      navGroup: { label: 'Policy & Governance' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'tailscale-access')).toMatchObject({
       apiPath: '/api/v1/tailscale-access',
@@ -413,13 +418,17 @@ describe('operator console', () => {
     expect(script).toContain('redactLaunchToken(targetUrl)');
   });
 
-  it('uses the plugin store UI tabs and keeps sideloading under Advanced', () => {
+  it('splits plugin catalog, management, and settings surfaces', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
     expect(app).toContain('/api/v1/plugin-store');
-    for (const label of ['Discover', 'Installed', 'Scopes', 'Registries', 'Advanced']) {
+    for (const label of ['Plugin Catalog', 'Plugin Management', 'Plugin Settings', 'Installed', 'Scopes', 'Registries', 'Advanced']) {
       expect(app).toContain(label);
     }
+    expect(app).toContain('function renderPluginCatalog');
+    expect(app).toContain('function renderPluginManagement');
+    expect(app).toContain('function renderPluginSettings');
+    expect(app).toContain('pluginSettingsPageId');
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginAdvanced'));
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginDiscover'));
   });
