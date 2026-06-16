@@ -22,8 +22,30 @@ const envPath = resolveEnvPath(repoRoot, process.env);
 const exampleEnvPath = path.join(repoRoot, '.env.example');
 const envMap = readEnvMap(envPath, exampleEnvPath);
 const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap });
-const operatorConsole = resolveOperatorConsoleTarget();
+let operatorConsole = resolveOperatorConsoleTarget();
 const operatorConsoleLogPath = path.join(repoRoot, 'logs', `${safeFileComponent(metadata.botInstanceId)}-operator-console.log`);
+
+const initialProbe = await probeOperatorConsole(operatorConsole);
+if (!initialProbe.running && initialProbe.responding) {
+  const fallback = await resolveFallbackOperatorConsoleTarget(operatorConsole);
+  if (!fallback) {
+    const service = initialProbe.service ? ` (${initialProbe.service})` : '';
+    console.error(
+      `Port ${operatorConsole.port} is already serving another HTTP service${service}. ` +
+        'Stop that process or set OPERATOR_CONSOLE_PORT to an available port.'
+    );
+    process.exit(1);
+  }
+  const service = initialProbe.service ? ` (${initialProbe.service})` : '';
+  console.warn(
+    `Port ${operatorConsole.port} is already serving another HTTP service${service}; ` +
+      `starting this operator console on ${fallback.target.url}.`
+  );
+  operatorConsole = fallback.target;
+  if (fallback.running) {
+    console.log('Operator console already running.');
+  }
+}
 
 if (!(await isOperatorConsoleRunning())) {
   const started = startOperatorConsole();
@@ -43,10 +65,29 @@ function resolveOperatorConsoleTarget() {
   const port = parsePort(envValue('OPERATOR_CONSOLE_PORT', 'PANEL_PORT'), 3100);
   const publicOrigin = envValue('OPERATOR_CONSOLE_PUBLIC_ORIGIN', 'PANEL_PUBLIC_ORIGIN') || defaultOrigin(host, port);
   return {
+    bindHost: host,
     host: hostForRequest(host),
     port,
     url: `${publicOrigin.replace(/\/+$/, '')}/`
   };
+}
+
+async function resolveFallbackOperatorConsoleTarget(baseTarget) {
+  for (let port = baseTarget.port + 1; port <= baseTarget.port + 20 && port <= 65535; port += 1) {
+    const target = {
+      ...baseTarget,
+      port,
+      url: `${defaultOrigin(baseTarget.bindHost, port).replace(/\/+$/, '')}/`
+    };
+    const probe = await probeOperatorConsole(target);
+    if (probe.running) {
+      return { target, running: true };
+    }
+    if (!probe.responding) {
+      return { target, running: false };
+    }
+  }
+  return null;
 }
 
 function startOperatorConsole() {
@@ -60,6 +101,9 @@ function startOperatorConsole() {
       ...process.env,
       BOT_ENV_FILE: metadata.envFile,
       NO_OPEN: '1',
+      OPERATOR_CONSOLE_HOST: operatorConsole.bindHost,
+      OPERATOR_CONSOLE_PORT: String(operatorConsole.port),
+      OPERATOR_CONSOLE_PUBLIC_ORIGIN: operatorConsole.url.replace(/\/+$/, ''),
       OPERATOR_CONSOLE_OPEN_BROWSER: 'false'
     },
     stdio: ['ignore', out, out]
@@ -87,11 +131,15 @@ async function waitForOperatorConsole(child) {
 }
 
 function isOperatorConsoleRunning() {
+  return probeOperatorConsole(operatorConsole).then((probe) => probe.running);
+}
+
+function probeOperatorConsole(target) {
   return new Promise((resolve) => {
     const req = request(
       {
-        host: operatorConsole.host,
-        port: operatorConsole.port,
+        host: target.host,
+        port: target.port,
         path: '/api/v1/health',
         method: 'GET',
         timeout: 500
@@ -104,17 +152,21 @@ function isOperatorConsoleRunning() {
         response.on('end', () => {
           try {
             const payload = body ? JSON.parse(body) : null;
-            resolve(response.statusCode === 200 && payload?.service === 'operator-console');
+            resolve({
+              responding: response.statusCode === 200,
+              running: response.statusCode === 200 && payload?.service === 'operator-console',
+              service: typeof payload?.service === 'string' ? payload.service : null
+            });
           } catch {
-            resolve(false);
+            resolve({ responding: response.statusCode === 200, running: false, service: null });
           }
         });
       }
     );
-    req.on('error', () => resolve(false));
+    req.on('error', () => resolve({ responding: false, running: false, service: null }));
     req.on('timeout', () => {
       req.destroy();
-      resolve(false);
+      resolve({ responding: false, running: false, service: null });
     });
     req.end();
   });
@@ -196,15 +248,16 @@ function latestOperatorConsoleUrl(text) {
 
 function openBrowser(targetUrl) {
   const commandSpec = resolveBrowserCommand(targetUrl);
+  const displayUrl = redactLaunchToken(targetUrl);
   const opener = spawn(commandSpec.command, commandSpec.args, {
     detached: process.platform !== 'win32',
     stdio: 'ignore'
   });
   opener.on('error', (error) => {
-    console.error(`Open ${targetUrl} in a browser. Failed to launch ${commandSpec.display}: ${error.message}`);
+    console.error(`Open ${displayUrl} in a browser. Failed to launch ${commandSpec.display}: ${error.message}`);
   });
   opener.unref();
-  console.log(`Operator console: ${targetUrl}`);
+  console.log(`Operator console: ${displayUrl}`);
 }
 
 function resolveBrowserCommand(targetUrl) {
@@ -284,6 +337,18 @@ function hostForUrl(host) {
 function splitCommand(commandLine) {
   const matches = commandLine.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
   return matches.map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
+}
+
+function redactLaunchToken(targetUrl) {
+  try {
+    const url = new URL(targetUrl);
+    if (url.searchParams.has('token')) {
+      url.searchParams.set('token', '[redacted]');
+    }
+    return url.toString();
+  } catch {
+    return targetUrl;
+  }
 }
 
 function sleep(ms) {

@@ -311,6 +311,15 @@ describe('operator console', () => {
     expect(script).not.toContain('openBrowser(panel.url);');
   });
 
+  it('falls back when the default port is occupied by a non-operator service', () => {
+    const script = readFileSync(path.resolve('scripts/start-and-open-operator-console.mjs'), 'utf8');
+
+    expect(script).toContain('resolveFallbackOperatorConsoleTarget');
+    expect(script).toContain("payload?.service === 'operator-console'");
+    expect(script).toContain('OPERATOR_CONSOLE_PORT: String(operatorConsole.port)');
+    expect(script).toContain('redactLaunchToken(targetUrl)');
+  });
+
   it('uses the plugin store UI tabs and keeps sideloading under Advanced', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
