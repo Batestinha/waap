@@ -19,7 +19,7 @@ export class OperatorConsoleAuth {
 
   loginUrl(): string {
     const url = new URL(this.config.publicOrigin);
-    if (this.config.requireAuth && !this.config.adminToken) {
+    if (this.config.requireAuth) {
       url.searchParams.set('token', this.launchToken);
     }
     return url.toString();
@@ -78,8 +78,10 @@ export class OperatorConsoleAuth {
   }
 
   private tokenMatches(token: string): boolean {
-    const expected = this.config.adminToken ?? this.launchToken;
-    return safeEqual(token, expected);
+    return (
+      safeEqual(token, this.launchToken) ||
+      (this.config.adminToken ? safeEqual(token, this.config.adminToken) : false)
+    );
   }
 
   private sessionIsValid(sessionId: string): boolean {

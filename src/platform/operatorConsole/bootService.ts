@@ -103,7 +103,7 @@ function systemdUnit(repoRoot: string, envFile: string, commandSpec: CommandSpec
     '',
     '[Service]',
     'Type=simple',
-    `WorkingDirectory=${systemdQuote(repoRoot)}`,
+    `WorkingDirectory=${systemdPath(repoRoot)}`,
     `Environment=${systemdQuote('NO_OPEN=1')}`,
     `Environment=${systemdQuote('OPERATOR_CONSOLE_OPEN_BROWSER=false')}`,
     `ExecStart=${[resolvedCommand.command, ...resolvedCommand.args].map(systemdQuote).join(' ')}`,
@@ -125,6 +125,10 @@ function serviceSuffix(envFile: string): string {
 
 function systemdQuote(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function systemdPath(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/\s/g, (match) => `\\x${match.charCodeAt(0).toString(16).padStart(2, '0')}`);
 }
 
 function runSystemctl(

@@ -30,6 +30,7 @@ describe('operator console', () => {
   });
 
   it('refuses broad remote binds unless explicitly allowed', () => {
+    vi.stubEnv('OPERATOR_CONSOLE_ALLOW_BROAD_BIND', 'false');
     expect(() => assertAllowedBind({ host: '0.0.0.0', remoteEnabled: true })).toThrow('all interfaces');
 
     vi.stubEnv('OPERATOR_CONSOLE_ALLOW_BROAD_BIND', 'true');
@@ -49,6 +50,25 @@ describe('operator console', () => {
         } as NodeJS.ProcessEnv
       })
     ).toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN is required');
+  });
+
+  it('includes a launcher token without exposing the configured admin token', () => {
+    const config = loadOperatorConsoleConfig({
+      repoRoot: makeTempDir(),
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'true',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-secret'
+      } as NodeJS.ProcessEnv
+    });
+    const auth = new OperatorConsoleAuth(config);
+    const url = new URL(auth.loginUrl());
+    const token = url.searchParams.get('token');
+
+    expect(token).toBeTruthy();
+    expect(token).not.toBe('configured-secret');
+    expect(() => auth.createSession(token ?? '')).not.toThrow();
+    expect(() => auth.createSession('configured-secret')).not.toThrow();
   });
 
   it('builds a manifest from registered modules', () => {
@@ -289,6 +309,7 @@ describe('operator console', () => {
 
     const unit = readFileSync(result.unitPath, 'utf8');
     expect(result.serviceName).toBe('wa-bot-operator-console-env-bot-a.service');
+    expect(unit).toContain(`WorkingDirectory=${repoRoot}`);
     expect(unit).toContain('Environment="NO_OPEN=1"');
     expect(unit).toContain('Environment="OPERATOR_CONSOLE_OPEN_BROWSER=false"');
     expect(unit).toContain('ExecStart="docker" "compose" "up" "operator-console"');
