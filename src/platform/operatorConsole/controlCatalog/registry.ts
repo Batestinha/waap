@@ -8,19 +8,22 @@ import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
+import { getPluginManifest } from '../../pluginRuntime/registry';
 import { builtinActions } from './builtinActions';
 import { builtinControls } from './builtinControls';
 import type {
   ActionDescriptor,
   CatalogResponse,
   ControlDescriptor,
+  ControlReadContext,
   ControlValueResponse,
   PatchControlInput
 } from './types';
 
 const controlPatchSchema = z.object({
   value: z.unknown().optional(),
-  clear: z.boolean().optional()
+  clear: z.boolean().optional(),
+  scopeId: z.string().min(1).optional()
 });
 
 const PLATFORMS = [
@@ -89,9 +92,9 @@ export class ControlCatalogService {
     };
   }
 
-  async controlValue(id: string): Promise<ControlValueResponse> {
+  async controlValue(id: string, context: ControlReadContext = {}): Promise<ControlValueResponse> {
     const descriptor = this.getControlDescriptor(id);
-    return this.readDescriptor(descriptor);
+    return this.readDescriptor(descriptor, context);
   }
 
   async patchControl(id: string, body: unknown): Promise<ControlValueResponse> {
@@ -114,10 +117,13 @@ export class ControlCatalogService {
       case 'bot-setting':
         await this.patchBotSetting(descriptor.storage.key, value);
         break;
+      case 'plugin-scope-config':
+        await this.patchPluginScopeConfig(descriptor, patch.scopeId, value);
+        break;
       default:
         throw httpError(400, `Control ${id} is read-only or not directly patchable.`);
     }
-    return this.readDescriptor(descriptor);
+    return this.readDescriptor(descriptor, { scopeId: patch.scopeId });
   }
 
   executeDockerLifecycleAction(id: string, body: unknown): { ok: true; actionId: string; command: { command: string; args: string[]; display: string } } {
@@ -138,7 +144,7 @@ export class ControlCatalogService {
     };
   }
 
-  private async readDescriptor(descriptor: ControlDescriptor): Promise<ControlValueResponse> {
+  private async readDescriptor(descriptor: ControlDescriptor, context: ControlReadContext = {}): Promise<ControlValueResponse> {
     switch (descriptor.storage.kind) {
       case 'compose-env':
         return this.readComposeEnv(descriptor);
@@ -148,6 +154,8 @@ export class ControlCatalogService {
         return this.readRuntimeSetting(descriptor);
       case 'bot-setting':
         return this.readBotSetting(descriptor);
+      case 'plugin-scope-config':
+        return this.readPluginScopeConfig(descriptor, context.scopeId);
       default:
         return {
           descriptor,
@@ -219,6 +227,36 @@ export class ControlCatalogService {
     });
   }
 
+  private async readPluginScopeConfig(descriptor: ControlDescriptor, scopeId: string | undefined): Promise<ControlValueResponse> {
+    if (descriptor.storage.kind !== 'plugin-scope-config') {
+      return this.valueResponse(descriptor, descriptor.defaultValue, 'internal', {});
+    }
+    const defaultConfig = this.pluginDefaultConfig(descriptor.storage.pluginId);
+    const defaultValue = getPath(defaultConfig, descriptor.storage.path) ?? descriptor.defaultValue;
+    if (!scopeId) {
+      return this.valueResponse(descriptor, defaultValue, 'default', {
+        defaultValue,
+        validationWarnings: ['Select a scope to read or write plugin config.']
+      });
+    }
+    const row = await this.db.pluginInstance.findUnique({
+      where: {
+        pluginId_scopeId: {
+          pluginId: descriptor.storage.pluginId,
+          scopeId
+        }
+      },
+      select: { configJson: true, updatedAt: true }
+    });
+    const configured = isRecord(row?.configJson) ? getPath(row.configJson, descriptor.storage.path) : undefined;
+    const effective = configured ?? defaultValue;
+    return this.valueResponse(descriptor, effective, configured !== undefined ? 'db' : 'default', {
+      defaultValue,
+      dbOverride: configured,
+      lastChanged: row?.updatedAt ? { updatedAt: row.updatedAt.toISOString() } : undefined
+    });
+  }
+
   private valueResponse(
     descriptor: ControlDescriptor,
     effectiveValue: unknown,
@@ -226,17 +264,19 @@ export class ControlCatalogService {
     extra: Partial<ControlValueResponse>
   ): ControlValueResponse {
     const redacted = descriptor.sensitivity.sensitive;
+    const { defaultValue: explicitDefaultValue, ...restExtra } = extra;
+    const defaultValue = explicitDefaultValue ?? descriptor.defaultValue;
     return {
       descriptor,
       effectiveValue: redacted ? secretState(effectiveValue) : effectiveValue,
-      defaultValue: descriptor.sensitivity.sensitive ? secretState(descriptor.defaultValue) : descriptor.defaultValue,
+      defaultValue: redacted ? secretState(defaultValue) : defaultValue,
       source,
       restartRequirement: descriptor.restartRequirement,
       redacted,
       validationWarnings: validationWarnings(descriptor, effectiveValue),
-      ...extra,
-      envFallback: descriptor.sensitivity.sensitive && extra.envFallback !== undefined ? secretState(extra.envFallback) : extra.envFallback,
-      dbOverride: descriptor.sensitivity.sensitive && extra.dbOverride !== undefined ? secretState(extra.dbOverride) : extra.dbOverride
+      ...restExtra,
+      envFallback: redacted && restExtra.envFallback !== undefined ? secretState(restExtra.envFallback) : restExtra.envFallback,
+      dbOverride: redacted && restExtra.dbOverride !== undefined ? secretState(restExtra.dbOverride) : restExtra.dbOverride
     };
   }
 
@@ -319,6 +359,86 @@ export class ControlCatalogService {
       create: { key, valueJson: value as Prisma.InputJsonValue },
       update: { valueJson: value as Prisma.InputJsonValue }
     });
+  }
+
+  private async patchPluginScopeConfig(descriptor: ControlDescriptor, scopeId: string | undefined, value: unknown): Promise<void> {
+    if (descriptor.storage.kind !== 'plugin-scope-config') return;
+    if (!scopeId) {
+      throw httpError(400, `Control ${descriptor.id} requires scopeId.`);
+    }
+    await this.assertScopeBelongsToInstance(scopeId);
+    const manifest = getPluginManifest(descriptor.storage.pluginId);
+    if (!manifest) {
+      throw httpError(400, `Unknown plugin: ${descriptor.storage.pluginId}`);
+    }
+    const existing = await this.db.pluginInstance.findUnique({
+      where: {
+        pluginId_scopeId: {
+          pluginId: descriptor.storage.pluginId,
+          scopeId
+        }
+      },
+      select: { configJson: true, enabled: true }
+    });
+    const next = cloneJsonRecord(existing?.configJson);
+    setPath(next, descriptor.storage.path, value);
+    const parsed = manifest.configSchema.parse(next);
+    if (!isRecord(parsed)) {
+      throw httpError(400, `Plugin ${descriptor.storage.pluginId} config schema must resolve to an object.`);
+    }
+    await this.db.pluginInstance.upsert({
+      where: {
+        pluginId_scopeId: {
+          pluginId: descriptor.storage.pluginId,
+          scopeId
+        }
+      },
+      create: {
+        pluginId: descriptor.storage.pluginId,
+        scopeId,
+        enabled: false,
+        configJson: parsed as Prisma.InputJsonObject
+      },
+      update: {
+        enabled: existing?.enabled ?? false,
+        configJson: parsed as Prisma.InputJsonObject
+      }
+    });
+  }
+
+  private async assertScopeBelongsToInstance(scopeId: string): Promise<void> {
+    const scopeModel = this.db.scope as PrismaClient['scope'] & {
+      findFirst?: PrismaClient['scope']['findFirst'];
+      findUnique?: PrismaClient['scope']['findUnique'];
+    };
+    if (scopeModel.findFirst) {
+      const scope = await scopeModel.findFirst({
+        where: { id: scopeId, botInstanceId: this.appConfig.BOT_INSTANCE_ID },
+        select: { id: true }
+      });
+      if (scope) {
+        return;
+      }
+    }
+    if (scopeModel.findUnique) {
+      const scope = await scopeModel.findUnique({
+        where: { id: scopeId },
+        select: { id: true, botInstanceId: true }
+      });
+      if (scope && (!('botInstanceId' in scope) || !scope.botInstanceId || scope.botInstanceId === this.appConfig.BOT_INSTANCE_ID)) {
+        return;
+      }
+    }
+    throw httpError(404, `Unknown scope: ${scopeId}`);
+  }
+
+  private pluginDefaultConfig(pluginId: string): Record<string, unknown> {
+    const manifest = getPluginManifest(pluginId);
+    if (!manifest) {
+      return {};
+    }
+    const parsed = manifest.configSchema.safeParse({});
+    return parsed.success && isRecord(parsed.data) ? parsed.data : {};
   }
 
   private async findRuntimeSetting(key: string) {
@@ -406,6 +526,11 @@ function byOrder<T extends { domain: string; section: string; order: number; id:
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function cloneJsonRecord(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) return {};
+  return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
 }
 
 function getPath(value: Record<string, unknown>, path: string): unknown {

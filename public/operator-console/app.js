@@ -801,10 +801,9 @@ async function renderPluginManagement() {
 }
 
 async function renderPluginSettings() {
-  const [data, scopes, controls] = await Promise.all([
+  const [data, scopes] = await Promise.all([
     api('/api/v1/plugin-store'),
-    api('/api/v1/scopes').catch(() => []),
-    api('/api/v1/operator-console/controls').catch(() => ({ controls: [] }))
+    api('/api/v1/scopes').catch(() => [])
   ]);
   await refreshPluginNavPages(data);
   const pluginId = activePluginSettingsId();
@@ -826,6 +825,9 @@ async function renderPluginSettings() {
   nodes.title.textContent = name;
   nodes.subtitle.textContent = plugin ? `Plugin settings for ${plugin.pluginId}.` : `Plugin settings for ${pluginId}.`;
   const selectedScopeId = selectPluginSettingsScope(scopes);
+  const controls = selectedScopeId
+    ? await api(`/api/v1/operator-console/controls?scopeId=${encodeURIComponent(selectedScopeId)}`).catch(() => ({ controls: [] }))
+    : { controls: [] };
   const scopedControls = (controls.controls || []).filter((entry) =>
     entry.descriptor?.storage?.kind === 'plugin-scope-config' &&
     entry.descriptor.storage.pluginId === pluginId

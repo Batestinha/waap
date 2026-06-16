@@ -57,6 +57,45 @@ describe('operator console container runtime catalog', () => {
     expect(db.state.botSetting?.valueJson).toBe(true);
   });
 
+  it('reads and patches plugin scope config controls for a selected scope', async () => {
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', botInstanceId: 'docker-local' }],
+      pluginInstances: [{
+        pluginId: 'official.moderation-basic',
+        scopeId: 'scope-1',
+        enabled: true,
+        configJson: { enabled: true, flood: { maxMessages: 8 } },
+        updatedAt: new Date('2026-06-16T11:00:00Z')
+      }]
+    });
+    const { service } = fixture({ db });
+
+    const current = await service.controlValue('plugin.official.moderation-basic.enabled', { scopeId: 'scope-1' });
+    const updated = await service.patchControl('plugin.official.moderation-basic.flood.maxMessages', {
+      scopeId: 'scope-1',
+      value: 25
+    });
+
+    expect(current).toMatchObject({ effectiveValue: true, source: 'db' });
+    expect(updated).toMatchObject({ effectiveValue: 25, source: 'db' });
+    expect(db.state.pluginInstances[0]?.enabled).toBe(true);
+    expect(db.state.pluginInstances[0]?.configJson).toMatchObject({
+      enabled: true,
+      flood: {
+        enabled: false,
+        maxMessages: 25,
+        windowSeconds: 20,
+        policy: 'warn'
+      }
+    });
+  });
+
+  it('requires a scopeId when patching plugin scope config controls', async () => {
+    const { service } = fixture();
+
+    await expect(service.patchControl('plugin.official.moderation-basic.enabled', { value: true })).rejects.toThrow('requires scopeId');
+  });
+
   it('patches chatArchive.policy fields in RuntimeSetting', async () => {
     const db = fakeDb();
     const { service } = fixture({ db });
@@ -157,14 +196,32 @@ function fixtureInstances(input: { envText: string }) {
 function fakeDb(seed: {
   botInstanceConfig?: { configJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   runtimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
+  scopes?: Array<{ id: string; botInstanceId: string | null }> | undefined;
+  pluginInstances?: Array<{
+    pluginId: string;
+    scopeId: string;
+    enabled: boolean;
+    configJson: Record<string, unknown>;
+    updatedAt: Date;
+  }> | undefined;
 } = {}) {
   const state: {
     botInstanceConfig: typeof seed.botInstanceConfig;
     runtimeSetting: typeof seed.runtimeSetting;
     botSetting?: { valueJson: unknown; updatedAt: Date } | undefined;
+    scopes: Array<{ id: string; botInstanceId: string | null }>;
+    pluginInstances: Array<{
+      pluginId: string;
+      scopeId: string;
+      enabled: boolean;
+      configJson: Record<string, unknown>;
+      updatedAt: Date;
+    }>;
   } = {
     botInstanceConfig: seed.botInstanceConfig ?? null,
-    runtimeSetting: seed.runtimeSetting ?? null
+    runtimeSetting: seed.runtimeSetting ?? null,
+    scopes: seed.scopes ?? [],
+    pluginInstances: seed.pluginInstances ?? []
   };
   return {
     state,
@@ -202,6 +259,41 @@ function fakeDb(seed: {
       upsert: async (input: { create: { valueJson: unknown }; update: { valueJson: unknown } }) => {
         state.botSetting = { valueJson: input.update.valueJson ?? input.create.valueJson, updatedAt: new Date() };
         return state.botSetting;
+      }
+    },
+    scope: {
+      findFirst: async (input: { where: { id: string; botInstanceId: string }; select?: unknown }) =>
+        state.scopes.find((scope) => scope.id === input.where.id && scope.botInstanceId === input.where.botInstanceId) ?? null,
+      findUnique: async (input: { where: { id: string }; select?: unknown }) =>
+        state.scopes.find((scope) => scope.id === input.where.id) ?? null
+    },
+    pluginInstance: {
+      findUnique: async (input: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } }; select?: unknown }) => {
+        const key = input.where.pluginId_scopeId;
+        return state.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId) ?? null;
+      },
+      upsert: async (input: {
+        where: { pluginId_scopeId: { pluginId: string; scopeId: string } };
+        create: { pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> };
+        update: { enabled?: boolean; configJson: Record<string, unknown> };
+      }) => {
+        const key = input.where.pluginId_scopeId;
+        const existing = state.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId);
+        if (existing) {
+          existing.enabled = input.update.enabled ?? existing.enabled;
+          existing.configJson = input.update.configJson;
+          existing.updatedAt = new Date('2026-06-16T12:00:00Z');
+          return existing;
+        }
+        const created = {
+          pluginId: input.create.pluginId,
+          scopeId: input.create.scopeId,
+          enabled: input.create.enabled,
+          configJson: input.create.configJson,
+          updatedAt: new Date('2026-06-16T12:00:00Z')
+        };
+        state.pluginInstances.push(created);
+        return created;
       }
     }
   };

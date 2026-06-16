@@ -145,7 +145,12 @@ export interface CatalogResponse {
   actions: ActionDescriptor[];
 }
 
+export interface ControlReadContext {
+  scopeId?: string | undefined;
+}
+
 export interface PatchControlInput {
   value?: unknown;
   clear?: boolean | undefined;
+  scopeId?: string | undefined;
 }

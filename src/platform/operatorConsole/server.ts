@@ -22,6 +22,10 @@ const operatorConsoleControlParamsSchema = z.object({
   id: z.string().min(1)
 });
 
+const operatorConsoleControlQuerySchema = z.object({
+  scopeId: z.string().min(1).optional()
+});
+
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
   auth: OperatorConsoleAuth;
@@ -75,13 +79,15 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     const query = request.query as { q?: string | undefined };
     return catalog.search(query.q ?? '');
   });
-  server.get('/api/v1/operator-console/controls', async () => {
-    const controls = await Promise.all(catalog.listControls().map((control) => catalog.controlValue(control.id)));
+  server.get('/api/v1/operator-console/controls', async (request) => {
+    const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
+    const controls = await Promise.all(catalog.listControls().map((control) => catalog.controlValue(control.id, query)));
     return { controls };
   });
   server.get('/api/v1/operator-console/controls/:id', async (request) => {
     const { id } = operatorConsoleControlParamsSchema.parse(request.params);
-    return catalog.controlValue(id);
+    const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
+    return catalog.controlValue(id, query);
   });
   server.patch('/api/v1/operator-console/controls/:id', async (request) => {
     const { id } = operatorConsoleControlParamsSchema.parse(request.params);
