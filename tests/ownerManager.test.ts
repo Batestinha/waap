@@ -33,7 +33,6 @@ interface FakeOwnerOtpSession {
   purpose: OtpPurpose;
   otpHash: string | null;
   attempts: number;
-  maxAttempts: number;
   expiresAt: Date;
   acceptedAt: Date | null;
   completedAt: Date | null;
@@ -456,7 +455,6 @@ function createOwnerManagerFixture() {
           purpose: args.data.purpose,
           otpHash: null,
           attempts: 0,
-          maxAttempts: args.data.maxAttempts,
           expiresAt: args.data.expiresAt,
           acceptedAt: null,
           completedAt: null,

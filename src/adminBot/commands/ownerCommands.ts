@@ -1,18 +1,11 @@
 import { PollSelectionRule } from '@prisma/client';
 import type { CommandRouter } from '../router/commandRouter';
-import type { ParsedCommand } from '../router/commandParser';
-import { parseCommand } from '../router/commandParser';
-import { dispatchCommandResponse } from '../router/responseDispatcher';
-import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
 import type { DecisionPollManager } from '../../platform/decisionPolls/decisionPollManager';
 import type { DecisionPollLockHandler } from '../../platform/decisionPolls/decisionPollLockDispatcher';
 import { UserLabelService } from '../../platform/identity/userLabel';
 import { actorIdentityWids, type MessageActor } from '../../platform/identity/messageActor';
 import type { TranslateFn } from '../../platform/i18n';
-import { isOtpCode } from '../../platform/governance/owners/otp';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, type OwnerManager } from '../../platform/governance/owners/ownerManager';
-import type { OutboxService } from '../../platform/outbox/outboxService';
-import type { BotJobQueue } from '../../platform/jobs/queue';
 
 export function registerOwnerCommands(
   router: CommandRouter,
@@ -284,94 +277,6 @@ export function registerOwnerCommands(
     return { handled: true, text: revoked ? t('core.owner.revoked', { targetLabel }) : t('core.owner.targetNotSubowner') };
   });
 
-  router.register('claim', '*', {
-    plane: 'system',
-    interaction: 'private_same_chat',
-    auditAction: 'subowner.claim.attempt',
-    mutation: 'durable',
-    help: {
-      familyKey: 'core.help.family.ownerOnboarding',
-      familyOrder: 10,
-      order: 20,
-      usage: '/claim code',
-      descriptionKey: 'core.help.description.claim',
-      hidden: true
-    }
-  }, async ({ message, command, transport, t }) => {
-    const code = command.subcommand ?? command.args[0];
-    const result = await ownerManager.claimSubowner(code ?? '', message.senderWid, message.context === 'private');
-    if (!result.ok) {
-      return { handled: true, text: result.reason ?? t('core.owner.claimFailed') };
-    }
-
-    await transport.sendText(message.chatId, t('core.owner.claimAccepted'));
-    if (result.ownerWid && result.ownerWid !== message.chatId) {
-      const requesterLabel = await userLabels.label({
-        wid: message.senderWid,
-        displayName: message.senderDisplayName,
-        transport
-      });
-      await transport.sendText(result.ownerWid, t('core.owner.claimNotification', { requesterLabel }));
-    }
-    return { handled: true };
-  });
-}
-
-export function parseBareClaim(message: NormalizedMessage): string | null {
-  const body = message.body.trim();
-  if (message.context !== 'private') {
-    return null;
-  }
-  if (isOtpCode(body)) {
-    return body;
-  }
-  const claimMatch = body.match(/^\/claim\s+(\d{9})$/i);
-  return claimMatch?.[1] ?? null;
-}
-
-export function buildClaimCompatibilityCommand(input: string, mentions: string[] = []): ParsedCommand {
-  const parsed = parseCommand(input, mentions);
-  if (parsed?.namespace === 'claim') {
-    return parsed;
-  }
-
-  const claimInput = input.trim();
-  return {
-    namespace: 'claim',
-    subcommand: claimInput,
-    args: [],
-    rawArgs: claimInput,
-    mentions: [...new Set(mentions)],
-    rawBody: claimInput ? `/claim ${claimInput}` : '/claim'
-  };
-}
-
-export async function routeClaimCompatibility(input: {
-  message: NormalizedMessage;
-  claimInput: string;
-  commandRouter: CommandRouter;
-  transport: TransportAdapter;
-  actor?: MessageActor | undefined;
-  outbox?: OutboxService | undefined;
-  queue?: BotJobQueue | undefined;
-}): Promise<void> {
-  const command = buildClaimCompatibilityCommand(input.claimInput, input.message.mentionedWids);
-  const result = await input.commandRouter.route({
-    message: input.message,
-    command,
-    transport: input.transport,
-    actor: input.actor
-  });
-
-  await dispatchCommandResponse({
-    message: input.message,
-    actor: input.actor,
-    metadata: result.metadata,
-    response: result.response,
-    transport: input.transport,
-    outbox: input.outbox,
-    queue: input.queue
-  });
 }
 
 export function buildOwnerDecisionPollQuestion(input: {

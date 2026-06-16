@@ -3,7 +3,6 @@ import type { AppConfig } from '../../config/runtimeConfig';
 import { prisma } from '../../db/prisma';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
-import { hashOtpCode, isOtpCode, otpHashMatches } from './otp';
 import { IdentityRepository } from './identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import type { TransportAdapter } from '../../transport/transportTypes';
@@ -15,7 +14,6 @@ import { I18nService } from '../../i18n';
 import { ensureBotInstance } from '../../tenancy/botInstanceTenant';
 
 const SESSION_MINUTES = 5;
-const SESSION_MAX_ATTEMPTS = 3;
 const NEW_OWNER_REQUEST_COOLDOWN_MINUTES = 15;
 
 export interface OwnerAuthSessionRequest {
@@ -35,13 +33,6 @@ export type NewOwnerSessionRequestResult =
 type OwnerDecision = 'approve' | 'refuse' | 'block';
 
 export const OWNER_ONBOARDING_DECISION_PURPOSE = 'owner.onboarding';
-
-export interface ClaimSubownerResult {
-  ok: boolean;
-  reason?: string;
-  ownerWid?: string;
-  claimantIdentityId?: string;
-}
 
 export class OwnerManager {
   private readonly identities: IdentityRepository;
@@ -208,7 +199,7 @@ export class OwnerManager {
         botInstanceId: this.config.BOT_INSTANCE_ID,
         requesterIdentityId: requester.id,
         purpose: OtpPurpose.NEW_SUBOWNER,
-        status: { in: [OwnerOtpSessionStatus.ACTIVE, OwnerOtpSessionStatus.ACCEPTED] },
+        status: OwnerOtpSessionStatus.ACTIVE,
         expiresAt: { gt: now }
       },
       orderBy: { createdAt: 'desc' }
@@ -243,15 +234,14 @@ export class OwnerManager {
         botInstanceId: this.config.BOT_INSTANCE_ID,
         requesterIdentityId: requester.id,
         purpose: OtpPurpose.NEW_SUBOWNER,
-        expiresAt,
-        maxAttempts: SESSION_MAX_ATTEMPTS
+        expiresAt
       }
     });
     await this.audit.record({
       actorIdentityId: requester.id,
       action: 'owner.new_owner_session.requested',
       targetJson: { sessionId: session.id, requesterWid },
-      metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID, expiresAt, maxAttempts: SESSION_MAX_ATTEMPTS }
+      metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID, expiresAt }
     });
     return {
       status: 'created',
@@ -273,7 +263,6 @@ export class OwnerManager {
         where: { id: session.id, botInstanceId: this.config.BOT_INSTANCE_ID, status: OwnerOtpSessionStatus.ACTIVE },
         data: {
           status: OwnerOtpSessionStatus.COMPLETED,
-          otpHash: null,
           acceptedAt: now,
           completedAt: now
         }
@@ -417,126 +406,6 @@ export class OwnerManager {
     return true;
   }
 
-  async hasAcceptedNewOwnerSession(requesterWid: string): Promise<boolean> {
-    const requester = await this.identities.findByWid(requesterWid);
-    if (!requester) {
-      return false;
-    }
-    return Boolean(
-      await this.db.ownerOtpSession.findFirst({
-        where: {
-          botInstanceId: this.config.BOT_INSTANCE_ID,
-          requesterIdentityId: requester.id,
-          status: OwnerOtpSessionStatus.ACCEPTED,
-          expiresAt: { gt: new Date() }
-        }
-      })
-    );
-  }
-
-  async claimSubowner(codeInput: string, claimantWid: string, isPrivateChat: boolean): Promise<ClaimSubownerResult> {
-    const code = codeInput.trim();
-    if (!isPrivateChat) {
-      return { ok: false, reason: 'Subowner claims must happen in a private chat.' };
-    }
-    if (!isOtpCode(code)) {
-      return { ok: false, reason: 'Claim code must be a 9-digit OTP.' };
-    }
-
-    const claimant = await this.identities.ensureIdentity(claimantWid);
-    const session = await this.db.ownerOtpSession.findFirst({
-      where: {
-        botInstanceId: this.config.BOT_INSTANCE_ID,
-        requesterIdentityId: claimant.id,
-        status: OwnerOtpSessionStatus.ACCEPTED,
-        expiresAt: { gt: new Date() },
-        otpHash: { not: null }
-      },
-      orderBy: { createdAt: 'desc' }
-    });
-    if (!session?.otpHash) {
-      return { ok: false, reason: 'No accepted owner authentication session is active.' };
-    }
-
-    if (session.attempts >= session.maxAttempts) {
-      await this.db.ownerOtpSession.update({
-        where: { id: session.id },
-        data: { status: OwnerOtpSessionStatus.FAILED }
-      });
-      return { ok: false, reason: 'That authentication session has exceeded its attempt limit.' };
-    }
-
-    if (!otpHashMatches(session.otpHash, hashOtpCode(code, this.config.SECRET_ENCRYPTION_KEY))) {
-      const attempts = session.attempts + 1;
-      await this.db.ownerOtpSession.update({
-        where: { id: session.id },
-        data: {
-          attempts: { increment: 1 },
-          status: attempts >= session.maxAttempts ? OwnerOtpSessionStatus.FAILED : OwnerOtpSessionStatus.ACCEPTED
-        }
-      });
-      return {
-        ok: false,
-        reason:
-          attempts >= session.maxAttempts
-            ? 'Authentication failed; attempt limit reached.'
-            : `Incorrect OTP. ${session.maxAttempts - attempts} attempt(s) remaining.`
-      };
-    }
-
-    const ownerWid = await this.getOwnerWid();
-    const ownerIdentity = ownerWid ? await this.identities.ensureIdentity(ownerWid) : null;
-    await this.db.$transaction(async (tx) => {
-      await tx.ownerOtpSession.update({
-        where: { id: session.id },
-        data: {
-          attempts: { increment: 1 },
-          status: OwnerOtpSessionStatus.COMPLETED,
-          completedAt: new Date()
-        }
-      });
-      await tx.subowner.upsert({
-        where: {
-          botInstanceId_identityId: {
-            botInstanceId: this.config.BOT_INSTANCE_ID,
-            identityId: claimant.id
-          }
-        },
-        create: {
-          botInstanceId: this.config.BOT_INSTANCE_ID,
-          identityId: claimant.id,
-          grantedByIdentityId: ownerIdentity?.id ?? null,
-          status: 'ACTIVE'
-        },
-        update: {
-          grantedByIdentityId: ownerIdentity?.id ?? null,
-          status: 'ACTIVE',
-          revokedAt: null
-        }
-      });
-      await tx.auditLog.create({
-        data: {
-          actorIdentityId: claimant.id,
-          action: 'subowner.claimed',
-          targetJson: { sessionId: session.id },
-          metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
-        }
-      });
-    });
-
-    await this.access.rememberBotAdmin({
-      wid: claimantWid,
-      sourceKind: KnownAccessSourceKind.SUBOWNER,
-      sourceId: session.id
-    });
-
-    return {
-      ok: true,
-      claimantIdentityId: claimant.id,
-      ...(ownerWid ? { ownerWid } : {})
-    };
-  }
-
   async unblockNewOwnerRequester(ownerActor: ActorIdentityRef, requesterWid: string): Promise<boolean> {
     const ownerWid = await this.assertOwnerActor(ownerActor);
     const requester = await this.identities.findByWid(requesterWid);
@@ -583,7 +452,7 @@ export class OwnerManager {
       this.db.ownerOtpSession.findMany({
         where: {
           botInstanceId: this.config.BOT_INSTANCE_ID,
-          status: { in: [OwnerOtpSessionStatus.ACTIVE, OwnerOtpSessionStatus.ACCEPTED] }
+          status: OwnerOtpSessionStatus.ACTIVE
         },
         include: { requester: true },
         orderBy: { createdAt: 'desc' },

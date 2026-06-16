@@ -29,7 +29,6 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['om:block', 'durable'],
   ['om:unblock', 'durable'],
   ['om:revoke', 'durable'],
-  ['claim:*', 'durable'],
   ['so:revoke', 'durable'],
   ['pm:grant', 'durable'],
   ['pm:revoke', 'durable'],
@@ -69,9 +68,7 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['language:reload', 'cache']
 ]);
 
-const DURABLE_NOT_DANGEROUS_BY_DESIGN = new Set([
-  'claim:*'
-]);
+const DURABLE_NOT_DANGEROUS_BY_DESIGN = new Set<string>();
 
 describe('command metadata policy', () => {
   it('keeps mutation classifications explicit and intentional', () => {

@@ -247,8 +247,6 @@ Subowner onboarding is an owner-approved access request:
 
 Use `/om list` to list active subowners, active owner approval requests, and blocked onboarding requesters. Use `/om revoke <wid>` to revoke an active subowner.
 
-The legacy `/claim 123456789` OTP command remains only for compatibility with already-accepted OTP sessions from older deployments; new owner approvals do not issue OTPs.
-
 Subowners can also run `/so list`, `/so revoke`, and `/so audit`. Self-revocation is blocked unless the user is the last subowner and explicitly confirms. The bound owner account remains the maximum authority for the bot, so subowner revocation intentionally does not require quorum approval.
 
 ## Groups And Scopes

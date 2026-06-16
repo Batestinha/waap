@@ -14,7 +14,7 @@ import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
 import { registerHelpCommand } from '../../adminBot/router/help';
 import { assertHelpCoverage } from '../../adminBot/router/helpCoverage';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../../platform/governance/owners/ownerManager';
-import { registerOwnerCommands, parseBareClaim, routeClaimCompatibility } from '../../adminBot/commands/ownerCommands';
+import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
 import { SubownerManager } from '../../platform/governance/subowners/subownerManager';
 import { registerSubownerCommands } from '../../adminBot/commands/subownerCommands';
 import { PermissionManager } from '../../platform/governance/permissions/permissionManager';
@@ -297,20 +297,7 @@ async function main(): Promise<void> {
         return;
       }
       const normalizedBody = actorMessage.body.trim().toLowerCase();
-      const claimCode = parseBareClaim(actorMessage);
       if (actorMessage.context === 'private' && !(await anyActorWid(actor.aliases, (wid) => identityAccess.mayReceivePrivateMessage(wid)))) {
-        if (await anyActorWid(actor.aliases, (wid) => ownerManager.hasAcceptedNewOwnerSession(wid))) {
-          await routeClaimCompatibility({
-            message: actorMessage,
-            claimInput: claimCode ?? actorMessage.body,
-            commandRouter: router,
-            transport,
-            actor,
-            outbox,
-            queue
-          });
-          return;
-        }
         const classification = await classifyActorWids(actor.aliases, (wid) => knownAccounts.classify({ wid, transport }));
         if (!classification.known) {
           return;
@@ -346,18 +333,6 @@ async function main(): Promise<void> {
         });
       }
 
-      if (claimCode && await ownerManager.hasAcceptedNewOwnerSession(actorMessage.senderWid)) {
-        await routeClaimCompatibility({
-          message: actorMessage,
-          claimInput: claimCode,
-          commandRouter: router,
-          transport,
-          actor,
-          outbox,
-          queue
-        });
-        return;
-      }
       await routeReplyOrCommand({
         message: actorMessage,
         commandRouter: router,

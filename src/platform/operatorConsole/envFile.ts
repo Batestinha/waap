@@ -132,8 +132,6 @@ export function resolveInstanceMetadata(input: {
     logPath:
       env.BOT_INSTANCE_LOG_PATH ||
       envMap.BOT_INSTANCE_LOG_PATH ||
-      env.BOT_SETTINGS_LOG_PATH ||
-      envMap.BOT_SETTINGS_LOG_PATH ||
       path.posix.join('/app/logs', `${safeInstanceId}-bot-instance.log`),
     pidPath: path.posix.join('/app/tmp', `${safeInstanceId}.pid`)
   };
