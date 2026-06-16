@@ -349,7 +349,7 @@ function wireControlForms() {
       event.preventDefault();
       await saveControlForm(form, { confirmDangerous: true, force: true });
     });
-    if (!descriptor?.configurable || controlRequiresManualSave(descriptor)) {
+    if (!descriptor?.configurable) {
       continue;
     }
     for (const input of form.querySelectorAll('input, select, textarea')) {
@@ -357,7 +357,13 @@ function wireControlForms() {
         ? 'blur'
         : 'change';
       input.addEventListener(eventName, () => {
-        void saveControlForm(form);
+        if (descriptor.dangerous) {
+          void saveControlForm(form, { confirmDangerous: true });
+          return;
+        }
+        if (!controlRequiresManualSave(descriptor)) {
+          void saveControlForm(form);
+        }
       });
       input.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' && !input.matches('textarea')) {

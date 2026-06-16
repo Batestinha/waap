@@ -496,6 +496,7 @@ describe('operator console', () => {
     expect(app).toContain('function controlRequiresManualSave');
     expect(app).toContain('Auto-save');
     expect(app).toContain("input.addEventListener(eventName");
+    expect(app).toContain('void saveControlForm(form, { confirmDangerous: true });');
     expect(app).toContain("descriptor?.dangerous");
     expect(app).toContain("descriptor?.sensitivity?.sensitive");
     expect(wireControlForms).not.toContain('await loadPage()');

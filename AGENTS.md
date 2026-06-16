@@ -25,7 +25,7 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-we
 - Rate-limit outbound messages and dangerous actions.
 - Use the transport interface for all chat sends, polls, media downloads, documents, and group operations.
 - Keep tests free of live WhatsApp dependencies.
-- Operator console controls should auto-save by default without moving scroll position; use explicit save/apply buttons only for dangerous, sensitive, or confirmation-required entries.
+- Operator console controls should auto-save by default without moving scroll position; use explicit save/apply buttons only for dangerous, sensitive, or confirmation-required entries. Dangerous controls should prompt and save on blur/change immediately, with the button kept only as a fallback.
 
 ## Adding A Plugin
 
