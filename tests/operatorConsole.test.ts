@@ -498,7 +498,7 @@ describe('operator console', () => {
     expect(app).toContain("input.addEventListener(eventName");
     expect(app).toContain('void saveControlForm(form, { confirmDangerous: true });');
     expect(app).toContain("descriptor?.dangerous");
-    expect(app).toContain("descriptor?.sensitivity?.sensitive");
+    expect(app).not.toContain("descriptor?.sensitivity?.sensitive || descriptor?.ui?.widget === 'secret'");
     expect(wireControlForms).not.toContain('await loadPage()');
   });
 

@@ -412,7 +412,7 @@ function controlFormSignature(descriptor, form) {
 }
 
 function controlRequiresManualSave(descriptor) {
-  return Boolean(descriptor?.dangerous || descriptor?.sensitivity?.sensitive || descriptor?.ui?.widget === 'secret');
+  return Boolean(descriptor?.dangerous);
 }
 
 function setControlStatus(form, message, kind = '') {

@@ -39,7 +39,7 @@ Each action descriptor must include schema-backed input metadata. Dangerous dura
 
 ## Control UX
 
-Operator-console controls should auto-save by default. Use explicit save/apply buttons only when the control is dangerous, sensitive, or otherwise requires a deliberate confirmation step. Dangerous controls should still prompt and save as soon as the field loses focus or changes, with the explicit button kept as a fallback. Auto-save should not reload the whole page or move the user's scroll position; update inline status and leave the user where they are.
+Operator-console controls should auto-save by default, including non-dangerous secret fields. Use explicit save/apply buttons only when the control is dangerous or otherwise requires a deliberate confirmation step. Dangerous controls should still prompt and save as soon as the field loses focus or changes, with the explicit button kept as a fallback. Auto-save should not reload the whole page or move the user's scroll position; update inline status and leave the user where they are.
 
 ## Config Ownership
 
