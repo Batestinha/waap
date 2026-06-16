@@ -225,6 +225,43 @@ nav {
   font-size: 14px;
 }
 
+.mini-card,
+.control-field {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  padding: 12px;
+}
+
+.mini-card h3,
+.control-field h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.control-list {
+  display: grid;
+  gap: 10px;
+}
+
+.control-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(220px, .8fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.control-editor {
+  min-width: 0;
+}
+
+.meta-row,
+.action-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .muted {
   color: var(--muted);
 }

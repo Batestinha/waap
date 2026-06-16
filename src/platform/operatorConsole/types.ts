@@ -215,7 +215,7 @@ export interface OperatorConsoleActionDescriptor {
   mutation: 'none' | 'cache' | 'durable';
   dangerous?: boolean | undefined;
   permission?: string | undefined;
-  runtime: 'operator-console' | 'bot' | 'process';
+  runtime: 'operator-console' | 'bot' | 'docker-compose';
   status: 'implemented' | 'runtime_bridge_required';
   confirmation?: {
     required: boolean;
@@ -242,13 +242,25 @@ export type OperatorConsolePageRenderer =
   | 'database'
   | 'instances'
   | 'remoteAccess'
+  | 'containerRuntime'
+  | 'bootstrapRecovery'
+  | 'runtimeBridge'
+  | 'whatsappConnection'
+  | 'runtimePolicy'
+  | 'groupsScopes'
   | 'groups'
   | 'scopes'
   | 'plugins'
+  | 'officialPluginSettings'
   | 'permissions'
+  | 'auditOps'
   | 'audit'
   | 'outbox'
   | 'settings'
   | 'language'
   | 'commands'
-  | 'chat';
+  | 'chat'
+  | 'commandParity'
+  | 'chatArchive'
+  | 'advancedCatalog'
+  | 'catalog';

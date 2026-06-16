@@ -7,6 +7,7 @@ import { OperatorConsoleAuth } from './auth';
 import { OperatorConsoleInstanceService } from './instanceService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
+import { ControlCatalogService } from './controlCatalog';
 
 const authSessionSchema = z.object({
   token: z.string().min(1)
@@ -14,6 +15,10 @@ const authSessionSchema = z.object({
 
 const operatorConsoleActionParamsSchema = z.object({
   actionId: z.string().min(1)
+});
+
+const operatorConsoleControlParamsSchema = z.object({
+  id: z.string().min(1)
 });
 
 export interface OperatorConsoleServerDeps {
@@ -30,6 +35,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     bodyLimit: deps.config.maxBodyBytes
   });
   const staticRoot = path.join(deps.config.repoRoot, 'public', 'operator-console');
+  const catalog = new ControlCatalogService(deps.config);
 
   server.addHook('onRequest', async (request, reply) => {
     assertTrustedOrigin(request, deps.config);
@@ -61,6 +67,23 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/v1/health', async () => ({ ok: true, service: 'operator-console' }));
   server.get('/api/settings', async () => deps.instances.launcherState());
   server.get('/api/v1/operator-console/manifest', async () => deps.registry.manifest(deps.config));
+  server.get('/api/v1/operator-console/catalog', async () => catalog.catalog());
+  server.get('/api/v1/operator-console/catalog/search', async (request) => {
+    const query = request.query as { q?: string | undefined };
+    return catalog.search(query.q ?? '');
+  });
+  server.get('/api/v1/operator-console/controls', async () => {
+    const controls = await Promise.all(catalog.listControls().map((control) => catalog.controlValue(control.id)));
+    return { controls };
+  });
+  server.get('/api/v1/operator-console/controls/:id', async (request) => {
+    const { id } = operatorConsoleControlParamsSchema.parse(request.params);
+    return catalog.controlValue(id);
+  });
+  server.patch('/api/v1/operator-console/controls/:id', async (request) => {
+    const { id } = operatorConsoleControlParamsSchema.parse(request.params);
+    return catalog.patchControl(id, request.body ?? {});
+  });
 
   server.get('/api/v1/auth/status', async () => deps.auth.authStatus());
   server.post('/api/v1/auth/session', async (request, reply) => {
@@ -76,6 +99,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.post('/api/v1/operator-console/actions/:actionId', async (request) => {
     const { actionId } = operatorConsoleActionParamsSchema.parse(request.params);
+    const action = catalog.getActionDescriptor(actionId);
+    if (action?.plane === 'docker-lifecycle-action') {
+      return catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
+    }
     return deps.operations.executeOperatorConsoleAction(actionId, request.body ?? {});
   });
 

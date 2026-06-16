@@ -66,20 +66,279 @@ const pluginScopeConfigBodySchema = pluginScopeBodySchema.extend({
 export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
   return [
     overviewModule(),
-    databaseModule(),
-    instancesModule(),
-    remoteAccessModule(),
-    groupsModule(),
-    scopesModule(),
+    bootstrapRecoveryModule(),
+    containerRuntimeModule(),
+    runtimeBridgeModule(),
+    whatsappConnectionModule(),
+    runtimePolicyModule(),
+    groupsScopesModule(),
+    accessPermissionsModule(),
     pluginsModule(),
-    permissionsModule(),
-    auditModule(),
-    outboxModule(),
-    settingsModule(),
+    officialPluginSettingsModule(),
     languageModule(),
-    commandsModule(),
-    chatModule()
+    auditOpsModule(),
+    chatArchiveModule(),
+    commandParityModule(),
+    advancedCatalogModule()
   ];
+}
+
+function bootstrapRecoveryModule(): OperatorConsoleModule {
+  return dataModule({
+    id: 'bootstrap-recovery',
+    title: 'Bootstrap & Recovery',
+    description: 'Minimal Compose bootstrap, recovery console access, secrets, and env-backed startup controls.',
+    navOrder: 20,
+    apiPath: '/api/v1/operator-console/controls',
+    renderer: 'bootstrapRecovery',
+    permissions: ['operator_console.read', 'bot.runtime.manage'],
+    register(server, deps) {
+      server.get('/api/v1/remote-access', async () => deps.instances.remoteAccessSettings());
+      server.post('/api/v1/remote-access', async (request) => deps.instances.saveRemoteAccessSettings(request.body));
+    }
+  });
+}
+
+function containerRuntimeModule(): OperatorConsoleModule {
+  return {
+    manifest: {
+      id: 'container-runtime',
+      title: 'Container Runtime',
+      description: 'Docker Compose services, lifecycle actions, migrations, logs, image/build status, and named volumes.',
+      navOrder: 30,
+      permissions: ['operator_console.read', 'bot.runtime.manage'],
+      actions: operatorConsoleActionsForDomain('container-runtime'),
+      pages: [{
+        id: 'container-runtime',
+        title: 'Container Runtime',
+        navLabel: 'Container Runtime',
+        description: 'Docker Compose services, lifecycle actions, migrations, logs, image/build status, and named volumes.',
+        path: '#container-runtime',
+        apiPath: '/api/v1/container-runtime',
+        renderer: 'containerRuntime',
+        order: 30,
+        mutation: 'durable',
+        dangerous: true,
+        permission: 'bot.runtime.manage'
+      }]
+    },
+    registerRoutes(server, deps) {
+      server.get('/api/v1/container-runtime', async () => deps.instances.containerRuntimeState());
+      server.get('/api/v1/instances', async () => deps.instances.launcherState());
+      server.post('/api/v1/instances', async (request) => {
+        await deps.instances.createInstance(request.body);
+        return deps.instances.launcherState();
+      });
+      server.get('/api/v1/instances/:envFile', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        return deps.instances.instanceState(decodeURIComponent(envFile));
+      });
+      server.post('/api/v1/instances/:envFile/settings', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        await deps.instances.saveSettings(decodeURIComponent(envFile), request.body);
+        return deps.instances.instanceState(decodeURIComponent(envFile));
+      });
+      server.post('/api/v1/instances/:envFile/start', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        const body = instanceActionBodySchema.parse(request.body ?? {});
+        await deps.instances.startBot(decodeURIComponent(envFile), body.settings);
+        return deps.instances.instanceState(decodeURIComponent(envFile));
+      });
+      server.post('/api/v1/instances/:envFile/stop', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        await deps.instances.stopBot(decodeURIComponent(envFile));
+        return deps.instances.instanceState(decodeURIComponent(envFile));
+      });
+      server.get('/api/v1/instances/:envFile/logs', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        const state = await deps.instances.instanceState(decodeURIComponent(envFile));
+        return { envFile: state.envFile, logs: state.logs, logPath: state.logPath };
+      });
+    }
+  };
+}
+
+function runtimeBridgeModule(): OperatorConsoleModule {
+  return dataModule({
+    id: 'runtime-bridge',
+    title: 'Runtime Bridge',
+    description: 'Bot health reachability, internal admin token state, and live WhatsApp action availability.',
+    navOrder: 40,
+    apiPath: '/api/v1/runtime-bridge',
+    renderer: 'runtimeBridge',
+    permissions: ['operator_console.read', 'bot.runtime.manage'],
+    register(server, deps) {
+      server.get('/api/v1/runtime-bridge', async () => deps.instances.runtimeBridgeStatus());
+    }
+  });
+}
+
+function whatsappConnectionModule(): OperatorConsoleModule {
+  return catalogPageModule({
+    id: 'whatsapp-connection',
+    title: 'WhatsApp Connection',
+    description: 'DB-backed WhatsApp runtime, auth, pairing, and Chromium controls for the bot service.',
+    navOrder: 50,
+    renderer: 'whatsappConnection'
+  });
+}
+
+function runtimePolicyModule(): OperatorConsoleModule {
+  return dataModule({
+    id: 'runtime-policy',
+    title: 'Runtime Policy',
+    description: 'DB-backed RuntimeSetting and BotSetting controls, pending restart state, and raw advanced DB setting view.',
+    navOrder: 60,
+    apiPath: '/api/v1/settings',
+    renderer: 'runtimePolicy',
+    register(server, deps) {
+      server.get('/api/v1/settings', async () => deps.operations.botSettings());
+    }
+  });
+}
+
+function groupsScopesModule(): OperatorConsoleModule {
+  return dataModule({
+    id: 'groups-scopes',
+    title: 'Groups & Scopes',
+    description: 'Managed group inventory, group capability state, and scope hierarchy.',
+    navOrder: 70,
+    apiPath: '/api/v1/groups',
+    renderer: 'groupsScopes',
+    permissions: ['operator_console.read'],
+    actions: [
+      ...operatorConsoleActionsForDomain('groups'),
+      ...operatorConsoleActionsForDomain('scopes')
+    ],
+    register(server, deps) {
+      server.get('/api/v1/groups', async (request) => {
+        const query = request.query as { filter?: string | undefined };
+        return deps.operations.groupsList(query.filter);
+      });
+      server.get('/api/v1/scopes', async () => deps.operations.scopesDump());
+      server.get('/api/v1/scopes/tree', async (request) => {
+        const query = request.query as { rootScopeId?: string | undefined };
+        return deps.operations.scopeTree(query.rootScopeId);
+      });
+    }
+  });
+}
+
+function accessPermissionsModule(): OperatorConsoleModule {
+  return dataModule({
+    id: 'access-permissions',
+    title: 'Access & Permissions',
+    description: 'Bot-admin access, roles, assignments, overrides, identities, and permissions.',
+    navOrder: 80,
+    apiPath: '/api/v1/permissions',
+    renderer: 'permissions',
+    permissions: ['operator_console.read', 'permission.inspect'],
+    actions: operatorConsoleActionsForDomain('permissions'),
+    register(server, deps) {
+      server.get('/api/v1/permissions', async (request) => {
+        const query = request.query as { filter?: string | undefined };
+        return deps.operations.permissionsView(query.filter);
+      });
+    }
+  });
+}
+
+function officialPluginSettingsModule(): OperatorConsoleModule {
+  return catalogPageModule({
+    id: 'official-plugin-settings',
+    title: 'Official Plugin Settings',
+    description: 'Curated catalog controls for bundled official plugin configuration.',
+    navOrder: 100,
+    renderer: 'officialPluginSettings'
+  });
+}
+
+function auditOpsModule(): OperatorConsoleModule {
+  return dataModule({
+    id: 'audit-ops',
+    title: 'Audit & Ops',
+    description: 'Recent audit events, outbox state, retries, and operational command surfaces.',
+    navOrder: 120,
+    apiPath: '/api/v1/audit',
+    renderer: 'auditOps',
+    permissions: ['operator_console.read', 'audit.inspect', 'ops.inspect'],
+    actions: [
+      ...operatorConsoleActionsForDomain('audit'),
+      ...operatorConsoleActionsForDomain('outbox')
+    ],
+    register(server, deps) {
+      server.get('/api/v1/audit', async (request) => {
+        const query = request.query as { action?: string | undefined; limit?: string | undefined };
+        return deps.operations.auditRecent({ action: query.action, limit: parseOptionalInt(query.limit) });
+      });
+      server.get('/api/v1/outbox', async (request) => {
+        const query = request.query as { status?: string | undefined; limit?: string | undefined };
+        return deps.operations.outbox({
+          status: parseOutboxStatus(query.status),
+          limit: parseOptionalInt(query.limit)
+        });
+      });
+    }
+  });
+}
+
+function chatArchiveModule(): OperatorConsoleModule {
+  return dataModule({
+    id: 'chat-archive',
+    title: 'Chat Archive',
+    description: 'DB-backed chat archive policy and archived message search.',
+    navOrder: 130,
+    apiPath: '/api/v1/chat/search',
+    renderer: 'chatArchive',
+    permissions: ['operator_console.read', 'chat.archive.search'],
+    register(server, deps) {
+      server.get('/api/v1/chat/search', async (request) => {
+        const query = request.query as {
+          q?: string | undefined;
+          chatId?: string | undefined;
+          authorWid?: string | undefined;
+          limit?: string | undefined;
+        };
+        return deps.operations.chatSearch({
+          query: query.q,
+          chatId: query.chatId,
+          authorWid: query.authorWid,
+          limit: parseOptionalInt(query.limit)
+        });
+      });
+      server.get('/api/v1/chat/archive-policy', async () => deps.operations.chatArchivePolicy());
+      server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
+    }
+  });
+}
+
+function commandParityModule(): OperatorConsoleModule {
+  return dataModule({
+    id: 'command-parity',
+    title: 'Command Parity',
+    description: 'Parity dashboard for registered bot-admin commands and dedicated console/action coverage.',
+    navOrder: 140,
+    apiPath: '/api/v1/commands',
+    renderer: 'commandParity',
+    actions: [
+      ...operatorConsoleActionsForDomain('owners'),
+      ...operatorConsoleActionsForDomain('subowners'),
+      ...operatorConsoleActionsForDomain('accounts')
+    ],
+    register(server, deps) {
+      server.get('/api/v1/commands', async () => deps.operations.commandInventory());
+    }
+  });
+}
+
+function advancedCatalogModule(): OperatorConsoleModule {
+  return catalogPageModule({
+    id: 'advanced-catalog',
+    title: 'Advanced Catalog',
+    description: 'Searchable raw control/action catalog, advanced JSON fallbacks, and internal classifications.',
+    navOrder: 150,
+    renderer: 'advancedCatalog'
+  });
 }
 
 function databaseModule(): OperatorConsoleModule {
@@ -140,15 +399,15 @@ function instancesModule(): OperatorConsoleModule {
   return {
     manifest: {
       id: 'instances',
-      title: 'Instances',
-      description: 'Create, configure, start, stop, and inspect bot processes.',
+      title: 'Container Runtime',
+      description: 'Backend alias for Docker Compose bot runtime configuration.',
       navOrder: 20,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       pages: [{
         id: 'instances',
-        title: 'Instances',
-        navLabel: 'Instances',
-        description: 'Create, configure, start, stop, and inspect bot processes.',
+        title: 'Container Runtime',
+        navLabel: 'Container Runtime',
+        description: 'Backend alias for Docker Compose bot runtime configuration.',
         path: '#instances',
         apiPath: '/api/v1/instances',
         renderer: 'instances',
@@ -197,15 +456,15 @@ function remoteAccessModule(): OperatorConsoleModule {
   return {
     manifest: {
       id: 'remote-access',
-      title: 'Remote Access',
-      description: 'Local, Tailscale, and private-network access settings for this control surface.',
+      title: 'Bootstrap & Recovery',
+      description: 'Backend alias for recovery console bootstrap settings.',
       navOrder: 25,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       pages: [{
         id: 'remote-access',
-        title: 'Remote Access',
-        navLabel: 'Remote Access',
-        description: 'Local, Tailscale, and private-network access settings for this control surface.',
+        title: 'Bootstrap & Recovery',
+        navLabel: 'Bootstrap & Recovery',
+        description: 'Backend alias for recovery console bootstrap settings.',
         path: '#remote-access',
         apiPath: '/api/v1/remote-access',
         renderer: 'remoteAccess',
@@ -276,19 +535,19 @@ function pluginsModule(): OperatorConsoleModule {
     manifest: {
       id: 'plugins',
       title: 'Plugins',
-      description: 'Discover, install, trust, configure, and scope-enable local plugin packages.',
-      navOrder: 50,
+      description: 'Discover, install, trust, and scope-enable plugin packages. Configuration lives in catalog controls.',
+      navOrder: 90,
       permissions: ['operator_console.read', 'plugin.inspect', 'plugin.install', 'plugin.update', 'plugin.remove', 'plugin.trust', 'plugin.enable', 'plugin.configure'],
       actions: operatorConsoleActionsForDomain('plugins'),
       pages: [{
         id: 'plugins',
         title: 'Plugins',
         navLabel: 'Plugins',
-        description: 'Discover, install, trust, configure, and scope-enable local plugin packages.',
+        description: 'Discover, install, trust, and scope-enable plugin packages. Configuration lives in catalog controls.',
         path: '#plugins',
         apiPath: '/api/v1/plugin-store',
         renderer: 'plugins',
-        order: 50,
+        order: 90,
         mutation: 'durable',
         dangerous: true,
         permission: 'plugin.inspect'
@@ -411,8 +670,8 @@ function outboxModule(): OperatorConsoleModule {
 function settingsModule(): OperatorConsoleModule {
   return dataModule({
     id: 'settings',
-    title: 'Settings',
-    description: 'Durable bot-wide settings stored in the database.',
+    title: 'Runtime Policy',
+    description: 'Backend alias for DB-backed runtime policy and bot settings.',
     navOrder: 90,
     apiPath: '/api/v1/settings',
     renderer: 'settings',
@@ -427,7 +686,7 @@ function languageModule(): OperatorConsoleModule {
     id: 'language',
     title: 'Language',
     description: 'Installed language packs and locale scopes.',
-    navOrder: 100,
+    navOrder: 110,
     apiPath: '/api/v1/language-packs',
     renderer: 'language',
     actions: operatorConsoleActionsForDomain('language'),
@@ -440,8 +699,8 @@ function languageModule(): OperatorConsoleModule {
 function commandsModule(): OperatorConsoleModule {
   return dataModule({
     id: 'commands',
-    title: 'Commands',
-    description: 'Runtime command metadata generated from the bot router.',
+    title: 'Command Parity',
+    description: 'Backend alias for command parity metadata generated from the bot router.',
     navOrder: 110,
     apiPath: '/api/v1/commands',
     renderer: 'commands',
@@ -459,8 +718,8 @@ function commandsModule(): OperatorConsoleModule {
 function chatModule(): OperatorConsoleModule {
   return dataModule({
     id: 'chat',
-    title: 'Chat Search',
-    description: 'Search archived message text when chat archive is enabled.',
+    title: 'Chat Archive',
+    description: 'Backend alias for archived message search and policy.',
     navOrder: 120,
     apiPath: '/api/v1/chat/search',
     renderer: 'chat',
@@ -483,6 +742,25 @@ function chatModule(): OperatorConsoleModule {
       server.get('/api/v1/chat/archive-policy', async () => deps.operations.chatArchivePolicy());
       server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
     }
+  });
+}
+
+function catalogPageModule(input: {
+  id: string;
+  title: string;
+  description: string;
+  navOrder: number;
+  renderer: OperatorConsoleModule['manifest']['pages'][number]['renderer'];
+}): OperatorConsoleModule {
+  return dataModule({
+    id: input.id,
+    title: input.title,
+    description: input.description,
+    navOrder: input.navOrder,
+    apiPath: '/api/v1/operator-console/catalog',
+    renderer: input.renderer,
+    permissions: ['operator_console.read'],
+    register() {}
   });
 }
 

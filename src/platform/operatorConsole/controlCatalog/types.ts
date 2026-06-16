@@ -1,0 +1,151 @@
+import type { ConfigRestartRequirement } from '@prisma/client';
+
+export type ControlPlane =
+  | 'compose-bootstrap'
+  | 'container-runtime'
+  | 'db-bot-instance-config'
+  | 'db-runtime-setting'
+  | 'db-bot-setting'
+  | 'db-domain-state'
+  | 'plugin-scope-config'
+  | 'runtime-bridge-action'
+  | 'docker-lifecycle-action'
+  | 'internal';
+
+export type ControlVisibility = 'host' | 'bot_admin' | 'group_admin' | 'developer' | 'internal';
+
+export type ControlStorage =
+  | { kind: 'compose-env'; key: string }
+  | { kind: 'bot-instance-config'; key: string }
+  | { kind: 'runtime-setting'; key: string; path?: string | undefined }
+  | { kind: 'bot-setting'; key: string }
+  | { kind: 'plugin-scope-config'; pluginId: string; path: string }
+  | { kind: 'domain'; entity: string; path?: string | undefined }
+  | { kind: 'action'; actionId: string }
+  | { kind: 'internal'; reason: string };
+
+export interface SchemaEnumOption {
+  value: string;
+  label: string;
+}
+
+export interface ControlSchemaMetadata {
+  type: 'string' | 'number' | 'boolean' | 'array' | 'object' | 'enum' | 'secret';
+  enum?: SchemaEnumOption[] | undefined;
+  format?: 'url' | 'path' | 'phone' | 'json' | 'token' | undefined;
+  unit?: 'port' | 'milliseconds' | 'seconds' | 'days' | 'bytes' | 'items' | undefined;
+  min?: number | undefined;
+  max?: number | undefined;
+  required?: boolean | undefined;
+  properties?: Record<string, ControlSchemaMetadata> | undefined;
+  items?: ControlSchemaMetadata | undefined;
+}
+
+export interface ControlUiHint {
+  widget:
+    | 'toggle'
+    | 'text'
+    | 'secret'
+    | 'url'
+    | 'port'
+    | 'path'
+    | 'tags'
+    | 'select'
+    | 'segmented'
+    | 'number'
+    | 'duration'
+    | 'json'
+    | 'entity-picker'
+    | 'action';
+  label?: string | undefined;
+  helpText?: string | undefined;
+  affectedService?: string | undefined;
+  options?: SchemaEnumOption[] | undefined;
+}
+
+export interface ConfirmationMetadata {
+  required: boolean;
+  phrase?: string | undefined;
+  message?: string | undefined;
+}
+
+export interface SensitivityMetadata {
+  sensitive: boolean;
+  redact: 'none' | 'configured-state' | 'partial' | 'full';
+}
+
+export interface ControlDescriptor {
+  id: string;
+  label: string;
+  description: string;
+  plane: ControlPlane;
+  domain: string;
+  section: string;
+  order: number;
+  visibility: ControlVisibility;
+  configurable: boolean;
+  storage: ControlStorage;
+  schema: ControlSchemaMetadata;
+  ui: ControlUiHint;
+  defaultValue?: unknown;
+  restartRequirement: ConfigRestartRequirement | 'NO_RESTART' | 'BOT_INSTANCE_RESTART' | 'PLATFORM_RESTART';
+  permission?: string | undefined;
+  dangerous: boolean;
+  confirmation?: ConfirmationMetadata | undefined;
+  sensitivity: SensitivityMetadata;
+  auditAction?: string | undefined;
+  auditExemptReason?: string | undefined;
+  relatedCommandIds: string[];
+  relatedActionIds: string[];
+  internalReason?: string | undefined;
+}
+
+export interface ActionDescriptor {
+  id: string;
+  label: string;
+  description: string;
+  plane: ControlPlane;
+  domain: string;
+  section: string;
+  order: number;
+  visibility: ControlVisibility;
+  inputSchema: ControlSchemaMetadata;
+  ui: ControlUiHint;
+  permission?: string | undefined;
+  dangerous: boolean;
+  confirmation?: ConfirmationMetadata | undefined;
+  auditAction?: string | undefined;
+  auditExemptReason?: string | undefined;
+  relatedCommandIds: string[];
+  runtimeBridgeRequired: boolean;
+  composeCommand?: string[] | undefined;
+}
+
+export interface ControlValueResponse {
+  descriptor: ControlDescriptor;
+  effectiveValue: unknown;
+  defaultValue?: unknown;
+  source: 'env' | 'db' | 'default' | 'mixed' | 'internal';
+  envFallback?: unknown;
+  dbOverride?: unknown;
+  pendingValue?: unknown;
+  restartRequirement: ControlDescriptor['restartRequirement'];
+  redacted: boolean;
+  validationWarnings: string[];
+  lastChanged?: {
+    updatedAt?: string | undefined;
+    importedFromEnvAt?: string | undefined;
+  } | undefined;
+}
+
+export interface CatalogResponse {
+  generatedAt: string;
+  planes: ControlPlane[];
+  controls: ControlDescriptor[];
+  actions: ActionDescriptor[];
+}
+
+export interface PatchControlInput {
+  value?: unknown;
+  clear?: boolean | undefined;
+}

@@ -90,6 +90,88 @@ export class OperatorConsoleInstanceService {
     };
   }
 
+  async containerRuntimeState() {
+    const state = await this.launcherState();
+    const selected = state.selectedInstance;
+    const pendingRestart = selected?.settings
+      ? [
+          selected.settings.enableWhatsappRuntime ? 'bot service restart applies WhatsApp runtime config changes' : null
+        ].filter(Boolean)
+      : [];
+    return {
+      runtime: 'docker-compose',
+      adminWarning: 'operator-console mounts /var/run/docker.sock and is host/runtime admin level.',
+      startSequence: [
+        'Ensure postgres and redis.',
+        'Run migrate.',
+        'Start bot.',
+        'Wait for /health.',
+        'Show logs.'
+      ],
+      services: ['postgres', 'redis', 'bot', 'operator-console', 'worker', 'migrate'].map((service) => ({
+        service,
+        composeStatus: service === 'bot' && selected?.bot.running ? 'running-or-health-responding' : 'unknown',
+        health: service === 'bot' && selected?.bot.external ? 'healthy' : 'unknown',
+        containerId: null,
+        containerName: null,
+        image: service === 'postgres' ? 'postgres:16-alpine' : service === 'redis' ? 'redis:7-alpine' : 'whatsapp-bot-platform app image',
+        publishedPorts: service === 'operator-console'
+          ? [`127.0.0.1:${this.config.port}:${this.config.port}`]
+          : service === 'bot' && selected ? [`${selected.appPort}:${selected.appPort}`] : [],
+        lastStartOrRestart: service === 'bot' ? selected?.bot.startedAt ?? null : null,
+        recentLogs: service === 'bot' ? selected?.logs ?? '' : '',
+        pendingRestart
+      })),
+      volumes: [
+        { name: 'postgres-data', warning: 'Database persistence. Back up before destructive maintenance.' },
+        { name: 'redis-data', warning: 'Queue/cache persistence.' },
+        { name: 'whatsapp-auth', warning: 'Do not delete unless intending to relink WhatsApp.' },
+        { name: 'media-storage', warning: 'Stored media may contain private content.' },
+        { name: 'plugin-installations', warning: 'Plugin installations execute trusted Node code when loaded.' },
+        { name: 'app-logs', warning: 'Logs can include operational metadata.' },
+        { name: 'app-tmp', warning: 'Temporary runtime data.' },
+        { name: 'backups', warning: 'Backups may include secrets/auth material.' }
+      ],
+      actions: [
+        'compose.build',
+        'compose.migrate',
+        'compose.infrastructure.start',
+        'compose.bot.start',
+        'compose.bot.stop',
+        'compose.bot.restart',
+        'compose.worker.start',
+        'compose.worker.stop',
+        'compose.operator-console.restart',
+        'compose.logs',
+        'compose.backup.now',
+        'compose.dependencies.check'
+      ]
+    };
+  }
+
+  async runtimeBridgeStatus() {
+    const envFile = selectedBotEnvFile(process.env);
+    const envMap = this.readEnvMap(envFile);
+    const baseUrl = envMap.APP_BASE_URL || process.env.APP_BASE_URL || 'http://localhost:3000';
+    const tokenConfigured = Boolean(envMap.BOT_INTERNAL_ADMIN_TOKEN || process.env.BOT_INTERNAL_ADMIN_TOKEN);
+    const url = new URL(baseUrl);
+    const healthReachable = await isAppHealthResponding({
+      host: url.hostname === 'localhost' ? '127.0.0.1' : url.hostname,
+      port: Number(url.port || 80)
+    });
+    return {
+      appBaseUrl: baseUrl,
+      healthReachable,
+      internalAdminToken: tokenConfigured ? 'configured' : 'missing',
+      bridgeActionAvailability: healthReachable && tokenConfigured ? 'available' : 'unavailable',
+      lastBridgeError: healthReachable ? null : {
+        kind: 'runtime_bridge_unavailable',
+        message: `Bot /health is not reachable at ${baseUrl}. Live WhatsApp actions require the running bot service.`
+      },
+      liveWhatsappActionsAvailable: healthReachable && tokenConfigured
+    };
+  }
+
   listEnvFiles(): string[] {
     return listBotEnvFiles(this.config.repoRoot);
   }

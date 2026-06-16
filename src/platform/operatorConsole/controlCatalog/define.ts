@@ -1,0 +1,47 @@
+import type { ActionDescriptor, ControlDescriptor } from './types';
+
+export function defineControl(input: ControlDescriptor): ControlDescriptor {
+  validateDescriptor(input);
+  return input;
+}
+
+export function defineAction(input: ActionDescriptor): ActionDescriptor {
+  if (!input.inputSchema) {
+    throw new Error(`Catalog action ${input.id} must declare inputSchema.`);
+  }
+  if (input.dangerous && !input.confirmation?.required) {
+    throw new Error(`Dangerous catalog action ${input.id} must require confirmation.`);
+  }
+  return input;
+}
+
+function validateDescriptor(input: ControlDescriptor): void {
+  if (input.visibility === 'internal' && !input.internalReason) {
+    throw new Error(`Internal control ${input.id} must explain why it is internal.`);
+  }
+  if (input.dangerous && !input.confirmation?.required) {
+    throw new Error(`Dangerous control ${input.id} must require confirmation.`);
+  }
+  if (input.configurable && !input.auditAction && !input.auditExemptReason) {
+    throw new Error(`Mutating control ${input.id} must declare auditAction or auditExemptReason.`);
+  }
+  if (looksSensitive(input.id) && !input.sensitivity.sensitive) {
+    throw new Error(`Secret-like control ${input.id} must be marked sensitive.`);
+  }
+  if (input.schema.type === 'enum' && (!input.schema.enum?.length || input.schema.enum.some((option) => !option.label))) {
+    throw new Error(`Enum control ${input.id} must declare labeled options.`);
+  }
+  if (
+    (input.schema.unit === 'port' || input.schema.unit === 'milliseconds' || input.schema.unit === 'seconds' || input.schema.unit === 'days' || input.schema.unit === 'bytes') &&
+    (input.schema.min === undefined || input.schema.max === undefined)
+  ) {
+    throw new Error(`Numeric unit control ${input.id} must declare bounds.`);
+  }
+}
+
+function looksSensitive(id: string): boolean {
+  if (/SECRET_PROVIDER/i.test(id)) {
+    return false;
+  }
+  return /TOKEN|SECRET|PASSWORD|KEY|DATABASE_URL|REDIS_URL|VAULT_TOKEN/i.test(id);
+}

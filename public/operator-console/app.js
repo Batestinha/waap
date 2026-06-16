@@ -1,6 +1,7 @@
 let operatorConsoleManifest = null;
 let pages = [];
 let actions = [];
+let catalogCache = null;
 
 const state = {
   page: 'overview',
@@ -128,6 +129,18 @@ async function loadPage() {
   try {
     if (page === 'overview') await renderOverview();
     else if (page === 'database') await renderDatabase();
+    else if (page === 'bootstrap-recovery') await renderBootstrapRecovery();
+    else if (page === 'container-runtime') await renderContainerRuntime();
+    else if (page === 'runtime-bridge') await renderRuntimeBridge();
+    else if (page === 'whatsapp-connection') await renderWhatsAppConnection();
+    else if (page === 'runtime-policy') await renderRuntimePolicy();
+    else if (page === 'groups-scopes') await renderGroupsScopes();
+    else if (page === 'access-permissions') await renderPermissions();
+    else if (page === 'audit-ops') await renderAuditOps();
+    else if (page === 'official-plugin-settings') await renderOfficialPluginSettings();
+    else if (page === 'chat-archive') await renderChatArchive();
+    else if (page === 'command-parity') await renderCommandParity();
+    else if (page === 'advanced-catalog') await renderAdvancedCatalog();
     else if (page === 'instances') await renderInstances();
     else if (page === 'remote-access') await renderRemoteAccess();
     else if (page === 'groups') await renderGroups();
@@ -178,20 +191,262 @@ async function renderOverview() {
   nodes.content.innerHTML = `
     ${overview.database && !overview.database.ok ? panel('Database Attention', databaseStatusCard(overview.database)) : ''}
     <div class="grid cols-3">
-      ${metric('Instances', overview.instances.total, `${overview.instances.running} running`)}
+      ${metric('Bot Runtime', overview.instances.total, `${overview.instances.running} health/running`)}
       ${metric('Groups', overview.groups.total, `${overview.groups.byEnrollmentStatus.ENROLLED || 0} enrolled`)}
       ${metric('Plugins', overview.plugins.installed, `${overview.plugins.enabledInstances} enabled scopes`)}
       ${metric('Outbox', sumValues(overview.outbox.byStatus), `${overview.outbox.byStatus.FAILED || 0} failed`)}
       ${metric('Audit', overview.recentAuditCount, 'events in last 24h')}
       ${metric('Runtime', overview.instances.whatsappRuntimeEnabled, 'WhatsApp-enabled configs')}
     </div>
-    ${panel('Instance Status', instanceTable(instances.instances))}
+    ${panel('Container Runtime', '<p class="muted">Docker Compose is the required runtime boundary for bot, operator-console, postgres, redis, migrate, and worker services.</p>' + instanceTable(instances.instances))}
   `;
+}
+
+async function loadCatalog() {
+  catalogCache = await api('/api/v1/operator-console/catalog');
+  return catalogCache;
+}
+
+async function renderBootstrapRecovery() {
+  await renderControlDomain('bootstrap', {
+    intro: 'These are bootstrap and recovery controls from the Compose env file. Normal mutable bot behavior belongs in the DB-backed pages.',
+    includeRawWarning: true
+  });
+}
+
+async function renderWhatsAppConnection() {
+  await renderControlDomain('whatsapp-connection', {
+    intro: 'WhatsApp runtime controls are stored in BotInstanceConfig and take effect after restarting the bot service.'
+  });
+}
+
+async function renderRuntimePolicy() {
+  const [settings, controls] = await Promise.all([
+    api('/api/v1/settings'),
+    api('/api/v1/operator-console/controls'),
+    loadCatalog()
+  ]);
+  const runtimeControls = controls.controls.filter((entry) => entry.descriptor.domain === 'chat-archive');
+  nodes.content.innerHTML = `
+    ${restartBanner(runtimeControls)}
+    ${panel('RuntimeSetting Controls', controlSection(runtimeControls))}
+    ${panel('BotSetting Rows', simpleTable(settings, ['key', 'valueJson', 'description', 'updatedAt']))}
+    ${panel('Advanced DB Setting View', '<p class="muted">Raw DB values are shown for inspection only. Use catalog controls for supported edits.</p>' + simpleTable(settings, ['key', 'valueJson']))}
+  `;
+  wireControlForms();
+}
+
+async function renderOfficialPluginSettings() {
+  await renderControlDomain('official-plugin-settings', {
+    intro: 'Bundled plugin config uses curated controls. Third-party plugin JSON fallback stays in Advanced.'
+  });
+}
+
+async function renderAdvancedCatalog() {
+  const catalog = await loadCatalog();
+  nodes.content.innerHTML = `
+    ${panel('Catalog Search', `
+      <form id="catalogSearchForm" class="form-grid">
+        <label class="span-2">Search<input name="q" placeholder="control, action, domain, section"></label>
+        <div class="actions span-2"><button type="submit" class="primary">Search</button></div>
+      </form>
+      <div id="catalogSearchResults"></div>
+    `)}
+    ${panel('Controls', simpleTable(catalog.controls, ['id', 'plane', 'domain', 'section', 'visibility', 'configurable', 'restartRequirement', 'dangerous']))}
+    ${panel('Actions', simpleTable(catalog.actions, ['id', 'plane', 'domain', 'section', 'dangerous', 'runtimeBridgeRequired', 'composeCommand']))}
+  `;
+  document.getElementById('catalogSearchForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const params = new URLSearchParams(new FormData(event.currentTarget));
+    const result = await api(`/api/v1/operator-console/catalog/search?${params.toString()}`);
+    document.getElementById('catalogSearchResults').innerHTML = `
+      ${simpleTable(result.controls, ['id', 'label', 'plane', 'domain', 'section'])}
+      ${simpleTable(result.actions, ['id', 'label', 'plane', 'domain', 'section'])}
+    `;
+  });
+}
+
+async function renderControlDomain(domain, options = {}) {
+  const [data] = await Promise.all([
+    api('/api/v1/operator-console/controls'),
+    loadCatalog()
+  ]);
+  const rows = data.controls.filter((entry) => entry.descriptor.domain === domain);
+  const sections = unique(rows.map((row) => row.descriptor.section));
+  nodes.content.innerHTML = `
+    ${options.intro ? panel('Scope', `<p class="muted">${escapeHtml(options.intro)}</p>`) : ''}
+    ${restartBanner(rows)}
+    ${sections.map((section) => panel(section, controlSection(rows.filter((row) => row.descriptor.section === section)))).join('')}
+    ${options.includeRawWarning ? panel('Advanced Raw Env Editor', '<p class="warning">Raw env editing is for break-glass recovery only. Review diff, keep a backup, redact secrets, and restart affected Compose services.</p>') : ''}
+  `;
+  wireControlForms();
+}
+
+function controlSection(rows) {
+  if (!rows.length) return '<p class="muted">No catalog controls in this section.</p>';
+  return `<div class="control-list">${rows.map(controlField).join('')}</div>`;
+}
+
+function controlField(entry) {
+  const descriptor = entry.descriptor;
+  const value = entry.effectiveValue;
+  const input = controlInput(descriptor, value);
+  const source = `${entry.source}${entry.redacted ? ' / redacted' : ''}`;
+  return `
+    <form class="control-field" data-control-id="${escapeAttr(descriptor.id)}">
+      <div>
+        <h3>${escapeHtml(descriptor.label)}</h3>
+        <p class="muted">${escapeHtml(descriptor.description)}</p>
+        <div class="meta-row">
+          ${statusPill(descriptor.plane)}
+          ${statusPill(source, entry.source === 'db' ? 'ok' : '')}
+          ${statusPill(String(entry.restartRequirement).toLowerCase().replace(/_/g, ' '), entry.restartRequirement === 'NO_RESTART' ? 'ok' : 'warn')}
+          ${descriptor.ui?.affectedService ? statusPill(`service: ${descriptor.ui.affectedService}`) : ''}
+          ${descriptor.dangerous ? statusPill('dangerous', 'danger') : ''}
+        </div>
+      </div>
+      <div class="control-editor">${input}</div>
+      <div class="actions"><button type="submit" class="primary" ${descriptor.configurable ? '' : 'disabled'}>Save</button></div>
+    </form>
+  `;
+}
+
+function controlInput(descriptor, value) {
+  const name = 'value';
+  const widget = descriptor.ui?.widget;
+  if (descriptor.sensitivity?.sensitive || widget === 'secret') {
+    return `
+      <p>${statusPill(value?.configured ? 'configured' : 'not configured', value?.configured ? 'ok' : 'warn')}</p>
+      <input name="${name}" type="password" placeholder="Replace value">
+      <label class="check"><input name="clear" type="checkbox">Clear</label>
+    `;
+  }
+  if (descriptor.schema.type === 'boolean' || widget === 'toggle') {
+    return `<label class="check"><input name="${name}" type="checkbox" ${value ? 'checked' : ''}>Enabled</label>`;
+  }
+  if (descriptor.schema.type === 'enum') {
+    return `<select name="${name}">${(descriptor.schema.enum || []).map((option) => `<option value="${escapeAttr(option.value)}" ${option.value === value ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select>`;
+  }
+  if (descriptor.schema.type === 'number') {
+    return `<input name="${name}" type="number" min="${escapeAttr(descriptor.schema.min ?? '')}" max="${escapeAttr(descriptor.schema.max ?? '')}" value="${escapeAttr(value ?? '')}">`;
+  }
+  if (descriptor.schema.type === 'array') {
+    return `<input name="${name}" value="${escapeAttr(Array.isArray(value) ? value.join(', ') : '')}" placeholder="comma-separated values">`;
+  }
+  return `<input name="${name}" value="${escapeAttr(value ?? '')}">`;
+}
+
+function wireControlForms() {
+  for (const form of nodes.content.querySelectorAll('.control-field')) {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const controlId = form.dataset.controlId;
+      const descriptor = catalogControlDescriptorFromForm(form);
+      const data = new FormData(form);
+      const body = {
+        value: readControlInputValue(descriptor, form, data),
+        clear: data.get('clear') === 'on'
+      };
+      if (descriptor?.dangerous && !confirm(`Save ${descriptor.label}?`)) return;
+      await api(`/api/v1/operator-console/controls/${encodeURIComponent(controlId)}`, { method: 'PATCH', body });
+      toast('Control saved.');
+      await loadPage();
+    });
+  }
+}
+
+function catalogControlDescriptorFromForm(form) {
+  const id = form.dataset.controlId;
+  const match = [...form.closest('.content').querySelectorAll(`[data-control-id="${CSS.escape(id)}"]`)];
+  void match;
+  return catalogCache?.controls?.find((control) => control.id === id) ||
+    null;
+}
+
+function readControlInputValue(descriptor, form, data) {
+  const input = form.elements.value;
+  if (descriptor?.schema?.type === 'boolean') return Boolean(input?.checked);
+  if (descriptor?.schema?.type === 'number') return Number(data.get('value'));
+  if (descriptor?.schema?.type === 'array') {
+    return String(data.get('value') || '').split(',').map((entry) => entry.trim()).filter(Boolean);
+  }
+  return data.get('value') || '';
+}
+
+function restartBanner(rows) {
+  const restart = rows.filter((row) => row.restartRequirement && row.restartRequirement !== 'NO_RESTART');
+  if (!restart.length) return '';
+  return panel('Restart Required', `<p class="muted">Some controls require a Compose service restart after saving: ${escapeHtml(unique(restart.map((row) => row.descriptor.ui?.affectedService || 'service')).join(', '))}.</p>`);
 }
 
 async function renderDatabase() {
   const status = await api('/api/v1/database');
   nodes.content.innerHTML = panel('Database Status', databaseStatusCard(status));
+}
+
+async function renderContainerRuntime() {
+  const [runtime, catalog] = await Promise.all([
+    api('/api/v1/container-runtime'),
+    loadCatalog()
+  ]);
+  const dockerActions = catalog.actions.filter((action) => action.plane === 'docker-lifecycle-action');
+  nodes.content.innerHTML = `
+    ${panel('Host-Level Access', `<p class="warning">${escapeHtml(runtime.adminWarning)}</p>`)}
+    ${panel('Ordered Start Sequence', `<ol>${runtime.startSequence.map((step) => `<li>${escapeHtml(step)}</li>`).join('')}</ol>`)}
+    ${panel('Lifecycle Actions', `<div class="actions action-grid">${dockerActions.map((action) => `
+      <button type="button" data-compose-action="${escapeAttr(action.id)}" class="${action.dangerous ? 'danger' : ''}">${escapeHtml(action.label)}</button>
+    `).join('')}</div><pre id="composeActionResult">{}</pre>`)}
+    ${panel('Services', serviceCards(runtime.services || []))}
+    ${panel('Named Volumes & Persistence', volumeCards(runtime.volumes || []))}
+  `;
+  for (const button of nodes.content.querySelectorAll('[data-compose-action]')) {
+    button.addEventListener('click', () => runComposeAction(button.dataset.composeAction, dockerActions.find((action) => action.id === button.dataset.composeAction)));
+  }
+}
+
+function serviceCards(services) {
+  return `<div class="grid cols-3">${services.map((service) => `
+    <div class="mini-card">
+      <h3>${escapeHtml(service.service)}</h3>
+      <p>${statusPill(service.composeStatus || 'unknown')} ${statusPill(service.health || 'health unknown')}</p>
+      <p class="muted">${escapeHtml(service.image || '')}</p>
+      <p class="muted">${escapeHtml((service.publishedPorts || []).join(', '))}</p>
+      ${service.pendingRestart?.length ? `<p class="warning">${escapeHtml(service.pendingRestart.join('; '))}</p>` : ''}
+      ${service.recentLogs ? `<pre class="compact-pre">${escapeHtml(service.recentLogs)}</pre>` : ''}
+    </div>
+  `).join('')}</div>`;
+}
+
+function volumeCards(volumes) {
+  return `<div class="grid cols-2">${volumes.map((volume) => `
+    <div class="mini-card">
+      <h3>${escapeHtml(volume.name)}</h3>
+      <p class="muted">${escapeHtml(volume.warning)}</p>
+    </div>
+  `).join('')}</div>`;
+}
+
+async function runComposeAction(actionId, action) {
+  if (action?.dangerous && !confirm(`Run ${action.label}?`)) return;
+  const body = action?.dangerous ? { confirm: true } : {};
+  const result = await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, { method: 'POST', body });
+  document.getElementById('composeActionResult').textContent = JSON.stringify(result, null, 2);
+  toast('Compose action requested.');
+}
+
+async function renderRuntimeBridge() {
+  const bridge = await api('/api/v1/runtime-bridge');
+  nodes.content.innerHTML = `
+    <div class="grid cols-3">
+      ${metric('APP_BASE_URL', bridge.appBaseUrl, 'runtime bridge target')}
+      ${metric('Bot Health', bridge.healthReachable ? 'Reachable' : 'Unavailable', '/health')}
+      ${metric('Admin Token', bridge.internalAdminToken, 'internal bridge auth')}
+    </div>
+    ${panel('Bridge Availability', `
+      <p>${statusPill(bridge.bridgeActionAvailability, bridge.liveWhatsappActionsAvailable ? 'ok' : 'warn')}</p>
+      ${bridge.lastBridgeError ? `<pre>${escapeHtml(JSON.stringify(bridge.lastBridgeError, null, 2))}</pre>` : '<p class="muted">Live WhatsApp runtime actions are available.</p>'}
+    `)}
+  `;
 }
 
 function databaseStatusCard(status) {
@@ -217,8 +472,8 @@ async function renderInstances() {
   nodes.remoteMode.textContent = data.launcher.remoteEnabled ? 'Private remote' : 'Local only';
   nodes.content.innerHTML = `
     <div class="grid cols-2">
-      ${panel('Bot Instances', `<div class="instance-list">${data.instances.map(instanceButton).join('')}</div>`)}
-      ${panel('Create Instance', createInstanceForm())}
+      ${panel('Bot Runtime Configs', `<div class="instance-list">${data.instances.map(instanceButton).join('')}</div>`)}
+      ${panel('Create Bot Runtime Config', createInstanceForm())}
     </div>
     ${active ? panel(`Manage ${escapeHtml(active.botInstanceId)}`, instanceForm(active)) : ''}
     ${active ? panel('Logs', `<pre>${escapeHtml(active.logs || 'No logs for this session.')}</pre>`) : ''}
@@ -245,13 +500,13 @@ async function renderRemoteAccess() {
   const data = await api('/api/v1/remote-access');
   nodes.remoteMode.textContent = data.effective.remoteEnabled ? 'Private remote' : 'Local only';
   const restart = data.restartRequired
-    ? panel('Restart Required', '<p class="muted">Saved Remote Access settings differ from the running process. Restart this operator console to apply host, port, origin, or auth changes.</p>')
+    ? panel('Restart Required', '<p class="muted">Saved Bootstrap & Recovery settings differ from the running container. Restart the operator-console service to apply host, port, origin, or auth changes.</p>')
     : '';
   nodes.content.innerHTML = `
     ${restart}
     <div class="grid cols-2">
       ${panel('Running Access', remoteAccessSummary(data.effective))}
-      ${panel('Startup Access', remoteAccessForm(data.saved))}
+      ${panel('Recovery Console Bootstrap', remoteAccessForm(data.saved))}
     </div>
     ${panel('Effective Allowed Origins', simpleTable(data.saved.effectiveAllowedOrigins.map((origin) => ({ origin })), ['origin']))}
   `;
@@ -270,6 +525,21 @@ async function renderGroups() {
   `);
   document.getElementById('discoverGroupsButton').addEventListener('click', () => runGroupsAction('group.discover'));
   document.getElementById('refreshContactsButton').addEventListener('click', () => runGroupsAction('account.refreshContacts'));
+}
+
+async function renderGroupsScopes() {
+  const [groups, scopes, tree] = await Promise.all([
+    api('/api/v1/groups'),
+    api('/api/v1/scopes'),
+    api('/api/v1/scopes/tree')
+  ]);
+  nodes.content.innerHTML = `
+    ${panel('Groups', `${groups.ok ? groupTable(groups.groups) : `<p>${escapeHtml(groups.filter)} is not a known filter.</p>`}`)}
+    ${panel('Scope Inventory', scopeInventory(scopes))}
+    ${panel('Scope Tree', renderScopeTree(tree?.roots || []))}
+    ${panel('Delete Scope', scopeDeleteForm(scopes))}
+  `;
+  document.getElementById('scopeDeleteForm')?.addEventListener('submit', deleteScope);
 }
 
 async function renderScopes() {
@@ -667,6 +937,17 @@ async function renderOutbox() {
   nodes.content.innerHTML = panel('Outbox', simpleTable(data, ['createdAt', 'status', 'attempts', 'chatId', 'groupDisplayName', 'payload', 'lastError']));
 }
 
+async function renderAuditOps() {
+  const [audit, outbox] = await Promise.all([
+    api('/api/v1/audit?limit=100'),
+    api('/api/v1/outbox?limit=100')
+  ]);
+  nodes.content.innerHTML = `
+    ${panel('Recent Audit', simpleTable(audit, ['createdAt', 'action', 'actorWid', 'scopeName', 'groupDisplayName', 'targetJson', 'metadataJson']))}
+    ${panel('Outbox', simpleTable(outbox, ['createdAt', 'status', 'attempts', 'chatId', 'groupDisplayName', 'payload', 'lastError']))}
+  `;
+}
+
 async function renderSettings() {
   const data = await api('/api/v1/settings');
   nodes.content.innerHTML = panel('Durable Bot Settings', simpleTable(data, ['key', 'valueJson', 'description', 'updatedAt']));
@@ -695,6 +976,10 @@ async function renderCommands() {
   select.addEventListener('change', syncActionForm);
   form.addEventListener('submit', runOperatorConsoleAction);
   syncActionForm();
+}
+
+async function renderCommandParity() {
+  await renderCommands();
 }
 
 function actionRunner() {
@@ -882,6 +1167,10 @@ async function renderChat() {
   });
 }
 
+async function renderChatArchive() {
+  await renderChat();
+}
+
 function scopeDeleteForm(scopes) {
   if (!scopes?.length) return '<p class="muted">No scopes found.</p>';
   return `
@@ -943,7 +1232,7 @@ async function saveActiveSettings(event) {
   const envFile = form.dataset.envFile;
   const settings = readSettingsForm(form);
   await api(`/api/v1/instances/${encodeURIComponent(envFile)}/settings`, { method: 'POST', body: settings });
-  toast('Settings saved.');
+  toast('Runtime config saved.');
   await renderInstances();
 }
 
@@ -954,7 +1243,7 @@ async function startActiveBot() {
     method: 'POST',
     body: { settings: readSettingsForm(form) }
   });
-  toast('Start requested.');
+  toast('Compose bot start requested.');
   await renderInstances();
 }
 
@@ -962,7 +1251,7 @@ async function stopActiveBot() {
   const form = document.getElementById('settingsForm');
   const envFile = form.dataset.envFile;
   await api(`/api/v1/instances/${encodeURIComponent(envFile)}/stop`, { method: 'POST', body: {} });
-  toast('Stop requested.');
+  toast('Compose bot stop requested.');
   await renderInstances();
 }
 
@@ -986,7 +1275,7 @@ async function createInstance(event) {
   };
   await api('/api/v1/instances', { method: 'POST', body: input });
   state.activeEnvFile = input.envFile || `.env.${input.botInstanceId}`;
-  toast('Instance created.');
+  toast('Bot runtime config created.');
   await renderInstances();
 }
 
@@ -1092,8 +1381,8 @@ function instanceForm(instance) {
       <label>Pairing interval ms<input name="waPairingCodeIntervalMs" type="number" min="1" value="${settings.waPairingCodeIntervalMs}"></label>
       <div class="actions span-2">
         <button type="submit">Save</button>
-        <button id="startBot" type="button" class="primary">Start</button>
-        <button id="stopBot" type="button" class="danger">Stop</button>
+        <button id="startBot" type="button" class="primary">Compose Start Bot</button>
+        <button id="stopBot" type="button" class="danger">Compose Stop Bot</button>
       </div>
     </form>
   `;
@@ -1102,7 +1391,7 @@ function instanceForm(instance) {
 function createInstanceForm() {
   return `
     <form id="createInstanceForm" class="form-grid">
-      <label>Instance ID<input name="botInstanceId" required placeholder="bot-a"></label>
+      <label>Bot Instance ID<input name="botInstanceId" required placeholder="bot-a"></label>
       <label>Env file<input name="envFile" placeholder=".env.bot-a"></label>
       <label>App port<input name="appPort" type="number" min="1" max="65535" required placeholder="3210"></label>
       <label>App base URL<input name="appBaseUrl" placeholder="http://localhost:3210"></label>
@@ -1423,7 +1712,7 @@ function subtitleFor(page) {
   const subtitles = {
     overview: 'Health, workload, and operational state at a glance.',
     database: 'Database connectivity and migration readiness.',
-    instances: 'Create, configure, start, stop, and inspect bot processes.',
+    instances: 'Backend alias for Docker Compose bot runtime configuration.',
     'remote-access': 'Local, Tailscale, and private-network access settings for this control surface.',
     groups: 'Managed group inventory and latest capability snapshots.',
     scopes: 'Scope hierarchy used by plugins, permissions, and language settings.',
@@ -1431,7 +1720,7 @@ function subtitleFor(page) {
     permissions: 'Roles, assignments, overrides, and access control inventory.',
     audit: 'Recent administrative and dangerous action audit trail.',
     outbox: 'Queued, sent, retrying, and failed outbound messages.',
-    settings: 'Durable bot-wide settings stored in the database.',
+    settings: 'Backend alias for DB-backed runtime policy and bot settings.',
     language: 'Installed language packs and locale scopes.',
     commands: 'Runtime command metadata generated from the bot router.',
     chat: 'Search archived message text when chat archive is enabled.'

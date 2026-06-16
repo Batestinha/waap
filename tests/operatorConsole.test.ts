@@ -58,27 +58,28 @@ describe('operator console', () => {
     const manifest = registry.manifest(config);
 
     expect(manifest.remote.mode).toBe('local');
-    expect(manifest.modules.map((module) => module.id)).toContain('instances');
+    expect(manifest.modules.map((module) => module.id)).toContain('container-runtime');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'overview',
-      'database',
-      'instances',
-      'remote-access',
-      'groups',
-      'scopes',
+      'bootstrap-recovery',
+      'container-runtime',
+      'runtime-bridge',
+      'whatsapp-connection',
+      'runtime-policy',
+      'groups-scopes',
+      'access-permissions',
       'plugins',
-      'permissions',
-      'audit',
-      'outbox',
-      'settings',
+      'official-plugin-settings',
       'language',
-      'commands',
-      'chat'
+      'audit-ops',
+      'chat-archive',
+      'command-parity',
+      'advanced-catalog'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugins')).toMatchObject({
       apiPath: '/api/v1/plugin-store'
     });
-    const groupActions = manifest.modules.find((module) => module.id === 'groups')?.actions ?? [];
+    const groupActions = manifest.modules.find((module) => module.id === 'groups-scopes')?.actions ?? [];
     expect(groupActions).toEqual(expect.arrayContaining([
       expect.objectContaining({
         id: 'group.restore',
@@ -118,9 +119,44 @@ describe('operator console', () => {
     expect(response.json()).toMatchObject({
       product: { name: 'WA Bot Operator Console' },
       modules: expect.arrayContaining([
-        expect.objectContaining({ id: 'instances' })
+        expect.objectContaining({ id: 'container-runtime' })
       ])
     });
+  });
+
+  it('serves the control catalog and search API', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      instances: { launcherState: vi.fn() } as never,
+      operations: {} as never
+    });
+
+    const [catalog, search] = await Promise.all([
+      server.inject({ method: 'GET', url: '/api/v1/operator-console/catalog' }),
+      server.inject({ method: 'GET', url: '/api/v1/operator-console/catalog/search?q=compose' })
+    ]);
+    await server.close();
+
+    expect(catalog.statusCode).toBe(200);
+    expect(catalog.json()).toMatchObject({
+      controls: expect.arrayContaining([expect.objectContaining({ id: 'bootstrap.DATABASE_URL' })]),
+      actions: expect.arrayContaining([expect.objectContaining({ id: 'compose.bot.restart' })])
+    });
+    expect(search.statusCode).toBe(200);
+    expect(search.json().actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'compose.bot.restart' })
+    ]));
   });
 
   it('serves non-empty static operator-console assets', async () => {
@@ -369,12 +405,15 @@ describe('operator console', () => {
     expect(operations.scopesDump).toHaveBeenCalledOnce();
   });
 
-  it('exposes a generic command action runner in the operator-console UI', () => {
+  it('exposes command parity and catalog action forms in the operator-console UI', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
     expect(app).toContain('operatorConsoleActionForm');
     expect(app).toContain('action.apiPath');
     expect(app).toContain('operatorConsoleStatus');
+    expect(app).toContain('renderCommandParity');
+    expect(app).toContain('renderAdvancedCatalog');
+    expect(app).toContain('data-compose-action');
     expect(app).toContain('discoverGroupsButton');
     expect(app).toContain('refreshContactsButton');
     expect(app).toContain("runGroupsAction('group.discover')");

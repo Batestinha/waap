@@ -949,6 +949,8 @@ export class OperatorConsoleOperationsService {
       includePrivateChats: z.boolean().optional(),
       includeBotMessages: z.boolean().optional(),
       includeCommands: z.boolean().optional(),
+      requireManagedGroup: z.boolean().optional(),
+      requireScope: z.boolean().optional(),
       retentionDays: z.number().int().positive().optional()
     }).parse(input);
     return {
