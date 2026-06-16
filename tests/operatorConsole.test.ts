@@ -331,6 +331,51 @@ describe('operator console', () => {
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginDiscover'));
   });
 
+  it('renders expanded scope dump data in the operator-console scopes page', () => {
+    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+
+    expect(app).toContain('function renderScopeDumpDetails');
+    expect(app).toContain('Plugin Instances');
+    expect(app).toContain('Permission Overrides');
+    expect(app).toContain('Recent Audit');
+  });
+
+  it('serves scope dump data from the scopes API route', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const operations = {
+      scopesDump: vi.fn(async () => [{
+        id: 'scope-1',
+        name: 'Ops',
+        kind: 'SINGLE_GROUP',
+        pluginInstances: [{ pluginId: 'official.moderation-basic', enabled: true }]
+      }])
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      instances: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+
+    const response = await server.inject({ method: 'GET', url: '/api/v1/scopes' });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual([expect.objectContaining({
+      id: 'scope-1',
+      pluginInstances: [expect.objectContaining({ pluginId: 'official.moderation-basic' })]
+    })]);
+    expect(operations.scopesDump).toHaveBeenCalledOnce();
+  });
+
   it('exposes a generic command action runner in the operator-console UI', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 

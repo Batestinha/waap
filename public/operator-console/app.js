@@ -263,11 +263,12 @@ async function renderGroups() {
 }
 
 async function renderScopes() {
-  const [list, tree] = await Promise.all([api('/api/v1/scopes'), api('/api/v1/scopes/tree')]);
+  const [scopes, tree] = await Promise.all([api('/api/v1/scopes'), api('/api/v1/scopes/tree')]);
   nodes.content.innerHTML = `
+    ${panel('Scope Inventory', scopeInventory(scopes))}
     ${panel('Scope Tree', renderScopeTree(tree?.roots || []))}
-    ${panel('Delete Scope', scopeDeleteForm(list))}
-    ${panel('Scopes', simpleTable(list, ['kind', 'name', 'id', 'parentName', 'groupCount', 'createdAt']))}
+    ${panel('Scope Details', renderScopeDumpDetails(scopes))}
+    ${panel('Delete Scope', scopeDeleteForm(scopes))}
   `;
   document.getElementById('scopeDeleteForm')?.addEventListener('submit', deleteScope);
 }
@@ -1081,6 +1082,227 @@ function instanceTable(instances) {
 
 function groupTable(groups) {
   return simpleTable(groups, ['displayName', 'chatId', 'enrollmentStatus', 'managementMode', 'scopes', 'latestCapability', 'updatedAt']);
+}
+
+function scopeInventory(scopes) {
+  return simpleTable((scopes || []).map((scope) => ({
+    kind: scope.kind,
+    name: scope.name,
+    id: scope.id,
+    parent: scope.parentName ? `${scope.parentName} (${scope.parentScopeId})` : scope.parentScopeId || '',
+    groups: scope.groups?.length ?? scope.groupCount ?? 0,
+    plugins: `${enabledCount(scope.pluginInstances)} / ${(scope.pluginInstances || []).length}`,
+    permissions: (scope.roleAssignments || []).length + (scope.permissionOverrides || []).length,
+    language: (scope.languagePacks || []).length + (scope.localePreferences || []).length,
+    audit: (scope.auditLogs || []).length,
+    createdAt: scope.createdAt
+  })), ['kind', 'name', 'id', 'parent', 'groups', 'plugins', 'permissions', 'language', 'audit', 'createdAt']);
+}
+
+function renderScopeDumpDetails(scopes) {
+  if (!scopes?.length) return '<p class="muted">No scopes found.</p>';
+  return `<div class="scope-detail-list">${scopes.map((scope, index) => scopeDetail(scope, index === 0)).join('')}</div>`;
+}
+
+function scopeDetail(scope, open) {
+  return `
+    <details class="scope-detail" ${open ? 'open' : ''}>
+      <summary>
+        <span><b>${escapeHtml(scope.name)}</b> <span class="muted">${escapeHtml(scope.kind)} ${escapeHtml(scope.id)}</span></span>
+        <span class="scope-counts">
+          ${statusPill(`${scope.groups?.length ?? scope.groupCount ?? 0} groups`)}
+          ${statusPill(`${enabledCount(scope.pluginInstances)} plugins`, enabledCount(scope.pluginInstances) ? 'ok' : '')}
+          ${statusPill(`${(scope.roleAssignments || []).length + (scope.permissionOverrides || []).length} permissions`)}
+          ${statusPill(`${(scope.languagePacks || []).length} packs`)}
+        </span>
+      </summary>
+      <div class="scope-detail-body">
+        ${scopeSubsection('Core', simpleTable([{
+          id: scope.id,
+          name: scope.name,
+          kind: scope.kind,
+          parent: scope.parentName ? `${scope.parentName} (${scope.parentScopeId})` : scope.parentScopeId || 'none',
+          createdBy: identityText(scope.createdBy),
+          createdAt: scope.createdAt
+        }], ['id', 'name', 'kind', 'parent', 'createdBy', 'createdAt']))}
+        ${scopeSubsection('Children', simpleTable((scope.children || []).map((child) => ({
+          name: child.name,
+          kind: child.kind,
+          id: child.id
+        })), ['name', 'kind', 'id']))}
+        ${scopeSubsection('Groups', simpleTable((scope.groups || []).map(scopeGroupRow), ['displayName', 'chatId', 'status', 'mode', 'community', 'botLastKnown', 'createdAt', 'updatedAt']))}
+        ${scopeSubsection('Plugin Instances', simpleTable((scope.pluginInstances || []).map((plugin) => ({
+          pluginId: plugin.pluginId,
+          enabled: plugin.enabled,
+          config: plugin.configJson,
+          createdAt: plugin.createdAt,
+          updatedAt: plugin.updatedAt
+        })), ['pluginId', 'enabled', 'config', 'createdAt', 'updatedAt']))}
+        ${scopeSubsection('Plugin Identity Config', simpleTable((scope.pluginIdentityConfigs || []).map((config) => ({
+          pluginId: config.pluginId,
+          identity: identityText(config.identity),
+          config: config.configJson,
+          createdAt: config.createdAt,
+          updatedAt: config.updatedAt
+        })), ['pluginId', 'identity', 'config', 'createdAt', 'updatedAt']))}
+        ${scopeSubsection('Plugin Data', simpleTable((scope.pluginDataRecords || []).map((record) => ({
+          pluginId: record.pluginId,
+          key: record.key,
+          value: record.valueJson,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt
+        })), ['pluginId', 'key', 'value', 'createdAt', 'updatedAt']))}
+        ${scopeSubsection('Plugin Quotas', simpleTable((scope.pluginQuotaUsages || []).map((usage) => ({
+          pluginId: usage.pluginId,
+          identity: identityText(usage.identity),
+          provider: usage.provider,
+          period: `${usage.periodKind}:${usage.periodKey}`,
+          scopeKey: usage.scopeKey,
+          requests: usage.requestCount,
+          updatedAt: usage.updatedAt
+        })), ['pluginId', 'identity', 'provider', 'period', 'scopeKey', 'requests', 'updatedAt']))}
+        ${scopeSubsection('Role Assignments', simpleTable((scope.roleAssignments || []).map((assignment) => ({
+          identity: identityText(assignment.identity),
+          role: assignment.roleName,
+          grantedBy: identityText(assignment.grantedBy),
+          createdAt: assignment.createdAt,
+          expiresAt: assignment.expiresAt,
+          revokedAt: assignment.revokedAt
+        })), ['identity', 'role', 'grantedBy', 'createdAt', 'expiresAt', 'revokedAt']))}
+        ${scopeSubsection('Permission Overrides', simpleTable((scope.permissionOverrides || []).map((override) => ({
+          identity: identityText(override.identity),
+          permission: override.permissionAction,
+          effect: override.effect,
+          createdAt: override.createdAt,
+          expiresAt: override.expiresAt
+        })), ['identity', 'permission', 'effect', 'createdAt', 'expiresAt']))}
+        ${scopeSubsection('Language', `
+          ${simpleTable((scope.languagePacks || []).map((pack) => ({
+            locale: pack.locale,
+            pack: `${pack.packId}@${pack.version}`,
+            displayName: pack.displayName,
+            enabled: pack.enabled,
+            source: pack.source,
+            installedAt: pack.installedAt,
+            updatedAt: pack.updatedAt
+          })), ['locale', 'pack', 'displayName', 'enabled', 'source', 'installedAt', 'updatedAt'])}
+          ${simpleTable((scope.localePreferences || []).map((preference) => ({
+            locale: preference.locale,
+            createdAt: preference.createdAt,
+            updatedAt: preference.updatedAt
+          })), ['locale', 'createdAt', 'updatedAt'])}
+        `)}
+        ${scopeSubsection('Access Records', simpleTable((scope.accessRecords || []).map((record) => ({
+          identity: identityText(record.identity),
+          plane: record.plane,
+          source: record.sourceId ? `${record.sourceKind}:${record.sourceId}` : record.sourceKind,
+          group: record.group ? `${record.group.displayName} (${record.group.chatId})` : '',
+          active: record.active,
+          firstSeenAt: record.firstSeenAt,
+          lastSeenAt: record.lastSeenAt
+        })), ['identity', 'plane', 'source', 'group', 'active', 'firstSeenAt', 'lastSeenAt']))}
+        ${scopeSubsection('Runtime State', `
+          ${simpleTable((scope.flowSessions || []).map((session) => ({
+            type: session.flowType,
+            chat: session.chatId,
+            origin: session.originChatId,
+            conversation: session.conversationChatId,
+            identityId: session.identityId,
+            status: session.status,
+            expiresAt: session.expiresAt,
+            updatedAt: session.updatedAt
+          })), ['type', 'chat', 'origin', 'conversation', 'identityId', 'status', 'expiresAt', 'updatedAt'])}
+          ${simpleTable((scope.actionRateLimits || []).map((limit) => ({
+            actor: limit.actorWid,
+            action: limit.action,
+            scopeKey: limit.scopeKey,
+            lastAttemptAt: limit.lastAttemptAt,
+            updatedAt: limit.updatedAt
+          })), ['actor', 'action', 'scopeKey', 'lastAttemptAt', 'updatedAt'])}
+        `)}
+        ${scopeSubsection('Community Policies', simpleTable((scope.communityPolicies || []).map((policy) => ({
+          community: `${policy.communityGroup.displayName} (${policy.communityGroup.chatId})`,
+          enabled: policy.enabled,
+          createdAt: policy.createdAt,
+          updatedAt: policy.updatedAt
+        })), ['community', 'enabled', 'createdAt', 'updatedAt']))}
+        ${scopeSubsection('Recent Audit', simpleTable((scope.auditLogs || []).map((log) => ({
+          createdAt: log.createdAt,
+          id: log.id,
+          action: log.action,
+          actor: identityText(log.actor),
+          group: log.group ? `${log.group.displayName} (${log.group.chatId})` : '',
+          target: log.targetJson,
+          metadata: log.metadataJson
+        })), ['createdAt', 'id', 'action', 'actor', 'group', 'target', 'metadata']))}
+      </div>
+    </details>
+  `;
+}
+
+function scopeSubsection(title, body) {
+  return `<section class="scope-subsection"><h3>${escapeHtml(title)}</h3>${body}</section>`;
+}
+
+function scopeGroupRow(group) {
+  return {
+    displayName: group.displayName,
+    chatId: group.chatId,
+    status: group.enrollmentStatus,
+    mode: group.managementMode,
+    community: scopeCommunityText(group),
+    botLastKnown: capabilityText(group.latestCapability),
+    createdAt: group.createdAt,
+    updatedAt: group.updatedAt
+  };
+}
+
+function scopeCommunityText(group) {
+  const metadata = group.communityMetadata;
+  const policy = group.communityPolicy;
+  if (!metadata && !policy) return 'unknown';
+  return [
+    metadata ? [
+      metadata.linkedParentChatId ? `parent=${metadata.linkedParentChatId}` : 'parent=none',
+      metadata.isCommunity !== undefined && metadata.isCommunity !== null ? `isCommunity=${metadata.isCommunity}` : '',
+      metadata.isCommunityAnnounce !== undefined && metadata.isCommunityAnnounce !== null ? `announce=${metadata.isCommunityAnnounce}` : '',
+      `source=${metadata.metadataSource}`,
+      `observed=${metadata.observedAt}`
+    ].filter(Boolean).join(',') : '',
+    policy ? [
+      `inheritance=${policy.enabled ? 'on' : 'off'}`,
+      `mappedScope=${policy.communityScopeName || policy.communityScopeId || 'none'}`,
+      `updated=${policy.updatedAt}`
+    ].join(',') : ''
+  ].filter(Boolean).join(',');
+}
+
+function capabilityText(capability) {
+  if (!capability) return 'unknown';
+  return [
+    `member=${capability.botIsMember}`,
+    `admin=${capability.botIsAdmin}`,
+    `send=${capability.canSend}`,
+    `changeInfo=${capability.canChangeInfo}`,
+    `addMembers=${capability.canAddMembers}`,
+    `removeMembers=${capability.canRemoveMembers}`,
+    `promoteDemote=${capability.canPromoteDemote}`,
+    `deleteMessages=${capability.canDeleteMessages}`,
+    `approveMembers=${capability.canApproveMembers}`,
+    `manageInvite=${capability.canManageInvite}`,
+    `setSubject=${capability.canSetSubject}`,
+    `setDescription=${capability.canSetDescription}`,
+    `checked=${capability.checkedAt}`
+  ].join(',');
+}
+
+function identityText(identity) {
+  if (!identity) return '';
+  return identity.displayName ? `${identity.displayName} (${identity.wid})` : identity.wid;
+}
+
+function enabledCount(rows) {
+  return (rows || []).filter((row) => row.enabled).length;
 }
 
 function renderScopeTree(roots) {

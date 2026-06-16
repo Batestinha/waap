@@ -365,6 +365,14 @@ export class OperatorConsoleOperationsService {
     return this.scopes.listScopes();
   }
 
+  async scopesDump(scopeId?: string | undefined) {
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return [];
+    }
+    return this.scopes.dumpScopes(scopeId) ?? [];
+  }
+
   async scopeTree(rootScopeId?: string | undefined) {
     const database = await this.databaseStatus();
     if (!database.ok) {

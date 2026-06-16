@@ -453,6 +453,59 @@ input[type="checkbox"] {
   gap: 10px;
 }
 
+.scope-detail-list {
+  display: grid;
+  gap: 10px;
+}
+
+.scope-detail {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.scope-detail summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.scope-detail summary span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.scope-counts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.scope-detail-body {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 12px;
+}
+
+.scope-subsection {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.scope-subsection h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .table-wrap {
   overflow: auto;
   border: 1px solid var(--line);
@@ -557,6 +610,15 @@ pre {
 
   .grid.cols-2, .grid.cols-3, .form-grid, .plugin-grid {
     grid-template-columns: 1fr;
+  }
+
+  .scope-detail summary {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .scope-counts {
+    justify-content: flex-start;
   }
 
   .plugin-meta,

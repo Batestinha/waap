@@ -262,7 +262,7 @@ function scopesModule(): OperatorConsoleModule {
       }]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/scopes', async () => deps.operations.scopesList());
+      server.get('/api/v1/scopes', async () => deps.operations.scopesDump());
       server.get('/api/v1/scopes/tree', async (request) => {
         const query = request.query as { rootScopeId?: string | undefined };
         return deps.operations.scopeTree(query.rootScopeId);
