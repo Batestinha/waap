@@ -3,10 +3,11 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import type { BotInstanceMetadata, BotInstanceSettings, CreateBotInstanceInput } from './types';
 
-export const DEFAULT_BOT_ENV_FILE = '.env';
-export const DEFAULT_BOT_INSTANCE_ID = 'local-dev';
+export const DEFAULT_BOT_ENV_FILE = '.env.docker';
+export const DEFAULT_BOT_INSTANCE_ID = 'docker-local';
 
 export const EDITABLE_ENV_KEYS = [
+  'BOT_ENV_FILE',
   'BOT_INSTANCE_ID',
   'APP_PORT',
   'APP_BASE_URL',
@@ -48,10 +49,10 @@ export function listBotEnvFiles(repoRoot: string): string[] {
     if (!entry.isFile()) {
       continue;
     }
-    if (entry.name === '.env.example' || entry.name.endsWith('.example')) {
+    if (entry.name.endsWith('.example')) {
       continue;
     }
-    if (entry.name === '.env' || entry.name.startsWith('.env.')) {
+    if (entry.name.startsWith('.env.')) {
       files.add(entry.name);
     }
   }
@@ -133,8 +134,8 @@ export function resolveInstanceMetadata(input: {
       envMap.BOT_INSTANCE_LOG_PATH ||
       env.BOT_SETTINGS_LOG_PATH ||
       envMap.BOT_SETTINGS_LOG_PATH ||
-      path.join(input.repoRoot, 'logs', `${safeInstanceId}-bot-instance.log`),
-    pidPath: path.join(input.repoRoot, 'tmp', `${safeInstanceId}.pid`)
+      path.posix.join('/app/logs', `${safeInstanceId}-bot-instance.log`),
+    pidPath: path.posix.join('/app/tmp', `${safeInstanceId}.pid`)
   };
 }
 
@@ -169,7 +170,7 @@ export function normalizeCreateInstanceInput(input: unknown): CreateBotInstanceI
     envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeInstanceId}`,
     appPort,
     appBaseUrl: String(value.appBaseUrl || `http://localhost:${appPort}`).trim(),
-    waLocalAuthPath: String(value.waLocalAuthPath || `.wwebjs_auth/${safeInstanceId}`).trim(),
+    waLocalAuthPath: String(value.waLocalAuthPath || `/app/data/wwebjs_auth/${safeInstanceId}`).trim(),
     settings
   };
 }

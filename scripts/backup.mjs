@@ -5,9 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadSelectedEnv } from './operator-console-lib.mjs';
 
-const DEFAULT_BACKUP_DIR = './backups';
+const DEFAULT_BACKUP_DIR = '/app/backups';
 const DEFAULT_RETENTION_COUNT = 14;
-const DEFAULT_INCLUDE_PATHS = '.env,.wwebjs_auth,media-storage';
+const DEFAULT_INCLUDE_PATHS = '/app/data/wwebjs_auth,/app/data/media-storage';
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, '..');
 

@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 
-export const DEFAULT_BOT_INSTANCE_ID = 'local-dev';
+export const DEFAULT_BOT_INSTANCE_ID = 'docker-local';
 
 export function resolveBotInstanceId(botInstanceId?: string | undefined): string {
   return botInstanceId?.trim() || process.env.BOT_INSTANCE_ID?.trim() || DEFAULT_BOT_INSTANCE_ID;

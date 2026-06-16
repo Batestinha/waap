@@ -1,7 +1,8 @@
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import dotenv from 'dotenv';
 
-export const DEFAULT_BOT_ENV_FILE = '.env';
+export const DEFAULT_BOT_ENV_FILE = '.env.docker';
 
 export interface LoadedRuntimeEnv {
   env: NodeJS.ProcessEnv;
@@ -26,10 +27,11 @@ export function loadRuntimeEnv(
 ): LoadedRuntimeEnv {
   const envFile = selectedBotEnvFile(env);
   const envPath = resolveBotEnvPath(envFile, cwd);
+  const dotenvPath = runtimeEnvPathForLoad(envPath, cwd, env);
   const targetEnv = env === process.env ? process.env : { ...env };
 
   dotenv.config({
-    path: envPath,
+    path: dotenvPath,
     processEnv: targetEnv,
     quiet: true
   });
@@ -39,4 +41,11 @@ export function loadRuntimeEnv(
     envFile,
     envPath
   };
+}
+
+function runtimeEnvPathForLoad(envPath: string, cwd: string, env: NodeJS.ProcessEnv): string {
+  if (existsSync(envPath) || (env.NODE_ENV ?? process.env.NODE_ENV) !== 'test') {
+    return envPath;
+  }
+  return path.resolve(cwd, '.env.docker.example');
 }

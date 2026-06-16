@@ -5,6 +5,7 @@ import { request } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  dockerComposeCommand,
   loadSelectedEnv,
   parsePort,
   readEnvMap,
@@ -19,7 +20,7 @@ const repoRoot = path.resolve(__dirname, '..');
 
 loadSelectedEnv(repoRoot, process.env);
 const envPath = resolveEnvPath(repoRoot, process.env);
-const exampleEnvPath = path.join(repoRoot, '.env.example');
+const exampleEnvPath = path.join(repoRoot, '.env.docker.example');
 const envMap = readEnvMap(envPath, exampleEnvPath);
 const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap });
 let operatorConsole = resolveOperatorConsoleTarget();
@@ -48,8 +49,14 @@ if (!initialProbe.running && initialProbe.responding) {
 }
 
 if (!(await isOperatorConsoleRunning())) {
-  const started = startOperatorConsole();
-  const ready = await waitForOperatorConsole(started.child);
+  let started;
+  try {
+    started = await startOperatorConsole();
+  } catch (error) {
+    console.error(`${error instanceof Error ? error.message : String(error)}. Logs: ${operatorConsoleLogPath}`);
+    process.exit(1);
+  }
+  const ready = await waitForOperatorConsole();
   if (!ready) {
     console.error(`Operator console did not start on ${operatorConsole.url}. Logs: ${started.logPath}`);
     process.exit(1);
@@ -90,38 +97,49 @@ async function resolveFallbackOperatorConsoleTarget(baseTarget) {
   return null;
 }
 
-function startOperatorConsole() {
-  const tsx = process.platform === 'win32' ? 'tsx.cmd' : 'tsx';
+async function startOperatorConsole() {
   mkdirSync(path.dirname(operatorConsoleLogPath), { recursive: true });
   const out = openSync(operatorConsoleLogPath, 'a');
-  const child = spawn(path.join(repoRoot, 'node_modules', '.bin', tsx), ['src/platform/operatorConsole/main.ts'], {
-    cwd: repoRoot,
-    detached: process.platform !== 'win32',
-    env: {
-      ...process.env,
-      BOT_ENV_FILE: metadata.envFile,
-      NO_OPEN: '1',
-      OPERATOR_CONSOLE_HOST: operatorConsole.bindHost,
-      OPERATOR_CONSOLE_PORT: String(operatorConsole.port),
-      OPERATOR_CONSOLE_PUBLIC_ORIGIN: operatorConsole.url.replace(/\/+$/, ''),
-      OPERATOR_CONSOLE_OPEN_BROWSER: 'false'
-    },
-    stdio: ['ignore', out, out]
-  });
-  child.on('error', (error) => {
-    console.error(`Failed to start operator console: ${error.message}`);
-  });
-  child.unref();
-  closeSync(out);
-  return { child, logPath: operatorConsoleLogPath };
+  try {
+    await runDockerCompose(['up', '-d', 'postgres', 'redis'], out);
+    await runDockerCompose(['--profile', 'tools', 'run', '--rm', 'migrate'], out);
+    await runDockerCompose(['up', '-d', 'bot', 'operator-console'], out);
+    return { logPath: operatorConsoleLogPath };
+  } finally {
+    closeSync(out);
+  }
 }
 
-async function waitForOperatorConsole(child) {
+function runDockerCompose(args, out) {
+  const commandSpec = dockerComposeCommand(['--env-file', metadata.envFile, ...args]);
+  return new Promise((resolve, reject) => {
+    const child = spawn(commandSpec.command, commandSpec.args, {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        BOT_ENV_FILE: metadata.envFile,
+        NO_OPEN: '1',
+        OPERATOR_CONSOLE_HOST: operatorConsole.bindHost,
+        OPERATOR_CONSOLE_PORT: String(operatorConsole.port),
+        OPERATOR_CONSOLE_PUBLIC_ORIGIN: operatorConsole.url.replace(/\/+$/, ''),
+        OPERATOR_CONSOLE_OPEN_BROWSER: 'false'
+      },
+      stdio: ['ignore', out, out]
+    });
+    child.on('error', (error) => reject(new Error(`Failed to run ${commandSpec.display}: ${error.message}`)));
+    child.on('exit', (code, signal) => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      reject(new Error(`${commandSpec.display} exited with code=${code ?? 'null'} signal=${signal ?? 'null'}`));
+    });
+  });
+}
+
+async function waitForOperatorConsole() {
   const deadline = Date.now() + 10000;
   while (Date.now() <= deadline) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      return false;
-    }
     if (await isOperatorConsoleRunning()) {
       return true;
     }

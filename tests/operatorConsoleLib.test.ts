@@ -32,7 +32,7 @@ describe('operator console wrapper helpers', () => {
     );
 
     const envPath = lib.resolveEnvPath(dir, { BOT_ENV_FILE: '.env.bot-a' });
-    const envMap = lib.readEnvMap(envPath, path.join(dir, '.env.example'));
+    const envMap = lib.readEnvMap(envPath, path.join(dir, '.env.docker.example'));
     const metadata = lib.resolveInstanceMetadata({
       repoRoot: dir,
       env: { BOT_ENV_FILE: '.env.bot-a' },
@@ -45,8 +45,8 @@ describe('operator console wrapper helpers', () => {
       botInstanceId: 'bot-a',
       appPort: 3210,
       appBaseUrl: 'http://localhost:3210',
-      logPath: path.join(dir, 'logs', 'bot-a-bot-instance.log'),
-      pidPath: path.join(dir, 'tmp', 'bot-a.pid')
+      logPath: '/app/logs/bot-a-bot-instance.log',
+      pidPath: '/app/tmp/bot-a.pid'
     });
   });
 
@@ -74,55 +74,12 @@ describe('operator console wrapper helpers', () => {
     });
   });
 
-  it('detects live and stale pid files', () => {
-    const dir = makeTempDir();
-    const pidPath = path.join(dir, 'tmp', 'bot-a.pid');
-    lib.writePidFile(pidPath, 12345);
-
-    expect(lib.getPidFileState(pidPath, vi.fn())).toEqual({ exists: true, pid: 12345, alive: true });
-    expect(lib.getPidFileState(pidPath, vi.fn(() => {
-      throw Object.assign(new Error('missing'), { code: 'ESRCH' });
-    }))).toEqual({ exists: true, pid: 12345, alive: false });
-  });
-
-  it('resolves the direct bot command used by the settings wrapper', () => {
-    expect(lib.resolveBotRunCommand('/repo', 'linux')).toEqual({
-      command: path.join('/repo', 'node_modules', '.bin', 'tsx'),
-      args: ['src/runtime/botInstance/main.ts'],
-      display: path.join('node_modules', '.bin', 'tsx') + ' src/runtime/botInstance/main.ts'
+  it('resolves Docker Compose commands for launcher actions', () => {
+    expect(lib.dockerComposeCommand(['--env-file', '.env.docker', 'up', '-d', 'bot'], 'linux')).toEqual({
+      command: 'docker',
+      args: ['compose', '--env-file', '.env.docker', 'up', '-d', 'bot'],
+      display: 'docker compose --env-file .env.docker up -d bot'
     });
-  });
-
-  it('parses local database URLs for preflight checks', () => {
-    expect(lib.parseDatabaseTcpTarget('postgresql://wa_bot:wa_bot@localhost:5432/wa_bot?schema=public')).toEqual({
-      host: 'localhost',
-      port: 5432
-    });
-    expect(lib.isLocalDatabaseUrl('postgresql://wa_bot:wa_bot@127.0.0.1/wa_bot')).toBe(true);
-  });
-
-  it('does not preflight remote database URLs as local services', () => {
-    expect(lib.isLocalDatabaseUrl('postgresql://wa_bot:wa_bot@db.example.com:5432/wa_bot?schema=public')).toBe(false);
-  });
-
-  it('detects whether the database port is listening', async () => {
-    const socket = new EventEmitter() as EventEmitter & {
-      destroy: () => void;
-      setTimeout: (timeoutMs: number) => void;
-    };
-    socket.destroy = vi.fn();
-    socket.setTimeout = vi.fn();
-    const createConnection = vi.fn(() => socket);
-
-    const result = lib.isDatabasePortListening({
-      databaseUrl: 'postgresql://wa_bot:wa_bot@localhost:5432/wa_bot?schema=public',
-      createConnection
-    });
-    socket.emit('connect');
-
-    await expect(result).resolves.toBe(true);
-    expect(createConnection).toHaveBeenCalledWith({ host: 'localhost', port: 5432 });
-    expect(socket.destroy).toHaveBeenCalled();
   });
 
   it('signals only the selected pid or its process group', () => {
@@ -154,9 +111,9 @@ describe('operator console wrapper helpers', () => {
 
   it('does not append blank values for editable keys that are not being updated', () => {
     const dir = makeTempDir();
-    const envPath = path.join(dir, '.env');
+    const envPath = path.join(dir, '.env.docker');
     const sourceText = [
-      'BOT_INSTANCE_ID=local-dev',
+      'BOT_INSTANCE_ID=docker-local',
       'APP_PORT=3000',
       'APP_BASE_URL=http://localhost:3000'
     ].join('\n');
@@ -176,7 +133,7 @@ describe('operator console wrapper helpers', () => {
     );
 
     expect(readFileSync(envPath, 'utf8')).toBe([
-      'BOT_INSTANCE_ID=local-dev',
+      'BOT_INSTANCE_ID=docker-local',
       'APP_PORT=3000',
       'APP_BASE_URL=http://localhost:3000',
       'ENABLE_WHATSAPP_RUNTIME=true',

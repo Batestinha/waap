@@ -140,7 +140,7 @@ export class PluginManager {
     };
     this.botInstanceId = resolveBotInstanceId(options.botInstanceId);
     this.packageSource = options.packageSource ?? new PluginPackageSourceService({
-      installDir: options.installDir ?? './plugin-installations',
+      installDir: options.installDir ?? '/app/data/plugin-installations',
       policy: this.policy,
       maxPackageBytes: options.maxPackageBytes
     });

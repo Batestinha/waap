@@ -161,8 +161,8 @@ describe('operator console', () => {
 
   it('saves remote access settings without echoing the admin token', async () => {
     const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_HOST=127.0.0.1\nOPERATOR_CONSOLE_PORT=3100\n', 'utf8');
-    vi.stubEnv('BOT_ENV_FILE', '.env');
+    writeFileSync(path.join(repoRoot, '.env.docker'), 'OPERATOR_CONSOLE_HOST=127.0.0.1\nOPERATOR_CONSOLE_PORT=3100\n', 'utf8');
+    vi.stubEnv('BOT_ENV_FILE', '.env.docker');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
@@ -218,11 +218,11 @@ describe('operator console', () => {
     });
     expect(setBootServiceEnabled).toHaveBeenCalledWith({
       repoRoot,
-      envFile: '.env',
+      envFile: '.env.docker',
       enabled: true
     });
     expect(response.body).not.toContain('secret-token');
-    const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
+    const envText = readFileSync(path.join(repoRoot, '.env.docker'), 'utf8');
     expect(envText).toContain('OPERATOR_CONSOLE_HOST=100.94.230.31');
     expect(envText).toContain('OPERATOR_CONSOLE_REMOTE_ENABLED=true');
     expect(envText).toContain('OPERATOR_CONSOLE_ADMIN_TOKEN=secret-token');
@@ -243,11 +243,6 @@ describe('operator console', () => {
         homeDir,
         env: { USER: 'sidecar' } as NodeJS.ProcessEnv,
         commandExists: (command) => ['systemctl', 'loginctl'].includes(command),
-        commandSpec: {
-          command: '/repo/node_modules/.bin/tsx',
-          args: ['src/platform/operatorConsole/main.ts'],
-          display: 'tsx src/platform/operatorConsole/main.ts'
-        },
         runCommand: (command, args) => {
           calls.push({ command, args });
           return { status: 0, stdout: command === 'loginctl' && args.includes('--value') ? 'yes\n' : '', stderr: '' };
@@ -260,7 +255,7 @@ describe('operator console', () => {
     expect(unit).toContain('Environment="BOT_ENV_FILE=.env.bot-a"');
     expect(unit).toContain('Environment="NO_OPEN=1"');
     expect(unit).toContain('Environment="OPERATOR_CONSOLE_OPEN_BROWSER=false"');
-    expect(unit).toContain('ExecStart="/repo/node_modules/.bin/tsx" "src/platform/operatorConsole/main.ts"');
+    expect(unit).toContain('ExecStart="docker" "compose" "--env-file" ".env.bot-a" "up" "bot" "operator-console"');
     expect(unit).toContain('WantedBy=default.target');
     expect(calls).toEqual([
       { command: 'systemctl', args: ['--user', 'daemon-reload'] },

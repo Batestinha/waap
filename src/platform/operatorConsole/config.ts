@@ -71,7 +71,7 @@ export function loadOperatorConsoleConfig(input: {
     startOnBoot: parseBoolean(envValue(env, 'OPERATOR_CONSOLE_START_ON_BOOT', 'PANEL_START_ON_BOOT'), false),
     maxBodyBytes: parsePositiveInt(envValue(rawEnv, 'OPERATOR_CONSOLE_MAX_BODY_BYTES', 'PANEL_MAX_BODY_BYTES'), 64 * 1024),
     repoRoot: input.repoRoot,
-    exampleEnvPath: path.join(input.repoRoot, '.env.example'),
+    exampleEnvPath: path.join(input.repoRoot, '.env.docker.example'),
     logLimit: parsePositiveInt(envValue(rawEnv, 'OPERATOR_CONSOLE_LOG_LIMIT', 'PANEL_LOG_LIMIT'), 500),
     stopTimeoutMs: {
       graceful: parsePositiveInt(envValue(rawEnv, 'OPERATOR_CONSOLE_GRACEFUL_STOP_MS', 'PANEL_GRACEFUL_STOP_MS'), 5000),

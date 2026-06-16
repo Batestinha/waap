@@ -211,7 +211,7 @@ async function renderInstances() {
   const data = await api('/api/v1/instances');
   state.lastInstances = data;
   if (!state.activeEnvFile) {
-    state.activeEnvFile = data.selectedEnvFile || data.instances[0]?.envFile || '.env';
+    state.activeEnvFile = data.selectedEnvFile || data.instances[0]?.envFile || '.env.docker';
   }
   const active = data.instances.find((instance) => instance.envFile === state.activeEnvFile) || data.instances[0];
   nodes.remoteMode.textContent = data.launcher.remoteEnabled ? 'Private remote' : 'Local only';
@@ -1106,7 +1106,7 @@ function createInstanceForm() {
       <label>Env file<input name="envFile" placeholder=".env.bot-a"></label>
       <label>App port<input name="appPort" type="number" min="1" max="65535" required placeholder="3210"></label>
       <label>App base URL<input name="appBaseUrl" placeholder="http://localhost:3210"></label>
-      <label>Local auth path<input name="waLocalAuthPath" placeholder=".wwebjs_auth/bot-a"></label>
+      <label>Local auth path<input name="waLocalAuthPath" placeholder="/app/data/wwebjs_auth/bot-a"></label>
       <label>Link method<select name="waLinkMethod"><option value="pairing_code">Pairing code</option><option value="qr">QR</option></select></label>
       <label class="check"><input name="enableWhatsappRuntime" type="checkbox">WhatsApp runtime</label>
       <label class="check"><input name="waPairingCodeShowNotification" type="checkbox" checked>Show pairing notification</label>

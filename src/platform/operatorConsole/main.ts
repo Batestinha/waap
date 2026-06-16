@@ -67,7 +67,7 @@ function openBrowser(targetUrl: string, repoRoot: string): ChildProcess | null {
 
 function resolveBrowserCommand(targetUrl: string, repoRoot: string): { command: string; args: string[]; display: string } {
   const envPath = resolveEnvPath(repoRoot, process.env);
-  const envMap = readEnvMap(envPath, path.join(repoRoot, '.env.example'));
+  const envMap = readEnvMap(envPath, path.join(repoRoot, '.env.docker.example'));
   const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap });
   const browserEnv = process.env.OPERATOR_CONSOLE_BROWSER || process.env.BROWSER;
   if (browserEnv) {

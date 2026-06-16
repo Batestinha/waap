@@ -21,10 +21,10 @@ describe('runtime env loading', () => {
     }
   });
 
-  it('selects .env by default', () => {
+  it('selects .env.docker by default', () => {
     const dir = makeTempDir();
 
-    expect(resolveBotEnvPath(undefined, dir)).toBe(path.join(dir, '.env'));
+    expect(resolveBotEnvPath(undefined, dir)).toBe(path.join(dir, '.env.docker'));
   });
 
   it('loads the env file selected by BOT_ENV_FILE before config validation', () => {
@@ -53,7 +53,7 @@ describe('runtime env loading', () => {
   it('loads sync-time translation toggle from the env file', () => {
     const dir = makeTempDir();
     writeFileSync(
-      path.join(dir, '.env'),
+      path.join(dir, '.env.docker'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
@@ -74,7 +74,7 @@ describe('runtime env loading', () => {
   it('loads chat archive flags without enabling plaintext storage by default', () => {
     const dir = makeTempDir();
     writeFileSync(
-      path.join(dir, '.env'),
+      path.join(dir, '.env.docker'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
@@ -96,7 +96,7 @@ describe('runtime env loading', () => {
     resetConfigForTests();
     const defaultDir = makeTempDir();
     writeFileSync(
-      path.join(defaultDir, '.env'),
+      path.join(defaultDir, '.env.docker'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
@@ -111,7 +111,7 @@ describe('runtime env loading', () => {
   it('loads plugin installation policy defaults and registry paths', () => {
     const dir = makeTempDir();
     writeFileSync(
-      path.join(dir, '.env'),
+      path.join(dir, '.env.docker'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
@@ -122,7 +122,7 @@ describe('runtime env loading', () => {
     );
 
     const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
-    expect(config.PLUGIN_INSTALL_DIR).toBe('./plugin-installations');
+    expect(config.PLUGIN_INSTALL_DIR).toBe('/app/data/plugin-installations');
     expect(config.PLUGIN_REGISTRY_INDEX_PATHS).toEqual(['./registry-a.json', 'https://registry.example.test/index.json']);
     expect(config.PLUGIN_ALLOW_SIDELOAD).toBe(false);
     expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(true);
@@ -134,7 +134,7 @@ describe('runtime env loading', () => {
   it('loads optional Puppeteer deployment overrides', () => {
     const dir = makeTempDir();
     writeFileSync(
-      path.join(dir, '.env'),
+      path.join(dir, '.env.docker'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',

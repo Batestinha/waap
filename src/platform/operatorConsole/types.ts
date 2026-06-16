@@ -52,7 +52,7 @@ export interface BotRuntimeState {
 }
 
 export interface ExternalBotState {
-  source: 'pid-file' | 'health';
+  source: 'health';
   pid: number | null;
   port: number;
   message: string;

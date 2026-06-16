@@ -95,7 +95,7 @@ export function resolveOperatorConsoleBootService(input: {
 }
 
 function systemdUnit(repoRoot: string, envFile: string, commandSpec: CommandSpec | undefined): string {
-  const resolvedCommand = commandSpec ?? resolveOperatorConsoleRunCommand(repoRoot);
+  const resolvedCommand = commandSpec ?? resolveOperatorConsoleRunCommand(repoRoot, process.platform, envFile);
   return [
     '[Unit]',
     'Description=WA Bot Operator Console',
@@ -118,7 +118,7 @@ function systemdUnit(repoRoot: string, envFile: string, commandSpec: CommandSpec
 }
 
 function serviceSuffix(envFile: string): string {
-  const raw = envFile === '.env' ? 'default' : envFile.replace(/^\.+/, '');
+  const raw = envFile === '.env.docker' ? 'default' : envFile.replace(/^\.+/, '');
   return raw
     .replace(/[^A-Za-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'default';

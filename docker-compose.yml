@@ -3,7 +3,9 @@ x-wa-bot-app: &wa-bot-app
     context: .
   image: whatsapp-bot-platform:local
   env_file:
-    - .env.docker
+    - ${BOT_ENV_FILE:-.env.docker}
+  environment:
+    BOT_ENV_FILE: ${BOT_ENV_FILE:-.env.docker}
   depends_on:
     postgres:
       condition: service_healthy
@@ -57,18 +59,34 @@ services:
     <<: *wa-bot-app
     command: ["node", "dist/src/runtime/botInstance/main.js"]
     ports:
-      - "3000:3000"
+      - "${APP_PORT:-3000}:${APP_PORT:-3000}"
     healthcheck:
-      test: ["CMD-SHELL", 'node -e "fetch(''http://127.0.0.1:3000/health'').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
+      test: ["CMD-SHELL", 'node -e "const p=process.env.APP_PORT||3000; fetch(''http://127.0.0.1:''+p+''/health'').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
       interval: 10s
       timeout: 5s
       retries: 20
 
   operator-console:
     <<: *wa-bot-app
+    user: root
     command: ["node", "dist/src/platform/operatorConsole/main.js"]
+    environment:
+      BOT_ENV_FILE: ${BOT_ENV_FILE:-.env.docker}
+      OPERATOR_CONSOLE_HOST: ${OPERATOR_CONSOLE_HOST:-0.0.0.0}
+      OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}
+      OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_PUBLIC_ORIGIN:-http://localhost:3100}
+      OPERATOR_CONSOLE_OPEN_BROWSER: ${OPERATOR_CONSOLE_OPEN_BROWSER:-false}
     ports:
-      - "3100:3100"
+      - "${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
+    volumes:
+      - whatsapp-auth:/app/data/wwebjs_auth
+      - media-storage:/app/data/media-storage
+      - plugin-installations:/app/data/plugin-installations
+      - app-logs:/app/logs
+      - app-tmp:/app/tmp
+      - backups:/app/backups
+      - ${BOT_ENV_FILE:-.env.docker}:/app/${BOT_ENV_FILE:-.env.docker}
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       bot:
         condition: service_healthy

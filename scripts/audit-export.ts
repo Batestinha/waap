@@ -35,7 +35,7 @@ export interface AuditExportService {
 }
 
 const repoRoot = resolve(process.cwd());
-const BANNED_OUTPUT_SEGMENTS = new Set(['.wwebjs_auth', '.wwebjs_cache', 'logs', '.cache', 'cache']);
+const BANNED_OUTPUT_SEGMENTS = new Set(['wwebjs_auth', 'wwebjs_cache', 'data', 'logs', '.cache', 'cache']);
 
 export function parseAuditExportArgs(argv: string[], cwd = process.cwd(), root = repoRoot): AuditExportArgs {
   const parsed: Partial<AuditExportArgs> & { format?: 'jsonl' | 'csv' } = {

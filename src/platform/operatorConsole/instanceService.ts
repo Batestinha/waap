@@ -36,15 +36,9 @@ import {
   REMOTE_ACCESS_ENV_KEYS
 } from './remoteAccessSettings';
 import {
-  cleanupPidFile,
-  getPidFileState,
+  composeEnvFileArgs,
+  dockerComposeCommand,
   isAppHealthResponding,
-  isDatabasePortListening,
-  isLocalDatabaseUrl,
-  removePidFile,
-  resolveBotRunCommand,
-  sendSignalToPid,
-  writePidFile,
   type CommandSpec
 } from './processUtils';
 import { setOperatorConsoleBootServiceEnabled } from './bootService';
@@ -65,10 +59,7 @@ interface OperatorConsoleInstanceServiceDeps {
 export class OperatorConsoleInstanceService {
   private readonly managed = new Map<string, ManagedRuntime>();
   private readonly launcherLogs: string[] = [];
-  private readonly migrationRecoveryServices = ['postgres', 'redis'];
-  private readonly databasePreflightTimeoutMs = 500;
-  private readonly databaseStartupTimeoutMs = 30000;
-  private readonly databaseStartupPollMs = 1000;
+  private readonly infrastructureServices = ['postgres', 'redis'];
   private readonly setBootServiceEnabled: typeof setOperatorConsoleBootServiceEnabled;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleInstanceServiceDeps = {}) {
@@ -208,50 +199,38 @@ export class OperatorConsoleInstanceService {
       return;
     }
 
-    const childEnv = { ...process.env, ...envMap, BOT_ENV_FILE: envFile };
+    const childEnv = this.composeProcessEnv(envFile);
     const generation = runtime.generation + 1;
     runtime.generation = generation;
     runtime.exit = null;
     runtime.startedAt = new Date().toISOString();
-    await this.preflightDatabaseThenRunMigration(envFile, metadata, childEnv, generation);
+    this.runInfrastructureThenMigration(envFile, metadata, childEnv, generation);
   }
 
   async stopBot(envFile: string): Promise<void> {
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
-    const env = this.envForFile(envFile);
-    const envMap = this.readEnvMap(envFile);
-    const metadata = this.metadataFor(envFile, env, envMap);
     if (runtime.process) {
-      const child = runtime.process;
-      const label = runtime.label ?? 'process';
-      this.appendInstanceLog(envFile, `Stopping ${label} process ${child.pid}.`);
-      runtime.generation += 1;
-      await this.stopManagedChild(envFile, child, label);
+      this.appendInstanceLog(envFile, `Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
       return;
     }
 
-    const pidState = getPidFileState(metadata.pidPath);
-    if (pidState.alive && pidState.pid) {
-      this.appendInstanceLog(envFile, `Stopping PID-file bot process ${pidState.pid}.`);
-      await this.stopPidFileProcess(envFile, metadata.pidPath, pidState.pid);
-      return;
-    }
-
-    if (pidState.exists) {
-      removePidFile(metadata.pidPath);
-      this.appendInstanceLog(envFile, `Removed stale PID file ${metadata.pidPath}.`);
-    }
-
-    if (await isAppHealthResponding({ port: metadata.appPort })) {
-      this.appendInstanceLog(
-        envFile,
-        `Bot is responding on APP_PORT ${metadata.appPort}, but no live PID file exists. Stop that external process manually, then start it with the operator console.`
-      );
-      return;
-    }
-
-    this.appendInstanceLog(envFile, 'No operator-console-managed or PID-file bot process is running.');
+    const generation = runtime.generation + 1;
+    runtime.generation = generation;
+    runtime.exit = null;
+    this.runManagedProcess(
+      envFile,
+      'docker stop bot',
+      this.composeCommand(envFile, ['stop', 'bot']),
+      this.composeProcessEnv(envFile),
+      generation,
+      () => {
+        const current = this.ensureRuntime(envFile);
+        if (generation === current.generation) {
+          current.startedAt = null;
+        }
+      }
+    );
   }
 
   async shutdown(): Promise<void> {
@@ -259,7 +238,7 @@ export class OperatorConsoleInstanceService {
     for (const [envFile, runtime] of this.managed) {
       if (runtime.process) {
         children.push(runtime.process);
-        void this.stopBot(envFile);
+        this.appendInstanceLog(envFile, `Waiting for ${runtime.label ?? 'Docker Compose'} command ${runtime.process.pid} before shutdown.`);
       }
     }
     await Promise.all(children.map((child) => this.waitForProcessExit(child, 5000)));
@@ -277,51 +256,29 @@ export class OperatorConsoleInstanceService {
       throw new Error(`${input.envFile} already exists.`);
     }
     const updates = {
+      BOT_ENV_FILE: input.envFile,
       BOT_INSTANCE_ID: input.botInstanceId,
       APP_PORT: String(input.appPort),
       APP_BASE_URL: input.appBaseUrl ?? `http://localhost:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
-      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `.wwebjs_auth/${input.botInstanceId}`,
+      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botInstanceId}`,
       ...settingsToEnvUpdates(input.settings)
     };
     writeEnvFile(this.envPathForFile(input.envFile), this.readEnvText(DEFAULT_BOT_ENV_FILE), updates, EDITABLE_ENV_KEYS);
     this.appendInstanceLog(input.envFile, `Created bot config ${input.envFile}.`);
   }
 
-  private async preflightDatabaseThenRunMigration(
+  private runInfrastructureThenMigration(
     envFile: string,
     metadata: BotInstanceMetadata,
     childEnv: NodeJS.ProcessEnv,
     generation: number
-  ): Promise<void> {
-    const runtime = this.ensureRuntime(envFile);
-    if (!isLocalDatabaseUrl(childEnv.DATABASE_URL)) {
-      this.runMigrationThenBot(envFile, metadata, childEnv, generation);
-      return;
-    }
-
-    const listening = await isDatabasePortListening({
-      databaseUrl: childEnv.DATABASE_URL,
-      timeoutMs: this.databasePreflightTimeoutMs
-    });
-    if (generation !== runtime.generation) {
-      runtime.startedAt = null;
-      return;
-    }
-    if (listening) {
-      this.appendInstanceLog(envFile, 'Database preflight passed; local database port is listening.');
-      this.runMigrationThenBot(envFile, metadata, childEnv, generation);
-      return;
-    }
-
-    this.appendInstanceLog(
-      envFile,
-      `Database preflight failed; starting Docker services before migrations: ${this.migrationRecoveryServices.join(', ')}.`
-    );
+  ): void {
+    this.appendInstanceLog(envFile, `Starting Docker infrastructure services: ${this.infrastructureServices.join(', ')}.`);
     this.runManagedProcess(
       envFile,
-      'database preflight',
-      { command: dockerCommand(), args: ['compose', 'up', '-d', ...this.migrationRecoveryServices], display: `docker compose up -d ${this.migrationRecoveryServices.join(' ')}` },
+      'docker infrastructure',
+      this.composeCommand(envFile, ['up', '-d', ...this.infrastructureServices]),
       childEnv,
       generation,
       async (dockerCode) => {
@@ -334,17 +291,6 @@ export class OperatorConsoleInstanceService {
           currentRuntime.startedAt = null;
           return;
         }
-        const ready = await this.waitForDatabasePort(childEnv.DATABASE_URL);
-        if (generation !== currentRuntime.generation) {
-          currentRuntime.startedAt = null;
-          return;
-        }
-        if (!ready) {
-          currentRuntime.startedAt = null;
-          this.appendInstanceLog(envFile, `Database did not start listening within ${this.databaseStartupTimeoutMs}ms.`);
-          return;
-        }
-        this.appendInstanceLog(envFile, 'Database is listening; applying migrations.');
         this.runMigrationThenBot(envFile, metadata, childEnv, generation);
       }
     );
@@ -360,7 +306,7 @@ export class OperatorConsoleInstanceService {
     this.runManagedProcess(
       envFile,
       'migration',
-      { command: npmCommand(), args: ['run', 'prisma:migrate'], display: 'npm run prisma:migrate' },
+      this.composeCommand(envFile, ['--profile', 'tools', 'run', '--rm', 'migrate']),
       childEnv,
       generation,
       async (code) => {
@@ -387,7 +333,7 @@ export class OperatorConsoleInstanceService {
           this.appendInstanceLog(envFile, duplicateAfterMigration.message);
           return;
         }
-        this.runManagedProcess(envFile, 'bot', resolveBotRunCommand(this.config.repoRoot), childEnv, generation);
+        this.runManagedProcess(envFile, 'docker up bot', this.composeCommand(envFile, ['up', '-d', 'bot']), childEnv, generation);
       }
     );
   }
@@ -411,12 +357,6 @@ export class OperatorConsoleInstanceService {
     runtime.label = label;
     this.appendInstanceLog(envFile, `Running ${label}: ${commandSpec.display} (pid ${child.pid}).`);
 
-    const metadata = this.metadataFor(envFile, childEnv, childEnv as Record<string, string>);
-    if (label === 'bot' && child.pid) {
-      writePidFile(metadata.pidPath, child.pid);
-      this.appendInstanceLog(envFile, `Wrote PID file ${metadata.pidPath}.`);
-    }
-
     child.stdout?.on('data', (chunk) => this.appendInstanceLog(envFile, chunk.toString()));
     child.stderr?.on('data', (chunk) => this.appendInstanceLog(envFile, chunk.toString()));
     child.on('error', (error) => {
@@ -425,16 +365,9 @@ export class OperatorConsoleInstanceService {
     child.on('exit', (code, signal) => {
       runtime.exit = { task: label, code, signal, exitedAt: new Date().toISOString() };
       this.appendInstanceLog(envFile, `${label} exited with code=${code ?? 'null'} signal=${signal ?? 'null'}.`);
-      if (label === 'bot' && child.pid) {
-        cleanupPidFile(metadata.pidPath, child.pid);
-        this.appendInstanceLog(envFile, `Cleaned PID file ${metadata.pidPath}.`);
-      }
       if (runtime.process === child) {
         runtime.process = null;
         runtime.label = null;
-      }
-      if (label === 'bot') {
-        runtime.startedAt = null;
       }
       const exitResult = onExit?.(code, signal, generation);
       if (exitResult && typeof exitResult.catch === 'function') {
@@ -445,22 +378,9 @@ export class OperatorConsoleInstanceService {
 
   private async findExternalBot(
     metadata: BotInstanceMetadata,
-    cleanStalePid: boolean,
-    envFile: string
+    _cleanStalePid: boolean,
+    _envFile: string
   ): Promise<ExternalBotState | null> {
-    const pidState = getPidFileState(metadata.pidPath);
-    if (pidState.alive) {
-      return {
-        source: 'pid-file',
-        pid: pidState.pid,
-        port: metadata.appPort,
-        message: `Bot appears to already be running from PID file ${metadata.pidPath} (pid ${pidState.pid}). Not starting another bot.`
-      };
-    }
-    if (pidState.exists && cleanStalePid) {
-      removePidFile(metadata.pidPath);
-      this.appendInstanceLog(envFile, `Removed stale PID file ${metadata.pidPath}.`);
-    }
     if (await isAppHealthResponding({ port: metadata.appPort })) {
       return {
         source: 'health',
@@ -470,73 +390,6 @@ export class OperatorConsoleInstanceService {
       };
     }
     return null;
-  }
-
-  private async stopManagedChild(envFile: string, child: ChildProcess, label: string): Promise<void> {
-    if (!child.pid) {
-      child.kill('SIGINT');
-      return;
-    }
-    if (!this.signalPidForStop(envFile, child.pid, label, 'SIGINT')) {
-      return;
-    }
-    if (await this.waitForProcessExit(child, this.config.stopTimeoutMs.graceful)) {
-      return;
-    }
-    this.appendInstanceLog(envFile, `${label} did not exit after ${this.config.stopTimeoutMs.graceful}ms; sending SIGTERM.`);
-    if (!this.signalPidForStop(envFile, child.pid, label, 'SIGTERM')) {
-      return;
-    }
-    if (await this.waitForProcessExit(child, this.config.stopTimeoutMs.terminate)) {
-      return;
-    }
-    this.appendInstanceLog(envFile, `${label} did not exit after SIGTERM; sending SIGKILL.`);
-    if (!this.signalPidForStop(envFile, child.pid, label, 'SIGKILL')) {
-      return;
-    }
-    await this.waitForProcessExit(child, this.config.stopTimeoutMs.kill);
-  }
-
-  private async stopPidFileProcess(envFile: string, pidPath: string, pid: number): Promise<void> {
-    if (!this.signalPidForStop(envFile, pid, 'PID-file bot', 'SIGINT')) {
-      return;
-    }
-    if (await waitForPidExit(pid, this.config.stopTimeoutMs.graceful)) {
-      cleanupPidFile(pidPath, pid);
-      this.appendInstanceLog(envFile, `Cleaned PID file ${pidPath}.`);
-      return;
-    }
-    this.appendInstanceLog(envFile, `PID-file bot did not exit after ${this.config.stopTimeoutMs.graceful}ms; sending SIGTERM.`);
-    if (!this.signalPidForStop(envFile, pid, 'PID-file bot', 'SIGTERM')) {
-      return;
-    }
-    if (await waitForPidExit(pid, this.config.stopTimeoutMs.terminate)) {
-      cleanupPidFile(pidPath, pid);
-      this.appendInstanceLog(envFile, `Cleaned PID file ${pidPath}.`);
-      return;
-    }
-    this.appendInstanceLog(envFile, 'PID-file bot did not exit after SIGTERM; sending SIGKILL.');
-    if (!this.signalPidForStop(envFile, pid, 'PID-file bot', 'SIGKILL')) {
-      return;
-    }
-    if (await waitForPidExit(pid, this.config.stopTimeoutMs.kill)) {
-      cleanupPidFile(pidPath, pid);
-      this.appendInstanceLog(envFile, `Cleaned PID file ${pidPath}.`);
-      return;
-    }
-    this.appendInstanceLog(envFile, `PID-file bot process ${pid} is still alive after SIGKILL.`);
-  }
-
-  private signalPidForStop(envFile: string, pid: number, label: string, signal: NodeJS.Signals): boolean {
-    try {
-      const { target } = sendSignalToPid(pid, signal);
-      const targetDescription = target < 0 ? `process group ${Math.abs(target)}` : `process ${target}`;
-      this.appendInstanceLog(envFile, `Sent ${signal} to ${label} ${targetDescription}.`);
-      return true;
-    } catch (error) {
-      this.appendInstanceLog(envFile, `Failed to send ${signal} to ${label} ${pid}: ${error instanceof Error ? error.message : String(error)}`);
-      return false;
-    }
   }
 
   private waitForProcessExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
@@ -552,17 +405,6 @@ export class OperatorConsoleInstanceService {
         resolve(true);
       });
     });
-  }
-
-  private async waitForDatabasePort(databaseUrl: string | undefined): Promise<boolean> {
-    const deadline = Date.now() + this.databaseStartupTimeoutMs;
-    while (Date.now() <= deadline) {
-      if (await isDatabasePortListening({ databaseUrl, timeoutMs: this.databasePreflightTimeoutMs })) {
-        return true;
-      }
-      await sleep(this.databaseStartupPollMs);
-    }
-    return false;
   }
 
   private ensureRuntime(envFile: string): ManagedRuntime {
@@ -618,6 +460,14 @@ export class OperatorConsoleInstanceService {
     return path.resolve(this.config.repoRoot, envFile);
   }
 
+  private composeCommand(envFile: string, args: string[]): CommandSpec {
+    return dockerComposeCommand([...composeEnvFileArgs(envFile), ...args]);
+  }
+
+  private composeProcessEnv(envFile: string): NodeJS.ProcessEnv {
+    return { ...process.env, BOT_ENV_FILE: envFile };
+  }
+
   private readEnvText(envFile: string): string {
     return readEnvText(this.envPathForFile(envFile), this.config.exampleEnvPath);
   }
@@ -637,49 +487,4 @@ export class OperatorConsoleInstanceService {
 
 function normalizeLogLine(message: string): string {
   return message.endsWith('\n') ? message : `${message}\n`;
-}
-
-function dockerCommand(): string {
-  return process.platform === 'win32' ? 'docker.exe' : 'docker';
-}
-
-function npmCommand(): string {
-  return process.platform === 'win32' ? 'npm.cmd' : 'npm';
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
-function waitForPidExit(pid: number, timeoutMs: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (!pidAlive(pid)) {
-      resolve(true);
-      return;
-    }
-    const interval = setInterval(() => {
-      if (!pidAlive(pid)) {
-        clearInterval(interval);
-        clearTimeout(timeout);
-        resolve(true);
-      }
-    }, 100);
-    const timeout = setTimeout(() => {
-      clearInterval(interval);
-      resolve(false);
-    }, timeoutMs);
-    interval.unref();
-    timeout.unref();
-  });
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
