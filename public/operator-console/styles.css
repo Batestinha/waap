@@ -63,6 +63,25 @@ button.primary {
   color: #ffffff;
 }
 
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 7px 11px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.button-link.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
 button.danger {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger), var(--line) 40%);

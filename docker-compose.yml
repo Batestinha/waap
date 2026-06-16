@@ -123,6 +123,22 @@ services:
       redis:
         condition: service_healthy
 
+  tailscale-operator-console:
+    image: tailscale/tailscale:latest
+    hostname: ${TAILSCALE_OPERATOR_HOSTNAME:-wa-bot-operator-console}
+    network_mode: "service:operator-console"
+    environment:
+      TS_AUTHKEY: ${TAILSCALE_AUTHKEY:-}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_HOSTNAME: ${TAILSCALE_OPERATOR_HOSTNAME:-wa-bot-operator-console}
+      TS_USERSPACE: ${TAILSCALE_USERSPACE:-true}
+      TS_ACCEPT_DNS: ${TAILSCALE_ACCEPT_DNS:-false}
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    depends_on:
+      - operator-console
+    restart: unless-stopped
+
   worker:
     <<: *wa-bot-app
     command: ["node", "dist/src/platform/jobs/processors.js"]
@@ -138,3 +154,4 @@ volumes:
   app-logs:
   app-tmp:
   backups:
+  tailscale-state:

@@ -1,0 +1,335 @@
+import { execFile } from 'node:child_process';
+import path from 'node:path';
+import type { OperatorConsoleConfig, TailscaleAccessState } from './types';
+import { dockerComposeCommand, type CommandSpec } from './processUtils';
+import {
+  readEnvMap,
+  readEnvText,
+  selectedBotEnvFile,
+  writeEnvFile
+} from './envFile';
+import { REMOTE_ACCESS_ENV_KEYS } from './remoteAccessSettings';
+
+const SERVICE_NAME = 'tailscale-operator-console';
+const DEFAULT_HOSTNAME = 'wa-bot-operator-console';
+const LOGIN_URL_PATTERN = /https:\/\/login\.tailscale\.com\/[A-Za-z0-9/?=._~:+-]+/;
+
+export interface CommandResult {
+  status: number;
+  stdout: string;
+  stderr: string;
+}
+
+export type RunCommand = (
+  command: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv }
+) => Promise<CommandResult>;
+
+export interface TailscaleAccessServiceDeps {
+  runCommand?: RunCommand | undefined;
+  env?: NodeJS.ProcessEnv | undefined;
+}
+
+interface ParsedTailscaleStatus {
+  loggedIn: boolean;
+  tailscaleIp: string | null;
+  dnsName: string | null;
+}
+
+export class TailscaleAccessService {
+  private readonly runCommand: RunCommand;
+  private readonly env: NodeJS.ProcessEnv;
+
+  constructor(private readonly config: OperatorConsoleConfig, deps: TailscaleAccessServiceDeps = {}) {
+    this.runCommand = deps.runCommand ?? defaultRunCommand;
+    this.env = deps.env ?? process.env;
+  }
+
+  async state(): Promise<TailscaleAccessState> {
+    const [available, running, logs] = await Promise.all([
+      this.serviceAvailable(),
+      this.serviceRunning(),
+      this.logs()
+    ]);
+    if (!available) {
+      return this.baseState({
+        available,
+        running,
+        logs,
+        message: 'Tailscale sidecar service is not present in the Compose file.'
+      });
+    }
+    if (!running) {
+      return this.baseState({
+        available,
+        running,
+        logs,
+        loginUrl: extractLoginUrl(logs),
+        message: 'Tailscale sidecar is stopped.'
+      });
+    }
+
+    const status = await this.tailscaleStatus();
+    const serving = status.loggedIn ? await this.serveIsConfigured() : false;
+    const url = status.loggedIn ? this.urlFromStatus(status) : null;
+    return this.baseState({
+      available,
+      running,
+      loggedIn: status.loggedIn,
+      serving,
+      logs,
+      loginUrl: extractLoginUrl(logs),
+      url: serving ? url : null,
+      publicOrigin: serving ? url : null,
+      tailscaleIp: status.tailscaleIp,
+      dnsName: status.dnsName,
+      message: status.loggedIn
+        ? serving ? 'Tailscale Serve is active for the operator console.' : 'Tailscale is logged in but Serve is not configured yet.'
+        : 'Tailscale sidecar is waiting for login.'
+    });
+  }
+
+  async connect(): Promise<TailscaleAccessState> {
+    if (!this.config.requireAuth || !this.config.adminToken) {
+      throw new Error('Configure OPERATOR_CONSOLE_ADMIN_TOKEN and require token auth before enabling Tailscale access.');
+    }
+
+    await this.runCompose(['up', '-d', SERVICE_NAME]);
+    let status = await this.tailscaleStatus();
+    let loginUrl: string | null = null;
+
+    if (!status.loggedIn) {
+      const up = await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', 'up', '--hostname', this.hostname(), '--accept-dns=false'], {
+        rejectOnError: false
+      });
+      loginUrl = extractLoginUrl(`${up.stdout}\n${up.stderr}`);
+      status = await this.tailscaleStatus();
+      if (!status.loggedIn) {
+        const current = await this.state();
+        return {
+          ...current,
+          loginUrl: loginUrl ?? current.loginUrl,
+          message: loginUrl ? 'Open the Tailscale login URL to approve the sidecar.' : current.message,
+          lastError: up.status === 0 ? current.lastError : combinedOutput(up) || current.lastError
+        };
+      }
+    }
+
+    const serve = await this.runCompose([
+      'exec',
+      '-T',
+      SERVICE_NAME,
+      'tailscale',
+      'serve',
+      '--yes',
+      '--https=443',
+      `http://127.0.0.1:${this.config.port}`
+    ]);
+    void serve;
+
+    status = await this.tailscaleStatus();
+    const publicOrigin = this.urlFromStatus(status);
+    if (publicOrigin) {
+      this.persistRemoteAccess(publicOrigin);
+    }
+
+    const current = await this.state();
+    return {
+      ...current,
+      loginUrl: loginUrl ?? current.loginUrl,
+      url: publicOrigin ?? current.url,
+      publicOrigin: publicOrigin ?? current.publicOrigin,
+      serving: true,
+      message: publicOrigin
+        ? 'Tailscale Serve is active for the operator console.'
+        : 'Tailscale Serve was configured, but no MagicDNS or Tailscale IP URL could be derived yet.'
+    };
+  }
+
+  async disconnect(): Promise<TailscaleAccessState> {
+    const running = await this.serviceRunning();
+    if (running) {
+      await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', 'serve', 'reset'], { rejectOnError: false });
+      await this.runCompose(['stop', SERVICE_NAME], { rejectOnError: false });
+    }
+    const current = await this.state();
+    return {
+      ...current,
+      serving: false,
+      url: null,
+      publicOrigin: null,
+      message: 'Tailscale sidecar is stopped. Stored Tailscale identity is preserved in the Docker volume.'
+    };
+  }
+
+  private async serviceAvailable(): Promise<boolean> {
+    const result = await this.runCompose(['config', '--services'], { rejectOnError: false });
+    return result.status === 0 && result.stdout.split(/\r?\n/).includes(SERVICE_NAME);
+  }
+
+  private async serviceRunning(): Promise<boolean> {
+    const result = await this.runCompose(['ps', '--status', 'running', SERVICE_NAME], { rejectOnError: false });
+    return result.status === 0 && result.stdout.includes(SERVICE_NAME);
+  }
+
+  private async logs(): Promise<string> {
+    const result = await this.runCompose(['logs', '--no-color', '--tail', '80', SERVICE_NAME], { rejectOnError: false });
+    return combinedOutput(result);
+  }
+
+  private async tailscaleStatus(): Promise<ParsedTailscaleStatus> {
+    const result = await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', 'status', '--json'], {
+      rejectOnError: false
+    });
+    if (result.status !== 0) {
+      return { loggedIn: false, tailscaleIp: null, dnsName: null };
+    }
+    try {
+      const status = JSON.parse(result.stdout) as {
+        Self?: {
+          Online?: boolean;
+          DNSName?: string;
+          TailscaleIPs?: string[];
+        };
+        BackendState?: string;
+      };
+      const self = status.Self;
+      const dnsName = normalizeDnsName(self?.DNSName);
+      return {
+        loggedIn: status.BackendState === 'Running' || Boolean(self?.Online),
+        tailscaleIp: self?.TailscaleIPs?.[0] ?? null,
+        dnsName
+      };
+    } catch {
+      return { loggedIn: false, tailscaleIp: null, dnsName: null };
+    }
+  }
+
+  private async serveIsConfigured(): Promise<boolean> {
+    const result = await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', 'serve', 'status', '--json'], {
+      rejectOnError: false
+    });
+    if (result.status !== 0) {
+      return false;
+    }
+    const output = result.stdout.trim();
+    return output.length > 2 && output !== 'null' && output !== '{}';
+  }
+
+  private urlFromStatus(status: ParsedTailscaleStatus): string | null {
+    if (status.dnsName) {
+      return `https://${status.dnsName}`;
+    }
+    if (status.tailscaleIp) {
+      return `https://${status.tailscaleIp}`;
+    }
+    return null;
+  }
+
+  private persistRemoteAccess(publicOrigin: string): void {
+    const envFile = selectedBotEnvFile(this.env);
+    const envPath = path.resolve(this.config.repoRoot, envFile);
+    const sourceText = readEnvText(envPath, this.config.exampleEnvPath);
+    const envMap = readEnvMap(envPath, this.config.exampleEnvPath);
+    const allowedOrigins = unique([
+      publicOrigin,
+      ...(envMap.OPERATOR_CONSOLE_ALLOWED_ORIGINS || '')
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+    ]).join(', ');
+
+    writeEnvFile(envPath, sourceText, {
+      OPERATOR_CONSOLE_PUBLIC_ORIGIN: publicOrigin,
+      OPERATOR_CONSOLE_REMOTE_ENABLED: 'true',
+      OPERATOR_CONSOLE_AUTH_REQUIRED: 'true',
+      OPERATOR_CONSOLE_ALLOWED_ORIGINS: allowedOrigins
+    }, REMOTE_ACCESS_ENV_KEYS);
+
+    this.config.publicOrigin = publicOrigin;
+    this.config.remoteEnabled = true;
+    this.config.requireAuth = true;
+    this.config.allowedOrigins = unique([...this.config.allowedOrigins, publicOrigin]);
+  }
+
+  private hostname(): string {
+    return (this.env.TAILSCALE_OPERATOR_HOSTNAME || DEFAULT_HOSTNAME).trim() || DEFAULT_HOSTNAME;
+  }
+
+  private async runCompose(args: string[], options: { rejectOnError?: boolean } = {}): Promise<CommandResult> {
+    const command = dockerComposeCommand(args);
+    return this.run(command, options);
+  }
+
+  private async run(command: CommandSpec, options: { rejectOnError?: boolean }): Promise<CommandResult> {
+    const result = await this.runCommand(command.command, command.args, {
+      cwd: this.config.repoRoot,
+      env: this.env
+    });
+    if (options.rejectOnError !== false && result.status !== 0) {
+      throw new Error(`${command.display} failed: ${combinedOutput(result) || `exit ${result.status}`}`);
+    }
+    return result;
+  }
+
+  private baseState(input: Partial<TailscaleAccessState>): TailscaleAccessState {
+    return {
+      mode: 'compose-sidecar',
+      serviceName: SERVICE_NAME,
+      available: false,
+      running: false,
+      loggedIn: false,
+      serving: false,
+      loginUrl: null,
+      url: null,
+      tailscaleIp: null,
+      dnsName: null,
+      publicOrigin: null,
+      message: null,
+      lastError: null,
+      logs: '',
+      ...input
+    };
+  }
+}
+
+function defaultRunCommand(
+  command: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv }
+): Promise<CommandResult> {
+  return new Promise((resolve) => {
+    execFile(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      maxBuffer: 1024 * 1024
+    }, (error, stdout, stderr) => {
+      const errorCode = (error as NodeJS.ErrnoException | null)?.code;
+      resolve({
+        status: typeof errorCode === 'number'
+          ? errorCode
+          : error ? 1 : 0,
+        stdout: stdout.toString(),
+        stderr: stderr.toString()
+      });
+    });
+  });
+}
+
+function normalizeDnsName(value: string | undefined): string | null {
+  const dnsName = value?.trim().replace(/\.$/, '') ?? '';
+  return dnsName || null;
+}
+
+function extractLoginUrl(text: string): string | null {
+  return text.match(LOGIN_URL_PATTERN)?.[0] ?? null;
+}
+
+function combinedOutput(result: CommandResult): string {
+  return [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values)];
+}

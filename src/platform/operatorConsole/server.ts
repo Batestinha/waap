@@ -8,6 +8,7 @@ import { OperatorConsoleInstanceService } from './instanceService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { ControlCatalogService } from './controlCatalog';
+import { TailscaleAccessService } from './tailscaleAccess';
 
 const authSessionSchema = z.object({
   token: z.string().min(1)
@@ -27,6 +28,7 @@ export interface OperatorConsoleServerDeps {
   instances: OperatorConsoleInstanceService;
   operations: OperatorConsoleOperationsService;
   registry: OperatorConsoleModuleRegistry;
+  tailscale?: TailscaleAccessService | undefined;
 }
 
 export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): FastifyInstance {
@@ -36,6 +38,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   const staticRoot = path.join(deps.config.repoRoot, 'public', 'operator-console');
   const catalog = new ControlCatalogService(deps.config);
+  const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
 
   server.addHook('onRequest', async (request, reply) => {
     assertTrustedOrigin(request, deps.config);
@@ -109,7 +112,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   deps.registry.registerRoutes(server, {
     config: deps.config,
     instances: deps.instances,
-    operations: deps.operations
+    operations: deps.operations,
+    tailscale
   });
 
   server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html'));

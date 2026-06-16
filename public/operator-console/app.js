@@ -130,6 +130,7 @@ async function loadPage() {
     if (page === 'overview') await renderOverview();
     else if (page === 'database') await renderDatabase();
     else if (page === 'bootstrap-recovery') await renderBootstrapRecovery();
+    else if (page === 'tailscale-access') await renderTailscaleAccess();
     else if (page === 'container-runtime') await renderContainerRuntime();
     else if (page === 'runtime-bridge') await renderRuntimeBridge();
     else if (page === 'whatsapp-connection') await renderWhatsAppConnection();
@@ -511,6 +512,50 @@ async function renderRemoteAccess() {
     ${panel('Effective Allowed Origins', simpleTable(data.saved.effectiveAllowedOrigins.map((origin) => ({ origin })), ['origin']))}
   `;
   document.getElementById('remoteAccessForm').addEventListener('submit', saveRemoteAccess);
+}
+
+async function renderTailscaleAccess() {
+  const data = await api('/api/v1/tailscale-access');
+  if (data.publicOrigin || data.url) {
+    nodes.remoteMode.textContent = 'Private remote';
+  }
+  const url = data.url || data.publicOrigin || '';
+  const loginUrl = data.loginUrl || '';
+  nodes.content.innerHTML = `
+    <div class="grid cols-3">
+      ${metric('Sidecar', data.running ? 'Running' : 'Stopped', data.available ? data.serviceName : 'not available')}
+      ${metric('Tailscale', data.loggedIn ? 'Logged in' : 'Needs login', data.tailscaleIp || data.dnsName || 'no node')}
+      ${metric('Serve', data.serving ? 'Active' : 'Inactive', url || 'no URL')}
+    </div>
+    ${panel('Connection', `
+      <p>
+        ${statusPill(data.available ? 'compose service present' : 'compose service missing', data.available ? 'ok' : 'danger')}
+        ${statusPill(data.running ? 'sidecar running' : 'sidecar stopped', data.running ? 'ok' : 'warn')}
+        ${statusPill(data.loggedIn ? 'tailnet approved' : 'login required', data.loggedIn ? 'ok' : 'warn')}
+        ${statusPill(data.serving ? 'serve active' : 'serve inactive', data.serving ? 'ok' : 'warn')}
+      </p>
+      ${data.message ? `<p class="muted">${escapeHtml(data.message)}</p>` : ''}
+      ${data.lastError ? `<p class="warning">${escapeHtml(data.lastError)}</p>` : ''}
+      ${url ? `<p><a class="button-link primary" href="${escapeAttr(url)}" target="_blank" rel="noreferrer">Open Tailnet URL</a></p>` : ''}
+      ${loginUrl ? `<p><a class="button-link" href="${escapeAttr(loginUrl)}" target="_blank" rel="noreferrer">Open Tailscale Login</a></p>` : ''}
+      <div class="actions">
+        <button id="tailscaleConnect" type="button" class="primary" ${data.available ? '' : 'disabled'}>Connect with Tailscale</button>
+        <button id="tailscaleDisconnect" type="button" class="danger" ${data.running ? '' : 'disabled'}>Disconnect</button>
+        ${url ? `<button id="tailscaleCopyUrl" type="button" data-url="${escapeAttr(url)}">Copy URL</button>` : ''}
+      </div>
+    `)}
+    ${panel('Details', simpleTable([
+      { field: 'Service', value: data.serviceName },
+      { field: 'Mode', value: data.mode },
+      { field: 'DNS name', value: data.dnsName || '' },
+      { field: 'Tailscale IP', value: data.tailscaleIp || '' },
+      { field: 'Public origin', value: data.publicOrigin || '' }
+    ], ['field', 'value']))}
+    ${panel('Sidecar Logs', `<pre class="compact-pre">${escapeHtml(data.logs || 'No Tailscale sidecar logs yet.')}</pre>`)}
+  `;
+  document.getElementById('tailscaleConnect')?.addEventListener('click', connectTailscaleAccess);
+  document.getElementById('tailscaleDisconnect')?.addEventListener('click', disconnectTailscaleAccess);
+  document.getElementById('tailscaleCopyUrl')?.addEventListener('click', copyTailscaleUrl);
 }
 
 async function renderGroups() {
@@ -1288,6 +1333,27 @@ async function saveRemoteAccess(event) {
   });
   toast('Remote access settings saved. Restart required to apply changes.');
   await renderRemoteAccess();
+}
+
+async function connectTailscaleAccess() {
+  if (!confirm('Start the Tailscale sidecar and expose the operator console to your private tailnet?')) return;
+  const result = await api('/api/v1/tailscale-access/connect', { method: 'POST', body: {} });
+  toast(result.loginUrl && !result.loggedIn ? 'Tailscale login required.' : 'Tailscale access updated.');
+  await renderTailscaleAccess();
+}
+
+async function disconnectTailscaleAccess() {
+  if (!confirm('Stop Tailscale access for the operator console?')) return;
+  await api('/api/v1/tailscale-access/disconnect', { method: 'POST', body: {} });
+  toast('Tailscale access stopped.');
+  await renderTailscaleAccess();
+}
+
+async function copyTailscaleUrl(event) {
+  const url = event.currentTarget.dataset.url;
+  if (!url) return;
+  await navigator.clipboard?.writeText(url);
+  toast('Tailscale URL copied.');
 }
 
 function readSettingsForm(form) {

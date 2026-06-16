@@ -82,6 +82,7 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'overview',
       'bootstrap-recovery',
+      'tailscale-access',
       'container-runtime',
       'runtime-bridge',
       'whatsapp-connection',
@@ -98,6 +99,10 @@ describe('operator console', () => {
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugins')).toMatchObject({
       apiPath: '/api/v1/plugin-store'
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'tailscale-access')).toMatchObject({
+      apiPath: '/api/v1/tailscale-access',
+      renderer: 'tailscaleAccess'
     });
     const groupActions = manifest.modules.find((module) => module.id === 'groups-scopes')?.actions ?? [];
     expect(groupActions).toEqual(expect.arrayContaining([
@@ -177,6 +182,42 @@ describe('operator console', () => {
     expect(search.json().actions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'compose.bot.restart' })
     ]));
+  });
+
+  it('serves Tailscale access state and connect actions through the module route', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const tailscale = {
+      state: vi.fn(async () => ({ mode: 'compose-sidecar', serviceName: 'tailscale-operator-console', available: true })),
+      connect: vi.fn(async () => ({ ok: true, serving: true })),
+      disconnect: vi.fn(async () => ({ ok: true, serving: false }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      instances: { launcherState: vi.fn() } as never,
+      operations: {} as never,
+      tailscale: tailscale as never
+    });
+
+    const [state, connect] = await Promise.all([
+      server.inject({ method: 'GET', url: '/api/v1/tailscale-access' }),
+      server.inject({ method: 'POST', url: '/api/v1/tailscale-access/connect', payload: {} })
+    ]);
+    await server.close();
+
+    expect(state.statusCode).toBe(200);
+    expect(state.json()).toMatchObject({ serviceName: 'tailscale-operator-console', available: true });
+    expect(connect.statusCode).toBe(200);
+    expect(tailscale.state).toHaveBeenCalledOnce();
+    expect(tailscale.connect).toHaveBeenCalledOnce();
   });
 
   it('serves non-empty static operator-console assets', async () => {
@@ -432,6 +473,8 @@ describe('operator console', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
     expect(app).toContain('operatorConsoleActionForm');
+    expect(app).toContain('renderTailscaleAccess');
+    expect(app).toContain('/api/v1/tailscale-access/connect');
     expect(app).toContain('action.apiPath');
     expect(app).toContain('operatorConsoleStatus');
     expect(app).toContain('renderCommandParity');

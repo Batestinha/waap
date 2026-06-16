@@ -6,11 +6,13 @@ import type {
 } from './types';
 import type { OperatorConsoleInstanceService } from './instanceService';
 import type { OperatorConsoleOperationsService } from './operationsService';
+import type { TailscaleAccessService } from './tailscaleAccess';
 
 export interface OperatorConsoleModuleRouteDeps {
   config: OperatorConsoleConfig;
   instances: OperatorConsoleInstanceService;
   operations: OperatorConsoleOperationsService;
+  tailscale: TailscaleAccessService;
 }
 
 export interface OperatorConsoleModule {

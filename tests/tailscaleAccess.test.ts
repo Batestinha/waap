@@ -1,0 +1,138 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
+import { TailscaleAccessService, type CommandResult, type RunCommand } from '../src/platform/operatorConsole/tailscaleAccess';
+
+const tempDirs: string[] = [];
+
+describe('tailscale operator-console access', () => {
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('connects the Compose sidecar, configures Serve, and persists the generated origin', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), [
+      'OPERATOR_CONSOLE_HOST=0.0.0.0',
+      'OPERATOR_CONSOLE_PORT=3100',
+      'OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100',
+      'OPERATOR_CONSOLE_REMOTE_ENABLED=true',
+      'OPERATOR_CONSOLE_AUTH_REQUIRED=true',
+      'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token'
+    ].join('\n'), 'utf8');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '0.0.0.0',
+        OPERATOR_CONSOLE_REMOTE_ENABLED: 'true',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'true',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token',
+        OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
+      } as NodeJS.ProcessEnv
+    });
+    const calls: string[] = [];
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      calls.push(key);
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
+      if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
+      if (key === 'compose logs --no-color --tail 80 tailscale-operator-console') return ok('');
+      if (key.includes('tailscale status --json')) {
+        return ok(JSON.stringify({
+          BackendState: 'Running',
+          Self: {
+            Online: true,
+            DNSName: 'wa-bot-operator-console.example.ts.net.',
+            TailscaleIPs: ['100.64.0.10']
+          }
+        }));
+      }
+      if (key.includes('tailscale serve status --json')) return ok('{"TCP":{}}\n');
+      if (key.includes('tailscale serve --yes --https=443 http://127.0.0.1:3100')) return ok('');
+      if (key === 'compose up -d tailscale-operator-console') return ok('');
+      return ok('');
+    };
+
+    const service = new TailscaleAccessService(config, { runCommand, env: {} as NodeJS.ProcessEnv });
+    const state = await service.connect();
+
+    expect(state).toMatchObject({
+      running: true,
+      loggedIn: true,
+      serving: true,
+      url: 'https://wa-bot-operator-console.example.ts.net',
+      publicOrigin: 'https://wa-bot-operator-console.example.ts.net'
+    });
+    expect(calls).toEqual(expect.arrayContaining([
+      'compose up -d tailscale-operator-console',
+      'compose exec -T tailscale-operator-console tailscale serve --yes --https=443 http://127.0.0.1:3100'
+    ]));
+    const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
+    expect(envText).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=https://wa-bot-operator-console.example.ts.net');
+    expect(envText).toContain('OPERATOR_CONSOLE_REMOTE_ENABLED=true');
+    expect(envText).toContain('OPERATOR_CONSOLE_AUTH_REQUIRED=true');
+    expect(config.allowedOrigins).toContain('https://wa-bot-operator-console.example.ts.net');
+  });
+
+  it('returns a login URL when the sidecar still needs tailnet approval', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token\n', 'utf8');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'true',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+      } as NodeJS.ProcessEnv
+    });
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
+      if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
+      if (key === 'compose logs --no-color --tail 80 tailscale-operator-console') return ok('login at https://login.tailscale.com/a/example\n');
+      if (key.includes('tailscale status --json')) return ok(JSON.stringify({ BackendState: 'NeedsLogin' }));
+      if (key.includes('tailscale up')) return fail('To authenticate, visit https://login.tailscale.com/a/example\n');
+      return ok('');
+    };
+
+    const state = await new TailscaleAccessService(config, { runCommand, env: {} as NodeJS.ProcessEnv }).connect();
+
+    expect(state).toMatchObject({
+      running: true,
+      loggedIn: false,
+      serving: false,
+      loginUrl: 'https://login.tailscale.com/a/example'
+    });
+    expect(state.message).toContain('Open the Tailscale login URL');
+  });
+
+  it('rejects connecting when operator-console token auth is not configured', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const service = new TailscaleAccessService(config, { runCommand: async () => ok('') });
+
+    await expect(service.connect()).rejects.toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN');
+  });
+});
+
+function ok(stdout: string): CommandResult {
+  return { status: 0, stdout, stderr: '' };
+}
+
+function fail(stderr: string): CommandResult {
+  return { status: 1, stdout: '', stderr };
+}
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wa-tailscale-access-'));
+  tempDirs.push(dir);
+  return dir;
+}

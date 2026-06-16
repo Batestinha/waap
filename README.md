@@ -83,7 +83,16 @@ The operator console opens at `http://localhost:3100/` by default and is organiz
 
 Operator-console actions that need live WhatsApp state are forwarded to the running bot over the bot app's internal runtime bridge at `APP_BASE_URL`. When `BOT_INTERNAL_ADMIN_TOKEN` is set, the bridge requires the same value in an internal header. When it is unset, the bridge accepts loopback callers only. Set `APP_BASE_URL` to a loopback or private-network URL reachable from the operator console process, and set `BOT_INTERNAL_ADMIN_TOKEN` when the bot app is reachable from anything other than local loopback.
 
-The operator console is local-only by default. For private remote access over Tailscale, WireGuard, SSH tunneling, or another trusted private network, bind it to a private interface and require a token:
+The operator console is local-only by default. For private remote access over Tailscale, use the Tailscale Access page in the operator console. It starts the managed `tailscale-operator-console` Docker Compose sidecar, shows the Tailscale login URL when tailnet approval is needed, configures Tailscale Serve for the local console, and persists the generated tailnet origin. This path does not require Tailscale to be installed on the host.
+
+For unattended server setup, set a one-off or tightly scoped tagged auth key before starting the sidecar:
+
+```env
+TAILSCALE_AUTHKEY=
+TAILSCALE_OPERATOR_HOSTNAME=wa-bot-operator-console
+```
+
+Manual private-network binding is still available as a recovery/advanced path for WireGuard, SSH tunneling, or host-managed Tailscale:
 
 ```env
 OPERATOR_CONSOLE_HOST=100.x.y.z

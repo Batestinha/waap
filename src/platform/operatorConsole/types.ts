@@ -120,6 +120,23 @@ export interface RemoteAccessSettingsState {
   restartRequired: boolean;
 }
 
+export interface TailscaleAccessState {
+  mode: 'compose-sidecar';
+  serviceName: string;
+  available: boolean;
+  running: boolean;
+  loggedIn: boolean;
+  serving: boolean;
+  loginUrl: string | null;
+  url: string | null;
+  tailscaleIp: string | null;
+  dnsName: string | null;
+  publicOrigin: string | null;
+  message: string | null;
+  lastError: string | null;
+  logs: string;
+}
+
 export interface OperatorConsoleOverview {
   generatedAt: string;
   database: OperatorConsoleDatabaseStatus;
@@ -243,6 +260,7 @@ export type OperatorConsolePageRenderer =
   | 'database'
   | 'instances'
   | 'remoteAccess'
+  | 'tailscaleAccess'
   | 'containerRuntime'
   | 'bootstrapRecovery'
   | 'runtimeBridge'

@@ -67,6 +67,7 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
   return [
     overviewModule(),
     bootstrapRecoveryModule(),
+    tailscaleAccessModule(),
     containerRuntimeModule(),
     runtimeBridgeModule(),
     whatsappConnectionModule(),
@@ -81,6 +82,36 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     commandParityModule(),
     advancedCatalogModule()
   ];
+}
+
+function tailscaleAccessModule(): OperatorConsoleModule {
+  return {
+    manifest: {
+      id: 'tailscale-access',
+      title: 'Tailscale Access',
+      description: 'One-click private tailnet access to the operator console through a managed Docker Compose sidecar.',
+      navOrder: 25,
+      permissions: ['operator_console.read', 'bot.runtime.manage'],
+      pages: [{
+        id: 'tailscale-access',
+        title: 'Tailscale Access',
+        navLabel: 'Tailscale Access',
+        description: 'One-click private tailnet access to the operator console through a managed Docker Compose sidecar.',
+        path: '#tailscale-access',
+        apiPath: '/api/v1/tailscale-access',
+        renderer: 'tailscaleAccess',
+        order: 25,
+        mutation: 'durable',
+        dangerous: true,
+        permission: 'bot.runtime.manage'
+      }]
+    },
+    registerRoutes(server, deps) {
+      server.get('/api/v1/tailscale-access', async () => deps.tailscale.state());
+      server.post('/api/v1/tailscale-access/connect', async () => deps.tailscale.connect());
+      server.post('/api/v1/tailscale-access/disconnect', async () => deps.tailscale.disconnect());
+    }
+  };
 }
 
 function bootstrapRecoveryModule(): OperatorConsoleModule {
