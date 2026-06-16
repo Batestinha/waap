@@ -57,7 +57,7 @@ See `docs/docker.md` for runtime, worker, migration, and real WhatsApp linking d
 
 ## Configuration
 
-`.env` is the supported local bootstrap file. It should hold only values that must exist before the platform can read the database or start a process: database and Redis URLs, `BOT_INSTANCE_ID`, HTTP bind/bridge values, secret-provider bootstrap, log level, and operator-console bind/auth bootstrap.
+`.env.docker.example` is the bootstrap/recovery template. Copy it to `.env` for local Compose overrides. The env file should hold only values that must exist before the platform can read the database, reach Redis, select `BOT_INSTANCE_ID`, expose the recovery console, resolve secrets, or find the bot runtime bridge.
 
 Runtime policy belongs in the database and can be edited without a platform reboot where the setting is marked `no restart`. Bot-instance settings are persisted in `BotInstanceConfig` and take effect after a bot instance restart. Platform bootstrap values still require a platform/operator-console restart. To seed the database with the current code defaults and any bootstrap identity from `.env`, run:
 
@@ -65,9 +65,9 @@ Runtime policy belongs in the database and can be edited without a platform rebo
 docker compose run --rm bot npm run config:import-env
 ```
 
-Required bootstrap values are documented in `.env.docker.example`. Copy it to `.env` for local overrides; Docker Compose also provides local defaults for Postgres, Redis, ports, and development-only placeholder secrets.
+Required bootstrap values are documented in `.env.docker.example`; Docker Compose also provides local defaults for Postgres, Redis, ports, and development-only placeholder secrets. Normal mutable config is DB-backed through `BotInstanceConfig`, `RuntimeSetting`, `BotSetting`, plugin scope config, and domain tables.
 
-Mock transport is the default. Enable the real WhatsApp runtime from the operator console's instance settings, then restart the bot. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting the pairing code. Enter the logged code from the dedicated bot account's linked-devices screen. To use QR linking instead, select QR login in the instance settings; the app will print a WhatsApp Web QR code. The first successful real WhatsApp ready event binds `BotInstance.boundWid`; mock transport startup does not claim the durable owner binding. Future real sessions must match unless development rebinding is enabled in bot-instance config.
+Mock transport is the default. Enable the real WhatsApp runtime from the operator console's WhatsApp Connection page, then restart the `bot` Compose service. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting the pairing code. Enter the logged code from the dedicated bot account's linked-devices screen. To use QR linking instead, select QR login in WhatsApp Connection; the app will print a WhatsApp Web QR code. The first successful real WhatsApp ready event binds `BotInstance.boundWid`; mock transport startup does not claim the durable owner binding. Future real sessions must match unless development rebinding is enabled in bot-instance config.
 
 For deployments that need `whatsapp-web.js` RemoteAuth, set `WA_AUTH_STRATEGY=remote` and provide `WA_REMOTE_AUTH_STORE_MODULE` as a CommonJS module path that exports a RemoteAuth-compatible store, either as `module.exports`, `exports.store`, or `exports.default`. The platform loads the store inside the WhatsApp adapter boundary and passes it to `RemoteAuth` with `WA_REMOTE_AUTH_BACKUP_INTERVAL_MS`.
 
@@ -77,9 +77,9 @@ The operator console is started by Compose:
 docker compose up bot operator-console
 ```
 
-The operator console opens at `http://localhost:3100/` by default and provides instance management, Remote Access configuration, runtime settings, logs, group/scope inspection and writes, plugin/package state and lifecycle, permissions inventory and writes, audit, outbox retry, language-pack state and lifecycle, owner/subowner/account administration, command inventory with console parity status, and archived chat search/policy controls. The Commands page includes a generic action runner for registered operator-console actions, while primary workflows use dedicated buttons and forms. The Plugins page has Discover, Installed, Scopes, Registries, and Advanced tabs for the local plugin store. Docker Compose owns long-running process lifecycle; use Compose to start, stop, rebuild, or restart bot, operator-console, and worker services.
+The operator console opens at `http://localhost:3100/` by default and is organized around explicit planes: Overview, Bootstrap & Recovery, Container Runtime, Runtime Bridge, WhatsApp Connection, Runtime Policy, Groups & Scopes, Access & Permissions, Plugins, Official Plugin Settings, Language, Audit & Ops, Chat Archive, Command Parity, and Advanced Catalog. Docker Compose lifecycle actions belong in Container Runtime. Bot-admin/domain operations belong in their domain pages or Command Parity. The generic action/catalog views are advanced fallbacks, not the primary workflow.
 
-`OPERATOR_CONSOLE_PORT` and `OPERATOR_CONSOLE_HOST` may be set in `.env`, the container environment, or the Remote Access page, so multiple local Compose projects can run side by side when each instance has distinct published ports and `APP_PORT`. The old `PANEL_*` names are no longer read.
+`OPERATOR_CONSOLE_PORT` and `OPERATOR_CONSOLE_HOST` may be set in `.env`, the container environment, or Bootstrap & Recovery, so multiple local Compose projects can run side by side when each instance has distinct published ports and `APP_PORT`. The old `PANEL_*` names are no longer read.
 
 Operator-console actions that need live WhatsApp state are forwarded to the running bot over the bot app's internal runtime bridge at `APP_BASE_URL`. When `BOT_INTERNAL_ADMIN_TOKEN` is set, the bridge requires the same value in an internal header. When it is unset, the bridge accepts loopback callers only. Set `APP_BASE_URL` to a loopback or private-network URL reachable from the operator console process, and set `BOT_INTERNAL_ADMIN_TOKEN` when the bot app is reachable from anything other than local loopback.
 
@@ -97,11 +97,13 @@ The console refuses non-loopback binds unless `OPERATOR_CONSOLE_REMOTE_ENABLED=t
 
 The operator-console service mounts `/var/run/docker.sock` so console lifecycle actions can start, stop, and migrate Compose services. Treat operator-console access as host-level administrative access.
 
-The Remote Access page can write these startup values to the selected env file. Restart the operator console after saving host, port, origin, or auth changes.
+Bootstrap & Recovery can write startup values to the selected env file. Restart the operator-console service after saving host, port, origin, or auth changes.
 
-The Remote Access page also has a `Start operator console on machine boot` toggle. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-operator-console-<env>.service`; the boot service runs Docker Compose without opening a browser. The shortcut above is still the clearest way to open the UI during an interactive session, and it skips starting the service when the console is already running.
+Bootstrap & Recovery also has a `Start operator console on machine boot` control. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-operator-console-<env>.service`; the boot service runs Docker Compose without opening a browser. The shortcut above is still the clearest way to open the UI during an interactive session, and it skips starting the service when the console is already running.
 
-Operator console growth is registry-driven. Domain modules contribute a manifest and routes through the operator-console module registry, and the frontend discovers pages from `GET /api/v1/operator-console/manifest`. As new platform domains or trusted plugins gain console surfaces, add an operator-console module contribution instead of editing a hardcoded dashboard.
+Operator console growth is registry- and catalog-driven. Domain modules contribute a manifest and routes through the operator-console module registry, and the frontend discovers pages from `GET /api/v1/operator-console/manifest`. Controls and actions are described by `src/platform/operatorConsole/controlCatalog`; new knobs must register a descriptor or an explicit internal classification. See `docs/operator-console-control-catalog.md`.
+
+Legacy host-process control is no longer supported. Host scripts are Compose wrappers, `.env` is bootstrap/recovery only, and long-running lifecycle operations must go through Docker Compose services rather than PID files or host Node process management.
 
 ## Commands
 
@@ -186,6 +188,8 @@ Commands are classified by two independent concepts:
 - Interaction profile: where the command may be invoked and where the bot continues the conversation.
 
 Bot administration commands are private-chat oriented and require a bot-admin access plane unless explicitly marked as system onboarding. Group operation commands are group-chat oriented, require a managed group scope, and require either group-member or group-admin access depending on the action.
+
+Commands are for bot-admin and domain operations. They are not the host bootstrap or container lifecycle surface; Docker lifecycle actions belong to the operator console's Container Runtime plane.
 
 Interaction profiles are named clearly in code, such as `private_same_chat`, `group_same_chat`, `group_private_continuation`, and `group_ack_private_continuation`. Plugins can use these profiles for group-to-private workflows while retaining the original group scope.
 

@@ -23,7 +23,7 @@ docker compose up bot operator-console
 
 The bot runtime is published on `http://localhost:3000`, and the operator console is published on `http://localhost:3100`.
 
-The mock transport is the default for dry local platform testing. To link a real WhatsApp account, enable the real runtime from the operator console instance settings, restart the bot, and read the pairing code from container logs:
+The mock transport is the default for dry local platform testing. To link a real WhatsApp account, enable the real runtime from the operator console WhatsApp Connection page, restart the `bot` service from Container Runtime, and read the pairing code from container logs:
 
 ```bash
 docker compose logs -f bot
@@ -39,10 +39,10 @@ Compose creates named volumes for runtime state:
 - `media-storage`: downloaded/generated media storage.
 - `plugin-installations`: installed plugin packages.
 - `app-logs`: bot/operator logs.
-- `app-tmp`: process PID and temporary files.
+- `app-tmp`: temporary runtime files.
 - `backups`: local backup output.
 
-Do not delete `whatsapp-auth` unless you intend to relink the WhatsApp device.
+Do not delete `whatsapp-auth` unless you intend to relink the WhatsApp device. Backups may include secrets or auth material. Plugin installations execute trusted Node code when loaded. The operator console can control Docker through `/var/run/docker.sock`, so console access is host-level administrative access.
 
 ## Commands
 
@@ -67,6 +67,20 @@ docker compose run --rm bot npm run audit:export -- --since 2026-06-01
 ```
 
 `npm run dev`, `npm run operator-console`, and `npm run worker` are host convenience wrappers around the Compose commands above.
+
+Legacy host Node process start/stop and PID-file-centered lifecycle are not supported runtime paths. Long-running services are `bot`, `operator-console`, `postgres`, `redis`, `migrate`, and optional `worker` under Docker Compose.
+
+## Operator Console Planes
+
+The operator console is a Docker Compose deployment cockpit, DB-backed configuration editor, runtime bridge monitor, and bot-admin/domain console:
+
+- Bootstrap & Recovery: `.env.docker.example` / `.env` startup values only.
+- Container Runtime: Compose services, lifecycle actions, migrations, logs, image/build status, and named volumes.
+- Runtime Bridge: `APP_BASE_URL`, bot `/health`, internal admin token state, and live WhatsApp action availability.
+- WhatsApp Connection and Runtime Policy: DB-backed `BotInstanceConfig`, `RuntimeSetting`, and `BotSetting`.
+- Groups & Scopes, Access & Permissions, Plugins, Language, Audit & Ops, Chat Archive, and Command Parity: domain operations backed by database state and bot-admin commands.
+
+Normal mutable configuration lives in the database. `.env.docker.example` is bootstrap/recovery only.
 
 ## Security Notes
 
