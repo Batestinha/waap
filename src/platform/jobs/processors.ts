@@ -59,6 +59,7 @@ async function main(): Promise<void> {
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
   const pluginEvents = new PluginEventDispatcher({
     plugins: pluginRuntime.plugins,
+    config,
     pluginManager,
     actionExecutor: new PluginActionExecutor({
       transport,

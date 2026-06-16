@@ -50,6 +50,24 @@ describe('BotSettingsService', () => {
       })
     }));
   });
+
+  it('stores and reads encrypted secret settings', async () => {
+    const db = settingsDb();
+    const settings = new BotSettingsService(db as never);
+    const config = {
+      SECRET_PROVIDER: 'local',
+      SECRET_ENCRYPTION_KEY: 'test-secret-key-material'
+    };
+
+    await settings.setSecret('openai.apiKey', 'secret-value', config as never);
+
+    expect(db.botSetting.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        valueJson: expect.objectContaining({ encryptedSecretRef: expect.stringMatching(/^local:v1:/) })
+      })
+    }));
+    await expect(settings.getSecret('openai.apiKey', config as never)).resolves.toBe('secret-value');
+  });
 });
 
 function settingsDb() {

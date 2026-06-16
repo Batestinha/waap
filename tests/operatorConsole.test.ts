@@ -210,12 +210,13 @@ describe('operator console', () => {
       unitPath: path.join(repoRoot, 'user.service'),
       warnings: []
     }));
+    const db = remoteAccessDb();
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      instances: new OperatorConsoleInstanceService(config, { setBootServiceEnabled }),
+      instances: new OperatorConsoleInstanceService(config, { setBootServiceEnabled, db: db as never }),
       operations: {} as never
     });
 
@@ -261,7 +262,8 @@ describe('operator console', () => {
     expect(envText).toContain('OPERATOR_CONSOLE_HOST=100.94.230.31');
     expect(envText).toContain('OPERATOR_CONSOLE_REMOTE_ENABLED=true');
     expect(envText).toContain('OPERATOR_CONSOLE_ADMIN_TOKEN=secret-token');
-    expect(envText).toContain('OPERATOR_CONSOLE_START_ON_BOOT=true');
+    expect(envText).not.toContain('OPERATOR_CONSOLE_START_ON_BOOT');
+    expect(db.rows.get('operatorConsole.startOnBoot')?.valueJson).toBe(true);
   });
 
   it('writes a browser-free user systemd service for operator console boot start', () => {
@@ -289,7 +291,7 @@ describe('operator console', () => {
     expect(result.serviceName).toBe('wa-bot-operator-console-env-bot-a.service');
     expect(unit).toContain('Environment="NO_OPEN=1"');
     expect(unit).toContain('Environment="OPERATOR_CONSOLE_OPEN_BROWSER=false"');
-    expect(unit).toContain('ExecStart="docker" "compose" "up" "bot" "operator-console"');
+    expect(unit).toContain('ExecStart="docker" "compose" "up" "operator-console"');
     expect(unit).toContain('WantedBy=default.target');
     expect(calls).toEqual([
       { command: 'systemctl', args: ['--user', 'daemon-reload'] },
@@ -604,4 +606,23 @@ function makeTempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'wa-operator-console-'));
   tempDirs.push(dir);
   return dir;
+}
+
+function remoteAccessDb() {
+  const rows = new Map<string, { valueJson: unknown; updatedAt: Date }>();
+  return {
+    rows,
+    botSetting: {
+      findUnique: vi.fn(async ({ where }: { where: { key: string } }) => rows.get(where.key) ?? null),
+      upsert: vi.fn(async (input: {
+        where: { key: string };
+        create: { key: string; valueJson: unknown };
+        update: { valueJson: unknown };
+      }) => {
+        const row = { valueJson: input.update.valueJson ?? input.create.valueJson, updatedAt: new Date() };
+        rows.set(input.where.key, row);
+        return row;
+      })
+    }
+  };
 }

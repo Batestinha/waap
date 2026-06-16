@@ -41,10 +41,20 @@ describe('operator console container runtime catalog', () => {
     const db = fakeDb();
     const { service } = fixture({ db });
 
-    const value = await service.patchControl('botInstance.WA_LINK_METHOD', { value: 'qr' });
+    const value = await service.patchControl('botInstance.START_ON_OPERATOR_CONSOLE_BOOT', { value: false });
 
     expect(value.source).toBe('db');
-    expect(db.state.botInstanceConfig?.configJson).toMatchObject({ WA_LINK_METHOD: 'qr' });
+    expect(db.state.botInstanceConfig?.configJson).toMatchObject({ START_ON_OPERATOR_CONSOLE_BOOT: false });
+  });
+
+  it('patches DB-backed bot settings', async () => {
+    const db = fakeDb();
+    const { service } = fixture({ db });
+
+    const value = await service.patchControl('botSetting.languagePack.translateOnSync', { value: true });
+
+    expect(value.source).toBe('db');
+    expect(db.state.botSetting?.valueJson).toBe(true);
   });
 
   it('patches chatArchive.policy fields in RuntimeSetting', async () => {
@@ -185,6 +195,10 @@ function fakeDb(seed: {
     },
     botSetting: {
       findUnique: async () => state.botSetting ?? null,
+      deleteMany: async () => {
+        state.botSetting = undefined;
+        return { count: 1 };
+      },
       upsert: async (input: { create: { valueJson: unknown }; update: { valueJson: unknown } }) => {
         state.botSetting = { valueJson: input.update.valueJson ?? input.create.valueJson, updatedAt: new Date() };
         return state.botSetting;

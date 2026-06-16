@@ -5,7 +5,7 @@ import { runAssistant } from './assistant';
 import { assistantAuditInteraction } from './commands';
 import { buildAssistantContext } from './context';
 import { parseAssistantConfig } from './config';
-import { createAssistantModel, type AssistantModel } from './model';
+import { createAssistantModelFromSettings, type AssistantModel } from './model';
 import { checkAssistantQuota, type AssistantQuotaStore } from './quota';
 
 const pluginId = 'official.nl-assistant';
@@ -76,7 +76,7 @@ export function createAssistantHooks(
         catalog: context.catalog,
         botCapabilities
       });
-      const model = options.model ?? createAssistantModel(config);
+      const model = options.model ?? await createAssistantModelFromSettings(config, context.config);
       const quota = await checkAssistantQuota({
         config,
         actorWid: event.actorWid,

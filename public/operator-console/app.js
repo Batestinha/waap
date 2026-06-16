@@ -1267,6 +1267,7 @@ async function createInstance(event) {
     waLocalAuthPath: data.waLocalAuthPath || undefined,
     settings: {
       enableWhatsappRuntime: form.enableWhatsappRuntime.checked,
+      startOnOperatorConsoleBoot: form.startOnOperatorConsoleBoot.checked,
       waLinkMethod: data.waLinkMethod,
       waPairingPhoneNumber: data.waPairingPhoneNumber || '',
       waPairingCodeShowNotification: form.waPairingCodeShowNotification.checked,
@@ -1293,6 +1294,7 @@ function readSettingsForm(form) {
   const data = Object.fromEntries(new FormData(form));
   return {
     enableWhatsappRuntime: form.enableWhatsappRuntime.checked,
+    startOnOperatorConsoleBoot: form.startOnOperatorConsoleBoot.checked,
     waLinkMethod: data.waLinkMethod,
     waPairingPhoneNumber: data.waPairingPhoneNumber || '',
     waPairingCodeShowNotification: form.waPairingCodeShowNotification.checked,
@@ -1372,6 +1374,7 @@ function instanceForm(instance) {
     </div>
     <form id="settingsForm" data-env-file="${escapeAttr(instance.envFile)}" class="form-grid">
       <label class="check span-2"><input name="enableWhatsappRuntime" type="checkbox" ${settings.enableWhatsappRuntime ? 'checked' : ''}>WhatsApp runtime</label>
+      <label class="check span-2"><input name="startOnOperatorConsoleBoot" type="checkbox" ${settings.startOnOperatorConsoleBoot ? 'checked' : ''}>Start when operator console starts</label>
       <label>Link method<select name="waLinkMethod">
         <option value="pairing_code" ${settings.waLinkMethod === 'pairing_code' ? 'selected' : ''}>Pairing code</option>
         <option value="qr" ${settings.waLinkMethod === 'qr' ? 'selected' : ''}>QR</option>
@@ -1398,6 +1401,7 @@ function createInstanceForm() {
       <label>Local auth path<input name="waLocalAuthPath" placeholder="/app/data/wwebjs_auth/bot-a"></label>
       <label>Link method<select name="waLinkMethod"><option value="pairing_code">Pairing code</option><option value="qr">QR</option></select></label>
       <label class="check"><input name="enableWhatsappRuntime" type="checkbox">WhatsApp runtime</label>
+      <label class="check"><input name="startOnOperatorConsoleBoot" type="checkbox" checked>Start with operator console</label>
       <label class="check"><input name="waPairingCodeShowNotification" type="checkbox" checked>Show pairing notification</label>
       <label>Pairing phone<input name="waPairingPhoneNumber"></label>
       <label>Pairing interval ms<input name="waPairingCodeIntervalMs" type="number" min="1" value="180000"></label>
@@ -1412,10 +1416,11 @@ function instanceTable(instances) {
     envFile: instance.envFile,
     appPort: instance.appPort,
     runtime: instance.settings.enableWhatsappRuntime ? 'whatsapp-web.js' : 'mock',
+    startOnConsoleBoot: instance.settings.startOnOperatorConsoleBoot ? 'yes' : 'no',
     status: instance.bot.running ? 'running' : 'stopped',
     task: instance.bot.task || '',
     logPath: instance.logPath
-  })), ['botInstanceId', 'envFile', 'appPort', 'runtime', 'status', 'task', 'logPath']);
+  })), ['botInstanceId', 'envFile', 'appPort', 'runtime', 'startOnConsoleBoot', 'status', 'task', 'logPath']);
 }
 
 function groupTable(groups) {

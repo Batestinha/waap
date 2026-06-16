@@ -21,7 +21,7 @@ export function composeEnvFileArgs(envFile: string): string[] {
 
 export function resolveOperatorConsoleRunCommand(_repoRoot: string, platform = process.platform, envFile = '.env'): CommandSpec {
   void envFile;
-  return dockerComposeCommand([...composeEnvFileArgs(envFile), 'up', 'bot', 'operator-console'], platform);
+  return dockerComposeCommand([...composeEnvFileArgs(envFile), 'up', 'operator-console'], platform);
 }
 
 export function sendSignalToPid(

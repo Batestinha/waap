@@ -102,6 +102,7 @@ async function main(): Promise<void> {
   });
   const pluginEventDispatcher = new PluginEventDispatcher({
     plugins: loadedPlugins,
+    config,
     pluginManager,
     actionExecutor: pluginActionExecutor,
     scopeResolver: new PluginScopeResolver(prisma, config.BOT_INSTANCE_ID),

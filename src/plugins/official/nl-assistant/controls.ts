@@ -45,7 +45,7 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('model.provider', 'Model provider', 'Assistant model provider.', 60, { type: 'enum', enum: optionValues(['deterministic', 'openai']) }, { widget: 'segmented' }),
   control('model.name', 'Model name', 'Provider model name.', 70, { type: 'string' }, { widget: 'text' }),
   control('model.reasoningEffort', 'Reasoning effort', 'Reasoning effort hint for providers that support it.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),
-  control('model.apiKeyEnv', 'API key env', 'Environment variable name containing the provider API key.', 90, { type: 'secret' }, { widget: 'secret' }, true),
+  control('model.credentialSetting', 'Credential setting', 'BotSetting key containing the provider credential.', 90, { type: 'string' }, { widget: 'text' }),
   control('model.endpoint', 'Endpoint', 'Provider API endpoint URL.', 100, { type: 'string', format: 'url' }, { widget: 'url' }),
   control('maxQuestionLength', 'Max question length', 'Maximum accepted question length.', 110, { type: 'number', unit: 'items', min: 1, max: 4000 }, { widget: 'number' }),
   control('quota.enabled', 'Quota enabled', 'Enable assistant quota controls.', 120, { type: 'boolean' }, { widget: 'toggle' }),

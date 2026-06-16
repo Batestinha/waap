@@ -5,7 +5,7 @@ import { commandText, groupPluginCommand, parseBoolean, parseUserReference, requ
 import { runAssistant } from './assistant';
 import { buildAssistantContext, commandInventoryFromRouter } from './context';
 import { assistantQuotaConfigSchema, parseAssistantConfig, type AssistantConfig, type AssistantQuotaConfig } from './config';
-import { createAssistantModel, type AssistantModel } from './model';
+import { createAssistantModelFromSettings, type AssistantModel } from './model';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { checkAssistantQuota, type AssistantQuotaStore } from './quota';
 
@@ -186,7 +186,7 @@ async function askAssistant(input: {
     botCapabilities,
     commandInventory: commandInventoryFromRouter(input.context.router.listCommands())
   });
-  const model = input.model ?? createAssistantModel(input.config);
+  const model = input.model ?? await createAssistantModelFromSettings(input.config, input.context.config);
   const quota = await checkAssistantQuota({
     config: input.config,
     actorWid: input.ctx.message.senderWid,
@@ -241,7 +241,7 @@ function formatAssistantConfig(config: AssistantConfig): string {
     `model.provider=${config.model.provider}`,
     `model.name=${config.model.name}`,
     `model.reasoningEffort=${config.model.reasoningEffort}`,
-    `model.apiKeyEnv=${config.model.apiKeyEnv}`,
+    `model.credentialSetting=${config.model.credentialSetting}`,
     `model.endpoint=${config.model.endpoint}`,
     `maxQuestionLength=${config.maxQuestionLength}`,
     `quota.enabled=${config.quota.enabled}`,
@@ -291,8 +291,8 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
         }
         modelPatch = { ...(modelPatch ?? {}), reasoningEffort: value };
         break;
-      case 'model.apiKeyEnv':
-        modelPatch = { ...(modelPatch ?? {}), apiKeyEnv: value };
+      case 'model.credentialSetting':
+        modelPatch = { ...(modelPatch ?? {}), credentialSetting: value };
         break;
       case 'model.endpoint':
         modelPatch = { ...(modelPatch ?? {}), endpoint: value };

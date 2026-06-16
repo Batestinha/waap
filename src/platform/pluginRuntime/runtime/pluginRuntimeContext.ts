@@ -1,5 +1,6 @@
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
+import type { AppConfig } from '../../config/runtimeConfig';
 import type { I18nService } from '../../i18n';
 import type { BotJobQueue } from '../../jobs/queue';
 import type { GroupCapabilities } from '../../transport/transportTypes';
@@ -46,6 +47,7 @@ export interface PluginRuntimeCatalog {
 export interface PluginRuntimeContext {
   pluginId: string;
   manifest: PluginManifest;
+  config: AppConfig;
   logger: Logger;
   audit: AuditLogger;
   dataStore: PluginDataStore;

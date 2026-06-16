@@ -8,6 +8,12 @@ import {
   type ObsoleteKeyStrategy
 } from '../platform/i18n';
 import { loadRuntimeEnv } from '../platform/config/env';
+import { loadConfig } from '../platform/config/runtimeConfig';
+import {
+  BotSettingsService,
+  LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY,
+  OPENAI_API_KEY_SETTING_KEY
+} from '../platform/settings';
 import { PLUGIN_MANIFESTS } from '../platform/pluginRuntime/registry';
 
 interface CliOptions {
@@ -22,7 +28,7 @@ interface CliOptions {
   translate: boolean;
   provider?: string | undefined;
   translationModel?: string | undefined;
-  apiKeyEnv?: string | undefined;
+  apiKeySetting?: string | undefined;
   sourceLocale?: string | undefined;
   translateExisting: boolean;
   translateStale: boolean;
@@ -34,11 +40,16 @@ interface CliOptions {
 
 async function main(): Promise<void> {
   loadRuntimeEnv();
-  const cli = parseArgs(process.argv.slice(2));
-  if (cli.help) {
+  const args = process.argv.slice(2);
+  const earlyCli = parseArgs(args, false);
+  if (earlyCli.help) {
     console.log(usage());
     return;
   }
+  const settings = new BotSettingsService();
+  const config = loadConfig();
+  const translateOnSync = await settings.getBoolean(LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY, false);
+  const cli = parseArgs(args, translateOnSync);
   if (!cli.locale || !cli.outDir) {
     throw new Error('Both --locale and --out are required.');
   }
@@ -53,7 +64,7 @@ async function main(): Promise<void> {
     fallbackLocale: cli.fallbackLocale,
     placeholderMode: cli.placeholderMode,
     obsoleteKeyStrategy: cli.obsoleteKeyStrategy,
-    translation: buildTranslationOptions(cli),
+    translation: await buildTranslationOptions(cli, settings, config),
     write: !cli.check
   });
 
@@ -79,9 +90,9 @@ function collectDefaultLanguageCatalogs(): Record<string, MessageCatalog> {
   return catalogs;
 }
 
-function parseArgs(args: string[]): CliOptions {
+function parseArgs(args: string[], translateDefault: boolean): CliOptions {
   const options: CliOptions = {
-    translate: envFlagTrue(process.env.LANGUAGE_PACK_TRANSLATE_ON_SYNC),
+    translate: translateDefault,
     translateExisting: false,
     translateStale: false,
     checkTranslations: false,
@@ -132,8 +143,8 @@ function parseArgs(args: string[]): CliOptions {
       case 'translation-model':
         options.translationModel = inlineValue ?? readValue(args, ++index, name);
         break;
-      case 'api-key-env':
-        options.apiKeyEnv = inlineValue ?? readValue(args, ++index, name);
+      case 'api-key-setting':
+        options.apiKeySetting = inlineValue ?? readValue(args, ++index, name);
         break;
       case 'source-locale':
         options.sourceLocale = inlineValue ?? readValue(args, ++index, name);
@@ -168,7 +179,7 @@ function parseArgs(args: string[]): CliOptions {
   return options;
 }
 
-function buildTranslationOptions(cli: CliOptions) {
+async function buildTranslationOptions(cli: CliOptions, settings: BotSettingsService, config: ReturnType<typeof loadConfig>) {
   if (!cli.translate) {
     return undefined;
   }
@@ -176,15 +187,15 @@ function buildTranslationOptions(cli: CliOptions) {
   const provider = cli.provider ?? 'openai';
   switch (provider) {
     case 'openai': {
-      const apiKeyEnv = cli.apiKeyEnv ?? 'OPENAI_API_KEY';
-      const apiKey = process.env[apiKeyEnv];
+      const apiKeySetting = cli.apiKeySetting ?? OPENAI_API_KEY_SETTING_KEY;
+      const apiKey = await settings.getSecret(apiKeySetting, config);
       if (!apiKey) {
-        throw new Error(`${apiKeyEnv} is required when --translate --provider openai is used.`);
+        throw new Error(`${apiKeySetting} BotSetting is required when --translate --provider openai is used.`);
       }
       return {
         provider: new OpenAiTranslationProvider({
           apiKey,
-          model: cli.translationModel ?? process.env.OPENAI_TRANSLATION_MODEL ?? DEFAULT_OPENAI_TRANSLATION_MODEL
+          model: cli.translationModel ?? DEFAULT_OPENAI_TRANSLATION_MODEL
         }),
         sourceLocale: cli.sourceLocale,
         translateExisting: cli.translateExisting,
@@ -225,13 +236,6 @@ function parsePositiveInteger(input: string, name: string): number {
     throw new Error(`--${name} must be a positive integer.`);
   }
   return value;
-}
-
-function envFlagTrue(value: string | undefined): boolean {
-  if (!value) {
-    return false;
-  }
-  return ['1', 'true', 'yes', 'on'].includes(value.trim().toLowerCase());
 }
 
 function printSummary(summary: {
@@ -290,10 +294,10 @@ function usage(): string {
     '  --mode empty|source|todo       Default: empty',
     '  --obsolete keep|prune|file     Default: keep',
     '  --translate                    Translate missing values through a provider',
-    '  --no-translate                 Disable sync-time translation even if enabled by env',
+    '  --no-translate                 Disable sync-time translation even if enabled in DB',
     '  --provider openai              Translation provider. Default: openai',
-    '  --translation-model MODEL      Default: OPENAI_TRANSLATION_MODEL or gpt-5.5',
-    '  --api-key-env NAME             Default: OPENAI_API_KEY',
+    '  --translation-model MODEL      Default: gpt-5.5',
+    '  --api-key-setting KEY          Default: openai.apiKey',
     '  --source-locale en             Source catalog locale. Default: en',
     '  --only-missing                 Translate only missing/TODO values. Default behavior',
     '  --translate-existing           Re-translate all source keys',

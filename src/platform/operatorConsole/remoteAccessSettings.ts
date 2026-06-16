@@ -11,8 +11,7 @@ export const REMOTE_ACCESS_ENV_KEYS = [
   'OPERATOR_CONSOLE_ADMIN_TOKEN',
   'OPERATOR_CONSOLE_ALLOWED_ORIGINS',
   'OPERATOR_CONSOLE_OPEN_BROWSER',
-  'OPERATOR_CONSOLE_ALLOW_BROAD_BIND',
-  'OPERATOR_CONSOLE_START_ON_BOOT'
+  'OPERATOR_CONSOLE_ALLOW_BROAD_BIND'
 ] as const;
 
 export interface NormalizedRemoteAccessSettings {
@@ -37,7 +36,7 @@ export function remoteAccessViewFromConfig(config: OperatorConsoleConfig): Remot
   };
 }
 
-export function remoteAccessViewFromEnvMap(envMap: Record<string, string>): RemoteAccessConfigView {
+export function remoteAccessViewFromEnvMap(envMap: Record<string, string>, startOnBoot = true): RemoteAccessConfigView {
   const host = envMap.OPERATOR_CONSOLE_HOST || '127.0.0.1';
   const port = parsePort(envMap.OPERATOR_CONSOLE_PORT, 3100);
   const publicOrigin = envMap.OPERATOR_CONSOLE_PUBLIC_ORIGIN || defaultPublicOrigin(host, port);
@@ -53,19 +52,20 @@ export function remoteAccessViewFromEnvMap(envMap: Record<string, string>): Remo
     effectiveAllowedOrigins: unique([publicOrigin, ...originsFromList(allowedOrigins)]),
     openBrowser: parseBoolean(envMap.OPERATOR_CONSOLE_OPEN_BROWSER, true),
     allowBroadBind: parseBoolean(envMap.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false),
-    startOnBoot: parseBoolean(envMap.OPERATOR_CONSOLE_START_ON_BOOT, false)
+    startOnBoot
   };
 }
 
 export function normalizeRemoteAccessSettings(
   input: unknown,
-  currentEnvMap: Record<string, string>
+  currentEnvMap: Record<string, string>,
+  currentStartOnBoot = true
 ): NormalizedRemoteAccessSettings {
   if (!input || typeof input !== 'object') {
     throw new Error('Remote access settings must be an object.');
   }
   const value = input as Record<string, unknown>;
-  const current = remoteAccessViewFromEnvMap(currentEnvMap);
+  const current = remoteAccessViewFromEnvMap(currentEnvMap, currentStartOnBoot);
   const host = stringValue(value.operatorConsoleHost, current.host).trim();
   if (!host) {
     throw new Error('OPERATOR_CONSOLE_HOST is required.');
@@ -126,8 +126,7 @@ export function remoteAccessSettingsToEnvUpdates(
     OPERATOR_CONSOLE_AUTH_REQUIRED: String(normalized.settings.requireAuth),
     OPERATOR_CONSOLE_ALLOWED_ORIGINS: normalized.settings.allowedOrigins,
     OPERATOR_CONSOLE_OPEN_BROWSER: String(normalized.settings.openBrowser),
-    OPERATOR_CONSOLE_ALLOW_BROAD_BIND: String(normalized.settings.allowBroadBind),
-    OPERATOR_CONSOLE_START_ON_BOOT: String(normalized.settings.startOnBoot)
+    OPERATOR_CONSOLE_ALLOW_BROAD_BIND: String(normalized.settings.allowBroadBind)
   };
   if (normalized.adminTokenUpdate !== undefined) {
     updates.OPERATOR_CONSOLE_ADMIN_TOKEN = normalized.adminTokenUpdate;

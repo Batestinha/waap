@@ -25,6 +25,7 @@ export interface OperatorConsoleConfig {
 
 export interface BotInstanceSettings {
   enableWhatsappRuntime: boolean;
+  startOnOperatorConsoleBoot: boolean;
   waLinkMethod: 'pairing_code' | 'qr';
   waPairingPhoneNumber: string;
   waPairingCodeShowNotification: boolean;

@@ -1,6 +1,7 @@
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { I18nService } from '../../i18n';
+import type { AppConfig } from '../../config/runtimeConfig';
 import type { BotJobQueue } from '../../jobs/queue';
 import type {
   NormalizedMessage,
@@ -36,6 +37,7 @@ interface DispatchScope {
 
 export interface PluginEventDispatcherDeps {
   plugins: BotPlugin[];
+  config: AppConfig;
   pluginManager: PluginManager;
   actionExecutor: PluginActionExecutor;
   scopeResolver: PluginScopeResolver;
@@ -290,6 +292,7 @@ export class PluginEventDispatcher {
     return {
       pluginId,
       manifest: plugin.manifest,
+      config: this.deps.config,
       logger: this.deps.logger.child({ pluginId }),
       audit: this.deps.audit,
       dataStore: this.deps.dataStoreFactory?.(pluginId) ?? new PrismaPluginDataStore(pluginId),

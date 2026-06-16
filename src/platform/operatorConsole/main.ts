@@ -16,7 +16,7 @@ import { assertContainerRuntime } from '../runtime/containerRuntime';
 async function main(): Promise<void> {
   const repoRoot = process.cwd();
   loadSelectedEnv(repoRoot, process.env);
-  assertContainerRuntime('Operator console', 'docker compose up bot operator-console');
+  assertContainerRuntime('Operator console', 'docker compose up operator-console');
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
   const auth = new OperatorConsoleAuth(config);
   const instances = new OperatorConsoleInstanceService(config);
@@ -28,6 +28,7 @@ async function main(): Promise<void> {
   const url = auth.loginUrl();
   instances.appendLauncherLog(`Operator console: ${url}`);
   console.log(`Operator console: ${url}`);
+  await instances.startConfiguredInstancesOnBoot();
   if (config.remoteEnabled) {
     console.log('Remote mode is enabled. Keep this bound to a private VPN/interface; do not expose it publicly.');
   }

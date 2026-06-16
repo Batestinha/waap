@@ -108,6 +108,37 @@ function runtimeSetting(input: {
   });
 }
 
+function botSetting(input: {
+  key: string;
+  label?: string | undefined;
+  description: string;
+  order: number;
+  schema: ControlSchemaMetadata;
+  ui: ControlUiHint;
+  defaultValue?: unknown;
+  sensitive?: boolean | undefined;
+  domain?: string | undefined;
+  section?: string | undefined;
+}): ControlDescriptor {
+  return defineControl({
+    ...common,
+    id: `botSetting.${input.key}`,
+    label: input.label ?? input.key,
+    description: input.description,
+    plane: 'db-bot-setting',
+    domain: input.domain ?? 'integrations',
+    section: input.section ?? 'Global Settings',
+    order: input.order,
+    storage: { kind: 'bot-setting', key: input.key },
+    schema: input.schema,
+    ui: input.ui,
+    defaultValue: input.defaultValue,
+    restartRequirement: 'NO_RESTART',
+    sensitivity: input.sensitive ? { sensitive: true, redact: 'configured-state' } : common.sensitivity,
+    auditAction: 'operator_console.bot_setting.update'
+  });
+}
+
 function internalAppConfig(key: string, reason: string, order: number): ControlDescriptor {
   return defineControl({
     id: `internal.${key}`,
@@ -158,7 +189,6 @@ export const BOOTSTRAP_ENV_KEYS = [
   'OPERATOR_CONSOLE_ALLOWED_ORIGINS',
   'OPERATOR_CONSOLE_ALLOW_BROAD_BIND',
   'OPERATOR_CONSOLE_OPEN_BROWSER',
-  'OPERATOR_CONSOLE_START_ON_BOOT',
   'OPERATOR_CONSOLE_BROWSER',
   'BOT_INSTANCE_LOG_PATH',
   'LOG_LEVEL'
@@ -184,7 +214,8 @@ export const BOT_INSTANCE_CONFIG_CONTROL_KEYS = [
   'PLUGIN_ALLOW_LOCAL_DEV',
   'PLUGIN_ALLOW_UNVERIFIED_LOAD',
   'PLUGIN_MAX_PACKAGE_BYTES',
-  'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON'
+  'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON',
+  'START_ON_OPERATOR_CONSOLE_BOOT'
 ] as const;
 
 export const CHAT_ARCHIVE_CONTROL_PATHS = [
@@ -222,7 +253,6 @@ export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'OPERATOR_CONSOLE_ALLOWED_ORIGINS', description: 'Additional trusted browser origins.', order: 210, schema: { type: 'array', items: { type: 'string', format: 'url' } }, ui: { widget: 'tags' } }),
   bootstrap({ key: 'OPERATOR_CONSOLE_ALLOW_BROAD_BIND', description: 'Permit 0.0.0.0 container binding. Host published port should still remain private.', order: 220, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   bootstrap({ key: 'OPERATOR_CONSOLE_OPEN_BROWSER', description: 'Open a browser from launcher wrappers when supported.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
-  bootstrap({ key: 'OPERATOR_CONSOLE_START_ON_BOOT', description: 'Enable the Compose wrapper boot service on supported hosts.', order: 240, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
   bootstrap({ key: 'OPERATOR_CONSOLE_BROWSER', description: 'Browser command used by launcher wrappers.', order: 250, schema: { type: 'string' }, ui: { widget: 'text' } }),
   bootstrap({ key: 'BOT_INSTANCE_LOG_PATH', description: 'Optional bot-instance log path override for recovery diagnostics.', order: 260, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' } }),
   bootstrap({ key: 'LOG_LEVEL', description: 'Platform log level.', order: 270, schema: { type: 'enum', enum: enumOptions(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']) }, ui: { widget: 'select' }, defaultValue: 'info' }),
@@ -247,6 +277,7 @@ export const builtinControls: ControlDescriptor[] = [
   botInstance({ key: 'PLUGIN_ALLOW_UNVERIFIED_LOAD', description: 'Allow UNSAFE plugin installations to load trusted Node code.', order: 180, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
   botInstance({ key: 'PLUGIN_MAX_PACKAGE_BYTES', description: 'Maximum accepted plugin package size.', order: 190, schema: { type: 'number', unit: 'bytes', min: 1, max: 1073741824 }, ui: { widget: 'number' }, defaultValue: 52428800, domain: 'plugins', section: 'Plugin Runtime' }),
   botInstance({ key: 'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON', description: 'Trusted plugin-signing public keys as JSON.', order: 200, schema: { type: 'secret', format: 'json' }, ui: { widget: 'secret' }, defaultValue: '[]', sensitive: true, domain: 'plugins', section: 'Plugin Runtime' }),
+  botInstance({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this bot instance when the operator console starts.', order: 210, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true, domain: 'container-runtime', section: 'Container Runtime' }),
 
   runtimeSetting({ path: 'enabled', label: 'Archive chats', description: 'Enable durable chat archive capture.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
   runtimeSetting({ path: 'scopeIds', label: 'Included scopes', description: 'Limit archive capture to selected scopes.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),
@@ -256,6 +287,10 @@ export const builtinControls: ControlDescriptor[] = [
   runtimeSetting({ path: 'requireManagedGroup', label: 'Require managed group', description: 'Capture only messages from managed groups.', order: 60, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   runtimeSetting({ path: 'requireScope', label: 'Require scope', description: 'Capture only groups attached to a scope.', order: 70, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
   runtimeSetting({ path: 'retentionDays', label: 'Retention', description: 'Retain archived chat documents for this many days.', order: 80, schema: { type: 'number', unit: 'days', min: 1, max: 3650 }, ui: { widget: 'number' }, defaultValue: 90 }),
+
+  botSetting({ key: 'openai.apiKey', label: 'OpenAI API key', description: 'Encrypted OpenAI API key used by DB-backed OpenAI integrations.', order: 10, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'integrations', section: 'OpenAI' }),
+  botSetting({ key: 'languagePack.translateOnSync', label: 'Translate on sync', description: 'Enable machine translation during language-pack generation by default.', order: 20, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'language', section: 'Language Pack Generation' }),
+  botSetting({ key: 'operatorConsole.startOnBoot', label: 'Start on boot', description: 'Enable the Compose wrapper boot service on supported hosts.', order: 30, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true, domain: 'bootstrap', section: 'Operator Console Recovery' }),
 
   internalAppConfig('CHAT_ARCHIVE_ENABLED', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1000),
   internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1010),

@@ -44,6 +44,9 @@ import {
   type CommandSpec
 } from './processUtils';
 import { setOperatorConsoleBootServiceEnabled } from './bootService';
+import { BotSettingsService, OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY } from '../settings';
+
+const START_ON_OPERATOR_CONSOLE_BOOT_KEY = 'START_ON_OPERATOR_CONSOLE_BOOT';
 
 interface ManagedRuntime {
   process: ChildProcess | null;
@@ -65,10 +68,12 @@ export class OperatorConsoleInstanceService {
   private readonly infrastructureServices = ['postgres', 'redis'];
   private readonly setBootServiceEnabled: typeof setOperatorConsoleBootServiceEnabled;
   private readonly db: PrismaClient;
+  private readonly settings: BotSettingsService;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleInstanceServiceDeps = {}) {
     this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
     this.db = deps.db ?? prisma;
+    this.settings = new BotSettingsService(this.db);
   }
 
   async launcherState(): Promise<LauncherState> {
@@ -205,12 +210,32 @@ export class OperatorConsoleInstanceService {
     await this.createNormalizedInstance(input);
   }
 
-  remoteAccessSettings(): RemoteAccessSettingsState {
+  async startConfiguredInstancesOnBoot(): Promise<void> {
+    for (const envFile of this.listEnvFiles()) {
+      try {
+        const env = this.envForFile(envFile);
+        const envMap = this.readEnvMap(envFile);
+        const metadata = this.metadataFor(envFile, env, envMap);
+        const dbConfig = await this.botInstanceConfig(metadata.botInstanceId);
+        const settings = this.instanceSettings(envMap, metadata.envPath, dbConfig);
+        if (!settings.startOnOperatorConsoleBoot) {
+          this.appendInstanceLog(envFile, 'Skipped operator-console boot start by instance policy.');
+          continue;
+        }
+        await this.startBot(envFile);
+      } catch (error) {
+        this.appendInstanceLog(envFile, `Operator-console boot start failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+
+  async remoteAccessSettings(): Promise<RemoteAccessSettingsState> {
     const envFile = selectedBotEnvFile(process.env);
     this.assertKnownEnvFile(envFile);
     const envMap = this.readEnvMap(envFile);
-    const effective = remoteAccessViewFromConfig(this.config);
-    const saved = remoteAccessViewFromEnvMap(envMap);
+    const startOnBoot = await this.operatorConsoleStartOnBoot();
+    const effective = { ...remoteAccessViewFromConfig(this.config), startOnBoot };
+    const saved = remoteAccessViewFromEnvMap(envMap, startOnBoot);
     return {
       envFile,
       envPath: this.envPathForFile(envFile),
@@ -220,12 +245,13 @@ export class OperatorConsoleInstanceService {
     };
   }
 
-  saveRemoteAccessSettings(rawSettings: unknown): RemoteAccessSettingsState {
+  async saveRemoteAccessSettings(rawSettings: unknown): Promise<RemoteAccessSettingsState> {
     const envFile = selectedBotEnvFile(process.env);
     this.assertKnownEnvFile(envFile);
     const envMap = this.readEnvMap(envFile);
-    const current = remoteAccessViewFromEnvMap(envMap);
-    const normalized = normalizeRemoteAccessSettings(rawSettings, envMap);
+    const currentStartOnBoot = await this.operatorConsoleStartOnBoot();
+    const current = remoteAccessViewFromEnvMap(envMap, currentStartOnBoot);
+    const normalized = normalizeRemoteAccessSettings(rawSettings, envMap, currentStartOnBoot);
     if (normalized.settings.startOnBoot || current.startOnBoot !== normalized.settings.startOnBoot) {
       const result = this.setBootServiceEnabled({
         repoRoot: this.config.repoRoot,
@@ -238,6 +264,11 @@ export class OperatorConsoleInstanceService {
         this.appendLauncherLog(`[operator-console] ${warning}`);
       }
     }
+    await this.settings.setBoolean(
+      OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY,
+      normalized.settings.startOnBoot,
+      'Enable the operator console Compose wrapper boot service.'
+    );
     writeEnvFile(
       this.envPathForFile(envFile),
       this.readEnvText(envFile),
@@ -255,7 +286,8 @@ export class OperatorConsoleInstanceService {
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
     await this.upsertBotInstanceConfig(metadata.botInstanceId, {
-      ...settingsToEnvUpdates(settings)
+      ...settingsToEnvUpdates(settings),
+      [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: settings.startOnOperatorConsoleBoot
     });
     writeEnvFile(
       this.envPathForFile(envFile),
@@ -362,7 +394,8 @@ export class OperatorConsoleInstanceService {
       BOT_INSTANCE_ID: input.botInstanceId,
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botInstanceId}`,
-      ...settingsToEnvUpdates(input.settings)
+      ...settingsToEnvUpdates(input.settings),
+      [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: input.settings.startOnOperatorConsoleBoot
     });
     writeEnvFile(this.envPathForFile(input.envFile), this.readEnvText(DEFAULT_BOT_ENV_FILE), updates, EDITABLE_ENV_KEYS);
     this.appendInstanceLog(input.envFile, `Created bot config ${input.envFile}.`);
@@ -520,6 +553,10 @@ export class OperatorConsoleInstanceService {
     return this.ensureRuntime(envFile).logs.join('');
   }
 
+  private async operatorConsoleStartOnBoot(): Promise<boolean> {
+    return this.settings.getBoolean(OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY, true);
+  }
+
   private appendInstanceLog(envFile: string, message: string): void {
     const text = normalizeLogLine(message);
     const runtime = this.ensureRuntime(envFile);
@@ -603,6 +640,10 @@ export class OperatorConsoleInstanceService {
     }
     return {
       enableWhatsappRuntime: parseDbBoolean(dbConfig.ENABLE_WHATSAPP_RUNTIME, fallback.enableWhatsappRuntime),
+      startOnOperatorConsoleBoot: parseDbBoolean(
+        dbConfig[START_ON_OPERATOR_CONSOLE_BOOT_KEY],
+        fallback.startOnOperatorConsoleBoot
+      ),
       waLinkMethod: dbConfig.WA_LINK_METHOD === 'qr' ? 'qr' : fallback.waLinkMethod,
       waPairingPhoneNumber: stringValue(dbConfig.WA_PAIRING_PHONE_NUMBER, fallback.waPairingPhoneNumber),
       waPairingCodeShowNotification: parseDbBoolean(

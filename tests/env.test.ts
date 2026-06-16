@@ -50,27 +50,6 @@ describe('runtime env loading', () => {
     expect(config.APP_BASE_URL).toBe('http://localhost:3210');
   });
 
-  it('loads sync-time translation toggle from the env file', () => {
-    const dir = makeTempDir();
-    writeFileSync(
-      path.join(dir, '.env'),
-      [
-        'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
-        'REDIS_URL=redis://localhost:6379/2',
-        'BOT_INSTANCE_ID=bot-a',
-        'APP_PORT=3210',
-        'APP_BASE_URL=http://localhost:3210',
-        'SECRET_ENCRYPTION_KEY=test-secret-key-material',
-        'LOG_LEVEL=silent',
-        'LANGUAGE_PACK_TRANSLATE_ON_SYNC=true'
-      ].join('\n')
-    );
-
-    const env = loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env;
-
-    expect(env.LANGUAGE_PACK_TRANSLATE_ON_SYNC).toBe('true');
-  });
-
   it('ignores chat archive runtime flags in env and keeps safe defaults', () => {
     const dir = makeTempDir();
     writeFileSync(

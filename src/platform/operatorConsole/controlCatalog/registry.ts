@@ -6,6 +6,7 @@ import { dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
+import { BotSettingsService } from '../../settings';
 import { OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { builtinActions } from './builtinActions';
 import { builtinControls } from './builtinControls';
@@ -304,6 +305,15 @@ export class ControlCatalogService {
   }
 
   private async patchBotSetting(key: string, value: unknown): Promise<void> {
+    if (value === undefined) {
+      await this.db.botSetting.deleteMany({ where: { key } });
+      return;
+    }
+    const descriptor = this.controls.find((control) => control.storage.kind === 'bot-setting' && control.storage.key === key);
+    if (descriptor?.sensitivity.sensitive) {
+      await new BotSettingsService(this.db).setSecret(key, String(value), this.appConfig);
+      return;
+    }
     await this.db.botSetting.upsert({
       where: { key },
       create: { key, valueJson: value as Prisma.InputJsonValue },

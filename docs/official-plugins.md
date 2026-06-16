@@ -138,7 +138,7 @@ Dangerous actions: none
 
 Jobs: none
 
-Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, advisory-only mode enabled, confirmation required, command execution disabled, deterministic local model. Set `model.provider=openai` to use the OpenAI Responses API with structured output; `OPENAI_API_KEY` is the default credential environment variable. The deterministic provider is unmetered. Any non-deterministic provider is governed by request-count quotas by default: mode `enforce`, per-account daily `20`, per-account monthly `500`, and per-account per-scope daily `200`.
+Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, advisory-only mode enabled, confirmation required, command execution disabled, deterministic local model. Set `model.provider=openai` to use the OpenAI Responses API with structured output; `openai.apiKey` is the default encrypted DB-backed credential setting. The deterministic provider is unmetered. Any non-deterministic provider is governed by request-count quotas by default: mode `enforce`, per-account daily `20`, per-account monthly `500`, and per-account per-scope daily `200`.
 
 Commands:
 

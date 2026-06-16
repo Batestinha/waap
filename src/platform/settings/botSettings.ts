@@ -1,5 +1,11 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import type { AppConfig } from '../config/runtimeConfig';
 import { prisma } from '../db/prisma';
+import { SecretStore } from '../security/secretStore';
+
+export const OPENAI_API_KEY_SETTING_KEY = 'openai.apiKey';
+export const LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY = 'languagePack.translateOnSync';
+export const OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY = 'operatorConsole.startOnBoot';
 
 export interface BotSettingSummary {
   key: string;
@@ -69,4 +75,31 @@ export class BotSettingsService {
   ): Promise<BotSettingSummary> {
     return this.setJson(key, value, description);
   }
+
+  async getSecret(key: string, config: AppConfig): Promise<string | undefined> {
+    const setting = await this.get(key);
+    const ref = encryptedSecretRef(setting?.value);
+    if (!ref) {
+      return undefined;
+    }
+    return new SecretStore(config).decryptSecretAsync(ref);
+  }
+
+  async setSecret(
+    key: string,
+    value: string,
+    config: AppConfig,
+    description?: string | undefined
+  ): Promise<BotSettingSummary> {
+    const encryptedSecretRef = await new SecretStore(config).encryptSecretAsync(value);
+    return this.setJson(key, { encryptedSecretRef }, description);
+  }
+}
+
+function encryptedSecretRef(value: Prisma.JsonValue | undefined): string | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const ref = (value as Record<string, unknown>).encryptedSecretRef;
+  return typeof ref === 'string' && ref ? ref : undefined;
 }

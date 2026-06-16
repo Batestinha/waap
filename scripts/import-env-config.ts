@@ -9,6 +9,12 @@ import {
   botInstanceBootstrapConfigFromAppConfig,
   chatArchivePolicyFromAppConfig
 } from '../src/platform/config/configModel';
+import {
+  BotSettingsService,
+  LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY,
+  OPENAI_API_KEY_SETTING_KEY,
+  OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY
+} from '../src/platform/settings';
 
 async function main(): Promise<void> {
   const loaded = loadRuntimeEnv();
@@ -59,9 +65,32 @@ async function main(): Promise<void> {
     }
   });
 
+  const settings = new BotSettingsService(prisma);
+  if (loaded.env.OPENAI_API_KEY) {
+    await settings.setSecret(
+      OPENAI_API_KEY_SETTING_KEY,
+      loaded.env.OPENAI_API_KEY,
+      config,
+      'OpenAI API key for DB-backed OpenAI integrations.'
+    );
+  }
+  if (loaded.env.LANGUAGE_PACK_TRANSLATE_ON_SYNC !== undefined) {
+    await settings.setBoolean(
+      LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY,
+      parseEnvBoolean(loaded.env.LANGUAGE_PACK_TRANSLATE_ON_SYNC, false),
+      'Enable machine translation during language-pack generation by default.'
+    );
+  }
+  await settings.setBoolean(
+    OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY,
+    parseEnvBoolean(loaded.env.OPERATOR_CONSOLE_START_ON_BOOT, true),
+    'Enable the operator console Compose wrapper boot service.'
+  );
+
   console.log(`Imported ${BOT_INSTANCE_BOOTSTRAP_KEYS.length} bot-instance bootstrap key(s) from ${loaded.envFile}.`);
   console.log(`Imported runtime setting: ${CHAT_ARCHIVE_POLICY_SETTING_KEY}.`);
-  console.log('Secret/platform bootstrap keys stayed in the environment or configured secret provider.');
+  console.log('Imported DB-backed bot settings where env migration values were present.');
+  console.log('Platform bootstrap keys stayed in the environment or configured secret provider.');
 }
 
 main()
@@ -72,3 +101,10 @@ main()
   .finally(async () => {
     await prisma.$disconnect();
   });
+
+function parseEnvBoolean(value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined || value === '') {
+    return fallback;
+  }
+  return ['1', 'true', 'yes', 'on'].includes(value.toLowerCase());
+}

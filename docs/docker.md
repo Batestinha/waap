@@ -18,7 +18,7 @@ cp .env.docker.example .env
 # Edit secrets, OPERATOR_CONSOLE_ADMIN_TOKEN, and BOT_INTERNAL_ADMIN_TOKEN for non-local use.
 docker compose build
 docker compose --profile tools run --rm migrate
-docker compose up bot operator-console
+docker compose up operator-console
 ```
 
 The bot runtime is published on `http://localhost:3000`, and the operator console is published on `http://localhost:3100`.

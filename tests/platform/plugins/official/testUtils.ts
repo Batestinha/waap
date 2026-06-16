@@ -46,6 +46,7 @@ export function runtimeContext(input: {
   return {
     pluginId: input.pluginId,
     manifest: input.manifest,
+    config: {} as never,
     logger: logger as Logger,
     audit: { record: vi.fn().mockResolvedValue(undefined) },
     dataStore: input.dataStore ?? new MemoryPluginDataStore(),

@@ -2,6 +2,8 @@ import type { AssistantConfig } from './config';
 import type { AssistantContext, AssistantPluginSummary } from './context';
 import type { AssistantDecision } from './decision';
 import { parseAssistantDecision } from './decision';
+import type { AppConfig } from '../../../platform/config/runtimeConfig';
+import { BotSettingsService } from '../../../platform/settings';
 
 export interface AssistantModelInput {
   question: string;
@@ -23,13 +25,28 @@ export interface OpenAiAssistantModelOptions {
 }
 
 export function createAssistantModel(config: AssistantConfig): AssistantModel {
+  return createAssistantModelWithApiKey(config);
+}
+
+export async function createAssistantModelFromSettings(
+  config: AssistantConfig,
+  appConfig: AppConfig,
+  settings = new BotSettingsService()
+): Promise<AssistantModel> {
+  if (config.model.provider !== 'openai') {
+    return new DeterministicAssistantModel();
+  }
+  const apiKey = await settings.getSecret(config.model.credentialSetting, appConfig);
+  return createAssistantModelWithApiKey(config, apiKey);
+}
+
+export function createAssistantModelWithApiKey(config: AssistantConfig, apiKey = ''): AssistantModel {
   if (config.model.provider !== 'openai') {
     return new DeterministicAssistantModel();
   }
 
-  const apiKey = process.env[config.model.apiKeyEnv] ?? '';
   const model = config.model.name === 'deterministic-local'
-    ? process.env.OPENAI_ASSISTANT_MODEL ?? DEFAULT_OPENAI_ASSISTANT_MODEL
+    ? DEFAULT_OPENAI_ASSISTANT_MODEL
     : config.model.name;
 
   return new OpenAiAssistantModel({

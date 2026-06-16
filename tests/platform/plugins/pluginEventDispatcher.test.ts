@@ -100,6 +100,7 @@ function dispatcherFor(input: {
 }) {
   return new PluginEventDispatcher({
     plugins: input.plugins,
+    config: {} as never,
     pluginManager: input.manager as never,
     actionExecutor: input.actionExecutor as unknown as PluginActionExecutor,
     scopeResolver: scopeResolverMock() as unknown as PluginScopeResolver,

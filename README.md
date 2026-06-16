@@ -40,7 +40,7 @@ cp .env.docker.example .env
 # Edit secrets, OPERATOR_CONSOLE_ADMIN_TOKEN, and BOT_INTERNAL_ADMIN_TOKEN for non-local use.
 docker compose build
 docker compose --profile tools run --rm migrate
-docker compose up bot operator-console
+docker compose up operator-console
 ```
 
 Docker is the required runtime boundary for the bot, operator console, and standalone worker. The `npm run dev`, `npm run operator-console`, and `npm run worker` host scripts are Docker Compose wrappers. The app image installs Debian Chromium for `whatsapp-web.js` and persists WhatsApp auth, media, plugins, logs, temp files, and backups in named Docker volumes.
@@ -74,7 +74,7 @@ For deployments that need `whatsapp-web.js` RemoteAuth, set `WA_AUTH_STRATEGY=re
 The operator console is started by Compose:
 
 ```bash
-docker compose up bot operator-console
+docker compose up operator-console
 ```
 
 The operator console opens at `http://localhost:3100/` by default and is organized around explicit planes: Overview, Bootstrap & Recovery, Container Runtime, Runtime Bridge, WhatsApp Connection, Runtime Policy, Groups & Scopes, Access & Permissions, Plugins, Official Plugin Settings, Language, Audit & Ops, Chat Archive, Command Parity, and Advanced Catalog. Docker Compose lifecycle actions belong in Container Runtime. Bot-admin/domain operations belong in their domain pages or Command Parity. The generic action/catalog views are advanced fallbacks, not the primary workflow.
@@ -99,7 +99,7 @@ The operator-console service mounts `/var/run/docker.sock` so console lifecycle 
 
 Bootstrap & Recovery can write startup values to the selected env file. Restart the operator-console service after saving host, port, origin, or auth changes.
 
-Bootstrap & Recovery also has a `Start operator console on machine boot` control. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-operator-console-<env>.service`; the boot service runs Docker Compose without opening a browser. The shortcut above is still the clearest way to open the UI during an interactive session, and it skips starting the service when the console is already running.
+Bootstrap & Recovery also has a DB-backed `Start operator console on machine boot` control. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-operator-console-<env>.service`; the boot service runs Docker Compose without opening a browser. Each bot instance also has a DB-backed `Start on console boot` setting, defaulting to enabled, that controls whether the console starts that instance when the console process starts. The shortcut above is still the clearest way to open the UI during an interactive session, and it skips starting the service when the console is already running.
 
 Operator console growth is registry- and catalog-driven. Domain modules contribute a manifest and routes through the operator-console module registry, and the frontend discovers pages from `GET /api/v1/operator-console/manifest`. Controls and actions are described by `src/platform/operatorConsole/controlCatalog`; new knobs must register a descriptor or an explicit internal classification. See `docs/operator-console-control-catalog.md`.
 
@@ -152,13 +152,13 @@ docker compose run --rm bot npm run language-pack:generate -- --locale pt-BR --o
 
 The generator preserves existing translated values, adds newly introduced source keys, and reports obsolete keys. New keys default to empty strings; use `--mode source` to copy English source text or `--mode todo` to prefix placeholders with `[TODO locale]`. Obsolete keys are kept by default and can be pruned with `--obsolete prune` or moved into `_obsolete.json` with `--obsolete file`.
 
-To machine-translate missing entries at generation time, opt in explicitly with `--translate` and provide `OPENAI_API_KEY` through the process environment or local `.env`. Translation settings are used only by the generation tool, not by WhatsApp runtime config.
+To machine-translate missing entries at generation time, opt in explicitly with `--translate` and store the OpenAI key in the DB-backed `openai.apiKey` bot setting. Translation defaults are controlled by the DB-backed `languagePack.translateOnSync` bot setting.
 
 ```bash
 docker compose run --rm bot npm run language-pack:generate -- --locale pt-BR --out ./language-packs/pt-BR --translate --provider openai --mode todo
 ```
 
-Translation runs only during pack generation, never at WhatsApp message runtime. The generator validates that placeholders such as `{scopeId}`, slash commands such as `/language install`, and newline counts are preserved. Unsafe provider output falls back to `[TODO locale]` text and is recorded in `_translation-meta.json` for review. Use `--translate-stale` to refresh entries whose source hash changed, `--translate-existing` to re-translate all source keys, `--no-translate` to turn the sync-time toggle off for one run, and `--translation-model` or `OPENAI_TRANSLATION_MODEL` to choose the OpenAI model. Do not store API tokens in the repository.
+Translation runs only during pack generation, never at WhatsApp message runtime. The generator validates that placeholders such as `{scopeId}`, slash commands such as `/language install`, and newline counts are preserved. Unsafe provider output falls back to `[TODO locale]` text and is recorded in `_translation-meta.json` for review. Use `--translate-stale` to refresh entries whose source hash changed, `--translate-existing` to re-translate all source keys, `--no-translate` to turn the DB-backed sync-time toggle off for one run, `--translation-model` to choose the OpenAI model, and `--api-key-setting` to use a different encrypted bot setting. Do not store API tokens in the repository.
 
 Export bounded audit history locally with:
 
@@ -265,7 +265,7 @@ Plugin package env controls:
 - `PLUGIN_MAX_PACKAGE_BYTES`: maximum remote package archive size in bytes. Defaults to 52428800.
 - `PLUGIN_TRUSTED_PUBLIC_KEYS_JSON`: trusted public keys for signed bundles.
 
-The bundled `official.nl-assistant` plugin is disabled by default and advisory/read-only by default. Enable it explicitly for a managed scope, then use `/assistant on` to allow scoped mention replies. It can use the deterministic local model or the OpenAI Responses API when `model.provider=openai` and `OPENAI_API_KEY` are configured. The deterministic provider is unmetered; non-deterministic providers default to enforced request quotas of 20 daily and 500 monthly requests per account, plus 200 daily requests per account per scope. Use `/assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true` or `/assistant quota @user clear` for narrow per-account overrides. It may propose commands or config changes, but it does not execute them unless a future execution path routes through the existing command, confirmation, permission, capability, management-mode, rate-limit, and audit checks.
+The bundled `official.nl-assistant` plugin is disabled by default and advisory/read-only by default. Enable it explicitly for a managed scope, then use `/assistant on` to allow scoped mention replies. It can use the deterministic local model or the OpenAI Responses API when `model.provider=openai` and the DB-backed `openai.apiKey` setting are configured. The deterministic provider is unmetered; non-deterministic providers default to enforced request quotas of 20 daily and 500 monthly requests per account, plus 200 daily requests per account per scope. Use `/assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true` or `/assistant quota @user clear` for narrow per-account overrides. It may propose commands or config changes, but it does not execute them unless a future execution path routes through the existing command, confirmation, permission, capability, management-mode, rate-limit, and audit checks.
 
 RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 

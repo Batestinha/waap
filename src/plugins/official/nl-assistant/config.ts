@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OPENAI_API_KEY_SETTING_KEY } from '../../../platform/settings';
 
 export const assistantQuotaConfigSchema = z.object({
   enabled: z.boolean().default(true),
@@ -18,7 +19,7 @@ export const assistantConfigSchema = z.object({
     provider: z.enum(['deterministic', 'openai']).default('deterministic'),
     name: z.string().min(1).max(120).default('deterministic-local'),
     reasoningEffort: z.enum(['minimal', 'low', 'medium', 'high']).default('medium'),
-    apiKeyEnv: z.string().min(1).max(120).default('OPENAI_API_KEY'),
+    credentialSetting: z.string().min(1).max(120).default(OPENAI_API_KEY_SETTING_KEY),
     endpoint: z.string().url().default('https://api.openai.com/v1/responses')
   }).default({}),
   maxQuestionLength: z.number().int().positive().max(4000).default(800),

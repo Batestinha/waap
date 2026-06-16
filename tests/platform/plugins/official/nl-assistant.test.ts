@@ -12,7 +12,7 @@ import { createAssistantHooks } from '../../../../src/plugins/official/nl-assist
 import {
   DEFAULT_OPENAI_ASSISTANT_MODEL,
   OpenAiAssistantModel,
-  createAssistantModel,
+  createAssistantModelWithApiKey,
   type AssistantModel
 } from '../../../../src/plugins/official/nl-assistant/model';
 import {
@@ -43,7 +43,7 @@ describe('official.nl-assistant', () => {
         provider: 'deterministic',
         name: 'deterministic-local',
         reasoningEffort: 'medium',
-        apiKeyEnv: 'OPENAI_API_KEY'
+        credentialSetting: 'openai.apiKey'
       },
       quota: {
         enabled: true,
@@ -399,24 +399,15 @@ describe('official.nl-assistant', () => {
     expect(result.pluginActions).toEqual([expect.objectContaining({ type: 'audit.record' })]);
   });
 
-  it('builds an OpenAI assistant model from scoped config', () => {
-    const previousKey = process.env.OPENAI_API_KEY;
-    const previousModel = process.env.OPENAI_ASSISTANT_MODEL;
-    process.env.OPENAI_API_KEY = 'test-key';
-    process.env.OPENAI_ASSISTANT_MODEL = 'gpt-custom';
-    try {
-      const model = createAssistantModel(parseAssistantConfig({
-        model: {
-          provider: 'openai'
-        }
-      }));
+  it('builds an OpenAI assistant model from scoped config and DB-backed key material', () => {
+    const model = createAssistantModelWithApiKey(parseAssistantConfig({
+      model: {
+        provider: 'openai'
+      }
+    }), 'test-key');
 
-      expect(model).toBeInstanceOf(OpenAiAssistantModel);
-      expect((model as OpenAiAssistantModel).model).toBe('gpt-custom');
-    } finally {
-      restoreEnv('OPENAI_API_KEY', previousKey);
-      restoreEnv('OPENAI_ASSISTANT_MODEL', previousModel);
-    }
+    expect(model).toBeInstanceOf(OpenAiAssistantModel);
+    expect((model as OpenAiAssistantModel).model).toBe(DEFAULT_OPENAI_ASSISTANT_MODEL);
   });
 
   it('sends structured context to the OpenAI Responses API and parses structured output', async () => {
@@ -747,14 +738,6 @@ function assistantContextForModel() {
       requiredBotCapabilities: []
     }]
   };
-}
-
-function restoreEnv(key: string, value: string | undefined): void {
-  if (value === undefined) {
-    delete process.env[key];
-  } else {
-    process.env[key] = value;
-  }
 }
 
 function capabilities(): GroupCapabilities {

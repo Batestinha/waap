@@ -140,6 +140,7 @@ export function resolveInstanceMetadata(input: {
 export function loadInstanceSettings(envMap: Record<string, string>, envPath: string): BotInstanceSettings {
   return {
     enableWhatsappRuntime: parseBoolean(envMap.ENABLE_WHATSAPP_RUNTIME, false),
+    startOnOperatorConsoleBoot: true,
     waLinkMethod: envMap.WA_LINK_METHOD === 'qr' ? 'qr' : 'pairing_code',
     waPairingPhoneNumber: envMap.WA_PAIRING_PHONE_NUMBER || '',
     waPairingCodeShowNotification: parseBoolean(envMap.WA_PAIRING_CODE_SHOW_NOTIFICATION, true),
@@ -177,6 +178,7 @@ export function normalizeSettings(input: unknown): Omit<BotInstanceSettings, 'en
   const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
   const settings = {
     enableWhatsappRuntime: Boolean(value.enableWhatsappRuntime),
+    startOnOperatorConsoleBoot: value.startOnOperatorConsoleBoot !== false,
     waLinkMethod: value.waLinkMethod === 'qr' ? 'qr' as const : 'pairing_code' as const,
     waPairingPhoneNumber: String(value.waPairingPhoneNumber || '').trim(),
     waPairingCodeShowNotification: value.waPairingCodeShowNotification !== false,

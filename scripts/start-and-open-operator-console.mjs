@@ -103,7 +103,7 @@ async function startOperatorConsole() {
   try {
     await runDockerCompose(['up', '-d', 'postgres', 'redis'], out);
     await runDockerCompose(['--profile', 'tools', 'run', '--rm', 'migrate'], out);
-    await runDockerCompose(['up', '-d', 'bot', 'operator-console'], out);
+    await runDockerCompose(['up', '-d', 'operator-console'], out);
     return { logPath: operatorConsoleLogPath };
   } finally {
     closeSync(out);
