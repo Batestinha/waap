@@ -336,6 +336,10 @@ input[type="checkbox"] {
   margin-top: 12px;
 }
 
+.group-actions {
+  margin: 0 0 12px;
+}
+
 .action-meta {
   display: flex;
   flex-wrap: wrap;
@@ -550,6 +554,12 @@ pre {
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.45;
+}
+
+.compact-pre {
+  min-height: 76px;
+  max-height: 260px;
+  margin-bottom: 14px;
 }
 
 .login-panel {

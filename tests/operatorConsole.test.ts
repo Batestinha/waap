@@ -382,6 +382,10 @@ describe('operator console', () => {
     expect(app).toContain('operatorConsoleActionForm');
     expect(app).toContain('action.apiPath');
     expect(app).toContain('operatorConsoleStatus');
+    expect(app).toContain('discoverGroupsButton');
+    expect(app).toContain('refreshContactsButton');
+    expect(app).toContain("runGroupsAction('group.discover')");
+    expect(app).toContain("runGroupsAction('account.refreshContacts')");
   });
 
   it('does not keep the legacy read-only plugins API route', async () => {

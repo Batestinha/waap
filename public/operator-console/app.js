@@ -7,7 +7,8 @@ const state = {
   authenticated: false,
   activeEnvFile: null,
   lastInstances: null,
-  pluginTab: 'discover'
+  pluginTab: 'discover',
+  groupsActionResult: '{}'
 };
 
 const nodes = {
@@ -259,7 +260,16 @@ async function renderRemoteAccess() {
 
 async function renderGroups() {
   const data = await api('/api/v1/groups');
-  nodes.content.innerHTML = panel('Groups', data.ok ? groupTable(data.groups) : `<p>${escapeHtml(data.filter)} is not a known filter.</p>`);
+  nodes.content.innerHTML = panel('Groups', `
+    <div class="actions group-actions">
+      <button id="discoverGroupsButton" type="button" class="primary" data-group-action="group.discover">Discover Groups</button>
+      <button id="refreshContactsButton" type="button" data-group-action="account.refreshContacts">Refresh Contacts</button>
+    </div>
+    <pre id="groupsActionResult" class="compact-pre">${escapeHtml(state.groupsActionResult)}</pre>
+    ${data.ok ? groupTable(data.groups) : `<p>${escapeHtml(data.filter)} is not a known filter.</p>`}
+  `);
+  document.getElementById('discoverGroupsButton').addEventListener('click', () => runGroupsAction('group.discover'));
+  document.getElementById('refreshContactsButton').addEventListener('click', () => runGroupsAction('account.refreshContacts'));
 }
 
 async function renderScopes() {
@@ -755,6 +765,45 @@ async function runOperatorConsoleAction(event) {
   const result = await api(action.apiPath, { method: action.method || 'POST', body });
   document.getElementById('operatorConsoleActionResult').textContent = JSON.stringify(result, null, 2);
   toast('Operator-console action completed.');
+}
+
+async function runGroupsAction(actionId) {
+  const resultNode = document.getElementById('groupsActionResult');
+  const buttons = [...document.querySelectorAll('[data-group-action]')];
+  const runningResult = JSON.stringify({ actionId, status: 'running' }, null, 2);
+  state.groupsActionResult = runningResult;
+  resultNode.textContent = runningResult;
+  buttons.forEach((button) => {
+    button.disabled = true;
+  });
+
+  try {
+    const result = await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
+      method: 'POST',
+      body: {}
+    });
+    state.groupsActionResult = JSON.stringify(result, null, 2);
+    toast(groupsActionToast(actionId, result));
+    await renderGroups();
+  } catch (error) {
+    state.groupsActionResult = JSON.stringify({ ok: false, actionId, error: error.message }, null, 2);
+    resultNode.textContent = state.groupsActionResult;
+    toast(error.message);
+  } finally {
+    document.querySelectorAll('[data-group-action]').forEach((button) => {
+      button.disabled = false;
+    });
+  }
+}
+
+function groupsActionToast(actionId, result) {
+  if (actionId === 'group.discover' && Array.isArray(result?.result)) {
+    return `Discovered ${result.result.length} groups.`;
+  }
+  if (actionId === 'account.refreshContacts' && Number.isFinite(result?.result?.count)) {
+    return `Refreshed ${result.result.count} contacts.`;
+  }
+  return 'Groups action completed.';
 }
 
 function commandTable(rows) {
