@@ -78,7 +78,7 @@ async function main(): Promise<void> {
   }
   const router = new CommandRouter(new CommandGuard(prisma, config.BOT_INSTANCE_ID), new PrismaAuditLogger(), true, i18n);
   const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n);
-  const subownerManager = new SubownerManager();
+  const subownerManager = new SubownerManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
   const accountManager = new AccountManager(prisma, config.BOT_INSTANCE_ID);
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);

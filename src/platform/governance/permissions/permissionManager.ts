@@ -373,7 +373,13 @@ export class PermissionManager {
     const [identity, scope] = await Promise.all([
       this.db.waIdentity.findUnique({
         where: { id: identityBase.id },
-        include: { aliases: { select: { wid: true } }, subowner: true }
+        include: {
+          aliases: { select: { wid: true } },
+          subowners: {
+            where: { botInstanceId: this.botInstanceId },
+            take: 1
+          }
+        }
       }),
       scopeId
         ? this.findOwnedScopeById(scopeId)
@@ -393,6 +399,7 @@ export class PermissionManager {
         where: {
           identityId: identity.id,
           scopeId: scope.id,
+          scope: { botInstanceId: this.botInstanceId },
           revokedAt: null,
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
         },
@@ -410,6 +417,7 @@ export class PermissionManager {
         where: {
           identityId: identity.id,
           scopeId: scope.id,
+          scope: { botInstanceId: this.botInstanceId },
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
         },
         include: { permission: true }
@@ -424,6 +432,7 @@ export class PermissionManager {
       }),
       this.db.identityAccessRecord.findFirst({
         where: {
+          botInstanceId: this.botInstanceId,
           identityId: identity.id,
           active: true,
           plane: KnownAccessPlane.BOT_ADMIN,
@@ -461,7 +470,7 @@ export class PermissionManager {
       ...overrideDenies
     ]).sort();
     const actorIsOwner = Boolean(ownerBinding);
-    const actorIsSubowner = identity.subowner?.status === 'ACTIVE';
+    const actorIsSubowner = activeSubownerStatus(identity) === 'ACTIVE';
     const actorHasBotAdminAccessPlane = Boolean(botAdminAccessRecord);
     const broadAllow = actorIsOwner || actorIsSubowner || actorHasBotAdminAccessPlane;
     const effectiveAllows: string[] = [];
@@ -770,4 +779,12 @@ function comparePermissionOverrides(left: PermissionOverrideSummary, right: Perm
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+function activeSubownerStatus(identity: unknown): string | undefined {
+  const shaped = identity as {
+    subowner?: { status?: string } | null;
+    subowners?: Array<{ status?: string }>;
+  } | null | undefined;
+  return shaped?.subowners?.[0]?.status ?? shaped?.subowner?.status;
 }

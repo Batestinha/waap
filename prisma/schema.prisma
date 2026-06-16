@@ -158,6 +158,10 @@ model BotInstance {
   runtimeSettings RuntimeSetting[]
   scopes      Scope[]
   groups      GroupRegistry[]
+  ownerOtpSessions OwnerOtpSession[]
+  ownerOnboardingBlocks OwnerOnboardingBlock[]
+  subowners   Subowner[]
+  accessRecords IdentityAccessRecord[]
 }
 
 model BotInstanceConfig {
@@ -205,7 +209,7 @@ model WaIdentity {
   firstSeenAt              DateTime             @default(now())
   lastSeenAt               DateTime             @default(now())
   aliases                  WaIdentityAlias[]
-  subowner                 Subowner?
+  subowners                Subowner[]
   subownersGranted         Subowner[]           @relation("SubownerGrantedBy")
   otpTokensCreated         OtpToken[]           @relation("OtpCreatedBy")
   otpTokensClaimed         OtpToken[]           @relation("OtpClaimedBy")
@@ -254,6 +258,7 @@ model WaContactSnapshot {
 
 model OwnerOtpSession {
   id                  String                @id @default(cuid())
+  botInstanceId       String
   requesterIdentityId String
   status              OwnerOtpSessionStatus @default(ACTIVE)
   purpose             OtpPurpose
@@ -264,26 +269,34 @@ model OwnerOtpSession {
   acceptedAt          DateTime?
   completedAt         DateTime?
   createdAt           DateTime              @default(now())
+  botInstance         BotInstance           @relation(fields: [botInstanceId], references: [id], onDelete: Cascade)
   requester           WaIdentity            @relation(fields: [requesterIdentityId], references: [id], onDelete: Cascade)
   onboardingBlocks    OwnerOnboardingBlock[]
 
+  @@index([botInstanceId])
+  @@index([botInstanceId, requesterIdentityId, status, expiresAt])
+  @@index([botInstanceId, status, expiresAt])
   @@index([requesterIdentityId, status, expiresAt])
   @@index([status, expiresAt])
 }
 
 model OwnerOnboardingBlock {
   id                  String           @id @default(cuid())
-  identityId          String           @unique
+  botInstanceId       String
+  identityId          String
   blockedByIdentityId String?
   sessionId           String?
   reason              String?
   active              Boolean          @default(true)
   createdAt           DateTime         @default(now())
   updatedAt           DateTime         @updatedAt
+  botInstance         BotInstance      @relation(fields: [botInstanceId], references: [id], onDelete: Cascade)
   identity            WaIdentity       @relation("OwnerOnboardingBlocked", fields: [identityId], references: [id], onDelete: Cascade)
   blockedBy           WaIdentity?      @relation("OwnerOnboardingBlockedBy", fields: [blockedByIdentityId], references: [id], onDelete: SetNull)
   session             OwnerOtpSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
 
+  @@unique([botInstanceId, identityId])
+  @@index([botInstanceId, active, createdAt])
   @@index([active, createdAt])
   @@index([blockedByIdentityId])
   @@index([sessionId])
@@ -291,14 +304,19 @@ model OwnerOnboardingBlock {
 
 model Subowner {
   id                  String         @id @default(cuid())
-  identityId          String         @unique
+  botInstanceId       String
+  identityId          String
   grantedByIdentityId String?
   status              SubownerStatus @default(ACTIVE)
   createdAt           DateTime       @default(now())
   revokedAt           DateTime?
+  botInstance         BotInstance    @relation(fields: [botInstanceId], references: [id], onDelete: Cascade)
   identity            WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
   grantedBy           WaIdentity?    @relation("SubownerGrantedBy", fields: [grantedByIdentityId], references: [id], onDelete: SetNull)
 
+  @@unique([botInstanceId, identityId])
+  @@index([botInstanceId, status])
+  @@index([botInstanceId, createdAt])
   @@index([status])
   @@index([createdAt])
 }
@@ -410,6 +428,7 @@ model CommunityInheritancePolicy {
 
 model IdentityAccessRecord {
   id          String                @id @default(cuid())
+  botInstanceId String
   identityId  String
   plane       KnownAccessPlane
   sourceKind  KnownAccessSourceKind
@@ -419,10 +438,16 @@ model IdentityAccessRecord {
   active      Boolean               @default(true)
   firstSeenAt DateTime              @default(now())
   lastSeenAt  DateTime              @default(now())
+  botInstance BotInstance           @relation(fields: [botInstanceId], references: [id], onDelete: Cascade)
   identity    WaIdentity            @relation(fields: [identityId], references: [id], onDelete: Cascade)
   scope       Scope?                @relation(fields: [scopeId], references: [id], onDelete: SetNull)
   group       GroupRegistry?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
+  @@index([botInstanceId])
+  @@index([botInstanceId, identityId, plane, active])
+  @@index([botInstanceId, scopeId, plane, active])
+  @@index([botInstanceId, groupId, plane, active])
+  @@index([botInstanceId, sourceKind, active])
   @@index([identityId, plane, active])
   @@index([scopeId, plane, active])
   @@index([groupId, plane, active])

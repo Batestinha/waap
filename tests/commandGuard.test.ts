@@ -99,6 +99,7 @@ describe('CommandGuard permission authorization', () => {
 
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith({
       where: {
+        botInstanceId: 'local-dev',
         identityId: 'identity-admin',
         active: true,
         AND: [{ OR: [{ scopeId: 'scope-global' }, { scopeId: null }] }]

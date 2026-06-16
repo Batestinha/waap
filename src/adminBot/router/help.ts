@@ -173,7 +173,7 @@ class HelpCommand {
     this.db = options.db ?? prisma;
     this.botInstanceId = resolveBotInstanceId(options.botInstanceId);
     this.access = options.access ?? new IdentityAccessService(this.db, this.botInstanceId);
-    this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access);
+    this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access, undefined, this.botInstanceId);
   }
 
   async handle(context: CommandContext): Promise<CommandResult> {
@@ -296,9 +296,14 @@ class HelpCommand {
           { aliases: { some: { wid: { in: aliases } } } }
         ]
       },
-      include: { subowner: true }
+      include: {
+        subowners: {
+          where: { botInstanceId: this.botInstanceId },
+          take: 1
+        }
+      }
     });
-    if (identity?.subowner?.status === 'ACTIVE') {
+    if (activeSubownerStatus(identity) === 'ACTIVE') {
       principals.add('active_subowner');
     }
     return [...principals];
@@ -320,4 +325,12 @@ function classificationRank(classification: KnownAccountClassification): number 
     return 1;
   }
   return 0;
+}
+
+function activeSubownerStatus(identity: unknown): string | undefined {
+  const shaped = identity as {
+    subowner?: { status?: string } | null;
+    subowners?: Array<{ status?: string }>;
+  } | null | undefined;
+  return shaped?.subowners?.[0]?.status ?? shaped?.subowner?.status;
 }

@@ -27,6 +27,7 @@ interface FakeIdentityAlias {
 
 interface FakeOwnerOtpSession {
   id: string;
+  botInstanceId?: string;
   requesterIdentityId: string;
   status: OwnerOtpSessionStatus;
   purpose: OtpPurpose;
@@ -42,6 +43,7 @@ interface FakeOwnerOtpSession {
 
 interface FakeOwnerOnboardingBlock {
   id: string;
+  botInstanceId?: string;
   identityId: string;
   blockedByIdentityId: string | null;
   sessionId: string | null;
@@ -53,6 +55,7 @@ interface FakeOwnerOnboardingBlock {
 }
 
 interface FakeSubowner {
+  botInstanceId?: string;
   identityId: string;
   grantedByIdentityId: string | null;
   status: 'ACTIVE' | 'REVOKED';
@@ -223,7 +226,7 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.auditRecords).toEqual(expect.arrayContaining([
       expect.objectContaining({
         action: 'owner.new_owner_session.accepted',
-        metadataJson: { directGrant: true }
+        metadataJson: expect.objectContaining({ botInstanceId: 'test-bot', directGrant: true })
       })
     ]));
 
@@ -334,6 +337,7 @@ function createOwnerManagerFixture() {
   function addSubowner(wid: string): FakeSubowner {
     const identity = ensureIdentity(wid);
     const subowner = {
+      botInstanceId: 'test-bot',
       identityId: identity.id,
       grantedByIdentityId: null,
       status: 'ACTIVE' as const,
@@ -365,6 +369,10 @@ function createOwnerManagerFixture() {
       return false;
     }
     return true;
+  }
+
+  function identityIdFromCompositeWhere(where: any): string | undefined {
+    return where?.botInstanceId_identityId?.identityId ?? where?.identityId;
   }
 
   const db: any = {
@@ -442,6 +450,7 @@ function createOwnerManagerFixture() {
       create: async (args: any) => {
         const session: FakeOwnerOtpSession = {
           id: `session-${sessionSequence}`,
+          botInstanceId: args.data.botInstanceId,
           requesterIdentityId: args.data.requesterIdentityId,
           status: OwnerOtpSessionStatus.ACTIVE,
           purpose: args.data.purpose,
@@ -505,13 +514,15 @@ function createOwnerManagerFixture() {
         };
       },
       upsert: async (args: any) => {
-        const existing = blocks.find((row) => row.identityId === args.where.identityId);
+        const identityId = identityIdFromCompositeWhere(args.where);
+        const existing = blocks.find((row) => row.identityId === identityId);
         if (existing) {
           Object.assign(existing, args.update, { updatedAt: new Date() });
           return existing;
         }
         const block = {
           id: `block-${blockSequence}`,
+          botInstanceId: args.create.botInstanceId,
           identityId: args.create.identityId,
           blockedByIdentityId: args.create.blockedByIdentityId ?? null,
           sessionId: args.create.sessionId ?? null,
@@ -525,9 +536,10 @@ function createOwnerManagerFixture() {
         return block;
       },
       update: async (args: any) => {
-        const block = blocks.find((row) => row.identityId === args.where.identityId);
+        const identityId = identityIdFromCompositeWhere(args.where);
+        const block = blocks.find((row) => row.identityId === identityId);
         if (!block) {
-          throw new Error(`Missing fake block for ${args.where.identityId}`);
+          throw new Error(`Missing fake block for ${identityId}`);
         }
         Object.assign(block, args.data, { updatedAt: new Date() });
         return block;
@@ -535,20 +547,26 @@ function createOwnerManagerFixture() {
       findMany: async () => []
     },
     subowner: {
+      findUnique: async (args: any) => {
+        const identityId = identityIdFromCompositeWhere(args.where);
+        return subowners.find((row) => row.identityId === identityId) ?? null;
+      },
       findMany: async (args: any) => subowners
         .filter((subowner) => !args.where?.status || subowner.status === args.where.status)
         .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime()),
       upsert: async (args: any) => {
-        const identity = identities.find((row) => row.id === args.where.identityId);
+        const identityId = identityIdFromCompositeWhere(args.where);
+        const identity = identities.find((row) => row.id === identityId);
         if (!identity) {
-          throw new Error(`Missing fake identity ${args.where.identityId}`);
+          throw new Error(`Missing fake identity ${identityId}`);
         }
-        const existing = subowners.find((row) => row.identityId === args.where.identityId);
+        const existing = subowners.find((row) => row.identityId === identityId);
         if (existing) {
           Object.assign(existing, args.update, { identity });
           return existing;
         }
         const subowner = {
+          botInstanceId: args.create.botInstanceId,
           identityId: args.create.identityId,
           grantedByIdentityId: args.create.grantedByIdentityId ?? null,
           status: args.create.status ?? 'ACTIVE',
@@ -560,9 +578,10 @@ function createOwnerManagerFixture() {
         return subowner;
       },
       update: async (args: any) => {
-        const subowner = subowners.find((row) => row.identityId === args.where.identityId);
+        const identityId = identityIdFromCompositeWhere(args.where);
+        const subowner = subowners.find((row) => row.identityId === identityId);
         if (!subowner) {
-          throw new Error(`Missing fake subowner ${args.where.identityId}`);
+          throw new Error(`Missing fake subowner ${identityId}`);
         }
         Object.assign(subowner, args.data);
         return subowner;

@@ -104,7 +104,13 @@ export class PolicyEngine {
     const actor = actorBase
       ? await this.db.waIdentity.findUnique({
           where: { id: actorBase.id },
-          include: { subowner: true, aliases: true }
+          include: {
+            subowners: {
+              where: { botInstanceId: this.botInstanceId },
+              take: 1
+            },
+            aliases: true
+          }
         })
       : null;
 
@@ -127,8 +133,12 @@ export class PolicyEngine {
 
     const [pluginInstance, overrides, assignments, target, ownerBinding] = await Promise.all([
       input.pluginId
-        ? this.db.pluginInstance.findUnique({
-            where: { pluginId_scopeId: { pluginId: input.pluginId, scopeId: input.scopeId } }
+        ? this.db.pluginInstance.findFirst({
+            where: {
+              pluginId: input.pluginId,
+              scopeId: input.scopeId,
+              scope: { botInstanceId: this.botInstanceId }
+            }
           })
         : Promise.resolve(null),
       actor
@@ -136,6 +146,7 @@ export class PolicyEngine {
             where: {
               identityId: actor.id,
               scopeId: input.scopeId,
+              scope: { botInstanceId: this.botInstanceId },
               permissionId: permission.id,
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
             }
@@ -146,6 +157,7 @@ export class PolicyEngine {
             where: {
               identityId: actor.id,
               scopeId: input.scopeId,
+              scope: { botInstanceId: this.botInstanceId },
               revokedAt: null,
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
             },
@@ -164,10 +176,14 @@ export class PolicyEngine {
         ? this.db.waIdentity.findUnique({
             where: { id: targetBase.id },
             include: {
-              subowner: true,
+              subowners: {
+                where: { botInstanceId: this.botInstanceId },
+                take: 1
+              },
               roleAssignments: {
                 where: {
                   scopeId: input.scopeId,
+                  scope: { botInstanceId: this.botInstanceId },
                   revokedAt: null,
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
                 },
@@ -188,7 +204,7 @@ export class PolicyEngine {
       botCapabilityOk: input.botCapabilityOk,
       actorRoles: assignments.map((assignment) => assignment.role.name),
       actorIsOwner: Boolean(ownerBinding),
-      actorIsSubowner: actor?.subowner?.status === 'ACTIVE',
+      actorIsSubowner: activeSubownerStatus(actor) === 'ACTIVE',
       actorHasBotAdminAccessPlane,
       actorPermissionEffects: overrides.map((override) => override.effect),
       rolePermissionEffects: assignments.flatMap((assignment) =>
@@ -196,11 +212,19 @@ export class PolicyEngine {
       ),
       targetWid: input.targetWid,
       targetRoles: target?.roleAssignments.map((assignment) => assignment.role.name),
-      targetIsSubowner: target?.subowner?.status === 'ACTIVE'
+      targetIsSubowner: activeSubownerStatus(target) === 'ACTIVE'
     });
   }
 }
 
 function unique(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
+}
+
+function activeSubownerStatus(identity: unknown): string | undefined {
+  const shaped = identity as {
+    subowner?: { status?: string } | null;
+    subowners?: Array<{ status?: string }>;
+  } | null | undefined;
+  return shaped?.subowners?.[0]?.status ?? shaped?.subowner?.status;
 }

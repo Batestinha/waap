@@ -222,7 +222,7 @@ export class OperatorConsoleOperationsService {
     this.scopes = new ScopeManager(db, config.BOT_INSTANCE_ID);
     this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
     this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({ db }));
-    this.subownerManager = new SubownerManager(db);
+    this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
     this.accountManager = new AccountManager(db, config.BOT_INSTANCE_ID);
     this.audit = new AuditService(db);
     this.ops = new OpsService(db, config.BOT_INSTANCE_ID);
@@ -959,7 +959,7 @@ export class OperatorConsoleOperationsService {
 
     registerHelpCommand(router, { db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID });
     registerOwnerCommands(router, ownerManager, decisionPollManager, async () => false);
-    registerSubownerCommands(router, new SubownerManager(this.db));
+    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_INSTANCE_ID));
     registerAccountCommands(router, new AccountManager(this.db, this.config.BOT_INSTANCE_ID));
     registerPermissionCommands(router, permissionManager);
     registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_INSTANCE_ID));

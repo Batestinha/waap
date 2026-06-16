@@ -4,6 +4,7 @@ import type { TransportAdapter } from '../../transport/transportTypes';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { IdentityAccessService, type AccessPlane } from './accessPlanes';
 import { ContactCacheService } from './contactCache';
+import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
 export type KnownAccountType = 'bot_admin' | 'bot_group' | 'bot_contact';
 
@@ -20,9 +21,10 @@ export class KnownAccountService {
   constructor(
     private readonly db: PrismaClient = prisma,
     access?: IdentityAccessService,
-    private readonly contacts: ContactCacheService = new ContactCacheService(db)
+    private readonly contacts: ContactCacheService = new ContactCacheService(db),
+    private readonly botInstanceId: string = resolveBotInstanceId()
   ) {
-    this.access = access ?? new IdentityAccessService(db);
+    this.access = access ?? new IdentityAccessService(db, botInstanceId);
     this.identityResolver = new IdentityResolver(db);
   }
 
@@ -66,6 +68,7 @@ export class KnownAccountService {
     return Boolean(
       await this.db.identityAccessRecord.findFirst({
         where: {
+          botInstanceId: this.botInstanceId,
           identityId: identity.id,
           active: true,
           sourceKind: {

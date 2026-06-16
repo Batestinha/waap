@@ -5,6 +5,7 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { IdentityResolver } from '../../identity/identityResolver';
+import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
 export interface RevokeSubownerResult {
   ok: boolean;
@@ -18,22 +19,27 @@ export class SubownerManager {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly audit: AuditLogger = new PrismaAuditLogger(db)
+    private readonly audit: AuditLogger = new PrismaAuditLogger(db),
+    private readonly botInstanceId: string = resolveBotInstanceId()
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db);
+    this.access = new IdentityAccessService(db, botInstanceId);
   }
 
   async isActiveSubowner(wid: string): Promise<boolean> {
     const identityBase = await this.identityResolver.findByWid(wid);
-    const identity = identityBase
-      ? await this.db.waIdentity.findUnique({
-          where: { id: identityBase.id },
-          include: { subowner: true }
+    const subowner = identityBase
+      ? await this.db.subowner.findUnique({
+          where: {
+            botInstanceId_identityId: {
+              botInstanceId: this.botInstanceId,
+              identityId: identityBase.id
+            }
+          }
         })
       : null;
-    return identity?.subowner?.status === 'ACTIVE';
+    return subowner?.status === 'ACTIVE';
   }
 
   async assertSubowner(wid: string): Promise<void> {
@@ -44,7 +50,7 @@ export class SubownerManager {
 
   async listSubowners(): Promise<Array<{ wid: string; displayName: string | null; createdAt: Date }>> {
     const rows = await this.db.subowner.findMany({
-      where: { status: 'ACTIVE' },
+      where: { botInstanceId: this.botInstanceId, status: 'ACTIVE' },
       include: { identity: true },
       orderBy: { createdAt: 'asc' }
     });
@@ -59,18 +65,24 @@ export class SubownerManager {
     await this.assertSubowner(revokerWid);
     const revoker = await this.identities.ensureIdentity(revokerWid);
     const targetBase = await this.identityResolver.findByWid(targetWid);
-    const target = targetBase
-      ? await this.db.waIdentity.findUnique({
-          where: { id: targetBase.id },
-          include: { subowner: true }
+    const targetSubowner = targetBase
+      ? await this.db.subowner.findUnique({
+          where: {
+            botInstanceId_identityId: {
+              botInstanceId: this.botInstanceId,
+              identityId: targetBase.id
+            }
+          }
         })
       : null;
 
-    if (!target?.subowner || target.subowner.status !== 'ACTIVE') {
+    if (!targetBase || targetSubowner?.status !== 'ACTIVE') {
       return { ok: false, reason: 'Target is not an active subowner.' };
     }
 
-    const activeCount = await this.db.subowner.count({ where: { status: 'ACTIVE' } });
+    const activeCount = await this.db.subowner.count({
+      where: { botInstanceId: this.botInstanceId, status: 'ACTIVE' }
+    });
     const isSelf = await this.identityResolver.matches(revokerWid, targetWid);
     if (isSelf && activeCount > 1) {
       return { ok: false, reason: 'A subowner cannot revoke themselves while other subowners exist.' };
@@ -81,7 +93,12 @@ export class SubownerManager {
 
     // TODO: Require quorum-based revocation for high-risk deployments.
     await this.db.subowner.update({
-      where: { identityId: target.id },
+      where: {
+        botInstanceId_identityId: {
+          botInstanceId: this.botInstanceId,
+          identityId: targetBase.id
+        }
+      },
       data: {
         status: 'REVOKED',
         revokedAt: new Date()
@@ -91,7 +108,8 @@ export class SubownerManager {
     await this.audit.record({
       actorIdentityId: revoker.id,
       action: 'subowner.revoked',
-      targetJson: { targetWid }
+      targetJson: { targetWid },
+      metadataJson: { botInstanceId: this.botInstanceId }
     });
 
     return { ok: true };

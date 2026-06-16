@@ -243,7 +243,7 @@ export class CommandGuard {
       }
       case 'active_subowner': {
         const identity = await this.findActorIdentityForPrincipal(actorWids);
-        return identity?.subowner?.status === SubownerStatus.ACTIVE;
+        return activeSubownerStatus(identity) === SubownerStatus.ACTIVE;
       }
     }
   }
@@ -256,7 +256,13 @@ export class CommandGuard {
           { aliases: { some: { wid: { in: actorWids } } } }
         ]
       },
-      include: { aliases: true, subowner: true }
+      include: {
+        aliases: true,
+        subowners: {
+          where: { botInstanceId: this.botInstanceId },
+          take: 1
+        }
+      }
     });
   }
 
@@ -330,4 +336,12 @@ function capabilityIsAvailable(capabilities: GroupCapabilities | undefined, capa
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+function activeSubownerStatus(identity: unknown): string | undefined {
+  const shaped = identity as {
+    subowner?: { status?: string } | null;
+    subowners?: Array<{ status?: string }>;
+  } | null | undefined;
+  return shaped?.subowners?.[0]?.status ?? shaped?.subowner?.status;
 }
