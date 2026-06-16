@@ -52,8 +52,10 @@ import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import { prisma } from '../../platform/db/prisma';
 import { I18nService, registerLanguageCommands } from '../../platform/i18n';
 import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
+import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
 
 async function main(): Promise<void> {
+  assertContainerRuntime('Bot instance runtime', 'docker compose up bot operator-console');
   const config = await loadConfigWithDbOverrides();
   const transport: TransportAdapter = config.ENABLE_WHATSAPP_RUNTIME
     ? new WhatsappWebJsAdapter(config)

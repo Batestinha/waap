@@ -11,10 +11,12 @@ import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { loadSelectedEnv, readEnvMap, resolveEnvPath, resolveInstanceMetadata, safeFileComponent } from './envFile';
 import { sendSignalToPid } from './processUtils';
 import { prisma } from '../db/prisma';
+import { assertContainerRuntime } from '../runtime/containerRuntime';
 
 async function main(): Promise<void> {
   const repoRoot = process.cwd();
   loadSelectedEnv(repoRoot, process.env);
+  assertContainerRuntime('Operator console', 'docker compose up bot operator-console');
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
   const auth = new OperatorConsoleAuth(config);
   const instances = new OperatorConsoleInstanceService(config);

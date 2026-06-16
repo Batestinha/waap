@@ -31,47 +31,43 @@ The repository has a deliberate split:
 
 Plugins export a `BotPlugin` with a manifest, optional command registration, and optional runtime event hooks. Bundled first-party plugins are assembled in `src/platform/pluginRuntime/registry.ts` from `src/plugins/official`; installed runtime plugins are discovered from persisted `PluginInstallation` records after package and trust checks. See `docs/plugin-runtime-v0.2.md` for the event/action/job model, `docs/plugin-store.md` for the local operator-console plugin store, and `docs/official-plugins.md` for the bundled moderation, onboarding, scheduler, insights, and natural-language assistant plugins.
 
-## Clean Setup
+## Required Docker Setup
 
 ```bash
 git clone <repo-url>
 cd whatsapp-bot-platform
-cp .env.example .env
-docker compose up -d postgres redis
-npm install
-npm run prisma:generate
-npm run prisma:migrate:dev
-npm test
-npm run typecheck
-npm run dev
-```
-
-`npm install` skips Puppeteer browser download through `.npmrc`. For real WhatsApp runtime, provide a compatible browser environment for `whatsapp-web.js`.
-
-## Docker Setup
-
-For Docker-based local deployment, copy the Docker env template, edit secrets, run migrations, and start the bot plus operator console:
-
-```bash
 cp .env.docker.example .env.docker
+# Edit secrets, OPERATOR_CONSOLE_ADMIN_TOKEN, BOT_INTERNAL_ADMIN_TOKEN, and WA_PAIRING_PHONE_NUMBER when enabling WhatsApp.
 docker compose build
 docker compose --profile tools run --rm migrate
 docker compose up bot operator-console
 ```
 
-The app image installs Debian Chromium for `whatsapp-web.js` and persists WhatsApp auth, media, plugins, logs, temp files, and backups in named Docker volumes. See `docs/docker.md` for runtime, worker, migration, and real WhatsApp linking details.
+Docker is the required runtime boundary for the bot, operator console, and standalone worker. Direct host starts such as `npm run dev`, `npm run operator-console`, and `npm run worker` are intentionally blocked. The app image installs Debian Chromium for `whatsapp-web.js` and persists WhatsApp auth, media, plugins, logs, temp files, and backups in named Docker volumes.
+
+Run validation and one-off app commands inside the image:
+
+```bash
+docker compose run --rm bot npm test
+docker compose run --rm bot npm run typecheck
+docker compose run --rm bot npm run audit:export -- --since 2026-06-01
+```
+
+See `docs/docker.md` for runtime, worker, migration, and real WhatsApp linking details.
 
 ## Configuration
 
-`.env` is a compatibility and local-development bootstrap file. It is still loaded at process start, but it should hold only values that must exist before the platform can read the database or start a process: database and Redis URLs, selected `BOT_INSTANCE_ID`, selected `BOT_ENV_FILE`, HTTP bind/bridge values, WhatsApp auth bootstrap, secret-provider bootstrap, plugin package paths/trust bootstrap, and operator-console bind/auth bootstrap.
+`.env.docker` is the supported runtime bootstrap file. It is loaded by Docker Compose and should hold only values that must exist before the platform can read the database or start a process: database and Redis URLs, selected `BOT_INSTANCE_ID`, HTTP bind/bridge values, WhatsApp auth bootstrap, secret-provider bootstrap, plugin package paths/trust bootstrap, and operator-console bind/auth bootstrap.
+
+`.env` remains a compatibility template for tests and legacy one-off host tooling, but it is not a supported way to run the bot, operator console, or worker.
 
 Runtime policy belongs in the database and can be edited without a platform reboot where the setting is marked `no restart`. Bot-instance bootstrap values are imported into `BotInstanceConfig` and take effect after a bot instance restart. Platform bootstrap values still require a platform/operator-console restart. To seed the database from an existing local env file without printing secret values, run:
 
 ```bash
-npm run config:import-env
+docker compose run --rm bot npm run config:import-env
 ```
 
-Required bootstrap values are documented in `.env.example`: database, Redis, bot instance ID, WhatsApp auth strategy, local auth path, WhatsApp link method, app base URL, local secret encryption key, media storage directory, log level, and `ENABLE_WHATSAPP_RUNTIME`.
+Required bootstrap values are documented in `.env.docker.example`: database, Redis, bot instance ID, WhatsApp auth strategy, local auth path, WhatsApp link method, app base URL, local secret encryption key, media storage directory, log level, and `ENABLE_WHATSAPP_RUNTIME`.
 
 Mock transport is the default:
 
@@ -84,7 +80,7 @@ Real WhatsApp runtime:
 ```env
 ENABLE_WHATSAPP_RUNTIME=true
 WA_AUTH_STRATEGY=local
-WA_LOCAL_AUTH_PATH=.wwebjs_auth
+WA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth
 WA_LINK_METHOD=pairing_code
 WA_PAIRING_PHONE_NUMBER="+1 202 555 0108"
 ```
@@ -93,27 +89,21 @@ On startup the app requests a WhatsApp pairing code by default. `WA_PAIRING_PHON
 
 For deployments that need `whatsapp-web.js` RemoteAuth, set `WA_AUTH_STRATEGY=remote` and provide `WA_REMOTE_AUTH_STORE_MODULE` as a CommonJS module path that exports a RemoteAuth-compatible store, either as `module.exports`, `exports.store`, or `exports.default`. The platform loads the store inside the WhatsApp adapter boundary and passes it to `RemoteAuth` with `WA_REMOTE_AUTH_BACKUP_INTERVAL_MS`.
 
-For the local operator console, run:
+The operator console is started by Compose:
 
 ```bash
-npm run operator-console
+docker compose up bot operator-console
 ```
 
-To start the operator console service if needed and open the UI, use the root shortcut:
+The operator console opens at `http://localhost:3100/` by default and provides instance management, Remote Access configuration, runtime settings, logs, group/scope inspection and writes, plugin/package state and lifecycle, permissions inventory and writes, audit, outbox retry, language-pack state and lifecycle, owner/subowner/account administration, command inventory with console parity status, and archived chat search/policy controls. The Commands page includes a generic action runner for registered operator-console actions, while primary workflows use dedicated buttons and forms. The Plugins page has Discover, Installed, Scopes, Registries, and Advanced tabs for the local plugin store. Docker Compose owns long-running process lifecycle; use Compose to start, stop, rebuild, or restart bot, operator-console, and worker services.
+
+Select a per-instance env file by changing the Compose `env_file` or by exporting `BOT_ENV_FILE` for one-off container commands, for example:
 
 ```bash
-./start-and-open-operator-console
+BOT_ENV_FILE=.env.bot-a docker compose run --rm bot npm run config:import-env
 ```
 
-The operator console opens `http://127.0.0.1:3100/` by default and provides instance management, Remote Access configuration, runtime settings, process start/stop, logs, group/scope inspection and writes, plugin/package state and lifecycle, permissions inventory and writes, audit, outbox retry, language-pack state and lifecycle, owner/subowner/account administration, command inventory with console parity status, and archived chat search/policy controls. The Commands page includes a generic action runner for registered operator-console actions, while primary workflows use dedicated buttons and forms. The Plugins page has Discover, Installed, Scopes, Registries, and Advanced tabs for the local plugin store. Process control writes bootstrap settings to the selected env file, applies committed Prisma migrations with `npm run prisma:migrate`, and starts the bot with the same `tsx src/runtime/botInstance/main.ts` entrypoint used by `npm run dev`.
-
-Select a per-instance env file with `BOT_ENV_FILE`, for example:
-
-```bash
-BOT_ENV_FILE=.env.bot-a npm run operator-console:open
-```
-
-If `BOT_ENV_FILE` is not set, `.env` is used. `OPERATOR_CONSOLE_PORT` and `OPERATOR_CONSOLE_HOST` may be set in the selected env file, shell environment, or the Remote Access page, so multiple local consoles can run side by side when each instance has a distinct console port and `APP_PORT`. Operator-console-managed bot logs default to `logs/<BOT_INSTANCE_ID>-bot-instance.log`, and managed bot processes are tracked with `tmp/<BOT_INSTANCE_ID>.pid`. Before starting a bot, the console refuses duplicates when that PID is already alive or when the configured `APP_PORT` already responds on `/health`. Legacy `PANEL_*` env keys are still read as a transition fallback, but new writes use `OPERATOR_CONSOLE_*`.
+`OPERATOR_CONSOLE_PORT` and `OPERATOR_CONSOLE_HOST` may be set in `.env.docker`, the container environment, or the Remote Access page, so multiple local Compose projects can run side by side when each instance has distinct published ports and `APP_PORT`. Legacy `PANEL_*` env keys are still read as a transition fallback, but new writes use `OPERATOR_CONSOLE_*`.
 
 Operator-console actions that need live WhatsApp state are forwarded to the running bot over the bot app's internal runtime bridge at `APP_BASE_URL`. When `BOT_INTERNAL_ADMIN_TOKEN` is set, the bridge requires the same value in an internal header. When it is unset, the bridge accepts loopback callers only. Set `APP_BASE_URL` to a loopback or private-network URL reachable from the operator console process, and set `BOT_INTERNAL_ADMIN_TOKEN` when the bot app is reachable from anything other than local loopback.
 
@@ -168,7 +158,7 @@ The local/private operator console is the preferred plugin-store UI. It can disc
 
 `/pm grant`, `/pm revoke`, and `/pm who-can` accept an explicit scope id or `--scope scopeId`; `/pm why` and `/pm simulate` accept `--scope scopeId`. `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
 
-`/audit recent`, `/audit search`, and `/audit show` are private, bounded, sanitized audit inspection commands. Bulk export stays operator-only through `npm run audit:export`, which writes redacted output locally by default and does not expose audit history over WhatsApp.
+`/audit recent`, `/audit search`, and `/audit show` are private, bounded, sanitized audit inspection commands. Bulk export stays operator-only through `docker compose run --rm bot npm run audit:export`, which writes redacted output locally by default and does not expose audit history over WhatsApp.
 
 Language packs can be installed globally or into `group`, `me`, or `scope` targets with `/language install /path/to/pack [global|group|me|scope] [scopeId]`. Group messages resolve the group language first and do not use individual language scopes; private messages may use the sender's individual language scope before falling back to scope/global settings.
 
@@ -177,7 +167,7 @@ Language packs can be installed globally or into `group`, `me`, or `scope` targe
 Generate or sync a local language pack from the current built-in core and plugin message catalogs:
 
 ```bash
-npm run language-pack:generate -- --locale pt-BR --out ./language-packs/pt-BR --pack-id community.pt-br --display-name "Portuguese (Brazil)"
+docker compose run --rm bot npm run language-pack:generate -- --locale pt-BR --out ./language-packs/pt-BR --pack-id community.pt-br --display-name "Portuguese (Brazil)"
 ```
 
 The generator preserves existing translated values, adds newly introduced source keys, and reports obsolete keys. New keys default to empty strings; use `--mode source` to copy English source text or `--mode todo` to prefix placeholders with `[TODO locale]`. Obsolete keys are kept by default and can be pruned with `--obsolete prune` or moved into `_obsolete.json` with `--obsolete file`.
@@ -185,7 +175,7 @@ The generator preserves existing translated values, adds newly introduced source
 To machine-translate missing entries at generation time, opt in explicitly or set `LANGUAGE_PACK_TRANSLATE_ON_SYNC=true`. The generator loads the ignored runtime env file selected by `BOT_ENV_FILE`, defaulting to `.env`, before reading `OPENAI_API_KEY`.
 
 ```bash
-npm run language-pack:generate -- --locale pt-BR --out ./language-packs/pt-BR --translate --provider openai --mode todo
+docker compose run --rm bot npm run language-pack:generate -- --locale pt-BR --out ./language-packs/pt-BR --translate --provider openai --mode todo
 ```
 
 Translation runs only during pack generation, never at WhatsApp message runtime. The generator validates that placeholders such as `{scopeId}`, slash commands such as `/language install`, and newline counts are preserved. Unsafe provider output falls back to `[TODO locale]` text and is recorded in `_translation-meta.json` for review. Use `--translate-stale` to refresh entries whose source hash changed, `--translate-existing` to re-translate all source keys, `--no-translate` to turn the sync-time toggle off for one run, and `--translation-model` or `OPENAI_TRANSLATION_MODEL` to choose the OpenAI model. Do not store API tokens in the repository.
@@ -193,7 +183,7 @@ Translation runs only during pack generation, never at WhatsApp message runtime.
 Export bounded audit history locally with:
 
 ```bash
-npm run audit:export -- --since 2026-06-01 --until 2026-06-11 --action permission. --out ./exports/audit/permissions.jsonl
+docker compose run --rm bot npm run audit:export -- --since 2026-06-01 --until 2026-06-11 --action permission. --out ./exports/audit/permissions.jsonl
 ```
 
 The export command is operator-only, redacts sensitive fields by default, and does not delete or modify audit history.
@@ -201,13 +191,13 @@ The export command is operator-only, redacts sensitive fields by default, and do
 To check whether a committed pack has drifted from the current source catalogs without writing files:
 
 ```bash
-npm run language-pack:check -- --locale pt-BR --out ./language-packs/pt-BR
+docker compose run --rm bot npm run language-pack:check -- --locale pt-BR --out ./language-packs/pt-BR
 ```
 
 Add `--check-translations` to also fail on missing, failed, or stale machine-translation metadata:
 
 ```bash
-npm run language-pack:check -- --locale pt-BR --out ./language-packs/pt-BR --check-translations
+docker compose run --rm bot npm run language-pack:check -- --locale pt-BR --out ./language-packs/pt-BR --check-translations
 ```
 
 ## Command Planes And Conversations
@@ -314,12 +304,12 @@ DecisionPoll rules:
 
 ## Jobs And Outbox
 
-BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, `group.capabilityCheck`, and `contacts.refresh`. The app starts an embedded worker after WhatsApp is ready so live `whatsapp-web.js` LocalAuth sessions reuse the app-owned browser profile. Do not run `npm run worker` concurrently with the app when `ENABLE_WHATSAPP_RUNTIME=true` and `WA_AUTH_STRATEGY=local`; a separate worker process will try to open the same LocalAuth profile.
+BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, `group.capabilityCheck`, and `contacts.refresh`. The app starts an embedded worker after WhatsApp is ready so live `whatsapp-web.js` LocalAuth sessions reuse the app-owned browser profile. Do not run the `worker` Compose profile concurrently with the app when `ENABLE_WHATSAPP_RUNTIME=true` and `WA_AUTH_STRATEGY=local`; a separate worker process will try to open the same LocalAuth profile.
 
-For mock-runtime development or future transport-sharing deployments, a standalone worker entrypoint remains available:
+For mock-runtime development or future transport-sharing deployments, a standalone worker service remains available:
 
 ```bash
-npm run worker
+docker compose --profile worker up worker
 ```
 
 Queues are scoped by `BOT_INSTANCE_ID`, so bot instances sharing Redis do not consume each other's jobs.
@@ -329,14 +319,14 @@ The outbox stores outbound payloads before sending, deduplicates by key, marks s
 Inspect persisted outbox state locally without starting WhatsApp runtime:
 
 ```bash
-npm run outbox:status -- --status PENDING --limit 10
+docker compose run --rm bot npm run outbox:status -- --status PENDING --limit 10
 ```
 
 Queue one `FAILED` outbox record for retry through the normal worker path:
 
 ```bash
-npm run outbox:retry -- --id outbox-id
-npm run outbox:retry -- --id outbox-id --confirm
+docker compose run --rm bot npm run outbox:retry -- --id outbox-id
+docker compose run --rm bot npm run outbox:retry -- --id outbox-id --confirm
 ```
 
 The status and retry scripts are local-only, redacted by default, and bounded. `outbox:retry` only changes persisted outbox state; it does not send directly or require WhatsApp runtime. Persisted job status inspection is not exposed yet because the current runtime does not maintain a trustworthy `JobRecord` mirror for BullMQ worker state.
@@ -358,7 +348,7 @@ CHAT_ARCHIVE_INCLUDE_COMMANDS=false
 Create an on-demand backup:
 
 ```bash
-npm run backup
+docker compose run --rm bot npm run backup
 ```
 
 Backups are written to `BACKUP_DIR` as timestamped `.tar.gz` archives. Each archive contains a `pg_dump` SQL export, a manifest, and the configured local runtime paths. By default those paths are `.env`, `.wwebjs_auth`, and `media-storage`. Configure:
@@ -371,20 +361,20 @@ BACKUP_RETENTION_COUNT=14
 BACKUP_INCLUDE_PATHS=.env,.wwebjs_auth,media-storage
 ```
 
-`npm run backup` requires the host running the script to have PostgreSQL client tools, including `pg_dump`, installed and available on `PATH`. Use a `pg_dump` major version compatible with the PostgreSQL server major version; mismatched newer clients can generate dumps that older servers cannot restore. A Docker-based fallback is not implemented yet. Because backups include `.env` and `.wwebjs_auth` by default, treat every backup archive as secret material: store it encrypted, restrict access, and do not attach it to issues or logs.
+`npm run backup` must be run inside a container and requires PostgreSQL client tools, including `pg_dump`, installed in that container. Use a `pg_dump` major version compatible with the PostgreSQL server major version; mismatched newer clients can generate dumps that older servers cannot restore. Because backups include runtime auth and media paths by default, treat every backup archive as secret material: store it encrypted, restrict access, and do not attach it to issues or logs.
 
 Run periodic automatic backups as a separate supervised process:
 
 ```bash
-npm run backup:scheduler
+docker compose run --rm bot npm run backup:scheduler
 ```
 
-The scheduler creates a backup on startup by default, then every `BACKUP_INTERVAL_MINUTES`. It prunes old archives after each successful backup according to `BACKUP_RETENTION_COUNT`. Production deployments should run this script through systemd, Docker, or the host process supervisor used for the app and worker.
+The scheduler creates a backup on startup by default, then every `BACKUP_INTERVAL_MINUTES`. It prunes old archives after each successful backup according to `BACKUP_RETENTION_COUNT`. Production deployments should run this script through Docker.
 
 To automatically apply dependency updates when `npm outdated` reports available wanted versions:
 
 ```bash
-npm run deps:update
+docker compose run --rm bot npm run deps:update
 ```
 
 The updater exits without changes when dependencies are current. When updates are available, it creates a backup first, then runs `npm install <package>@<wanted>` for each reported package so `package.json` and `package-lock.json` stay in sync. Review and test the resulting diff before deploying.
@@ -392,7 +382,7 @@ The updater exits without changes when dependencies are current. When updates ar
 Run automatic dependency update checks as a separate supervised process:
 
 ```bash
-npm run deps:update:scheduler
+docker compose run --rm bot npm run deps:update:scheduler
 ```
 
 The dependency update scheduler checks on startup by default, then every `DEPENDENCY_UPDATE_INTERVAL_MINUTES`. It uses the same updater path, so any detected update is preceded by a successful backup.
@@ -400,23 +390,23 @@ The dependency update scheduler checks on startup by default, then every `DEPEND
 ## Testing
 
 ```bash
-npm run typecheck
-npm run lint
-npm test
+docker compose run --rm bot npm run typecheck
+docker compose run --rm bot npm run lint
+docker compose run --rm bot npm test
 ```
 
 Tests use mock transports and do not require a live WhatsApp session.
 
 ## Troubleshooting
 
-- Config validation fails: compare `.env` with `.env.example`.
+- Config validation fails: compare `.env.docker` with `.env.docker.example`.
 - Prisma engine cache fails in restricted environments: scripts set `XDG_CACHE_HOME=.cache`.
 - WhatsApp pairing code never appears: confirm `ENABLE_WHATSAPP_RUNTIME=true`, `WA_LINK_METHOD=pairing_code`, `WA_PAIRING_PHONE_NUMBER` is an international phone number, browser dependencies, and a valid LocalAuth path. For QR linking, set `WA_LINK_METHOD=qr`.
 - Owner mismatch on startup: use the originally bound bot account, or set `ALLOW_WA_REBIND_IN_DEV=true` only in development. Development databases previously bound to `bot@mock` are automatically rebound on the first real WhatsApp startup.
 
 ## Reproducibility
 
-Keep Prisma migrations in Git. A future clone should be able to install, migrate, test, restore the latest backup archive, and start from the committed files plus `.env`.
+Keep Prisma migrations in Git. A future clone should be able to build the image, migrate, test, restore the latest backup archive, and start from the committed files plus `.env.docker`.
 
 ## Security Notes
 

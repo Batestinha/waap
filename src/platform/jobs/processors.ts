@@ -25,8 +25,10 @@ import { scheduleContactRefresh } from './contactRefresh';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import { I18nService } from '../i18n';
+import { assertContainerRuntime } from '../runtime/containerRuntime';
 
 async function main(): Promise<void> {
+  assertContainerRuntime('Standalone worker', 'docker compose --profile worker up worker');
   const config = await loadConfigWithDbOverrides();
   const transport: TransportAdapter = config.ENABLE_WHATSAPP_RUNTIME
     ? new WhatsappWebJsAdapter(config)

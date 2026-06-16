@@ -1,6 +1,6 @@
-# Docker Deployment
+# Docker Runtime
 
-This project ships a Docker-first local deployment for the platform services that make sense to run long term:
+Docker Compose is the required runtime for long-running platform services:
 
 - `bot`: the WhatsApp bot-instance runtime.
 - `operator-console`: the local/private management console.
@@ -9,7 +9,7 @@ This project ships a Docker-first local deployment for the platform services tha
 - `migrate`: one-shot Prisma migration helper.
 - `worker`: optional separate job worker for deployments that do not want jobs embedded in the bot process.
 
-The image installs Debian Chromium and points `whatsapp-web.js` at it through `PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium`. Puppeteer browser download remains disabled by `.npmrc`.
+The image installs Debian Chromium and points `whatsapp-web.js` at it through `PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium`. Puppeteer browser download remains disabled by `.npmrc`. Direct host starts of the bot runtime, operator console, and standalone worker are intentionally blocked; use the Compose services below.
 
 ## Quick Start
 
@@ -60,7 +60,7 @@ Run migrations after pulling schema changes:
 docker compose --profile tools run --rm migrate
 ```
 
-Run the optional separate worker:
+Run the separate worker service when the deployment does not use the embedded worker:
 
 ```bash
 docker compose --profile worker up worker
@@ -73,6 +73,8 @@ docker compose run --rm bot npm test
 docker compose run --rm bot npm run typecheck
 docker compose run --rm bot npm run audit:export -- --since 2026-06-01
 ```
+
+Do not run `npm run dev`, `npm run operator-console`, or `npm run worker` on the host. Those entrypoints assert that they are running inside the container runtime.
 
 ## Security Notes
 
