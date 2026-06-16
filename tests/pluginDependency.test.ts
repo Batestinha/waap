@@ -48,7 +48,7 @@ describe('plugin dependencies', () => {
     ]);
     await manager.install('vendor.app');
 
-    await expect(manager.setEnabled('vendor.app', 'scope-1', true)).rejects.toThrow('must be enabled in the same scope');
+    await expect(manager.setEnabled('vendor.app', 'scope-1', true)).rejects.toThrow('must be enabled in the effective scope');
     await manager.setEnabled('vendor.dep', 'scope-1', true);
     await expect(manager.setEnabled('vendor.app', 'scope-1', true)).resolves.toBeUndefined();
   });

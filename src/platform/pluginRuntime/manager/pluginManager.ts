@@ -184,21 +184,27 @@ export class PluginManager {
     if (!(await this.scopeBelongsToInstance(scopeId))) {
       return false;
     }
-    const instance = await this.db.pluginInstance.findUnique({
-      where: { pluginId_scopeId: { pluginId, scopeId } }
+    const scopeIds = await this.scopeLineage(scopeId);
+    const instances = await this.db.pluginInstance.findMany({
+      where: {
+        pluginId,
+        scopeId: { in: scopeIds },
+        enabled: true
+      }
     });
-    return instance?.enabled ?? false;
+    return instances.length > 0;
   }
 
   async listEnabledPluginIds(scopeId: string): Promise<string[]> {
     if (!(await this.scopeBelongsToInstance(scopeId))) {
       return [];
     }
+    const scopeIds = await this.scopeLineage(scopeId);
     const instances = await this.db.pluginInstance.findMany({
-      where: { scopeId, enabled: true },
+      where: { scopeId: { in: scopeIds }, enabled: true },
       orderBy: { pluginId: 'asc' }
     });
-    return instances.map((instance) => instance.pluginId);
+    return unique(instances.map((instance) => instance.pluginId));
   }
 
   describe(pluginId: string, t?: TranslateFn | undefined): string {
@@ -230,10 +236,14 @@ export class PluginManager {
       ...installed.keys(),
       ...registryIds
     ]);
-    const enabledInstances = scopeId
-      ? await this.db.pluginInstance.findMany({ where: { scopeId, enabled: true } })
-      : [];
-    const enabledIds = new Set(enabledInstances.map((instance) => instance.pluginId));
+    const enabledIds = new Set(scopeId
+      ? (await Promise.all([...pluginIds].map(async (pluginId) => ({
+          pluginId,
+          enabled: await this.isEnabled(pluginId, scopeId)
+        }))))
+          .filter((entry) => entry.enabled)
+          .map((entry) => entry.pluginId)
+      : []);
     return [...pluginIds].sort().map((pluginId) => {
       const manifest = this.getManifest(pluginId);
       const installation = installed.get(pluginId);
@@ -672,9 +682,12 @@ export class PluginManager {
     if (!manifest && !installation) {
       return `Unknown plugin: ${pluginId}`;
     }
-    const instance = await this.db.pluginInstance.findUnique({
-      where: { pluginId_scopeId: { pluginId, scopeId } }
-    });
+    const [instance, enabled] = await Promise.all([
+      this.db.pluginInstance.findUnique({
+        where: { pluginId_scopeId: { pluginId, scopeId } }
+      }),
+      this.isEnabled(pluginId, scopeId)
+    ]);
     const effective = manifest
       ? await this.resolveConfig(pluginId, scopeId)
       : { config: {}, sources: [] };
@@ -691,7 +704,7 @@ export class PluginManager {
             `dependencies=${dependencyStatus}`
           ]
         : []),
-      `enabled=${instance?.enabled ?? false}`,
+      `enabled=${enabled}`,
       `directConfig=${JSON.stringify(redactSensitiveConfig(asConfigRecord(instance?.configJson)))}`,
       `effectiveConfig=${JSON.stringify(redactSensitiveConfig(effective.config))}`,
       `inheritance=${effective.sources.map((source) => source.scopeId).join(' -> ') || 'none'}`
@@ -1127,11 +1140,8 @@ export class PluginManager {
       if (!this.installationCompatible(dependencyInstallation) || !isTrustLevelLoadable(dependencyInstallation.trustLevel, this.policy)) {
         throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} is not compatible or trusted.`);
       }
-      const instance = await this.db.pluginInstance.findUnique({
-        where: { pluginId_scopeId: { pluginId: dependency.pluginId, scopeId } }
-      });
-      if (!instance?.enabled) {
-        throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} must be enabled in the same scope.`);
+      if (!(await this.isEnabled(dependency.pluginId, scopeId))) {
+        throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} must be enabled in the effective scope.`);
       }
     }
   }
@@ -1145,14 +1155,12 @@ export class PluginManager {
     const parts: string[] = [];
     for (const dependency of dependencies.map(normalizePluginDependency)) {
       const installed = await this.activeInstallation(dependency.pluginId);
-      const instance = await this.db.pluginInstance.findUnique({
-        where: { pluginId_scopeId: { pluginId: dependency.pluginId, scopeId } }
-      });
+      const enabled = await this.isEnabled(dependency.pluginId, scopeId);
       parts.push([
         `${dependency.pluginId}@${dependency.versionRange}`,
         dependency.optional ? 'optional' : 'required',
         `installed=${Boolean(installed && satisfiesSemverRange(installed.version, dependency.versionRange))}`,
-        `enabled=${instance?.enabled ?? false}`
+        `enabled=${enabled}`
       ].join(':'));
     }
     return parts.join(',');

@@ -335,6 +335,9 @@ export class GroupManager {
       chatId,
       enabled
     });
+    if (policy.enabled && policy.communityScopeId) {
+      await this.autoEnrollKnownCommunityChildren(policy.communityGroup);
+    }
     return { kind: 'updated', policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy) };
   }
 
@@ -383,6 +386,9 @@ export class GroupManager {
       chatId,
       scopeId
     });
+    if (policy.enabled && policy.communityScopeId) {
+      await this.autoEnrollKnownCommunityChildren(policy.communityGroup);
+    }
     return { kind: 'updated', policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy) };
   }
 
@@ -406,6 +412,31 @@ export class GroupManager {
       await this.syncGroupCommunityMetadataByGroupId(record.id, group.chatId, transport);
     }
     return groups;
+  }
+
+  async ensureCommunityInheritanceForGroup(
+    chatId: string,
+    transport: TransportAdapter,
+    displayName?: string | undefined
+  ): Promise<GroupCommunityMetadataSummary | null> {
+    const existing = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      include: {
+        scopes: {
+          take: 1,
+          select: { id: true }
+        },
+        communityMetadata: {
+          select: groupCommunityMetadataSelect
+        }
+      }
+    });
+    if (existing?.enrollmentStatus === EnrollmentStatus.ENROLLED && existing.scopes.length > 0) {
+      return existing.communityMetadata
+        ? toGroupCommunityMetadataSummary(existing.communityMetadata as GroupCommunityMetadataRecord)
+        : null;
+    }
+    return this.syncGroupCommunityMetadata(chatId, transport, displayName);
   }
 
   async addCurrentGroup(actorWid: string, chatId: string, displayName?: string | undefined): Promise<string> {
@@ -450,15 +481,22 @@ export class GroupManager {
 
   async syncGroupCommunityMetadata(
     chatId: string,
-    transport: TransportAdapter
+    transport: TransportAdapter,
+    displayName?: string | undefined
   ): Promise<GroupCommunityMetadataSummary | null> {
-    const group = await this.db.groupRegistry.findUnique({
+    await ensureBotInstance(this.db, this.botInstanceId);
+    const requestedDisplayName = displayName?.trim();
+    const group = await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(chatId),
+      create: {
+        botInstanceId: this.botInstanceId,
+        chatId,
+        displayName: requestedDisplayName || chatId,
+        enrollmentStatus: EnrollmentStatus.DISCOVERED
+      },
+      update: requestedDisplayName ? { displayName: requestedDisplayName } : {},
       select: groupCommunityMetadataUpsertSelect
     });
-    if (!group) {
-      return null;
-    }
     return this.syncGroupCommunityMetadataByGroupId(group.id, chatId, transport);
   }
 
@@ -568,10 +606,137 @@ export class GroupManager {
         update: groupCommunityMetadataData(groupId, snapshot),
         select: groupCommunityMetadataSelect
       });
+      await this.autoEnrollInheritedCommunityGroup(groupId, chatId, communityMetadata);
       return toGroupCommunityMetadataSummary(communityMetadata);
     } catch (error) {
       logger.debug({ error, chatId }, 'Unable to sync group community metadata');
       return null;
+    }
+  }
+
+  private async autoEnrollKnownCommunityChildren(communityGroup: {
+    chatId: string;
+  }): Promise<void> {
+    const children = await this.db.groupRegistry.findMany({
+      where: {
+        botInstanceId: this.botInstanceId,
+        communityMetadata: {
+          linkedParentChatId: communityGroup.chatId
+        }
+      },
+      include: {
+        communityMetadata: {
+          select: groupCommunityMetadataSelect
+        }
+      }
+    });
+    for (const child of children) {
+      if (!child.communityMetadata) {
+        continue;
+      }
+      await this.autoEnrollInheritedCommunityGroup(child.id, child.chatId, child.communityMetadata);
+    }
+  }
+
+  private async autoEnrollInheritedCommunityGroup(
+    groupId: string,
+    chatId: string,
+    metadata: GroupCommunityMetadataRecord
+  ): Promise<void> {
+    const linkedParentChatId = metadata.linkedParentChatId;
+    if (!linkedParentChatId || linkedParentChatId === chatId) {
+      return;
+    }
+
+    const [group, communityGroup] = await Promise.all([
+      this.db.groupRegistry.findUnique({
+        where: { id: groupId },
+        select: {
+          id: true,
+          chatId: true,
+          enrollmentStatus: true,
+          managementMode: true
+        }
+      }),
+      this.db.groupRegistry.findUnique({
+        where: this.groupChatWhere(linkedParentChatId),
+        include: {
+          communityPolicy: {
+            include: {
+              communityScope: {
+                select: {
+                  id: true,
+                  botInstanceId: true
+                }
+              }
+            }
+          }
+        }
+      })
+    ]);
+    const policy = communityGroup?.communityPolicy;
+    const communityScope = policy?.communityScope;
+    if (
+      !group ||
+      !communityGroup ||
+      !policy?.enabled ||
+      !policy.communityScopeId ||
+      !communityScope ||
+      communityScope.botInstanceId !== this.botInstanceId
+    ) {
+      return;
+    }
+    if (group.enrollmentStatus === EnrollmentStatus.IGNORED || group.enrollmentStatus === EnrollmentStatus.LEFT) {
+      return;
+    }
+
+    const existingLink = await this.db.scopeGroup.findUnique({
+      where: {
+        scopeId_groupId: {
+          scopeId: communityScope.id,
+          groupId: group.id
+        }
+      }
+    });
+    const shouldEnroll = group.enrollmentStatus !== EnrollmentStatus.ENROLLED;
+    if (shouldEnroll) {
+      await this.db.groupRegistry.update({
+        where: { id: group.id },
+        data: {
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          managementMode: communityGroup.managementMode
+        }
+      });
+    }
+    await this.db.scopeGroup.upsert({
+      where: {
+        scopeId_groupId: {
+          scopeId: communityScope.id,
+          groupId: group.id
+        }
+      },
+      create: {
+        scopeId: communityScope.id,
+        groupId: group.id
+      },
+      update: {}
+    });
+
+    if (shouldEnroll || !existingLink) {
+      await this.audit.record({
+        scopeId: communityScope.id,
+        groupId: group.id,
+        action: 'group.community.auto_enrolled',
+        targetJson: {
+          chatId,
+          communityChatId: communityGroup.chatId,
+          communityScopeId: communityScope.id,
+          previousStatus: group.enrollmentStatus,
+          newStatus: shouldEnroll ? EnrollmentStatus.ENROLLED : group.enrollmentStatus,
+          mode: shouldEnroll ? communityGroup.managementMode : group.managementMode,
+          linkedParentChatId
+        }
+      });
     }
   }
 

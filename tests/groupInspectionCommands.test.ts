@@ -330,7 +330,18 @@ describe('group inspection commands', () => {
     const upsertedMetadata: unknown[] = [];
     const db = {
       groupRegistry: {
-        upsert: vi.fn(async () => ({ id: 'group-1' }))
+        upsert: vi.fn(async () => ({ id: 'group-1' })),
+        findUnique: vi.fn(async ({ where }: { where: { id?: string; botInstanceId_chatId?: { chatId: string } } }) => {
+          if (where.id === 'group-1') {
+            return {
+              id: 'group-1',
+              chatId: GROUP_CHAT_ID,
+              enrollmentStatus: EnrollmentStatus.DISCOVERED,
+              managementMode: ManagementMode.OBSERVE
+            };
+          }
+          return null;
+        })
       },
       groupCommunityMetadata: {
         upsert: vi.fn(async (input: {
@@ -351,6 +362,13 @@ describe('group inspection commands', () => {
             observedAt: input.create.observedAt
           };
         })
+      },
+      scopeGroup: {
+        findUnique: vi.fn(async () => null),
+        upsert: vi.fn(async () => ({}))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
       }
     };
     const transport = new MockTransportAdapter(
@@ -398,6 +416,109 @@ describe('group inspection commands', () => {
       })
     }));
     expect(upsertedMetadata).toHaveLength(1);
+  });
+
+  it('auto-enrolls discovered child groups under enabled community inheritance', async () => {
+    const communityChatId = '120363111111111111@g.us';
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = {
+      groupRegistry: {
+        upsert: vi.fn(async () => ({ id: 'child-group' })),
+        findUnique: vi.fn(async ({ where }: {
+          where: {
+            id?: string;
+            botInstanceId_chatId?: { chatId: string };
+          };
+        }) => {
+          if (where.id === 'child-group') {
+            return {
+              id: 'child-group',
+              chatId: GROUP_CHAT_ID,
+              enrollmentStatus: EnrollmentStatus.DISCOVERED,
+              managementMode: ManagementMode.OBSERVE
+            };
+          }
+          if (where.botInstanceId_chatId?.chatId === communityChatId) {
+            return {
+              id: 'community-group',
+              chatId: communityChatId,
+              displayName: 'Ops Community',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.MANAGE,
+              communityPolicy: {
+                enabled: true,
+                communityScopeId: 'scope-community',
+                communityScope: {
+                  id: 'scope-community',
+                  botInstanceId: 'local-dev'
+                }
+              }
+            };
+          }
+          return null;
+        }),
+        update: vi.fn(async () => ({}))
+      },
+      groupCommunityMetadata: {
+        upsert: vi.fn(async () => ({
+          linkedParentChatId: communityChatId,
+          isCommunity: false,
+          isCommunityAnnounce: false,
+          metadataSource: 'chat.groupMetadata',
+          observedAt: new Date('2026-06-10T04:00:00.000Z')
+        }))
+      },
+      scopeGroup: {
+        findUnique: vi.fn(async () => null),
+        upsert: vi.fn(async () => ({}))
+      }
+    };
+    const transport = new MockTransportAdapter(
+      'bot@mock',
+      [{ chatId: GROUP_CHAT_ID, displayName: 'Child Group' }],
+      [],
+      {},
+      {},
+      {
+        [GROUP_CHAT_ID]: {
+          chatId: GROUP_CHAT_ID,
+          linkedParent: communityChatId,
+          isCommunity: false,
+          isCommunityAnnounce: false,
+          metadataKeys: ['linkedParent'],
+          source: 'chat.groupMetadata'
+        }
+      }
+    );
+    const manager = new GroupManager(db as never, audit as never);
+
+    await manager.discover(transport);
+
+    expect(db.groupRegistry.update).toHaveBeenCalledWith({
+      where: { id: 'child-group' },
+      data: {
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        managementMode: ManagementMode.MANAGE
+      }
+    });
+    expect(db.scopeGroup.upsert).toHaveBeenCalledWith({
+      where: { scopeId_groupId: { scopeId: 'scope-community', groupId: 'child-group' } },
+      create: { scopeId: 'scope-community', groupId: 'child-group' },
+      update: {}
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-community',
+      groupId: 'child-group',
+      action: 'group.community.auto_enrolled',
+      targetJson: expect.objectContaining({
+        chatId: GROUP_CHAT_ID,
+        communityChatId,
+        communityScopeId: 'scope-community',
+        previousStatus: EnrollmentStatus.DISCOVERED,
+        newStatus: EnrollmentStatus.ENROLLED,
+        mode: ManagementMode.MANAGE
+      })
+    }));
   });
 });
 

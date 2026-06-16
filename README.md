@@ -254,9 +254,9 @@ Groups are modeled as logical scopes, not as hard dependencies on WhatsApp Commu
 
 Use `/gm discover` to cache adapter-known groups, `/gm add-group [chatId]` from a group or private bot-admin chat to enroll it, `/gm leave [chatId]` to mark a group left, `/gm health` to snapshot bot capabilities, and `/gm mode OBSERVE|ASSIST|MANAGE` to set management posture.
 
-When the transport exposes WhatsApp Community metadata, discovery and enrollment persist the observed linked parent, community, and announce flags for inspection. This metadata is intentionally observational by default: it does not automatically create or reparent logical scopes, because scope hierarchy controls plugin config inheritance, RBAC, language settings, and command authorization.
+When the transport exposes WhatsApp Community metadata, discovery and enrollment persist the observed linked parent, community, and announce flags for inspection. Community metadata also drives automatic management when inheritance is enabled for a mapped community.
 
-Community inheritance is controlled per community. Use `/gm community-map chatId scopeId` to map a WhatsApp community or announce group to a `COMMUNITY_LIKE` scope, `/gm community-inherit chatId on|off` to toggle inheritance for that community, and `/gm community-policy chatId` to inspect the current policy. When enabled, child group scopes inherit plugin config from the mapped community scope while each group scope remains directly editable and its config overrides inherited community values.
+Community inheritance is controlled per community. Use `/gm community-map chatId scopeId` to map a WhatsApp community or announce group to a `COMMUNITY_LIKE` scope, `/gm community-inherit chatId on|off` to toggle inheritance for that community, and `/gm community-policy chatId` to inspect the current policy. When enabled, discovered or newly observed child groups linked to that community are automatically enrolled, attached to the mapped community scope, and initialized with the community group's management mode unless they were explicitly ignored or marked left. Group command authorization resolves the mapped community scope first, and plugin config and enablement inherit through the effective scope lineage while child-specific config can still override inherited config values.
 
 Bot-wide runtime policy flags that are not scope- or community-specific can live in the durable `BotSetting` table as JSON values.
 
@@ -268,7 +268,7 @@ Plugin packages use a safe `wa-plugin.json` manifest that can be parsed without 
 
 The package lifecycle persists in `PluginInstallation`; scope enablement/config remains in `PluginInstance`. Installing or updating a package creates or updates installation and definition metadata but does not enable the plugin in any scope. Removing an installation refuses while the plugin is enabled or required by another installed plugin unless `force` is used; forced removal disables affected instances but preserves `PluginInstance.configJson` for possible reinstall.
 
-Dependencies are installed in registry order when resolvable. Enabling a plugin requires non-optional dependencies to be installed, compatible, trusted enough to load, and enabled in the same scope. This same-scope rule is intentionally simple to avoid surprising inherited activation semantics while config inheritance remains scope-based.
+Dependencies are installed in registry order when resolvable. Enabling a plugin requires non-optional dependencies to be installed, compatible, trusted enough to load, and enabled in the effective scope lineage.
 
 Plugin-owned durable data belongs in `PluginDataRecord`, a namespaced key/value area used by lifecycle migration hooks. Third-party plugins do not need Prisma schema changes for their own data migrations.
 

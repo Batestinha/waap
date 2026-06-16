@@ -124,6 +124,61 @@ describe('CommandGuard permission authorization', () => {
   });
 });
 
+describe('CommandGuard community scope authorization', () => {
+  it('uses the inherited community scope for group commands', async () => {
+    const db = {
+      groupRegistry: {
+        findUnique: vi.fn(async ({ where }: {
+          where: { botInstanceId_chatId: { chatId: string } };
+        }) => {
+          const chatId = where.botInstanceId_chatId.chatId;
+          if (chatId === 'child@g.us') {
+            return {
+              id: 'child-group',
+              chatId,
+              enrollmentStatus: 'ENROLLED',
+              managementMode: 'MANAGE',
+              communityMetadata: {
+                linkedParentChatId: 'community@g.us'
+              },
+              scopes: [
+                { scopeId: 'child-scope' }
+              ]
+            };
+          }
+          if (chatId === 'community@g.us') {
+            return {
+              id: 'community-group',
+              chatId,
+              communityPolicy: {
+                enabled: true,
+                communityScopeId: 'community-scope',
+                communityScope: {
+                  id: 'community-scope',
+                  botInstanceId: 'local-dev'
+                }
+              }
+            };
+          }
+          return null;
+        })
+      }
+    };
+    const guard = new CommandGuard(db as never);
+
+    await expect(guard.authorize(groupContext(), resolveCommandMetadata({
+      plane: 'group_operation',
+      mutation: 'none'
+    }))).resolves.toMatchObject({
+      allowed: true,
+      scopeId: 'community-scope',
+      groupId: 'child-group',
+      groupWid: 'child@g.us',
+      managementMode: 'MANAGE'
+    });
+  });
+});
+
 function principalDb(input: {
   boundOwner: unknown | ((args: { where: { boundWid: { in: string[] } } }) => unknown);
   activeSubownerIdentity: unknown;
@@ -249,6 +304,13 @@ function context(input: {
   };
 }
 
+function groupContext() {
+  return {
+    ...context(),
+    message: groupMessage()
+  };
+}
+
 function message(): NormalizedMessage {
   return {
     id: 'message-1',
@@ -263,5 +325,15 @@ function message(): NormalizedMessage {
     links: [],
     mentionedWids: [],
     context: 'private'
+  };
+}
+
+function groupMessage(): NormalizedMessage {
+  return {
+    ...message(),
+    chatId: 'child@g.us',
+    authorWid: 'user@c.us',
+    senderWid: 'user@c.us',
+    context: 'group'
   };
 }

@@ -1,4 +1,4 @@
-import { EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
+import { EnrollmentStatus, type ManagementMode, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
@@ -24,6 +24,7 @@ export class PluginScopeResolver {
         }
       },
       include: {
+        communityMetadata: true,
         scopes: {
           orderBy: { id: 'asc' }
         }
@@ -32,12 +33,153 @@ export class PluginScopeResolver {
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
       return [];
     }
-    return uniqueBy(group.scopes.map((scopeGroup) => ({
-      scopeId: scopeGroup.scopeId,
-      groupId: group.id,
-      groupWid: group.chatId,
-      managementMode: group.managementMode
-    })), (scope) => scope.scopeId);
+    const inheritedScopeId = await this.resolveCommunityInheritanceScopeForGroup(group);
+    return uniqueBy([
+      ...(inheritedScopeId
+        ? [{
+            scopeId: inheritedScopeId,
+            groupId: group.id,
+            groupWid: group.chatId,
+            managementMode: group.managementMode
+          }]
+        : []),
+      ...group.scopes.map((scopeGroup) => ({
+        scopeId: scopeGroup.scopeId,
+        groupId: group.id,
+        groupWid: group.chatId,
+        managementMode: group.managementMode
+      }))
+    ], (scope) => scope.scopeId);
+  }
+
+  async resolveEffectiveScopeIds(scopeId: string): Promise<string[]> {
+    const physicalLineage = await this.physicalScopeLineage(scopeId);
+    const communityScopeId = await this.resolveCommunityInheritanceScopeForScope(scopeId);
+    if (!communityScopeId || physicalLineage.includes(communityScopeId)) {
+      return physicalLineage;
+    }
+    return unique([
+      ...(await this.physicalScopeLineage(communityScopeId)),
+      ...physicalLineage
+    ]);
+  }
+
+  async resolveCommunityInheritanceScopeForScope(scopeId: string): Promise<string | undefined> {
+    const links = await this.db.scopeGroup.findMany({
+      where: { scopeId, scope: { botInstanceId: this.botInstanceId } },
+      take: 2,
+      orderBy: { id: 'asc' },
+      include: {
+        group: {
+          include: {
+            communityMetadata: true
+          }
+        }
+      }
+    });
+    if (links.length !== 1) {
+      return undefined;
+    }
+    return this.resolveCommunityInheritanceScopeForLinkedParent(
+      links[0]?.group.chatId,
+      links[0]?.group.communityMetadata?.linkedParentChatId ?? undefined
+    );
+  }
+
+  private async resolveCommunityInheritanceScopeForGroup(group: {
+    chatId: string;
+    communityMetadata?: { linkedParentChatId: string | null } | null | undefined;
+  }): Promise<string | undefined> {
+    return this.resolveCommunityInheritanceScopeForLinkedParent(
+      group.chatId,
+      group.communityMetadata?.linkedParentChatId ?? undefined
+    );
+  }
+
+  private async resolveCommunityInheritanceScopeForLinkedParent(
+    childChatId: string | undefined,
+    linkedParentChatId: string | undefined
+  ): Promise<string | undefined> {
+    if (!linkedParentChatId || linkedParentChatId === childChatId) {
+      return undefined;
+    }
+    const communityGroup = await this.db.groupRegistry.findUnique({
+      where: {
+        botInstanceId_chatId: {
+          botInstanceId: this.botInstanceId,
+          chatId: linkedParentChatId
+        }
+      },
+      include: {
+        communityPolicy: {
+          include: {
+            communityScope: {
+              select: {
+                id: true,
+                botInstanceId: true
+              }
+            }
+          }
+        }
+      }
+    });
+    const policy = communityGroup?.communityPolicy;
+    const communityScope = policy?.communityScope;
+    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.botInstanceId !== this.botInstanceId) {
+      return undefined;
+    }
+    return communityScope.id;
+  }
+
+  private async physicalScopeLineage(scopeId: string): Promise<string[]> {
+    const lineage: string[] = [];
+    const visited = new Set<string>();
+    let currentScopeId: string | null = scopeId;
+
+    while (currentScopeId) {
+      if (visited.has(currentScopeId)) {
+        throw new Error(`Scope tree cycle detected at ${currentScopeId}`);
+      }
+      visited.add(currentScopeId);
+      const scope = await this.findScopeById(currentScopeId);
+      if (!scope) {
+        throw new Error(`Unknown scope: ${currentScopeId}`);
+      }
+      lineage.unshift(scope.id);
+      currentScopeId = scope.parentScopeId;
+    }
+
+    return lineage;
+  }
+
+  private async findScopeById(scopeId: string): Promise<Pick<Scope, 'id' | 'parentScopeId'> | null> {
+    const scopeModel = this.db.scope as PrismaClient['scope'] & {
+      findFirst?: PrismaClient['scope']['findFirst'];
+      findUnique?: PrismaClient['scope']['findUnique'];
+    };
+    if (scopeModel.findFirst) {
+      const scope = await scopeModel.findFirst({
+        where: { id: scopeId, botInstanceId: this.botInstanceId },
+        select: { id: true, parentScopeId: true, botInstanceId: true }
+      });
+      if (scope) {
+        return scope;
+      }
+    }
+    if (!scopeModel.findUnique) {
+      return null;
+    }
+    const scope = await scopeModel.findUnique({
+      where: { id: scopeId },
+      select: { id: true, parentScopeId: true, botInstanceId: true }
+    });
+    if (!scope) {
+      return null;
+    }
+    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { botInstanceId?: string | null | undefined };
+    return !scoped.botInstanceId || scoped.botInstanceId === this.botInstanceId
+      ? scoped
+      : null;
   }
 
   async resolveScope(scopeId: string): Promise<ResolvedPluginScope | undefined> {
@@ -72,4 +214,8 @@ function uniqueBy<T>(values: T[], keyOf: (value: T) => string): T[] {
     result.push(value);
   }
   return result;
+}
+
+function unique<T>(values: T[]): T[] {
+  return [...new Set(values)];
 }

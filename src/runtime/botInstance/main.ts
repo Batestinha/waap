@@ -328,6 +328,7 @@ async function main(): Promise<void> {
       });
 
       if (actorMessage.context === 'group') {
+        await groupManager.ensureCommunityInheritanceForGroup(actorMessage.chatId, transport);
         await identityAccess.rememberManagedGroupParticipant({
           wid: actorMessage.senderWid,
           aliases: actor.aliases,
@@ -375,9 +376,13 @@ async function main(): Promise<void> {
           await dispatchDecisionPollLock(decision.lock);
         }
       }
+      if (vote.pollChatId) {
+        await groupManager.ensureCommunityInheritanceForGroup(vote.pollChatId, transport);
+      }
       await pluginEventDispatcher.dispatchPollVote({ vote, receivedAt: new Date() });
     },
     onParticipantChange: async (event) => {
+      await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
       await pluginEventDispatcher.dispatchParticipantChange({ event, receivedAt: new Date() });
     }
   });

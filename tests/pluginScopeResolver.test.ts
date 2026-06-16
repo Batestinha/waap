@@ -1,0 +1,101 @@
+import { EnrollmentStatus, ManagementMode } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { PluginScopeResolver } from '../src/platform/pluginRuntime/runtime/pluginScopeResolver';
+
+describe('PluginScopeResolver', () => {
+  it('resolves enabled community inheritance as the effective parent scope', async () => {
+    const db = {
+      groupRegistry: {
+        findUnique: vi.fn(async ({ where }: {
+          where: { botInstanceId_chatId: { chatId: string } };
+        }) => {
+          const chatId = where.botInstanceId_chatId.chatId;
+          if (chatId === 'child@g.us') {
+            return {
+              id: 'child-group',
+              chatId,
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.ASSIST,
+              communityMetadata: {
+                linkedParentChatId: 'community@g.us'
+              },
+              scopes: [
+                { scopeId: 'child-scope' }
+              ]
+            };
+          }
+          if (chatId === 'community@g.us') {
+            return {
+              id: 'community-group',
+              chatId,
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.MANAGE,
+              communityPolicy: {
+                enabled: true,
+                communityScopeId: 'community-scope',
+                communityScope: {
+                  id: 'community-scope',
+                  botInstanceId: 'local-dev'
+                }
+              }
+            };
+          }
+          return null;
+        })
+      },
+      scope: {
+        findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
+          const parentScopeIdById: Record<string, string | null> = {
+            'global-scope': null,
+            'community-scope': 'global-scope',
+            'child-scope': 'global-scope'
+          };
+          if (!(where.id in parentScopeIdById)) {
+            return null;
+          }
+          return {
+            id: where.id,
+            parentScopeId: parentScopeIdById[where.id],
+            botInstanceId: 'local-dev'
+          };
+        })
+      },
+      scopeGroup: {
+        findMany: vi.fn(async ({ where }: { where: { scopeId: string } }) =>
+          where.scopeId === 'child-scope'
+            ? [{
+                id: 'scope-group-child',
+                group: {
+                  chatId: 'child@g.us',
+                  communityMetadata: {
+                    linkedParentChatId: 'community@g.us'
+                  }
+                }
+              }]
+            : []
+        )
+      }
+    };
+    const resolver = new PluginScopeResolver(db as never);
+
+    await expect(resolver.resolveGroupScopes('child@g.us')).resolves.toEqual([
+      {
+        scopeId: 'community-scope',
+        groupId: 'child-group',
+        groupWid: 'child@g.us',
+        managementMode: ManagementMode.ASSIST
+      },
+      {
+        scopeId: 'child-scope',
+        groupId: 'child-group',
+        groupWid: 'child@g.us',
+        managementMode: ManagementMode.ASSIST
+      }
+    ]);
+    await expect(resolver.resolveEffectiveScopeIds('child-scope')).resolves.toEqual([
+      'global-scope',
+      'community-scope',
+      'child-scope'
+    ]);
+  });
+});

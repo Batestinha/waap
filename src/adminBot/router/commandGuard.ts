@@ -103,10 +103,7 @@ export class CommandGuard {
     }
 
     if (metadata.pluginId && scopeId) {
-      const plugin = await this.db.pluginInstance.findUnique({
-        where: { pluginId_scopeId: { pluginId: metadata.pluginId, scopeId } }
-      });
-      if (!plugin?.enabled) {
+      if (!(await this.isPluginEnabled(metadata.pluginId, scopeId))) {
         return { allowed: false, reason: context.t('core.guard.pluginDisabled', { pluginId: metadata.pluginId }) };
       }
     }
@@ -324,6 +321,27 @@ export class CommandGuard {
       groupWid: resolved.groupWid,
       managementMode: resolved.managementMode
     };
+  }
+
+  private async isPluginEnabled(pluginId: string, scopeId: string): Promise<boolean> {
+    const scopeIds = await this.effectiveScopeIds(scopeId);
+    const plugin = await this.db.pluginInstance.findFirst({
+      where: {
+        pluginId,
+        enabled: true,
+        scopeId: { in: scopeIds },
+        scope: { botInstanceId: this.botInstanceId }
+      }
+    });
+    return Boolean(plugin);
+  }
+
+  private async effectiveScopeIds(scopeId: string): Promise<string[]> {
+    try {
+      return await this.scopeResolver.resolveEffectiveScopeIds(scopeId);
+    } catch {
+      return [scopeId];
+    }
   }
 }
 

@@ -328,7 +328,7 @@ describe('PluginManager', () => {
     await expect(manager.status('example.plugin', 'group')).resolves.toBe(
       [
         'example.plugin@0.1.0',
-        'enabled=false',
+        'enabled=true',
         'directConfig={}',
         'effectiveConfig={"defaultCloseMinutes":45}',
         'inheritance=global -> group'
@@ -378,6 +378,7 @@ describe('PluginManager', () => {
     });
     const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
 
+    await expect(manager.isEnabled('example.plugin', 'group')).resolves.toBe(true);
     await expect(manager.resolveConfig('example.plugin', 'group')).resolves.toEqual({
       config: {
         defaultCloseMinutes: 30,
@@ -401,6 +402,7 @@ describe('PluginManager', () => {
     }
     community.communityPolicy.enabled = false;
 
+    await expect(manager.isEnabled('example.plugin', 'group')).resolves.toBe(false);
     await expect(manager.resolveConfig('example.plugin', 'group')).resolves.toEqual({
       config: {
         authMode: 'session_login'
@@ -467,8 +469,31 @@ function createDb(input: {
         const key = where.pluginId_scopeId;
         return input.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId) ?? null;
       }),
-      findMany: vi.fn(async ({ where }: { where: { pluginId: string; scopeId: { in: string[] } } }) =>
-        input.pluginInstances.filter((instance) => instance.pluginId === where.pluginId && where.scopeId.in.includes(instance.scopeId))
+      findFirst: vi.fn(async ({ where }: {
+        where: {
+          pluginId: string;
+          enabled?: boolean | undefined;
+          scopeId?: string | { in: string[] } | undefined;
+        };
+      }) =>
+        input.pluginInstances.find((instance) =>
+          instance.pluginId === where.pluginId &&
+          (where.enabled === undefined || instance.enabled === where.enabled) &&
+          scopeIdMatches(instance.scopeId, where.scopeId)
+        ) ?? null
+      ),
+      findMany: vi.fn(async ({ where }: {
+        where: {
+          pluginId: string;
+          scopeId: { in: string[] };
+          enabled?: boolean | undefined;
+        };
+      }) =>
+        input.pluginInstances.filter((instance) =>
+          instance.pluginId === where.pluginId &&
+          where.scopeId.in.includes(instance.scopeId) &&
+          (where.enabled === undefined || instance.enabled === where.enabled)
+        )
       )
     },
     pluginIdentityConfig: {
@@ -611,4 +636,13 @@ function createDb(input: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data)
     }
   } as unknown as PrismaClient & { __groups: typeof groups };
+}
+
+function scopeIdMatches(scopeId: string, filter: string | { in: string[] } | undefined): boolean {
+  if (filter === undefined) {
+    return true;
+  }
+  return typeof filter === 'string'
+    ? scopeId === filter
+    : filter.in.includes(scopeId);
 }

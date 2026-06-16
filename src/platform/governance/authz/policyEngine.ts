@@ -4,6 +4,7 @@ import { canActorTarget } from './roleHierarchy';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { IdentityAccessService } from './accessPlanes';
 import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
+import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 
 export interface PolicySnapshot {
   actorWid: string;
@@ -75,6 +76,7 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
 export class PolicyEngine {
   private readonly identityResolver: IdentityResolver;
   private readonly access: IdentityAccessService;
+  private readonly scopeResolver: PluginScopeResolver;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -82,6 +84,7 @@ export class PolicyEngine {
   ) {
     this.identityResolver = new IdentityResolver(db);
     this.access = new IdentityAccessService(db, botInstanceId);
+    this.scopeResolver = new PluginScopeResolver(db, botInstanceId);
   }
 
   async explain(input: {
@@ -133,13 +136,7 @@ export class PolicyEngine {
 
     const [pluginInstance, overrides, assignments, target, ownerBinding] = await Promise.all([
       input.pluginId
-        ? this.db.pluginInstance.findFirst({
-            where: {
-              pluginId: input.pluginId,
-              scopeId: input.scopeId,
-              scope: { botInstanceId: this.botInstanceId }
-            }
-          })
+        ? this.findEnabledPluginInstance(input.pluginId, input.scopeId)
         : Promise.resolve(null),
       actor
         ? this.db.permissionOverride.findMany({
@@ -214,6 +211,26 @@ export class PolicyEngine {
       targetRoles: target?.roleAssignments.map((assignment) => assignment.role.name),
       targetIsSubowner: activeSubownerStatus(target) === 'ACTIVE'
     });
+  }
+
+  private async findEnabledPluginInstance(pluginId: string, scopeId: string) {
+    const scopeIds = await this.effectiveScopeIds(scopeId);
+    return this.db.pluginInstance.findFirst({
+      where: {
+        pluginId,
+        enabled: true,
+        scopeId: { in: scopeIds },
+        scope: { botInstanceId: this.botInstanceId }
+      }
+    });
+  }
+
+  private async effectiveScopeIds(scopeId: string): Promise<string[]> {
+    try {
+      return await this.scopeResolver.resolveEffectiveScopeIds(scopeId);
+    } catch {
+      return [scopeId];
+    }
   }
 }
 
