@@ -486,6 +486,21 @@ describe('operator console', () => {
     expect(app).toContain("runGroupsAction('account.refreshContacts')");
   });
 
+  it('auto-saves ordinary catalog controls without reloading the page', () => {
+    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+    const wireControlForms = app.slice(
+      app.indexOf('function wireControlForms'),
+      app.indexOf('function catalogControlDescriptorFromForm')
+    );
+
+    expect(app).toContain('function controlRequiresManualSave');
+    expect(app).toContain('Auto-save');
+    expect(app).toContain("input.addEventListener(eventName");
+    expect(app).toContain("descriptor?.dangerous");
+    expect(app).toContain("descriptor?.sensitivity?.sensitive");
+    expect(wireControlForms).not.toContain('await loadPage()');
+  });
+
   it('does not keep the legacy read-only plugins API route', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({

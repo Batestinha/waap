@@ -92,6 +92,15 @@ button:disabled {
   opacity: .55;
 }
 
+.control-save-status {
+  align-self: center;
+  min-height: 20px;
+}
+
+.danger-text {
+  color: var(--danger);
+}
+
 input, select, textarea {
   width: 100%;
   min-height: 36px;

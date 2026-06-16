@@ -293,6 +293,7 @@ function controlField(entry) {
   const value = entry.effectiveValue;
   const input = controlInput(descriptor, value);
   const source = `${entry.source}${entry.redacted ? ' / redacted' : ''}`;
+  const manualSave = controlRequiresManualSave(descriptor);
   return `
     <form class="control-field" data-control-id="${escapeAttr(descriptor.id)}">
       <div>
@@ -307,7 +308,10 @@ function controlField(entry) {
         </div>
       </div>
       <div class="control-editor">${input}</div>
-      <div class="actions"><button type="submit" class="primary" ${descriptor.configurable ? '' : 'disabled'}>Save</button></div>
+      <div class="actions">
+        ${manualSave ? `<button type="submit" class="primary" ${descriptor.configurable ? '' : 'disabled'}>Apply</button>` : ''}
+        <span class="control-save-status muted" aria-live="polite">${descriptor.configurable ? 'Auto-save' : 'Read only'}</span>
+      </div>
     </form>
   `;
 }
@@ -339,29 +343,77 @@ function controlInput(descriptor, value) {
 
 function wireControlForms() {
   for (const form of nodes.content.querySelectorAll('.control-field')) {
+    const descriptor = catalogControlDescriptorFromForm(form);
+    form.dataset.lastSavedValue = controlFormSignature(descriptor, form);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const controlId = form.dataset.controlId;
-      const descriptor = catalogControlDescriptorFromForm(form);
-      const data = new FormData(form);
-      const body = {
-        value: readControlInputValue(descriptor, form, data),
-        clear: data.get('clear') === 'on'
-      };
-      if (descriptor?.dangerous && !confirm(`Save ${descriptor.label}?`)) return;
-      await api(`/api/v1/operator-console/controls/${encodeURIComponent(controlId)}`, { method: 'PATCH', body });
-      toast('Control saved.');
-      await loadPage();
+      await saveControlForm(form, { confirmDangerous: true, force: true });
     });
+    if (!descriptor?.configurable || controlRequiresManualSave(descriptor)) {
+      continue;
+    }
+    for (const input of form.querySelectorAll('input, select, textarea')) {
+      const eventName = input.matches('input[type="text"], input[type="password"], input[type="number"], input:not([type]), textarea')
+        ? 'blur'
+        : 'change';
+      input.addEventListener(eventName, () => {
+        void saveControlForm(form);
+      });
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !input.matches('textarea')) {
+          event.preventDefault();
+          input.blur();
+        }
+      });
+    }
   }
 }
 
 function catalogControlDescriptorFromForm(form) {
   const id = form.dataset.controlId;
-  const match = [...form.closest('.content').querySelectorAll(`[data-control-id="${CSS.escape(id)}"]`)];
-  void match;
   return catalogCache?.controls?.find((control) => control.id === id) ||
     null;
+}
+
+async function saveControlForm(form, options = {}) {
+  const descriptor = catalogControlDescriptorFromForm(form);
+  if (!descriptor?.configurable) return;
+  if (descriptor.dangerous && options.confirmDangerous && !confirm(`Apply ${descriptor.label}?`)) return;
+  const signature = controlFormSignature(descriptor, form);
+  if (!options.force && signature === form.dataset.lastSavedValue) {
+    return;
+  }
+  const body = JSON.parse(signature);
+  setControlStatus(form, 'Saving...');
+  try {
+    const controlId = form.dataset.controlId;
+    await api(`/api/v1/operator-console/controls/${encodeURIComponent(controlId)}`, { method: 'PATCH', body });
+    form.dataset.lastSavedValue = signature;
+    setControlStatus(form, 'Saved');
+    toast('Control saved.');
+  } catch (error) {
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
+}
+
+function controlFormSignature(descriptor, form) {
+  const data = new FormData(form);
+  return JSON.stringify({
+    value: readControlInputValue(descriptor, form, data),
+    clear: data.get('clear') === 'on'
+  });
+}
+
+function controlRequiresManualSave(descriptor) {
+  return Boolean(descriptor?.dangerous || descriptor?.sensitivity?.sensitive || descriptor?.ui?.widget === 'secret');
+}
+
+function setControlStatus(form, message, kind = '') {
+  const status = form.querySelector('.control-save-status');
+  if (!status) return;
+  status.textContent = message;
+  status.classList.toggle('danger-text', kind === 'danger');
 }
 
 function readControlInputValue(descriptor, form, data) {
