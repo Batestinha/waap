@@ -14,27 +14,19 @@ The image installs Debian Chromium and points `whatsapp-web.js` at it through `P
 ## Quick Start
 
 ```bash
-cp .env.docker.example .env.docker
-# Edit secrets, OPERATOR_CONSOLE_ADMIN_TOKEN, BOT_INTERNAL_ADMIN_TOKEN, and WA_PAIRING_PHONE_NUMBER when enabling WhatsApp.
-docker compose --env-file .env.docker build
-docker compose --env-file .env.docker --profile tools run --rm migrate
-docker compose --env-file .env.docker up bot operator-console
+cp .env.docker.example .env
+# Edit secrets, OPERATOR_CONSOLE_ADMIN_TOKEN, and BOT_INTERNAL_ADMIN_TOKEN for non-local use.
+docker compose build
+docker compose --profile tools run --rm migrate
+docker compose up bot operator-console
 ```
 
 The bot runtime is published on `http://localhost:3000`, and the operator console is published on `http://localhost:3100`.
 
-Keep `ENABLE_WHATSAPP_RUNTIME=false` for dry local platform testing with the mock transport. To link a real WhatsApp account, set:
-
-```env
-ENABLE_WHATSAPP_RUNTIME=true
-WA_LINK_METHOD=pairing_code
-WA_PAIRING_PHONE_NUMBER="+1 202 555 0108"
-```
-
-Then restart the bot and read the pairing code from container logs:
+The mock transport is the default for dry local platform testing. To link a real WhatsApp account, enable the real runtime from the operator console instance settings, restart the bot, and read the pairing code from container logs:
 
 ```bash
-docker compose --env-file .env.docker logs -f bot
+docker compose logs -f bot
 ```
 
 ## Persistent Volumes
@@ -57,21 +49,21 @@ Do not delete `whatsapp-auth` unless you intend to relink the WhatsApp device.
 Run migrations after pulling schema changes:
 
 ```bash
-docker compose --env-file .env.docker --profile tools run --rm migrate
+docker compose --profile tools run --rm migrate
 ```
 
 Run the separate worker service when the deployment does not use the embedded worker:
 
 ```bash
-docker compose --env-file .env.docker --profile worker up worker
+docker compose --profile worker up worker
 ```
 
 Run one-off app commands inside the image:
 
 ```bash
-docker compose --env-file .env.docker run --rm bot npm test
-docker compose --env-file .env.docker run --rm bot npm run typecheck
-docker compose --env-file .env.docker run --rm bot npm run audit:export -- --since 2026-06-01
+docker compose run --rm bot npm test
+docker compose run --rm bot npm run typecheck
+docker compose run --rm bot npm run audit:export -- --since 2026-06-01
 ```
 
 `npm run dev`, `npm run operator-console`, and `npm run worker` are host convenience wrappers around the Compose commands above.

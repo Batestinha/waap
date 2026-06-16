@@ -21,10 +21,10 @@ describe('runtime env loading', () => {
     }
   });
 
-  it('selects .env.docker by default', () => {
+  it('selects .env by default', () => {
     const dir = makeTempDir();
 
-    expect(resolveBotEnvPath(undefined, dir)).toBe(path.join(dir, '.env.docker'));
+    expect(resolveBotEnvPath(undefined, dir)).toBe(path.join(dir, '.env'));
   });
 
   it('loads the env file selected by BOT_ENV_FILE before config validation', () => {
@@ -53,7 +53,7 @@ describe('runtime env loading', () => {
   it('loads sync-time translation toggle from the env file', () => {
     const dir = makeTempDir();
     writeFileSync(
-      path.join(dir, '.env.docker'),
+      path.join(dir, '.env'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
@@ -71,10 +71,10 @@ describe('runtime env loading', () => {
     expect(env.LANGUAGE_PACK_TRANSLATE_ON_SYNC).toBe('true');
   });
 
-  it('loads chat archive flags without enabling plaintext storage by default', () => {
+  it('ignores chat archive runtime flags in env and keeps safe defaults', () => {
     const dir = makeTempDir();
     writeFileSync(
-      path.join(dir, '.env.docker'),
+      path.join(dir, '.env'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
@@ -87,16 +87,16 @@ describe('runtime env loading', () => {
     );
 
     const enabledConfig = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
-    expect(enabledConfig.CHAT_ARCHIVE_ENABLED).toBe(true);
-    expect(enabledConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(30);
-    expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_COMMANDS).toBe(true);
+    expect(enabledConfig.CHAT_ARCHIVE_ENABLED).toBe(false);
+    expect(enabledConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
+    expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_COMMANDS).toBe(false);
     expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS).toBe(false);
     expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES).toBe(false);
 
     resetConfigForTests();
     const defaultDir = makeTempDir();
     writeFileSync(
-      path.join(defaultDir, '.env.docker'),
+      path.join(defaultDir, '.env'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
@@ -108,10 +108,10 @@ describe('runtime env loading', () => {
     expect(defaultConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
   });
 
-  it('loads plugin installation policy defaults and registry paths', () => {
+  it('ignores plugin runtime policy in env and keeps code defaults', () => {
     const dir = makeTempDir();
     writeFileSync(
-      path.join(dir, '.env.docker'),
+      path.join(dir, '.env'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
@@ -123,18 +123,18 @@ describe('runtime env loading', () => {
 
     const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
     expect(config.PLUGIN_INSTALL_DIR).toBe('/app/data/plugin-installations');
-    expect(config.PLUGIN_REGISTRY_INDEX_PATHS).toEqual(['./registry-a.json', 'https://registry.example.test/index.json']);
+    expect(config.PLUGIN_REGISTRY_INDEX_PATHS).toEqual([]);
     expect(config.PLUGIN_ALLOW_SIDELOAD).toBe(false);
-    expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(true);
+    expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(false);
     expect(config.PLUGIN_ALLOW_UNVERIFIED_LOAD).toBe(false);
     expect(config.PLUGIN_MAX_PACKAGE_BYTES).toBe(52428800);
     expect(config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON).toBe('[]');
   });
 
-  it('loads optional Puppeteer deployment overrides', () => {
+  it('ignores optional Puppeteer deployment overrides in env', () => {
     const dir = makeTempDir();
     writeFileSync(
-      path.join(dir, '.env.docker'),
+      path.join(dir, '.env'),
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
@@ -145,8 +145,8 @@ describe('runtime env loading', () => {
     );
 
     const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
-    expect(config.PUPPETEER_EXECUTABLE_PATH).toBe('/usr/bin/chromium');
-    expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
+    expect(config.PUPPETEER_EXECUTABLE_PATH).toBeUndefined();
+    expect(config.PUPPETEER_ARGS).toBeUndefined();
   });
 
   it('applies bot-instance bootstrap and no-restart runtime config from the database', async () => {
@@ -156,7 +156,9 @@ describe('runtime env loading', () => {
           configJson: {
             APP_PORT: 4444,
             APP_BASE_URL: 'http://localhost:4444',
-            ENABLE_WHATSAPP_RUNTIME: true
+            ENABLE_WHATSAPP_RUNTIME: true,
+            PUPPETEER_ARGS: ['--no-sandbox', '--disable-setuid-sandbox'],
+            PLUGIN_ALLOW_LOCAL_DEV: true
           }
         }))
       },
@@ -176,9 +178,11 @@ describe('runtime env loading', () => {
 
     const config = await loadConfigWithDbOverrides(baseEnv(), db as never);
 
-    expect(config.APP_PORT).toBe(4444);
-    expect(config.APP_BASE_URL).toBe('http://localhost:4444');
+    expect(config.APP_PORT).toBe(3210);
+    expect(config.APP_BASE_URL).toBe('http://localhost:3210');
     expect(config.ENABLE_WHATSAPP_RUNTIME).toBe(true);
+    expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
+    expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(true);
     expect(config.CHAT_ARCHIVE_ENABLED).toBe(true);
     expect(config.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS).toBe(true);
     expect(config.CHAT_ARCHIVE_INCLUDE_COMMANDS).toBe(true);

@@ -38,22 +38,22 @@ export function remoteAccessViewFromConfig(config: OperatorConsoleConfig): Remot
 }
 
 export function remoteAccessViewFromEnvMap(envMap: Record<string, string>): RemoteAccessConfigView {
-  const host = envValue(envMap, 'OPERATOR_CONSOLE_HOST', 'PANEL_HOST') || '127.0.0.1';
-  const port = parsePort(envValue(envMap, 'OPERATOR_CONSOLE_PORT', 'PANEL_PORT'), 3100);
-  const publicOrigin = envValue(envMap, 'OPERATOR_CONSOLE_PUBLIC_ORIGIN', 'PANEL_PUBLIC_ORIGIN') || defaultPublicOrigin(host, port);
-  const allowedOrigins = normalizeOriginsListForView(envValue(envMap, 'OPERATOR_CONSOLE_ALLOWED_ORIGINS', 'PANEL_ALLOWED_ORIGINS') || '');
+  const host = envMap.OPERATOR_CONSOLE_HOST || '127.0.0.1';
+  const port = parsePort(envMap.OPERATOR_CONSOLE_PORT, 3100);
+  const publicOrigin = envMap.OPERATOR_CONSOLE_PUBLIC_ORIGIN || defaultPublicOrigin(host, port);
+  const allowedOrigins = normalizeOriginsListForView(envMap.OPERATOR_CONSOLE_ALLOWED_ORIGINS || '');
   return {
     host,
     port,
     publicOrigin,
-    remoteEnabled: parseBoolean(envValue(envMap, 'OPERATOR_CONSOLE_REMOTE_ENABLED', 'PANEL_REMOTE_ENABLED'), false),
-    requireAuth: parseBoolean(envValue(envMap, 'OPERATOR_CONSOLE_AUTH_REQUIRED', 'PANEL_AUTH_REQUIRED'), true),
-    adminTokenConfigured: Boolean(envValue(envMap, 'OPERATOR_CONSOLE_ADMIN_TOKEN', 'PANEL_ADMIN_TOKEN')?.trim()),
+    remoteEnabled: parseBoolean(envMap.OPERATOR_CONSOLE_REMOTE_ENABLED, false),
+    requireAuth: parseBoolean(envMap.OPERATOR_CONSOLE_AUTH_REQUIRED, true),
+    adminTokenConfigured: Boolean(envMap.OPERATOR_CONSOLE_ADMIN_TOKEN?.trim()),
     allowedOrigins,
     effectiveAllowedOrigins: unique([publicOrigin, ...originsFromList(allowedOrigins)]),
-    openBrowser: parseBoolean(envValue(envMap, 'OPERATOR_CONSOLE_OPEN_BROWSER', 'PANEL_OPEN_BROWSER'), true),
-    allowBroadBind: parseBoolean(envValue(envMap, 'OPERATOR_CONSOLE_ALLOW_BROAD_BIND', 'PANEL_ALLOW_BROAD_BIND'), false),
-    startOnBoot: parseBoolean(envValue(envMap, 'OPERATOR_CONSOLE_START_ON_BOOT', 'PANEL_START_ON_BOOT'), false)
+    openBrowser: parseBoolean(envMap.OPERATOR_CONSOLE_OPEN_BROWSER, true),
+    allowBroadBind: parseBoolean(envMap.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false),
+    startOnBoot: parseBoolean(envMap.OPERATOR_CONSOLE_START_ON_BOOT, false)
   };
 }
 
@@ -89,7 +89,7 @@ export function normalizeRemoteAccessSettings(
   const openBrowser = booleanValue(value.operatorConsoleOpenBrowser, current.openBrowser);
   const startOnBoot = booleanValue(value.operatorConsoleStartOnBoot, current.startOnBoot);
 
-  const existingToken = envValue(currentEnvMap, 'OPERATOR_CONSOLE_ADMIN_TOKEN', 'PANEL_ADMIN_TOKEN')?.trim() || '';
+  const existingToken = currentEnvMap.OPERATOR_CONSOLE_ADMIN_TOKEN?.trim() || '';
   const tokenInput = stringValue(value.operatorConsoleAdminToken, '').trim();
   const clearToken = booleanValue(value.clearOperatorConsoleAdminToken, false);
   const nextToken = clearToken ? '' : tokenInput || existingToken;
@@ -220,8 +220,4 @@ function hostForUrl(host: string): string {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
-}
-
-function envValue(envMap: Record<string, string | undefined>, primary: string, legacy: string): string | undefined {
-  return envMap[primary] ?? envMap[legacy];
 }

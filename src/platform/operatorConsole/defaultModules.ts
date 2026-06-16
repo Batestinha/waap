@@ -161,7 +161,7 @@ function instancesModule(): OperatorConsoleModule {
     registerRoutes(server, deps) {
       server.get('/api/v1/instances', async () => deps.instances.launcherState());
       server.post('/api/v1/instances', async (request) => {
-        deps.instances.createInstance(request.body);
+        await deps.instances.createInstance(request.body);
         return deps.instances.launcherState();
       });
       server.get('/api/v1/instances/:envFile', async (request) => {
@@ -170,7 +170,7 @@ function instancesModule(): OperatorConsoleModule {
       });
       server.post('/api/v1/instances/:envFile/settings', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        deps.instances.saveSettings(decodeURIComponent(envFile), request.body);
+        await deps.instances.saveSettings(decodeURIComponent(envFile), request.body);
         return deps.instances.instanceState(decodeURIComponent(envFile));
       });
       server.post('/api/v1/instances/:envFile/start', async (request) => {

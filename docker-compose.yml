@@ -2,10 +2,21 @@ x-wa-bot-app: &wa-bot-app
   build:
     context: .
   image: whatsapp-bot-platform:local
-  env_file:
-    - ${BOT_ENV_FILE:-.env.docker}
   environment:
-    BOT_ENV_FILE: ${BOT_ENV_FILE:-.env.docker}
+    NODE_ENV: ${NODE_ENV:-production}
+    DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
+    REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+    BOT_INSTANCE_ID: ${BOT_INSTANCE_ID:-docker-local}
+    APP_HOST: ${APP_HOST:-0.0.0.0}
+    APP_PORT: ${APP_PORT:-3000}
+    APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
+    BOT_INTERNAL_ADMIN_TOKEN: ${BOT_INTERNAL_ADMIN_TOKEN:-}
+    SECRET_PROVIDER: ${SECRET_PROVIDER:-local}
+    SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-dev-only-change-me-secret-key-material}
+    VAULT_ADDR: ${VAULT_ADDR:-}
+    VAULT_TOKEN: ${VAULT_TOKEN:-}
+    VAULT_TRANSIT_KEY: ${VAULT_TRANSIT_KEY:-wa-bot}
+    LOG_LEVEL: ${LOG_LEVEL:-info}
   depends_on:
     postgres:
       condition: service_healthy
@@ -71,13 +82,34 @@ services:
     user: root
     command: ["node", "dist/src/platform/operatorConsole/main.js"]
     environment:
-      BOT_ENV_FILE: ${BOT_ENV_FILE:-.env.docker}
+      NODE_ENV: ${NODE_ENV:-production}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      BOT_INSTANCE_ID: ${BOT_INSTANCE_ID:-docker-local}
+      APP_HOST: ${APP_HOST:-0.0.0.0}
+      APP_PORT: ${APP_PORT:-3000}
+      APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
+      BOT_INTERNAL_ADMIN_TOKEN: ${BOT_INTERNAL_ADMIN_TOKEN:-}
+      SECRET_PROVIDER: ${SECRET_PROVIDER:-local}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-dev-only-change-me-secret-key-material}
+      VAULT_ADDR: ${VAULT_ADDR:-}
+      VAULT_TOKEN: ${VAULT_TOKEN:-}
+      VAULT_TRANSIT_KEY: ${VAULT_TRANSIT_KEY:-wa-bot}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
       OPERATOR_CONSOLE_HOST: ${OPERATOR_CONSOLE_HOST:-0.0.0.0}
       OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_PUBLIC_ORIGIN:-http://localhost:3100}
+      OPERATOR_CONSOLE_REMOTE_ENABLED: ${OPERATOR_CONSOLE_REMOTE_ENABLED:-true}
+      OPERATOR_CONSOLE_AUTH_REQUIRED: ${OPERATOR_CONSOLE_AUTH_REQUIRED:-true}
+      OPERATOR_CONSOLE_ADMIN_TOKEN: ${OPERATOR_CONSOLE_ADMIN_TOKEN:-dev-only-change-me-operator-console-token}
+      OPERATOR_CONSOLE_SESSION_SECRET: ${OPERATOR_CONSOLE_SESSION_SECRET:-dev-only-change-me-operator-console-session-secret}
+      OPERATOR_CONSOLE_ALLOWED_ORIGINS: ${OPERATOR_CONSOLE_ALLOWED_ORIGINS:-}
+      OPERATOR_CONSOLE_ALLOW_BROAD_BIND: ${OPERATOR_CONSOLE_ALLOW_BROAD_BIND:-true}
       OPERATOR_CONSOLE_OPEN_BROWSER: ${OPERATOR_CONSOLE_OPEN_BROWSER:-false}
+      OPERATOR_CONSOLE_START_ON_BOOT: ${OPERATOR_CONSOLE_START_ON_BOOT:-false}
+      OPERATOR_CONSOLE_BROWSER: ${OPERATOR_CONSOLE_BROWSER:-}
     ports:
-      - "${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
+      - "127.0.0.1:${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
     volumes:
       - whatsapp-auth:/app/data/wwebjs_auth
       - media-storage:/app/data/media-storage
@@ -85,7 +117,6 @@ services:
       - app-logs:/app/logs
       - app-tmp:/app/tmp
       - backups:/app/backups
-      - ${BOT_ENV_FILE:-.env.docker}:/app/${BOT_ENV_FILE:-.env.docker}
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       bot:

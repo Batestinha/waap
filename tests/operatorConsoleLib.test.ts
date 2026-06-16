@@ -75,10 +75,10 @@ describe('operator console wrapper helpers', () => {
   });
 
   it('resolves Docker Compose commands for launcher actions', () => {
-    expect(lib.dockerComposeCommand(['--env-file', '.env.docker', 'up', '-d', 'bot'], 'linux')).toEqual({
+    expect(lib.dockerComposeCommand(['up', '-d', 'bot'], 'linux')).toEqual({
       command: 'docker',
-      args: ['compose', '--env-file', '.env.docker', 'up', '-d', 'bot'],
-      display: 'docker compose --env-file .env.docker up -d bot'
+      args: ['compose', 'up', '-d', 'bot'],
+      display: 'docker compose up -d bot'
     });
   });
 
@@ -111,7 +111,7 @@ describe('operator console wrapper helpers', () => {
 
   it('does not append blank values for editable keys that are not being updated', () => {
     const dir = makeTempDir();
-    const envPath = path.join(dir, '.env.docker');
+    const envPath = path.join(dir, '.env');
     const sourceText = [
       'BOT_INSTANCE_ID=docker-local',
       'APP_PORT=3000',

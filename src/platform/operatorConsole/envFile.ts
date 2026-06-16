@@ -3,7 +3,7 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import type { BotInstanceMetadata, BotInstanceSettings, CreateBotInstanceInput } from './types';
 
-export const DEFAULT_BOT_ENV_FILE = '.env.docker';
+export const DEFAULT_BOT_ENV_FILE = '.env';
 export const DEFAULT_BOT_INSTANCE_ID = 'docker-local';
 
 export const EDITABLE_ENV_KEYS = [

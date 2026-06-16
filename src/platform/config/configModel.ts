@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { ConfigRestartRequirement } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { loadRuntimeEnv } from './env';
-import { type AppConfig, parseAppConfigEnv } from './runtimeConfig';
+import { type AppConfig, parseAppConfigEnv, parseAppConfigInput } from './runtimeConfig';
 import type { ChatArchivePolicy } from '../chatArchive';
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
@@ -21,9 +21,6 @@ export const BOT_INSTANCE_BOOTSTRAP_KEYS = [
   'ALLOW_WA_REBIND_IN_DEV',
   'PUPPETEER_EXECUTABLE_PATH',
   'PUPPETEER_ARGS',
-  'APP_HOST',
-  'APP_PORT',
-  'APP_BASE_URL',
   'MEDIA_STORAGE_DIR',
   'PLUGIN_INSTALL_DIR',
   'PLUGIN_REGISTRY_INDEX_PATHS',
@@ -31,8 +28,7 @@ export const BOT_INSTANCE_BOOTSTRAP_KEYS = [
   'PLUGIN_ALLOW_LOCAL_DEV',
   'PLUGIN_ALLOW_UNVERIFIED_LOAD',
   'PLUGIN_MAX_PACKAGE_BYTES',
-  'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON',
-  'LOG_LEVEL'
+  'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON'
 ] as const satisfies readonly (keyof AppConfig)[];
 
 export const PLATFORM_BOOTSTRAP_KEYS = [
@@ -63,8 +59,8 @@ export async function loadConfigWithDbOverrides(
   db: PrismaClient = prisma
 ): Promise<AppConfig> {
   const loaded = loadRuntimeEnv(env);
-  const rawEnv = { ...loaded.env };
-  const base = parseAppConfigEnv(rawEnv);
+  const base = parseAppConfigEnv(loaded.env);
+  const configInput: Record<string, unknown> = { ...base };
 
   try {
     const instanceConfig = await db.botInstanceConfig.findUnique({
@@ -74,25 +70,25 @@ export async function loadConfigWithDbOverrides(
       for (const key of BOT_INSTANCE_BOOTSTRAP_KEYS) {
         const value = instanceConfig.configJson[key];
         if (value !== undefined) {
-          rawEnv[key] = stringifyEnvValue(value);
+          configInput[key] = value;
         }
       }
     }
 
     const runtimeConfig = new RuntimeConfigService(db, base.BOT_INSTANCE_ID);
     const chatArchivePolicy = await runtimeConfig.chatArchivePolicy(base);
-    rawEnv.CHAT_ARCHIVE_ENABLED = String(Boolean(chatArchivePolicy.enabled));
-    rawEnv.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS = String(Boolean(chatArchivePolicy.includePrivateChats));
-    rawEnv.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES = String(Boolean(chatArchivePolicy.includeBotMessages));
-    rawEnv.CHAT_ARCHIVE_INCLUDE_COMMANDS = String(Boolean(chatArchivePolicy.includeCommands));
-    rawEnv.CHAT_ARCHIVE_RETENTION_DAYS = String(chatArchivePolicy.retentionDays ?? base.CHAT_ARCHIVE_RETENTION_DAYS);
+    configInput.CHAT_ARCHIVE_ENABLED = Boolean(chatArchivePolicy.enabled);
+    configInput.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS = Boolean(chatArchivePolicy.includePrivateChats);
+    configInput.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES = Boolean(chatArchivePolicy.includeBotMessages);
+    configInput.CHAT_ARCHIVE_INCLUDE_COMMANDS = Boolean(chatArchivePolicy.includeCommands);
+    configInput.CHAT_ARCHIVE_RETENTION_DAYS = chatArchivePolicy.retentionDays ?? base.CHAT_ARCHIVE_RETENTION_DAYS;
   } catch (error) {
     if (!isMissingConfigTableError(error)) {
       throw error;
     }
   }
 
-  return parseAppConfigEnv(rawEnv);
+  return parseAppConfigInput(configInput);
 }
 
 export class RuntimeConfigService {
@@ -227,16 +223,6 @@ export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePo
     includeCommands: config.CHAT_ARCHIVE_INCLUDE_COMMANDS,
     retentionDays: config.CHAT_ARCHIVE_RETENTION_DAYS
   };
-}
-
-function stringifyEnvValue(value: unknown): string {
-  if (Array.isArray(value)) {
-    return value.join(',');
-  }
-  if (typeof value === 'string') {
-    return value;
-  }
-  return String(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

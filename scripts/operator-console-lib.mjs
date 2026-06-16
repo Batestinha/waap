@@ -3,7 +3,7 @@ import { request as httpRequest } from 'node:http';
 import path from 'node:path';
 import dotenv from 'dotenv';
 
-export const defaultBotEnvFile = '.env.docker';
+export const defaultBotEnvFile = '.env';
 export const defaultBotInstanceId = 'docker-local';
 
 export function selectedBotEnvFile(env = process.env) {

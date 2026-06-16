@@ -68,9 +68,9 @@ const openUrl = await resolveOperatorConsoleOpenUrl();
 openBrowser(openUrl);
 
 function resolveOperatorConsoleTarget() {
-  const host = envValue('OPERATOR_CONSOLE_HOST', 'PANEL_HOST') || '127.0.0.1';
-  const port = parsePort(envValue('OPERATOR_CONSOLE_PORT', 'PANEL_PORT'), 3100);
-  const publicOrigin = envValue('OPERATOR_CONSOLE_PUBLIC_ORIGIN', 'PANEL_PUBLIC_ORIGIN') || defaultOrigin(host, port);
+  const host = envValue('OPERATOR_CONSOLE_HOST') || '127.0.0.1';
+  const port = parsePort(envValue('OPERATOR_CONSOLE_PORT'), 3100);
+  const publicOrigin = envValue('OPERATOR_CONSOLE_PUBLIC_ORIGIN') || defaultOrigin(host, port);
   return {
     bindHost: host,
     host: hostForRequest(host),
@@ -111,13 +111,12 @@ async function startOperatorConsole() {
 }
 
 function runDockerCompose(args, out) {
-  const commandSpec = dockerComposeCommand(['--env-file', metadata.envFile, ...args]);
+  const commandSpec = dockerComposeCommand(args);
   return new Promise((resolve, reject) => {
     const child = spawn(commandSpec.command, commandSpec.args, {
       cwd: repoRoot,
       env: {
         ...process.env,
-        BOT_ENV_FILE: metadata.envFile,
         NO_OPEN: '1',
         OPERATOR_CONSOLE_HOST: operatorConsole.bindHost,
         OPERATOR_CONSOLE_PORT: String(operatorConsole.port),
@@ -330,8 +329,8 @@ function defaultOrigin(host, port) {
   return `http://${hostForUrl(host)}:${port}`;
 }
 
-function envValue(primary, legacy) {
-  return process.env[primary] || envMap[primary] || process.env[legacy] || envMap[legacy];
+function envValue(primary) {
+  return process.env[primary] || envMap[primary];
 }
 
 function hostForRequest(host) {

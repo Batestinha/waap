@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
+import { ConfigRestartRequirement, type Prisma, type PrismaClient } from '@prisma/client';
 import type {
   BotInstanceMetadata,
   BotInstanceSettings,
@@ -27,6 +28,7 @@ import {
   settingsToEnvUpdates,
   writeEnvFile
 } from './envFile';
+import { prisma } from '../db/prisma';
 import {
   normalizeRemoteAccessSettings,
   remoteAccessRestartRequired,
@@ -54,6 +56,7 @@ interface ManagedRuntime {
 
 interface OperatorConsoleInstanceServiceDeps {
   setBootServiceEnabled?: typeof setOperatorConsoleBootServiceEnabled | undefined;
+  db?: PrismaClient | undefined;
 }
 
 export class OperatorConsoleInstanceService {
@@ -61,9 +64,11 @@ export class OperatorConsoleInstanceService {
   private readonly launcherLogs: string[] = [];
   private readonly infrastructureServices = ['postgres', 'redis'];
   private readonly setBootServiceEnabled: typeof setOperatorConsoleBootServiceEnabled;
+  private readonly db: PrismaClient;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleInstanceServiceDeps = {}) {
     this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
+    this.db = deps.db ?? prisma;
   }
 
   async launcherState(): Promise<LauncherState> {
@@ -94,11 +99,12 @@ export class OperatorConsoleInstanceService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
+    const dbConfig = await this.botInstanceConfig(metadata.botInstanceId);
     const runtime = this.managed.get(envFile);
     const external = runtime?.process ? null : await this.findExternalBot(metadata, false, envFile);
     return {
       ...metadata,
-      settings: loadInstanceSettings(envMap, metadata.envPath),
+      settings: this.instanceSettings(envMap, metadata.envPath, dbConfig),
       bot: {
         running: Boolean(runtime?.process) || Boolean(external),
         managed: Boolean(runtime?.process),
@@ -112,9 +118,9 @@ export class OperatorConsoleInstanceService {
     };
   }
 
-  createInstance(rawInput: unknown): void {
+  async createInstance(rawInput: unknown): Promise<void> {
     const input = normalizeCreateInstanceInput(rawInput);
-    this.createNormalizedInstance(input);
+    await this.createNormalizedInstance(input);
   }
 
   remoteAccessSettings(): RemoteAccessSettingsState {
@@ -160,9 +166,15 @@ export class OperatorConsoleInstanceService {
     return this.remoteAccessSettings();
   }
 
-  saveSettings(envFile: string, rawSettings: unknown): void {
+  async saveSettings(envFile: string, rawSettings: unknown): Promise<void> {
     this.assertKnownEnvFile(envFile);
     const settings = normalizeSettings(rawSettings);
+    const env = this.envForFile(envFile);
+    const envMap = this.readEnvMap(envFile);
+    const metadata = this.metadataFor(envFile, env, envMap);
+    await this.upsertBotInstanceConfig(metadata.botInstanceId, {
+      ...settingsToEnvUpdates(settings)
+    });
     writeEnvFile(
       this.envPathForFile(envFile),
       this.readEnvText(envFile),
@@ -175,7 +187,7 @@ export class OperatorConsoleInstanceService {
   async startBot(envFile: string, rawSettings?: unknown): Promise<void> {
     this.assertKnownEnvFile(envFile);
     if (rawSettings !== undefined) {
-      this.saveSettings(envFile, rawSettings);
+      await this.saveSettings(envFile, rawSettings);
     }
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process) {
@@ -248,7 +260,7 @@ export class OperatorConsoleInstanceService {
     this.pushBounded(this.launcherLogs, normalizeLogLine(message));
   }
 
-  private createNormalizedInstance(input: CreateBotInstanceInput): void {
+  private async createNormalizedInstance(input: CreateBotInstanceInput): Promise<void> {
     if (!input.envFile?.startsWith('.env.')) {
       throw new Error('New bot env files must use the .env.<name> format.');
     }
@@ -264,6 +276,12 @@ export class OperatorConsoleInstanceService {
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botInstanceId}`,
       ...settingsToEnvUpdates(input.settings)
     };
+    await this.upsertBotInstanceConfig(input.botInstanceId, {
+      BOT_INSTANCE_ID: input.botInstanceId,
+      WA_AUTH_STRATEGY: 'local',
+      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botInstanceId}`,
+      ...settingsToEnvUpdates(input.settings)
+    });
     writeEnvFile(this.envPathForFile(input.envFile), this.readEnvText(DEFAULT_BOT_ENV_FILE), updates, EDITABLE_ENV_KEYS);
     this.appendInstanceLog(input.envFile, `Created bot config ${input.envFile}.`);
   }
@@ -483,8 +501,86 @@ export class OperatorConsoleInstanceService {
       envMap
     });
   }
+
+  private async botInstanceConfig(botInstanceId: string): Promise<Record<string, unknown> | undefined> {
+    const row = await this.db.botInstanceConfig.findUnique({
+      where: { botInstanceId },
+      select: { configJson: true }
+    });
+    return isRecord(row?.configJson) ? row.configJson : undefined;
+  }
+
+  private instanceSettings(
+    envMap: Record<string, string>,
+    envPath: string,
+    dbConfig: Record<string, unknown> | undefined
+  ): BotInstanceSettings {
+    const fallback = loadInstanceSettings(envMap, envPath);
+    if (!dbConfig) {
+      return fallback;
+    }
+    return {
+      enableWhatsappRuntime: parseDbBoolean(dbConfig.ENABLE_WHATSAPP_RUNTIME, fallback.enableWhatsappRuntime),
+      waLinkMethod: dbConfig.WA_LINK_METHOD === 'qr' ? 'qr' : fallback.waLinkMethod,
+      waPairingPhoneNumber: stringValue(dbConfig.WA_PAIRING_PHONE_NUMBER, fallback.waPairingPhoneNumber),
+      waPairingCodeShowNotification: parseDbBoolean(
+        dbConfig.WA_PAIRING_CODE_SHOW_NOTIFICATION,
+        fallback.waPairingCodeShowNotification
+      ),
+      waPairingCodeIntervalMs: positiveIntegerValue(dbConfig.WA_PAIRING_CODE_INTERVAL_MS, fallback.waPairingCodeIntervalMs),
+      envExists: fallback.envExists
+    };
+  }
+
+  private async upsertBotInstanceConfig(botInstanceId: string, updates: Record<string, unknown>): Promise<void> {
+    await this.db.botInstance.upsert({
+      where: { id: botInstanceId },
+      create: { id: botInstanceId },
+      update: {}
+    });
+    const existing = await this.botInstanceConfig(botInstanceId);
+    const configJson = {
+      ...(existing ?? {}),
+      ...updates
+    } as Prisma.InputJsonObject;
+    await this.db.botInstanceConfig.upsert({
+      where: { botInstanceId },
+      create: {
+        botInstanceId,
+        configJson,
+        restartRequirement: ConfigRestartRequirement.BOT_INSTANCE_RESTART
+      },
+      update: {
+        configJson,
+        restartRequirement: ConfigRestartRequirement.BOT_INSTANCE_RESTART
+      }
+    });
+  }
 }
 
 function normalizeLogLine(message: string): string {
   return message.endsWith('\n') ? message : `${message}\n`;
+}
+
+function parseDbBoolean(value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  return ['1', 'true', 'yes', 'on'].includes(String(value).toLowerCase());
+}
+
+function stringValue(value: unknown, fallback: string): string {
+  return value === undefined || value === null ? fallback : String(value);
+}
+
+function positiveIntegerValue(value: unknown, fallback: number): number {
+  const parsed = Number.parseInt(String(value ?? ''), 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }

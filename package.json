@@ -13,9 +13,9 @@
     "backup": "node scripts/backup.mjs",
     "backup:scheduler": "node scripts/backup-scheduler.mjs",
     "config:import-env": "tsx scripts/import-env-config.ts",
-    "operator-console": "docker compose --env-file .env.docker up operator-console",
+    "operator-console": "docker compose up operator-console",
     "operator-console:open": "node scripts/start-and-open-operator-console.mjs",
-    "dev": "docker compose --env-file .env.docker up bot operator-console",
+    "dev": "docker compose up bot operator-console",
     "deps:update": "node scripts/update-dependencies.mjs",
     "deps:update:scheduler": "node scripts/dependency-update-scheduler.mjs",
     "language-pack:check": "tsx src/tools/generateLanguagePack.ts --check --locale pt-PT --out ./language-packs/pt-PT",
@@ -29,7 +29,7 @@
     "start": "node dist/src/runtime/botInstance/main.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "worker": "docker compose --env-file .env.docker --profile worker up worker"
+    "worker": "docker compose --profile worker up worker"
   },
   "dependencies": {
     "@fastify/cors": "^11.0.0",

@@ -15,10 +15,12 @@ export function dockerComposeCommand(args: string[], platform = process.platform
 }
 
 export function composeEnvFileArgs(envFile: string): string[] {
-  return ['--env-file', envFile];
+  void envFile;
+  return [];
 }
 
-export function resolveOperatorConsoleRunCommand(_repoRoot: string, platform = process.platform, envFile = '.env.docker'): CommandSpec {
+export function resolveOperatorConsoleRunCommand(_repoRoot: string, platform = process.platform, envFile = '.env'): CommandSpec {
+  void envFile;
   return dockerComposeCommand([...composeEnvFileArgs(envFile), 'up', 'bot', 'operator-console'], platform);
 }
 

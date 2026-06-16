@@ -104,7 +104,6 @@ function systemdUnit(repoRoot: string, envFile: string, commandSpec: CommandSpec
     '[Service]',
     'Type=simple',
     `WorkingDirectory=${systemdQuote(repoRoot)}`,
-    `Environment=${systemdQuote(`BOT_ENV_FILE=${envFile}`)}`,
     `Environment=${systemdQuote('NO_OPEN=1')}`,
     `Environment=${systemdQuote('OPERATOR_CONSOLE_OPEN_BROWSER=false')}`,
     `ExecStart=${[resolvedCommand.command, ...resolvedCommand.args].map(systemdQuote).join(' ')}`,
@@ -118,7 +117,7 @@ function systemdUnit(repoRoot: string, envFile: string, commandSpec: CommandSpec
 }
 
 function serviceSuffix(envFile: string): string {
-  const raw = envFile === '.env.docker' ? 'default' : envFile.replace(/^\.+/, '');
+  const raw = envFile === '.env' ? 'default' : envFile.replace(/^\.+/, '');
   return raw
     .replace(/[^A-Za-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'default';

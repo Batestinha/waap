@@ -2,7 +2,7 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import dotenv from 'dotenv';
 
-export const DEFAULT_BOT_ENV_FILE = '.env.docker';
+export const DEFAULT_BOT_ENV_FILE = '.env';
 
 export interface LoadedRuntimeEnv {
   env: NodeJS.ProcessEnv;

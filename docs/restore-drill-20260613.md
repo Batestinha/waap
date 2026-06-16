@@ -35,7 +35,7 @@ psql (PostgreSQL) 16.13
 Create a fresh backup archive:
 
 ```bash
-BOT_ENV_FILE=tmp/soak/.env.soak docker compose --env-file tmp/soak/.env.soak run --rm bot npm run backup -- --reason=restore-drill
+docker compose run --rm bot npm run backup -- --reason=restore-drill
 ```
 
 Result:

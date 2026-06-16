@@ -161,8 +161,7 @@ describe('operator console', () => {
 
   it('saves remote access settings without echoing the admin token', async () => {
     const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env.docker'), 'OPERATOR_CONSOLE_HOST=127.0.0.1\nOPERATOR_CONSOLE_PORT=3100\n', 'utf8');
-    vi.stubEnv('BOT_ENV_FILE', '.env.docker');
+    writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_HOST=127.0.0.1\nOPERATOR_CONSOLE_PORT=3100\n', 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
@@ -218,11 +217,11 @@ describe('operator console', () => {
     });
     expect(setBootServiceEnabled).toHaveBeenCalledWith({
       repoRoot,
-      envFile: '.env.docker',
+      envFile: '.env',
       enabled: true
     });
     expect(response.body).not.toContain('secret-token');
-    const envText = readFileSync(path.join(repoRoot, '.env.docker'), 'utf8');
+    const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
     expect(envText).toContain('OPERATOR_CONSOLE_HOST=100.94.230.31');
     expect(envText).toContain('OPERATOR_CONSOLE_REMOTE_ENABLED=true');
     expect(envText).toContain('OPERATOR_CONSOLE_ADMIN_TOKEN=secret-token');
@@ -252,10 +251,9 @@ describe('operator console', () => {
 
     const unit = readFileSync(result.unitPath, 'utf8');
     expect(result.serviceName).toBe('wa-bot-operator-console-env-bot-a.service');
-    expect(unit).toContain('Environment="BOT_ENV_FILE=.env.bot-a"');
     expect(unit).toContain('Environment="NO_OPEN=1"');
     expect(unit).toContain('Environment="OPERATOR_CONSOLE_OPEN_BROWSER=false"');
-    expect(unit).toContain('ExecStart="docker" "compose" "--env-file" ".env.bot-a" "up" "bot" "operator-console"');
+    expect(unit).toContain('ExecStart="docker" "compose" "up" "bot" "operator-console"');
     expect(unit).toContain('WantedBy=default.target');
     expect(calls).toEqual([
       { command: 'systemctl', args: ['--user', 'daemon-reload'] },
