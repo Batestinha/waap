@@ -131,7 +131,7 @@ Operator console growth is registry-driven. Domain modules contribute a manifest
 - `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om unblock`, `/om list`, `/om revoke`
 - `/so list`, `/so revoke`, `/so audit`
 - `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`, `/gm community-policy`, `/gm community-inherit`, `/gm community-map`
-- `/scope list`, `/scope show`, `/scope tree`, `/scope delete`
+- `/scope list`, `/scope dump`, `/scope tree`, `/scope delete`
 - `/audit recent`, `/audit search`, `/audit show`
 - `/ops outbox`, `/ops outbox-show`, `/ops outbox-retry`
 - `/plugin list`, `/plugin registry`, `/plugin install`, `/plugin install-source`, `/plugin enable`, `/plugin update`, `/plugin disable`, `/plugin remove`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, `/plugin status`, `/plugin verify`, `/plugin trust`, `/plugin reload`, `/plugin test`, `/plugin explain`
@@ -141,7 +141,7 @@ Operator console growth is registry-driven. Domain modules contribute a manifest
 
 `/help` may be invoked by any known account in private chat, or from a managed group. The bot always continues the help conversation in private chat with the caller. Help output is grouped by command family, sends one message per family, and keeps numbering continuous across those messages. The list is filtered by the caller's known type and access planes; bot contacts currently see only `/om new-owner`.
 
-`/gm list`, `/gm status`, `/gm ignored`, `/scope list`, `/scope show`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for group, scope, and RBAC state. `/scope delete` is a guarded durable delete path that reports blockers unless called with explicit confirmation and cleanup flags.
+`/gm list`, `/gm status`, `/gm ignored`, `/scope list`, `/scope dump`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for group, scope, and RBAC state. `/scope dump` without arguments dumps all scope state; `/scope dump scopeId` narrows the dump to one scope. `/scope delete` is a guarded durable delete path that reports blockers unless called with explicit confirmation and cleanup flags.
 
 `/gm mode` and `/gm health` accept an explicit group chat id or `--group chatId`, while still falling back to the current group in group chat. `/gm restore`, `/gm ignore`, and `/gm unignore` are dangerous bot-admin group state commands. Restore changes persisted management state only; it does not rejoin WhatsApp groups, use invite links, or refresh live participant state. Ignored groups do not store reasons in the current schema.
 

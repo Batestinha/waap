@@ -69,7 +69,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'help.description.groupCommunityInherit': 'Toggle community inheritance for a community.',
   'help.description.groupCommunityMap': 'Map a community to a COMMUNITY_LIKE scope.',
   'help.description.scopeList': 'List scopes and attached group counts.',
-  'help.description.scopeShow': 'Show one scope with children and attached groups.',
+  'help.description.scopeDump': 'Dump all scope state, or one scope when scopeId is provided.',
   'help.description.scopeTree': 'Show the scope hierarchy.',
   'help.description.scopeDelete': 'Delete a scope with explicit cleanup flags.',
   'help.description.auditRecent': 'Show recent sanitized audit events.',
@@ -171,7 +171,6 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'group.communityPolicyUpdated': 'Updated community inheritance policy: {policy}',
 
   'scope.empty': 'No scopes found.',
-  'scope.usageShow': 'Usage: /scope show scopeId',
   'scope.usageDelete': 'Usage: /scope delete scopeId [--confirm] [--detach-groups] [--delete-children] [--clear-plugin-config] [--clear-permissions] [--clear-runtime-data]',
   'scope.notFound': 'Scope not found: {scopeId}',
   'scope.treeTruncated': 'Scope tree truncated after {limit} line(s).',

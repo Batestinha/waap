@@ -597,8 +597,8 @@ export class OperatorConsoleOperationsService {
 
       case 'scope.list':
         return this.scopesList();
-      case 'scope.show':
-        return this.scopes.getScope(z.object({ scopeId: z.string().min(1) }).parse(body).scopeId);
+      case 'scope.dump':
+        return this.scopes.dumpScopes(optionalScopeIdSchema.parse(body).scopeId);
       case 'scope.tree':
         return this.scopeTree(optionalScopeIdSchema.parse(body).scopeId);
       case 'scope.delete': {

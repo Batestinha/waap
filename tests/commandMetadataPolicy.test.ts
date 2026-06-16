@@ -106,7 +106,7 @@ describe('command metadata policy', () => {
   it('keeps scope inspection commands read-only and centrally authorized', () => {
     const commands = coreCommandMetadata();
 
-    for (const key of ['scope:list', 'scope:show', 'scope:tree']) {
+    for (const key of ['scope:list', 'scope:dump', 'scope:tree']) {
       expect(commands.get(key), key).toMatchObject({
         plane: 'bot_admin',
         invocation: 'private_only',

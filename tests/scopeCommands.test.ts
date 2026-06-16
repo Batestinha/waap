@@ -23,7 +23,7 @@ describe('scope inspection commands', () => {
     }, testTranslator()).join('\n');
 
     expect(adminHelp).toContain('/scope list - List scopes.');
-    expect(adminHelp).toContain('/scope show scopeId - Show scope.');
+    expect(adminHelp).toContain('/scope dump [scopeId] - Dump scope.');
     expect(adminHelp).toContain('/scope tree [scopeId] - Show scope tree.');
     expect(adminHelp).toContain('/scope delete scopeId [--confirm] [--detach-groups] [--delete-children] [--clear-plugin-config] [--clear-permissions] [--clear-runtime-data] - Delete scope. [dangerous]');
     expect(contactHelp).not.toContain('/scope');
@@ -65,8 +65,13 @@ describe('scope inspection commands', () => {
     });
   });
 
-  it('shows usage, not-found, and detailed scope output', async () => {
+  it('dumps all scopes by default and supports a single scope target', async () => {
     const router = scopeRouter([
+      scopeRecord({
+        id: 'scope-root',
+        kind: ScopeKind.GLOBAL,
+        name: 'Global'
+      }),
       scopeRecord({
         id: 'scope-parent',
         kind: ScopeKind.GROUP_BUNDLE,
@@ -79,17 +84,29 @@ describe('scope inspection commands', () => {
         groups: [
           group('group-1', '120363000000000001@g.us', 'Ops Group')
         ],
+        pluginInstances: [{
+          pluginId: 'official.moderation-basic',
+          enabled: true,
+          configJson: { enabled: true, apiKey: 'secret-value' },
+          createdAt: new Date('2026-06-10T10:01:00.000Z'),
+          updatedAt: new Date('2026-06-10T10:02:00.000Z')
+        }],
         createdAt: new Date('2026-06-10T10:00:00.000Z')
       })
     ]);
 
-    await expect(route(router, '/scope show')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Usage: /scope show scopeId' }
-    });
-    await expect(route(router, '/scope show missing')).resolves.toMatchObject({
+    await expect(route(router, '/scope dump missing')).resolves.toMatchObject({
       response: { kind: 'text', text: 'Scope not found: missing' }
     });
-    await expect(route(router, '/scope show scope-parent')).resolves.toMatchObject({
+
+    const allResult = await route(router, '/scope dump');
+    if (allResult.response?.kind !== 'text' || typeof allResult.response.text !== 'string') {
+      throw new Error('expected text response');
+    }
+    expect(allResult.response.text).toContain('id=scope-root');
+    expect(allResult.response.text).toContain('id=scope-parent');
+
+    await expect(route(router, '/scope dump scope-parent')).resolves.toMatchObject({
       response: {
         kind: 'text',
         text: [
@@ -97,9 +114,23 @@ describe('scope inspection commands', () => {
           'name=Parent',
           'kind=GROUP_BUNDLE',
           'parent=Global (scope-root)',
+          'createdBy=none',
+          'createdAt=2026-06-10T10:00:00.000Z',
           'children=Child (scope-child, SINGLE_GROUP)',
-          'groups=Ops Group (120363000000000001@g.us, ENROLLED, OBSERVE)',
-          'createdAt=2026-06-10T10:00:00.000Z'
+          'groups=Ops Group (id=group-1, chatId=120363000000000001@g.us) status=ENROLLED mode=OBSERVE community=unknown botLastKnown=unknown',
+          'pluginInstances=official.moderation-basic enabled=true config={"enabled":true,"apiKey":"[redacted]"} created=2026-06-10T10:01:00.000Z updated=2026-06-10T10:02:00.000Z',
+          'pluginIdentityConfigs=none',
+          'pluginQuotaUsage=none',
+          'pluginDataRecords=none',
+          'roleAssignments=none',
+          'permissionOverrides=none',
+          'languagePacks=none',
+          'localePreferences=none',
+          'accessRecords=none',
+          'flowSessions=none',
+          'actionRateLimits=none',
+          'communityPolicies=none',
+          'auditLogs=none'
         ].join('\n')
       }
     });
@@ -250,7 +281,9 @@ describe('scope inspection commands', () => {
 function scopeRouter(records: unknown[]): CommandRouter {
   const manager = new ScopeManager({
     scope: {
-      findMany: vi.fn(async () => records),
+      findMany: vi.fn(async (args?: { where?: { id?: string } }) =>
+        args?.where?.id ? records.filter((record) => (record as { id: string }).id === args.where?.id) : records
+      ),
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
         records.find((record) => (record as { id: string }).id === where.id) ?? null
       )
@@ -294,6 +327,13 @@ function scopeRecord(input: {
   createdAt?: Date | undefined;
   children?: Array<{ id: string; kind: ScopeKind; name: string }> | undefined;
   groups?: Array<ReturnType<typeof group>> | undefined;
+  pluginInstances?: Array<{
+    pluginId: string;
+    enabled: boolean;
+    configJson: unknown;
+    createdAt: Date;
+    updatedAt: Date;
+  }> | undefined;
 }) {
   const groups = (input.groups ?? []).map((group) => ({ group }));
   return {
@@ -305,6 +345,16 @@ function scopeRecord(input: {
     createdAt: input.createdAt ?? new Date('2026-06-10T00:00:00.000Z'),
     children: input.children ?? [],
     groups,
+    createdBy: null,
+    pluginInstances: input.pluginInstances ?? [],
+    pluginIdentityConfigs: [],
+    pluginQuotaUsages: [],
+    roleAssignments: [],
+    permissionOverrides: [],
+    accessRecords: [],
+    flowSessions: [],
+    communityPolicies: [],
+    auditLogs: [],
     _count: {
       groups: input.groupCount ?? groups.length
     }
@@ -344,7 +394,7 @@ function testTranslator(): TranslateFn {
     'core.help.dangerousSuffix': ' [dangerous]',
     'core.help.family.scopes': 'Scopes',
     'core.help.description.scopeList': 'List scopes.',
-    'core.help.description.scopeShow': 'Show scope.',
+    'core.help.description.scopeDump': 'Dump scope.',
     'core.help.description.scopeTree': 'Show scope tree.',
     'core.help.description.scopeDelete': 'Delete scope.'
   };

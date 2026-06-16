@@ -329,11 +329,11 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented'
   }),
   action({
-    id: 'scope.show',
-    title: 'Inspect scope',
-    description: 'Read one scope.',
+    id: 'scope.dump',
+    title: 'Dump scopes',
+    description: 'Read full scope state for all scopes or one scope.',
     domain: 'scopes',
-    commands: ['/scope show'],
+    commands: ['/scope dump'],
     mutation: 'none',
     runtime: 'operator-console',
     status: 'implemented'
