@@ -42,9 +42,9 @@ Result:
 
 ```text
 {
-  "archivePath": "/home/sidecar/wa-group-management-bot/tmp/soak/backups/backup-2026-06-13T22-04-25-857Z.tar.gz",
+  "archivePath": "/home/sidecar/whatsapp-bot-platform/tmp/soak/backups/backup-2026-06-13T22-04-25-857Z.tar.gz",
   "pruned": [
-    "/home/sidecar/wa-group-management-bot/tmp/soak/backups/backup-2026-06-13T21-14-30-263Z.tar.gz"
+    "/home/sidecar/whatsapp-bot-platform/tmp/soak/backups/backup-2026-06-13T21-14-30-263Z.tar.gz"
   ]
 }
 ```
@@ -61,8 +61,8 @@ Result: both commands exited `0`.
 Prepare the temporary restore database:
 
 ```bash
-docker exec wa-group-management-bot-postgres-1 dropdb -U wa_bot --if-exists wa_bot_restore_20260613
-docker exec wa-group-management-bot-postgres-1 createdb -U wa_bot wa_bot_restore_20260613
+docker exec whatsapp-bot-platform-postgres-1 dropdb -U wa_bot --if-exists wa_bot_restore_20260613
+docker exec whatsapp-bot-platform-postgres-1 createdb -U wa_bot wa_bot_restore_20260613
 PGPASSWORD=<redacted> psql -h localhost -U wa_bot -d wa_bot_restore_20260613 -v ON_ERROR_STOP=1 -c 'DROP SCHEMA public CASCADE;'
 ```
 
@@ -113,7 +113,7 @@ Result:
 Drop the temporary restore database:
 
 ```bash
-docker exec wa-group-management-bot-postgres-1 dropdb -U wa_bot --if-exists wa_bot_restore_20260613
+docker exec whatsapp-bot-platform-postgres-1 dropdb -U wa_bot --if-exists wa_bot_restore_20260613
 ```
 
 Result: exited `0`.

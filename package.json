@@ -1,5 +1,5 @@
 {
-  "name": "wa-bot-platform",
+  "name": "whatsapp-bot-platform",
   "version": "0.1.0",
   "description": "A TypeScript WhatsApp bot hosting platform with an admin bot, scoped governance, runtime jobs, and optional plugins.",
   "private": true,

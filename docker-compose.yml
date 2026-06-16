@@ -1,7 +1,7 @@
 x-wa-bot-app: &wa-bot-app
   build:
     context: .
-  image: wa-bot-platform:local
+  image: whatsapp-bot-platform:local
   env_file:
     - .env.docker
   depends_on:
