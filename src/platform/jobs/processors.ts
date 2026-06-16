@@ -33,7 +33,7 @@ async function main(): Promise<void> {
     : new MockTransportAdapter('bot@mock');
 
   const ownerManager = new OwnerManager(config);
-  const permissionManager = new PermissionManager();
+  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
   const i18n = new I18nService({ db: prisma });
   await i18n.loadInstalledLanguagePacks();
   const pluginRuntime = await new PluginRuntimeLoader({
@@ -50,7 +50,7 @@ async function main(): Promise<void> {
     new PrismaAuditLogger(prisma),
     pluginManagerOptionsFromConfig(config)
   );
-  const pluginPolicy = new PolicyEngine(prisma);
+  const pluginPolicy = new PolicyEngine(prisma, config.BOT_INSTANCE_ID);
   const decisionPollLocks = new DecisionPollLockDispatcher();
   const queue = createJobQueue(config);
   const outbox = new OutboxService();
@@ -64,7 +64,7 @@ async function main(): Promise<void> {
       audit: new PrismaAuditLogger(prisma),
       outbox
     }),
-    scopeResolver: new PluginScopeResolver(prisma),
+    scopeResolver: new PluginScopeResolver(prisma, config.BOT_INSTANCE_ID),
     logger,
     audit: new PrismaAuditLogger(prisma),
     queue,
@@ -94,7 +94,7 @@ async function main(): Promise<void> {
     outbox,
     decisionPolls: new DecisionPollManager(),
     decisionPollLocks,
-    groups: new GroupManager(),
+    groups: new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID),
     contacts: new ContactCacheService(),
     pluginEvents
   });

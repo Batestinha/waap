@@ -287,6 +287,9 @@ describe('group inspection commands', () => {
     ]);
     const db = {
       scope: {
+        findFirst: vi.fn(async ({ where }: { where: { id: string; botInstanceId?: string } }) =>
+          where.id === 'scope-1' ? { id: 'scope-1' } : null
+        ),
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
           where.id === 'scope-1' ? { id: 'scope-1' } : null
         )
@@ -308,12 +311,12 @@ describe('group inspection commands', () => {
 
     await manager.listGroups('ignored');
     expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { enrollmentStatus: EnrollmentStatus.IGNORED }
+      where: { botInstanceId: 'local-dev', enrollmentStatus: EnrollmentStatus.IGNORED }
     }));
 
     await manager.listGroups('scope-1');
     expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { scopes: { some: { scopeId: 'scope-1' } } }
+      where: { botInstanceId: 'local-dev', scopes: { some: { scopeId: 'scope-1' } } }
     }));
 
     await expect(manager.listGroups('missing')).resolves.toEqual({
@@ -375,7 +378,8 @@ describe('group inspection commands', () => {
     ]);
 
     expect(db.groupRegistry.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { chatId: GROUP_CHAT_ID },
+      where: { botInstanceId_chatId: { botInstanceId: 'local-dev', chatId: GROUP_CHAT_ID } },
+      create: expect.objectContaining({ botInstanceId: 'local-dev' }),
       select: { id: true }
     }));
     expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({

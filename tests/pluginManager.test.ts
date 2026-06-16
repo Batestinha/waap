@@ -594,8 +594,9 @@ function createDb(input: {
       )
     },
     groupRegistry: {
-      findUnique: vi.fn(async ({ where }: { where: { chatId: string } }) => {
-        const group = groups.find((candidate) => candidate.chatId === where.chatId);
+      findUnique: vi.fn(async ({ where }: { where: { chatId?: string; botInstanceId_chatId?: { chatId: string } } }) => {
+        const chatId = where.botInstanceId_chatId?.chatId ?? where.chatId;
+        const group = groups.find((candidate) => candidate.chatId === chatId);
         return group
           ? {
               communityPolicy: group.communityPolicy ?? null

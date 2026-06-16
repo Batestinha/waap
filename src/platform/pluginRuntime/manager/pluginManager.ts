@@ -49,6 +49,7 @@ import {
   type PluginLoadPolicy
 } from './pluginTrust';
 import { pathToFileURL } from 'node:url';
+import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
 type ScopeConfigEntry = {
   scopeId: string;
@@ -73,6 +74,7 @@ export interface PluginManagerOptions {
   maxPackageBytes?: number | undefined;
   trustedPublicKeysJson?: string | undefined;
   packageSource?: PluginPackageSourceService | undefined;
+  botInstanceId?: string | undefined;
 }
 
 export type PluginConfigMutationResult =
@@ -121,6 +123,7 @@ export class PluginManager {
   private readonly identities: IdentityRepository;
   private readonly policy: PluginLoadPolicy;
   private readonly packageSource: PluginPackageSourceService;
+  private readonly botInstanceId: string;
   private registryIndexes?: PluginRegistryIndex[] | undefined;
 
   constructor(
@@ -135,6 +138,7 @@ export class PluginManager {
       allowUnverifiedLoad: options.allowUnverifiedLoad ?? false,
       trustedPublicKeys: parseTrustedPublicKeys(options.trustedPublicKeysJson)
     };
+    this.botInstanceId = resolveBotInstanceId(options.botInstanceId);
     this.packageSource = options.packageSource ?? new PluginPackageSourceService({
       installDir: options.installDir ?? './plugin-installations',
       policy: this.policy,
@@ -177,6 +181,9 @@ export class PluginManager {
   }
 
   async isEnabled(pluginId: string, scopeId: string): Promise<boolean> {
+    if (!(await this.scopeBelongsToInstance(scopeId))) {
+      return false;
+    }
     const instance = await this.db.pluginInstance.findUnique({
       where: { pluginId_scopeId: { pluginId, scopeId } }
     });
@@ -184,6 +191,9 @@ export class PluginManager {
   }
 
   async listEnabledPluginIds(scopeId: string): Promise<string[]> {
+    if (!(await this.scopeBelongsToInstance(scopeId))) {
+      return [];
+    }
     const instances = await this.db.pluginInstance.findMany({
       where: { scopeId, enabled: true },
       orderBy: { pluginId: 'asc' }
@@ -354,6 +364,7 @@ export class PluginManager {
   }
 
   async setEnabled(pluginId: string, scopeId: string, enabled: boolean): Promise<void> {
+    await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
       throw new Error(`Unknown plugin: ${pluginId}`);
@@ -374,6 +385,7 @@ export class PluginManager {
   }
 
   async configure(pluginId: string, scopeId: string, config: unknown): Promise<void> {
+    await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
       throw new Error(`Unknown plugin: ${pluginId}`);
@@ -406,6 +418,7 @@ export class PluginManager {
     config: Record<string, unknown>,
     actorWid: string
   ): Promise<PluginIdentityConfigMutationResult> {
+    await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
       return { kind: 'unknown-plugin', pluginId };
@@ -477,6 +490,7 @@ export class PluginManager {
     key: string,
     actorWid: string
   ): Promise<PluginIdentityConfigMutationResult> {
+    await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
       return { kind: 'unknown-plugin', pluginId };
@@ -547,6 +561,7 @@ export class PluginManager {
   }
 
   async unsetConfig(pluginId: string, scopeId: string, key: string, actorWid: string): Promise<PluginConfigMutationResult> {
+    await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
       return { kind: 'unknown-plugin', pluginId };
@@ -598,6 +613,7 @@ export class PluginManager {
   }
 
   async resetConfig(pluginId: string, scopeId: string, actorWid: string): Promise<PluginConfigMutationResult> {
+    await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
       return { kind: 'unknown-plugin', pluginId };
@@ -648,6 +664,7 @@ export class PluginManager {
   }
 
   async status(pluginId: string, scopeId: string): Promise<string> {
+    await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     const installation = await this.activeInstallation(pluginId);
     if (!manifest && !installation) {
@@ -681,6 +698,7 @@ export class PluginManager {
   }
 
   async resolveConfig(pluginId: string, scopeId: string, actorWid?: string | undefined): Promise<{ config: Record<string, unknown>; sources: ConfigEntry[] }> {
+    await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
     if (!manifest) {
       throw new Error(`Unknown plugin: ${pluginId}`);
@@ -1039,6 +1057,47 @@ export class PluginManager {
     return Boolean((this.db as PrismaClient & { pluginInstallation?: unknown }).pluginInstallation);
   }
 
+  private async assertScopeBelongsToInstance(scopeId: string): Promise<void> {
+    if (!(await this.scopeBelongsToInstance(scopeId))) {
+      throw new Error(`Unknown scope: ${scopeId}`);
+    }
+  }
+
+  private async scopeBelongsToInstance(scopeId: string): Promise<boolean> {
+    const scope = await this.findScopeById(scopeId);
+    return Boolean(scope);
+  }
+
+  private async findScopeById(scopeId: string): Promise<Pick<Scope, 'id' | 'parentScopeId'> | null> {
+    const scopeModel = this.db.scope as PrismaClient['scope'] & {
+      findFirst?: PrismaClient['scope']['findFirst'];
+      findUnique?: PrismaClient['scope']['findUnique'];
+    };
+    if (scopeModel.findFirst) {
+      const scope = await scopeModel.findFirst({
+        where: { id: scopeId, botInstanceId: this.botInstanceId },
+        select: { id: true, parentScopeId: true, botInstanceId: true }
+      });
+      if (scope) {
+        return scope;
+      }
+    }
+    if (!scopeModel.findUnique) {
+      return null;
+    }
+    const scope = await scopeModel.findUnique({
+      where: { id: scopeId },
+      select: { id: true, parentScopeId: true, botInstanceId: true }
+    });
+    if (!scope) {
+      return null;
+    }
+    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { botInstanceId?: string | null | undefined };
+    return !scoped.botInstanceId || scoped.botInstanceId === this.botInstanceId
+      ? scoped
+      : null;
+  }
+
   private async assertPluginCanEnable(pluginId: string, scopeId: string): Promise<void> {
     if (!this.hasInstallationModel()) {
       return;
@@ -1229,10 +1288,7 @@ export class PluginManager {
         throw new Error(`Scope tree cycle detected at ${currentScopeId}`);
       }
       visited.add(currentScopeId);
-      const scope: Pick<Scope, 'id' | 'parentScopeId'> | null = await this.db.scope.findUnique({
-        where: { id: currentScopeId },
-        select: { id: true, parentScopeId: true }
-      });
+      const scope = await this.findScopeById(currentScopeId);
       if (!scope) {
         throw new Error(`Unknown scope: ${currentScopeId}`);
       }
@@ -1251,7 +1307,7 @@ export class PluginManager {
     }
 
     const links = await scopeGroups.findMany({
-      where: { scopeId },
+      where: { scopeId, scope: { botInstanceId: this.botInstanceId } },
       take: 2,
       orderBy: { id: 'asc' },
       include: {
@@ -1270,7 +1326,12 @@ export class PluginManager {
       return undefined;
     }
     const communityGroup = await groupRegistry.findUnique({
-      where: { chatId: linkedParentChatId },
+      where: {
+        botInstanceId_chatId: {
+          botInstanceId: this.botInstanceId,
+          chatId: linkedParentChatId
+        }
+      },
       include: {
         communityPolicy: true
       }

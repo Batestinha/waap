@@ -5,6 +5,7 @@ import { KnownAccountService, type KnownAccountClassification, type KnownAccount
 import type { CommandContext, CommandResult, CommandRouter, RegisteredCommand } from './commandRouter';
 import type { TranslateFn } from '../../platform/i18n';
 import type { CommandPrincipal } from './commandMetadata';
+import { resolveBotInstanceId } from '../../platform/tenancy/botInstanceTenant';
 
 interface HelpVisibility {
   classification: KnownAccountClassification;
@@ -17,6 +18,7 @@ export interface HelpCommandOptions {
   db?: PrismaClient | undefined;
   access?: IdentityAccessService | undefined;
   knownAccounts?: KnownAccountService | undefined;
+  botInstanceId?: string | undefined;
 }
 
 export function registerHelpCommand(router: CommandRouter, options: HelpCommandOptions = {}): void {
@@ -162,13 +164,15 @@ class HelpCommand {
   private readonly db: PrismaClient;
   private readonly access: IdentityAccessService;
   private readonly knownAccounts: KnownAccountService;
+  private readonly botInstanceId: string;
 
   constructor(
     private readonly router: CommandRouter,
     options: HelpCommandOptions
   ) {
     this.db = options.db ?? prisma;
-    this.access = options.access ?? new IdentityAccessService(this.db);
+    this.botInstanceId = resolveBotInstanceId(options.botInstanceId);
+    this.access = options.access ?? new IdentityAccessService(this.db, this.botInstanceId);
     this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access);
   }
 
@@ -207,7 +211,12 @@ class HelpCommand {
     }
 
     const group = await this.db.groupRegistry.findUnique({
-      where: { chatId: context.message.chatId },
+      where: {
+        botInstanceId_chatId: {
+          botInstanceId: this.botInstanceId,
+          chatId: context.message.chatId
+        }
+      },
       include: { scopes: { take: 1 } }
     });
 
@@ -277,7 +286,7 @@ class HelpCommand {
     if (accessPlanes.includes('bot_admin')) {
       principals.add('bot_admin');
     }
-    if (await this.db.botInstance.findFirst({ where: { boundWid: { in: aliases } } })) {
+    if (await this.db.botInstance.findFirst({ where: { id: this.botInstanceId, boundWid: { in: aliases } } })) {
       principals.add('bound_owner');
     }
     const identity = await this.db.waIdentity.findFirst({

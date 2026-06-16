@@ -10,6 +10,7 @@ import { prisma } from '../../db/prisma';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityResolver } from '../../identity/identityResolver';
 import type { GroupParticipant } from '../../transport/transportTypes';
+import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
 
@@ -26,7 +27,10 @@ export class IdentityAccessService {
   private readonly identities: IdentityRepository;
   private readonly identityResolver: IdentityResolver;
 
-  constructor(private readonly db: PrismaClient = prisma) {
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly botInstanceId: string = resolveBotInstanceId()
+  ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
   }
@@ -60,7 +64,9 @@ export class IdentityAccessService {
       : null;
     const candidateWids = unique([input.wid, identity?.wid, ...(identity?.aliases.map((alias) => alias.wid) ?? [])]);
 
-    const boundOwner = await this.db.botInstance.findFirst({ where: { boundWid: { in: candidateWids } } });
+    const boundOwner = await this.db.botInstance.findFirst({
+      where: { id: this.botInstanceId, boundWid: { in: candidateWids } }
+    });
     if (boundOwner || identity?.subowner?.status === 'ACTIVE') {
       planes.add('bot_admin');
     }
@@ -133,7 +139,7 @@ export class IdentityAccessService {
     isSuperAdmin?: boolean | undefined;
   }): Promise<void> {
     const group = await this.db.groupRegistry.findUnique({
-      where: { chatId: input.chatId },
+      where: this.groupChatWhere(input.chatId),
       include: { scopes: true }
     });
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
@@ -186,7 +192,7 @@ export class IdentityAccessService {
 
   async syncManagedGroupParticipants(chatId: string, participants: GroupParticipant[]): Promise<number> {
     const group = await this.db.groupRegistry.findUnique({
-      where: { chatId },
+      where: this.groupChatWhere(chatId),
       include: { scopes: true }
     });
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
@@ -349,6 +355,15 @@ export class IdentityAccessService {
         lastSeenAt: new Date()
       }
     });
+  }
+
+  private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
+    return {
+      botInstanceId_chatId: {
+        botInstanceId: this.botInstanceId,
+        chatId
+      }
+    };
   }
 }
 

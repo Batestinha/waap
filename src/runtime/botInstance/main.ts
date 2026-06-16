@@ -6,6 +6,7 @@ import { OutboxService } from '../../platform/outbox/outboxService';
 import { WhatsappWebJsAdapter } from '../../platform/transport/whatsappAdapter';
 import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter } from '../../platform/transport/transportTypes';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
+import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { routeReplyOrCommand } from '../../adminBot/router/replyRouter';
 import { createJobQueue, enqueuePluginJob } from '../../platform/jobs/queue';
 import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
@@ -75,15 +76,15 @@ async function main(): Promise<void> {
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
-  const router = new CommandRouter(undefined, new PrismaAuditLogger(), true, i18n);
+  const router = new CommandRouter(new CommandGuard(prisma, config.BOT_INSTANCE_ID), new PrismaAuditLogger(), true, i18n);
   const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n);
   const subownerManager = new SubownerManager();
-  const permissionManager = new PermissionManager();
-  const accountManager = new AccountManager();
-  const groupManager = new GroupManager();
-  const scopeManager = new ScopeManager();
+  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
+  const accountManager = new AccountManager(prisma, config.BOT_INSTANCE_ID);
+  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
+  const scopeManager = new ScopeManager(prisma, config.BOT_INSTANCE_ID);
   const auditService = new AuditService();
-  const opsService = new OpsService();
+  const opsService = new OpsService(prisma, config.BOT_INSTANCE_ID);
   const pluginManager = new PluginManager(
     prisma,
     loadedPluginManifests,
@@ -101,7 +102,7 @@ async function main(): Promise<void> {
     plugins: loadedPlugins,
     pluginManager,
     actionExecutor: pluginActionExecutor,
-    scopeResolver: new PluginScopeResolver(prisma),
+    scopeResolver: new PluginScopeResolver(prisma, config.BOT_INSTANCE_ID),
     logger,
     audit: new PrismaAuditLogger(prisma),
     queue,
@@ -113,12 +114,12 @@ async function main(): Promise<void> {
   const flowEngine = new FlowEngine(transport);
   const decisionPollManager = new DecisionPollManager(undefined, undefined, queue);
   const decisionPollLocks = new DecisionPollLockDispatcher();
-  const identityAccess = new IdentityAccessService();
+  const identityAccess = new IdentityAccessService(prisma, config.BOT_INSTANCE_ID);
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
   const messageLedger = new MessageLedger();
-  const chatArchive = new ChatArchiveService();
-  const pluginPolicy = new PolicyEngine(prisma);
+  const chatArchive = new ChatArchiveService(prisma, config.BOT_INSTANCE_ID);
+  const pluginPolicy = new PolicyEngine(prisma, config.BOT_INSTANCE_ID);
   let currentBotWid: string | undefined;
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
   const server = createServer({

@@ -21,7 +21,7 @@ describe('CommandGuard principal authorization', () => {
     }))).resolves.toMatchObject({ allowed: true });
 
     expect(db.botInstance.findFirst).toHaveBeenCalledWith({
-      where: { boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+      where: { id: 'local-dev', boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
     });
   });
 
@@ -46,7 +46,7 @@ describe('CommandGuard principal authorization', () => {
     }))).resolves.toMatchObject({ allowed: true });
 
     expect(db.botInstance.findFirst).toHaveBeenCalledWith({
-      where: { boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+      where: { id: 'local-dev', boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
     });
   });
 

@@ -10,6 +10,7 @@ import {
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
+import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { registerHelpCommand } from '../../adminBot/router/help';
 import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
 import { OwnerManager } from '../governance/owners/ownerManager';
@@ -217,17 +218,17 @@ export class OperatorConsoleOperationsService {
     private readonly db: PrismaClient = prisma,
     private readonly config: AppConfig = loadConfig()
   ) {
-    this.groups = new GroupManager(db);
-    this.scopes = new ScopeManager(db);
-    this.permissions = new PermissionManager(db);
+    this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
+    this.scopes = new ScopeManager(db, config.BOT_INSTANCE_ID);
+    this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
     this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({ db }));
     this.subownerManager = new SubownerManager(db);
-    this.accountManager = new AccountManager(db);
+    this.accountManager = new AccountManager(db, config.BOT_INSTANCE_ID);
     this.audit = new AuditService(db);
-    this.ops = new OpsService(db);
+    this.ops = new OpsService(db, config.BOT_INSTANCE_ID);
     this.pluginStore = new PluginStoreService(db, config);
     this.settings = new BotSettingsService(db);
-    this.chatArchive = new ChatArchiveService(db);
+    this.chatArchive = new ChatArchiveService(db, config.BOT_INSTANCE_ID);
     this.runtimeConfig = new RuntimeConfigService(db, config.BOT_INSTANCE_ID);
   }
 
@@ -290,8 +291,13 @@ export class OperatorConsoleOperationsService {
       outboxCounts,
       auditCount
     ] = await Promise.all([
-      this.db.groupRegistry.findMany({ select: { enrollmentStatus: true, managementMode: true } }),
-      this.db.pluginInstance.count({ where: { enabled: true } }),
+      this.db.groupRegistry.findMany({
+        where: { botInstanceId: this.config.BOT_INSTANCE_ID },
+        select: { enrollmentStatus: true, managementMode: true }
+      }),
+      this.db.pluginInstance.count({
+        where: { enabled: true, scope: { botInstanceId: this.config.BOT_INSTANCE_ID } }
+      }),
       this.db.pluginInstallation.findMany({
         where: { status: PluginInstallationStatus.INSTALLED },
         select: { trustLevel: true }
@@ -939,10 +945,10 @@ export class OperatorConsoleOperationsService {
   }
 
   commandInventory(): OperatorConsoleCommandSummary[] {
-    const router = new CommandRouter();
+    const router = new CommandRouter(new CommandGuard(this.db, this.config.BOT_INSTANCE_ID));
     const i18n = new I18nService({ db: this.db });
     const ownerManager = new OwnerManager(this.config, this.db, new PrismaAuditLogger(this.db), i18n);
-    const permissionManager = new PermissionManager(this.db);
+    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_INSTANCE_ID);
     const pluginManager = new PluginManager(
       this.db,
       BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
@@ -951,15 +957,15 @@ export class OperatorConsoleOperationsService {
     );
     const decisionPollManager = new DecisionPollManager();
 
-    registerHelpCommand(router);
+    registerHelpCommand(router, { db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID });
     registerOwnerCommands(router, ownerManager, decisionPollManager, async () => false);
     registerSubownerCommands(router, new SubownerManager(this.db));
-    registerAccountCommands(router, new AccountManager(this.db));
+    registerAccountCommands(router, new AccountManager(this.db, this.config.BOT_INSTANCE_ID));
     registerPermissionCommands(router, permissionManager);
-    registerGroupCommands(router, new GroupManager(this.db));
-    registerScopeCommands(router, new ScopeManager(this.db));
+    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_INSTANCE_ID));
+    registerScopeCommands(router, new ScopeManager(this.db, this.config.BOT_INSTANCE_ID));
     registerAuditCommands(router, new AuditService(this.db));
-    registerOpsCommands(router, new OpsService(this.db), new OutboxService(this.db));
+    registerOpsCommands(router, new OpsService(this.db, this.config.BOT_INSTANCE_ID), new OutboxService(this.db));
     registerPluginCommands(router, pluginManager, permissionManager);
     registerLanguageCommands(router, i18n);
 

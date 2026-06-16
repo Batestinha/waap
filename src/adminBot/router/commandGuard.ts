@@ -9,6 +9,7 @@ import { ActionRateLimiter } from '../../platform/security/actionRateLimiter';
 import type { GroupCapabilities } from '../../platform/transport/transportTypes';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { resolveCommandTargets, type ResolvedCommandTargets } from './commandTargets';
+import { resolveBotInstanceId } from '../../platform/tenancy/botInstanceTenant';
 
 export interface GuardDecision {
   allowed: boolean;
@@ -28,11 +29,14 @@ export class CommandGuard {
   private readonly rateLimiter: ActionRateLimiter;
   private readonly scopeResolver: PluginScopeResolver;
 
-  constructor(private readonly db: PrismaClient = prisma) {
-    this.policy = new PolicyEngine(db);
-    this.access = new IdentityAccessService(db);
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly botInstanceId: string = resolveBotInstanceId()
+  ) {
+    this.policy = new PolicyEngine(db, botInstanceId);
+    this.access = new IdentityAccessService(db, botInstanceId);
     this.rateLimiter = new ActionRateLimiter(db);
-    this.scopeResolver = new PluginScopeResolver(db);
+    this.scopeResolver = new PluginScopeResolver(db, botInstanceId);
   }
 
   async authorize(context: CommandContext, metadata: ResolvedCommandMetadata): Promise<GuardDecision> {
@@ -233,7 +237,9 @@ export class CommandGuard {
           identity?.wid,
           ...(identity?.aliases.map((alias) => alias.wid) ?? [])
         ].filter((wid): wid is string => Boolean(wid)));
-        return Boolean(await this.db.botInstance.findFirst({ where: { boundWid: { in: candidateWids } } }));
+        return Boolean(await this.db.botInstance.findFirst({
+          where: { id: this.botInstanceId, boundWid: { in: candidateWids } }
+        }));
       }
       case 'active_subowner': {
         const identity = await this.findActorIdentityForPrincipal(actorWids);
@@ -296,7 +302,9 @@ export class CommandGuard {
       return { scopeId: context.scopeId };
     }
     if (context.message.context !== 'group') {
-      const globalScope = await this.db.scope.findFirst({ where: { kind: 'GLOBAL', name: 'Global' } });
+      const globalScope = await this.db.scope.findFirst({
+        where: { botInstanceId: this.botInstanceId, kind: 'GLOBAL', name: 'Global' }
+      });
       return { scopeId: globalScope?.id };
     }
 

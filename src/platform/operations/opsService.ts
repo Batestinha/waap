@@ -1,6 +1,7 @@
 import { OutboxStatus, type OutboxMessage, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { redactAuditValue } from '../audit/redaction';
+import { resolveBotInstanceId } from '../tenancy/botInstanceTenant';
 
 export const OUTBOX_STATUS_VALUES = Object.values(OutboxStatus) as readonly OutboxStatus[];
 
@@ -24,7 +25,10 @@ export interface OutboxPayloadSummary {
 }
 
 export class OpsService {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly botInstanceId: string = resolveBotInstanceId()
+  ) {}
 
   async listOutbox(input: {
     status?: OutboxStatus | undefined;
@@ -56,6 +60,7 @@ export class OpsService {
 
     const groups = await this.db.groupRegistry.findMany({
       where: {
+        botInstanceId: this.botInstanceId,
         chatId: { in: rows.map((row) => row.chatId) }
       },
       select: {

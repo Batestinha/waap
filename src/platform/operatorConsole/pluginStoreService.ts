@@ -126,7 +126,10 @@ export class PluginStoreService {
     const [registries, installations, instances, runtime] = await Promise.all([
       this.loadRegistryIndexes(),
       this.activeInstallations(),
-      this.db.pluginInstance.findMany({ orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }] }),
+      this.db.pluginInstance.findMany({
+        where: { scope: { botInstanceId: this.config.BOT_INSTANCE_ID } },
+        orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }]
+      }),
       this.loadRuntimeCatalog()
     ]);
     return {

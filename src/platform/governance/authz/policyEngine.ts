@@ -3,6 +3,7 @@ import { prisma } from '../../db/prisma';
 import { canActorTarget } from './roleHierarchy';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { IdentityAccessService } from './accessPlanes';
+import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
 export interface PolicySnapshot {
   actorWid: string;
@@ -75,9 +76,12 @@ export class PolicyEngine {
   private readonly identityResolver: IdentityResolver;
   private readonly access: IdentityAccessService;
 
-  constructor(private readonly db: PrismaClient = prisma) {
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly botInstanceId: string = resolveBotInstanceId()
+  ) {
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db);
+    this.access = new IdentityAccessService(db, botInstanceId);
   }
 
   async explain(input: {
@@ -172,7 +176,7 @@ export class PolicyEngine {
             }
           })
         : Promise.resolve(null),
-      this.db.botInstance.findFirst({ where: { boundWid: { in: actorWids } } })
+      this.db.botInstance.findFirst({ where: { id: this.botInstanceId, boundWid: { in: actorWids } } })
     ]);
 
     return evaluatePolicySnapshot({

@@ -10,7 +10,8 @@ export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManager
     allowLocalDev: config.PLUGIN_ALLOW_LOCAL_DEV,
     allowUnverifiedLoad: config.PLUGIN_ALLOW_UNVERIFIED_LOAD,
     maxPackageBytes: config.PLUGIN_MAX_PACKAGE_BYTES,
-    trustedPublicKeysJson: config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON
+    trustedPublicKeysJson: config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON,
+    botInstanceId: config.BOT_INSTANCE_ID
   };
 }
 

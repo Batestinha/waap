@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { ChatContext, NormalizedMessage } from '../transport/transportTypes';
+import { resolveBotInstanceId } from '../tenancy/botInstanceTenant';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
 
@@ -93,7 +94,10 @@ const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 100;
 
 export class ChatArchiveService {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly botInstanceId: string = resolveBotInstanceId()
+  ) {}
 
   async archiveMessageIfEligible(
     message: NormalizedMessage,
@@ -372,7 +376,7 @@ export class ChatArchiveService {
 
   private async resolveEligibleGroup(chatId: string, requireScope: boolean): Promise<EligibleGroupContext | null> {
     const group = await this.db.groupRegistry.findUnique({
-      where: { chatId },
+      where: this.groupChatWhere(chatId),
       select: {
         id: true,
         enrollmentStatus: true,
@@ -398,7 +402,7 @@ export class ChatArchiveService {
 
   private async resolveGroupId(chatId: string): Promise<string | undefined> {
     const group = await this.db.groupRegistry.findUnique({
-      where: { chatId },
+      where: this.groupChatWhere(chatId),
       select: { id: true }
     });
     return group?.id;
@@ -420,6 +424,9 @@ export class ChatArchiveService {
       where: {
         scopeId: {
           in: scopeIds
+        },
+        scope: {
+          botInstanceId: this.botInstanceId
         }
       },
       select: {
@@ -435,6 +442,15 @@ export class ChatArchiveService {
       ? scopedChatIds.filter((chatId) => requestedChatIds.includes(chatId))
       : scopedChatIds;
     return chatIds.length > 0 ? { kind: 'some', chatIds } : { kind: 'none' };
+  }
+
+  private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
+    return {
+      botInstanceId_chatId: {
+        botInstanceId: this.botInstanceId,
+        chatId
+      }
+    };
   }
 }
 

@@ -8,6 +8,7 @@ import { PolicyEngine } from '../authz/policyEngine';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
+import { ensureBotInstance, resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
 export type PermissionInspectionFilter =
   | { kind: 'identity'; value: string }
@@ -119,12 +120,13 @@ export class PermissionManager {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly audit: AuditLogger = new PrismaAuditLogger(db)
+    private readonly audit: AuditLogger = new PrismaAuditLogger(db),
+    private readonly botInstanceId: string = resolveBotInstanceId()
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.policy = new PolicyEngine(db);
-    this.access = new IdentityAccessService(db);
+    this.policy = new PolicyEngine(db, botInstanceId);
+    this.access = new IdentityAccessService(db, botInstanceId);
   }
 
   async setOverride(input: PermissionOverrideMutationInput): Promise<PermissionOverrideMutationResult> {
@@ -374,8 +376,8 @@ export class PermissionManager {
         include: { aliases: { select: { wid: true } }, subowner: true }
       }),
       scopeId
-        ? this.db.scope.findUnique({ where: { id: scopeId }, select: { id: true, name: true } })
-        : this.db.scope.findFirst({ where: { kind: ScopeKind.GLOBAL, name: 'Global' }, select: { id: true, name: true } })
+        ? this.findOwnedScopeById(scopeId)
+        : this.db.scope.findFirst({ where: { botInstanceId: this.botInstanceId, kind: ScopeKind.GLOBAL, name: 'Global' }, select: { id: true, name: true } })
     ]);
 
     if (!identity) {
@@ -414,6 +416,7 @@ export class PermissionManager {
       }),
       this.db.botInstance.findFirst({
         where: {
+          id: this.botInstanceId,
           boundWid: {
             in: unique([targetWid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])
           }
@@ -543,13 +546,17 @@ export class PermissionManager {
 
   async ensureGlobalScope(createdByWid?: string): Promise<string> {
     const createdBy = createdByWid ? await this.identities.ensureIdentity(createdByWid) : null;
-    const existing = await this.db.scope.findFirst({ where: { kind: ScopeKind.GLOBAL, name: 'Global' } });
+    await ensureBotInstance(this.db, this.botInstanceId);
+    const existing = await this.db.scope.findFirst({
+      where: { botInstanceId: this.botInstanceId, kind: ScopeKind.GLOBAL, name: 'Global' }
+    });
     if (existing) {
       return existing.id;
     }
     const data: Prisma.ScopeUncheckedCreateInput = {
       kind: ScopeKind.GLOBAL,
       name: 'Global',
+      botInstanceId: this.botInstanceId,
       ...(createdBy ? { createdByIdentityId: createdBy.id } : {})
     };
     const scope = await this.db.scope.create({
@@ -689,22 +696,19 @@ export class PermissionManager {
     createGlobal: boolean;
   }): Promise<{ id: string; name: string } | null> {
     if (input.scopeId) {
-      return this.db.scope.findUnique({
-        where: { id: input.scopeId },
-        select: { id: true, name: true }
-      });
+      return this.findOwnedScopeById(input.scopeId);
     }
 
     if (input.createGlobal) {
       const scopeId = await this.ensureGlobalScope(input.actorWid);
-      return this.db.scope.findUnique({
-        where: { id: scopeId },
+      return this.db.scope.findFirst({
+        where: { id: scopeId, botInstanceId: this.botInstanceId },
         select: { id: true, name: true }
       });
     }
 
     return this.db.scope.findFirst({
-      where: { kind: ScopeKind.GLOBAL, name: 'Global' },
+      where: { botInstanceId: this.botInstanceId, kind: ScopeKind.GLOBAL, name: 'Global' },
       select: { id: true, name: true }
     });
   }
@@ -720,8 +724,21 @@ export class PermissionManager {
       ...(identity?.aliases.map((alias) => alias.wid) ?? [])
     ].filter((wid): wid is string => Boolean(wid)));
     return Boolean(await this.db.botInstance.findFirst({
-      where: { boundWid: { in: candidateWids } }
+      where: { id: this.botInstanceId, boundWid: { in: candidateWids } }
     }));
+  }
+
+  private async findOwnedScopeById(scopeId: string): Promise<{ id: string; name: string } | null> {
+    const scope = await this.db.scope.findUnique({
+      where: { id: scopeId },
+      select: { id: true, name: true, botInstanceId: true }
+    });
+    if (!scope) {
+      return null;
+    }
+    return !scope.botInstanceId || scope.botInstanceId === this.botInstanceId
+      ? { id: scope.id, name: scope.name }
+      : null;
   }
 }
 

@@ -11,6 +11,7 @@ import type { TransportAdapter } from '../../transport/transportTypes';
 import { UserLabelService, formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { ContactCacheService } from '../authz/contactCache';
+import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
 export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
 export const ACCESS_PLANES = ['bot_admin', 'group_admin', 'group_member'] as const;
@@ -48,8 +49,11 @@ export class AccountManager {
   private readonly identityResolver: IdentityResolver;
   private readonly contacts: ContactCacheService;
 
-  constructor(private readonly db: PrismaClient = prisma) {
-    this.access = new IdentityAccessService(db);
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly botInstanceId: string = resolveBotInstanceId()
+  ) {
+    this.access = new IdentityAccessService(db, botInstanceId);
     this.contacts = new ContactCacheService(db);
     this.knownAccounts = new KnownAccountService(db, this.access, this.contacts);
     this.userLabels = new UserLabelService(db);
@@ -134,7 +138,9 @@ export class AccountManager {
 
     const lines: string[] = [];
     const candidateWids = [...new Set([wid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])];
-    const owner = await this.db.botInstance.findFirst({ where: { boundWid: { in: candidateWids } } });
+    const owner = await this.db.botInstance.findFirst({
+      where: { id: this.botInstanceId, boundWid: { in: candidateWids } }
+    });
     if (owner) {
       lines.push(`active bot_admin via owner botInstance=${owner.id}`);
     }
@@ -268,7 +274,7 @@ export class AccountManager {
     if (type === 'bot_admin') {
       const [owners, subowners, records] = await Promise.all([
         this.db.botInstance.findMany({
-          where: { boundWid: { not: null } },
+          where: { id: this.botInstanceId, boundWid: { not: null } },
           select: { boundWid: true }
         }),
         this.db.subowner.findMany({
@@ -353,7 +359,7 @@ export class AccountManager {
 
     const [owners, subowners] = await Promise.all([
       this.db.botInstance.findMany({
-        where: { boundWid: { not: null } },
+        where: { id: this.botInstanceId, boundWid: { not: null } },
         select: { boundWid: true }
       }),
       this.db.subowner.findMany({

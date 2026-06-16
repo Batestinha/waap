@@ -1,5 +1,6 @@
 import { LocalePreferenceSubjectKind, Prisma, type EnrollmentStatus, type ManagementMode, type PrismaClient, type ScopeKind } from '@prisma/client';
 import { prisma } from '../../db/prisma';
+import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
 const scopeInclude = Prisma.validator<Prisma.ScopeInclude>()({
   parent: {
@@ -481,7 +482,10 @@ export interface ScopeDeleteResult {
 }
 
 export class ScopeManager {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly botInstanceId: string = resolveBotInstanceId()
+  ) {}
 
   async listScopes(): Promise<ScopeSummary[]> {
     const scopes = await this.loadScopes();
@@ -493,7 +497,7 @@ export class ScopeManager {
       where: { id: scopeId },
       include: scopeInclude
     });
-    if (!scope) {
+    if (!scope || scope.botInstanceId !== this.botInstanceId) {
       return null;
     }
     return {
@@ -517,7 +521,10 @@ export class ScopeManager {
 
   async dumpScopes(scopeId?: string | undefined): Promise<ScopeDump[] | null> {
     const scopes = await this.db.scope.findMany({
-      ...(scopeId ? { where: { id: scopeId } } : {}),
+      where: {
+        botInstanceId: this.botInstanceId,
+        ...(scopeId ? { id: scopeId } : {})
+      },
       include: scopeDumpInclude,
       orderBy: [
         { kind: 'asc' },
@@ -596,7 +603,10 @@ export class ScopeManager {
   }
 
   async deleteScope(scopeId: string, options: ScopeDeleteOptions = {}): Promise<ScopeDeleteResult | null> {
-    const scope = await this.db.scope.findUnique({ where: { id: scopeId }, select: { id: true } });
+    const scope = await this.db.scope.findFirst({
+      where: { id: scopeId, botInstanceId: this.botInstanceId },
+      select: { id: true }
+    });
     if (!scope) {
       return null;
     }
@@ -630,7 +640,7 @@ export class ScopeManager {
         await tx.languagePackInstallation.deleteMany({ where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } } });
         await tx.localePreference.deleteMany({ where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } } });
       }
-      await tx.scope.deleteMany({ where: { id: { in: scopeIds } } });
+      await tx.scope.deleteMany({ where: { id: { in: scopeIds }, botInstanceId: this.botInstanceId } });
     });
 
     return {
@@ -643,6 +653,7 @@ export class ScopeManager {
 
   private async loadScopes(): Promise<ScopeRecord[]> {
     return this.db.scope.findMany({
+      where: { botInstanceId: this.botInstanceId },
       include: scopeInclude,
       orderBy: [
         { kind: 'asc' },
@@ -653,7 +664,10 @@ export class ScopeManager {
   }
 
   private async descendantScopeIds(rootScopeId: string): Promise<string[]> {
-    const all = await this.db.scope.findMany({ select: { id: true, parentScopeId: true } });
+    const all = await this.db.scope.findMany({
+      where: { botInstanceId: this.botInstanceId },
+      select: { id: true, parentScopeId: true }
+    });
     const childrenByParent = new Map<string, string[]>();
     for (const scope of all) {
       if (!scope.parentScopeId) {

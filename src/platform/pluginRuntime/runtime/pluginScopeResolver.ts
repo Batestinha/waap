@@ -1,5 +1,6 @@
 import { EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
+import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
 export interface ResolvedPluginScope {
   scopeId: string;
@@ -9,11 +10,19 @@ export interface ResolvedPluginScope {
 }
 
 export class PluginScopeResolver {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly botInstanceId: string = resolveBotInstanceId()
+  ) {}
 
   async resolveGroupScopes(groupWid: string): Promise<ResolvedPluginScope[]> {
     const group = await this.db.groupRegistry.findUnique({
-      where: { chatId: groupWid },
+      where: {
+        botInstanceId_chatId: {
+          botInstanceId: this.botInstanceId,
+          chatId: groupWid
+        }
+      },
       include: {
         scopes: {
           orderBy: { id: 'asc' }
@@ -33,7 +42,7 @@ export class PluginScopeResolver {
 
   async resolveScope(scopeId: string): Promise<ResolvedPluginScope | undefined> {
     const link = await this.db.scopeGroup.findFirst({
-      where: { scopeId },
+      where: { scopeId, scope: { botInstanceId: this.botInstanceId } },
       orderBy: { id: 'asc' },
       include: {
         group: true

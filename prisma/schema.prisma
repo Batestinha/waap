@@ -156,6 +156,8 @@ model BotInstance {
   lastReadyAt DateTime?
   config      BotInstanceConfig?
   runtimeSettings RuntimeSetting[]
+  scopes      Scope[]
+  groups      GroupRegistry[]
 }
 
 model BotInstanceConfig {
@@ -321,11 +323,13 @@ model OtpToken {
 
 model Scope {
   id                  String            @id @default(cuid())
+  botInstanceId       String
   parentScopeId       String?
   kind                ScopeKind
   name                String
   createdByIdentityId String?
   createdAt           DateTime          @default(now())
+  botInstance         BotInstance       @relation(fields: [botInstanceId], references: [id], onDelete: Cascade)
   parent              Scope?            @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
   children            Scope[]           @relation("ScopeTree")
   createdBy           WaIdentity?       @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
@@ -340,18 +344,23 @@ model Scope {
   accessRecords         IdentityAccessRecord[]
   communityPolicies     CommunityInheritancePolicy[]
 
+  @@index([botInstanceId])
+  @@index([botInstanceId, parentScopeId])
+  @@index([botInstanceId, kind])
   @@index([parentScopeId])
   @@index([kind])
 }
 
 model GroupRegistry {
   id                    String                    @id @default(cuid())
-  chatId                String                    @unique
+  botInstanceId         String
+  chatId                String
   displayName           String
   enrollmentStatus      EnrollmentStatus          @default(DISCOVERED)
   managementMode        ManagementMode            @default(OBSERVE)
   createdAt             DateTime                  @default(now())
   updatedAt             DateTime                  @updatedAt
+  botInstance           BotInstance               @relation(fields: [botInstanceId], references: [id], onDelete: Cascade)
   scopes                ScopeGroup[]
   communityMetadata     GroupCommunityMetadata?
   communityPolicy        CommunityInheritancePolicy?
@@ -360,6 +369,10 @@ model GroupRegistry {
   auditLogs             AuditLog[]
   accessRecords         IdentityAccessRecord[]
 
+  @@unique([botInstanceId, chatId])
+  @@index([botInstanceId])
+  @@index([botInstanceId, enrollmentStatus])
+  @@index([botInstanceId, managementMode])
   @@index([enrollmentStatus])
   @@index([managementMode])
 }
