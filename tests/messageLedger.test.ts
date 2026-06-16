@@ -12,8 +12,9 @@ describe('MessageLedger', () => {
     await ledger.remember(message());
 
     expect(upsert).toHaveBeenCalledWith({
-      where: { waMsgId: 'msg-1' },
+      where: { botInstanceId_waMsgId: { botInstanceId: 'local-dev', waMsgId: 'msg-1' } },
       create: expect.objectContaining({
+        botInstanceId: 'local-dev',
         waMsgId: 'msg-1',
         chatId: 'chat@g.us',
         authorWid: 'user@c.us',

@@ -166,6 +166,8 @@ model BotInstance {
   pluginQuotaUsages PluginQuotaUsage[]
   languagePackInstallations LanguagePackInstallation[]
   localePreferences LocalePreference[]
+  waMessages WaMessage[]
+  waChats WaChat[]
 }
 
 model BotInstanceConfig {
@@ -780,7 +782,8 @@ model MenuOption {
 
 model WaMessage {
   id          String    @id @default(cuid())
-  waMsgId     String    @unique
+  botInstanceId String
+  waMsgId     String
   chatId      String
   authorWid   String?
   fromMe      Boolean   @default(false)
@@ -791,8 +794,13 @@ model WaMessage {
   quotedMsgId String?
   pollId      String?
   processedAt DateTime?
+  botInstance BotInstance @relation(fields: [botInstanceId], references: [id], onDelete: Cascade)
   searchDocument WaMessageSearchDocument?
 
+  @@unique([botInstanceId, waMsgId])
+  @@index([botInstanceId, chatId, timestamp])
+  @@index([botInstanceId, authorWid, timestamp])
+  @@index([botInstanceId, processedAt])
   @@index([chatId, timestamp])
   @@index([authorWid, timestamp])
   @@index([processedAt])
@@ -800,7 +808,8 @@ model WaMessage {
 
 model WaChat {
   id              String                    @id @default(cuid())
-  chatId          String                    @unique
+  botInstanceId   String
+  chatId          String
   context         ChatContext
   groupId         String?                   @unique
   displayName     String?
@@ -808,9 +817,13 @@ model WaChat {
   lastMessageAt   DateTime?
   createdAt       DateTime                  @default(now())
   updatedAt       DateTime                  @updatedAt
+  botInstance     BotInstance               @relation(fields: [botInstanceId], references: [id], onDelete: Cascade)
   group           GroupRegistry?            @relation(fields: [groupId], references: [id], onDelete: SetNull)
   searchDocuments WaMessageSearchDocument[]
 
+  @@unique([botInstanceId, chatId])
+  @@index([botInstanceId, context])
+  @@index([botInstanceId, lastMessageAt])
   @@index([context])
   @@index([lastMessageAt])
 }
@@ -818,6 +831,7 @@ model WaChat {
 model WaMessageSearchDocument {
   id           String             @id @default(cuid())
   waMessageId  String             @unique
+  botInstanceId String
   chatId       String
   authorWid    String?
   fromMe       Boolean            @default(false)
@@ -830,9 +844,15 @@ model WaMessageSearchDocument {
   storedAt     DateTime           @default(now())
   redactedAt   DateTime?
   message      WaMessage          @relation(fields: [waMessageId], references: [id], onDelete: Cascade)
-  chat         WaChat             @relation(fields: [chatId], references: [chatId], onDelete: Cascade)
+  chat         WaChat             @relation(fields: [botInstanceId, chatId], references: [botInstanceId, chatId], onDelete: Cascade)
   mentions     WaMessageMention[]
 
+  @@index([botInstanceId, chatId, timestamp])
+  @@index([botInstanceId, authorWid, timestamp])
+  @@index([botInstanceId, messageType, timestamp])
+  @@index([botInstanceId, expiresAt])
+  @@index([botInstanceId, storedAt])
+  @@index([botInstanceId, redactedAt])
   @@index([chatId, timestamp])
   @@index([authorWid, timestamp])
   @@index([messageType, timestamp])

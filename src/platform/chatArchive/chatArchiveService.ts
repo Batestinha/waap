@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { ChatContext, NormalizedMessage } from '../transport/transportTypes';
-import { resolveBotInstanceId } from '../tenancy/botInstanceTenant';
+import { ensureBotInstance, resolveBotInstanceId } from '../tenancy/botInstanceTenant';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
 
@@ -156,8 +156,10 @@ export class ChatArchiveService {
     const context = toPrismaChatContext(message.context);
     const mentionedWids = uniqueStrings(message.mentionedWids);
 
+    await ensureBotInstance(this.db, this.botInstanceId);
     return this.db.$transaction(async (tx) => {
       await rememberChat(tx, {
+        botInstanceId: this.botInstanceId,
         chatId: message.chatId,
         context,
         timestamp: message.timestamp,
@@ -166,8 +168,14 @@ export class ChatArchiveService {
       });
 
       const waMessage = await tx.waMessage.upsert({
-        where: { waMsgId: message.id },
+        where: {
+          botInstanceId_waMsgId: {
+            botInstanceId: this.botInstanceId,
+            waMsgId: message.id
+          }
+        },
         create: {
+          botInstanceId: this.botInstanceId,
           waMsgId: message.id,
           chatId: message.chatId,
           authorWid: message.authorWid,
@@ -197,6 +205,7 @@ export class ChatArchiveService {
         where: { waMessageId: waMessage.id },
         create: {
           waMessageId: waMessage.id,
+          botInstanceId: this.botInstanceId,
           chatId: message.chatId,
           authorWid: message.authorWid,
           fromMe: message.fromMe,
@@ -208,6 +217,7 @@ export class ChatArchiveService {
           ...(expiresAt ? { expiresAt } : {})
         },
         update: {
+          botInstanceId: this.botInstanceId,
           chatId: message.chatId,
           authorWid: message.authorWid,
           fromMe: message.fromMe,
@@ -258,6 +268,7 @@ export class ChatArchiveService {
     }
 
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
+      botInstanceId: this.botInstanceId,
       redactedAt: null,
       AND: [
         searchPredicate(query, input.mode ?? 'literal'),
@@ -320,8 +331,8 @@ export class ChatArchiveService {
   }
 
   async redactMessageByWaMsgId(waMsgId: string, redactedAt: Date = new Date()): Promise<ChatArchiveRedactResult> {
-    const message = await this.db.waMessage.findUnique({
-      where: { waMsgId },
+    const message = await this.db.waMessage.findFirst({
+      where: { botInstanceId: this.botInstanceId, waMsgId },
       select: {
         id: true,
         searchDocument: {
@@ -353,6 +364,7 @@ export class ChatArchiveService {
   async pruneExpired(now: Date = new Date(), limit: number = 1000): Promise<number> {
     const expired = await this.db.waMessageSearchDocument.findMany({
       where: {
+        botInstanceId: this.botInstanceId,
         expiresAt: {
           lte: now
         }
@@ -467,6 +479,7 @@ type SearchChatIdFilter =
 async function rememberChat(
   tx: Prisma.TransactionClient,
   input: {
+    botInstanceId: string;
     chatId: string;
     context: PrismaChatContext;
     timestamp: Date;
@@ -475,8 +488,14 @@ async function rememberChat(
   }
 ): Promise<void> {
   await tx.waChat.upsert({
-    where: { chatId: input.chatId },
+    where: {
+      botInstanceId_chatId: {
+        botInstanceId: input.botInstanceId,
+        chatId: input.chatId
+      }
+    },
     create: {
+      botInstanceId: input.botInstanceId,
       chatId: input.chatId,
       context: input.context,
       firstSeenAt: input.timestamp,

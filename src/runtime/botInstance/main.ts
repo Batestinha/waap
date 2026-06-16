@@ -117,7 +117,7 @@ async function main(): Promise<void> {
   const identityAccess = new IdentityAccessService(prisma, config.BOT_INSTANCE_ID);
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
-  const messageLedger = new MessageLedger();
+  const messageLedger = new MessageLedger(prisma, config.BOT_INSTANCE_ID);
   const chatArchive = new ChatArchiveService(prisma, config.BOT_INSTANCE_ID);
   const pluginPolicy = new PolicyEngine(prisma, config.BOT_INSTANCE_ID);
   let currentBotWid: string | undefined;

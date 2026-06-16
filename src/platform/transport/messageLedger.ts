@@ -2,14 +2,25 @@ import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { NormalizedMessage } from './transportTypes';
+import { ensureBotInstance, resolveBotInstanceId } from '../tenancy/botInstanceTenant';
 
 export class MessageLedger {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  constructor(
+    private readonly db: PrismaClient = prisma,
+    private readonly botInstanceId: string = resolveBotInstanceId()
+  ) {}
 
   async remember(message: NormalizedMessage): Promise<void> {
+    await ensureBotInstance(this.db, this.botInstanceId);
     await this.db.waMessage.upsert({
-      where: { waMsgId: message.id },
+      where: {
+        botInstanceId_waMsgId: {
+          botInstanceId: this.botInstanceId,
+          waMsgId: message.id
+        }
+      },
       create: {
+        botInstanceId: this.botInstanceId,
         waMsgId: message.id,
         chatId: message.chatId,
         authorWid: message.authorWid,
