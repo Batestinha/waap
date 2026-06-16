@@ -34,7 +34,7 @@ async function main(): Promise<void> {
 
   const ownerManager = new OwnerManager(config);
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
-  const i18n = new I18nService({ db: prisma });
+  const i18n = new I18nService({ db: prisma, botInstanceId: config.BOT_INSTANCE_ID });
   await i18n.loadInstalledLanguagePacks();
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,

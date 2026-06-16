@@ -432,7 +432,7 @@ export class PluginManager {
 
     const target = await this.identities.ensureIdentity(targetWid);
     const current = await this.db.pluginIdentityConfig.findFirst({
-      where: { pluginId, identityId: target.id, scopeId }
+      where: { botInstanceId: this.botInstanceId, pluginId, identityId: target.id, scopeId }
     });
     const currentConfig = asConfigRecord(current?.configJson);
     const nextConfig = { ...currentConfig, ...config };
@@ -443,13 +443,15 @@ export class PluginManager {
 
     await this.db.pluginIdentityConfig.upsert({
       where: {
-        pluginId_identityId_scopeId: {
+        botInstanceId_pluginId_identityId_scopeId: {
+          botInstanceId: this.botInstanceId,
           pluginId,
           identityId: target.id,
           scopeId
         }
       },
       create: {
+        botInstanceId: this.botInstanceId,
         pluginId,
         identityId: target.id,
         scopeId,
@@ -502,7 +504,7 @@ export class PluginManager {
 
     const target = await this.identities.ensureIdentity(targetWid);
     const current = await this.db.pluginIdentityConfig.findFirst({
-      where: { pluginId, identityId: target.id, scopeId }
+      where: { botInstanceId: this.botInstanceId, pluginId, identityId: target.id, scopeId }
     });
     const currentConfig = asConfigRecord(current?.configJson);
     if (!Object.hasOwn(currentConfig, key)) {
@@ -526,7 +528,7 @@ export class PluginManager {
 
     if (Object.keys(nextConfig).length === 0) {
       await this.db.pluginIdentityConfig.deleteMany({
-        where: { pluginId, identityId: target.id, scopeId }
+        where: { botInstanceId: this.botInstanceId, pluginId, identityId: target.id, scopeId }
       });
     } else if (current) {
       await this.db.pluginIdentityConfig.update({
@@ -728,6 +730,7 @@ export class PluginManager {
       if (identity) {
         const identityConfigs = await this.db.pluginIdentityConfig.findMany({
           where: {
+            botInstanceId: this.botInstanceId,
             pluginId,
             identityId: identity.id,
             OR: [
@@ -1392,6 +1395,7 @@ export class PluginManager {
 
       const identityConfigs = await this.db.pluginIdentityConfig.findMany({
         where: {
+          botInstanceId: this.botInstanceId,
           pluginId,
           identityId,
           OR: [

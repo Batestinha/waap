@@ -221,7 +221,10 @@ export class OperatorConsoleOperationsService {
     this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
     this.scopes = new ScopeManager(db, config.BOT_INSTANCE_ID);
     this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
-    this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({ db }));
+    this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({
+      db,
+      botInstanceId: config.BOT_INSTANCE_ID
+    }));
     this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
     this.accountManager = new AccountManager(db, config.BOT_INSTANCE_ID);
     this.audit = new AuditService(db);
@@ -708,24 +711,24 @@ export class OperatorConsoleOperationsService {
       case 'language.list':
         return this.languagePacks();
       case 'language.validate':
-        return new I18nService({ db: this.db }).validateDirectory(actionSchemas.languageSource.parse(body).sourcePath);
+        return new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).validateDirectory(actionSchemas.languageSource.parse(body).sourcePath);
       case 'language.install': {
         const input = actionSchemas.languageInstall.parse(body);
-        return new I18nService({ db: this.db }).installFromDirectory(input.sourcePath, languageScope(input.scope));
+        return new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).installFromDirectory(input.sourcePath, languageScope(input.scope));
       }
       case 'language.enable': {
         const input = actionSchemas.languageLocaleScope.parse(body);
-        const count = await new I18nService({ db: this.db }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
+        const count = await new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
         return { locale: input.locale, count, enabled: true };
       }
       case 'language.disable': {
         const input = actionSchemas.languageLocaleScope.parse(body);
-        const count = await new I18nService({ db: this.db }).setPackLocaleEnabled(input.locale, false, languageScope(input.scope));
+        const count = await new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).setPackLocaleEnabled(input.locale, false, languageScope(input.scope));
         return { locale: input.locale, count, enabled: false };
       }
       case 'language.uninstall': {
         const input = actionSchemas.languageLocaleScope.parse(body);
-        return new I18nService({ db: this.db }).uninstallLanguagePack({
+        return new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).uninstallLanguagePack({
           locale: input.locale,
           scope: languageScope(input.scope),
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
@@ -733,18 +736,18 @@ export class OperatorConsoleOperationsService {
       }
       case 'language.set': {
         const input = actionSchemas.languageSet.parse(body);
-        const i18n = new I18nService({ db: this.db });
+        const i18n = new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID });
         await i18n.loadInstalledLanguagePacks();
         await i18n.setLocalePreference(input.subjectKind, input.subjectId, input.locale);
         return { subjectKind: input.subjectKind, subjectId: input.subjectId, locale: input.locale };
       }
       case 'language.reload':
-        return new I18nService({ db: this.db }).reloadLanguagePacks({
+        return new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).reloadLanguagePacks({
           ...actionSchemas.languageReload.parse(body),
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
         });
       case 'language.status': {
-        const i18n = new I18nService({ db: this.db });
+        const i18n = new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID });
         await i18n.loadInstalledLanguagePacks();
         return { defaultLocale: i18n.getDefaultLocale(), installedLocales: i18n.installedLocales() };
       }
@@ -898,6 +901,7 @@ export class OperatorConsoleOperationsService {
       return [];
     }
     return this.db.languagePackInstallation.findMany({
+      where: { botInstanceId: this.config.BOT_INSTANCE_ID },
       orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }]
     });
   }
@@ -946,7 +950,7 @@ export class OperatorConsoleOperationsService {
 
   commandInventory(): OperatorConsoleCommandSummary[] {
     const router = new CommandRouter(new CommandGuard(this.db, this.config.BOT_INSTANCE_ID));
-    const i18n = new I18nService({ db: this.db });
+    const i18n = new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID });
     const ownerManager = new OwnerManager(this.config, this.db, new PrismaAuditLogger(this.db), i18n);
     const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_INSTANCE_ID);
     const pluginManager = new PluginManager(

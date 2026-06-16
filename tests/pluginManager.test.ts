@@ -500,11 +500,14 @@ function createDb(input: {
         );
       }),
       upsert: vi.fn(async ({ where, create, update }: {
-        where: { pluginId_identityId_scopeId: { pluginId: string; identityId: string; scopeId: string } };
+        where: {
+          pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
+          botInstanceId_pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
+        };
         create: { pluginId: string; identityId: string; scopeId: string; configJson: Record<string, unknown> };
         update: { configJson: Record<string, unknown> };
       }) => {
-        const key = where.pluginId_identityId_scopeId;
+        const key = where.botInstanceId_pluginId_identityId_scopeId ?? where.pluginId_identityId_scopeId!;
         const existing = pluginIdentityConfigs.find((config) =>
           config.pluginId === key.pluginId &&
           config.identityId === key.identityId &&

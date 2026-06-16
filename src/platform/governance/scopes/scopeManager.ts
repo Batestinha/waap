@@ -629,7 +629,7 @@ export class ScopeManager {
       }
       if (options.clearPluginConfig) {
         await tx.pluginInstance.deleteMany({ where: { scopeId: { in: scopeIds } } });
-        await tx.pluginIdentityConfig.deleteMany({ where: { scopeId: { in: scopeIds } } });
+        await tx.pluginIdentityConfig.deleteMany({ where: { botInstanceId: this.botInstanceId, scopeId: { in: scopeIds } } });
         await tx.pluginDataRecord.deleteMany({ where: { scopeId: { in: scopeIds } } });
       }
       if (options.clearPermissions) {
@@ -637,8 +637,12 @@ export class ScopeManager {
         await tx.permissionOverride.deleteMany({ where: { scopeId: { in: scopeIds } } });
       }
       if (options.clearRuntimeData) {
-        await tx.languagePackInstallation.deleteMany({ where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } } });
-        await tx.localePreference.deleteMany({ where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } } });
+        await tx.languagePackInstallation.deleteMany({
+          where: { botInstanceId: this.botInstanceId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+        });
+        await tx.localePreference.deleteMany({
+          where: { botInstanceId: this.botInstanceId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+        });
       }
       await tx.scope.deleteMany({ where: { id: { in: scopeIds }, botInstanceId: this.botInstanceId } });
     });
@@ -707,12 +711,16 @@ export class ScopeManager {
       this.db.scope.count({ where: { parentScopeId: { in: scopeIds } } }),
       this.db.scopeGroup.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.pluginInstance.count({ where: { scopeId: { in: scopeIds } } }),
-      this.db.pluginIdentityConfig.count({ where: { scopeId: { in: scopeIds } } }),
+      this.db.pluginIdentityConfig.count({ where: { botInstanceId: this.botInstanceId, scopeId: { in: scopeIds } } }),
       this.db.pluginDataRecord.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.roleAssignment.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.permissionOverride.count({ where: { scopeId: { in: scopeIds } } }),
-      this.db.languagePackInstallation.count({ where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } } }),
-      this.db.localePreference.count({ where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } } })
+      this.db.languagePackInstallation.count({
+        where: { botInstanceId: this.botInstanceId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+      }),
+      this.db.localePreference.count({
+        where: { botInstanceId: this.botInstanceId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+      })
     ]);
     return {
       children,
@@ -744,7 +752,7 @@ export class ScopeManager {
     const db = this.optionalModels();
     return db.languagePackInstallation?.findMany
       ? db.languagePackInstallation.findMany({
-        where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } },
+        where: { botInstanceId: this.botInstanceId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } },
         orderBy: [
           { scopeId: 'asc' },
           { locale: 'asc' },
@@ -759,7 +767,7 @@ export class ScopeManager {
     const db = this.optionalModels();
     return db.localePreference?.findMany
       ? db.localePreference.findMany({
-        where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } },
+        where: { botInstanceId: this.botInstanceId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } },
         orderBy: [
           { subjectId: 'asc' },
           { locale: 'asc' }

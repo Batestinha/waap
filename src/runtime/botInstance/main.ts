@@ -63,7 +63,7 @@ async function main(): Promise<void> {
   const startupRecovery = await recoverStartupJobs(queue);
   logger.info(startupRecovery, 'Startup job recovery completed');
   const outbox = new OutboxService();
-  const i18n = new I18nService({ db: prisma });
+  const i18n = new I18nService({ db: prisma, botInstanceId: config.BOT_INSTANCE_ID });
   const runtimeConfig = new RuntimeConfigService(prisma, config.BOT_INSTANCE_ID);
   await i18n.loadInstalledLanguagePacks();
   const pluginRuntime = await new PluginRuntimeLoader({
