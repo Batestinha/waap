@@ -32,7 +32,7 @@ import {
 } from '../pluginRuntime/manager/pluginConfig';
 import { isTrustLevelLoadable, parseTrustedPublicKeys } from '../pluginRuntime/manager/pluginTrust';
 
-type RegistrySourceType = 'db';
+type RegistrySourceType = 'official' | 'bootstrap' | 'custom';
 type SourceSummary = 'bundled' | 'registry' | 'installed-only' | 'mixed';
 
 export interface OperatorConsoleRegistrySource {
@@ -41,6 +41,7 @@ export interface OperatorConsoleRegistrySource {
   name?: string | null | undefined;
   url: string;
   enabled: boolean;
+  mutable: boolean;
   trustLabel?: string | null | undefined;
   lastCheckedAt?: string | null | undefined;
   lastStatus?: string | null | undefined;
@@ -226,6 +227,10 @@ export class PluginStoreService {
       trustLabel?: string | null | undefined;
     }
   ): Promise<OperatorConsoleRegistryStatus> {
+    const source = await this.registrySourceById(id);
+    if (source && !source.mutable) {
+      throw new Error(`Registry source ${id} is managed by configuration.`);
+    }
     const row = await this.db.pluginRegistrySource.update({
       where: { id },
       data: {
@@ -240,6 +245,10 @@ export class PluginStoreService {
   }
 
   async deleteRegistrySource(id: string): Promise<{ ok: true; id: string }> {
+    const source = await this.registrySourceById(id);
+    if (source && !source.mutable) {
+      throw new Error(`Registry source ${id} is managed by configuration.`);
+    }
     const row = await this.db.pluginRegistrySource.delete({ where: { id } });
     await this.auditOperatorConsole('plugin.registry_source.deleted', { id: row.id, url: row.url });
     return { ok: true, id };
@@ -354,7 +363,28 @@ export class PluginStoreService {
     const dbSources = await this.importEnvRegistrySources(await this.db.pluginRegistrySource.findMany({
       orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }]
     }));
-    return dbSources.map(dbRegistrySourceToConsole);
+    const sources = dbSources.map(dbRegistrySourceToConsole);
+    const official = this.officialRegistrySource(sources);
+    return official ? [official, ...sources.filter((source) => source.url !== official.url)] : sources;
+  }
+
+  private officialRegistrySource(existing: OperatorConsoleRegistrySource[]): OperatorConsoleRegistrySource | undefined {
+    const url = this.config.PLUGIN_OFFICIAL_REGISTRY_URL.trim();
+    if (!url || this.config.PLUGIN_DISABLE_OFFICIAL_REGISTRY || existing.some((source) => source.url === url)) {
+      return undefined;
+    }
+    return {
+      id: 'official',
+      type: 'official',
+      name: 'Official Plugin Registry',
+      url,
+      enabled: true,
+      mutable: false,
+      trustLabel: 'official',
+      lastCheckedAt: null,
+      lastStatus: null,
+      lastError: null
+    };
   }
 
   private async importEnvRegistrySources(existing: PluginRegistrySource[]): Promise<PluginRegistrySource[]> {
@@ -442,7 +472,7 @@ export class PluginStoreService {
     status: string,
     error: string | null
   ): Promise<void> {
-    if (source.type !== 'db') {
+    if (!source.mutable) {
       return;
     }
     await this.db.pluginRegistrySource.update({
@@ -725,10 +755,11 @@ function safetyReview(
 function dbRegistrySourceToConsole(row: PluginRegistrySource): OperatorConsoleRegistrySource {
   return {
     id: row.id,
-    type: 'db',
+    type: row.trustLabel === 'environment' ? 'bootstrap' : 'custom',
     name: row.name,
     url: row.url,
     enabled: row.enabled,
+    mutable: true,
     trustLabel: row.trustLabel,
     lastCheckedAt: row.lastCheckedAt?.toISOString() ?? null,
     lastStatus: row.lastStatus,

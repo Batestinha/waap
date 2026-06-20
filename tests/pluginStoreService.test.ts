@@ -47,7 +47,7 @@ describe('PluginStoreService', () => {
       'vendor.registry'
     ]));
     expect(response.registries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'db', name: 'Bootstrap registry 1', ok: true, pluginCount: 1 }),
+      expect.objectContaining({ type: 'bootstrap', name: 'Bootstrap registry 1', ok: true, pluginCount: 1 }),
       expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
     ]));
     const imported = registrySources(store).find((source) => source.url === registryPath);
@@ -82,6 +82,28 @@ describe('PluginStoreService', () => {
     });
     await expect(service.deleteRegistrySource(row.id)).resolves.toEqual({ ok: true, id: row.id });
     expect(registrySources(store)).toHaveLength(0);
+  });
+
+  it('loads configured official registry as a managed catalog source', async () => {
+    const registryPath = registryFile(registryIndex('vendor.official'));
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const service = new PluginStoreService(store.db, config({
+      PLUGIN_OFFICIAL_REGISTRY_URL: registryPath
+    }));
+
+    const response = await service.getStore();
+
+    expect(response.registries).toContainEqual(expect.objectContaining({
+      id: 'official',
+      type: 'official',
+      mutable: false,
+      ok: true,
+      pluginCount: 1
+    }));
+    expect(response.plugins.map((plugin) => plugin.pluginId)).toContain('vendor.official');
+    await expect(service.updateRegistrySource('official', { enabled: false })).rejects.toThrow('managed by configuration');
+    await expect(service.deleteRegistrySource('official')).rejects.toThrow('managed by configuration');
   });
 
   it('rejects sideloads unless sideload policy is explicitly enabled', async () => {
@@ -282,6 +304,8 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     VAULT_TRANSIT_KEY: 'wa-bot',
     MEDIA_STORAGE_DIR: '/app/data/media-storage',
     PLUGIN_INSTALL_DIR: '/app/data/plugin-installations',
+    PLUGIN_OFFICIAL_REGISTRY_URL: '',
+    PLUGIN_DISABLE_OFFICIAL_REGISTRY: false,
     PLUGIN_REGISTRY_INDEX_PATHS: [],
     PLUGIN_ALLOW_SIDELOAD: false,
     PLUGIN_ALLOW_LOCAL_DEV: false,

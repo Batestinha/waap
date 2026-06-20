@@ -175,6 +175,8 @@ function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',
     SECRET_ENCRYPTION_KEY: '0123456789abcdef',
+    PLUGIN_OFFICIAL_REGISTRY_URL: '',
+    PLUGIN_DISABLE_OFFICIAL_REGISTRY: false,
     PLUGIN_REGISTRY_INDEX_PATHS: []
   });
   return {

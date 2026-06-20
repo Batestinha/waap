@@ -77,7 +77,7 @@ The operator console is started by Compose:
 docker compose up operator-console
 ```
 
-The operator console opens at `http://localhost:3100/` by default and is organized into explicit side-panel sections: Runtime & Recovery, Policy & Governance, Plugins, and Operations & Data. Plugin surfaces are split into Plugin Catalog for discovery, Plugin Management for lifecycle/trust/registry/scope enablement, and Plugin Settings for per-plugin configuration. Docker Compose lifecycle actions belong in Container Runtime. Bot-admin/domain operations belong in their domain pages or Command Parity. The generic action/catalog views are advanced fallbacks, not the primary workflow.
+The operator console opens at `http://localhost:3100/` by default and is organized into explicit side-panel sections: Runtime & Recovery, Policy & Governance, Plugins, and Operations & Data. Plugin Catalog owns discovery, registry sources, install/update, and package acquisition. Plugin Management lists installed plugins and links to per-plugin management subpages for package operations, scope enablement, safety review, and configuration. Docker Compose lifecycle actions belong in Container Runtime. Bot-admin/domain operations belong in their domain pages or Command Parity. The generic action/catalog views are advanced fallbacks, not the primary workflow.
 
 `OPERATOR_CONSOLE_PORT` and `OPERATOR_CONSOLE_HOST` may be set in `.env`, the container environment, or Bootstrap & Recovery, so multiple local Compose projects can run side by side when each instance has distinct published ports and `APP_PORT`. The old `PANEL_*` names are no longer read.
 
@@ -143,7 +143,7 @@ Legacy host-process control is no longer supported. Host scripts are Compose wra
 
 Plugin package lifecycle is distinct from scope activation. `/plugin install`, `/plugin install-source`, `/plugin update`, `/plugin remove`, `/plugin verify`, and `/plugin trust` mutate installation or review state and are dangerous private bot-admin commands. `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, and `/plugin status` accept an explicit `scopeId` or `--scope scopeId` where applicable, while still falling back to the current/global scope. `/plugin config-unset` and `/plugin config-reset` remove explicit config overrides only; they do not install, remove, reload, or delete plugin config.
 
-The local/private operator console is the preferred plugin-store UI. It can discover bundled, installed, and registry plugins; add no-domain registry URLs such as GitHub Pages JSON indexes; install compatible registry packages locally; verify, update, remove, and trust installed packages; enable/configure plugins per scope; and sideload from Advanced when explicitly enabled. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
+The local/private operator console is the preferred plugin-store UI. Plugin Catalog discovers bundled, installed, and registry plugins; shows the official registry at `PLUGIN_OFFICIAL_REGISTRY_URL`; adds no-domain registry URLs such as GitHub Pages JSON indexes; installs compatible registry packages locally; and sideloads from Catalog when explicitly enabled. Plugin Management handles installed packages, including verify, update, remove, trust, per-scope enablement, safety review, and per-plugin configuration. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
 
 `/pm grant`, `/pm revoke`, and `/pm who-can` accept an explicit scope id or `--scope scopeId`; `/pm why` and `/pm simulate` accept `--scope scopeId`. `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
 
@@ -267,6 +267,8 @@ Plugin-owned durable data belongs in `PluginDataRecord`, a namespaced key/value 
 Plugin package env controls:
 
 - `PLUGIN_INSTALL_DIR`: local package installation directory.
+- `PLUGIN_OFFICIAL_REGISTRY_URL`: default official plugin registry index URL. Defaults to `https://batestinha.github.io/wbpg/index.json`.
+- `PLUGIN_DISABLE_OFFICIAL_REGISTRY`: disables the default official registry when set to true.
 - `PLUGIN_REGISTRY_INDEX_PATHS`: comma-separated local paths or HTTPS registry index URLs.
 - `PLUGIN_ALLOW_SIDELOAD`: allows manual install-source and Advanced sideload operations. Defaults to false.
 - `PLUGIN_ALLOW_LOCAL_DEV`: allows directory installs and local-dev runtime loading.

@@ -4,9 +4,12 @@ The plugin store is a local operator-console feature. It is not a hosted marketp
 
 The bot owner opens their own private operator console, reviews plugin metadata from configured static registries, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. Registries provide metadata and package source URLs only. Package download, checksum/signature verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
 
+Plugin Catalog is the acquisition surface: official and custom registry sources, discovery, install/update, and optional sideloading. Plugin Management is the installed-plugin workspace: downloaded packages appear as cards, and each card opens a per-plugin management page for package operations, scope enablement, safety review, and configuration.
+
 ## Architecture
 
 - Local operator console: owns install, update, remove, trust, config, and scope enablement.
+- Official registry: the default JSON index configured by `PLUGIN_OFFICIAL_REGISTRY_URL`, currently `https://batestinha.github.io/wbpg/index.json`.
 - Static registries: JSON indexes hosted anywhere the owner can reach, such as GitHub Pages.
 - Package assets: archives or signed bundles hosted by plugin authors, commonly on GitHub Releases.
 - Local authority: registry metadata is advisory; the bot verifies package manifests and trust policy locally.
@@ -24,7 +27,17 @@ A plugin author or community can publish without owning a domain:
 4. Publish plugin archives as GitHub Release assets.
 5. Reference release asset HTTPS URLs from the registry index.
 
-The bot owner adds the GitHub Pages URL under Plugins -> Registries in their local operator console. Adding a registry does not install anything.
+The bot owner adds the GitHub Pages URL under Plugins -> Plugin Catalog in their local operator console. Adding a registry does not install anything.
+
+## Official Registry
+
+The platform loads an official registry by default from:
+
+```env
+PLUGIN_OFFICIAL_REGISTRY_URL=https://batestinha.github.io/wbpg/index.json
+```
+
+Set `PLUGIN_DISABLE_OFFICIAL_REGISTRY=true` to hide and stop loading the official source. Custom and bootstrap registries remain explicit owner-controlled sources. The official registry is still advisory metadata; local install, trust, configuration, and scope enablement remain operator decisions.
 
 ## Registry Index Example
 

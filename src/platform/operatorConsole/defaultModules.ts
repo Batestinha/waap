@@ -575,7 +575,7 @@ function pluginsModule(): OperatorConsoleModule {
     manifest: {
       id: 'plugins',
       title: 'Plugins',
-      description: 'Plugin catalog, package lifecycle, trust, registries, scope enablement, and per-plugin settings.',
+      description: 'Plugin catalog acquisition and installed-plugin management.',
       navOrder: 90,
       permissions: ['operator_console.read', 'plugin.inspect', 'plugin.install', 'plugin.update', 'plugin.remove', 'plugin.trust', 'plugin.enable', 'plugin.configure'],
       actions: operatorConsoleActionsForDomain('plugins'),
@@ -584,20 +584,20 @@ function pluginsModule(): OperatorConsoleModule {
           id: 'plugin-catalog',
           title: 'Plugin Catalog',
           navLabel: 'Plugin Catalog',
-          description: 'Browse bundled, installed, registry, and runtime-known plugin packages.',
+          description: 'Discover, inspect, install, update, and manage plugin registry sources.',
           path: '#plugin-catalog',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',
           order: 90,
           navGroup: NAV_GROUPS.plugins,
-          mutation: 'none',
+          mutation: 'durable',
           permission: 'plugin.inspect'
         },
         {
           id: 'plugin-management',
           title: 'Plugin Management',
           navLabel: 'Plugin Management',
-          description: 'Install, update, verify, trust, remove, registry, sideload, and scope-enable plugin packages.',
+          description: 'Manage installed plugin packages, scope enablement, and per-plugin configuration.',
           path: '#plugin-management',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginManagement',
@@ -606,19 +606,6 @@ function pluginsModule(): OperatorConsoleModule {
           mutation: 'durable',
           dangerous: true,
           permission: 'plugin.inspect'
-        },
-        {
-          id: 'plugin-settings',
-          title: 'Plugin Settings',
-          navLabel: 'Plugin Settings',
-          description: 'Configure each plugin per scope with curated controls or schema-backed fallbacks.',
-          path: '#plugin-settings',
-          apiPath: '/api/v1/plugin-store',
-          renderer: 'pluginSettings',
-          order: 92,
-          navGroup: NAV_GROUPS.plugins,
-          mutation: 'durable',
-          permission: 'plugin.configure'
         }
       ]
     },

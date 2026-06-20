@@ -179,9 +179,9 @@ async function loadPage() {
     else if (page === 'access-permissions') await renderPermissions();
     else if (page === 'audit-ops') await renderAuditOps();
     else if (page === 'plugin-catalog') await renderPluginCatalog();
-    else if (page === 'plugin-management') await renderPluginManagement();
+    else if (page === 'plugin-management' || page.startsWith('plugin-management:')) await renderPluginManagement();
     else if (page === 'plugin-settings' || page.startsWith('plugin-settings:')) await renderPluginSettings();
-    else if (page === 'official-plugin-settings') await renderPluginSettings();
+    else if (page === 'official-plugin-settings') await renderPluginManagement();
     else if (page === 'chat-archive') await renderChatArchive();
     else if (page === 'command-parity') await renderCommandParity();
     else if (page === 'advanced-catalog') await renderAdvancedCatalog();
@@ -223,17 +223,29 @@ function pageDescriptorFor(pageId) {
   const direct = allPages().find((candidate) => candidate.id === pageId);
   if (direct) return direct;
   if (pageId === 'plugins') return pages.find((candidate) => candidate.id === 'plugin-management');
-  if (pageId === 'official-plugin-settings') return pages.find((candidate) => candidate.id === 'plugin-settings');
+  if (pageId === 'official-plugin-settings' || pageId === 'plugin-settings') return pages.find((candidate) => candidate.id === 'plugin-management');
+  if (pageId.startsWith('plugin-management:')) {
+    const base = pages.find((candidate) => candidate.id === 'plugin-management');
+    const pluginId = decodePluginManagementPageId(pageId);
+    return {
+      ...(base || {}),
+      id: pageId,
+      title: 'Plugin Management',
+      navLabel: pluginId,
+      description: base?.description || 'Manage an installed plugin.',
+      renderer: 'pluginManagement'
+    };
+  }
   if (pageId.startsWith('plugin-settings:')) {
-    const base = pages.find((candidate) => candidate.id === 'plugin-settings');
+    const base = pages.find((candidate) => candidate.id === 'plugin-management');
     const pluginId = decodePluginSettingsPageId(pageId);
     return {
       ...(base || {}),
       id: pageId,
-      title: 'Plugin Settings',
+      title: 'Plugin Management',
       navLabel: pluginId,
-      description: base?.description || 'Configure plugin settings per scope.',
-      renderer: 'pluginSettings'
+      description: base?.description || 'Manage an installed plugin.',
+      renderer: 'pluginManagement'
     };
   }
   return null;
@@ -250,20 +262,29 @@ async function refreshPluginNavPages(data) {
 }
 
 function pluginSettingsNavPages(data) {
-  const base = pages.find((page) => page.id === 'plugin-settings');
+  const base = pages.find((page) => page.id === 'plugin-management');
   if (!base) return [];
   return (data.plugins || [])
+    .filter((plugin) => plugin.installed)
     .slice()
     .sort((left, right) => pluginDisplayName(left).localeCompare(pluginDisplayName(right)))
     .map((plugin, index) => ({
       ...base,
-      id: pluginSettingsPageId(plugin.pluginId),
+      id: pluginManagementPageId(plugin.pluginId),
       title: pluginDisplayName(plugin),
       navLabel: pluginDisplayName(plugin),
-      description: `Settings for ${pluginDisplayName(plugin)}.`,
+      description: `Manage ${pluginDisplayName(plugin)}.`,
       order: base.order + ((index + 1) / 1000),
-      navParentId: 'plugin-settings'
+      navParentId: 'plugin-management'
     }));
+}
+
+function pluginManagementPageId(pluginId) {
+  return `plugin-management:${encodeURIComponent(pluginId)}`;
+}
+
+function decodePluginManagementPageId(pageId) {
+  return decodeURIComponent(pageId.replace(/^plugin-management:/, ''));
 }
 
 function pluginSettingsPageId(pluginId) {
@@ -276,6 +297,11 @@ function decodePluginSettingsPageId(pageId) {
 
 function activePluginSettingsId() {
   return state.page.startsWith('plugin-settings:') ? decodePluginSettingsPageId(state.page) : null;
+}
+
+function activePluginManagementId() {
+  if (state.page.startsWith('plugin-management:')) return decodePluginManagementPageId(state.page);
+  return activePluginSettingsId();
 }
 
 function pluginDisplayName(plugin) {
@@ -773,7 +799,9 @@ async function renderPluginCatalog() {
   await refreshPluginNavPages(data);
   nodes.content.innerHTML = `
     ${pluginStoreHeader(data, 'Plugin Catalog')}
+    ${renderPluginRegistries(data)}
     ${renderPluginDiscover(data)}
+    ${renderPluginAdvanced(data)}
   `;
   wirePluginStore(data, []);
 }
@@ -784,72 +812,29 @@ async function renderPluginManagement() {
     api('/api/v1/scopes').catch(() => [])
   ]);
   await refreshPluginNavPages(data);
-  if (!['installed', 'scopes', 'registries', 'advanced'].includes(state.pluginTab)) {
-    state.pluginTab = 'installed';
+  const pluginId = activePluginManagementId();
+  if (pluginId) {
+    await renderPluginManagementDetail(data, scopes, pluginId);
+    return;
   }
   nodes.content.innerHTML = `
     ${pluginStoreHeader(data, 'Plugin Management')}
-    <div class="tabs" role="tablist">
-      ${pluginTabButton('installed', 'Installed')}
-      ${pluginTabButton('scopes', 'Scopes')}
-      ${pluginTabButton('registries', 'Registries')}
-      ${pluginTabButton('advanced', 'Advanced')}
-    </div>
-    <div id="pluginStorePane">${renderPluginStorePane(data, scopes)}</div>
+    ${renderInstalledPlugins(data)}
   `;
   wirePluginStore(data, scopes);
 }
 
 async function renderPluginSettings() {
-  const [data, scopes] = await Promise.all([
-    api('/api/v1/plugin-store'),
-    api('/api/v1/scopes').catch(() => [])
-  ]);
-  await refreshPluginNavPages(data);
-  const pluginId = activePluginSettingsId();
-  if (!pluginId) {
-    nodes.content.innerHTML = `
-      ${pluginStoreHeader(data, 'Plugin Settings')}
-      ${panel('Plugins', `<div class="plugin-grid">${(data.plugins || []).map(pluginSettingsCard).join('') || '<p class="muted">No plugins were found.</p>'}</div>`)}
-    `;
-    for (const button of nodes.content.querySelectorAll('[data-plugin-settings-open]')) {
-      button.addEventListener('click', () => {
-        location.hash = pluginSettingsPageId(button.dataset.pluginSettingsOpen);
-      });
-    }
+  if (state.page === 'plugin-settings') {
+    location.hash = 'plugin-management';
     return;
   }
-
-  const plugin = (data.plugins || []).find((candidate) => candidate.pluginId === pluginId);
-  const name = pluginDisplayName(plugin);
-  nodes.title.textContent = name;
-  nodes.subtitle.textContent = plugin ? `Plugin settings for ${plugin.pluginId}.` : `Plugin settings for ${pluginId}.`;
-  const selectedScopeId = selectPluginSettingsScope(scopes);
-  const controls = selectedScopeId
-    ? await api(`/api/v1/operator-console/controls?scopeId=${encodeURIComponent(selectedScopeId)}`).catch(() => ({ controls: [] }))
-    : { controls: [] };
-  const scopedControls = (controls.controls || []).filter((entry) =>
-    entry.descriptor?.storage?.kind === 'plugin-scope-config' &&
-    entry.descriptor.storage.pluginId === pluginId
-  );
-  const scopePicker = pluginSettingsScopePicker(scopes, selectedScopeId);
-  const instance = (data.instances || []).find((candidate) =>
-    candidate.pluginId === pluginId && candidate.scopeId === selectedScopeId
-  );
-
-  nodes.content.innerHTML = `
-    ${panel('Scope', scopePicker)}
-    ${plugin ? panel('Plugin', pluginSettingsSummary(plugin)) : panel('Plugin', `<p class="warning">Plugin ${escapeHtml(pluginId)} was not found in the current catalog.</p>`)}
-    ${scopedControls.length
-      ? panel('Curated Settings', controlSection(scopedControls, { scopeId: selectedScopeId }))
-      : panel('Advanced JSON Config', pluginSettingsJsonForm(pluginId, selectedScopeId, instance?.configJson))}
-  `;
-  document.getElementById('pluginSettingsScope')?.addEventListener('change', (event) => {
-    state.pluginSettingsScopeId = event.currentTarget.value;
-    void renderPluginSettings();
-  });
-  wireControlForms();
-  wirePluginSettingsJsonForm();
+  const pluginId = activePluginSettingsId();
+  if (pluginId) {
+    location.hash = pluginManagementPageId(pluginId);
+    return;
+  }
+  await renderPluginManagement();
 }
 
 function pluginStoreHeader(data, title = 'Plugin Catalog') {
@@ -879,6 +864,44 @@ function renderPluginStorePane(data, scopes) {
   if (state.pluginTab === 'registries') return renderPluginRegistries(data);
   if (state.pluginTab === 'advanced') return renderPluginAdvanced(data);
   return renderPluginDiscover(data);
+}
+
+async function renderPluginManagementDetail(data, scopes, pluginId) {
+  const plugin = (data.plugins || []).find((candidate) => candidate.pluginId === pluginId);
+  const detail = await api(`/api/v1/plugin-store/${encodeURIComponent(pluginId)}`).catch(() => null);
+  const selectedScopeId = selectPluginSettingsScope(scopes);
+  const controls = selectedScopeId
+    ? await api(`/api/v1/operator-console/controls?scopeId=${encodeURIComponent(selectedScopeId)}`).catch(() => ({ controls: [] }))
+    : { controls: [] };
+  const scopedControls = (controls.controls || []).filter((entry) =>
+    entry.descriptor?.storage?.kind === 'plugin-scope-config' &&
+    entry.descriptor.storage.pluginId === pluginId
+  );
+  const instance = (data.instances || []).find((candidate) =>
+    candidate.pluginId === pluginId && candidate.scopeId === selectedScopeId
+  );
+  const name = pluginDisplayName(plugin || detail?.plugin);
+  nodes.title.textContent = name;
+  nodes.subtitle.textContent = plugin ? `Installed plugin management for ${plugin.pluginId}.` : `Plugin ${pluginId} is not installed.`;
+  nodes.content.innerHTML = `
+    ${panel('Package', plugin ? pluginPackageManagement(plugin) : `<p class="warning">Plugin ${escapeHtml(pluginId)} is not installed.</p>`)}
+    ${panel('Scopes', pluginScopeManagement(plugin, data, scopes, detail))}
+    ${panel('Settings', `
+      ${pluginSettingsScopePicker(scopes, selectedScopeId)}
+      ${scopedControls.length
+        ? controlSection(scopedControls, { scopeId: selectedScopeId })
+        : pluginSettingsJsonForm(pluginId, selectedScopeId, instance?.configJson)}
+    `)}
+    ${panel('Safety', pluginSafetySummary(plugin, detail))}
+    ${panel('Health', pluginHealthSummary(plugin, detail))}
+  `;
+  document.getElementById('pluginSettingsScope')?.addEventListener('change', (event) => {
+    state.pluginSettingsScopeId = event.currentTarget.value;
+    void renderPluginManagement();
+  });
+  wirePluginStore(data, scopes);
+  wireControlForms();
+  wirePluginSettingsJsonForm();
 }
 
 function renderPluginDiscover(data) {
@@ -933,9 +956,104 @@ function pluginSettingsCard(plugin) {
         <span>Source <b>${escapeHtml(plugin.sourceSummary)}</b></span>
       </div>
       <div class="actions">
-        <button type="button" class="primary" data-plugin-settings-open="${escapeAttr(plugin.pluginId)}">Open Settings</button>
+        <button type="button" class="primary" data-plugin-management-open="${escapeAttr(plugin.pluginId)}">Open</button>
       </div>
     </article>
+  `;
+}
+
+function pluginManagementCard(plugin) {
+  return `
+    <article class="plugin-card">
+      <div class="plugin-card-head">
+        <div>
+          <h3>${escapeHtml(pluginDisplayName(plugin))}</h3>
+          <p class="muted">${escapeHtml(plugin.pluginId)} ${escapeHtml(plugin.installedVersion || '')}</p>
+        </div>
+        <div class="badges">${pluginBadges(plugin)}</div>
+      </div>
+      <p>${escapeHtml(plugin.description || 'No description provided.')}</p>
+      <div class="plugin-meta">
+        <span>Trust <b>${escapeHtml(plugin.installedTrustLevel || plugin.trust || 'unknown')}</b></span>
+        <span>Enabled scopes <b>${escapeHtml(plugin.enabledScopeCount ?? 0)}</b></span>
+        <span>Source <b>${escapeHtml(plugin.sourceSummary)}</b></span>
+      </div>
+      ${plugin.installBlockedReason ? `<p class="warning">${escapeHtml(plugin.installBlockedReason)}</p>` : ''}
+      <div class="actions">
+        <button type="button" class="primary" data-plugin-management-open="${escapeAttr(plugin.pluginId)}">Open</button>
+      </div>
+    </article>
+  `;
+}
+
+function pluginPackageManagement(plugin) {
+  const version = plugin.latestCompatibleVersion || plugin.latestVersion || plugin.installedVersion || '';
+  return `
+    <div class="plugin-policy">
+      <span class="pill">${escapeHtml(plugin.pluginId)}</span>
+      <span class="pill ok">Installed ${escapeHtml(plugin.installedVersion || 'unknown')}</span>
+      ${plugin.updateAvailable ? '<span class="pill warn">Update available</span>' : ''}
+      <span class="pill">${escapeHtml(plugin.installedSourceKind || plugin.sourceSummary)}</span>
+    </div>
+    <div class="form-grid">
+      <label>Trust level<select data-trust-select="${escapeAttr(plugin.pluginId)}">
+        <option value="VERIFIED" ${plugin.installedTrustLevel === 'VERIFIED' ? 'selected' : ''}>Verified</option>
+        <option value="LOCAL_DEV" ${plugin.installedTrustLevel === 'LOCAL_DEV' ? 'selected' : ''}>Local dev</option>
+        <option value="UNSAFE" ${plugin.installedTrustLevel === 'UNSAFE' ? 'selected' : ''}>Unsafe</option>
+      </select></label>
+      <label class="check"><input type="checkbox" data-force-remove="${escapeAttr(plugin.pluginId)}">Force remove enabled/dependent plugins</label>
+      <div class="actions span-2">
+        <button type="button" data-plugin-action="verify" data-plugin-id="${escapeAttr(plugin.pluginId)}">Verify</button>
+        ${plugin.updateAvailable ? `<button type="button" data-plugin-action="update" data-plugin-id="${escapeAttr(plugin.pluginId)}" data-version="${escapeAttr(version)}">Update</button>` : ''}
+        <button type="button" data-plugin-action="trust" data-plugin-id="${escapeAttr(plugin.pluginId)}">Change Trust</button>
+        <button type="button" class="danger" data-plugin-action="remove" data-plugin-id="${escapeAttr(plugin.pluginId)}">Remove</button>
+      </div>
+    </div>
+  `;
+}
+
+function pluginScopeManagement(plugin, data, scopes, detail) {
+  if (!plugin) return '<p class="warning">Install this plugin before enabling scopes.</p>';
+  const enabled = (data.instances || []).filter((instance) => instance.pluginId === plugin.pluginId && instance.enabled);
+  const dependencies = detail?.dependencyStatus || [];
+  return `
+    <div class="grid cols-2">
+      <div>
+        <form id="pluginScopeForm" class="form-grid">
+          <input type="hidden" name="pluginId" value="${escapeAttr(plugin.pluginId)}">
+          <label class="span-2">Scope<select name="scopeId">${(scopes || []).map((scope) => `<option value="${escapeAttr(scope.id)}">${escapeHtml(scope.name)} (${escapeHtml(scope.kind)})</option>`).join('')}</select></label>
+          <label class="span-2 hidden">Raw JSON config<textarea name="config" rows="4">{}</textarea></label>
+          <div class="actions span-2">
+            <button type="button" class="primary" data-plugin-scope-action="enable">Enable</button>
+            <button type="button" data-plugin-scope-action="disable">Disable</button>
+          </div>
+        </form>
+      </div>
+      ${simpleTable(enabled, ['pluginId', 'scopeId', 'enabled', 'updatedAt'])}
+    </div>
+    ${dependencies.length ? `<h3>Dependencies</h3>${simpleTable(dependencies, Object.keys(dependencies[0] || {}))}` : '<p class="muted">No dependencies reported.</p>'}
+  `;
+}
+
+function pluginSafetySummary(plugin, detail) {
+  if (!plugin) return '<p class="muted">No package safety metadata is available.</p>';
+  const versions = detail?.registryVersions?.length ? `<h3>Registry Versions</h3>${simpleTable(detail.registryVersions, ['registryName', 'version', 'compatible', 'coreApiRange', 'checksumSha256'])}` : '';
+  return `
+    ${pluginDetailLists(plugin)}
+    ${detail?.safetyReview ? `<h3>Safety Review</h3><pre>${escapeHtml(JSON.stringify(detail.safetyReview, null, 2))}</pre>` : ''}
+    ${versions}
+  `;
+}
+
+function pluginHealthSummary(plugin, detail) {
+  const skipped = detail?.skippedRuntimePlugins || [];
+  return `
+    <div class="plugin-policy">
+      <span class="pill ${plugin?.installed ? 'ok' : 'warn'}">${plugin?.installed ? 'Installed' : 'Not installed'}</span>
+      <span class="pill">${escapeHtml(plugin?.lastVerifiedAt ? `Verified ${plugin.lastVerifiedAt}` : 'Not recently verified')}</span>
+      <span class="pill">${escapeHtml(skipped.length ? 'Runtime skipped' : 'Runtime load not skipped')}</span>
+    </div>
+    ${skipped.length ? simpleTable(skipped, ['pluginId', 'reason']) : '<p class="muted">No runtime skip reason was reported for this plugin.</p>'}
   `;
 }
 
@@ -1018,31 +1136,8 @@ function compactList(label, values) {
 
 function renderInstalledPlugins(data) {
   const installed = (data.plugins || []).filter((plugin) => plugin.installed);
-  if (!installed.length) return panel('Installed', '<p class="muted">No plugin packages are installed.</p>');
-  return `<div class="plugin-grid">${installed.map((plugin) => `
-    <article class="plugin-card">
-      <div class="plugin-card-head">
-        <div>
-          <h3>${escapeHtml(plugin.name)}</h3>
-          <p class="muted">${escapeHtml(plugin.pluginId)} ${escapeHtml(plugin.installedVersion || '')}</p>
-        </div>
-        <div class="badges">${pluginBadges(plugin)}</div>
-      </div>
-      ${pluginDetailLists(plugin)}
-      <label>Trust level<select data-trust-select="${escapeAttr(plugin.pluginId)}">
-        <option value="VERIFIED" ${plugin.installedTrustLevel === 'VERIFIED' ? 'selected' : ''}>Verified</option>
-        <option value="LOCAL_DEV" ${plugin.installedTrustLevel === 'LOCAL_DEV' ? 'selected' : ''}>Local dev</option>
-        <option value="UNSAFE" ${plugin.installedTrustLevel === 'UNSAFE' ? 'selected' : ''}>Unsafe</option>
-      </select></label>
-      <label class="check"><input type="checkbox" data-force-remove="${escapeAttr(plugin.pluginId)}">Force remove enabled/dependent plugins</label>
-      <div class="actions">
-        <button type="button" data-plugin-action="verify" data-plugin-id="${escapeAttr(plugin.pluginId)}">Verify</button>
-        ${plugin.updateAvailable ? `<button type="button" data-plugin-action="update" data-plugin-id="${escapeAttr(plugin.pluginId)}" data-version="${escapeAttr(plugin.latestCompatibleVersion || '')}">Update</button>` : ''}
-        <button type="button" data-plugin-action="trust" data-plugin-id="${escapeAttr(plugin.pluginId)}">Change Trust</button>
-        <button type="button" class="danger" data-plugin-action="remove" data-plugin-id="${escapeAttr(plugin.pluginId)}">Remove</button>
-      </div>
-    </article>
-  `).join('')}</div>`;
+  if (!installed.length) return panel('Installed Plugins', '<p class="muted">No plugin packages are installed. Use Plugin Catalog to install one.</p>');
+  return panel('Installed Plugins', `<div class="plugin-grid">${installed.map(pluginManagementCard).join('')}</div>`);
 }
 
 function renderPluginScopes(data, scopes) {
@@ -1088,18 +1183,25 @@ function renderPluginRegistries(data) {
 }
 
 function registryCard(registry) {
+  const mutableActions = registry.mutable ? `
+        <button type="button" data-registry-action="toggle" data-registry-id="${escapeAttr(registry.id)}" data-enabled="${registry.enabled ? 'true' : 'false'}">${registry.enabled ? 'Disable' : 'Enable'}</button>
+        <button type="button" class="danger" data-registry-action="delete" data-registry-id="${escapeAttr(registry.id)}">Delete</button>
+  ` : '<span class="muted">Configured by plugin runtime settings.</span>';
   return `
     <article class="registry-card">
       <div>
         <b>${escapeHtml(registry.name || registry.registryName || registry.url)}</b>
         <p class="muted">${escapeHtml(registry.url)}</p>
-        <p>${registry.ok ? '<span class="pill ok">OK</span>' : `<span class="pill danger">${escapeHtml(registry.lastStatus || 'error')}</span>`} <span class="pill">${escapeHtml(registry.pluginCount)} plugins</span></p>
+        <p>
+          <span class="pill">${escapeHtml(registry.type)}</span>
+          ${registry.ok ? '<span class="pill ok">OK</span>' : `<span class="pill danger">${escapeHtml(registry.lastStatus || 'error')}</span>`}
+          <span class="pill">${escapeHtml(registry.pluginCount)} plugins</span>
+        </p>
         ${registry.lastError ? `<p class="warning">${escapeHtml(registry.lastError)}</p>` : ''}
       </div>
       <div class="actions">
         <button type="button" data-registry-action="check" data-registry-id="${escapeAttr(registry.id)}">Check</button>
-        <button type="button" data-registry-action="toggle" data-registry-id="${escapeAttr(registry.id)}" data-enabled="${registry.enabled ? 'true' : 'false'}">${registry.enabled ? 'Disable' : 'Enable'}</button>
-        <button type="button" class="danger" data-registry-action="delete" data-registry-id="${escapeAttr(registry.id)}">Delete</button>
+        ${mutableActions}
       </div>
     </article>
   `;
@@ -1147,6 +1249,11 @@ function wirePluginStore(data, scopes) {
   }
   for (const button of nodes.content.querySelectorAll('[data-plugin-action]')) {
     button.addEventListener('click', async () => handlePluginAction(button, data));
+  }
+  for (const button of nodes.content.querySelectorAll('[data-plugin-management-open]')) {
+    button.addEventListener('click', () => {
+      location.hash = pluginManagementPageId(button.dataset.pluginManagementOpen);
+    });
   }
   const scopeForm = document.getElementById('pluginScopeForm');
   if (scopeForm) {
@@ -1271,6 +1378,10 @@ async function renderCurrentPluginPage() {
   }
   if (state.page === 'plugin-settings' || state.page.startsWith('plugin-settings:')) {
     await renderPluginSettings();
+    return;
+  }
+  if (state.page === 'plugin-management' || state.page.startsWith('plugin-management:')) {
+    await renderPluginManagement();
     return;
   }
   await renderPluginManagement();

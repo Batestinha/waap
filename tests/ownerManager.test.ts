@@ -802,6 +802,8 @@ function testConfig(): AppConfig {
     VAULT_TRANSIT_KEY: 'wa-bot',
     MEDIA_STORAGE_DIR: '/app/data/media-storage',
     PLUGIN_INSTALL_DIR: '/app/data/plugin-installations',
+    PLUGIN_OFFICIAL_REGISTRY_URL: '',
+    PLUGIN_DISABLE_OFFICIAL_REGISTRY: false,
     PLUGIN_REGISTRY_INDEX_PATHS: [],
     PLUGIN_ALLOW_SIDELOAD: false,
     PLUGIN_ALLOW_LOCAL_DEV: false,

@@ -91,7 +91,6 @@ describe('operator console', () => {
       'access-permissions',
       'plugin-catalog',
       'plugin-management',
-      'plugin-settings',
       'language',
       'audit-ops',
       'chat-archive',
@@ -418,17 +417,18 @@ describe('operator console', () => {
     expect(script).toContain('redactLaunchToken(targetUrl)');
   });
 
-  it('splits plugin catalog, management, and settings surfaces', () => {
+  it('splits plugin acquisition and installed-plugin management surfaces', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
     expect(app).toContain('/api/v1/plugin-store');
-    for (const label of ['Plugin Catalog', 'Plugin Management', 'Plugin Settings', 'Installed', 'Scopes', 'Registries', 'Advanced']) {
+    for (const label of ['Plugin Catalog', 'Plugin Management', 'Registry Sources', 'Installed Plugins', 'Package', 'Scopes', 'Settings', 'Safety', 'Health']) {
       expect(app).toContain(label);
     }
     expect(app).toContain('function renderPluginCatalog');
     expect(app).toContain('function renderPluginManagement');
-    expect(app).toContain('function renderPluginSettings');
-    expect(app).toContain('pluginSettingsPageId');
+    expect(app).toContain('function renderPluginManagementDetail');
+    expect(app).toContain('pluginManagementPageId');
+    expect(app).toContain('plugin-settings');
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginAdvanced'));
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginDiscover'));
   });
