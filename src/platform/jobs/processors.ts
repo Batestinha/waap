@@ -73,6 +73,7 @@ async function main(): Promise<void> {
     i18n,
     ephemeralStoreFactory: pluginEphemeralStores.create,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+    pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     explainPermission: (input) => pluginPolicy.explain(input)
   });
   await pluginEvents.initialize();

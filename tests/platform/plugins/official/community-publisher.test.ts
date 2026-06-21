@@ -1,5 +1,6 @@
-import { PermissionEffect } from '@prisma/client';
+import { PermissionEffect, PollSelectionRule } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
+import type { FlowPromptLockHandler, FlowSessionSnapshot } from '../../../../src/adminBot/flows/flowEngine';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { I18nService } from '../../../../src/platform/i18n';
@@ -11,44 +12,17 @@ import {
   COMMUNITY_PUBLISHER_PERMISSIONS,
   communityPublisherManifest
 } from '../../../../src/plugins/official/community-publisher/manifest';
-import { parseMentionPublish, parsePollArgs } from '../../../../src/plugins/official/community-publisher/parser';
-import { commandHarness, normalizedMessage, runtimeContext } from './testUtils';
+import { parseMentionPublish } from '../../../../src/plugins/official/community-publisher/parser';
+import {
+  getPublisherPoll,
+  getPublisherPollDraft,
+  savePublisherPoll,
+  savePublisherPollDraft,
+  type PublisherPollRecord
+} from '../../../../src/plugins/official/community-publisher/pollStore';
+import { commandHarness, MemoryPluginDataStore, normalizedMessage, runtimeContext } from './testUtils';
 
 describe('official.community-publisher', () => {
-  it('parses quoted and pipe poll syntax', () => {
-    expect(parsePollArgs(['Lunch?', 'Tacos', 'Pizza'])).toEqual({
-      ok: true,
-      value: { question: 'Lunch?', options: ['Tacos', 'Pizza'] }
-    });
-    expect(parsePollArgs(['Lunch? | Tacos | Pizza'])).toEqual({
-      ok: true,
-      value: { question: 'Lunch?', options: ['Tacos', 'Pizza'] }
-    });
-  });
-
-  it('creates poll publish actions for the configured announcement group', async () => {
-    const harness = commandHarness(communityPublisherPlugin, {
-      enabled: true,
-      announcementGroupWid: 'announce@g.us',
-      attribution: 'prefix'
-    });
-
-    const result = await harness.run('/publish poll "Lunch?" "Tacos" "Pizza"');
-
-    expect(result.pluginActions).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        type: 'audit.record',
-        action: 'community-publisher.publish.requested'
-      }),
-      expect.objectContaining({
-        type: 'message.sendPoll',
-        chatId: 'announce@g.us',
-        question: 'Posted for admin@c.us: Lunch?',
-        options: ['Tacos', 'Pizza']
-      })
-    ]));
-  });
-
   it('creates scheduled event publish actions', async () => {
     const harness = commandHarness(communityPublisherPlugin, {
       enabled: true,
@@ -68,6 +42,100 @@ describe('official.community-publisher', () => {
         description: 'Posted for admin@c.us'
       })
     }));
+  });
+
+  it('starts guided /poll drafts in private chat from group invocation', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    const startFlow = vi.fn(async () => 'flow-session-1');
+    const router = commandRouterWithRuntime({
+      dataStore,
+      flowEngine: {
+        startFlow,
+        registerPromptHandler: vi.fn(),
+        getSessionSnapshot: vi.fn()
+      } as never,
+      config: {
+        enabled: true,
+        announcementGroupWid: 'announce@g.us'
+      }
+    });
+
+    const result = await routePluginCommand(router, '/poll');
+
+    expect(result.response).toEqual({
+      kind: 'text',
+      text: 'official.community-publisher.pollDraftStartedGroup'
+    });
+    expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-1',
+      conversationChatId: 'user@c.us',
+      conversationContext: 'private'
+    }));
+    await expect(getPublisherPollDraft(dataStore, 'scope-1', 'flow-session-1')).resolves.toMatchObject({
+      flowSessionId: 'flow-session-1',
+      actorWid: 'user@c.us',
+      sourceChatId: 'group@g.us'
+    });
+  });
+
+  it('publishes and tracks a guided poll after confirmation', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    let handler: FlowPromptLockHandler | undefined;
+    const enqueuePluginJob = vi.fn(async () => undefined);
+    commandRouterWithRuntime({
+      dataStore,
+      enqueuePluginJob,
+      flowEngine: {
+        startFlow: vi.fn(),
+        registerPromptHandler: vi.fn((_purpose, registered) => {
+          handler = registered;
+        }),
+        getSessionSnapshot: vi.fn(async () => pollDraftSnapshot())
+      } as never,
+      config: {
+        enabled: true,
+        announcementGroupWid: 'announce@g.us',
+        attribution: 'prefix'
+      }
+    });
+    await savePublisherPollDraft(dataStore, {
+      flowSessionId: 'flow-session-1',
+      scopeId: 'scope-1',
+      actorWid: 'user@c.us',
+      actorLabel: 'User',
+      sourceChatId: 'group@g.us',
+      sourceMessageId: 'msg-1',
+      createdAt: new Date('2026-06-21T10:00:00.000Z').toISOString()
+    });
+    const transport = new MockTransportAdapter();
+
+    await handler?.(confirmationLock(), transport);
+
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      chatId: 'announce@g.us',
+      kind: 'poll',
+      payload: expect.objectContaining({
+        question: 'Posted for User: Lunch?',
+        options: ['Tacos', 'Pizza']
+      })
+    }));
+    expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+      jobName: 'community-publisher.poll.close',
+      scopeId: 'scope-1',
+      payload: expect.objectContaining({ pollId: expect.stringMatching(/^poll-/) }),
+      runAt: new Date('2026-07-01T18:00:00.000Z')
+    }));
+    const records = dataStore.values().filter((value): value is PublisherPollRecord =>
+      Boolean(value && typeof value === 'object' && 'pollWaMsgId' in value)
+    );
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      status: 'open',
+      announcementGroupWid: 'announce@g.us',
+      pollWaMsgId: 'mock-poll-1',
+      deadlineAt: '2026-07-01T18:00:00.000Z',
+      outing: { enabled: false }
+    });
   });
 
   it('delegates only requested publish permissions through PermissionManager', async () => {
@@ -100,7 +168,7 @@ describe('official.community-publisher', () => {
     expect(setOverride).toHaveBeenCalledTimes(1);
   });
 
-  it('publishes from bot mentions only when the caller has scoped publish permission', async () => {
+  it('publishes text from bot mentions only when the caller has scoped publish permission', async () => {
     const hooks = createCommunityPublisherHooks({
       ...runtimeContext({
         pluginId: communityPublisherManifest.pluginId,
@@ -128,16 +196,59 @@ describe('official.community-publisher', () => {
       message: normalizedMessage({
         id: 'mention-1',
         chatId: 'source@g.us',
-        body: '@bot poll Lunch? | Tacos | Pizza',
+        body: '@bot text Lunch is moving to noon.',
         mentionedWids: ['bot@c.us']
       })
     });
 
     expect(actions).toContainEqual(expect.objectContaining({
-      type: 'message.sendPoll',
+      type: 'message.sendText',
       chatId: 'announce@g.us',
-      question: 'Posted for user@c.us: Lunch?'
+      text: 'Posted for user@c.us: Lunch is moving to noon.'
     }));
+  });
+
+  it('closes guided polls and posts a tally on the deadline job', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    const record = publisherPollRecord();
+    await savePublisherPoll(dataStore, record);
+    const hooks = createCommunityPublisherHooks({
+      ...runtimeContext({
+        pluginId: communityPublisherManifest.pluginId,
+        manifest: communityPublisherManifest,
+        dataStore
+      }),
+      pollVotesFor: vi.fn(async () => [
+        pollVote('one@c.us', [1]),
+        pollVote('two@c.us', [2]),
+        pollVote('three@c.us', [1])
+      ])
+    });
+
+    const actions = await hooks.onPluginJob?.({
+      pluginId: communityPublisherManifest.pluginId,
+      scopeId: 'scope-1',
+      receivedAt: new Date(),
+      jobName: 'community-publisher.poll.close',
+      payload: { pollId: record.id },
+      runAt: new Date('2026-07-01T18:00:00.000Z')
+    });
+
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      chatId: 'announce@g.us',
+      text: expect.stringContaining('1. Tacos: 2')
+    }));
+    await expect(getPublisherPoll(dataStore, 'scope-1', record.id)).resolves.toMatchObject({
+      status: 'closed',
+      tally: {
+        totalVoters: 3,
+        options: [
+          expect.objectContaining({ number: 1, votes: 2 }),
+          expect.objectContaining({ number: 2, votes: 1 })
+        ]
+      }
+    });
   });
 
   it('ignores non-bot mentions', async () => {
@@ -226,6 +337,51 @@ function commandRouter(permissions: {
   return router;
 }
 
+function commandRouterWithRuntime(input: {
+  dataStore: MemoryPluginDataStore;
+  flowEngine: never;
+  config: Record<string, unknown>;
+  enqueuePluginJob?: ReturnType<typeof vi.fn> | undefined;
+}): CommandRouter {
+  const router = new CommandRouter({
+    authorize: vi.fn(async () => ({
+      allowed: true,
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE'
+    }))
+  } as never, undefined, false, new I18nService());
+  registerCommunityPublisherCommands({
+    router,
+    permissions: { setOverride: vi.fn(), clearOverride: vi.fn(), listOverrides: vi.fn() } as never,
+    config: {} as never,
+    flowEngine: input.flowEngine,
+    queue: {} as never,
+    i18n: new I18nService(),
+    pluginId: communityPublisherManifest.pluginId,
+    manifest: communityPublisherManifest,
+    dataStore: input.dataStore,
+    ephemeralStore: {} as never,
+    configFor: async () => input.config,
+    enabledFor: async () => true,
+    setConfig: async () => undefined,
+    enqueuePluginJob: input.enqueuePluginJob ?? vi.fn().mockResolvedValue(undefined),
+    botCapabilitiesFor: vi.fn(async () => capabilities())
+  });
+  return router;
+}
+
+async function routePluginCommand(router: CommandRouter, body: string) {
+  const message = normalizedMessage({ body });
+  return router.route({
+    message,
+    command: requiredCommand(body, message.mentionedWids),
+    transport: new MockTransportAdapter(),
+    actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false }
+  });
+}
+
 function requiredCommand(body: string, mentions: string[] = []) {
   const command = parseCommand(body, mentions);
   if (!command) {
@@ -260,5 +416,70 @@ function capabilities(): GroupCapabilities {
     canManageInvite: true,
     canSetSubject: true,
     canSetDescription: true
+  };
+}
+
+function pollDraftSnapshot(): FlowSessionSnapshot {
+  return {
+    id: 'flow-session-1',
+    flowType: 'official.community-publisher.pollDraft',
+    status: 'COMPLETED',
+    chatId: 'user@c.us',
+    identityId: 'user@c.us',
+    scopeId: 'scope-1',
+    expiresAt: new Date('2026-06-21T11:00:00.000Z'),
+    state: {
+      currentStepId: 'confirm',
+      history: ['question', 'options', 'deadline', 'outing', 'confirm'],
+      data: {
+        question: 'Lunch?',
+        options: 'Tacos\nPizza',
+        deadline: '2026-07-01T18:00:00.000Z',
+        outing: [false],
+        confirm: ['publish']
+      }
+    }
+  };
+}
+
+function confirmationLock() {
+  return {
+    flowPromptId: 'flow-prompt-1',
+    flowSessionId: 'flow-session-1',
+    stepId: 'confirm',
+    purpose: 'flow.official.community-publisher.pollDraft.confirm',
+    voterWid: 'user@c.us',
+    selectedOptions: [{ id: 'option-1', label: 'Publish', number: 1 }],
+    selectionRule: PollSelectionRule.SINGLE
+  };
+}
+
+function publisherPollRecord(): PublisherPollRecord {
+  return {
+    id: 'poll-1',
+    scopeId: 'scope-1',
+    announcementGroupWid: 'announce@g.us',
+    actorWid: 'user@c.us',
+    sourceChatId: 'group@g.us',
+    pollWaMsgId: 'poll-message-1',
+    question: 'Lunch?',
+    attributedQuestion: 'Posted for user@c.us: Lunch?',
+    options: ['Tacos', 'Pizza'],
+    deadlineAt: '2026-07-01T18:00:00.000Z',
+    outing: { enabled: false },
+    status: 'open',
+    createdAt: '2026-06-21T10:00:00.000Z',
+    updatedAt: '2026-06-21T10:00:00.000Z'
+  };
+}
+
+function pollVote(voterWid: string, selectedOptionNumbers: number[]) {
+  return {
+    pollWaMsgId: 'poll-message-1',
+    voterWid,
+    selectedOptions: selectedOptionNumbers.map((number) => ({ number })),
+    selectedOptionIds: [],
+    selectedOptionNames: [],
+    selectedOptionNumbers
   };
 }

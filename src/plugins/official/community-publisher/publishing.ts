@@ -3,7 +3,6 @@ import type { PluginAction } from '../../../platform/pluginRuntime/runtime/plugi
 import type { PublisherAttribution } from './config';
 
 export type PublisherContent =
-  | { kind: 'poll'; question: string; options: string[] }
   | { kind: 'event'; event: ScheduledEventInput }
   | { kind: 'text'; text: string };
 
@@ -32,18 +31,6 @@ export function buildPublisherActions(input: PublisherActionInput): PluginAction
       ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {})
     }
   };
-
-  if (input.content.kind === 'poll') {
-    return [
-      auditAction,
-      {
-        type: 'message.sendPoll',
-        chatId: input.announcementGroupWid,
-        question: withAttribution(input.content.question, actorLabel, input.attribution),
-        options: input.content.options
-      }
-    ];
-  }
 
   if (input.content.kind === 'event') {
     return [

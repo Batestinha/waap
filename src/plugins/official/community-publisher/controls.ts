@@ -28,7 +28,7 @@ function control(
     confirmation: dangerous ? { required: true, message: 'This changes where delegated users can publish announcements.' } : undefined,
     sensitivity: { sensitive: false, redact: 'none' },
     auditAction: 'operator_console.plugin_config.update',
-    relatedCommandIds: ['/pub config', '/publish poll', '/publish event', '/publish text'],
+    relatedCommandIds: ['/pub config', '/poll', '/publish event', '/publish text'],
     relatedActionIds: []
   });
 }

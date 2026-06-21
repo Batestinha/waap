@@ -1,4 +1,4 @@
-import type { ScheduledEventInput } from '../../../platform/transport/transportTypes';
+import type { PollVoteUpdate, ScheduledEventInput } from '../../../platform/transport/transportTypes';
 import type {
   PluginMessageEvent,
   PluginRuntimeHooks
@@ -11,6 +11,13 @@ import {
   type CommunityPublisherCapability
 } from './manifest';
 import { parseMentionPublish, type ParsedPublishRequest } from './parser';
+import {
+  getPublisherPoll,
+  PUBLISHER_POLL_CLOSE_JOB,
+  updatePublisherPoll,
+  type PublisherPollRecord,
+  type PublisherPollTally
+} from './pollStore';
 import { buildPublisherActions, withAttribution } from './publishing';
 
 export function createCommunityPublisherHooks(context: PluginRuntimeContext): PluginRuntimeHooks {
@@ -97,6 +104,58 @@ export function createCommunityPublisherHooks(context: PluginRuntimeContext): Pl
         attribution: config.attribution,
         content: publishContent(parsed.value)
       });
+    },
+
+    async onPluginJob(job) {
+      if (job.jobName !== PUBLISHER_POLL_CLOSE_JOB) {
+        return;
+      }
+      const pollId = pollIdFromPayload(job.payload);
+      if (!pollId) {
+        return [{
+          type: 'audit.record',
+          action: 'community-publisher.poll.close.skipped',
+          metadataJson: { reason: 'missing pollId' }
+        }];
+      }
+      const record = await getPublisherPoll(context.dataStore, job.scopeId, pollId);
+      if (!record || record.status !== 'open') {
+        return;
+      }
+      if (!context.pollVotesFor) {
+        return [{
+          type: 'audit.record',
+          action: 'community-publisher.poll.close.failed',
+          targetJson: { pollId },
+          metadataJson: { reason: 'pollVotesFor runtime API unavailable' }
+        }];
+      }
+
+      const votes = await context.pollVotesFor(record.pollWaMsgId);
+      const tally = tallyPoll(record, votes);
+      const closed = await updatePublisherPoll(context.dataStore, record.scopeId, record.id, {
+        status: 'closed',
+        closedAt: new Date().toISOString(),
+        tally
+      });
+      const closedRecord = closed ?? { ...record, status: 'closed' as const, tally };
+      return [
+        {
+          type: 'audit.record',
+          action: 'community-publisher.poll.closed',
+          targetJson: {
+            pollId: record.id,
+            pollWaMsgId: record.pollWaMsgId,
+            announcementGroupWid: record.announcementGroupWid
+          },
+          metadataJson: tally
+        },
+        {
+          type: 'message.sendText',
+          chatId: record.announcementGroupWid,
+          text: renderTally(closedRecord)
+        }
+      ];
     }
   };
 }
@@ -126,8 +185,6 @@ async function publisherReady(
 
 function capabilityForRequest(request: ParsedPublishRequest): CommunityPublisherCapability {
   switch (request.kind) {
-    case 'poll':
-      return 'poll';
     case 'event':
       return 'event';
     case 'text':
@@ -137,8 +194,6 @@ function capabilityForRequest(request: ParsedPublishRequest): CommunityPublisher
 
 function publishContent(request: ParsedPublishRequest): Parameters<typeof buildPublisherActions>[0]['content'] {
   switch (request.kind) {
-    case 'poll':
-      return { kind: 'poll', question: request.question, options: request.options };
     case 'event':
       return { kind: 'event', event: request.event };
     case 'text':
@@ -151,14 +206,6 @@ function limitErrorFor(
   config: PublisherConfig,
   actorLabel: string
 ): string | undefined {
-  if (request.kind === 'poll') {
-    if (
-      request.options.length > config.limits.maxPollOptions ||
-      characterLength(withAttribution(request.question, actorLabel, config.attribution)) > config.limits.maxQuestionLength
-    ) {
-      return 'Poll content exceeds configured limits.';
-    }
-  }
   if (request.kind === 'event' && !eventFitsLimits(request.event, config)) {
     return 'Event content exceeds configured limits.';
   }
@@ -183,4 +230,82 @@ function actorLabelFor(event: PluginMessageEvent): string {
 
 function characterLength(value: string): number {
   return Array.from(value).length;
+}
+
+function pollIdFromPayload(payload: unknown): string | undefined {
+  return payload && typeof payload === 'object' && 'pollId' in payload && typeof payload.pollId === 'string'
+    ? payload.pollId
+    : undefined;
+}
+
+function tallyPoll(record: PublisherPollRecord, votes: PollVoteUpdate[]): PublisherPollTally {
+  const optionVotes = new Map<number, Set<string>>();
+  for (let optionNumber = 1; optionNumber <= record.options.length; optionNumber += 1) {
+    optionVotes.set(optionNumber, new Set());
+  }
+
+  for (const vote of votes) {
+    for (const optionNumber of selectedOptionNumbers(record, vote)) {
+      optionVotes.get(optionNumber)?.add(vote.voterWid);
+    }
+  }
+
+  const allVoters = new Set<string>();
+  const options = record.options.map((label, index) => {
+    const number = index + 1;
+    const voterWids = [...(optionVotes.get(number) ?? new Set<string>())].sort();
+    for (const voterWid of voterWids) {
+      allVoters.add(voterWid);
+    }
+    return {
+      number,
+      label,
+      votes: voterWids.length,
+      voterWids
+    };
+  });
+  return {
+    totalVoters: allVoters.size,
+    options
+  };
+}
+
+function selectedOptionNumbers(record: PublisherPollRecord, vote: PollVoteUpdate): number[] {
+  const numbers = new Set<number>();
+  for (const number of vote.selectedOptionNumbers) {
+    if (number >= 1 && number <= record.options.length) {
+      numbers.add(number);
+    }
+  }
+  for (const name of vote.selectedOptionNames) {
+    const number = optionNumberFromName(record, name);
+    if (number !== undefined) {
+      numbers.add(number);
+    }
+  }
+  return [...numbers].sort((left, right) => left - right);
+}
+
+function optionNumberFromName(record: PublisherPollRecord, name: string): number | undefined {
+  const directNumber = Number(name.trim().match(/^(\d+)[.)\s-]+/)?.[1]);
+  if (Number.isSafeInteger(directNumber) && directNumber >= 1 && directNumber <= record.options.length) {
+    return directNumber;
+  }
+  const normalizedName = stripPollNumber(name).toLowerCase();
+  const index = record.options.findIndex((option) => option.toLowerCase() === normalizedName);
+  return index >= 0 ? index + 1 : undefined;
+}
+
+function stripPollNumber(value: string): string {
+  return value.trim().replace(/^\d+[.)\s-]+/, '').trim();
+}
+
+function renderTally(record: PublisherPollRecord): string {
+  const tally = record.tally ?? { totalVoters: 0, options: [] };
+  return [
+    `Poll closed: ${record.question}`,
+    `Total voters: ${tally.totalVoters}`,
+    '',
+    ...tally.options.map((option) => `${option.number}. ${option.label}: ${option.votes}`)
+  ].join('\n');
 }

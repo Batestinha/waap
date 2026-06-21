@@ -26,6 +26,7 @@ export interface FlowStep {
   maxSelections?: number | undefined;
   presentation?: FlowPromptPresentation | undefined;
   nextStepId?: string | undefined;
+  nextStepIdByValue?: Record<string, string> | undefined;
   privateOnly?: boolean | undefined;
   groupOnly?: boolean | undefined;
 }
@@ -35,6 +36,7 @@ export interface FlowDefinition {
   initialStepId: string;
   context: FlowContextRequirement;
   timeoutMinutes: number;
+  completionReply?: string | undefined;
   steps: Record<string, FlowStep>;
 }
 

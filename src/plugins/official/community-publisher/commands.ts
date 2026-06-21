@@ -20,9 +20,16 @@ import {
 import {
   parseCapabilityList,
   parseEventArgs,
-  parsePollArgs,
   parseTextArgs
 } from './parser';
+import {
+  createPublisherPollFlowDefinition,
+  isPublisherPollDraftSnapshot,
+  PUBLISHER_POLL_CONFIRM_PURPOSE,
+  publisherPollDraftWasConfirmed,
+  publishPollDraft
+} from './pollFlow';
+import { savePublisherPollDraft } from './pollStore';
 import { buildPublisherActions, withAttribution } from './publishing';
 
 const SCOPE_TARGET: CommandTargetSpec = {
@@ -34,6 +41,7 @@ const SCOPE_TARGET: CommandTargetSpec = {
 export function registerCommunityPublisherCommands(context: PluginCommandContext): void {
   const runtime = requireOfficialCommandRuntime(context);
   const router = context.router;
+  registerPollDraftCompletionHandler(context, runtime);
 
   router.register('pub', 'status', publisherCommand(COMMUNITY_PUBLISHER_PERMISSIONS.configure, {
     mutation: 'none',
@@ -143,34 +151,39 @@ export function registerCommunityPublisherCommands(context: PluginCommandContext
     };
   });
 
-  router.register('publish', 'poll', publisherCommand(COMMUNITY_PUBLISHER_PERMISSIONS.publishPoll, {
+  router.register('poll', '*', publisherCommand(COMMUNITY_PUBLISHER_PERMISSIONS.publishPoll, {
     mutation: 'durable',
     dangerous: true,
-    auditAction: 'community-publisher.publish.poll',
-    usage: '/publish poll "Question?" "Option A" "Option B"',
-    descriptionKey: 'official.community-publisher.help.publish'
+    auditAction: 'community-publisher.poll.draft',
+    usage: '/poll ["Community title"]',
+    descriptionKey: 'official.community-publisher.help.poll'
   }), async (ctx) => {
-    const ready = await publisherReady(ctx, context, parsePublisherConfig(await runtime.configFor(requireScopeId(ctx), ctx.message.senderWid)));
+    const scopeId = requireScopeId(ctx);
+    const ready = await publisherReady(ctx, context, parsePublisherConfig(await runtime.configFor(scopeId, ctx.message.senderWid)));
     if (!ready.ok) {
       return { handled: true, text: ready.text };
     }
-    const parsed = parsePollArgs(effectiveArgs(ctx));
-    if (!parsed.ok) {
-      return { handled: true, text: ctx.t('official.community-publisher.usagePoll') };
-    }
-    const actorLabel = actorLabelFor(ctx);
-    const attributedQuestion = withAttribution(parsed.value.question, actorLabel, ready.config.attribution);
-    if (
-      parsed.value.options.length > ready.config.limits.maxPollOptions ||
-      characterLength(attributedQuestion) > ready.config.limits.maxQuestionLength
-    ) {
-      return { handled: true, text: ctx.t('official.community-publisher.pollTooLong') };
-    }
-    return publishResult(ctx, ready.config, ready.announcementGroupWid, {
-      kind: 'poll',
-      question: parsed.value.question,
-      options: parsed.value.options
+
+    const flowSessionId = await context.flowEngine.startFlow({
+      definition: createPublisherPollFlowDefinition(),
+      message: ctx.message,
+      scopeId,
+      conversationChatId: ctx.message.senderWid,
+      conversationContext: 'private'
     });
+    await savePublisherPollDraft(runtime.dataStore, {
+      flowSessionId,
+      scopeId,
+      actorWid: ctx.message.senderWid,
+      actorLabel: actorLabelFor(ctx),
+      sourceChatId: ctx.message.chatId,
+      sourceMessageId: ctx.message.id,
+      createdAt: new Date().toISOString()
+    });
+
+    return ctx.message.context === 'group'
+      ? { handled: true, text: ctx.t('official.community-publisher.pollDraftStartedGroup') }
+      : { handled: true, response: { kind: 'none' } };
   });
 
   router.register('publish', 'event', publisherCommand(COMMUNITY_PUBLISHER_PERMISSIONS.publishEvent, {
@@ -220,6 +233,36 @@ export function registerCommunityPublisherCommands(context: PluginCommandContext
       kind: 'text',
       text: parsed.value
     });
+  });
+}
+
+function registerPollDraftCompletionHandler(
+  context: PluginCommandContext,
+  runtime: ReturnType<typeof requireOfficialCommandRuntime>
+): void {
+  if (
+    typeof context.flowEngine.registerPromptHandler !== 'function' ||
+    typeof context.flowEngine.getSessionSnapshot !== 'function'
+  ) {
+    return;
+  }
+
+  context.flowEngine.registerPromptHandler(PUBLISHER_POLL_CONFIRM_PURPOSE, async (lock, transport) => {
+    if (!lock.flowSessionId) {
+      return false;
+    }
+    const snapshot = await context.flowEngine.getSessionSnapshot(lock.flowSessionId);
+    if (!isPublisherPollDraftSnapshot(snapshot)) {
+      return false;
+    }
+    if (!publisherPollDraftWasConfirmed(lock)) {
+      await transport.sendText(snapshot.chatId, 'Poll draft cancelled.');
+      return true;
+    }
+
+    const result = await publishPollDraft({ runtime, snapshot, transport });
+    await transport.sendText(snapshot.chatId, result.text);
+    return true;
   });
 }
 

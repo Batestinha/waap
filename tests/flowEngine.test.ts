@@ -47,4 +47,29 @@ describe('flow step resolution', () => {
     expect(resolveFlowStepInput(definition, { currentStepId: 'confirm', history: ['menu'], data: {} }, 'back').status).toBe('continue');
     expect(resolveFlowStepInput(definition, state, 'cancel').status).toBe('cancelled');
   });
+
+  it('branches choice steps by selected value', () => {
+    const result = resolveFlowStepInput({
+      ...definition,
+      steps: {
+        menu: {
+          ...definition.steps.menu!,
+          nextStepId: 'confirm',
+          nextStepIdByValue: { b: 'skip' }
+        },
+        confirm: definition.steps.confirm!,
+        skip: {
+          id: 'skip',
+          kind: 'text',
+          prompt: 'Skipped'
+        }
+      }
+    }, state, '2');
+
+    expect(result.status).toBe('continue');
+    if (result.status === 'continue') {
+      expect(result.state.currentStepId).toBe('skip');
+      expect(result.state.data.menu).toEqual(['b']);
+    }
+  });
 });

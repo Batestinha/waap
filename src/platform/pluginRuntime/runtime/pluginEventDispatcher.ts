@@ -48,6 +48,7 @@ export interface PluginEventDispatcherDeps {
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
+  pollVotesFor?: ((pollWaMsgId: string) => Promise<PollVoteUpdate[]>) | undefined;
   explainPermission?: ((input: {
     actorWid: string;
     action: string;
@@ -310,6 +311,7 @@ export class PluginEventDispatcher {
           (await this.deps.pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
       },
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
+      ...(this.deps.pollVotesFor ? { pollVotesFor: this.deps.pollVotesFor } : {}),
       ...(this.deps.explainPermission ? { explainPermission: this.deps.explainPermission } : {})
     };
   }

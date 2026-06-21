@@ -3,7 +3,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { I18nService } from '../../i18n';
 import type { BotJobQueue } from '../../jobs/queue';
-import type { GroupCapabilities } from '../../transport/transportTypes';
+import type { GroupCapabilities, PollVoteUpdate } from '../../transport/transportTypes';
 import type { PluginManifest } from '../manifest';
 import type { PluginDataStore } from '../manager/pluginDataStore';
 import type { PluginEphemeralStore } from './pluginEphemeralStore';
@@ -59,6 +59,7 @@ export interface PluginRuntimeContext {
   enabledFor(scopeId: string): Promise<boolean>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
+  pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   explainPermission?(input: {
     actorWid: string;
     action: string;

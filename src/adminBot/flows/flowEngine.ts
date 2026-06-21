@@ -496,8 +496,9 @@ function recordStepAndAdvance(
   step: FlowStep,
   value: unknown
 ): FlowInputResolution {
+  const nextStepId = nextStepIdFor(step, value);
   const nextState: FlowState = {
-    currentStepId: step.nextStepId ?? step.id,
+    currentStepId: nextStepId ?? step.id,
     history: [...state.history, step.id],
     data: {
       ...state.data,
@@ -505,11 +506,33 @@ function recordStepAndAdvance(
     }
   };
 
-  if (!step.nextStepId) {
-    return { status: 'complete', state: nextState, reply: 'Flow complete.' };
+  if (!nextStepId) {
+    return { status: 'complete', state: nextState, reply: definition.completionReply ?? 'Flow complete.' };
   }
 
-  return continueToStep(definition, nextState, step.nextStepId);
+  return continueToStep(definition, nextState, nextStepId);
+}
+
+function nextStepIdFor(step: FlowStep, value: unknown): string | undefined {
+  const valueMap = step.nextStepIdByValue;
+  if (!valueMap) {
+    return step.nextStepId;
+  }
+  const key = flowValueKey(value);
+  return key !== undefined ? valueMap[key] ?? step.nextStepId : step.nextStepId;
+}
+
+function flowValueKey(value: unknown): string | undefined {
+  if (Array.isArray(value)) {
+    return value.length === 1 ? flowValueKey(value[0]) : undefined;
+  }
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  return undefined;
 }
 
 function continueToStep(definition: FlowDefinition, state: FlowState, stepId: string): FlowInputResolution {

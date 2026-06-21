@@ -6,7 +6,6 @@ import {
 } from './manifest';
 
 export type ParsedPublishRequest =
-  | { kind: 'poll'; question: string; options: string[] }
   | { kind: 'event'; event: ScheduledEventInput }
   | { kind: 'text'; text: string };
 
@@ -23,30 +22,6 @@ export function parseCapabilityList(args: string[]): CommunityPublisherCapabilit
   return valid.length === expanded.length && valid.length > 0
     ? [...new Set(valid)]
     : undefined;
-}
-
-export function parsePollArgs(args: string[]): ParseResult<{ question: string; options: string[] }> {
-  const raw = args.join(' ').trim();
-  if (!raw) {
-    return { ok: false, reason: 'missing-poll' };
-  }
-
-  if (raw.includes('|')) {
-    const parts = raw.split('|').map((part) => part.trim()).filter(Boolean);
-    if (parts.length < 3) {
-      return { ok: false, reason: 'missing-options' };
-    }
-    const [question, ...options] = parts;
-    return question
-      ? { ok: true, value: { question, options } }
-      : { ok: false, reason: 'missing-question' };
-  }
-
-  const [question, ...options] = args.map((arg) => arg.trim()).filter(Boolean);
-  if (!question || options.length < 2) {
-    return { ok: false, reason: 'missing-options' };
-  }
-  return { ok: true, value: { question, options } };
 }
 
 export function parseTextArgs(args: string[]): ParseResult<string> {
@@ -99,10 +74,6 @@ export function parseMentionPublish(body: string, defaultTimezone: string): Pars
   const match = withoutMentions.match(/^(\S+)(?:\s+([\s\S]+))?$/);
   const kind = match?.[1]?.toLowerCase();
   const rawArgs = match?.[2]?.trim() ?? '';
-  if (kind === 'poll') {
-    const parsed = parsePollArgs(rawArgs.includes('|') ? [rawArgs] : tokenizeArgs(rawArgs));
-    return parsed.ok ? { ok: true, value: { kind: 'poll', ...parsed.value } } : parsed;
-  }
   if (kind === 'event') {
     const parsed = parseEventArgs(tokenizeArgs(rawArgs), defaultTimezone);
     return parsed.ok ? { ok: true, value: { kind: 'event', event: parsed.value } } : parsed;

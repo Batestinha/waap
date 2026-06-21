@@ -1,6 +1,7 @@
 import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
 import { publisherConfigSchema } from './config';
 import { publisherMessages } from './messages';
+import { PUBLISHER_POLL_CLOSE_JOB } from './pollStore';
 
 export const COMMUNITY_PUBLISHER_PLUGIN_ID = 'official.community-publisher';
 
@@ -34,11 +35,11 @@ export const communityPublisherManifest: PluginManifest = {
     '/pub allow',
     '/pub revoke',
     '/pub list',
-    '/publish poll',
+    '/poll',
     '/publish event',
     '/publish text'
   ],
-  eventSubscriptions: ['message'],
+  eventSubscriptions: ['message', 'plugin.job'],
   requiredPermissions: [
     COMMUNITY_PUBLISHER_PERMISSIONS.configure,
     COMMUNITY_PUBLISHER_PERMISSIONS.delegate,
@@ -49,7 +50,7 @@ export const communityPublisherManifest: PluginManifest = {
   requiredBotCapabilities: [],
   configSchema: publisherConfigSchema,
   dangerousActions: [],
-  backgroundJobs: []
+  backgroundJobs: [PUBLISHER_POLL_CLOSE_JOB]
 };
 
 export function permissionForCapability(capability: CommunityPublisherCapability): string {

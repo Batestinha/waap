@@ -46,6 +46,7 @@ export interface PluginCommandContext {
   ): Promise<PluginIdentityConfigMutationResult>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
+  pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   explainPermission?(input: {
     actorWid: string;
     action: string;
