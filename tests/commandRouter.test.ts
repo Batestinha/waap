@@ -30,6 +30,21 @@ describe('CommandRouter', () => {
     });
   });
 
+  it('preserves the first token as an argument for wildcard commands', async () => {
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: true })
+    } as never);
+    router.register('poll', '*', async (context) => ({
+      handled: true,
+      text: context.command.args.join('|')
+    }));
+
+    await expect(route(router, '/poll "Topo & Maré"')).resolves.toMatchObject({
+      handled: true,
+      response: { kind: 'text', text: 'topo & maré' }
+    });
+  });
+
   it('rejects plugin collisions with registered core commands', () => {
     const router = new CommandRouter();
     router.register('core', 'status', {

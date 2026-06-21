@@ -128,15 +128,6 @@ export class CommandRouter {
       scopeId: context.scopeId
     });
     const t = this.i18n.translator(resolvedLocale.locale, resolvedLocale.languagePackScopes);
-    const actorContext = {
-      ...context,
-      locale: resolvedLocale.locale,
-      t,
-      actor,
-      message: messageWithActor(context.message, actor),
-      targets: {},
-      remainingArgs: context.command.args
-    };
     const { namespace, subcommand } = context.command;
     const registration =
       (subcommand ? this.handlers.get(commandKey(namespace, subcommand)) : undefined) ??
@@ -149,6 +140,18 @@ export class CommandRouter {
         response: { kind: 'text', text: t('core.router.unknownCommand') }
       };
     }
+
+    const routeCommand = commandForRegistration(context.command, registration.subcommand);
+    const actorContext = {
+      ...context,
+      command: routeCommand,
+      locale: resolvedLocale.locale,
+      t,
+      actor,
+      message: messageWithActor(context.message, actor),
+      targets: {},
+      remainingArgs: routeCommand.args
+    };
 
     const decision = await this.guard.authorize(actorContext, registration.metadata);
     if (!decision.allowed) {
@@ -263,4 +266,15 @@ export class CommandRouter {
 
 export function commandKey(namespace: string, subcommand: string): string {
   return `${namespace.toLowerCase()}:${subcommand.toLowerCase()}`;
+}
+
+function commandForRegistration(command: ParsedCommand, registeredSubcommand: string): ParsedCommand {
+  if (registeredSubcommand !== '*' || !command.subcommand) {
+    return command;
+  }
+  return {
+    ...command,
+    subcommand: undefined,
+    args: [command.subcommand, ...command.args]
+  };
 }

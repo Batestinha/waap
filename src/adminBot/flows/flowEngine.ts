@@ -21,6 +21,19 @@ export type FlowPromptLockHandler = (
   transport: TransportAdapter
 ) => boolean | void | Promise<boolean | void>;
 
+export interface FlowSessionSnapshot {
+  id: string;
+  flowType: string;
+  status: FlowSessionStatus;
+  chatId: string;
+  originChatId?: string | undefined;
+  conversationChatId?: string | undefined;
+  identityId: string;
+  scopeId?: string | undefined;
+  state: FlowState;
+  expiresAt: Date;
+}
+
 export class FlowEngine {
   private readonly definitions = new Map<string, FlowDefinition>();
   private readonly promptHandlers = new Map<string, FlowPromptLockHandler[]>();
@@ -165,6 +178,27 @@ export class FlowEngine {
   async hasActiveFlow(message: NormalizedMessage): Promise<boolean> {
     const session = await this.findActiveSession(message);
     return Boolean(session);
+  }
+
+  async getSessionSnapshot(sessionId: string): Promise<FlowSessionSnapshot | undefined> {
+    const session = await this.db.flowSession.findUnique({
+      where: { id: sessionId }
+    });
+    if (!session) {
+      return undefined;
+    }
+    return {
+      id: session.id,
+      flowType: session.flowType,
+      status: session.status,
+      chatId: session.chatId,
+      ...(session.originChatId ? { originChatId: session.originChatId } : {}),
+      ...(session.conversationChatId ? { conversationChatId: session.conversationChatId } : {}),
+      identityId: session.identityId,
+      ...(session.scopeId ? { scopeId: session.scopeId } : {}),
+      state: parseFlowState(session.stateJson),
+      expiresAt: session.expiresAt
+    };
   }
 
   async handleFlowInput(message: NormalizedMessage, input: string): Promise<void> {
