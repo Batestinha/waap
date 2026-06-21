@@ -56,6 +56,12 @@ export interface CommandTargetSpec {
   currentOnlyJustification?: string | undefined;
 }
 
+export interface PrivateManagedTargetSpec {
+  mode: 'infer_group_or_community';
+  explicitArgPosition?: number | undefined;
+  collapseCommunities?: boolean | undefined;
+}
+
 export const INTERACTION_PROFILES: Record<InteractionProfileId, InteractionProfile> = {
   private_same_chat: {
     invocation: 'private_only',
@@ -93,6 +99,7 @@ export interface CommandMetadata {
   requiredAccessPlane?: AccessPlane | undefined;
   requiredPrincipal?: CommandPrincipal | readonly CommandPrincipal[] | undefined;
   requiresManagedGroup?: boolean | undefined;
+  privateManagedTarget?: PrivateManagedTargetSpec | undefined;
   requiredBotCapabilities?: string[] | undefined;
   targets?: readonly CommandTargetSpec[] | undefined;
   mutation: CommandMutation;

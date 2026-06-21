@@ -13,6 +13,8 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'guard.commandPlaneUnauthorized': 'Not authorized for this command plane.',
   'guard.principalUnauthorized': 'Not authorized for this command.',
   'guard.pluginDisabled': 'Plugin {pluginId} is disabled in this scope.',
+  'guard.privateManagedTargetUnavailable': 'No managed group with this plugin enabled is available for this private command.',
+  'guard.privateManagedTargetAmbiguous': 'Multiple managed groups match this private command. Put the exact group or community name first.',
   'guard.botCapabilityMissing': 'Bot lacks required capability: {capability}.',
   'guard.rateLimitExceeded': 'Rate limit exceeded for this action. Try again in {retryAfterSeconds}s.',
 

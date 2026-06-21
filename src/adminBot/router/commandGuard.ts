@@ -1,4 +1,4 @@
-import { PermissionEffect, SubownerStatus, type PrismaClient } from '@prisma/client';
+import { EnrollmentStatus, KnownAccessSourceKind, SubownerStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../platform/db/prisma';
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
@@ -7,8 +7,8 @@ import type { CommandContext } from './commandRouter';
 import type { CommandPrincipal, ResolvedCommandMetadata } from './commandMetadata';
 import { ActionRateLimiter } from '../../platform/security/actionRateLimiter';
 import type { GroupCapabilities } from '../../platform/transport/transportTypes';
-import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
-import { resolveCommandTargets, type ResolvedCommandTargets } from './commandTargets';
+import { PluginScopeResolver, type ResolvedPluginScope } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
+import { resolveCommandTargets, type ResolvedCommandTarget, type ResolvedCommandTargets } from './commandTargets';
 import { resolveBotInstanceId } from '../../platform/tenancy/botInstanceTenant';
 
 export interface GuardDecision {
@@ -22,6 +22,46 @@ export interface GuardDecision {
   targets?: ResolvedCommandTargets | undefined;
   remainingArgs?: string[] | undefined;
 }
+
+type CommandManagementMode = NonNullable<GuardDecision['managementMode']>;
+
+interface PrivateManagedGroupRecord {
+  id: string;
+  chatId: string;
+  displayName: string;
+  managementMode: CommandManagementMode;
+  communityMetadata?: {
+    linkedParentChatId: string | null;
+  } | null | undefined;
+}
+
+interface ConcretePrivateManagedTarget {
+  group: PrivateManagedGroupRecord;
+  scope: ResolvedPluginScope;
+}
+
+interface LogicalPrivateManagedTarget {
+  logicalKey: string;
+  scopeId: string;
+  groupId: string;
+  groupWid: string;
+  managementMode: CommandManagementMode;
+  displayName: string;
+  matchNames: string[];
+}
+
+interface PrivateManagedTargetResolution {
+  scopeId: string;
+  groupId: string;
+  groupWid: string;
+  managementMode: CommandManagementMode;
+  consumedArgs: number;
+  displayName: string;
+}
+
+type PrivateManagedTargetDecision =
+  | { ok: true; target: PrivateManagedTargetResolution }
+  | { ok: false; reason: string };
 
 export class CommandGuard {
   private readonly policy: PolicyEngine;
@@ -47,7 +87,7 @@ export class CommandGuard {
       return { allowed: false, reason: context.t('core.guard.groupOnly') };
     }
 
-    if (context.message.context === 'private' && metadata.plane !== 'system') {
+    if (context.message.context === 'private' && metadata.plane !== 'system' && !metadata.pluginId) {
       const mayReceivePrivateMessage = await this.anyActorWid(context, (wid) => this.access.mayReceivePrivateMessage(wid));
       if (!mayReceivePrivateMessage) {
         return { allowed: false, silent: true };
@@ -71,9 +111,41 @@ export class CommandGuard {
         remainingArgs: targetResolution.remainingArgs
       };
     }
-    const targetScope = targetResolution.targets.scope;
-    const scopeId = targetScope?.id ?? context.scopeId ?? resolved.scopeId;
-    const groupId = targetScope && targetScope.source !== 'current_scope' ? undefined : resolved.groupId;
+    let targets = targetResolution.targets;
+    let remainingArgs = targetResolution.remainingArgs;
+    const targetScope = targets.scope;
+    let scopeId = targetScope?.id ?? context.scopeId ?? resolved.scopeId;
+    let groupId = targetScope && targetScope.source !== 'current_scope' ? undefined : resolved.groupId;
+    let groupWid = resolved.groupWid;
+    let managementMode = resolved.managementMode;
+
+    if (context.message.context === 'private' && metadata.pluginId && metadata.privateManagedTarget) {
+      const privateTarget = await this.resolvePrivateManagedTarget(
+        context,
+        metadata.pluginId,
+        metadata.privateManagedTarget,
+        remainingArgs
+      );
+      if (!privateTarget.ok) {
+        return {
+          allowed: false,
+          reason: privateTarget.reason,
+          targets,
+          remainingArgs
+        };
+      }
+
+      scopeId = privateTarget.target.scopeId;
+      groupId = privateTarget.target.groupId;
+      groupWid = privateTarget.target.groupWid;
+      managementMode = privateTarget.target.managementMode;
+      remainingArgs = consumePrivateManagedTargetArgs(
+        remainingArgs,
+        metadata.privateManagedTarget.explicitArgPosition ?? 0,
+        privateTarget.target.consumedArgs
+      );
+      targets = this.withInferredScopeTarget(targets, scopeId);
+    }
 
     if (metadata.requiresManagedGroup ?? metadata.plane === 'group_operation') {
       if (!groupId || !scopeId) {
@@ -131,10 +203,10 @@ export class CommandGuard {
           reason: firstReasons?.join('\n') ?? context.t('core.router.notAuthorized'),
           scopeId,
           groupId,
-          groupWid: resolved.groupWid,
-          managementMode: resolved.managementMode,
-          targets: targetResolution.targets,
-          remainingArgs: targetResolution.remainingArgs
+          groupWid,
+          managementMode,
+          targets,
+          remainingArgs
         };
       }
     }
@@ -168,10 +240,10 @@ export class CommandGuard {
           allowed: true,
           scopeId,
           groupId,
-          groupWid: resolved.groupWid,
-          managementMode: resolved.managementMode,
-          targets: targetResolution.targets,
-          remainingArgs: targetResolution.remainingArgs
+          groupWid,
+          managementMode,
+          targets,
+          remainingArgs
         };
       }
     }
@@ -180,10 +252,10 @@ export class CommandGuard {
       allowed: true,
       scopeId,
       groupId,
-      groupWid: resolved.groupWid,
-      managementMode: resolved.managementMode,
-      targets: targetResolution.targets,
-      remainingArgs: targetResolution.remainingArgs
+      groupWid,
+      managementMode,
+      targets,
+      remainingArgs
     };
   }
 
@@ -323,6 +395,194 @@ export class CommandGuard {
     };
   }
 
+  private async resolvePrivateManagedTarget(
+    context: CommandContext,
+    pluginId: string,
+    spec: NonNullable<ResolvedCommandMetadata['privateManagedTarget']>,
+    remainingArgs: string[]
+  ): Promise<PrivateManagedTargetDecision> {
+    switch (spec.mode) {
+      case 'infer_group_or_community': {
+        const actorWids = actorIdentityWids(context.actor ?? context.message.senderWid);
+        const identity = await this.findActorIdentityForPrincipal(actorWids);
+        if (!identity) {
+          return { ok: false, reason: context.t('core.guard.privateManagedTargetUnavailable') };
+        }
+
+        const concreteTargets = await this.eligiblePrivateManagedTargets(identity.id, pluginId);
+        const logicalTargets = await this.logicalPrivateManagedTargets(
+          concreteTargets,
+          Boolean(spec.collapseCommunities)
+        );
+        if (logicalTargets.length === 0) {
+          return { ok: false, reason: context.t('core.guard.privateManagedTargetUnavailable') };
+        }
+
+        if (spec.explicitArgPosition !== undefined) {
+          const explicitArg = remainingArgs[spec.explicitArgPosition];
+          if (explicitArg) {
+            const exactMatches = matchingPrivateManagedTargets(logicalTargets, explicitArg);
+            if (exactMatches.length === 1) {
+              return { ok: true, target: toPrivateManagedTargetResolution(exactMatches[0]!, 1) };
+            }
+            if (exactMatches.length > 1) {
+              return { ok: false, reason: context.t('core.guard.privateManagedTargetAmbiguous') };
+            }
+          }
+        }
+
+        if (logicalTargets.length === 1) {
+          return { ok: true, target: toPrivateManagedTargetResolution(logicalTargets[0]!, 0) };
+        }
+
+        return { ok: false, reason: context.t('core.guard.privateManagedTargetAmbiguous') };
+      }
+    }
+  }
+
+  private async eligiblePrivateManagedTargets(
+    identityId: string,
+    pluginId: string
+  ): Promise<ConcretePrivateManagedTarget[]> {
+    const accessRecords = await this.db.identityAccessRecord.findMany({
+      where: {
+        botInstanceId: this.botInstanceId,
+        identityId,
+        active: true,
+        sourceKind: {
+          in: [
+            KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
+            KnownAccessSourceKind.MANAGED_GROUP_ADMIN
+          ]
+        },
+        group: {
+          is: {
+            botInstanceId: this.botInstanceId,
+            enrollmentStatus: EnrollmentStatus.ENROLLED
+          }
+        }
+      },
+      include: {
+        group: {
+          include: {
+            communityMetadata: true
+          }
+        }
+      },
+      orderBy: { id: 'asc' }
+    });
+
+    const groupsById = new Map<string, PrivateManagedGroupRecord>();
+    for (const record of accessRecords as Array<{ group?: PrivateManagedGroupRecord | null }>) {
+      if (record.group) {
+        groupsById.set(record.group.id, record.group);
+      }
+    }
+
+    const targets: ConcretePrivateManagedTarget[] = [];
+    for (const group of groupsById.values()) {
+      const scopes = await this.scopeResolver.resolveGroupScopes(group.chatId);
+      const enabledScope = await this.firstPluginEnabledScope(pluginId, scopes);
+      if (enabledScope) {
+        targets.push({ group, scope: enabledScope });
+      }
+    }
+    return targets;
+  }
+
+  private async firstPluginEnabledScope(
+    pluginId: string,
+    scopes: ResolvedPluginScope[]
+  ): Promise<ResolvedPluginScope | undefined> {
+    for (const scope of scopes) {
+      if (await this.isPluginEnabled(pluginId, scope.scopeId)) {
+        return scope;
+      }
+    }
+    return undefined;
+  }
+
+  private async logicalPrivateManagedTargets(
+    targets: ConcretePrivateManagedTarget[],
+    collapseCommunities: boolean
+  ): Promise<LogicalPrivateManagedTarget[]> {
+    const parentChatIds = collapseCommunities
+      ? unique(targets
+        .map((target) => target.group.communityMetadata?.linkedParentChatId)
+        .filter((chatId): chatId is string => Boolean(chatId)))
+      : [];
+    const parentGroups = await this.parentCommunityGroups(parentChatIds);
+    const logicalTargets = new Map<string, LogicalPrivateManagedTarget>();
+
+    for (const target of targets) {
+      const parentChatId = target.group.communityMetadata?.linkedParentChatId;
+      const logicalKey = collapseCommunities && parentChatId
+        ? parentChatId
+        : target.group.chatId;
+      const parentGroup = parentGroups.get(logicalKey);
+      const displayName = parentGroup?.displayName ?? target.group.displayName ?? logicalKey;
+      const matchNames = unique([
+        logicalKey,
+        displayName,
+        parentGroup?.chatId,
+        parentGroup?.displayName,
+        target.group.chatId,
+        target.group.displayName
+      ].filter((value): value is string => Boolean(value)));
+      const existing = logicalTargets.get(logicalKey);
+      if (existing) {
+        existing.matchNames = unique([...existing.matchNames, ...matchNames]);
+        continue;
+      }
+
+      logicalTargets.set(logicalKey, {
+        logicalKey,
+        scopeId: target.scope.scopeId,
+        groupId: target.scope.groupId,
+        groupWid: target.scope.groupWid,
+        managementMode: target.scope.managementMode,
+        displayName,
+        matchNames
+      });
+    }
+
+    return [...logicalTargets.values()].sort((left, right) =>
+      left.displayName.localeCompare(right.displayName) || left.logicalKey.localeCompare(right.logicalKey)
+    );
+  }
+
+  private async parentCommunityGroups(parentChatIds: string[]): Promise<Map<string, PrivateManagedGroupRecord>> {
+    if (parentChatIds.length === 0) {
+      return new Map();
+    }
+    const groups = await this.db.groupRegistry.findMany({
+      where: {
+        botInstanceId: this.botInstanceId,
+        chatId: { in: parentChatIds }
+      },
+      include: {
+        communityMetadata: true
+      }
+    });
+    return new Map((groups as PrivateManagedGroupRecord[]).map((group) => [group.chatId, group]));
+  }
+
+  private withInferredScopeTarget(targets: ResolvedCommandTargets, scopeId: string): ResolvedCommandTargets {
+    if (targets.scope && targets.scope.source !== 'current_scope') {
+      return targets;
+    }
+    return {
+      ...targets,
+      scope: {
+        kind: 'scope',
+        name: 'scope',
+        id: scopeId,
+        source: 'current_scope',
+        raw: scopeId
+      } satisfies ResolvedCommandTarget
+    };
+  }
+
   private async isPluginEnabled(pluginId: string, scopeId: string): Promise<boolean> {
     const scopeIds = await this.effectiveScopeIds(scopeId);
     const plugin = await this.db.pluginInstance.findFirst({
@@ -350,6 +610,44 @@ function capabilityIsAvailable(capabilities: GroupCapabilities | undefined, capa
     return false;
   }
   return Boolean((capabilities as unknown as Record<string, unknown>)[capability]);
+}
+
+function matchingPrivateManagedTargets(
+  targets: LogicalPrivateManagedTarget[],
+  input: string
+): LogicalPrivateManagedTarget[] {
+  const normalizedInput = normalizePrivateManagedTargetName(input);
+  if (!normalizedInput) {
+    return [];
+  }
+  return targets.filter((target) =>
+    target.matchNames.some((name) => normalizePrivateManagedTargetName(name) === normalizedInput)
+  );
+}
+
+function toPrivateManagedTargetResolution(
+  target: LogicalPrivateManagedTarget,
+  consumedArgs: number
+): PrivateManagedTargetResolution {
+  return {
+    scopeId: target.scopeId,
+    groupId: target.groupId,
+    groupWid: target.groupWid,
+    managementMode: target.managementMode,
+    consumedArgs,
+    displayName: target.displayName
+  };
+}
+
+function consumePrivateManagedTargetArgs(args: string[], position: number, count: number): string[] {
+  if (count <= 0) {
+    return args;
+  }
+  return args.filter((_, index) => index < position || index >= position + count);
+}
+
+function normalizePrivateManagedTargetName(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function unique<T>(values: T[]): T[] {

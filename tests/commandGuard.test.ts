@@ -1,4 +1,4 @@
-import { KnownAccessPlane } from '@prisma/client';
+import { EnrollmentStatus, KnownAccessPlane, KnownAccessSourceKind, ManagementMode } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandGuard } from '../src/adminBot/router/commandGuard';
 import { resolveCommandMetadata } from '../src/adminBot/router/commandMetadata';
@@ -10,7 +10,7 @@ describe('CommandGuard principal authorization', () => {
       boundOwner: { id: 'bot-1' },
       activeSubownerIdentity: null
     });
-    const guard = new CommandGuard(db as never);
+    const guard = new CommandGuard(db as never, 'local-dev');
 
     await expect(guard.authorize(context({
       actor: { wid: 'owner-lid@lid', aliases: ['owner-lid@lid', 'owner@c.us'], fromMe: false }
@@ -35,7 +35,7 @@ describe('CommandGuard principal authorization', () => {
         subowner: null
       }
     });
-    const guard = new CommandGuard(db as never);
+    const guard = new CommandGuard(db as never, 'local-dev');
 
     await expect(guard.authorize(context({
       actor: { wid: 'owner-lid@lid', aliases: ['owner-lid@lid'], fromMe: false }
@@ -55,7 +55,7 @@ describe('CommandGuard principal authorization', () => {
       boundOwner: null,
       activeSubownerIdentity: { subowner: { status: 'ACTIVE' } }
     });
-    const guard = new CommandGuard(db as never);
+    const guard = new CommandGuard(db as never, 'local-dev');
 
     await expect(guard.authorize(context({
       actor: { wid: 'subowner@lid', aliases: ['subowner@lid', 'subowner@c.us'], fromMe: false }
@@ -71,7 +71,7 @@ describe('CommandGuard principal authorization', () => {
       boundOwner: null,
       activeSubownerIdentity: null
     });
-    const guard = new CommandGuard(db as never);
+    const guard = new CommandGuard(db as never, 'local-dev');
 
     await expect(guard.authorize(context(), resolveCommandMetadata({
       plane: 'system',
@@ -90,7 +90,7 @@ describe('CommandGuard permission authorization', () => {
       identity: identity({ id: 'identity-admin', wid: 'admin@lid' }),
       botAdminAccessRecord: true
     });
-    const guard = new CommandGuard(db as never);
+    const guard = new CommandGuard(db as never, 'local-dev');
 
     await expect(guard.authorize(context({
       actor: { wid: 'admin@lid', aliases: ['admin@lid'], fromMe: false }
@@ -111,7 +111,7 @@ describe('CommandGuard permission authorization', () => {
     const db = permissionDb({
       identity: identity({ id: 'identity-user', wid: 'user@c.us' })
     });
-    const guard = new CommandGuard(db as never);
+    const guard = new CommandGuard(db as never, 'local-dev');
 
     await expect(guard.authorize(context(), resolveCommandMetadata(permissionMetadata())))
       .resolves.toEqual({
@@ -164,7 +164,7 @@ describe('CommandGuard community scope authorization', () => {
         })
       }
     };
-    const guard = new CommandGuard(db as never);
+    const guard = new CommandGuard(db as never, 'local-dev');
 
     await expect(guard.authorize(groupContext(), resolveCommandMetadata({
       plane: 'group_operation',
@@ -176,6 +176,199 @@ describe('CommandGuard community scope authorization', () => {
       groupWid: 'child@g.us',
       managementMode: 'MANAGE'
     });
+  });
+});
+
+describe('CommandGuard private plugin managed target authorization', () => {
+  it('bypasses the private-message admission gate for plugin commands', async () => {
+    const db = privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({ id: 'access-alpha', groupId: 'group-alpha', scopeId: 'scope-alpha' })
+      ],
+      groups: [
+        managedGroup({ id: 'group-alpha', chatId: 'alpha@g.us', displayName: 'Alpha', scopeId: 'scope-alpha' })
+      ],
+      enabledScopes: ['scope-alpha']
+    });
+    const guard = new CommandGuard(db as never, 'local-dev');
+
+    await expect(guard.authorize(privatePluginContext(['hello']), privatePluginMetadata()))
+      .resolves.toMatchObject({
+        allowed: true,
+        scopeId: 'scope-alpha',
+        groupId: 'group-alpha',
+        groupWid: 'alpha@g.us',
+        remainingArgs: ['hello']
+      });
+  });
+
+  it('infers one eligible managed group from a private plugin command', async () => {
+    const db = privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({ id: 'access-alpha', groupId: 'group-alpha', scopeId: 'scope-alpha' })
+      ],
+      groups: [
+        managedGroup({ id: 'group-alpha', chatId: 'alpha@g.us', displayName: 'Alpha', scopeId: 'scope-alpha' })
+      ],
+      enabledScopes: ['scope-alpha']
+    });
+    const guard = new CommandGuard(db as never, 'local-dev');
+
+    await expect(guard.authorize(privatePluginContext(['relay', 'text']), privatePluginMetadata()))
+      .resolves.toMatchObject({
+        allowed: true,
+        scopeId: 'scope-alpha',
+        groupId: 'group-alpha',
+        groupWid: 'alpha@g.us',
+        managementMode: 'MANAGE',
+        targets: {
+          scope: { id: 'scope-alpha', source: 'current_scope' }
+        },
+        remainingArgs: ['relay', 'text']
+      });
+  });
+
+  it('collapses multiple eligible groups in one community to one private target', async () => {
+    const db = privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({ id: 'access-child-a', groupId: 'group-child-a', scopeId: 'scope-child-a' }),
+        managedAccessRecord({ id: 'access-child-b', groupId: 'group-child-b', scopeId: 'scope-child-b' })
+      ],
+      groups: [
+        managedGroup({
+          id: 'group-child-a',
+          chatId: 'child-a@g.us',
+          displayName: 'Child A',
+          scopeId: 'scope-child-a',
+          linkedParentChatId: 'community@g.us'
+        }),
+        managedGroup({
+          id: 'group-child-b',
+          chatId: 'child-b@g.us',
+          displayName: 'Child B',
+          scopeId: 'scope-child-b',
+          linkedParentChatId: 'community@g.us'
+        }),
+        managedGroup({
+          id: 'group-community',
+          chatId: 'community@g.us',
+          displayName: 'Community',
+          scopeId: 'scope-community'
+        })
+      ],
+      enabledScopes: ['scope-child-a', 'scope-child-b']
+    });
+    const guard = new CommandGuard(db as never, 'local-dev');
+
+    await expect(guard.authorize(privatePluginContext(['message']), privatePluginMetadata()))
+      .resolves.toMatchObject({
+        allowed: true,
+        groupId: 'group-child-a',
+        groupWid: 'child-a@g.us',
+        remainingArgs: ['message']
+      });
+  });
+
+  it('requires an exact name when multiple private community targets are eligible', async () => {
+    const db = privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({ id: 'access-child-a', groupId: 'group-child-a', scopeId: 'scope-child-a' }),
+        managedAccessRecord({ id: 'access-child-b', groupId: 'group-child-b', scopeId: 'scope-child-b' })
+      ],
+      groups: [
+        managedGroup({
+          id: 'group-child-a',
+          chatId: 'child-a@g.us',
+          displayName: 'Child A',
+          scopeId: 'scope-child-a',
+          linkedParentChatId: 'community-a@g.us'
+        }),
+        managedGroup({
+          id: 'group-child-b',
+          chatId: 'child-b@g.us',
+          displayName: 'Child B',
+          scopeId: 'scope-child-b',
+          linkedParentChatId: 'community-b@g.us'
+        }),
+        managedGroup({
+          id: 'group-community-a',
+          chatId: 'community-a@g.us',
+          displayName: 'Community A',
+          scopeId: 'scope-community-a'
+        }),
+        managedGroup({
+          id: 'group-community-b',
+          chatId: 'community-b@g.us',
+          displayName: 'Community B',
+          scopeId: 'scope-community-b'
+        })
+      ],
+      enabledScopes: ['scope-child-a', 'scope-child-b']
+    });
+    const guard = new CommandGuard(db as never, 'local-dev');
+
+    await expect(guard.authorize(privatePluginContext(['payload']), privatePluginMetadata()))
+      .resolves.toMatchObject({
+        allowed: false,
+        reason: 'core.guard.privateManagedTargetAmbiguous'
+      });
+
+    await expect(guard.authorize(privatePluginContext(['Community B', 'payload']), privatePluginMetadata()))
+      .resolves.toMatchObject({
+        allowed: true,
+        groupId: 'group-child-b',
+        groupWid: 'child-b@g.us',
+        remainingArgs: ['payload']
+      });
+  });
+
+  it('denies candidates that fail the required group_member access plane', async () => {
+    const db = privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({
+          id: 'access-alpha-admin',
+          groupId: 'group-alpha',
+          scopeId: 'scope-alpha',
+          plane: KnownAccessPlane.GROUP_ADMIN,
+          sourceKind: KnownAccessSourceKind.MANAGED_GROUP_ADMIN
+        })
+      ],
+      groups: [
+        managedGroup({ id: 'group-alpha', chatId: 'alpha@g.us', displayName: 'Alpha', scopeId: 'scope-alpha' })
+      ],
+      enabledScopes: ['scope-alpha']
+    });
+    const guard = new CommandGuard(db as never, 'local-dev');
+
+    await expect(guard.authorize(privatePluginContext(), privatePluginMetadata()))
+      .resolves.toMatchObject({
+        allowed: false,
+        reason: 'core.guard.commandPlaneUnauthorized'
+      });
+  });
+
+  it('excludes plugin-disabled scopes from private target inference', async () => {
+    const db = privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({ id: 'access-alpha', groupId: 'group-alpha', scopeId: 'scope-alpha' }),
+        managedAccessRecord({ id: 'access-beta', groupId: 'group-beta', scopeId: 'scope-beta' })
+      ],
+      groups: [
+        managedGroup({ id: 'group-alpha', chatId: 'alpha@g.us', displayName: 'Alpha', scopeId: 'scope-alpha' }),
+        managedGroup({ id: 'group-beta', chatId: 'beta@g.us', displayName: 'Beta', scopeId: 'scope-beta' })
+      ],
+      enabledScopes: ['scope-beta']
+    });
+    const guard = new CommandGuard(db as never, 'local-dev');
+
+    await expect(guard.authorize(privatePluginContext(['payload']), privatePluginMetadata()))
+      .resolves.toMatchObject({
+        allowed: true,
+        scopeId: 'scope-beta',
+        groupId: 'group-beta',
+        groupWid: 'beta@g.us',
+        remainingArgs: ['payload']
+      });
   });
 });
 
@@ -272,6 +465,225 @@ function botAdminPermissionMetadata() {
   };
 }
 
+function privatePluginMetadata() {
+  return resolveCommandMetadata({
+    plane: 'group_operation',
+    invocation: 'private_only',
+    conversation: 'same_chat',
+    pluginId: 'official.relay',
+    requiresManagedGroup: true,
+    requiredAccessPlane: 'group_member',
+    privateManagedTarget: {
+      mode: 'infer_group_or_community',
+      explicitArgPosition: 0,
+      collapseCommunities: true
+    },
+    mutation: 'durable'
+  });
+}
+
+interface PrivateManagedAccessRecord {
+  id: string;
+  identityId: string;
+  plane: KnownAccessPlane;
+  sourceKind: KnownAccessSourceKind;
+  scopeId: string;
+  groupId: string;
+  active: boolean;
+}
+
+interface PrivateManagedGroup {
+  id: string;
+  botInstanceId: string;
+  chatId: string;
+  displayName: string;
+  enrollmentStatus: EnrollmentStatus;
+  managementMode: ManagementMode;
+  communityMetadata: { linkedParentChatId: string | null } | null;
+  scopes: Array<{ scopeId: string }>;
+}
+
+function privateManagedDb(input: {
+  accessRecords: PrivateManagedAccessRecord[];
+  groups: PrivateManagedGroup[];
+  enabledScopes: string[];
+}) {
+  const testIdentity = identity({ id: 'identity-user', wid: 'user@c.us' });
+  const groupsById = new Map(input.groups.map((group) => [group.id, group]));
+  const groupsByChatId = new Map(input.groups.map((group) => [group.chatId, group]));
+  const scopes = new Map<string, { id: string; parentScopeId: string | null; botInstanceId: string }>();
+  scopes.set('scope-global', { id: 'scope-global', parentScopeId: null, botInstanceId: 'local-dev' });
+  for (const group of input.groups) {
+    for (const scope of group.scopes) {
+      scopes.set(scope.scopeId, { id: scope.scopeId, parentScopeId: null, botInstanceId: 'local-dev' });
+    }
+  }
+
+  return {
+    scope: {
+      findFirst: vi.fn(async ({ where }: { where: { id?: string; kind?: string } }) => {
+        if (where.kind === 'GLOBAL') {
+          return scopes.get('scope-global');
+        }
+        return where.id ? scopes.get(where.id) ?? null : null;
+      })
+    },
+    waIdentity: {
+      findFirst: vi.fn(async () => ({ ...testIdentity, subowners: [], aliases: [{ wid: testIdentity.wid }] })),
+      findUnique: vi.fn(async ({ where, include }: {
+        where: { id?: string; wid?: string };
+        include?: { aliases?: unknown; subowners?: unknown };
+      }) => {
+        if (where.id !== testIdentity.id && where.wid !== testIdentity.wid) {
+          return null;
+        }
+        return include
+          ? { ...testIdentity, subowners: [], aliases: [{ wid: testIdentity.wid }] }
+          : testIdentity;
+      })
+    },
+    waIdentityAlias: {
+      findUnique: vi.fn(async ({ where, include }: {
+        where: { wid: string };
+        include?: { identity?: boolean };
+      }) => {
+        if (where.wid !== testIdentity.wid) {
+          return null;
+        }
+        const alias = { identityId: testIdentity.id, wid: testIdentity.wid };
+        return include?.identity ? { ...alias, identity: testIdentity } : alias;
+      }),
+      findFirst: vi.fn(async () => null)
+    },
+    botInstance: {
+      findFirst: vi.fn(async () => null)
+    },
+    roleAssignment: {
+      findMany: vi.fn(async () => [])
+    },
+    permissionOverride: {
+      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => [])
+    },
+    identityAccessRecord: {
+      findMany: vi.fn(async (args: {
+        where: {
+          identityId?: string;
+          active?: boolean;
+          sourceKind?: { in?: KnownAccessSourceKind[] };
+          group?: { is?: { enrollmentStatus?: EnrollmentStatus; botInstanceId?: string } };
+          AND?: Array<{ OR: Array<{ scopeId?: string | null; groupId?: string | null }> }>;
+        };
+        include?: { group?: unknown };
+      }) => input.accessRecords
+        .filter((record) => accessRecordMatches(record, args.where, groupsById))
+        .map((record) => args.include?.group ? { ...record, group: groupsById.get(record.groupId) ?? null } : record)),
+      findFirst: vi.fn(async () => null)
+    },
+    groupRegistry: {
+      findUnique: vi.fn(async ({ where }: {
+        where: { botInstanceId_chatId: { chatId: string } };
+      }) => groupsByChatId.get(where.botInstanceId_chatId.chatId) ?? null),
+      findMany: vi.fn(async ({ where }: { where: { chatId: { in: string[] } } }) =>
+        where.chatId.in
+          .map((chatId) => groupsByChatId.get(chatId))
+          .filter((group): group is PrivateManagedGroup => Boolean(group))
+      )
+    },
+    scopeGroup: {
+      findMany: vi.fn(async () => [])
+    },
+    pluginInstance: {
+      findFirst: vi.fn(async ({ where }: { where: { scopeId?: { in?: string[] } } }) => {
+        const scopeIds = where.scopeId?.in ?? [];
+        return scopeIds.some((scopeId) => input.enabledScopes.includes(scopeId))
+          ? { id: 'plugin-instance', pluginId: 'official.relay' }
+          : null;
+      })
+    }
+  };
+}
+
+function accessRecordMatches(
+  record: PrivateManagedAccessRecord,
+  where: {
+    identityId?: string;
+    active?: boolean;
+    sourceKind?: { in?: KnownAccessSourceKind[] };
+    group?: { is?: { enrollmentStatus?: EnrollmentStatus; botInstanceId?: string } };
+    AND?: Array<{ OR: Array<{ scopeId?: string | null; groupId?: string | null }> }>;
+  },
+  groupsById: Map<string, PrivateManagedGroup>
+): boolean {
+  if (where.identityId && record.identityId !== where.identityId) {
+    return false;
+  }
+  if (where.active !== undefined && record.active !== where.active) {
+    return false;
+  }
+  if (where.sourceKind?.in && !where.sourceKind.in.includes(record.sourceKind)) {
+    return false;
+  }
+  if (where.group?.is) {
+    const group = groupsById.get(record.groupId);
+    if (!group) {
+      return false;
+    }
+    if (where.group.is.botInstanceId && group.botInstanceId !== where.group.is.botInstanceId) {
+      return false;
+    }
+    if (where.group.is.enrollmentStatus && group.enrollmentStatus !== where.group.is.enrollmentStatus) {
+      return false;
+    }
+  }
+  return (where.AND ?? []).every((filter) =>
+    filter.OR.some((candidate) =>
+      ('scopeId' in candidate && candidate.scopeId === record.scopeId) ||
+      ('groupId' in candidate && candidate.groupId === record.groupId)
+    )
+  );
+}
+
+function managedAccessRecord(input: {
+  id: string;
+  groupId: string;
+  scopeId: string;
+  identityId?: string | undefined;
+  plane?: KnownAccessPlane | undefined;
+  sourceKind?: KnownAccessSourceKind | undefined;
+}): PrivateManagedAccessRecord {
+  return {
+    id: input.id,
+    identityId: input.identityId ?? 'identity-user',
+    plane: input.plane ?? KnownAccessPlane.GROUP_MEMBER,
+    sourceKind: input.sourceKind ?? KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
+    scopeId: input.scopeId,
+    groupId: input.groupId,
+    active: true
+  };
+}
+
+function managedGroup(input: {
+  id: string;
+  chatId: string;
+  displayName: string;
+  scopeId: string;
+  linkedParentChatId?: string | undefined;
+}): PrivateManagedGroup {
+  return {
+    id: input.id,
+    botInstanceId: 'local-dev',
+    chatId: input.chatId,
+    displayName: input.displayName,
+    enrollmentStatus: EnrollmentStatus.ENROLLED,
+    managementMode: ManagementMode.MANAGE,
+    communityMetadata: input.linkedParentChatId
+      ? { linkedParentChatId: input.linkedParentChatId }
+      : null,
+    scopes: [{ scopeId: input.scopeId }]
+  };
+}
+
 function identity(input: { id: string; wid: string }) {
   return {
     id: input.id,
@@ -281,6 +693,23 @@ function identity(input: { id: string; wid: string }) {
     lastSeenAt: new Date('2026-06-10T00:00:00.000Z'),
     aliases: [],
     subowner: null
+  };
+}
+
+function privatePluginContext(args: string[] = []) {
+  const base = context({
+    actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false }
+  });
+  return {
+    ...base,
+    command: {
+      namespace: 'relay',
+      subcommand: 'send',
+      args,
+      rawArgs: ['send', ...args].join(' '),
+      mentions: [],
+      rawBody: ['/relay', 'send', ...args].join(' ')
+    }
   };
 }
 
