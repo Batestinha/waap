@@ -1,0 +1,64 @@
+import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
+import { publisherConfigSchema } from './config';
+import { publisherMessages } from './messages';
+
+export const COMMUNITY_PUBLISHER_PLUGIN_ID = 'official.community-publisher';
+
+export const COMMUNITY_PUBLISHER_PERMISSIONS = {
+  configure: 'community-publisher.configure',
+  delegate: 'community-publisher.delegate',
+  publishPoll: 'community-publisher.publish.poll',
+  publishEvent: 'community-publisher.publish.event',
+  publishText: 'community-publisher.publish.text'
+} as const;
+
+export type CommunityPublisherCapability = 'poll' | 'event' | 'text';
+
+export const COMMUNITY_PUBLISHER_CAPABILITIES: readonly CommunityPublisherCapability[] = [
+  'poll',
+  'event',
+  'text'
+];
+
+export const communityPublisherManifest: PluginManifest = {
+  pluginId: COMMUNITY_PUBLISHER_PLUGIN_ID,
+  kind: 'managed_group',
+  version: '0.1.0',
+  coreApiRange: '>=0.2.0',
+  messageNamespace: 'official.community-publisher',
+  descriptionKey: 'official.community-publisher.description',
+  defaultMessages: publisherMessages,
+  commands: [
+    '/pub status',
+    '/pub config',
+    '/pub allow',
+    '/pub revoke',
+    '/pub list',
+    '/publish poll',
+    '/publish event',
+    '/publish text'
+  ],
+  eventSubscriptions: ['message'],
+  requiredPermissions: [
+    COMMUNITY_PUBLISHER_PERMISSIONS.configure,
+    COMMUNITY_PUBLISHER_PERMISSIONS.delegate,
+    COMMUNITY_PUBLISHER_PERMISSIONS.publishPoll,
+    COMMUNITY_PUBLISHER_PERMISSIONS.publishEvent,
+    COMMUNITY_PUBLISHER_PERMISSIONS.publishText
+  ],
+  requiredBotCapabilities: [],
+  configSchema: publisherConfigSchema,
+  dangerousActions: [],
+  backgroundJobs: []
+};
+
+export function permissionForCapability(capability: CommunityPublisherCapability): string {
+  switch (capability) {
+    case 'poll':
+      return COMMUNITY_PUBLISHER_PERMISSIONS.publishPoll;
+    case 'event':
+      return COMMUNITY_PUBLISHER_PERMISSIONS.publishEvent;
+    case 'text':
+      return COMMUNITY_PUBLISHER_PERMISSIONS.publishText;
+  }
+}

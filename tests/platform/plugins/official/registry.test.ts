@@ -14,6 +14,7 @@ const officialPluginIds = [
   'official.moderation-basic',
   'official.onboarding-rules',
   'official.scheduler-announcements',
+  'official.community-publisher',
   'official.insights',
   'official.nl-assistant'
 ];

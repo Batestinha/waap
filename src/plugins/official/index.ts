@@ -1,4 +1,6 @@
 import type { BotPlugin } from '../../platform/pluginRuntime/types';
+import { communityPublisherControls } from './community-publisher/controls';
+import { communityPublisherPlugin } from './community-publisher';
 import { insightsControls } from './insights/controls';
 import { insightsPlugin } from './insights';
 import { moderationBasicControls } from './moderation-basic/controls';
@@ -14,6 +16,7 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = [
   moderationBasicPlugin,
   onboardingRulesPlugin,
   schedulerAnnouncementsPlugin,
+  communityPublisherPlugin,
   insightsPlugin,
   nlAssistantPlugin
 ];
@@ -22,11 +25,14 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...moderationBasicControls,
   ...onboardingRulesControls,
   ...schedulerAnnouncementsControls,
+  ...communityPublisherControls,
   ...insightsControls,
   ...nlAssistantControls
 ];
 
 export {
+  communityPublisherControls,
+  communityPublisherPlugin,
   insightsControls,
   insightsPlugin,
   moderationBasicControls,

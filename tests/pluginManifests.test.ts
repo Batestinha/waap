@@ -25,11 +25,14 @@ describe('plugin manifests', () => {
     }
   });
 
-  it('references known permissions', () => {
-    const known = new Set<string>(DEFAULT_PERMISSION_ACTIONS);
+  it('references built-in or seedable plugin permissions', () => {
+    const builtIn = new Set<string>(DEFAULT_PERMISSION_ACTIONS);
     for (const manifest of PLUGIN_MANIFESTS) {
       for (const permission of manifest.requiredPermissions) {
-        expect(known.has(permission), `${manifest.pluginId} references ${permission}`).toBe(true);
+        expect(
+          builtIn.has(permission) || /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(permission),
+          `${manifest.pluginId} references ${permission}`
+        ).toBe(true);
       }
     }
   });
