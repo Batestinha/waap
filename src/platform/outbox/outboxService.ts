@@ -2,11 +2,21 @@ import { OutboxStatus, Prisma, type OutboxMessage, type PrismaClient } from '@pr
 import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
-import type { TransportAdapter } from '../transport/transportTypes';
+import type { ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
 
 export type OutboxPayload =
   | { kind: 'text'; text: string }
-  | { kind: 'poll'; question: string; options: string[] };
+  | { kind: 'poll'; question: string; options: string[]; allowMultipleAnswers?: boolean | undefined }
+  | { kind: 'scheduled-event'; event: SerializedScheduledEvent };
+
+export interface SerializedScheduledEvent {
+  title: string;
+  description?: string | undefined;
+  location?: string | undefined;
+  startsAt: string;
+  endsAt?: string | undefined;
+  timezone: string;
+}
 
 const OUTBOX_SEND_DELAY_MS = 750;
 const MAX_OUTBOX_ATTEMPTS = 5;
@@ -79,7 +89,11 @@ export class OutboxService {
         if (payload.kind === 'text') {
           await transport.sendText(row.chatId, payload.text);
         } else if (payload.kind === 'poll') {
-          await transport.sendPoll(row.chatId, payload.question, payload.options);
+          await transport.sendPoll(row.chatId, payload.question, payload.options, {
+            ...(payload.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: payload.allowMultipleAnswers } : {})
+          });
+        } else if (payload.kind === 'scheduled-event') {
+          await transport.sendScheduledEvent(row.chatId, deserializeScheduledEvent(payload.event));
         }
         await this.db.outboxMessage.update({
           where: { id: row.id },
@@ -218,6 +232,28 @@ export class OutboxService {
 
 function readOutboxPayload(row: Pick<OutboxMessage, 'payloadJson'>): OutboxPayload {
   return row.payloadJson as OutboxPayload;
+}
+
+export function serializeScheduledEvent(event: ScheduledEventInput): SerializedScheduledEvent {
+  return {
+    title: event.title,
+    ...(event.description ? { description: event.description } : {}),
+    ...(event.location ? { location: event.location } : {}),
+    startsAt: event.startsAt.toISOString(),
+    ...(event.endsAt ? { endsAt: event.endsAt.toISOString() } : {}),
+    timezone: event.timezone
+  };
+}
+
+function deserializeScheduledEvent(event: SerializedScheduledEvent): ScheduledEventInput {
+  return {
+    title: event.title,
+    ...(event.description ? { description: event.description } : {}),
+    ...(event.location ? { location: event.location } : {}),
+    startsAt: new Date(event.startsAt),
+    ...(event.endsAt ? { endsAt: new Date(event.endsAt) } : {}),
+    timezone: event.timezone
+  };
 }
 
 function sleep(ms: number): Promise<void> {

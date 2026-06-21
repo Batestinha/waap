@@ -1,9 +1,23 @@
+import type { ScheduledEventInput } from '../../transport/transportTypes';
+
 export type PluginAction =
   | {
       type: 'message.sendText';
       chatId: string;
       text: string;
       quotedMessageId?: string | undefined;
+    }
+  | {
+      type: 'message.sendPoll';
+      chatId: string;
+      question: string;
+      options: string[];
+      allowMultipleAnswers?: boolean | undefined;
+    }
+  | {
+      type: 'message.sendScheduledEvent';
+      chatId: string;
+      event: ScheduledEventInput;
     }
   | {
       type: 'message.delete';
@@ -117,6 +131,8 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
 
 const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'message.sendText',
+  'message.sendPoll',
+  'message.sendScheduledEvent',
   'message.delete',
   'group.addParticipant',
   'group.removeParticipant',

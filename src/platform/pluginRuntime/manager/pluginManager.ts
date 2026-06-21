@@ -171,6 +171,10 @@ export class PluginManager {
           checksumSha256: manifest.package?.checksumSha256 ?? null
         }
       });
+      await this.syncPermissionActions(
+        manifest.requiredPermissions,
+        (action) => `Allows ${action} for ${manifest.pluginId}.`
+      );
       await this.syncBundledInstallation(manifest);
     }
     await this.syncInstalledDefinitions();
@@ -1032,6 +1036,10 @@ export class PluginManager {
         signatureJson: prepared.signature ? toJsonInput(prepared.signature) : Prisma.JsonNull
       }
     });
+    await this.syncPermissionActions(
+      manifest.requiredPermissions,
+      (action) => `Allows ${action} for ${manifest.pluginId}.`
+    );
   }
 
   private async getRegistryIndexes(): Promise<PluginRegistryIndex[]> {
@@ -1274,6 +1282,10 @@ export class PluginManager {
           signatureJson: installation.signatureJson ?? Prisma.JsonNull
         }
       });
+      await this.syncPermissionActions(
+        packageManifest.data.requiredPermissions,
+        (action) => `Allows ${action} for ${packageManifest.data.pluginId}.`
+      );
     }
   }
 
@@ -1438,6 +1450,22 @@ export class PluginManager {
       action: input.action,
       targetJson: input.targetJson
     });
+  }
+
+  private async syncPermissionActions(
+    actions: string[],
+    descriptionFor: (action: string) => string
+  ): Promise<void> {
+    for (const action of actions) {
+      await this.db.permission.upsert({
+        where: { action },
+        create: {
+          action,
+          description: descriptionFor(action)
+        },
+        update: {}
+      });
+    }
   }
 
   private async auditPluginIdentityConfigMutation(input: {

@@ -38,6 +38,62 @@ describe('OutboxService', () => {
     });
   });
 
+  it('sends queued poll payloads with poll config', async () => {
+    const row = outboxRow({
+      payloadJson: {
+        kind: 'poll',
+        question: 'Lunch?',
+        options: ['Tacos', 'Pizza'],
+        allowMultipleAnswers: true
+      }
+    });
+    const db = {
+      outboxMessage: {
+        findMany: vi.fn(async () => [row]),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        update: vi.fn(async () => row)
+      }
+    };
+    const transport = transportMock();
+    const service = new OutboxService(db as never);
+
+    await expect(service.sendPending(transport)).resolves.toBe(1);
+
+    expect(transport.sendPoll).toHaveBeenCalledWith(row.chatId, 'Lunch?', ['Tacos', 'Pizza'], {
+      allowMultipleAnswers: true
+    });
+  });
+
+  it('sends queued scheduled event payloads with date instances', async () => {
+    const row = outboxRow({
+      payloadJson: {
+        kind: 'scheduled-event',
+        event: {
+          title: 'Town hall',
+          startsAt: '2026-07-01T18:00:00.000Z',
+          timezone: 'Europe/Lisbon'
+        }
+      }
+    });
+    const db = {
+      outboxMessage: {
+        findMany: vi.fn(async () => [row]),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        update: vi.fn(async () => row)
+      }
+    };
+    const transport = transportMock();
+    const service = new OutboxService(db as never);
+
+    await expect(service.sendPending(transport)).resolves.toBe(1);
+
+    expect(transport.sendScheduledEvent).toHaveBeenCalledWith(row.chatId, {
+      title: 'Town hall',
+      startsAt: new Date('2026-07-01T18:00:00.000Z'),
+      timezone: 'Europe/Lisbon'
+    });
+  });
+
   it('skips a row when another worker already claimed it', async () => {
     const row = outboxRow();
     const db = {
@@ -176,6 +232,8 @@ function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {
 
 function transportMock(): TransportAdapter {
   return {
-    sendText: vi.fn(async () => ({ messageId: 'message-1' }))
+    sendText: vi.fn(async () => ({ messageId: 'message-1' })),
+    sendPoll: vi.fn(async () => ({ messageId: 'poll-1' })),
+    sendScheduledEvent: vi.fn(async () => ({ messageId: 'event-1' }))
   } as unknown as TransportAdapter;
 }

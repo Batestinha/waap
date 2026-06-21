@@ -22,6 +22,8 @@ export interface OutboxPayloadSummary {
   textLength?: number | undefined;
   questionLength?: number | undefined;
   optionsCount?: number | undefined;
+  eventTitleLength?: number | undefined;
+  startsAt?: string | undefined;
 }
 
 export class OpsService {
@@ -114,6 +116,16 @@ function summarizeOutboxPayload(payload: unknown): OutboxPayloadSummary {
       kind,
       ...(typeof value.question === 'string' ? { questionLength: value.question.length } : {}),
       ...(Array.isArray(value.options) ? { optionsCount: value.options.length } : {})
+    };
+  }
+  if (kind === 'scheduled-event') {
+    const event = value.event && typeof value.event === 'object' && !Array.isArray(value.event)
+      ? value.event as Record<string, unknown>
+      : {};
+    return {
+      kind,
+      ...(typeof event.title === 'string' ? { eventTitleLength: event.title.length } : {}),
+      ...(typeof event.startsAt === 'string' ? { startsAt: event.startsAt } : {})
     };
   }
 

@@ -44,6 +44,111 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.rejected' }));
   });
 
+  it('allows poll and scheduled event sends in ASSIST mode', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: { type: 'message.sendPoll', chatId: 'group@g.us', question: 'Lunch?', options: ['Tacos', 'Pizza'] }
+    });
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendScheduledEvent',
+        chatId: 'group@g.us',
+        event: {
+          title: 'Town hall',
+          startsAt: new Date('2026-07-01T18:00:00.000Z'),
+          timezone: 'Europe/Lisbon'
+        }
+      }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'poll', chatId: 'group@g.us' },
+      { kind: 'scheduledEvent', chatId: 'group@g.us' }
+    ]);
+  });
+
+  it('rejects group message sends when the bot cannot send', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, {
+      ...capabilities(),
+      canSend: false
+    });
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: { type: 'message.sendPoll', chatId: 'group@g.us', question: 'Lunch?', options: ['Tacos', 'Pizza'] }
+    });
+
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.rejected',
+      metadataJson: { reason: 'Bot capability missing: canSend' }
+    }));
+  });
+
+  it('queues poll and scheduled event sends through the outbox when available', async () => {
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const audit = auditMock();
+    const executor = executorFor({ audit, queue, outbox });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'message.sendPoll',
+        chatId: 'group@g.us',
+        question: 'Lunch?',
+        options: ['Tacos', 'Pizza'],
+        allowMultipleAnswers: true
+      }
+    });
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'message.sendScheduledEvent',
+        chatId: 'group@g.us',
+        event: {
+          title: 'Town hall',
+          startsAt: new Date('2026-07-01T18:00:00.000Z'),
+          timezone: 'Europe/Lisbon'
+        }
+      }
+    });
+
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      payload: {
+        kind: 'poll',
+        question: 'Lunch?',
+        options: ['Tacos', 'Pizza'],
+        allowMultipleAnswers: true
+      }
+    }));
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      payload: {
+        kind: 'scheduled-event',
+        event: {
+          title: 'Town hall',
+          startsAt: '2026-07-01T18:00:00.000Z',
+          timezone: 'Europe/Lisbon'
+        }
+      }
+    }));
+    expect(queue.add).toHaveBeenCalledTimes(2);
+  });
+
   it('executes declared dangerous actions in MANAGE mode when capabilities permit', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
@@ -164,11 +269,13 @@ function executorFor(input: {
   transport?: MockTransportAdapter | undefined;
   audit: ReturnType<typeof auditMock>;
   queue?: { add: ReturnType<typeof vi.fn> } | undefined;
+  outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
 }): PluginActionExecutor {
   return new PluginActionExecutor({
     transport: input.transport ?? new MockTransportAdapter(),
     audit: input.audit,
-    queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never
+    queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,
+    ...(input.outbox ? { outbox: input.outbox as never } : {})
   });
 }
 

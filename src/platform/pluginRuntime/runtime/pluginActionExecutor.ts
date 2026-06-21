@@ -3,7 +3,7 @@ import type { ManagementMode } from '@prisma/client';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { BotJobQueue } from '../../jobs/queue';
 import { enqueueJob, enqueuePluginJob } from '../../jobs/queue';
-import type { OutboxService } from '../../outbox/outboxService';
+import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
 import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
 import type { PluginManifest } from '../manifest';
 import {
@@ -59,6 +59,14 @@ export class PluginActionExecutor {
       }
     }
 
+    if (this.isGroupMessageSend(input.action)) {
+      const capabilityCheck = await this.checkMessageSendCapabilities(input.action.chatId);
+      if (!capabilityCheck.ok) {
+        await this.audit(input, 'rejected', capabilityCheck.reason);
+        return;
+      }
+    }
+
     try {
       await this.executeKnownAction(input);
       await this.audit(input, 'executed');
@@ -78,9 +86,27 @@ export class PluginActionExecutor {
       return actionType === 'audit.record' || actionType === 'plugin.enqueueJob';
     }
     if (mode === 'ASSIST') {
-      return actionType === 'audit.record' || actionType === 'plugin.enqueueJob' || actionType === 'message.sendText';
+      return actionType === 'audit.record' ||
+        actionType === 'plugin.enqueueJob' ||
+        actionType === 'message.sendText' ||
+        actionType === 'message.sendPoll' ||
+        actionType === 'message.sendScheduledEvent';
     }
     return true;
+  }
+
+  private async checkMessageSendCapabilities(chatId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (!chatId.endsWith('@g.us')) {
+      return { ok: true };
+    }
+    const capabilities = await this.deps.transport.getGroupCapabilities(chatId);
+    if (!capabilities.botIsMember) {
+      return { ok: false, reason: 'Bot is not a group member' };
+    }
+    if (!capabilities.canSend) {
+      return { ok: false, reason: 'Bot capability missing: canSend' };
+    }
+    return { ok: true };
   }
 
   private async checkCapabilities(input: ExecutePluginActionInput): Promise<{ ok: true } | { ok: false; reason: string }> {
@@ -141,6 +167,37 @@ export class PluginActionExecutor {
           await this.deps.transport.sendText(action.chatId, action.text, {
             ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {})
           });
+        }
+        return;
+      case 'message.sendPoll':
+        if (this.deps.outbox) {
+          await this.deps.outbox.enqueue({
+            dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+            chatId: action.chatId,
+            payload: {
+              kind: 'poll',
+              question: action.question,
+              options: action.options,
+              ...(action.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: action.allowMultipleAnswers } : {})
+            }
+          });
+          await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
+        } else {
+          await this.deps.transport.sendPoll(action.chatId, action.question, action.options, {
+            ...(action.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: action.allowMultipleAnswers } : {})
+          });
+        }
+        return;
+      case 'message.sendScheduledEvent':
+        if (this.deps.outbox) {
+          await this.deps.outbox.enqueue({
+            dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+            chatId: action.chatId,
+            payload: { kind: 'scheduled-event', event: serializeScheduledEvent(action.event) }
+          });
+          await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
+        } else {
+          await this.deps.transport.sendScheduledEvent(action.chatId, action.event);
         }
         return;
       case 'message.delete':
@@ -216,6 +273,17 @@ export class PluginActionExecutor {
 
   private actionGroupWid(action: PluginAction): string | undefined {
     return 'groupWid' in action ? action.groupWid : undefined;
+  }
+
+  private isGroupMessageSend(action: PluginAction): action is Extract<
+    PluginAction,
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' }
+  > {
+    return (
+      action.type === 'message.sendText' ||
+      action.type === 'message.sendPoll' ||
+      action.type === 'message.sendScheduledEvent'
+    ) && action.chatId.endsWith('@g.us');
   }
 
   private async audit(
