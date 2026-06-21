@@ -10,7 +10,7 @@ const definition: FlowDefinition = {
   steps: {
     menu: {
       id: 'menu',
-      kind: 'menu',
+      kind: 'choice',
       prompt: 'Choose:',
       options: [
         { label: 'A', value: 'a' },

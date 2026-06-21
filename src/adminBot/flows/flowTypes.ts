@@ -1,10 +1,10 @@
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
+import type { FlowPromptPresentation } from './flowPromptManager';
 
 export type FlowContextRequirement = 'private' | 'group' | 'either';
 
 export type FlowStepKind =
-  | 'menu'
-  | 'poll_menu'
+  | 'choice'
   | 'text'
   | 'media'
   | 'document'
@@ -24,6 +24,7 @@ export interface FlowStep {
   options?: FlowOption[] | undefined;
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
+  presentation?: FlowPromptPresentation | undefined;
   nextStepId?: string | undefined;
   privateOnly?: boolean | undefined;
   groupOnly?: boolean | undefined;

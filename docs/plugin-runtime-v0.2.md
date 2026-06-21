@@ -21,7 +21,7 @@ Hooks receive scoped group events:
 
 - `onMessage(event)` for normalized group messages.
 - `onParticipantChange(event)` for joins, leaves, admin changes, removals, and membership requests.
-- `onPollVote(event)` after decision-poll handling.
+- `onPollVote(event)` after FlowPrompt handling.
 - `onPluginJob(event)` for queued plugin jobs.
 
 Hooks return `PluginAction[] | void`. They cannot consume messages or cancel command routing.

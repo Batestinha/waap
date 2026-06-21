@@ -1,8 +1,7 @@
 import { Worker, type Job } from 'bullmq';
+import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
-import type { DecisionPollLockDispatcher } from '../decisionPolls/decisionPollLockDispatcher';
-import type { DecisionPollManager, DecisionPollObservationResult } from '../decisionPolls/decisionPollManager';
 import type { GroupManager } from '../governance/groups/groupManager';
 import type { OutboxService } from '../outbox/outboxService';
 import type { TransportAdapter } from '../transport/transportTypes';
@@ -14,8 +13,7 @@ import { createRedisConnection, getBotQueueName } from './queue';
 export interface BotJobProcessorDeps {
   transport: TransportAdapter;
   outbox: OutboxService;
-  decisionPolls: DecisionPollManager;
-  decisionPollLocks: DecisionPollLockDispatcher;
+  flowEngine: FlowEngine;
   groups: GroupManager;
   contacts: ContactCacheService;
   pluginEvents?: PluginEventDispatcher | undefined;
@@ -23,9 +21,9 @@ export interface BotJobProcessorDeps {
 
 export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJobProcessorDeps): Promise<void> {
   switch (job.data.type) {
-    case 'decisionPoll.reconcile': {
-      const results = await deps.decisionPolls.reconcile(job.data.payload.decisionPollId, deps.transport);
-      await dispatchDecisionPollLocks(results, deps);
+    case 'flowPrompt.reconcile': {
+      const results = await deps.flowEngine.reconcilePrompt(job.data.payload.flowPromptId, deps.transport);
+      await deps.flowEngine.dispatchPromptObservationResults(results, deps.transport);
       break;
     }
     case 'outbox.send':
@@ -64,15 +62,4 @@ export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps)
   worker.on('completed', (job) => logger.info({ jobId: job.id, name: job.name }, 'job completed'));
   worker.on('failed', (job, error) => logger.error({ jobId: job?.id, error }, 'job failed'));
   return worker;
-}
-
-async function dispatchDecisionPollLocks(
-  results: DecisionPollObservationResult[],
-  deps: Pick<BotJobProcessorDeps, 'decisionPollLocks' | 'transport'>
-): Promise<void> {
-  for (const result of results) {
-    if (result.handled && result.locked) {
-      await deps.decisionPollLocks.dispatch(result.lock, deps.transport);
-    }
-  }
 }

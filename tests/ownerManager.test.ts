@@ -172,7 +172,7 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.auditRecords.some((row) => row.action === 'owner.subowner.revoked')).toBe(true);
   });
 
-  it('sends decision polls to the bound owner and active subowners', async () => {
+  it('sends flow prompts to the bound owner and active subowners', async () => {
     const fixture = createOwnerManagerFixture();
     fixture.addSubowner('subowner@c.us');
 
@@ -188,8 +188,8 @@ describe('OwnerManager owner onboarding gate', () => {
     }
 
     const transport = new MockTransportAdapter();
-    await expect(fixture.manager.handleDecisionPollLock({
-      decisionPollId: 'decision-poll-1',
+    await expect(fixture.manager.handleFlowPromptLock({
+      flowPromptId: 'flow-prompt-1',
       purpose: 'owner.onboarding',
       subjectType: 'OwnerOtpSession',
       subjectId: requested.session.sessionId,
@@ -229,8 +229,8 @@ describe('OwnerManager owner onboarding gate', () => {
       })
     ]));
 
-    await fixture.manager.handleDecisionPollLock({
-      decisionPollId: 'decision-poll-1',
+    await fixture.manager.handleFlowPromptLock({
+      flowPromptId: 'flow-prompt-1',
       purpose: 'owner.onboarding',
       subjectType: 'OwnerOtpSession',
       subjectId: requested.session.sessionId,

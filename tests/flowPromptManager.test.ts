@@ -1,15 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DecisionPollStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
+import { FlowPromptStatus, PollSelectionRule, type PrismaClient } from '@prisma/client';
 import type { AuditLogger, AuditRecordInput } from '../src/platform/audit/auditLog';
-import { DecisionPollManager } from '../src/platform/decisionPolls/decisionPollManager';
+import { FlowPromptManager } from '../src/adminBot/flows/flowPromptManager';
 import { MockTransportAdapter, type PollVoteUpdate } from '../src/platform/transport/transportTypes';
 
 const TEST_POLL_TITLE_CHARACTER_LIMIT = 16;
 const TEST_POLL_OPTION_CHARACTER_LIMIT = 12;
 
-describe('DecisionPollManager', () => {
+describe('FlowPromptManager', () => {
   it('numbers entries and splits continuation polls with the down-arrow title when a prompt exceeds the per-poll option limit', async () => {
-    const fixture = createDecisionPollFixture();
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
     const prompt = await fixture.manager.prompt({
@@ -56,11 +56,11 @@ describe('DecisionPollManager', () => {
     ]);
   });
 
-  it('schedules delayed reconciliation for every decision poll prompt when a queue is configured', async () => {
+  it('schedules delayed reconciliation for every flow prompt prompt when a queue is configured', async () => {
     const queue = {
       add: vi.fn().mockResolvedValue(undefined)
     };
-    const fixture = createDecisionPollFixture(queue);
+    const fixture = createFlowPromptFixture(queue);
     const transport = new MockTransportAdapter();
 
     const prompt = await fixture.manager.prompt({
@@ -73,17 +73,17 @@ describe('DecisionPollManager', () => {
     }, transport);
 
     expect(queue.add).toHaveBeenCalledWith(
-      'decisionPoll.reconcile',
-      { type: 'decisionPoll.reconcile', payload: { decisionPollId: prompt.decisionPollId } },
+      'flowPrompt.reconcile',
+      { type: 'flowPrompt.reconcile', payload: { flowPromptId: prompt.flowPromptId } },
       expect.objectContaining({
         delay: 5_000,
-        jobId: `decisionPoll.reconcile:${prompt.decisionPollId}:0`
+        jobId: `flowPrompt.reconcile:${prompt.flowPromptId}:0`
       })
     );
   });
 
   it('treats quoted numeric replies as decision selections', async () => {
-    const fixture = createDecisionPollFixture();
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('bot@mock', [], [
       { wid: '351920121402@c.us', displayName: 'Diogo Batista' }
     ]);
@@ -118,8 +118,8 @@ describe('DecisionPollManager', () => {
         ]
       }
     });
-    expect(fixture.decisionPolls[0]).toMatchObject({
-      status: DecisionPollStatus.LOCKED,
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.LOCKED,
       lockedByWid: '351920121402@c.us',
       lockedOptionIdsJson: ['o2', 'o7', 'o12'],
       lockedOptionLabelsJson: ['Option 2', 'Option 7', 'Option 12']
@@ -135,7 +135,7 @@ describe('DecisionPollManager', () => {
   });
 
   it('sends long prompts as text and uses the down-arrow title for the first poll title', async () => {
-    const fixture = createDecisionPollFixture();
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('bot@mock', [], [], {
       titleMaxCharacters: TEST_POLL_TITLE_CHARACTER_LIMIT
     });
@@ -169,7 +169,7 @@ describe('DecisionPollManager', () => {
   });
 
   it('sends long entries as a numbered text message that can receive quoted replies', async () => {
-    const fixture = createDecisionPollFixture();
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('bot@mock', [], [], {
       optionMaxCharacters: TEST_POLL_OPTION_CHARACTER_LIMIT
     });
@@ -230,7 +230,7 @@ describe('DecisionPollManager', () => {
   });
 
   it('accepts quoted replies to a separately sent question message', async () => {
-    const fixture = createDecisionPollFixture();
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('bot@mock', [], [], {
       optionMaxCharacters: TEST_POLL_OPTION_CHARACTER_LIMIT
     });
@@ -264,8 +264,8 @@ describe('DecisionPollManager', () => {
     });
   });
 
-  it('uses polls for decision polls sent to the current bot account', async () => {
-    const fixture = createDecisionPollFixture();
+  it('uses polls for flow prompts sent to the current bot account', async () => {
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('owner@c.us');
 
     const prompt = await fixture.manager.prompt({
@@ -290,8 +290,8 @@ describe('DecisionPollManager', () => {
     ]);
   });
 
-  it('maps from-me private replies to the current bot WID for self-addressed decision polls', async () => {
-    const fixture = createDecisionPollFixture();
+  it('maps from-me private replies to the current bot WID for self-addressed flow prompts', async () => {
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('owner@c.us');
 
     await fixture.manager.prompt({
@@ -323,7 +323,7 @@ describe('DecisionPollManager', () => {
   });
 
   it('maps quoted from-me private replies to the current bot WID for eligibility checks', async () => {
-    const fixture = createDecisionPollFixture();
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('owner@c.us');
 
     await fixture.manager.prompt({
@@ -354,8 +354,8 @@ describe('DecisionPollManager', () => {
     });
   });
 
-  it('maps from-me poll vote updates to the current bot WID for self-addressed decision polls', async () => {
-    const fixture = createDecisionPollFixture();
+  it('maps from-me poll vote updates to the current bot WID for self-addressed flow prompts', async () => {
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('owner@c.us');
 
     await fixture.manager.prompt({
@@ -383,8 +383,8 @@ describe('DecisionPollManager', () => {
     });
   });
 
-  it('maps poll vote contact aliases before decision-poll eligibility checks', async () => {
-    const fixture = createDecisionPollFixture();
+  it('maps poll vote contact aliases before flow-prompt eligibility checks', async () => {
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('bot@mock', [], [], {}, {
       'owner-device@lid': ['owner@c.us']
     });
@@ -414,8 +414,8 @@ describe('DecisionPollManager', () => {
     });
   });
 
-  it('rejects multiple choices for a single-choice decision poll', async () => {
-    const fixture = createDecisionPollFixture();
+  it('rejects multiple choices for a single-choice flow prompt', async () => {
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
     await fixture.manager.prompt({
@@ -435,11 +435,11 @@ describe('DecisionPollManager', () => {
     });
 
     expect(result).toEqual({ handled: true, locked: false, reason: 'invalid_selection' });
-    expect(fixture.decisionPolls[0]?.status).toBe(DecisionPollStatus.OPEN);
+    expect(fixture.flowPrompts[0]?.status).toBe(FlowPromptStatus.OPEN);
   });
 
   it('can reconcile missed WhatsApp poll vote events from transport readback', async () => {
-    const fixture = createDecisionPollFixture();
+    const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
     const prompt = await fixture.manager.prompt({
@@ -452,7 +452,7 @@ describe('DecisionPollManager', () => {
     }, transport);
     await transport.injectPollVote(pollVote(prompt.messageIds[0] ?? '', 'owner@c.us', '2) Option 2', 2));
 
-    const results = await fixture.manager.reconcile(prompt.decisionPollId, transport);
+    const results = await fixture.manager.reconcile(prompt.flowPromptId, transport);
 
     expect(results).toMatchObject([
       {
@@ -466,21 +466,21 @@ describe('DecisionPollManager', () => {
   });
 });
 
-function createDecisionPollFixture(queue?: unknown) {
-  const decisionPolls: any[] = [];
+function createFlowPromptFixture(queue?: unknown) {
+  const flowPrompts: any[] = [];
   const messages: any[] = [];
   const votes: any[] = [];
   const auditRecords: AuditRecordInput[] = [];
-  let decisionPollSequence = 1;
+  let flowPromptSequence = 1;
   let messageSequence = 1;
   let voteSequence = 1;
 
   const db: any = {
-    decisionPoll: {
+    flowPrompt: {
       create: async (args: any) => {
         const row = {
-          id: `decision-poll-${decisionPollSequence}`,
-          status: DecisionPollStatus.OPEN,
+          id: `flow-prompt-${flowPromptSequence}`,
+          status: FlowPromptStatus.OPEN,
           createdAt: new Date('2026-06-10T00:00:00.000Z'),
           expiresAt: null,
           lockedByWid: null,
@@ -489,12 +489,12 @@ function createDecisionPollFixture(queue?: unknown) {
           lockedOptionLabelsJson: null,
           ...args.data
         };
-        decisionPollSequence += 1;
-        decisionPolls.push(row);
+        flowPromptSequence += 1;
+        flowPrompts.push(row);
         return row;
       },
       updateMany: async (args: any) => {
-        const rows = decisionPolls.filter((row) => {
+        const rows = flowPrompts.filter((row) => {
           const where = args.where ?? {};
           return (!where.id || row.id === where.id) && (!where.status || row.status === where.status);
         });
@@ -504,14 +504,14 @@ function createDecisionPollFixture(queue?: unknown) {
         return { count: rows.length };
       },
       findUnique: async (args: any) => {
-        const row = decisionPolls.find((poll) => poll.id === args.where.id);
+        const row = flowPrompts.find((poll) => poll.id === args.where.id);
         if (!row) {
           return null;
         }
-        return withDecisionPollIncludes(row, args.include);
+        return withFlowPromptIncludes(row, args.include);
       },
       findFirst: async (args: any) => {
-        const row = decisionPolls.find((poll) => {
+        const row = flowPrompts.find((poll) => {
           const where = args.where ?? {};
           return (
             (!where.purpose || poll.purpose === where.purpose) &&
@@ -519,13 +519,13 @@ function createDecisionPollFixture(queue?: unknown) {
             (!where.status || poll.status === where.status)
           );
         });
-        return row ? withDecisionPollIncludes(row, args.include) : null;
+        return row ? withFlowPromptIncludes(row, args.include) : null;
       }
     },
-    decisionPollMessage: {
+    flowPromptMessage: {
       create: async (args: any) => {
         const row = {
-          id: `decision-poll-message-${messageSequence}`,
+          id: `flow-prompt-message-${messageSequence}`,
           messageKind: 'poll',
           createdAt: new Date(Date.UTC(2026, 5, 10, 0, 0, messageSequence)),
           ...args.data
@@ -541,27 +541,27 @@ function createDecisionPollFixture(queue?: unknown) {
         }
         return {
           ...row,
-          ...(args.include?.decisionPoll ? { decisionPoll: decisionPolls.find((poll) => poll.id === row.decisionPollId) } : {})
+          ...(args.include?.flowPrompt ? { flowPrompt: flowPrompts.find((poll) => poll.id === row.flowPromptId) } : {})
         };
       },
       findMany: async (args: any) => {
         const rows = messages
           .filter((message) => {
             const where = args.where ?? {};
-            const decisionPoll = decisionPolls.find((poll) => poll.id === message.decisionPollId);
+            const flowPrompt = flowPrompts.find((poll) => poll.id === message.flowPromptId);
             const chatIdMatches = typeof where.chatId === 'object' && Array.isArray(where.chatId.in)
               ? where.chatId.in.includes(message.chatId)
               : !where.chatId || message.chatId === where.chatId;
-            const expiryFilter = where.decisionPoll?.OR;
+            const expiryFilter = where.flowPrompt?.OR;
             const expiryMatches = !expiryFilter || expiryFilter.some((condition: any) => (
-              (Object.prototype.hasOwnProperty.call(condition, 'expiresAt') && condition.expiresAt === null && !decisionPoll?.expiresAt) ||
-              (condition.expiresAt?.gt && decisionPoll?.expiresAt && decisionPoll.expiresAt > condition.expiresAt)
+              (Object.prototype.hasOwnProperty.call(condition, 'expiresAt') && condition.expiresAt === null && !flowPrompt?.expiresAt) ||
+              (condition.expiresAt?.gt && flowPrompt?.expiresAt && flowPrompt.expiresAt > condition.expiresAt)
             ));
             return (
-              (!where.decisionPollId || message.decisionPollId === where.decisionPollId) &&
+              (!where.flowPromptId || message.flowPromptId === where.flowPromptId) &&
               chatIdMatches &&
               (!where.messageKind || message.messageKind === where.messageKind) &&
-              (!where.decisionPoll?.status || decisionPoll?.status === where.decisionPoll.status) &&
+              (!where.flowPrompt?.status || flowPrompt?.status === where.flowPrompt.status) &&
               expiryMatches
             );
           })
@@ -572,17 +572,17 @@ function createDecisionPollFixture(queue?: unknown) {
           })
           .map((message) => ({
             ...message,
-            ...(args.include?.decisionPoll
-              ? { decisionPoll: decisionPolls.find((poll) => poll.id === message.decisionPollId) }
+            ...(args.include?.flowPrompt
+              ? { flowPrompt: flowPrompts.find((poll) => poll.id === message.flowPromptId) }
               : {})
           }));
         return args.take ? rows.slice(0, args.take) : rows;
       }
     },
-    decisionPollVote: {
+    flowPromptVote: {
       create: async (args: any) => {
         const row = {
-          id: `decision-poll-vote-${voteSequence}`,
+          id: `flow-prompt-vote-${voteSequence}`,
           observedAt: new Date('2026-06-10T00:00:00.000Z'),
           ...args.data
         };
@@ -591,9 +591,9 @@ function createDecisionPollFixture(queue?: unknown) {
         return row;
       },
       upsert: async (args: any) => {
-        const where = args.where.decisionPollMessageId_voterWid;
+        const where = args.where.flowPromptMessageId_voterWid;
         const existing = votes.find((vote) => (
-          vote.decisionPollMessageId === where.decisionPollMessageId &&
+          vote.flowPromptMessageId === where.flowPromptMessageId &&
           vote.voterWid === where.voterWid
         ));
         if (existing) {
@@ -601,7 +601,7 @@ function createDecisionPollFixture(queue?: unknown) {
           return existing;
         }
         const row = {
-          id: `decision-poll-vote-${voteSequence}`,
+          id: `flow-prompt-vote-${voteSequence}`,
           observedAt: new Date('2026-06-10T00:00:00.000Z'),
           ...args.create
         };
@@ -613,7 +613,7 @@ function createDecisionPollFixture(queue?: unknown) {
         .filter((vote) => {
           const where = args.where ?? {};
           return (
-            (!where.decisionPollId || vote.decisionPollId === where.decisionPollId) &&
+            (!where.flowPromptId || vote.flowPromptId === where.flowPromptId) &&
             (!where.voterWid || vote.voterWid === where.voterWid)
           );
         })
@@ -621,10 +621,10 @@ function createDecisionPollFixture(queue?: unknown) {
     }
   };
 
-  function withDecisionPollIncludes(row: any, include: any) {
+  function withFlowPromptIncludes(row: any, include: any) {
     return {
       ...row,
-      ...(include?.messages ? { messages: messages.filter((message) => message.decisionPollId === row.id) } : {})
+      ...(include?.messages ? { messages: messages.filter((message) => message.flowPromptId === row.id) } : {})
     };
   }
 
@@ -635,8 +635,8 @@ function createDecisionPollFixture(queue?: unknown) {
   };
 
   return {
-    manager: new DecisionPollManager(db as PrismaClient, audit, queue as never),
-    decisionPolls,
+    manager: new FlowPromptManager(db as PrismaClient, audit, queue as never),
+    flowPrompts,
     messages,
     votes,
     auditRecords

@@ -1,23 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PollSelectionRule } from '@prisma/client';
-import type { DecisionPollLock, DecisionPollManager } from '../src/platform/decisionPolls/decisionPollManager';
+import type { FlowPromptLock } from '../src/adminBot/flows/flowEngine';
 import type { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { routeReplyOrCommand } from '../src/adminBot/router/replyRouter';
 import { MockTransportAdapter, type ChatContext, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
-describe('routeReplyOrCommand decision poll replies', () => {
-  it('accepts unquoted decision poll replies in private chats', async () => {
+describe('routeReplyOrCommand flow prompt replies', () => {
+  it('accepts unquoted flow prompt replies in private chats', async () => {
     const transport = new MockTransportAdapter();
-    const lock = decisionPollLock();
+    const lock = flowPromptLock();
     const observePlainReply = vi.fn().mockResolvedValue({ handled: true, locked: true, lock });
-    const onDecisionPollLock = vi.fn();
+    const dispatchPromptLock = vi.fn();
     const commandRouter = commandRouterStub();
 
     await routeReplyOrCommand({
       message: message({ body: '1', context: 'private', chatId: 'owner@c.us', senderWid: 'owner@c.us' }),
       commandRouter,
-      decisionPolls: { observePlainReply } as unknown as DecisionPollManager,
-      onDecisionPollLock,
+      flowLookup: flowLookup({ observePlainReply, dispatchPromptLock }),
       transport
     });
 
@@ -28,16 +27,16 @@ describe('routeReplyOrCommand decision poll replies', () => {
       fromMe: false,
       transport
     });
-    expect(onDecisionPollLock).toHaveBeenCalledWith(lock);
+    expect(dispatchPromptLock).toHaveBeenCalledWith(lock, transport);
     expect(commandRouter.route).not.toHaveBeenCalled();
   });
 
-  it('accepts quoted decision poll replies in private chats', async () => {
+  it('accepts quoted flow prompt replies in private chats', async () => {
     const transport = new MockTransportAdapter();
-    const lock = decisionPollLock();
+    const lock = flowPromptLock();
     const observeQuotedReply = vi.fn().mockResolvedValue({ handled: true, locked: true, lock });
     const observePlainReply = vi.fn();
-    const onDecisionPollLock = vi.fn();
+    const dispatchPromptLock = vi.fn();
 
     await routeReplyOrCommand({
       message: message({
@@ -48,8 +47,7 @@ describe('routeReplyOrCommand decision poll replies', () => {
         quotedMsgId: 'question-message'
       }),
       commandRouter: commandRouterStub(),
-      decisionPolls: { observeQuotedReply, observePlainReply } as unknown as DecisionPollManager,
-      onDecisionPollLock,
+      flowLookup: flowLookup({ observeQuotedReply, observePlainReply, dispatchPromptLock }),
       transport
     });
 
@@ -61,17 +59,17 @@ describe('routeReplyOrCommand decision poll replies', () => {
       transport
     });
     expect(observePlainReply).not.toHaveBeenCalled();
-    expect(onDecisionPollLock).toHaveBeenCalledWith(lock);
+    expect(dispatchPromptLock).toHaveBeenCalledWith(lock, transport);
   });
 
-  it('requires quoted decision poll replies in group chats', async () => {
+  it('requires quoted flow prompt replies in group chats', async () => {
     const observePlainReply = vi.fn();
     const commandRouter = commandRouterStub();
 
     await routeReplyOrCommand({
       message: message({ body: '1', context: 'group', chatId: 'group@g.us', senderWid: 'owner@c.us' }),
       commandRouter,
-      decisionPolls: { observePlainReply } as unknown as DecisionPollManager,
+      flowLookup: flowLookup({ observePlainReply }),
       transport: new MockTransportAdapter()
     });
 
@@ -79,12 +77,12 @@ describe('routeReplyOrCommand decision poll replies', () => {
     expect(commandRouter.route).not.toHaveBeenCalled();
   });
 
-  it('still accepts quoted decision poll replies in group chats', async () => {
+  it('still accepts quoted flow prompt replies in group chats', async () => {
     const transport = new MockTransportAdapter();
-    const lock = decisionPollLock();
+    const lock = flowPromptLock();
     const observeQuotedReply = vi.fn().mockResolvedValue({ handled: true, locked: true, lock });
     const observePlainReply = vi.fn();
-    const onDecisionPollLock = vi.fn();
+    const dispatchPromptLock = vi.fn();
 
     await routeReplyOrCommand({
       message: message({
@@ -95,8 +93,7 @@ describe('routeReplyOrCommand decision poll replies', () => {
         quotedMsgId: 'entries-message'
       }),
       commandRouter: commandRouterStub(),
-      decisionPolls: { observeQuotedReply, observePlainReply } as unknown as DecisionPollManager,
-      onDecisionPollLock,
+      flowLookup: flowLookup({ observeQuotedReply, observePlainReply, dispatchPromptLock }),
       transport
     });
 
@@ -108,7 +105,7 @@ describe('routeReplyOrCommand decision poll replies', () => {
       transport
     });
     expect(observePlainReply).not.toHaveBeenCalled();
-    expect(onDecisionPollLock).toHaveBeenCalledWith(lock);
+    expect(dispatchPromptLock).toHaveBeenCalledWith(lock, transport);
   });
 });
 
@@ -116,9 +113,20 @@ function commandRouterStub(): CommandRouter {
   return { route: vi.fn() } as unknown as CommandRouter;
 }
 
-function decisionPollLock(): DecisionPollLock {
+function flowLookup(overrides: Record<string, unknown>) {
   return {
-    decisionPollId: 'decision-poll-1',
+    hasActiveFlow: vi.fn().mockResolvedValue(false),
+    handleFlowInput: vi.fn(),
+    observeQuotedReply: vi.fn().mockResolvedValue({ handled: false }),
+    observePlainReply: vi.fn().mockResolvedValue({ handled: false }),
+    dispatchPromptLock: vi.fn(),
+    ...overrides
+  } as never;
+}
+
+function flowPromptLock(): FlowPromptLock {
+  return {
+    flowPromptId: 'flow-prompt-1',
     purpose: 'test.decision',
     voterWid: 'owner@c.us',
     selectedOptions: [{ id: 'approve', label: 'Approve', number: 1 }],

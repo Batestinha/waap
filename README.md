@@ -230,7 +230,7 @@ Subowner onboarding is an owner-approved access request:
 
 1. A known WhatsApp contact sends `/om new-owner` to the bot.
 2. The bot creates a 5-minute owner approval session unless the requester is blocked, already has an active session, or is inside the per-account request cooldown.
-3. The bot creates a single-choice `DecisionPoll` for the bound owner account and all active subowners with `Approve`, `Refuse`, and `Block` options. The deterministic controls are `/om accept sessionId`, `/om refuse sessionId`, and `/om block sessionId`.
+3. The bot creates a single-choice `FlowPrompt` for the bound owner account and all active subowners with `Approve`, `Refuse`, and `Block` options. The deterministic controls are `/om accept sessionId`, `/om refuse sessionId`, and `/om block sessionId`.
 4. The first valid bound-owner or active-subowner decision locks the session. Later visual changes to any copy of the poll are ignored. The bot replies to all owner recipients with the locked choice.
 5. On approve, the requester immediately becomes an active subowner. Refuse terminates the request without granting access.
 
@@ -282,22 +282,22 @@ The bundled `official.nl-assistant` plugin is disabled by default and advisory/r
 
 RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 
-## Decision Polls
+## Flow Prompts
 
-`DecisionPoll` is the default bot-owned human prompt primitive. Use it when the bot needs one or more humans to choose option(s) and then commit a system action.
+`FlowPrompt` is FlowEngine's poll-backed choice primitive. Use it when a flow or command needs one or more humans to choose option(s), whether the result advances a flow step or commits a system action.
 
-DecisionPoll rules:
+FlowPrompt rules:
 
 - Entries are always numbered and stored with stable option IDs.
 - Callers choose `SINGLE` or `MULTIPLE`, plus optional min/max selection counts.
-- If there are more options than allowed in one WhatsApp poll, the logical DecisionPoll is split into multiple physical polls. Polls after the first use the title `Continuation`.
+- If there are more options than allowed in one WhatsApp poll, the logical FlowPrompt is split into multiple physical polls. Polls after the first use a continuation title.
 - WhatsApp poll selections, readback reconciliation, and quoted text replies containing option numbers are equivalent inputs. Quoted numeric replies accept generous separators such as spaces, commas, semicolons, slashes, pipes, plus signs, ampersands, and `and`.
-- The first valid eligible voter selection that satisfies the selection rule locks the DecisionPoll. Later vote changes are ignored.
-- After lock, the bot echoes the locked choice(s) in each recipient chat, quoting the relevant poll message where possible. Core side effects run downstream from the locked DecisionPoll result.
+- The first valid eligible voter selection that satisfies the selection rule locks the FlowPrompt. Later vote changes are ignored.
+- After lock, the bot echoes the locked choice(s) in each recipient chat, quoting the relevant poll message where possible. Flow-owned prompts advance the active flow; command-owned prompts dispatch through FlowEngine prompt handlers.
 
 ## Jobs And Outbox
 
-BullMQ job types are `decisionPoll.reconcile`, `outbox.send`, `group.capabilityCheck`, and `contacts.refresh`. The app starts an embedded worker after WhatsApp is ready so live `whatsapp-web.js` LocalAuth sessions reuse the app-owned browser profile. Do not run the `worker` Compose profile concurrently with the app when `ENABLE_WHATSAPP_RUNTIME=true` and `WA_AUTH_STRATEGY=local`; a separate worker process will try to open the same LocalAuth profile.
+BullMQ job types are `flowPrompt.reconcile`, `outbox.send`, `group.capabilityCheck`, and `contacts.refresh`. The app starts an embedded worker after WhatsApp is ready so live `whatsapp-web.js` LocalAuth sessions reuse the app-owned browser profile. Do not run the `worker` Compose profile concurrently with the app when `ENABLE_WHATSAPP_RUNTIME=true` and `WA_AUTH_STRATEGY=local`; a separate worker process will try to open the same LocalAuth profile.
 
 For mock-runtime development or future transport-sharing deployments, a standalone worker service remains available:
 

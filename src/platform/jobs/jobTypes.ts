@@ -1,5 +1,5 @@
 export const JOB_TYPES = [
-  'decisionPoll.reconcile',
+  'flowPrompt.reconcile',
   'outbox.send',
   'group.capabilityCheck',
   'contacts.refresh',
@@ -9,7 +9,7 @@ export const JOB_TYPES = [
 export type JobType = (typeof JOB_TYPES)[number];
 
 export interface BotJobPayloads {
-  'decisionPoll.reconcile': { decisionPollId: string };
+  'flowPrompt.reconcile': { flowPromptId: string };
   'outbox.send': { limit?: number };
   'group.capabilityCheck': { chatId: string };
   'contacts.refresh': Record<string, never>;

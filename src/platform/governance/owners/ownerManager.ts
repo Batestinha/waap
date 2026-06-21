@@ -6,7 +6,6 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import { IdentityRepository } from './identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import type { TransportAdapter } from '../../transport/transportTypes';
-import type { DecisionPollLock } from '../../decisionPolls/decisionPollManager';
 import { formatUserLabel } from '../../identity/userLabel';
 import { actorIdentityWids, type ActorIdentityRef } from '../../identity/messageActor';
 import { IdentityResolver } from '../../identity/identityResolver';
@@ -31,6 +30,16 @@ export type NewOwnerSessionRequestResult =
   | { status: 'cooldown'; retryAfter: Date };
 
 type OwnerDecision = 'approve' | 'refuse' | 'block';
+
+interface OwnerOnboardingPromptLock {
+  flowPromptId?: string | undefined;
+  purpose: string;
+  subjectType?: string | undefined;
+  subjectId?: string | undefined;
+  voterWid: string;
+  selectedOptions: Array<{ id: string; label: string; number?: number | undefined }>;
+  selectionRule?: unknown;
+}
 
 export const OWNER_ONBOARDING_DECISION_PURPOSE = 'owner.onboarding';
 
@@ -374,7 +383,7 @@ export class OwnerManager {
     return session.requester.wid;
   }
 
-  async handleDecisionPollLock(lock: DecisionPollLock, transport: TransportAdapter): Promise<boolean> {
+  async handleFlowPromptLock(lock: OwnerOnboardingPromptLock, transport: TransportAdapter): Promise<boolean> {
     if (lock.purpose !== OWNER_ONBOARDING_DECISION_PURPOSE || !lock.subjectId) {
       return false;
     }
@@ -537,7 +546,7 @@ export class OwnerManager {
   }
 }
 
-function resolveOwnerDecision(lock: DecisionPollLock): OwnerDecision | null {
+function resolveOwnerDecision(lock: OwnerOnboardingPromptLock): OwnerDecision | null {
   const selected = lock.selectedOptions[0]?.id ?? lock.selectedOptions[0]?.label.toLowerCase();
   if (selected === 'approve' || selected === 'accept') {
     return 'approve';

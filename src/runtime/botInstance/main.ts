@@ -37,9 +37,7 @@ import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/plug
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createRedisPluginEphemeralStoreFactory } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
-import { FlowEngine } from '../../adminBot/flows/flowEngine';
-import { DecisionPollManager, type DecisionPollLock } from '../../platform/decisionPolls/decisionPollManager';
-import { DecisionPollLockDispatcher } from '../../platform/decisionPolls/decisionPollLockDispatcher';
+import { FlowEngine, type FlowPromptLock } from '../../adminBot/flows/flowEngine';
 import { ContactCacheService } from '../../platform/governance/authz/contactCache';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
@@ -114,9 +112,7 @@ async function main(): Promise<void> {
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     explainPermission: (input) => pluginPolicy.explain(input)
   });
-  const flowEngine = new FlowEngine(transport);
-  const decisionPollManager = new DecisionPollManager(undefined, undefined, queue);
-  const decisionPollLocks = new DecisionPollLockDispatcher();
+  const flowEngine = new FlowEngine(transport, undefined, undefined, queue);
   const identityAccess = new IdentityAccessService(prisma, config.BOT_INSTANCE_ID);
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
@@ -143,8 +139,7 @@ async function main(): Promise<void> {
     worker = createBotJobWorker(config, {
       transport,
       outbox,
-      decisionPolls: decisionPollManager,
-      decisionPollLocks,
+      flowEngine,
       groups: groupManager,
       contacts: new ContactCacheService(),
       pluginEvents: pluginEventDispatcher
@@ -168,56 +163,56 @@ async function main(): Promise<void> {
     }
   };
 
-  const dispatchDecisionPollLock = async (
-    lock: DecisionPollLock,
+  const dispatchFlowPromptLock = async (
+    lock: FlowPromptLock,
     activeTransport: TransportAdapter = transport
   ): Promise<boolean> => {
-    const handled = await decisionPollLocks.dispatch(lock, activeTransport);
+    const handled = await flowEngine.dispatchPromptLock(lock, activeTransport);
     if (!handled) {
       logger.warn({
-        decisionPollId: lock.decisionPollId,
+        flowPromptId: lock.flowPromptId,
         purpose: lock.purpose,
         subjectType: lock.subjectType,
         subjectId: lock.subjectId
-      }, 'No decision poll lock handler registered');
+      }, 'No flow prompt lock handler registered');
     }
     return handled;
   };
 
-  const observePrivateDecisionPollReply = async (message: NormalizedMessage): Promise<boolean> => {
+  const observePrivateFlowPromptReply = async (message: NormalizedMessage): Promise<boolean> => {
     if (message.context !== 'private') {
       return false;
     }
-    const decision = message.quotedMsgId
-      ? await decisionPollManager.observeQuotedReply({
+    const prompt = message.quotedMsgId
+      ? await flowEngine.observeQuotedReply({
           quotedMessageId: message.quotedMsgId,
           voterWid: message.senderWid,
           body: message.body,
           fromMe: message.fromMe,
           transport
         })
-      : await decisionPollManager.observePlainReply({
+      : await flowEngine.observePlainReply({
           chatId: message.chatId,
           voterWid: message.senderWid,
           body: message.body,
           fromMe: message.fromMe,
           transport
         });
-    if (!decision.handled) {
+    if (!prompt.handled) {
       return false;
     }
-    if (decision.locked) {
-      await dispatchDecisionPollLock(decision.lock);
+    if (prompt.locked) {
+      await dispatchFlowPromptLock(prompt.lock);
     }
     return true;
   };
 
-  decisionPollLocks.register(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
-    ownerManager.handleDecisionPollLock(lock, activeTransport)
+  flowEngine.registerPromptHandler(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
+    ownerManager.handleFlowPromptLock(lock, activeTransport)
   );
 
   registerHelpCommand(router);
-  registerOwnerCommands(router, ownerManager, decisionPollManager, dispatchDecisionPollLock);
+  registerOwnerCommands(router, ownerManager, flowEngine, dispatchFlowPromptLock);
   registerSubownerCommands(router, subownerManager);
   registerAccountCommands(router, accountManager);
   registerPermissionCommands(router, permissionManager);
@@ -291,7 +286,7 @@ async function main(): Promise<void> {
         actorMessage.context === 'private' &&
         actorMatchesWid(actor, ownerWid) &&
         (message.chatId === message.senderWid || await identityResolver.matches(message.chatId, ownerWid));
-      if (await observePrivateDecisionPollReply(actorMessage)) {
+      if (await observePrivateFlowPromptReply(actorMessage)) {
         return;
       }
       if (actorMessage.fromMe && !ownerSelfMessage) {
@@ -338,8 +333,6 @@ async function main(): Promise<void> {
         message: actorMessage,
         commandRouter: router,
         flowLookup: flowEngine,
-        decisionPolls: decisionPollManager,
-        onDecisionPollLock: dispatchDecisionPollLock,
         transport,
         outbox,
         queue,
@@ -348,10 +341,10 @@ async function main(): Promise<void> {
       });
     },
     onPollVote: async (vote) => {
-      const decision = await decisionPollManager.observeVote(vote, transport);
-      if (decision.handled) {
-        if (decision.locked) {
-          await dispatchDecisionPollLock(decision.lock);
+      const prompt = await flowEngine.observeVote(vote, transport);
+      if (prompt.handled) {
+        if (prompt.locked) {
+          await dispatchFlowPromptLock(prompt.lock);
         }
       }
       if (vote.pollChatId) {

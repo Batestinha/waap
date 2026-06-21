@@ -12,7 +12,7 @@ export function renderMenu(step: FlowStep): string {
 }
 
 export function renderStepPrompt(step: FlowStep): string {
-  if (step.kind === 'menu' || step.kind === 'poll_menu') {
+  if (step.kind === 'choice') {
     return renderMenu(step);
   }
   if (step.kind === 'confirmation') {

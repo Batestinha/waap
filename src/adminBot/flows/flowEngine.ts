@@ -1,20 +1,127 @@
-import { FlowSessionStatus, Prisma, type PrismaClient } from '@prisma/client';
+import { FlowSessionStatus, PollSelectionRule, Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../platform/db/prisma';
-import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
+import type { AuditLogger } from '../../platform/audit/auditLog';
+import type { BotJobQueue } from '../../platform/jobs/queue';
+import type { NormalizedMessage, PollVoteUpdate, TransportAdapter } from '../../platform/transport/transportTypes';
 import { parseNumberedChoices } from './choiceParser';
+import {
+  FlowPromptManager,
+  type FlowPromptLock,
+  type FlowPromptObservationResult,
+  type FlowPromptPromptInput,
+  type FlowPromptPromptResult
+} from './flowPromptManager';
 import { renderStepPrompt } from './menuRenderer';
 import type { FlowDefinition, FlowInputResolution, FlowState, FlowStep } from './flowTypes';
 
+export type { FlowPromptLock, FlowPromptObservationResult, FlowPromptPromptInput, FlowPromptPromptResult } from './flowPromptManager';
+
+export type FlowPromptLockHandler = (
+  lock: FlowPromptLock,
+  transport: TransportAdapter
+) => boolean | void | Promise<boolean | void>;
+
 export class FlowEngine {
   private readonly definitions = new Map<string, FlowDefinition>();
+  private readonly promptHandlers = new Map<string, FlowPromptLockHandler[]>();
+  private readonly prompts: FlowPromptManager;
 
   constructor(
     private readonly transport: TransportAdapter,
-    private readonly db: PrismaClient = prisma
-  ) {}
+    private readonly db: PrismaClient = prisma,
+    audit?: AuditLogger | undefined,
+    queue?: BotJobQueue | undefined
+  ) {
+    this.prompts = new FlowPromptManager(db, audit, queue);
+  }
 
   register(definition: FlowDefinition): void {
     this.definitions.set(definition.flowType, definition);
+  }
+
+  registerPromptHandler(purpose: string, handler: FlowPromptLockHandler): void {
+    const normalizedPurpose = purpose.trim();
+    if (!normalizedPurpose) {
+      throw new Error('FlowPrompt lock handler purpose is required.');
+    }
+
+    this.promptHandlers.set(normalizedPurpose, [
+      ...(this.promptHandlers.get(normalizedPurpose) ?? []),
+      handler
+    ]);
+  }
+
+  promptChoice(input: FlowPromptPromptInput, transport: TransportAdapter = this.transport): Promise<FlowPromptPromptResult> {
+    return this.prompts.prompt(input, transport);
+  }
+
+  lockPromptBySubject(input: {
+    purpose: string;
+    subjectId: string;
+    voterWid: string;
+    voterWids?: string[] | undefined;
+    optionIds: string[];
+    transport?: TransportAdapter | undefined;
+    source?: string | undefined;
+  }): Promise<FlowPromptObservationResult> {
+    return this.prompts.lockBySubject(input);
+  }
+
+  observeVote(
+    vote: PollVoteUpdate,
+    transport: TransportAdapter = this.transport,
+    source = 'event'
+  ): Promise<FlowPromptObservationResult> {
+    return this.prompts.observeVote(vote, transport, source);
+  }
+
+  observeQuotedReply(input: {
+    quotedMessageId: string;
+    voterWid: string;
+    body: string;
+    fromMe?: boolean | undefined;
+    transport?: TransportAdapter | undefined;
+  }): Promise<FlowPromptObservationResult> {
+    return this.prompts.observeQuotedReply(input);
+  }
+
+  observePlainReply(input: {
+    chatId: string;
+    voterWid: string;
+    body: string;
+    fromMe?: boolean | undefined;
+    transport?: TransportAdapter | undefined;
+  }): Promise<FlowPromptObservationResult> {
+    return this.prompts.observePlainReply(input);
+  }
+
+  reconcilePrompt(flowPromptId: string, transport: TransportAdapter = this.transport): Promise<FlowPromptObservationResult[]> {
+    return this.prompts.reconcile(flowPromptId, transport);
+  }
+
+  async dispatchPromptObservationResults(
+    results: FlowPromptObservationResult[],
+    transport: TransportAdapter = this.transport
+  ): Promise<void> {
+    for (const result of results) {
+      if (result.handled && result.locked) {
+        await this.dispatchPromptLock(result.lock, transport);
+      }
+    }
+  }
+
+  async dispatchPromptLock(lock: FlowPromptLock, transport: TransportAdapter = this.transport): Promise<boolean> {
+    let handled = await this.advanceFlowFromPromptLock(lock, transport);
+    const handlers = this.promptHandlers.get(lock.purpose) ?? [];
+
+    for (const handler of handlers) {
+      const result = await handler(lock, transport);
+      if (result !== false) {
+        handled = true;
+      }
+    }
+
+    return handled;
   }
 
   async startFlow(input: {
@@ -51,7 +158,7 @@ export class FlowEngine {
     const session = await this.db.flowSession.create({ data });
 
     await this.replaceMenuOptions(session.id, step);
-    await this.sendStep(input.conversationChatId ?? input.message.chatId, step);
+    await this.sendStep(session, input.definition, step);
     return session.id;
   }
 
@@ -73,33 +180,35 @@ export class FlowEngine {
     }
 
     const state = parseFlowState(session.stateJson);
-    const resolution = resolveFlowStepInput(definition, state, input, message);
+    const step = definition.steps[state.currentStepId];
+    if (step?.kind === 'choice') {
+      const controlResolution = resolveChoiceControlInput(definition, state, input);
+      if (controlResolution) {
+        await this.applyFlowResolution(session, definition, controlResolution);
+        return;
+      }
 
-    if (resolution.status === 'continue') {
-      await this.db.flowSession.update({
-        where: { id: session.id },
-        data: {
-          stateJson: resolution.state as unknown as Prisma.InputJsonValue
-        }
+      const result = await this.observePlainReply({
+        chatId: message.chatId,
+        voterWid: message.senderWid,
+        body: input,
+        fromMe: message.fromMe,
+        transport: this.transport
       });
-      await this.replaceMenuOptions(session.id, resolution.nextStep);
-      await this.transport.sendText(message.chatId, resolution.reply);
+      if (result.handled) {
+        if (result.locked) {
+          await this.dispatchPromptLock(result.lock, this.transport);
+        }
+        return;
+      }
+
+      await this.transport.sendText(message.chatId, renderStepPrompt(step));
       return;
     }
 
-    await this.db.flowSession.update({
-      where: { id: session.id },
-      data: {
-        status:
-          resolution.status === 'cancelled'
-            ? FlowSessionStatus.CANCELLED
-            : resolution.status === 'complete'
-              ? FlowSessionStatus.COMPLETED
-              : FlowSessionStatus.ACTIVE,
-        stateJson: resolution.state as unknown as Prisma.InputJsonValue
-      }
-    });
-    await this.transport.sendText(message.chatId, resolution.reply);
+    const resolution = resolveFlowStepInput(definition, state, input, message);
+
+    await this.applyFlowResolution(session, definition, resolution);
   }
 
   private async findActiveSession(message: NormalizedMessage) {
@@ -125,6 +234,54 @@ export class FlowEngine {
     return session;
   }
 
+  private async advanceFlowFromPromptLock(
+    lock: FlowPromptLock,
+    _transport: TransportAdapter
+  ): Promise<boolean> {
+    if (!lock.flowSessionId || !lock.stepId) {
+      return false;
+    }
+
+    const session = await this.db.flowSession.findUnique({
+      where: { id: lock.flowSessionId }
+    });
+    if (!session || session.status !== FlowSessionStatus.ACTIVE) {
+      return false;
+    }
+    if (session.expiresAt < new Date()) {
+      await this.db.flowSession.update({
+        where: { id: session.id },
+        data: { status: FlowSessionStatus.EXPIRED }
+      });
+      await this.transport.sendText(session.chatId, 'Flow expired. Start again when ready.');
+      return true;
+    }
+
+    const definition = this.definitions.get(session.flowType);
+    if (!definition) {
+      await this.transport.sendText(session.chatId, 'Flow definition is not loaded. Try again later.');
+      return true;
+    }
+
+    const state = parseFlowState(session.stateJson);
+    if (state.currentStepId !== lock.stepId) {
+      return false;
+    }
+
+    const step = definition.steps[lock.stepId];
+    if (!step || step.kind !== 'choice') {
+      return false;
+    }
+
+    const values = lock.selectedOptions.flatMap((option) => {
+      const value = step.options?.[option.number - 1]?.value;
+      return value === undefined ? [] : [value];
+    });
+    const resolution = recordStepAndAdvance(definition, state, step, values);
+    await this.applyFlowResolution(session, definition, resolution);
+    return true;
+  }
+
   private async replaceMenuOptions(flowSessionId: string, step: FlowStep): Promise<void> {
     await this.db.menuOption.deleteMany({ where: { flowSessionId } });
     if (!step.options?.length) {
@@ -140,16 +297,67 @@ export class FlowEngine {
     });
   }
 
-  private async sendStep(chatId: string, step: FlowStep): Promise<void> {
-    if (step.kind === 'poll_menu' && step.options?.length) {
-      await this.transport.sendPoll(
-        chatId,
-        step.prompt,
-        step.options.map((option) => option.label),
-        { allowMultipleAnswers: (step.maxSelections ?? 1) > 1 }
-      );
+  private async applyFlowResolution(
+    session: { id: string; chatId: string; identityId: string; expiresAt: Date },
+    definition: FlowDefinition,
+    resolution: FlowInputResolution
+  ): Promise<void> {
+    if (resolution.status === 'continue') {
+      await this.db.flowSession.update({
+        where: { id: session.id },
+        data: {
+          stateJson: resolution.state as unknown as Prisma.InputJsonValue
+        }
+      });
+      await this.replaceMenuOptions(session.id, resolution.nextStep);
+      await this.sendStep(session, definition, resolution.nextStep);
+      return;
     }
-    await this.transport.sendText(chatId, renderStepPrompt(step));
+
+    await this.db.flowSession.update({
+      where: { id: session.id },
+      data: {
+        status:
+          resolution.status === 'cancelled'
+            ? FlowSessionStatus.CANCELLED
+            : resolution.status === 'complete'
+              ? FlowSessionStatus.COMPLETED
+              : FlowSessionStatus.ACTIVE,
+        stateJson: resolution.state as unknown as Prisma.InputJsonValue
+      }
+    });
+    await this.transport.sendText(session.chatId, resolution.reply);
+  }
+
+  private async sendStep(
+    session: { id: string; chatId: string; identityId: string; expiresAt: Date },
+    definition: FlowDefinition,
+    step: FlowStep
+  ): Promise<void> {
+    if (step.kind === 'choice') {
+      await this.promptChoice({
+        purpose: flowStepPromptPurpose(definition.flowType, step.id),
+        flowSessionId: session.id,
+        stepId: step.id,
+        subjectType: 'FlowSession',
+        subjectId: session.id,
+        question: step.prompt,
+        options: (step.options ?? []).map((option, index) => ({
+          id: `option-${index + 1}`,
+          label: option.label
+        })),
+        recipientWids: [session.chatId],
+        eligibleVoterWids: [session.identityId],
+        selectionRule: (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
+        minSelections: step.minSelections,
+        maxSelections: step.maxSelections,
+        presentation: step.presentation,
+        expiresAt: session.expiresAt
+      }, this.transport);
+      return;
+    }
+
+    await this.transport.sendText(session.chatId, renderStepPrompt(step));
   }
 }
 
@@ -189,7 +397,7 @@ export function resolveFlowStepInput(
     return continueToStep(definition, nextState, previousStepId);
   }
 
-  if (step.kind === 'menu' || step.kind === 'poll_menu') {
+  if (step.kind === 'choice') {
     const options = step.options ?? [];
     const parsed = parseNumberedChoices(normalized, {
       optionCount: options.length,
@@ -221,6 +429,31 @@ export function resolveFlowStepInput(
   }
 
   return recordStepAndAdvance(definition, state, step, normalized);
+}
+
+function resolveChoiceControlInput(
+  definition: FlowDefinition,
+  state: FlowState,
+  input: string
+): FlowInputResolution | undefined {
+  const normalized = input.trim().toLowerCase();
+  if (normalized === 'cancel') {
+    return { status: 'cancelled', state, reply: 'Flow cancelled.' };
+  }
+  if (normalized !== 'back') {
+    return undefined;
+  }
+
+  const previousStepId = state.history.at(-1);
+  if (!previousStepId) {
+    return { status: 'error', state, reply: 'Already at the first step.' };
+  }
+  const nextState = {
+    ...state,
+    currentStepId: previousStepId,
+    history: state.history.slice(0, -1)
+  };
+  return continueToStep(definition, nextState, previousStepId);
 }
 
 function recordStepAndAdvance(
@@ -265,6 +498,10 @@ function parseFlowState(value: unknown): FlowState {
     history: Array.isArray(state.history) ? state.history.map(String) : [],
     data: typeof state.data === 'object' && state.data !== null ? (state.data as Record<string, unknown>) : {}
   };
+}
+
+function flowStepPromptPurpose(flowType: string, stepId: string): string {
+  return `flow.${flowType}.${stepId}`;
 }
 
 function assertContext(definition: FlowDefinition, message: NormalizedMessage): void {

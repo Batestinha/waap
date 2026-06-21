@@ -1,7 +1,6 @@
 import { PollSelectionRule } from '@prisma/client';
 import type { CommandRouter } from '../router/commandRouter';
-import type { DecisionPollManager } from '../../platform/decisionPolls/decisionPollManager';
-import type { DecisionPollLockHandler } from '../../platform/decisionPolls/decisionPollLockDispatcher';
+import type { FlowEngine, FlowPromptLockHandler } from '../flows/flowEngine';
 import { UserLabelService } from '../../platform/identity/userLabel';
 import { actorIdentityWids, type MessageActor } from '../../platform/identity/messageActor';
 import type { TranslateFn } from '../../platform/i18n';
@@ -10,8 +9,8 @@ import { OWNER_ONBOARDING_DECISION_PURPOSE, type OwnerManager } from '../../plat
 export function registerOwnerCommands(
   router: CommandRouter,
   ownerManager: OwnerManager,
-  decisionPolls: DecisionPollManager,
-  onDecisionPollLock: DecisionPollLockHandler
+  flowEngine: FlowEngine,
+  onFlowPromptLock: FlowPromptLockHandler
 ): void {
   const userLabels = new UserLabelService();
   const ownerDecisionPrincipals = ['bound_owner', 'active_subowner'] as const;
@@ -65,13 +64,13 @@ export function registerOwnerCommands(
       displayName: message.senderDisplayName,
       transport
     });
-    const pollQuestion = buildOwnerDecisionPollQuestion({
+    const pollQuestion = buildOwnerFlowPromptQuestion({
       requesterLabel,
       requesterWid: message.senderWid,
       sessionId: session.sessionId,
       t
     });
-    await decisionPolls.prompt({
+    await flowEngine.promptChoice({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectType: 'OwnerOtpSession',
       subjectId: session.sessionId,
@@ -111,7 +110,7 @@ export function registerOwnerCommands(
     if (!sessionId) {
       return { handled: true, text: t('core.owner.usageAccept') };
     }
-    const result = await decisionPolls.lockBySubject({
+    const result = await flowEngine.lockPromptBySubject({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectId: sessionId,
       voterWid: message.senderWid,
@@ -126,7 +125,7 @@ export function registerOwnerCommands(
     if (!result.locked) {
       return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision') };
     }
-    await onDecisionPollLock(result.lock, transport);
+    await onFlowPromptLock(result.lock, transport);
     return { handled: true, text: t('core.owner.approved') };
   });
 
@@ -150,7 +149,7 @@ export function registerOwnerCommands(
     if (!sessionId) {
       return { handled: true, text: t('core.owner.usageRefuse') };
     }
-    const result = await decisionPolls.lockBySubject({
+    const result = await flowEngine.lockPromptBySubject({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectId: sessionId,
       voterWid: message.senderWid,
@@ -165,7 +164,7 @@ export function registerOwnerCommands(
     if (!result.locked) {
       return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision') };
     }
-    await onDecisionPollLock(result.lock, transport);
+    await onFlowPromptLock(result.lock, transport);
     return { handled: true, text: t('core.owner.refused') };
   });
 
@@ -189,7 +188,7 @@ export function registerOwnerCommands(
     if (!sessionId) {
       return { handled: true, text: t('core.owner.usageBlock') };
     }
-    const result = await decisionPolls.lockBySubject({
+    const result = await flowEngine.lockPromptBySubject({
       purpose: OWNER_ONBOARDING_DECISION_PURPOSE,
       subjectId: sessionId,
       voterWid: message.senderWid,
@@ -204,7 +203,7 @@ export function registerOwnerCommands(
     if (!result.locked) {
       return { handled: true, text: t('core.owner.requestNoLongerAwaitingDecision') };
     }
-    await onDecisionPollLock(result.lock, transport);
+    await onFlowPromptLock(result.lock, transport);
     return { handled: true, text: t('core.owner.blocked') };
   });
 
@@ -279,7 +278,7 @@ export function registerOwnerCommands(
 
 }
 
-export function buildOwnerDecisionPollQuestion(input: {
+export function buildOwnerFlowPromptQuestion(input: {
   requesterLabel: string;
   requesterWid: string;
   sessionId: string;

@@ -13,6 +13,7 @@ import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { registerHelpCommand } from '../../adminBot/router/help';
 import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
+import { FlowEngine } from '../../adminBot/flows/flowEngine';
 import { OwnerManager } from '../governance/owners/ownerManager';
 import { SubownerManager } from '../governance/subowners/subownerManager';
 import { registerSubownerCommands } from '../../adminBot/commands/subownerCommands';
@@ -35,7 +36,6 @@ import { I18nService, registerLanguageCommands } from '../i18n';
 import type { LanguagePackScope, LocalePreferenceSubjectKind } from '../i18n';
 import { BotSettingsService } from '../settings';
 import { ChatArchiveService } from '../chatArchive';
-import { DecisionPollManager } from '../decisionPolls/decisionPollManager';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { RuntimeConfigService } from '../config/configModel';
 import type { OperatorConsoleCommandSummary, OperatorConsoleCommandSurfaceStatus, OperatorConsoleDatabaseStatus, OperatorConsoleOverview } from './types';
@@ -970,10 +970,10 @@ export class OperatorConsoleOperationsService {
       new PrismaAuditLogger(this.db),
       pluginManagerOptionsFromConfig(this.config)
     );
-    const decisionPollManager = new DecisionPollManager();
+    const flowEngine = new FlowEngine({} as TransportAdapter, this.db);
 
     registerHelpCommand(router, { db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID });
-    registerOwnerCommands(router, ownerManager, decisionPollManager, async () => false);
+    registerOwnerCommands(router, ownerManager, flowEngine, async () => false);
     registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_INSTANCE_ID));
     registerAccountCommands(router, new AccountManager(this.db, this.config.BOT_INSTANCE_ID));
     registerPermissionCommands(router, permissionManager);

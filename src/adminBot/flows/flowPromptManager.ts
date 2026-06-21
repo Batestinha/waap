@@ -1,95 +1,105 @@
 import {
-  DecisionPollStatus,
+  FlowPromptStatus,
   PollSelectionRule,
   Prisma,
-  type DecisionPoll,
-  type DecisionPollMessage,
+  type FlowPrompt,
+  type FlowPromptMessage,
   type PrismaClient
 } from '@prisma/client';
-import { prisma } from '../db/prisma';
-import type { AuditLogger } from '../audit/auditLog';
-import { PrismaAuditLogger } from '../audit/auditLog';
-import type { PollVoteUpdate, TransportAdapter } from '../transport/transportTypes';
-import { enqueueJob, type BotJobQueue } from '../jobs/queue';
-import { UserLabelService, userRef } from '../identity/userLabel';
-import { resolveActorAliases } from '../identity/messageActor';
+import { prisma } from '../../platform/db/prisma';
+import type { AuditLogger } from '../../platform/audit/auditLog';
+import { PrismaAuditLogger } from '../../platform/audit/auditLog';
+import type { PollVoteUpdate, TransportAdapter } from '../../platform/transport/transportTypes';
+import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
+import { UserLabelService, userRef } from '../../platform/identity/userLabel';
+import { resolveActorAliases } from '../../platform/identity/messageActor';
 
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
 const CONTINUATION_POLL_TITLE = '⬇️';
-export const DECISION_POLL_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
-const DECISION_POLL_MESSAGE_KIND_POLL = 'poll';
-const DECISION_POLL_MESSAGE_KIND_TEXT = 'text';
+export const FLOW_PROMPT_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
+const FLOW_PROMPT_MESSAGE_KIND_POLL = 'poll';
+const FLOW_PROMPT_MESSAGE_KIND_TEXT = 'text';
 
-export type DecisionPollOptionInput = string | {
+export type FlowPromptPresentation = 'auto' | 'poll' | 'text';
+
+export type FlowPromptOptionInput = string | {
   id: string;
   label: string;
 };
 
-export interface DecisionPollOption {
+export interface FlowPromptOption {
   id: string;
   label: string;
   number: number;
 }
 
-export interface DecisionPollPromptInput {
+export interface FlowPromptPromptInput {
   purpose: string;
+  flowSessionId?: string | undefined;
+  stepId?: string | undefined;
   subjectType?: string | undefined;
   subjectId?: string | undefined;
   question: string;
-  options: DecisionPollOptionInput[];
+  options: FlowPromptOptionInput[];
   recipientWids: string[];
   eligibleVoterWids?: string[] | undefined;
   selectionRule?: PollSelectionRule | undefined;
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
   maxOptionsPerPoll?: number | undefined;
+  presentation?: FlowPromptPresentation | undefined;
   expiresAt?: Date | undefined;
 }
 
-export interface DecisionPollPromptResult {
-  decisionPollId: string;
+export interface FlowPromptPromptResult {
+  flowPromptId: string;
   messageIds: string[];
 }
 
-export interface DecisionPollLock {
-  decisionPollId: string;
+export interface FlowPromptLock {
+  flowPromptId: string;
   purpose: string;
+  flowSessionId?: string | undefined;
+  stepId?: string | undefined;
   subjectType?: string | undefined;
   subjectId?: string | undefined;
   voterWid: string;
-  selectedOptions: DecisionPollOption[];
+  selectedOptions: FlowPromptOption[];
   selectionRule: PollSelectionRule;
 }
 
-export type DecisionPollObservationResult =
+export type FlowPromptObservationResult =
   | { handled: false }
   | { handled: true; locked: false; reason: 'already_closed' | 'expired' | 'ineligible_voter' | 'invalid_selection' | 'lost_race' }
-  | { handled: true; locked: true; lock: DecisionPollLock };
+  | { handled: true; locked: true; lock: FlowPromptLock };
 
-type DecisionPollWithMessages = DecisionPoll & {
-  messages: DecisionPollMessage[];
+type FlowPromptWithMessages = FlowPrompt & {
+  messages: FlowPromptMessage[];
 };
 
-type DecisionPollMessageWithPoll = DecisionPollMessage & {
-  decisionPoll: DecisionPoll;
+type FlowPromptMessageWithPoll = FlowPromptMessage & {
+  flowPrompt: FlowPrompt;
 };
 
-interface NormalizedDecisionPollPromptInput {
+interface NormalizedFlowPromptPromptInput {
   purpose: string;
+  flowSessionId?: string | undefined;
+  stepId?: string | undefined;
   subjectType?: string | undefined;
   subjectId?: string | undefined;
   question: string;
-  options: DecisionPollOption[];
+  options: FlowPromptOption[];
   recipientWids: string[];
   eligibleVoterWids: string[];
   selectionRule: PollSelectionRule;
   minSelections: number;
   maxSelections: number;
   maxOptionsPerPoll: number;
+  presentation: FlowPromptPresentation;
   expiresAt?: Date | undefined;
 }
 
-export class DecisionPollManager {
+export class FlowPromptManager {
   private readonly userLabels: UserLabelService;
 
   constructor(
@@ -100,11 +110,13 @@ export class DecisionPollManager {
     this.userLabels = new UserLabelService(db);
   }
 
-  async prompt(input: DecisionPollPromptInput, transport: TransportAdapter): Promise<DecisionPollPromptResult> {
+  async prompt(input: FlowPromptPromptInput, transport: TransportAdapter): Promise<FlowPromptPromptResult> {
     const normalized = normalizePromptInput(input);
-    const decisionPoll = await this.db.decisionPoll.create({
+    const flowPrompt = await this.db.flowPrompt.create({
       data: {
         purpose: normalized.purpose,
+        ...(normalized.flowSessionId ? { flowSessionId: normalized.flowSessionId } : {}),
+        ...(normalized.stepId ? { stepId: normalized.stepId } : {}),
         question: normalized.question,
         optionsJson: normalized.options as unknown as Prisma.InputJsonValue,
         eligibleVoterWidsJson: normalized.eligibleVoterWids as unknown as Prisma.InputJsonValue,
@@ -121,20 +133,20 @@ export class DecisionPollManager {
     const pollMessageIds: string[] = [];
     const optionChunks = chunkOptions(normalized.options, normalized.maxOptionsPerPoll);
     const pollContent = await transport.validatePollContent(normalized.question, normalized.options.map(renderPollOption));
-    const promptRequiresText = !pollContent.titleFits;
-    const entriesRequireText = !pollContent.optionsFit;
+    const promptRequiresText = normalized.presentation === 'text' || !pollContent.titleFits;
+    const entriesRequireText = normalized.presentation === 'text' || !pollContent.optionsFit;
     for (const recipientWid of normalized.recipientWids) {
       const useTextEntries = entriesRequireText;
       if (promptRequiresText || useTextEntries) {
         const sent = await transport.sendText(recipientWid, normalized.question);
         if (sent.messageId) {
           messageIds.push(sent.messageId);
-          await this.db.decisionPollMessage.create({
+          await this.db.flowPromptMessage.create({
             data: {
-              decisionPollId: decisionPoll.id,
+              flowPromptId: flowPrompt.id,
               chatId: recipientWid,
               pollWaMsgId: sent.messageId,
-              messageKind: DECISION_POLL_MESSAGE_KIND_TEXT
+              messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT
             }
           });
         }
@@ -143,12 +155,12 @@ export class DecisionPollManager {
         const sent = await transport.sendText(recipientWid, renderNumberedEntries(normalized.options));
         if (sent.messageId) {
           messageIds.push(sent.messageId);
-          await this.db.decisionPollMessage.create({
+          await this.db.flowPromptMessage.create({
             data: {
-              decisionPollId: decisionPoll.id,
+              flowPromptId: flowPrompt.id,
               chatId: recipientWid,
               pollWaMsgId: sent.messageId,
-              messageKind: DECISION_POLL_MESSAGE_KIND_TEXT
+              messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT
             }
           });
         }
@@ -166,24 +178,24 @@ export class DecisionPollManager {
         }
         messageIds.push(sent.messageId);
         pollMessageIds.push(sent.messageId);
-        await this.db.decisionPollMessage.create({
+        await this.db.flowPromptMessage.create({
           data: {
-            decisionPollId: decisionPoll.id,
+            flowPromptId: flowPrompt.id,
             chatId: recipientWid,
             pollWaMsgId: sent.messageId,
-            messageKind: DECISION_POLL_MESSAGE_KIND_POLL
+            messageKind: FLOW_PROMPT_MESSAGE_KIND_POLL
           }
         });
       }
     }
     if (pollMessageIds.length > 0) {
-      await scheduleDecisionPollReconciliationJobs(this.queue, decisionPoll.id, normalized.expiresAt);
+      await scheduleFlowPromptReconciliationJobs(this.queue, flowPrompt.id, normalized.expiresAt);
     }
 
     await this.audit.record({
-      action: 'decision_poll.created',
+      action: 'flow_prompt.created',
       targetJson: {
-        decisionPollId: decisionPoll.id,
+        flowPromptId: flowPrompt.id,
         purpose: normalized.purpose,
         subjectId: normalized.subjectId
       },
@@ -192,22 +204,23 @@ export class DecisionPollManager {
         minSelections: normalized.minSelections,
         maxSelections: normalized.maxSelections,
         maxOptionsPerPoll: normalized.maxOptionsPerPoll,
+        presentation: normalized.presentation,
         messageIds
       }
     });
 
-    return { decisionPollId: decisionPoll.id, messageIds };
+    return { flowPromptId: flowPrompt.id, messageIds };
   }
 
   async observeVote(
     vote: PollVoteUpdate,
     transport?: TransportAdapter,
     source = 'event'
-  ): Promise<DecisionPollObservationResult> {
-    const message = await this.db.decisionPollMessage.findUnique({
+  ): Promise<FlowPromptObservationResult> {
+    const message = await this.db.flowPromptMessage.findUnique({
       where: { pollWaMsgId: vote.pollWaMsgId },
-      include: { decisionPoll: true }
-    }) as DecisionPollMessageWithPoll | null;
+      include: { flowPrompt: true }
+    }) as FlowPromptMessageWithPoll | null;
     if (!message) {
       return { handled: false };
     }
@@ -220,10 +233,10 @@ export class DecisionPollManager {
       transport
     });
     return this.consumeSelectionForVoterAliases({
-      decisionPoll: message.decisionPoll,
+      flowPrompt: message.flowPrompt,
       message,
       voterWids: voter.aliases,
-      selectedOptions: resolveSelectedOptions(message.decisionPoll, vote),
+      selectedOptions: resolveSelectedOptions(message.flowPrompt, vote),
       rawSelection: {
         ids: vote.selectedOptionIds,
         names: vote.selectedOptionNames,
@@ -242,28 +255,28 @@ export class DecisionPollManager {
     optionIds: string[];
     transport?: TransportAdapter | undefined;
     source?: string | undefined;
-  }): Promise<DecisionPollObservationResult> {
-    const decisionPoll = await this.db.decisionPoll.findFirst({
+  }): Promise<FlowPromptObservationResult> {
+    const flowPrompt = await this.db.flowPrompt.findFirst({
       where: {
         purpose: input.purpose,
         subjectId: input.subjectId,
-        status: DecisionPollStatus.OPEN
+        status: FlowPromptStatus.OPEN
       },
       orderBy: { createdAt: 'asc' },
       include: { messages: true }
-    }) as DecisionPollWithMessages | null;
-    if (!decisionPoll) {
+    }) as FlowPromptWithMessages | null;
+    if (!flowPrompt) {
       return { handled: false };
     }
 
-    const options = readOptions(decisionPoll);
+    const options = readOptions(flowPrompt);
     const selectedOptions = input.optionIds.flatMap((optionId) => {
       const option = options.find((row) => row.id === optionId);
       return option ? [option] : [];
     });
-    const message = decisionPoll.messages[0];
+    const message = flowPrompt.messages[0];
     return this.consumeSelectionForVoterAliases({
-      decisionPoll,
+      flowPrompt,
       message,
       voterWids: unique([input.voterWid, ...(input.voterWids ?? [])]),
       selectedOptions,
@@ -277,15 +290,15 @@ export class DecisionPollManager {
     });
   }
 
-  async reconcile(decisionPollId: string, transport: TransportAdapter): Promise<DecisionPollObservationResult[]> {
-    const messages = await this.db.decisionPollMessage.findMany({
+  async reconcile(flowPromptId: string, transport: TransportAdapter): Promise<FlowPromptObservationResult[]> {
+    const messages = await this.db.flowPromptMessage.findMany({
       where: {
-        decisionPollId,
-        messageKind: DECISION_POLL_MESSAGE_KIND_POLL
+        flowPromptId,
+        messageKind: FLOW_PROMPT_MESSAGE_KIND_POLL
       },
       orderBy: { createdAt: 'asc' }
     });
-    const results: DecisionPollObservationResult[] = [];
+    const results: FlowPromptObservationResult[] = [];
     for (const message of messages) {
       const votes = await transport.getPollVotes(message.pollWaMsgId);
       for (const vote of votes) {
@@ -301,18 +314,18 @@ export class DecisionPollManager {
     body: string;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
-  }): Promise<DecisionPollObservationResult> {
-    const message = await this.db.decisionPollMessage.findUnique({
+  }): Promise<FlowPromptObservationResult> {
+    const message = await this.db.flowPromptMessage.findUnique({
       where: { pollWaMsgId: input.quotedMessageId },
-      include: { decisionPoll: true }
-    }) as DecisionPollMessageWithPoll | null;
+      include: { flowPrompt: true }
+    }) as FlowPromptMessageWithPoll | null;
     if (!message) {
       return { handled: false };
     }
-    const options = readOptions(message.decisionPoll);
-    const selectedOptions = parseDecisionReply(input.body, options);
+    const options = readOptions(message.flowPrompt);
+    const selectedOptions = parseFlowPromptReply(input.body, options);
     return this.consumeSelectionForVoterAliases({
-      decisionPoll: message.decisionPoll,
+      flowPrompt: message.flowPrompt,
       message,
       voterWids: await this.resolveVoterWids(input),
       selectedOptions,
@@ -332,36 +345,36 @@ export class DecisionPollManager {
     body: string;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
-  }): Promise<DecisionPollObservationResult> {
-    if (!isDecisionReplyBody(input.body)) {
+  }): Promise<FlowPromptObservationResult> {
+    if (!isFlowPromptReplyBody(input.body)) {
       return { handled: false };
     }
 
     const chatIds = await this.resolvePlainReplyChatIds(input);
-    const messages = await this.db.decisionPollMessage.findMany({
+    const messages = await this.db.flowPromptMessage.findMany({
       where: {
         chatId: { in: chatIds },
-        decisionPoll: {
-          status: DecisionPollStatus.OPEN,
+        flowPrompt: {
+          status: FlowPromptStatus.OPEN,
           OR: [
             { expiresAt: null },
             { expiresAt: { gt: new Date() } }
           ]
         }
       },
-      include: { decisionPoll: true },
+      include: { flowPrompt: true },
       orderBy: { createdAt: 'desc' },
       take: 20
-    }) as DecisionPollMessageWithPoll[];
-    const seenDecisionPollIds = new Set<string>();
+    }) as FlowPromptMessageWithPoll[];
+    const seenFlowPromptIds = new Set<string>();
     for (const message of messages) {
-      if (seenDecisionPollIds.has(message.decisionPoll.id)) {
+      if (seenFlowPromptIds.has(message.flowPrompt.id)) {
         continue;
       }
-      seenDecisionPollIds.add(message.decisionPoll.id);
-      const selectedOptions = parseDecisionReply(input.body, readOptions(message.decisionPoll));
+      seenFlowPromptIds.add(message.flowPrompt.id);
+      const selectedOptions = parseFlowPromptReply(input.body, readOptions(message.flowPrompt));
       return this.consumeSelectionForVoterAliases({
-        decisionPoll: message.decisionPoll,
+        flowPrompt: message.flowPrompt,
         message,
         voterWids: await this.resolveVoterWids(input),
         selectedOptions,
@@ -408,10 +421,10 @@ export class DecisionPollManager {
   }
 
   private consumeSelectionForVoterAliases(input: {
-    decisionPoll: DecisionPoll;
-    message?: DecisionPollMessage | undefined;
+    flowPrompt: FlowPrompt;
+    message?: FlowPromptMessage | undefined;
     voterWids: string[];
-    selectedOptions: DecisionPollOption[];
+    selectedOptions: FlowPromptOption[];
     rawSelection: {
       ids: string[];
       names: string[];
@@ -419,8 +432,8 @@ export class DecisionPollManager {
     };
     source: string;
     transport?: TransportAdapter | undefined;
-  }): Promise<DecisionPollObservationResult> {
-    const voterWid = input.voterWids.find((wid) => isEligibleVoter(input.decisionPoll, wid)) ?? input.voterWids[0] ?? '';
+  }): Promise<FlowPromptObservationResult> {
+    const voterWid = input.voterWids.find((wid) => isEligibleVoter(input.flowPrompt, wid)) ?? input.voterWids[0] ?? '';
     return this.consumeSelection({
       ...input,
       voterWid
@@ -428,10 +441,10 @@ export class DecisionPollManager {
   }
 
   private async consumeSelection(input: {
-    decisionPoll: DecisionPoll;
-    message?: DecisionPollMessage | undefined;
+    flowPrompt: FlowPrompt;
+    message?: FlowPromptMessage | undefined;
     voterWid: string;
-    selectedOptions: DecisionPollOption[];
+    selectedOptions: FlowPromptOption[];
     rawSelection: {
       ids: string[];
       names: string[];
@@ -439,33 +452,33 @@ export class DecisionPollManager {
     };
     source: string;
     transport?: TransportAdapter | undefined;
-  }): Promise<DecisionPollObservationResult> {
-    if (input.decisionPoll.status !== DecisionPollStatus.OPEN) {
+  }): Promise<FlowPromptObservationResult> {
+    if (input.flowPrompt.status !== FlowPromptStatus.OPEN) {
       return { handled: true, locked: false, reason: 'already_closed' };
     }
-    if (input.decisionPoll.expiresAt && input.decisionPoll.expiresAt < new Date()) {
-      await this.db.decisionPoll.updateMany({
-        where: { id: input.decisionPoll.id, status: DecisionPollStatus.OPEN },
-        data: { status: DecisionPollStatus.EXPIRED }
+    if (input.flowPrompt.expiresAt && input.flowPrompt.expiresAt < new Date()) {
+      await this.db.flowPrompt.updateMany({
+        where: { id: input.flowPrompt.id, status: FlowPromptStatus.OPEN },
+        data: { status: FlowPromptStatus.EXPIRED }
       });
       return { handled: true, locked: false, reason: 'expired' };
     }
-    if (!isEligibleVoter(input.decisionPoll, input.voterWid)) {
+    if (!isEligibleVoter(input.flowPrompt, input.voterWid)) {
       return { handled: true, locked: false, reason: 'ineligible_voter' };
     }
 
     await this.recordVote(input);
-    const selectedOptions = await this.aggregateSelectedOptions(input.decisionPoll.id, input.voterWid, readOptions(input.decisionPoll));
-    if (!isSelectionValid(input.decisionPoll, selectedOptions.length)) {
+    const selectedOptions = await this.aggregateSelectedOptions(input.flowPrompt.id, input.voterWid, readOptions(input.flowPrompt));
+    if (!isSelectionValid(input.flowPrompt, selectedOptions.length)) {
       return { handled: true, locked: false, reason: 'invalid_selection' };
     }
 
     const selectedOptionIds = selectedOptions.map((option) => option.id);
     const selectedOptionLabels = selectedOptions.map((option) => option.label);
-    const locked = await this.db.decisionPoll.updateMany({
-      where: { id: input.decisionPoll.id, status: DecisionPollStatus.OPEN },
+    const locked = await this.db.flowPrompt.updateMany({
+      where: { id: input.flowPrompt.id, status: FlowPromptStatus.OPEN },
       data: {
-        status: DecisionPollStatus.LOCKED,
+        status: FlowPromptStatus.LOCKED,
         lockedByWid: input.voterWid,
         lockedAt: new Date(),
         lockedOptionIdsJson: selectedOptionIds as unknown as Prisma.InputJsonValue,
@@ -476,16 +489,16 @@ export class DecisionPollManager {
       return { handled: true, locked: false, reason: 'lost_race' };
     }
 
-    const persisted = await this.db.decisionPoll.findUnique({
-      where: { id: input.decisionPoll.id },
+    const persisted = await this.db.flowPrompt.findUnique({
+      where: { id: input.flowPrompt.id },
       include: { messages: true }
-    }) as DecisionPollWithMessages | null;
-    const lock = buildLock(persisted ?? { ...input.decisionPoll, messages: input.message ? [input.message] : [] }, input.voterWid, selectedOptions);
+    }) as FlowPromptWithMessages | null;
+    const lock = buildLock(persisted ?? { ...input.flowPrompt, messages: input.message ? [input.message] : [] }, input.voterWid, selectedOptions);
     await this.announceLock(persisted?.messages ?? (input.message ? [input.message] : []), lock, input.transport, input.message);
     await this.audit.record({
-      action: 'decision_poll.locked',
+      action: 'flow_prompt.locked',
       targetJson: {
-        decisionPollId: lock.decisionPollId,
+        flowPromptId: lock.flowPromptId,
         purpose: lock.purpose,
         subjectId: lock.subjectId
       },
@@ -500,10 +513,10 @@ export class DecisionPollManager {
   }
 
   private async recordVote(input: {
-    decisionPoll: DecisionPoll;
-    message?: DecisionPollMessage | undefined;
+    flowPrompt: FlowPrompt;
+    message?: FlowPromptMessage | undefined;
     voterWid: string;
-    selectedOptions: DecisionPollOption[];
+    selectedOptions: FlowPromptOption[];
     rawSelection: {
       ids: string[];
       names: string[];
@@ -512,8 +525,8 @@ export class DecisionPollManager {
     source: string;
   }): Promise<void> {
     const data = {
-      decisionPollId: input.decisionPoll.id,
-      ...(input.message ? { decisionPollMessageId: input.message.id } : {}),
+      flowPromptId: input.flowPrompt.id,
+      ...(input.message ? { flowPromptMessageId: input.message.id } : {}),
       voterWid: input.voterWid,
       selectedOptionIdsJson: input.selectedOptions.map((option) => option.id) as unknown as Prisma.InputJsonValue,
       selectedOptionNamesJson: input.selectedOptions.map((option) => option.label) as unknown as Prisma.InputJsonValue,
@@ -522,14 +535,14 @@ export class DecisionPollManager {
     };
 
     if (!input.message) {
-      await this.db.decisionPollVote.create({ data });
+      await this.db.flowPromptVote.create({ data });
       return;
     }
 
-    await this.db.decisionPollVote.upsert({
+    await this.db.flowPromptVote.upsert({
       where: {
-        decisionPollMessageId_voterWid: {
-          decisionPollMessageId: input.message.id,
+        flowPromptMessageId_voterWid: {
+          flowPromptMessageId: input.message.id,
           voterWid: input.voterWid
         }
       },
@@ -545,15 +558,15 @@ export class DecisionPollManager {
   }
 
   private async aggregateSelectedOptions(
-    decisionPollId: string,
+    flowPromptId: string,
     voterWid: string,
-    options: DecisionPollOption[]
-  ): Promise<DecisionPollOption[]> {
-    const votes = await this.db.decisionPollVote.findMany({
-      where: { decisionPollId, voterWid },
+    options: FlowPromptOption[]
+  ): Promise<FlowPromptOption[]> {
+    const votes = await this.db.flowPromptVote.findMany({
+      where: { flowPromptId, voterWid },
       orderBy: { observedAt: 'asc' }
     });
-    const selected = new Map<string, DecisionPollOption>();
+    const selected = new Map<string, FlowPromptOption>();
     for (const vote of votes) {
       const voteOptions = resolveSelectedOptionsFromRaw(options, {
         ids: readStringArray(vote.selectedOptionIdsJson),
@@ -568,10 +581,10 @@ export class DecisionPollManager {
   }
 
   private async announceLock(
-    messages: DecisionPollMessage[],
-    lock: DecisionPollLock,
+    messages: FlowPromptMessage[],
+    lock: FlowPromptLock,
     transport?: TransportAdapter | undefined,
-    lockedMessage?: DecisionPollMessage | undefined
+    lockedMessage?: FlowPromptMessage | undefined
   ): Promise<void> {
     if (!transport) {
       return;
@@ -583,18 +596,18 @@ export class DecisionPollManager {
   }
 }
 
-function normalizePromptInput(input: DecisionPollPromptInput): NormalizedDecisionPollPromptInput {
+function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromptPromptInput {
   const purpose = input.purpose.trim();
   const question = input.question.trim();
   const recipientWids = unique(input.recipientWids);
   if (!purpose) {
-    throw new Error('DecisionPoll purpose is required.');
+    throw new Error('FlowPrompt purpose is required.');
   }
   if (!question) {
-    throw new Error('DecisionPoll question is required.');
+    throw new Error('FlowPrompt question is required.');
   }
   if (recipientWids.length === 0) {
-    throw new Error('DecisionPoll requires at least one recipient.');
+    throw new Error('FlowPrompt requires at least one recipient.');
   }
 
   const options = normalizeOptions(input.options);
@@ -617,15 +630,18 @@ function normalizePromptInput(input: DecisionPollPromptInput): NormalizedDecisio
     minSelections,
     maxSelections,
     maxOptionsPerPoll,
+    presentation: input.presentation ?? 'auto',
+    ...(input.flowSessionId ? { flowSessionId: input.flowSessionId } : {}),
+    ...(input.stepId ? { stepId: input.stepId } : {}),
     ...(input.subjectType ? { subjectType: input.subjectType } : {}),
     ...(input.subjectId ? { subjectId: input.subjectId } : {}),
     ...(input.expiresAt ? { expiresAt: input.expiresAt } : {})
   };
 }
 
-function normalizeOptions(options: DecisionPollOptionInput[]): DecisionPollOption[] {
+function normalizeOptions(options: FlowPromptOptionInput[]): FlowPromptOption[] {
   if (options.length === 0) {
-    throw new Error('DecisionPoll requires at least one option.');
+    throw new Error('FlowPrompt requires at least one option.');
   }
   const seen = new Set<string>();
   return options.map((option, index) => {
@@ -634,10 +650,10 @@ function normalizeOptions(options: DecisionPollOptionInput[]): DecisionPollOptio
     const id = rawId.trim();
     const label = rawLabel.trim();
     if (!id || !label) {
-      throw new Error('DecisionPoll options require non-empty ids and labels.');
+      throw new Error('FlowPrompt options require non-empty ids and labels.');
     }
     if (seen.has(id)) {
-      throw new Error(`Duplicate DecisionPoll option id: ${id}`);
+      throw new Error(`Duplicate FlowPrompt option id: ${id}`);
     }
     seen.add(id);
     return { id, label, number: index + 1 };
@@ -652,10 +668,10 @@ function normalizeSelectionConstraints(input: {
 }): { minSelections: number; maxSelections: number } {
   if (input.selectionRule === PollSelectionRule.SINGLE) {
     if (input.minSelections !== undefined && input.minSelections !== 1) {
-      throw new Error('Single-choice DecisionPoll prompts require minSelections=1.');
+      throw new Error('Single-choice FlowPrompt prompts require minSelections=1.');
     }
     if (input.maxSelections !== undefined && input.maxSelections !== 1) {
-      throw new Error('Single-choice DecisionPoll prompts require maxSelections=1.');
+      throw new Error('Single-choice FlowPrompt prompts require maxSelections=1.');
     }
     return { minSelections: 1, maxSelections: 1 };
   }
@@ -663,10 +679,10 @@ function normalizeSelectionConstraints(input: {
   const minSelections = input.minSelections ?? 1;
   const maxSelections = input.maxSelections ?? input.optionCount;
   if (!Number.isSafeInteger(minSelections) || minSelections < 1) {
-    throw new Error('DecisionPoll minSelections must be a positive integer.');
+    throw new Error('FlowPrompt minSelections must be a positive integer.');
   }
   if (!Number.isSafeInteger(maxSelections) || maxSelections < minSelections || maxSelections > input.optionCount) {
-    throw new Error('DecisionPoll maxSelections must be between minSelections and the number of options.');
+    throw new Error('FlowPrompt maxSelections must be between minSelections and the number of options.');
   }
   return { minSelections, maxSelections };
 }
@@ -674,13 +690,13 @@ function normalizeSelectionConstraints(input: {
 function normalizeMaxOptionsPerPoll(value: number | undefined, optionCount: number): number {
   const requested = value ?? DEFAULT_MAX_OPTIONS_PER_POLL;
   if (!Number.isSafeInteger(requested) || requested < 1) {
-    throw new Error('DecisionPoll maxOptionsPerPoll must be a positive integer.');
+    throw new Error('FlowPrompt maxOptionsPerPoll must be a positive integer.');
   }
   return Math.min(requested, DEFAULT_MAX_OPTIONS_PER_POLL, optionCount);
 }
 
-function resolveSelectedOptions(decisionPoll: DecisionPoll, vote: PollVoteUpdate): DecisionPollOption[] {
-  const options = readOptions(decisionPoll);
+function resolveSelectedOptions(flowPrompt: FlowPrompt, vote: PollVoteUpdate): FlowPromptOption[] {
+  const options = readOptions(flowPrompt);
   return resolveSelectedOptionsFromRaw(options, {
     ids: vote.selectedOptionIds,
     names: vote.selectedOptionNames,
@@ -688,23 +704,23 @@ function resolveSelectedOptions(decisionPoll: DecisionPoll, vote: PollVoteUpdate
   });
 }
 
-function isSelectionValid(decisionPoll: DecisionPoll, selectionCount: number): boolean {
-  if (decisionPoll.selectionRule === PollSelectionRule.SINGLE) {
+function isSelectionValid(flowPrompt: FlowPrompt, selectionCount: number): boolean {
+  if (flowPrompt.selectionRule === PollSelectionRule.SINGLE) {
     return selectionCount === 1;
   }
-  return selectionCount >= decisionPoll.minSelections && selectionCount <= (decisionPoll.maxSelections ?? selectionCount);
+  return selectionCount >= flowPrompt.minSelections && selectionCount <= (flowPrompt.maxSelections ?? selectionCount);
 }
 
-function isEligibleVoter(decisionPoll: DecisionPoll, voterWid: string): boolean {
-  const eligible = decisionPoll.eligibleVoterWidsJson;
+function isEligibleVoter(flowPrompt: FlowPrompt, voterWid: string): boolean {
+  const eligible = flowPrompt.eligibleVoterWidsJson;
   if (!Array.isArray(eligible) || eligible.length === 0) {
     return true;
   }
   return eligible.includes(voterWid);
 }
 
-function readOptions(decisionPoll: Pick<DecisionPoll, 'optionsJson'>): DecisionPollOption[] {
-  const raw = decisionPoll.optionsJson;
+function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOption[] {
+  const raw = flowPrompt.optionsJson;
   if (!Array.isArray(raw)) {
     return [];
   }
@@ -722,14 +738,14 @@ function readOptions(decisionPoll: Pick<DecisionPoll, 'optionsJson'>): DecisionP
 }
 
 function resolveSelectedOptionsFromRaw(
-  options: DecisionPollOption[],
+  options: FlowPromptOption[],
   selection: {
     ids: string[];
     names: string[];
     numbers: number[];
   }
-): DecisionPollOption[] {
-  const selected = new Map<string, DecisionPollOption>();
+): FlowPromptOption[] {
+  const selected = new Map<string, FlowPromptOption>();
   for (const optionNumber of selection.numbers) {
     const option = options[optionNumber - 1];
     if (option) {
@@ -752,8 +768,8 @@ function resolveSelectedOptionsFromRaw(
   return [...selected.values()].sort((left, right) => left.number - right.number);
 }
 
-function parseDecisionReply(body: string, options: DecisionPollOption[]): DecisionPollOption[] {
-  if (!isDecisionReplyBody(body)) {
+function parseFlowPromptReply(body: string, options: FlowPromptOption[]): FlowPromptOption[] {
+  if (!isFlowPromptReplyBody(body)) {
     return [];
   }
   const numbers = body
@@ -767,7 +783,7 @@ function parseDecisionReply(body: string, options: DecisionPollOption[]): Decisi
   });
 }
 
-function isDecisionReplyBody(body: string): boolean {
+function isFlowPromptReplyBody(body: string): boolean {
   const token = String.raw`\d+[).]?`;
   const separator = String.raw`(?:\s*(?:[,;:/|\\+&]|\band\b|\be\b|\by\b)\s*|\s+)`;
   return new RegExp(String.raw`^\s*${token}(?:${separator}${token})*\s*$`, 'i').test(body);
@@ -782,31 +798,33 @@ function readNumberArray(value: unknown): number[] {
 }
 
 function buildLock(
-  decisionPoll: Pick<DecisionPoll, 'id' | 'purpose' | 'subjectType' | 'subjectId' | 'selectionRule'>,
+  flowPrompt: Pick<FlowPrompt, 'id' | 'purpose' | 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId' | 'selectionRule'>,
   voterWid: string,
-  selectedOptions: DecisionPollOption[]
-): DecisionPollLock {
+  selectedOptions: FlowPromptOption[]
+): FlowPromptLock {
   return {
-    decisionPollId: decisionPoll.id,
-    purpose: decisionPoll.purpose,
+    flowPromptId: flowPrompt.id,
+    purpose: flowPrompt.purpose,
     voterWid,
     selectedOptions,
-    selectionRule: decisionPoll.selectionRule,
-    ...(decisionPoll.subjectType ? { subjectType: decisionPoll.subjectType } : {}),
-    ...(decisionPoll.subjectId ? { subjectId: decisionPoll.subjectId } : {})
+    selectionRule: flowPrompt.selectionRule,
+    ...(flowPrompt.flowSessionId ? { flowSessionId: flowPrompt.flowSessionId } : {}),
+    ...(flowPrompt.stepId ? { stepId: flowPrompt.stepId } : {}),
+    ...(flowPrompt.subjectType ? { subjectType: flowPrompt.subjectType } : {}),
+    ...(flowPrompt.subjectId ? { subjectId: flowPrompt.subjectId } : {})
   };
 }
 
-function renderLockNotice(lock: DecisionPollLock) {
+function renderLockNotice(lock: FlowPromptLock) {
   const labels = lock.selectedOptions.map((option) => option.label).join(', ');
   return [userRef(lock.voterWid), ` chose '${labels}'.`];
 }
 
-function renderPollOption(option: DecisionPollOption): string {
+function renderPollOption(option: FlowPromptOption): string {
   return `${option.number}) ${option.label}`;
 }
 
-function renderNumberedEntries(options: DecisionPollOption[]): string {
+function renderNumberedEntries(options: FlowPromptOption[]): string {
   return options.map(renderPollOption).join('\n');
 }
 
@@ -814,16 +832,16 @@ function stripPollOptionNumber(name: string): string {
   return name.trim().replace(/^\d+[).:-]\s+/, '');
 }
 
-function chunkOptions(options: DecisionPollOption[], maxOptionsPerPoll: number): DecisionPollOption[][] {
-  const chunks: DecisionPollOption[][] = [];
+function chunkOptions(options: FlowPromptOption[], maxOptionsPerPoll: number): FlowPromptOption[][] {
+  const chunks: FlowPromptOption[][] = [];
   for (let index = 0; index < options.length; index += maxOptionsPerPoll) {
     chunks.push(options.slice(index, index + maxOptionsPerPoll));
   }
   return chunks;
 }
 
-function firstMessageByChat(messages: DecisionPollMessage[], preferred?: DecisionPollMessage | undefined): DecisionPollMessage[] {
-  const byChat = new Map<string, DecisionPollMessage>();
+function firstMessageByChat(messages: FlowPromptMessage[], preferred?: FlowPromptMessage | undefined): FlowPromptMessage[] {
+  const byChat = new Map<string, FlowPromptMessage>();
   if (preferred) {
     byChat.set(preferred.chatId, preferred);
   }
@@ -835,26 +853,26 @@ function firstMessageByChat(messages: DecisionPollMessage[], preferred?: Decisio
   return [...byChat.values()];
 }
 
-export async function scheduleDecisionPollReconciliationJobs(
+export async function scheduleFlowPromptReconciliationJobs(
   queue: BotJobQueue | undefined,
-  decisionPollId: string,
+  flowPromptId: string,
   expiresAt?: Date | undefined
 ): Promise<void> {
   if (!queue) {
     return;
   }
   const now = Date.now();
-  for (const [index, delay] of DECISION_POLL_RECONCILE_DELAYS_MS.entries()) {
+  for (const [index, delay] of FLOW_PROMPT_RECONCILE_DELAYS_MS.entries()) {
     if (expiresAt && now + delay >= expiresAt.getTime()) {
       continue;
     }
     await enqueueJob(
       queue,
-      'decisionPoll.reconcile',
-      { decisionPollId },
+      'flowPrompt.reconcile',
+      { flowPromptId },
       {
         delay,
-        jobId: `decisionPoll.reconcile:${decisionPollId}:${index}`
+        jobId: `flowPrompt.reconcile:${flowPromptId}:${index}`
       }
     );
   }

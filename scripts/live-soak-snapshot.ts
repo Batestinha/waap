@@ -23,7 +23,7 @@ async function main(): Promise<void> {
       waMessagesFromOthers: await db.waMessage.count({ where: { fromMe: false } }),
       groupRegistry: await db.groupRegistry.count(),
       scopeGroups: await db.scopeGroup.count(),
-      decisionPolls: await db.decisionPoll.count(),
+      flowPrompts: await db.flowPrompt.count(),
       jobRecords: await db.jobRecord.count()
     };
     console.log(JSON.stringify(result, null, 2));

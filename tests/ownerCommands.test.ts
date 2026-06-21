@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import {
-  buildOwnerDecisionPollQuestion,
+  buildOwnerFlowPromptQuestion,
   registerOwnerCommands
 } from '../src/adminBot/commands/ownerCommands';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
@@ -24,9 +24,9 @@ describe('owner manager commands', () => {
     expect(formatUserLabel('user@mock', 'user@mock')).toBe('user@mock');
   });
 
-  it('includes deterministic owner commands in the decision poll question', () => {
+  it('includes deterministic owner commands in the flow prompt question', () => {
     expect(
-      buildOwnerDecisionPollQuestion({
+      buildOwnerFlowPromptQuestion({
         requesterLabel: 'Saved Contact (351912345678@c.us)',
         requesterWid: '351912345678@c.us',
         sessionId: 'session-1',
@@ -43,13 +43,13 @@ describe('owner manager commands', () => {
     );
   });
 
-  it('routes deterministic owner decisions through the generic decision lock sink', async () => {
+  it('routes deterministic owner decisions through the generic flow prompt lock sink', async () => {
     const router = new CommandRouter({
       authorize: async () => ({ allowed: true })
     } as never);
     const transport = new MockTransportAdapter();
     const lock = {
-      decisionPollId: 'decision-poll-1',
+      flowPromptId: 'flow-prompt-1',
       purpose: 'owner.onboarding',
       subjectType: 'OwnerOtpSession',
       subjectId: 'session-1',
@@ -57,12 +57,12 @@ describe('owner manager commands', () => {
       selectedOptions: [{ id: 'approve', label: 'Approve', number: 1 }],
       selectionRule: PollSelectionRule.SINGLE
     };
-    const decisionPolls = {
-      lockBySubject: vi.fn().mockResolvedValue({ handled: true, locked: true, lock })
+    const flowEngine = {
+      lockPromptBySubject: vi.fn().mockResolvedValue({ handled: true, locked: true, lock })
     };
     const lockSink = vi.fn().mockResolvedValue(true);
 
-    registerOwnerCommands(router, {} as never, decisionPolls as never, lockSink);
+    registerOwnerCommands(router, {} as never, flowEngine as never, lockSink);
 
     const command = parseCommand('/om accept session-1');
     if (!command) {
@@ -74,7 +74,7 @@ describe('owner manager commands', () => {
       transport
     });
 
-    expect(decisionPolls.lockBySubject).toHaveBeenCalledWith({
+    expect(flowEngine.lockPromptBySubject).toHaveBeenCalledWith({
       purpose: 'owner.onboarding',
       subjectId: 'session-1',
       voterWid: 'owner@c.us',

@@ -13,8 +13,7 @@ import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecu
 import { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
-import { DecisionPollManager } from '../decisionPolls/decisionPollManager';
-import { DecisionPollLockDispatcher } from '../decisionPolls/decisionPollLockDispatcher';
+import { FlowEngine } from '../../adminBot/flows/flowEngine';
 import { GroupManager } from '../governance/groups/groupManager';
 import { ContactCacheService } from '../governance/authz/contactCache';
 import { PolicyEngine } from '../governance/authz/policyEngine';
@@ -53,8 +52,8 @@ async function main(): Promise<void> {
     pluginManagerOptionsFromConfig(config)
   );
   const pluginPolicy = new PolicyEngine(prisma, config.BOT_INSTANCE_ID);
-  const decisionPollLocks = new DecisionPollLockDispatcher();
   const queue = createJobQueue(config);
+  const flowEngine = new FlowEngine(transport, undefined, undefined, queue);
   const outbox = new OutboxService();
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
   const pluginEvents = new PluginEventDispatcher({
@@ -79,8 +78,8 @@ async function main(): Promise<void> {
   await pluginEvents.initialize();
   const startupRecovery = await recoverStartupJobs(queue);
   logger.info(startupRecovery, 'Startup job recovery completed');
-  decisionPollLocks.register(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
-    ownerManager.handleDecisionPollLock(lock, activeTransport)
+  flowEngine.registerPromptHandler(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
+    ownerManager.handleFlowPromptLock(lock, activeTransport)
   );
 
   await transport.start({
@@ -95,8 +94,7 @@ async function main(): Promise<void> {
   const worker = createBotJobWorker(config, {
     transport,
     outbox,
-    decisionPolls: new DecisionPollManager(),
-    decisionPollLocks,
+    flowEngine,
     groups: new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID),
     contacts: new ContactCacheService(),
     pluginEvents

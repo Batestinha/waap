@@ -69,7 +69,7 @@ enum PollSelectionRule {
   MULTIPLE
 }
 
-enum DecisionPollStatus {
+enum FlowPromptStatus {
   OPEN
   LOCKED
   CANCELLED
@@ -763,6 +763,7 @@ model FlowSession {
   updatedAt           DateTime          @updatedAt
   scope               Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
   menuOptions         MenuOption[]
+  prompts             FlowPrompt[]
 
   @@index([chatId, identityId, status])
   @@index([expiresAt])
@@ -871,62 +872,66 @@ model WaMessageMention {
   @@index([mentionedWid])
 }
 
-model DecisionPoll {
-  id                String               @id @default(cuid())
-  purpose           String
-  subjectType       String?
-  subjectId         String?
-  question          String
-  optionsJson       Json
+model FlowPrompt {
+  id                    String              @id @default(cuid())
+  flowSessionId         String?
+  stepId                String?
+  purpose               String
+  subjectType           String?
+  subjectId             String?
+  question              String
+  optionsJson           Json
   eligibleVoterWidsJson Json?
-  selectionRule     PollSelectionRule   @default(SINGLE)
-  minSelections     Int                 @default(1)
-  maxSelections     Int?
-  status            DecisionPollStatus   @default(OPEN)
-  expiresAt         DateTime?
-  lockedOptionIdsJson Json?
+  selectionRule         PollSelectionRule   @default(SINGLE)
+  minSelections         Int                 @default(1)
+  maxSelections         Int?
+  status                FlowPromptStatus    @default(OPEN)
+  expiresAt             DateTime?
+  lockedOptionIdsJson   Json?
   lockedOptionLabelsJson Json?
-  lockedByWid       String?
-  lockedAt          DateTime?
-  createdAt         DateTime             @default(now())
-  messages          DecisionPollMessage[]
-  votes             DecisionPollVote[]
+  lockedByWid           String?
+  lockedAt              DateTime?
+  createdAt             DateTime            @default(now())
+  flowSession           FlowSession?        @relation(fields: [flowSessionId], references: [id], onDelete: Cascade)
+  messages              FlowPromptMessage[]
+  votes                 FlowPromptVote[]
 
+  @@index([flowSessionId, stepId, status])
   @@index([purpose, subjectId, status])
   @@index([status, expiresAt])
 }
 
-model DecisionPollMessage {
-  id             String       @id @default(cuid())
-  decisionPollId String
-  chatId         String
-  pollWaMsgId    String       @unique
-  messageKind    String       @default("poll")
-  createdAt      DateTime     @default(now())
-  decisionPoll   DecisionPoll @relation(fields: [decisionPollId], references: [id], onDelete: Cascade)
-  votes          DecisionPollVote[]
+model FlowPromptMessage {
+  id           String      @id @default(cuid())
+  flowPromptId String
+  chatId       String
+  pollWaMsgId  String      @unique
+  messageKind  String      @default("poll")
+  createdAt    DateTime    @default(now())
+  flowPrompt   FlowPrompt  @relation(fields: [flowPromptId], references: [id], onDelete: Cascade)
+  votes        FlowPromptVote[]
 
-  @@index([decisionPollId])
+  @@index([flowPromptId])
   @@index([chatId])
   @@index([messageKind])
 }
 
-model DecisionPollVote {
-  id                         String               @id @default(cuid())
-  decisionPollId             String
-  decisionPollMessageId      String?
+model FlowPromptVote {
+  id                         String             @id @default(cuid())
+  flowPromptId               String
+  flowPromptMessageId        String?
   voterWid                   String
   selectedOptionIdsJson      Json
   selectedOptionNamesJson    Json
   selectedOptionNumbersJson  Json
-  source                     String               @default("event")
-  observedAt                 DateTime             @default(now())
-  decisionPoll               DecisionPoll         @relation(fields: [decisionPollId], references: [id], onDelete: Cascade)
-  decisionPollMessage        DecisionPollMessage? @relation(fields: [decisionPollMessageId], references: [id], onDelete: SetNull)
+  source                     String             @default("event")
+  observedAt                 DateTime           @default(now())
+  flowPrompt                 FlowPrompt         @relation(fields: [flowPromptId], references: [id], onDelete: Cascade)
+  flowPromptMessage          FlowPromptMessage? @relation(fields: [flowPromptMessageId], references: [id], onDelete: SetNull)
 
-  @@unique([decisionPollMessageId, voterWid])
-  @@index([decisionPollId, voterWid])
-  @@index([decisionPollMessageId])
+  @@unique([flowPromptMessageId, voterWid])
+  @@index([flowPromptId, voterWid])
+  @@index([flowPromptMessageId])
   @@index([voterWid])
 }
 

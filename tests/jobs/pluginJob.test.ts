@@ -55,8 +55,7 @@ describe('plugin jobs', () => {
       pluginEvents: pluginEvents as never,
       transport: {} as never,
       outbox: {} as never,
-      decisionPolls: {} as never,
-      decisionPollLocks: {} as never,
+      flowEngine: {} as never,
       groups: {} as never,
       contacts: {} as never
     });
@@ -90,8 +89,7 @@ describe('plugin jobs', () => {
     await processBotJob(job, {
       transport: transport as never,
       outbox: outbox as never,
-      decisionPolls: {} as never,
-      decisionPollLocks: {} as never,
+      flowEngine: {} as never,
       groups: {} as never,
       contacts: {} as never
     });
