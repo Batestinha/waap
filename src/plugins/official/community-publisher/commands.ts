@@ -247,7 +247,7 @@ function registerPollDraftCompletionHandler(
     return;
   }
 
-  context.flowEngine.registerPromptHandler(PUBLISHER_POLL_CONFIRM_PURPOSE, async (lock, transport) => {
+  context.flowEngine.registerPromptHandler(PUBLISHER_POLL_CONFIRM_PURPOSE, async (lock, activeTransport) => {
     if (!lock.flowSessionId) {
       return false;
     }
@@ -256,12 +256,12 @@ function registerPollDraftCompletionHandler(
       return false;
     }
     if (!publisherPollDraftWasConfirmed(lock)) {
-      await transport.sendText(snapshot.chatId, 'Poll draft cancelled.');
+      await activeTransport.sendText(snapshot.chatId, 'Poll draft cancelled.');
       return true;
     }
 
-    const result = await publishPollDraft({ runtime, snapshot, transport });
-    await transport.sendText(snapshot.chatId, result.text);
+    const result = await publishPollDraft({ runtime, snapshot, pollTransport: activeTransport });
+    await activeTransport.sendText(snapshot.chatId, result.text);
     return true;
   });
 }

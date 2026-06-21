@@ -251,6 +251,135 @@ describe('official.community-publisher', () => {
     });
   });
 
+  it('creates a temporary outing group and event for attending voters after the deadline', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    const record = outingPollRecord();
+    const createGroup = vi.fn(async () => ({
+      chatId: 'outing@g.us',
+      title: 'Outing 2026-07-15 - Beach',
+      participants: {}
+    }));
+    const registerManagedGroup = vi.fn(async () => undefined);
+    const hooks = createCommunityPublisherHooks({
+      ...runtimeContext({
+        pluginId: communityPublisherManifest.pluginId,
+        manifest: communityPublisherManifest,
+        dataStore
+      }),
+      pollVotesFor: vi.fn(async () => [
+        pollVote('one@c.us', [1]),
+        pollVote('two@c.us', [2]),
+        pollVote('three@c.us', [1])
+      ]),
+      botCapabilitiesFor: vi.fn(async () => capabilities()),
+      communityGroupWidForScope: vi.fn(async () => 'community@g.us'),
+      ensureChatArchivePolicyForScope: vi.fn(async () => ({ enabled: true, scopeIds: ['scope-1'] })),
+      createGroup,
+      registerManagedGroup
+    });
+    await savePublisherPoll(dataStore, record);
+
+    const actions = await hooks.onPluginJob?.({
+      pluginId: communityPublisherManifest.pluginId,
+      scopeId: 'scope-1',
+      groupWid: 'community@g.us',
+      receivedAt: new Date(),
+      jobName: 'community-publisher.poll.close',
+      payload: { pollId: record.id },
+      runAt: new Date('2026-07-01T18:00:00.000Z')
+    });
+
+    expect(createGroup).toHaveBeenCalledWith({
+      title: 'Outing 2026-07-15 - Beach',
+      participantWids: ['one@c.us', 'three@c.us'],
+      parentGroupWid: 'community@g.us'
+    });
+    expect(registerManagedGroup).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      chatId: 'outing@g.us',
+      displayName: 'Outing 2026-07-15 - Beach'
+    });
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendScheduledEvent',
+      chatId: 'outing@g.us',
+      event: expect.objectContaining({
+        title: 'Outing 2026-07-15 - Beach',
+        location: 'Beach',
+        timezone: 'Europe/Lisbon'
+      })
+    }));
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'plugin.enqueueJob',
+      jobName: 'community-publisher.outing.cleanup',
+      runAt: new Date('2026-07-16T20:00:00.000Z')
+    }));
+    await expect(getPublisherPoll(dataStore, 'scope-1', record.id)).resolves.toMatchObject({
+      status: 'closed',
+      outing: {
+        lifecycleStatus: 'active',
+        groupWid: 'outing@g.us',
+        participantWids: ['one@c.us', 'three@c.us'],
+        cleanupStatus: 'pending'
+      }
+    });
+  });
+
+  it('cleans up temporary outing groups after the outing date', async () => {
+    const dataStore = new MemoryPluginDataStore();
+    const record: PublisherPollRecord = {
+      ...outingPollRecord(),
+      status: 'closed',
+      outing: {
+        ...outingPollRecord().outing,
+        groupWid: 'outing@g.us',
+        groupTitle: 'Outing 2026-07-15 - Beach',
+        participantWids: ['one@c.us', 'three@c.us'],
+        lifecycleStatus: 'active',
+        cleanupStatus: 'pending',
+        cleanupAt: '2026-07-16T20:00:00.000Z'
+      }
+    };
+    const removeParticipant = vi.fn(async () => undefined);
+    const leaveGroup = vi.fn(async () => undefined);
+    const detachManagedGroup = vi.fn(async () => undefined);
+    const hooks = createCommunityPublisherHooks({
+      ...runtimeContext({
+        pluginId: communityPublisherManifest.pluginId,
+        manifest: communityPublisherManifest,
+        dataStore
+      }),
+      ensureChatArchivePolicyForScope: vi.fn(async () => ({ enabled: true, scopeIds: ['scope-1'] })),
+      removeParticipant,
+      leaveGroup,
+      detachManagedGroup
+    });
+    await savePublisherPoll(dataStore, record);
+
+    const actions = await hooks.onPluginJob?.({
+      pluginId: communityPublisherManifest.pluginId,
+      scopeId: 'scope-1',
+      receivedAt: new Date(),
+      jobName: 'community-publisher.outing.cleanup',
+      payload: { pollId: record.id },
+      runAt: new Date('2026-07-16T20:00:00.000Z')
+    });
+
+    expect(removeParticipant).toHaveBeenCalledWith('outing@g.us', 'one@c.us');
+    expect(removeParticipant).toHaveBeenCalledWith('outing@g.us', 'three@c.us');
+    expect(leaveGroup).toHaveBeenCalledWith('outing@g.us');
+    expect(detachManagedGroup).toHaveBeenCalledWith({ scopeId: 'scope-1', chatId: 'outing@g.us' });
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'audit.record',
+      action: 'community-publisher.outing.cleanup.completed'
+    }));
+    await expect(getPublisherPoll(dataStore, 'scope-1', record.id)).resolves.toMatchObject({
+      outing: {
+        lifecycleStatus: 'cleanup_completed',
+        cleanupStatus: 'completed'
+      }
+    });
+  });
+
   it('ignores non-bot mentions', async () => {
     const explainPermission = vi.fn();
     const hooks = createCommunityPublisherHooks({
@@ -470,6 +599,21 @@ function publisherPollRecord(): PublisherPollRecord {
     status: 'open',
     createdAt: '2026-06-21T10:00:00.000Z',
     updatedAt: '2026-06-21T10:00:00.000Z'
+  };
+}
+
+function outingPollRecord(): PublisherPollRecord {
+  return {
+    ...publisherPollRecord(),
+    outing: {
+      enabled: true,
+      dateAt: '2026-07-15T20:00:00.000Z',
+      location: 'Beach',
+      attendingOptionNumber: 1,
+      timezone: 'Europe/Lisbon',
+      communityGroupWid: 'community@g.us',
+      lifecycleStatus: 'pending'
+    }
   };
 }
 

@@ -33,6 +33,7 @@ import { BUNDLED_PLUGINS } from '../../platform/pluginRuntime/registry';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../platform/pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
+import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createRedisPluginEphemeralStoreFactory } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -82,6 +83,14 @@ async function main(): Promise<void> {
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
   const accountManager = new AccountManager(prisma, config.BOT_INSTANCE_ID);
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
+  const pluginCommunityOperations = createPluginCommunityOperations({
+    db: prisma,
+    botInstanceId: config.BOT_INSTANCE_ID,
+    config,
+    runtimeConfig,
+    groups: groupManager,
+    transport
+  });
   const scopeManager = new ScopeManager(prisma, config.BOT_INSTANCE_ID);
   const auditService = new AuditService();
   const opsService = new OpsService(prisma, config.BOT_INSTANCE_ID);
@@ -111,6 +120,7 @@ async function main(): Promise<void> {
     ephemeralStoreFactory: pluginEphemeralStores.create,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
+    ...pluginCommunityOperations,
     explainPermission: (input) => pluginPolicy.explain(input)
   });
   const flowEngine = new FlowEngine(transport, undefined, undefined, queue);
@@ -246,6 +256,7 @@ async function main(): Promise<void> {
           (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
       },
       botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+      communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
       explainPermission: (input) => pluginPolicy.explain(input),
       setConfig: async (scopeId, patch) => {
         const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;

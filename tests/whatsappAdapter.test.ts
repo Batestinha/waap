@@ -289,7 +289,9 @@ describe('WhatsappWebJsAdapter', () => {
 
     await adapter.start({});
 
-    await expect(adapter.createGroup('BOT-SOAK-20260614-0037-A', ['tester@c.us'])).resolves.toEqual({
+    await expect(adapter.createGroup('BOT-SOAK-20260614-0037-A', ['tester@c.us'], {
+      parentGroupId: 'community@g.us'
+    })).resolves.toEqual({
       chatId: 'created-group@g.us',
       title: 'BOT-SOAK-20260614-0037-A',
       participants: {
@@ -304,9 +306,22 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.createGroupCalls).toEqual([
       {
         title: 'BOT-SOAK-20260614-0037-A',
-        participants: ['tester@c.us']
+        participants: ['tester@c.us'],
+        options: { parentGroupId: 'community@g.us' }
       }
     ]);
+  });
+
+  it('leaves groups through the group chat', async () => {
+    const leave = vi.fn(async () => undefined);
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = { leave };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await adapter.leaveGroup('created-group@g.us');
+
+    expect(leave).toHaveBeenCalledTimes(1);
   });
 
   it('redacts raw create-group failure details from adapter errors', async () => {
@@ -406,7 +421,7 @@ describe('WhatsappWebJsAdapter', () => {
 class FakeWhatsappClient {
   readonly listeners = new Map<string, (...args: any[]) => unknown>();
   readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown> }> = [];
-  readonly createGroupCalls: Array<{ title: string; participants: string[] }> = [];
+  readonly createGroupCalls: Array<{ title: string; participants: string[]; options?: Record<string, unknown> }> = [];
   readonly info = { wid: { _serialized: 'owner@c.us' } };
   createGroupResult: unknown = {
     title: 'Created Group',
@@ -443,8 +458,8 @@ class FakeWhatsappClient {
     return { id: { _serialized: 'sent-message-1' } };
   }
 
-  async createGroup(title: string, participants: string[]): Promise<unknown> {
-    this.createGroupCalls.push({ title, participants });
+  async createGroup(title: string, participants: string[], options?: Record<string, unknown>): Promise<unknown> {
+    this.createGroupCalls.push({ title, participants, ...(options ? { options } : {}) });
     return this.createGroupResult;
   }
 

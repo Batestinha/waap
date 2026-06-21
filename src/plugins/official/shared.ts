@@ -15,6 +15,7 @@ export interface OfficialPluginCommandRuntime {
   setConfig(scopeId: string, config: Record<string, unknown>): Promise<void>;
   configureIdentity?: NonNullable<PluginCommandContext['configureIdentity']> | undefined;
   unsetIdentityConfig?: NonNullable<PluginCommandContext['unsetIdentityConfig']> | undefined;
+  communityGroupWidForScope?: NonNullable<PluginCommandContext['communityGroupWidForScope']> | undefined;
   enqueuePluginJob: NonNullable<PluginCommandContext['enqueuePluginJob']>;
 }
 
@@ -39,6 +40,7 @@ export function requireOfficialCommandRuntime(context: PluginCommandContext): Of
     setConfig: context.setConfig,
     ...(context.configureIdentity ? { configureIdentity: context.configureIdentity } : {}),
     ...(context.unsetIdentityConfig ? { unsetIdentityConfig: context.unsetIdentityConfig } : {}),
+    ...(context.communityGroupWidForScope ? { communityGroupWidForScope: context.communityGroupWidForScope } : {}),
     enqueuePluginJob: context.enqueuePluginJob
   };
 }

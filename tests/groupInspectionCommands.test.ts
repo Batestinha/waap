@@ -299,7 +299,7 @@ describe('group inspection commands', () => {
         findUnique: vi.fn()
       }
     };
-    const manager = new GroupManager(db as never);
+    const manager = new GroupManager(db as never, undefined, 'local-dev');
 
     await expect(manager.listGroups()).resolves.toMatchObject({
       ok: true,
@@ -389,7 +389,7 @@ describe('group inspection commands', () => {
         }
       }
     );
-    const manager = new GroupManager(db as never);
+    const manager = new GroupManager(db as never, undefined, 'local-dev');
 
     await expect(manager.discover(transport)).resolves.toEqual([
       { chatId: GROUP_CHAT_ID, displayName: 'Ops Group' }
@@ -490,7 +490,7 @@ describe('group inspection commands', () => {
         }
       }
     );
-    const manager = new GroupManager(db as never, audit as never);
+    const manager = new GroupManager(db as never, audit as never, 'local-dev');
 
     await manager.discover(transport);
 

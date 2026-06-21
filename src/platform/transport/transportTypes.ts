@@ -55,6 +55,17 @@ export interface CreatedGroup {
   participants: Record<string, CreatedGroupParticipantResult>;
 }
 
+export interface CreateGroupOptions {
+  parentGroupId?: string | undefined;
+  messageTimer?: number | undefined;
+  autoSendInviteV4?: boolean | undefined;
+  comment?: string | undefined;
+  memberAddMode?: boolean | undefined;
+  membershipApprovalMode?: boolean | undefined;
+  isRestrict?: boolean | undefined;
+  isAnnounce?: boolean | undefined;
+}
+
 export type JsonValue =
   | string
   | number
@@ -201,7 +212,7 @@ export interface TransportAdapter {
   getKnownGroups(): Promise<KnownGroup[]>;
   getKnownContacts(): Promise<KnownContact[]>;
   isKnownContact(wid: string): Promise<boolean>;
-  createGroup(title: string, participantWids: string[]): Promise<CreatedGroup>;
+  createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
@@ -216,6 +227,7 @@ export interface TransportAdapter {
   setGroupSubject(chatId: string, subject: string): Promise<void>;
   setGroupDescription(chatId: string, description: string): Promise<void>;
   revokeGroupInvite(chatId: string): Promise<string | null>;
+  leaveGroup(chatId: string): Promise<void>;
   sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null>;
 }
 
@@ -320,11 +332,11 @@ export class MockTransportAdapter implements TransportAdapter {
     return wid === this.botWid || this.contacts.some((contact) => contact.wid === wid);
   }
 
-  async createGroup(title: string, participantWids: string[]): Promise<CreatedGroup> {
+  async createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup> {
     this.createdGroupCounter += 1;
     const chatId = `mock-created-group-${this.createdGroupCounter}@g.us`;
     this.groups.push({ chatId, displayName: title });
-    this.sent.push({ chatId, kind: 'createGroup', payload: { title, participantWids } });
+    this.sent.push({ chatId, kind: 'createGroup', payload: { title, participantWids, options } });
     return {
       chatId,
       title,
@@ -399,6 +411,10 @@ export class MockTransportAdapter implements TransportAdapter {
   async revokeGroupInvite(chatId: string): Promise<string | null> {
     this.sent.push({ chatId, kind: 'revokeGroupInvite', payload: {} });
     return 'mock-invite-code';
+  }
+
+  async leaveGroup(chatId: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'leaveGroup', payload: {} });
   }
 
   async sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {

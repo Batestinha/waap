@@ -7,7 +7,7 @@ describe('MessageLedger', () => {
     const upsert = vi.fn();
     const ledger = new MessageLedger({
       waMessage: { upsert }
-    } as never);
+    } as never, 'local-dev');
 
     await ledger.remember(message());
 

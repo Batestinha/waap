@@ -515,7 +515,7 @@ export class GroupManager {
     return scope.id;
   }
 
-  async attach(scopeId: string, chatId: string): Promise<void> {
+  async attach(scopeId: string, chatId: string, displayName?: string | undefined): Promise<void> {
     await ensureBotInstance(this.db, this.botInstanceId);
     const scope = await this.db.scope.findFirst({
       where: { id: scopeId, botInstanceId: this.botInstanceId },
@@ -524,10 +524,14 @@ export class GroupManager {
     if (!scope) {
       throw new Error(`Unknown scope: ${scopeId}`);
     }
+    const effectiveDisplayName = displayName?.trim() || chatId;
     const group = await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(chatId),
-      create: { botInstanceId: this.botInstanceId, chatId, displayName: chatId, enrollmentStatus: EnrollmentStatus.ENROLLED },
-      update: { enrollmentStatus: EnrollmentStatus.ENROLLED }
+      create: { botInstanceId: this.botInstanceId, chatId, displayName: effectiveDisplayName, enrollmentStatus: EnrollmentStatus.ENROLLED },
+      update: {
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        ...(displayName?.trim() ? { displayName: effectiveDisplayName } : {})
+      }
     });
     await this.db.scopeGroup.upsert({
       where: { scopeId_groupId: { scopeId, groupId: group.id } },

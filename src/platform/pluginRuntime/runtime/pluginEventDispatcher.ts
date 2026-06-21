@@ -1,9 +1,11 @@
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
+import type { ChatArchivePolicy } from '../../chatArchive';
 import type { I18nService } from '../../i18n';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { BotJobQueue } from '../../jobs/queue';
 import type {
+  CreatedGroup,
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
   PollVoteUpdate,
@@ -49,6 +51,24 @@ export interface PluginEventDispatcherDeps {
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   pollVotesFor?: ((pollWaMsgId: string) => Promise<PollVoteUpdate[]>) | undefined;
+  communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
+  ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
+  createGroup?: ((input: {
+    title: string;
+    participantWids: string[];
+    parentGroupWid?: string | undefined;
+  }) => Promise<CreatedGroup>) | undefined;
+  registerManagedGroup?: ((input: {
+    scopeId: string;
+    chatId: string;
+    displayName?: string | undefined;
+  }) => Promise<void>) | undefined;
+  detachManagedGroup?: ((input: {
+    scopeId: string;
+    chatId: string;
+  }) => Promise<void>) | undefined;
+  removeParticipant?: ((chatId: string, participantWid: string) => Promise<void>) | undefined;
+  leaveGroup?: ((chatId: string) => Promise<void>) | undefined;
   explainPermission?: ((input: {
     actorWid: string;
     action: string;
@@ -312,6 +332,13 @@ export class PluginEventDispatcher {
       },
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
       ...(this.deps.pollVotesFor ? { pollVotesFor: this.deps.pollVotesFor } : {}),
+      ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
+      ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),
+      ...(this.deps.createGroup ? { createGroup: this.deps.createGroup } : {}),
+      ...(this.deps.registerManagedGroup ? { registerManagedGroup: this.deps.registerManagedGroup } : {}),
+      ...(this.deps.detachManagedGroup ? { detachManagedGroup: this.deps.detachManagedGroup } : {}),
+      ...(this.deps.removeParticipant ? { removeParticipant: this.deps.removeParticipant } : {}),
+      ...(this.deps.leaveGroup ? { leaveGroup: this.deps.leaveGroup } : {}),
       ...(this.deps.explainPermission ? { explainPermission: this.deps.explainPermission } : {})
     };
   }

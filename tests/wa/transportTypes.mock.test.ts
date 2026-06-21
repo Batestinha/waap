@@ -5,7 +5,9 @@ describe('MockTransportAdapter plugin runtime support', () => {
   it('records new group and message operations', async () => {
     const transport = new MockTransportAdapter();
 
-    await expect(transport.createGroup('Created Group', ['user@c.us'])).resolves.toMatchObject({
+    await expect(transport.createGroup('Created Group', ['user@c.us'], {
+      parentGroupId: 'community@g.us'
+    })).resolves.toMatchObject({
       chatId: 'mock-created-group-1@g.us',
       title: 'Created Group',
       participants: {
@@ -22,6 +24,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
     await transport.rejectMembershipRequest('group@g.us', 'user@c.us');
     await transport.setGroupSubject('group@g.us', 'Subject');
     await transport.setGroupDescription('group@g.us', 'Description');
+    await transport.leaveGroup('group@g.us');
 
     expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
       'createGroup',
@@ -32,8 +35,14 @@ describe('MockTransportAdapter plugin runtime support', () => {
       'approveMembershipRequest',
       'rejectMembershipRequest',
       'setGroupSubject',
-      'setGroupDescription'
+      'setGroupDescription',
+      'leaveGroup'
     ]);
+    expect(transport.sentMessages[0]).toMatchObject({
+      payload: {
+        options: { parentGroupId: 'community@g.us' }
+      }
+    });
     await expect(transport.getKnownGroups()).resolves.toContainEqual({
       chatId: 'mock-created-group-1@g.us',
       displayName: 'Created Group'

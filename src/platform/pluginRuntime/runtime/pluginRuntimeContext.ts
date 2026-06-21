@@ -1,9 +1,14 @@
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
+import type { ChatArchivePolicy } from '../../chatArchive';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { I18nService } from '../../i18n';
 import type { BotJobQueue } from '../../jobs/queue';
-import type { GroupCapabilities, PollVoteUpdate } from '../../transport/transportTypes';
+import type {
+  CreatedGroup,
+  GroupCapabilities,
+  PollVoteUpdate
+} from '../../transport/transportTypes';
 import type { PluginManifest } from '../manifest';
 import type { PluginDataStore } from '../manager/pluginDataStore';
 import type { PluginEphemeralStore } from './pluginEphemeralStore';
@@ -60,6 +65,24 @@ export interface PluginRuntimeContext {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
   pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
+  communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
+  createGroup?(input: {
+    title: string;
+    participantWids: string[];
+    parentGroupWid?: string | undefined;
+  }): Promise<CreatedGroup>;
+  registerManagedGroup?(input: {
+    scopeId: string;
+    chatId: string;
+    displayName?: string | undefined;
+  }): Promise<void>;
+  detachManagedGroup?(input: {
+    scopeId: string;
+    chatId: string;
+  }): Promise<void>;
+  removeParticipant?(chatId: string, participantWid: string): Promise<void>;
+  leaveGroup?(chatId: string): Promise<void>;
   explainPermission?(input: {
     actorWid: string;
     action: string;

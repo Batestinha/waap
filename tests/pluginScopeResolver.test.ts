@@ -76,7 +76,7 @@ describe('PluginScopeResolver', () => {
         )
       }
     };
-    const resolver = new PluginScopeResolver(db as never);
+    const resolver = new PluginScopeResolver(db as never, 'local-dev');
 
     await expect(resolver.resolveGroupScopes('child@g.us')).resolves.toEqual([
       {

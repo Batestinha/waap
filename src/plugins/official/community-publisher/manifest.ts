@@ -1,7 +1,7 @@
 import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
 import { publisherConfigSchema } from './config';
 import { publisherMessages } from './messages';
-import { PUBLISHER_POLL_CLOSE_JOB } from './pollStore';
+import { PUBLISHER_OUTING_CLEANUP_JOB, PUBLISHER_POLL_CLOSE_JOB } from './pollStore';
 
 export const COMMUNITY_PUBLISHER_PLUGIN_ID = 'official.community-publisher';
 
@@ -50,7 +50,7 @@ export const communityPublisherManifest: PluginManifest = {
   requiredBotCapabilities: [],
   configSchema: publisherConfigSchema,
   dangerousActions: [],
-  backgroundJobs: [PUBLISHER_POLL_CLOSE_JOB]
+  backgroundJobs: [PUBLISHER_POLL_CLOSE_JOB, PUBLISHER_OUTING_CLEANUP_JOB]
 };
 
 export function permissionForCapability(capability: CommunityPublisherCapability): string {

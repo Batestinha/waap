@@ -55,7 +55,7 @@ describe('ChatArchiveService', () => {
     const service = new ChatArchiveService({
       groupRegistry: { findUnique: groupRegistryFindUnique },
       $transaction: vi.fn(async (callback) => callback(tx))
-    } as never);
+    } as never, 'local-dev');
 
     const result = await service.archiveMessageIfEligible(
       message({

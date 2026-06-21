@@ -5,6 +5,7 @@ import { createWhatsappClient } from './clientFactory';
 import { normalizeWhatsAppMessage } from './normalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
 import type {
+  CreateGroupOptions,
   CreatedGroup,
   CreatedGroupParticipantResult,
   DownloadedMedia,
@@ -32,7 +33,7 @@ type WhatsappClientLike = {
   destroy(): Promise<void>;
   on(event: string, listener: (...args: any[]) => void): void;
   sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
-  createGroup?(title: string, participants?: string[], options?: Record<string, unknown>): Promise<any>;
+  createGroup?(title: string, participants?: string[], options?: CreateGroupOptions): Promise<any>;
   getChats(): Promise<any[]>;
   getContacts?(): Promise<any[]>;
   getContactLidAndPhone?(userIds: string | string[]): Promise<Array<{ lid?: string; pn?: string }>>;
@@ -299,12 +300,16 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
-  async createGroup(title: string, participantWids: string[]): Promise<CreatedGroup> {
+  async createGroup(
+    title: string,
+    participantWids: string[],
+    options: CreateGroupOptions = {}
+  ): Promise<CreatedGroup> {
     const client = this.requireClient();
     if (typeof client.createGroup !== 'function') {
       throw new Error('Transport method not supported by current whatsapp-web.js Client: createGroup');
     }
-    const result = await client.createGroup(title, participantWids);
+    const result = await client.createGroup(title, participantWids, options);
     if (typeof result === 'string') {
       throw new Error('WhatsApp createGroup failed.');
     }
@@ -423,6 +428,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return null;
     }
     return chat.revokeInvite();
+  }
+
+  async leaveGroup(chatId: string): Promise<void> {
+    const chat = await this.requireClient().getChatById(chatId);
+    if (!chat?.leave) {
+      throw new Error('Transport method not supported by current whatsapp-web.js GroupChat: leave');
+    }
+    await chat.leave();
   }
 
   async sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {

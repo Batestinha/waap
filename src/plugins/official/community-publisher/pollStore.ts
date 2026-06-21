@@ -1,6 +1,7 @@
 import type { PluginDataStore } from '../../../platform/pluginRuntime/manager/pluginDataStore';
 
 export const PUBLISHER_POLL_CLOSE_JOB = 'community-publisher.poll.close';
+export const PUBLISHER_OUTING_CLEANUP_JOB = 'community-publisher.outing.cleanup';
 
 export type PublisherPollStatus = 'open' | 'closed' | 'failed';
 
@@ -9,6 +10,18 @@ export interface PublisherPollOuting {
   dateAt?: string | undefined;
   location?: string | undefined;
   attendingOptionNumber?: number | undefined;
+  timezone?: string | undefined;
+  communityGroupWid?: string | undefined;
+  groupWid?: string | undefined;
+  groupTitle?: string | undefined;
+  participantWids?: string[] | undefined;
+  lifecycleStatus?: 'pending' | 'active' | 'skipped' | 'cleanup_completed' | 'failed' | undefined;
+  groupCreatedAt?: string | undefined;
+  archiveEnsuredAt?: string | undefined;
+  eventRequestedAt?: string | undefined;
+  cleanupAt?: string | undefined;
+  cleanupStatus?: 'pending' | 'completed' | 'failed' | undefined;
+  cleanupError?: string | undefined;
 }
 
 export interface PublisherPollTallyOption {

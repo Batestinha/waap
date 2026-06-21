@@ -1,4 +1,4 @@
-import { loadConfigWithDbOverrides } from '../config/configModel';
+import { loadConfigWithDbOverrides, RuntimeConfigService } from '../config/configModel';
 import { logger } from '../logging/logger';
 import { OutboxService } from '../outbox/outboxService';
 import { MockTransportAdapter, type TransportAdapter } from '../transport/transportTypes';
@@ -10,6 +10,7 @@ import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../p
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
 import { BUNDLED_PLUGINS } from '../pluginRuntime/registry';
 import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecutor';
+import { createPluginCommunityOperations } from '../pluginRuntime/runtime/pluginCommunityOperations';
 import { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
@@ -55,6 +56,16 @@ async function main(): Promise<void> {
   const queue = createJobQueue(config);
   const flowEngine = new FlowEngine(transport, undefined, undefined, queue);
   const outbox = new OutboxService();
+  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
+  const runtimeConfig = new RuntimeConfigService(prisma, config.BOT_INSTANCE_ID);
+  const pluginCommunityOperations = createPluginCommunityOperations({
+    db: prisma,
+    botInstanceId: config.BOT_INSTANCE_ID,
+    config,
+    runtimeConfig,
+    groups: groupManager,
+    transport
+  });
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
   const pluginEvents = new PluginEventDispatcher({
     plugins: pluginRuntime.plugins,
@@ -74,6 +85,7 @@ async function main(): Promise<void> {
     ephemeralStoreFactory: pluginEphemeralStores.create,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
+    ...pluginCommunityOperations,
     explainPermission: (input) => pluginPolicy.explain(input)
   });
   await pluginEvents.initialize();
@@ -96,7 +108,7 @@ async function main(): Promise<void> {
     transport,
     outbox,
     flowEngine,
-    groups: new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID),
+    groups: groupManager,
     contacts: new ContactCacheService(),
     pluginEvents
   });

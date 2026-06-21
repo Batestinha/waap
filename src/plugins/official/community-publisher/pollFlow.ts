@@ -1,6 +1,5 @@
 import type { FlowPromptLock, FlowSessionSnapshot } from '../../../adminBot/flows/flowEngine';
 import type { FlowDefinition } from '../../../adminBot/flows/flowTypes';
-import type { TransportAdapter } from '../../../platform/transport/transportTypes';
 import type { OfficialPluginCommandRuntime } from '../shared';
 import { makeId } from '../shared';
 import { parsePublisherConfig, type PublisherConfig } from './config';
@@ -18,6 +17,16 @@ const FLOW_TYPE = `${COMMUNITY_PUBLISHER_PLUGIN_ID}.pollDraft`;
 const CONFIRM_STEP_ID = 'confirm';
 
 export const PUBLISHER_POLL_CONFIRM_PURPOSE = `flow.${FLOW_TYPE}.${CONFIRM_STEP_ID}`;
+
+interface PollDraftTransport {
+  validatePollContent(question: string, options: string[]): Promise<{
+    titleFits: boolean;
+    optionsFit: boolean;
+  }>;
+  sendPoll(chatId: string, question: string, options: string[]): Promise<{
+    messageId?: string | undefined;
+  }>;
+}
 
 export function createPublisherPollFlowDefinition(): FlowDefinition {
   return {
@@ -102,7 +111,7 @@ export function publisherPollDraftWasConfirmed(lock: FlowPromptLock): boolean {
 export async function publishPollDraft(input: {
   runtime: OfficialPluginCommandRuntime;
   snapshot: FlowSessionSnapshot;
-  transport: TransportAdapter;
+  pollTransport: PollDraftTransport;
 }): Promise<{ ok: true; record: PublisherPollRecord; text: string } | { ok: false; text: string }> {
   const scopeId = input.snapshot.scopeId;
   if (!scopeId) {
@@ -117,17 +126,17 @@ export async function publishPollDraft(input: {
   if (!ready.ok) {
     return ready;
   }
-  const parsed = parseDraft(input.snapshot, draft, config);
+  const parsed = await parseDraft(input.snapshot, draft, config, input.runtime);
   if (!parsed.ok) {
     return parsed;
   }
 
-  const contentValidation = await input.transport.validatePollContent(parsed.value.attributedQuestion, parsed.value.options);
+  const contentValidation = await input.pollTransport.validatePollContent(parsed.value.attributedQuestion, parsed.value.options);
   if (!contentValidation.titleFits || !contentValidation.optionsFit) {
     return { ok: false, text: 'Poll content exceeds WhatsApp poll limits. Start again with shorter text.' };
   }
 
-  const sent = await input.transport.sendPoll(
+  const sent = await input.pollTransport.sendPoll(
     ready.announcementGroupWid,
     parsed.value.attributedQuestion,
     parsed.value.options
@@ -172,11 +181,12 @@ export async function publishPollDraft(input: {
   };
 }
 
-function parseDraft(
+async function parseDraft(
   snapshot: FlowSessionSnapshot,
   draft: PublisherPollDraftMetadata,
-  config: PublisherConfig
-): {
+  config: PublisherConfig,
+  runtime: OfficialPluginCommandRuntime
+): Promise<{
   ok: true;
   value: {
     question: string;
@@ -185,7 +195,7 @@ function parseDraft(
     deadlineAt: Date;
     outing: PublisherPollRecord['outing'];
   };
-} | { ok: false; text: string } {
+} | { ok: false; text: string }> {
   const question = textValue(snapshot, 'question');
   if (!question) {
     return { ok: false, text: 'Poll question is missing. Start again.' };
@@ -210,7 +220,7 @@ function parseDraft(
 
   const outingEnabled = booleanChoice(snapshot, 'outing');
   const outing = outingEnabled
-    ? parseOuting(snapshot, options, deadlineAt)
+    ? await parseOuting(snapshot, options, deadlineAt, config, runtime, draft.scopeId)
     : { ok: true as const, value: { enabled: false } };
   if (!outing.ok) {
     return outing;
@@ -228,11 +238,14 @@ function parseDraft(
   };
 }
 
-function parseOuting(
+async function parseOuting(
   snapshot: FlowSessionSnapshot,
   options: string[],
-  deadlineAt: Date
-): { ok: true; value: PublisherPollRecord['outing'] } | { ok: false; text: string } {
+  deadlineAt: Date,
+  config: PublisherConfig,
+  runtime: OfficialPluginCommandRuntime,
+  scopeId: string
+): Promise<{ ok: true; value: PublisherPollRecord['outing'] } | { ok: false; text: string }> {
   const outingDate = parseDateValue(textValue(snapshot, 'outingDate'));
   if (!outingDate || outingDate <= deadlineAt) {
     return { ok: false, text: 'Outing date/time must be after the voting deadline. Start again.' };
@@ -251,7 +264,12 @@ function parseOuting(
       enabled: true,
       dateAt: outingDate.toISOString(),
       location,
-      attendingOptionNumber
+      attendingOptionNumber,
+      timezone: config.defaultTimezone,
+      lifecycleStatus: 'pending',
+      ...(runtime.communityGroupWidForScope
+        ? { communityGroupWid: await runtime.communityGroupWidForScope(scopeId) }
+        : {})
     }
   };
 }

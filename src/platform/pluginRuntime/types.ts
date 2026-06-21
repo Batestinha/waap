@@ -1,12 +1,13 @@
 import type { PrismaClient } from '@prisma/client';
 import type { Logger } from 'pino';
+import type { ChatArchivePolicy } from '../chatArchive';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { I18nService } from '../i18n';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
 import type { CommandRouter } from '../../adminBot/router/commandRouter';
-import type { GroupCapabilities, NormalizedMessage, PollVoteUpdate } from '../transport/transportTypes';
+import type { CreatedGroup, GroupCapabilities, NormalizedMessage, PollVoteUpdate } from '../transport/transportTypes';
 import type { PluginManifest } from './manifest';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
@@ -47,6 +48,24 @@ export interface PluginCommandContext {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
   pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
+  communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
+  createGroup?(input: {
+    title: string;
+    participantWids: string[];
+    parentGroupWid?: string | undefined;
+  }): Promise<CreatedGroup>;
+  registerManagedGroup?(input: {
+    scopeId: string;
+    chatId: string;
+    displayName?: string | undefined;
+  }): Promise<void>;
+  detachManagedGroup?(input: {
+    scopeId: string;
+    chatId: string;
+  }): Promise<void>;
+  removeParticipant?(chatId: string, participantWid: string): Promise<void>;
+  leaveGroup?(chatId: string): Promise<void>;
   explainPermission?(input: {
     actorWid: string;
     action: string;
