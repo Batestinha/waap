@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -390,6 +390,109 @@ describe('operator console', () => {
     });
   });
 
+  it('builds language control-panel data from source packs and installed rows', async () => {
+    const repoRoot = makeTempDir();
+    writeLanguagePackSource(repoRoot, 'pt-PT', {
+      packId: 'community.pt-pt',
+      version: '0.1.0',
+      locale: 'pt-PT',
+      displayName: 'Portuguese (Portugal)',
+      namespaces: ['core']
+    });
+    const sourcePath = path.join(repoRoot, 'language-packs', 'pt-PT');
+    const db = migratedLanguageDb({
+      installedPacks: [{
+        botInstanceId: 'docker-local',
+        scopeKind: 'GLOBAL',
+        scopeId: 'global',
+        packId: 'community.pt-pt',
+        version: '0.1.0',
+        locale: 'pt-PT',
+        displayName: 'Portuguese (Portugal)',
+        enabled: true,
+        source: sourcePath,
+        updatedAt: new Date('2026-06-21T09:00:00.000Z')
+      }]
+    });
+    const operations = new OperatorConsoleOperationsService(db as never, appConfig({ BOT_INSTANCE_ID: 'docker-local' }), repoRoot);
+
+    await expect(operations.languagePackControlPanel()).resolves.toMatchObject({
+      defaultLocale: 'en',
+      installedLocales: ['en', 'pt-PT'],
+      sourcePacks: [
+        expect.objectContaining({
+          valid: true,
+          locale: 'pt-PT',
+          installedCount: 1,
+          installedScopes: [{ kind: 'GLOBAL', subjectId: 'global', enabled: true }]
+        })
+      ],
+      installedPacks: [
+        expect.objectContaining({
+          locale: 'pt-PT',
+          enabled: true
+        })
+      ]
+    });
+  });
+
+  it('generates language packs under the repo language-packs directory', async () => {
+    const repoRoot = makeTempDir();
+    const operations = new OperatorConsoleOperationsService(
+      migratedLanguageDb() as never,
+      appConfig({ BOT_INSTANCE_ID: 'docker-local' }),
+      repoRoot
+    );
+
+    const result = await operations.generateLanguagePackForOperator({
+      locale: 'pt-BR',
+      outDir: 'language-packs/pt-BR',
+      packId: 'community.pt-br',
+      displayName: 'Portuguese (Brazil)',
+      placeholderMode: 'todo',
+      obsoleteKeyStrategy: 'keep',
+      check: false,
+      install: false
+    });
+
+    expect(result).toMatchObject({
+      checked: false,
+      manifest: {
+        locale: 'pt-BR',
+        packId: 'community.pt-br',
+        displayName: 'Portuguese (Brazil)'
+      },
+      summary: {
+        counts: expect.objectContaining({
+          added: expect.any(Number),
+          missingTranslations: expect.any(Number)
+        })
+      }
+    });
+    expect(JSON.parse(readFileSync(path.join(repoRoot, 'language-packs', 'pt-BR', 'language-pack.json'), 'utf8'))).toMatchObject({
+      locale: 'pt-BR',
+      packId: 'community.pt-br'
+    });
+  });
+
+  it('rejects language-pack generation outside language-packs', async () => {
+    const repoRoot = makeTempDir();
+    const operations = new OperatorConsoleOperationsService(
+      migratedLanguageDb() as never,
+      appConfig({ BOT_INSTANCE_ID: 'docker-local' }),
+      repoRoot
+    );
+
+    await expect(operations.generateLanguagePackForOperator({
+      locale: 'pt-BR',
+      outDir: '../outside',
+      check: false,
+      install: false
+    })).rejects.toMatchObject({
+      statusCode: 400
+    });
+  });
+
   it('wires manifest-driven navigation to page ids', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
@@ -695,6 +798,59 @@ function makeTempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'wa-operator-console-'));
   tempDirs.push(dir);
   return dir;
+}
+
+function writeLanguagePackSource(repoRoot: string, directory: string, manifest: {
+  packId: string;
+  version: string;
+  locale: string;
+  displayName: string;
+  namespaces: string[];
+}): void {
+  const packDir = path.join(repoRoot, 'language-packs', directory);
+  mkdirSync(packDir, { recursive: true });
+  writeFileSync(path.join(packDir, 'language-pack.json'), JSON.stringify(manifest, null, 2), 'utf8');
+  for (const namespace of manifest.namespaces) {
+    writeFileSync(path.join(packDir, `${namespace}.json`), JSON.stringify({
+      'router.unknownCommand': 'Comando desconhecido.'
+    }, null, 2), 'utf8');
+  }
+}
+
+function migratedLanguageDb(input: {
+  installedPacks?: unknown[] | undefined;
+  preferences?: unknown[] | undefined;
+} = {}) {
+  const tableRows = [
+    'GroupRegistry',
+    'PluginInstance',
+    'PluginInstallation',
+    'PluginRegistrySource',
+    'OutboxMessage',
+    'AuditLog',
+    'BotSetting',
+    'LanguagePackInstallation',
+    'WaMessageSearchDocument'
+  ].map((table_name) => ({ table_name }));
+  return {
+    $queryRaw: vi.fn(async () => tableRows),
+    languagePackInstallation: {
+      findMany: vi.fn(async () => input.installedPacks ?? [])
+    },
+    localePreference: {
+      findMany: vi.fn(async () => input.preferences ?? [])
+    }
+  };
+}
+
+function appConfig(input: { BOT_INSTANCE_ID: string }) {
+  return {
+    BOT_INSTANCE_ID: input.BOT_INSTANCE_ID,
+    APP_BASE_URL: 'http://localhost:3000',
+    BOT_INTERNAL_ADMIN_TOKEN: '',
+    SECRET_PROVIDER: 'local',
+    SECRET_ENCRYPTION_KEY: 'dev-only-change-me-secret-key-material'
+  } as never;
 }
 
 function remoteAccessDb() {

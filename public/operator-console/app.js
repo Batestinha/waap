@@ -11,7 +11,8 @@ const state = {
   lastInstances: null,
   pluginTab: 'discover',
   pluginSettingsScopeId: null,
-  groupsActionResult: '{}'
+  groupsActionResult: '{}',
+  languageLastResult: null
 };
 
 const nodes = {
@@ -1458,8 +1459,201 @@ async function renderSettings() {
 }
 
 async function renderLanguage() {
-  const data = await api('/api/v1/language-packs');
-  nodes.content.innerHTML = panel('Language Packs', simpleTable(data, ['locale', 'displayName', 'scopeKind', 'scopeId', 'packId', 'version', 'enabled', 'updatedAt']));
+  const data = await api('/api/v1/language-packs/control-panel');
+  nodes.content.innerHTML = `
+    <div class="grid cols-3">
+      ${metric('Default Locale', data.defaultLocale, 'built-in')}
+      ${metric('Installed Packs', (data.installedPacks || []).length, `${(data.installedLocales || []).join(', ') || 'none'}`)}
+      ${metric('Source Packs', (data.sourcePacks || []).length, 'language-packs/')}
+    </div>
+    ${panel('Generate Pack', languageGenerateForm())}
+    ${panel('Source Packs', languageSourcePackCards(data.sourcePacks || []))}
+    ${panel('Installed Packs', languageInstalledPackCards(data.installedPacks || []))}
+    ${panel('Locale Preferences', simpleTable(data.preferences || [], ['subjectKind', 'subjectId', 'locale', 'updatedAt']))}
+  `;
+  bindLanguagePanel();
+}
+
+function languageGenerateForm() {
+  return `
+    <form id="languageGenerateForm" class="form-grid">
+      <label>Locale<input name="locale" value="pt-BR" required></label>
+      <label>Display name<input name="displayName" value="Portuguese (Brazil)"></label>
+      <label>Pack ID<input name="packId" value="community.pt-br"></label>
+      <label>Version<input name="version" value="0.1.0"></label>
+      <label>Fallback locale<input name="fallbackLocale" value="pt"></label>
+      <label>Output directory<input name="outDir" placeholder="language-packs/pt-BR"></label>
+      <label>Missing keys
+        <select name="placeholderMode">
+          <option value="empty">Empty</option>
+          <option value="todo" selected>TODO</option>
+          <option value="source">Source text</option>
+        </select>
+      </label>
+      <label>Obsolete keys
+        <select name="obsoleteKeyStrategy">
+          <option value="keep">Keep</option>
+          <option value="file">Move to file</option>
+          <option value="prune">Prune</option>
+        </select>
+      </label>
+      <label>Install scope
+        <select name="scopeKind">
+          <option value="GLOBAL">Global</option>
+          <option value="SCOPE">Scope</option>
+          <option value="GROUP">Group</option>
+          <option value="IDENTITY">Identity</option>
+        </select>
+      </label>
+      <label>Scope ID<input name="scopeId" value="global"></label>
+      <label class="check"><input name="install" type="checkbox" checked> Install after generate</label>
+      <label class="check"><input name="translate" type="checkbox"> Machine translate</label>
+      <div class="actions span-2">
+        <button type="submit" class="primary">Generate</button>
+        <button type="button" id="languageCheckButton">Check</button>
+      </div>
+    </form>
+    ${state.languageLastResult ? `<pre class="compact-pre">${escapeHtml(JSON.stringify(state.languageLastResult, null, 2))}</pre>` : ''}
+  `;
+}
+
+function languageSourcePackCards(packs) {
+  if (packs.length === 0) {
+    return '<p class="muted">No source packs found.</p>';
+  }
+  return `<div class="control-list">${packs.map((pack) => `
+    <div class="mini-card">
+      <h3>${escapeHtml(pack.displayName || pack.directoryName)}</h3>
+      <p class="meta-row">
+        ${statusPill(pack.valid ? 'valid' : 'invalid', pack.valid ? 'ok' : 'danger')}
+        ${pack.locale ? statusPill(pack.locale) : ''}
+        ${pack.packId ? statusPill(`${pack.packId}@${pack.version}`) : ''}
+        ${statusPill(`${pack.installedCount || 0} installed`)}
+      </p>
+      <p class="muted">${escapeHtml(pack.relativePath || pack.sourcePath)}</p>
+      ${pack.error ? `<p class="danger-text">${escapeHtml(pack.error)}</p>` : ''}
+      <div class="actions">
+        <button type="button" class="primary" data-language-source-install="${escapeAttr(pack.sourcePath)}" ${pack.valid ? '' : 'disabled'}>Install Global</button>
+      </div>
+    </div>
+  `).join('')}</div>`;
+}
+
+function languageInstalledPackCards(packs) {
+  if (packs.length === 0) {
+    return '<p class="muted">No installed packs.</p>';
+  }
+  return `<div class="control-list">${packs.map((pack) => `
+    <div class="mini-card">
+      <h3>${escapeHtml(pack.displayName || pack.locale)}</h3>
+      <p class="meta-row">
+        ${statusPill(pack.enabled ? 'enabled' : 'disabled', pack.enabled ? 'ok' : 'warn')}
+        ${statusPill(pack.locale)}
+        ${statusPill(`${pack.scopeKind}:${pack.scopeId}`)}
+        ${statusPill(`${pack.packId}@${pack.version}`)}
+      </p>
+      <p class="muted">${escapeHtml(pack.source || 'built-in')}</p>
+      <div class="actions">
+        <button type="button" data-language-toggle="${escapeAttr(pack.locale)}" data-language-enabled="${pack.enabled ? 'true' : 'false'}" data-language-scope-kind="${escapeAttr(pack.scopeKind)}" data-language-scope-id="${escapeAttr(pack.scopeId)}">${pack.enabled ? 'Disable' : 'Enable'}</button>
+        <button type="button" data-language-set-global="${escapeAttr(pack.locale)}">Set Global</button>
+        <button type="button" class="danger" data-language-delete="${escapeAttr(pack.locale)}" data-language-scope-kind="${escapeAttr(pack.scopeKind)}" data-language-scope-id="${escapeAttr(pack.scopeId)}">Delete</button>
+      </div>
+    </div>
+  `).join('')}</div>`;
+}
+
+function bindLanguagePanel() {
+  const form = document.getElementById('languageGenerateForm');
+  form?.addEventListener('submit', (event) => submitLanguageGenerate(event, false));
+  document.getElementById('languageCheckButton')?.addEventListener('click', (event) => submitLanguageGenerate(event, true));
+  for (const button of nodes.content.querySelectorAll('[data-language-source-install]')) {
+    button.addEventListener('click', () => runLanguageAction('language.install', {
+      sourcePath: button.dataset.languageSourceInstall,
+      scope: { kind: 'GLOBAL', subjectId: 'global' }
+    }, 'Language pack installed.'));
+  }
+  for (const button of nodes.content.querySelectorAll('[data-language-toggle]')) {
+    button.addEventListener('click', () => runLanguageAction(
+      button.dataset.languageEnabled === 'true' ? 'language.disable' : 'language.enable',
+      {
+        locale: button.dataset.languageToggle,
+        scope: { kind: button.dataset.languageScopeKind, subjectId: button.dataset.languageScopeId }
+      },
+      button.dataset.languageEnabled === 'true' ? 'Language pack disabled.' : 'Language pack enabled.'
+    ));
+  }
+  for (const button of nodes.content.querySelectorAll('[data-language-set-global]')) {
+    button.addEventListener('click', () => runLanguageAction('language.set', {
+      subjectKind: 'GLOBAL',
+      subjectId: 'global',
+      locale: button.dataset.languageSetGlobal
+    }, 'Global locale updated.'));
+  }
+  for (const button of nodes.content.querySelectorAll('[data-language-delete]')) {
+    button.addEventListener('click', () => {
+      if (!confirm(`Delete ${button.dataset.languageDelete} from ${button.dataset.languageScopeKind}:${button.dataset.languageScopeId}?`)) return;
+      runLanguageAction('language.uninstall', {
+        locale: button.dataset.languageDelete,
+        scope: { kind: button.dataset.languageScopeKind, subjectId: button.dataset.languageScopeId }
+      }, 'Language pack deleted.');
+    });
+  }
+}
+
+async function submitLanguageGenerate(event, check) {
+  event.preventDefault();
+  const form = document.getElementById('languageGenerateForm');
+  const data = Object.fromEntries(new FormData(form));
+  const locale = String(data.locale || '').trim();
+  if (!locale) {
+    toast('Locale is required.');
+    return;
+  }
+  const scopeKind = String(data.scopeKind || 'GLOBAL');
+  const scopeId = String(data.scopeId || (scopeKind === 'GLOBAL' ? 'global' : '')).trim();
+  if (form.elements.install.checked && scopeKind !== 'GLOBAL' && !scopeId) {
+    toast('Scope ID is required.');
+    return;
+  }
+  const body = compactObject({
+    locale,
+    outDir: data.outDir,
+    packId: data.packId,
+    version: data.version,
+    displayName: data.displayName,
+    fallbackLocale: data.fallbackLocale,
+    placeholderMode: data.placeholderMode,
+    obsoleteKeyStrategy: data.obsoleteKeyStrategy,
+    check,
+    install: Boolean(form.elements.install.checked),
+    translate: Boolean(form.elements.translate.checked),
+    scope: { kind: scopeKind, subjectId: scopeKind === 'GLOBAL' ? 'global' : scopeId }
+  });
+  try {
+    const response = await api('/api/v1/operator-console/actions/language.generate', {
+      method: 'POST',
+      body: { ...body, confirm: true }
+    });
+    state.languageLastResult = response.result;
+    toast(check ? 'Language pack checked.' : 'Language pack generated.');
+    await renderLanguage();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function runLanguageAction(actionId, body, message) {
+  try {
+    const response = await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
+      method: 'POST',
+      body: { ...body, confirm: true }
+    });
+    state.languageLastResult = response.result;
+    toast(message);
+    await renderLanguage();
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 async function renderCommands() {
@@ -2260,6 +2454,10 @@ function subtitleFor(page) {
 
 function unique(values) {
   return [...new Set(values)];
+}
+
+function compactObject(input) {
+  return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined && value !== null && value !== ''));
 }
 
 function toast(message) {

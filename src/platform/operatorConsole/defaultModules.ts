@@ -748,6 +748,8 @@ function languageModule(): OperatorConsoleModule {
     navGroup: NAV_GROUPS.policyGovernance,
     actions: operatorConsoleActionsForDomain('language'),
     register(server, deps) {
+      server.get('/api/v1/language-packs/control-panel', async () => deps.operations.languagePackControlPanel());
+      server.get('/api/v1/language-packs/sources', async () => deps.operations.languagePackSources());
       server.get('/api/v1/language-packs', async () => deps.operations.languagePacks());
     }
   });

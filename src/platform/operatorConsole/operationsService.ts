@@ -1,3 +1,8 @@
+import type { Dirent } from 'node:fs';
+import {
+  readdir
+} from 'node:fs/promises';
+import path from 'node:path';
 import {
   EnrollmentStatus,
   ManagementMode,
@@ -31,10 +36,28 @@ import { OutboxService } from '../outbox/outboxService';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { registerPluginCommands } from '../../adminBot/commands/pluginCommands';
 import { pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
-import { BUNDLED_PLUGINS } from '../pluginRuntime/registry';
-import { I18nService, registerLanguageCommands } from '../i18n';
-import type { LanguagePackScope, LocalePreferenceSubjectKind } from '../i18n';
-import { BotSettingsService } from '../settings';
+import { BUNDLED_PLUGINS, PLUGIN_MANIFESTS } from '../pluginRuntime/registry';
+import {
+  CORE_EN_MESSAGES,
+  CORE_MESSAGE_NAMESPACE,
+  DEFAULT_OPENAI_TRANSLATION_MODEL,
+  I18nService,
+  OpenAiTranslationProvider,
+  generateLanguagePack,
+  normalizeLocale,
+  readLanguagePackDirectory,
+  registerLanguageCommands
+} from '../i18n';
+import type {
+  GenerateLanguagePackTranslationOptions,
+  LanguagePackGenerationResult,
+  LanguagePackPlaceholderMode,
+  LanguagePackScope,
+  LocalePreferenceSubjectKind,
+  MessageCatalog,
+  ObsoleteKeyStrategy
+} from '../i18n';
+import { BotSettingsService, OPENAI_API_KEY_SETTING_KEY } from '../settings';
 import { ChatArchiveService } from '../chatArchive';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { RuntimeConfigService } from '../config/configModel';
@@ -72,6 +95,9 @@ const languageScopeSchema = z.object({
   kind: z.enum(['GLOBAL', 'SCOPE', 'GROUP', 'IDENTITY']),
   subjectId: z.string().min(1)
 });
+
+const languagePlaceholderModeSchema = z.enum(['empty', 'source', 'todo']);
+const languageObsoleteKeyStrategySchema = z.enum(['keep', 'prune', 'file']);
 
 const optionalScopeIdSchema = z.object({
   scopeId: z.string().min(1).optional()
@@ -156,6 +182,27 @@ const actionSchemas = {
     locale: z.string().trim().min(1)
   }),
   languageReload: z.object({ locale: z.string().trim().min(1).optional() }),
+  languageGenerate: z.object({
+    locale: z.string().trim().min(1),
+    outDir: z.string().trim().min(1).optional(),
+    packId: z.string().trim().min(1).optional(),
+    version: z.string().trim().min(1).optional(),
+    displayName: z.string().trim().min(1).optional(),
+    fallbackLocale: z.string().trim().min(1).optional(),
+    placeholderMode: languagePlaceholderModeSchema.optional(),
+    obsoleteKeyStrategy: languageObsoleteKeyStrategySchema.optional(),
+    check: z.boolean().optional(),
+    install: z.boolean().optional(),
+    scope: languageScopeSchema.optional(),
+    translate: z.boolean().optional(),
+    provider: z.enum(['openai']).optional(),
+    translationModel: z.string().trim().min(1).optional(),
+    apiKeySetting: z.string().trim().min(1).optional(),
+    sourceLocale: z.string().trim().min(1).optional(),
+    translateExisting: z.boolean().optional(),
+    translateStale: z.boolean().optional(),
+    translationBatchSize: z.number().int().positive().optional()
+  }),
   pluginId: z.object({ pluginId: z.string().trim().min(1) }),
   pluginVersion: z.object({
     pluginId: z.string().trim().min(1),
@@ -200,6 +247,8 @@ const actionSchemas = {
   })
 };
 
+type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate>;
+
 export class OperatorConsoleOperationsService {
   private readonly groups: GroupManager;
   private readonly scopes: ScopeManager;
@@ -216,7 +265,8 @@ export class OperatorConsoleOperationsService {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly config: AppConfig = loadConfig()
+    private readonly config: AppConfig = loadConfig(),
+    private readonly repoRoot: string = process.cwd()
   ) {
     this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
     this.scopes = new ScopeManager(db, config.BOT_INSTANCE_ID);
@@ -759,6 +809,8 @@ export class OperatorConsoleOperationsService {
         await i18n.loadInstalledLanguagePacks();
         return { defaultLocale: i18n.getDefaultLocale(), installedLocales: i18n.installedLocales() };
       }
+      case 'language.generate':
+        return this.generateLanguagePackForOperator(actionSchemas.languageGenerate.parse(body));
 
       case 'plugin.list':
       case 'plugin.registry':
@@ -824,6 +876,48 @@ export class OperatorConsoleOperationsService {
       }
       default:
         throw httpError(501, `Operator-console action ${actionId} is not implemented.`);
+    }
+  }
+
+  private languagePacksRoot(): string {
+    return path.join(this.repoRoot, 'language-packs');
+  }
+
+  private resolveLanguagePackOutputPath(locale: string, outDir: string | undefined): string {
+    const root = this.languagePacksRoot();
+    const resolved = outDir
+      ? path.resolve(this.repoRoot, outDir)
+      : path.join(root, locale);
+    if (!isPathInside(root, resolved) || resolved === root) {
+      throw httpError(400, 'Language packs generated from the operator console must be written under language-packs/.');
+    }
+    return resolved;
+  }
+
+  private async languagePackTranslationOptions(input: LanguageGenerateInput): Promise<GenerateLanguagePackTranslationOptions | undefined> {
+    if (input.translate !== true) {
+      return undefined;
+    }
+    switch (input.provider ?? 'openai') {
+      case 'openai': {
+        const apiKeySetting = input.apiKeySetting ?? OPENAI_API_KEY_SETTING_KEY;
+        const apiKey = await this.settings.getSecret(apiKeySetting, this.config);
+        if (!apiKey) {
+          throw httpError(400, `${apiKeySetting} BotSetting is required for OpenAI language-pack translation.`);
+        }
+        return {
+          provider: new OpenAiTranslationProvider({
+            apiKey,
+            model: input.translationModel ?? DEFAULT_OPENAI_TRANSLATION_MODEL
+          }),
+          sourceLocale: input.sourceLocale,
+          translateExisting: input.translateExisting,
+          translateStale: input.translateStale,
+          batchSize: input.translationBatchSize
+        };
+      }
+      default:
+        throw httpError(400, `Unknown translation provider: ${input.provider}`);
     }
   }
 
@@ -912,6 +1006,118 @@ export class OperatorConsoleOperationsService {
       where: { botInstanceId: this.config.BOT_INSTANCE_ID },
       orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }]
     });
+  }
+
+  async languagePackControlPanel() {
+    const [installedPacks, sourcePacks] = await Promise.all([
+      this.languagePacks(),
+      this.languagePackSources()
+    ]);
+    const database = await this.databaseStatus();
+    const preferences = database.ok
+      ? await this.db.localePreference.findMany({
+          where: { botInstanceId: this.config.BOT_INSTANCE_ID },
+          orderBy: [{ subjectKind: 'asc' }, { subjectId: 'asc' }]
+        })
+      : [];
+    const i18n = new I18nService();
+    const installedLocales = uniqueStrings([
+      i18n.getDefaultLocale(),
+      ...installedPacks.filter((pack) => pack.enabled).map((pack) => pack.locale)
+    ]);
+    return {
+      defaultLocale: i18n.getDefaultLocale(),
+      installedLocales,
+      installedPacks,
+      sourcePacks,
+      preferences
+    };
+  }
+
+  async languagePackSources() {
+    const root = this.languagePacksRoot();
+    let entries: Dirent[];
+    try {
+      entries = await readdir(root, { withFileTypes: true });
+    } catch (error) {
+      if (isNodeError(error) && error.code === 'ENOENT') {
+        return [];
+      }
+      throw error;
+    }
+
+    const database = await this.databaseStatus();
+    const installedPacks = database.ok ? await this.languagePacks() : [];
+    const directories = entries
+      .filter((entry) => entry.isDirectory())
+      .sort((left, right) => left.name.localeCompare(right.name));
+
+    return Promise.all(directories.map(async (entry) => {
+      const sourcePath = path.join(root, entry.name);
+      const relativePath = path.relative(this.repoRoot, sourcePath);
+      try {
+        const definition = await readLanguagePackDirectory(sourcePath);
+        const installedScopes = installedPacks
+          .filter((pack) =>
+            pack.packId === definition.manifest.packId &&
+            pack.version === definition.manifest.version &&
+            pack.locale === definition.manifest.locale
+          )
+          .map((pack) => ({
+            kind: pack.scopeKind,
+            subjectId: pack.scopeId,
+            enabled: pack.enabled
+          }));
+        return {
+          valid: true,
+          sourcePath,
+          relativePath,
+          directoryName: entry.name,
+          ...definition.manifest,
+          namespaces: definition.manifest.namespaces,
+          installedCount: installedScopes.length,
+          installedScopes
+        };
+      } catch (error) {
+        return {
+          valid: false,
+          sourcePath,
+          relativePath,
+          directoryName: entry.name,
+          installedCount: 0,
+          installedScopes: [],
+          error: error instanceof Error ? error.message : String(error)
+        };
+      }
+    }));
+  }
+
+  async generateLanguagePackForOperator(input: LanguageGenerateInput) {
+    const locale = normalizeLocale(input.locale);
+    const outDir = this.resolveLanguagePackOutputPath(locale, input.outDir);
+    const result = await generateLanguagePack({
+      outDir,
+      sourceCatalogs: collectDefaultLanguageCatalogs(),
+      locale,
+      packId: input.packId,
+      version: input.version,
+      displayName: input.displayName,
+      fallbackLocale: input.fallbackLocale,
+      placeholderMode: input.placeholderMode as LanguagePackPlaceholderMode | undefined,
+      obsoleteKeyStrategy: input.obsoleteKeyStrategy as ObsoleteKeyStrategy | undefined,
+      translation: await this.languagePackTranslationOptions(input),
+      write: input.check !== true
+    });
+
+    let installed: Awaited<ReturnType<I18nService['installFromDirectory']>> | undefined;
+    if (input.install === true && input.check !== true) {
+      installed = await new I18nService({
+        db: this.db,
+        botInstanceId: this.config.BOT_INSTANCE_ID
+      }).installFromDirectory(outDir, languageScope(input.scope));
+    }
+
+    return languageGenerationResponse(result, outDir, input.check === true, installed);
   }
 
   async chatSearch(input: {
@@ -1063,6 +1269,62 @@ export class OperatorConsoleOperationsService {
 
 function languageScope(scope?: { kind: LocalePreferenceSubjectKind; subjectId: string } | undefined): LanguagePackScope {
   return scope ?? { kind: 'GLOBAL', subjectId: 'global' };
+}
+
+function collectDefaultLanguageCatalogs(): Record<string, MessageCatalog> {
+  const catalogs: Record<string, MessageCatalog> = {
+    [CORE_MESSAGE_NAMESPACE]: CORE_EN_MESSAGES
+  };
+  for (const manifest of PLUGIN_MANIFESTS) {
+    if (catalogs[manifest.messageNamespace]) {
+      throw new Error(`Duplicate message namespace: ${manifest.messageNamespace}`);
+    }
+    catalogs[manifest.messageNamespace] = manifest.defaultMessages;
+  }
+  return catalogs;
+}
+
+function languageGenerationResponse(
+  result: LanguagePackGenerationResult,
+  outDir: string,
+  checked: boolean,
+  installed: Awaited<ReturnType<I18nService['installFromDirectory']>> | undefined
+) {
+  return {
+    checked,
+    outDir,
+    manifest: result.manifest,
+    summary: {
+      ...result.summary,
+      counts: {
+        added: countLanguageKeys(result.summary.addedKeys),
+        obsolete: countLanguageKeys(result.summary.obsoleteKeys),
+        missingTranslations: countLanguageKeys(result.summary.missingTranslationKeys),
+        staleTranslations: countLanguageKeys(result.summary.staleTranslationKeys),
+        translated: countLanguageKeys(result.summary.translatedKeys),
+        translationFailures: countLanguageKeys(result.summary.translationFailedKeys),
+        translationWarnings: countLanguageKeys(result.summary.translationWarningKeys)
+      }
+    },
+    ...(installed ? { installed } : {})
+  };
+}
+
+function countLanguageKeys(record: Record<string, string[]>): number {
+  return Object.values(record).reduce((sum, values) => sum + values.length, 0);
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values)].sort((left, right) => left.localeCompare(right));
+}
+
+function isPathInside(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate);
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error;
 }
 
 function parseKnownType(value: string | undefined): KnownTypeFilter | undefined {

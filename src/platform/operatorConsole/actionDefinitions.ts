@@ -512,6 +512,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     ['language.disable', '/language disable', 'Disable a locale for a language-pack scope.', 'durable'],
     ['language.uninstall', '/language uninstall', 'Uninstall a language pack locale.', 'durable'],
     ['language.set', '/language set', 'Set a locale preference.', 'durable'],
+    ['language.generate', '/language generate', 'Generate or sync a local language pack.', 'durable'],
     ['language.reload', '/language reload', 'Reload runtime language catalogs.', 'cache'],
     ['language.status', '/language status', 'Read language-pack status.', 'none']
   ] as const).map(([id, command, description, mutation]) => action({
