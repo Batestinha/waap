@@ -2,12 +2,23 @@ import { z } from 'zod';
 import type { CommandContext } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import { commandText, groupPluginCommand, parseBoolean, parseUserReference, requireOfficialCommandRuntime, requireScopeId } from '../shared';
-import { runAssistant } from './assistant';
-import { buildAssistantContext, commandInventoryFromRouter } from './context';
-import { assistantQuotaConfigSchema, parseAssistantConfig, type AssistantConfig, type AssistantQuotaConfig } from './config';
-import { createAssistantModelFromSettings, type AssistantModel } from './model';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
-import { checkAssistantQuota, type AssistantQuotaStore } from './quota';
+import {
+  assistantInteractionAuditRecord,
+  assistantQuotaConfigSchema,
+  buildAssistantContext,
+  checkAssistantQuota,
+  commandInventoryFromRouter,
+  createAssistantModelFromSettings,
+  parseAssistantConfig,
+  runAssistant,
+  type AssistantConfig,
+  type AssistantModel,
+  type AssistantQuotaConfig,
+  type AssistantQuotaStore
+} from '../../../platform/nlAssistant';
+import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginActions } from './auditAdapter';
+import { summarizeOfficialPluginConfig } from './contextSummaries';
 
 const pluginId = 'official.nl-assistant';
 
@@ -184,10 +195,12 @@ async function askAssistant(input: {
     permission,
     catalog: input.context.catalog,
     botCapabilities,
-    commandInventory: commandInventoryFromRouter(input.context.router.listCommands())
+    commandInventory: commandInventoryFromRouter(input.context.router.listCommands()),
+    summarizePluginConfig: summarizeOfficialPluginConfig
   });
   const model = input.model ?? await createAssistantModelFromSettings(input.config, input.context.config);
   const quota = await checkAssistantQuota({
+    quotaKey: pluginId,
     config: input.config,
     actorWid: input.ctx.message.senderWid,
     scopeId,
@@ -198,7 +211,7 @@ async function askAssistant(input: {
   if (quota.kind === 'blocked') {
     return {
       text: quota.text,
-      pluginActions: quota.auditActions
+      pluginActions: assistantAuditRecordsToPluginActions(quota.auditRecords)
     };
   }
 
@@ -211,10 +224,16 @@ async function askAssistant(input: {
   return {
     text: result.text,
     pluginActions: [
-      ...(quota.kind === 'allowed' ? quota.auditActions : []),
-      auditInteraction('command', result.decision.kind, input.question, input.config, result.decision.kind === 'proposal'
-        ? result.decision.proposedCommands.length
-        : 0)
+      ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
+      assistantAuditRecordToPluginAction(assistantInteractionAuditRecord({
+        source: 'command',
+        decisionKind: result.decision.kind,
+        question: input.question,
+        config: input.config,
+        proposedCommandCount: result.decision.kind === 'proposal'
+          ? result.decision.proposedCommands.length
+          : 0
+      }))
     ]
   };
 }
@@ -468,26 +487,3 @@ function quotaConfigAudit(operation: 'set' | 'clear', targetWid: string, quota?:
     }
   };
 }
-
-function auditInteraction(
-  source: 'command' | 'mention',
-  decisionKind: string,
-  question: string,
-  config: AssistantConfig,
-  proposedCommandCount: number
-): PluginAction {
-  return {
-    type: 'audit.record',
-    action: 'assistant.interaction',
-    metadataJson: {
-      source,
-      decisionKind,
-      questionLength: question.length,
-      questionStored: config.audit.storeQuestionText,
-      ...(config.audit.storeQuestionText ? { question } : {}),
-      proposedCommandCount
-    }
-  };
-}
-
-export const assistantAuditInteraction = auditInteraction;

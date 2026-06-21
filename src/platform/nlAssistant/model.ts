@@ -2,8 +2,8 @@ import type { AssistantConfig } from './config';
 import type { AssistantContext, AssistantPluginSummary } from './context';
 import type { AssistantDecision } from './decision';
 import { parseAssistantDecision } from './decision';
-import type { AppConfig } from '../../../platform/config/runtimeConfig';
-import { BotSettingsService } from '../../../platform/settings';
+import type { AppConfig } from '../config/runtimeConfig';
+import { BotSettingsService } from '../settings';
 
 export interface AssistantModelInput {
   question: string;

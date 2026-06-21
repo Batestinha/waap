@@ -1,5 +1,5 @@
 import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
-import { assistantConfigSchema } from './config';
+import { assistantConfigSchema } from '../../../platform/nlAssistant';
 import { assistantMessages } from './messages';
 
 export const assistantManifest: PluginManifest = {

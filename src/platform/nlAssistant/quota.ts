@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { prisma } from '../../../platform/db/prisma';
-import { IdentityRepository } from '../../../platform/governance/owners/identityRepository';
-import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
+import { prisma } from '../db/prisma';
+import { IdentityRepository } from '../governance/owners/identityRepository';
 import type { AssistantConfig, AssistantQuotaConfig } from './config';
-import { ensureBotInstance, resolveBotInstanceId } from '../../../platform/tenancy/botInstanceTenant';
+import { ensureBotInstance, resolveBotInstanceId } from '../tenancy/botInstanceTenant';
+import type { AssistantAuditRecord } from './audit';
 
-const pluginId = 'official.nl-assistant';
 const globalScopeKey = '__global__';
 
 export type AssistantQuotaSource = 'command' | 'mention';
@@ -31,6 +30,7 @@ export interface AssistantQuotaObservation extends AssistantQuotaUsageRecord {
 }
 
 export interface AssistantQuotaReservationInput {
+  quotaKey: string;
   actorWid: string;
   scopeId: string;
   provider: string;
@@ -62,14 +62,14 @@ export type AssistantQuotaCheckResult =
       identityId: string;
       records: AssistantQuotaUsageRecord[];
       overLimit: AssistantQuotaObservation[];
-      auditActions: PluginAction[];
+      auditRecords: AssistantAuditRecord[];
     }
   | {
       kind: 'blocked';
       identityId: string;
       blocked: AssistantQuotaObservation;
       text: string;
-      auditActions: PluginAction[];
+      auditRecords: AssistantAuditRecord[];
     };
 
 export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
@@ -93,7 +93,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
     if (input.quota.mode === 'audit') {
       const records = await this.db.$transaction(async (tx) =>
         Promise.all(dimensions.map((dimension) => incrementUsage(tx, {
-          pluginId,
+          pluginId: input.quotaKey,
           botInstanceId,
           identityId: identity.id,
           provider: input.provider,
@@ -115,7 +115,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
         const reserved: AssistantQuotaUsageRecord[] = [];
         for (const dimension of dimensions) {
           reserved.push(await incrementUsage(tx, {
-            pluginId,
+            pluginId: input.quotaKey,
             botInstanceId,
             identityId: identity.id,
             provider: input.provider,
@@ -153,6 +153,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
 }
 
 export async function checkAssistantQuota(input: {
+  quotaKey: string;
   config: AssistantConfig;
   actorWid: string;
   scopeId: string;
@@ -172,6 +173,7 @@ export async function checkAssistantQuota(input: {
   const reservation = await store.reserve({
     actorWid: input.actorWid,
     scopeId: input.scopeId,
+    quotaKey: input.quotaKey,
     provider,
     quota: input.config.quota,
     now: input.now ?? new Date()
@@ -183,7 +185,8 @@ export async function checkAssistantQuota(input: {
       identityId: reservation.identityId,
       blocked: reservation.blocked,
       text: quotaBlockedText(provider, reservation.blocked),
-      auditActions: [quotaAuditAction('assistant.quota.blocked', {
+      auditRecords: [quotaAuditRecord('assistant.quota.blocked', {
+        quotaKey: input.quotaKey,
         source: input.source,
         provider,
         identityId: reservation.identityId,
@@ -197,14 +200,16 @@ export async function checkAssistantQuota(input: {
     identityId: reservation.identityId,
     records: reservation.records,
     overLimit: reservation.overLimit,
-    auditActions: [
-      quotaAuditAction('assistant.quota.recorded', {
+    auditRecords: [
+      quotaAuditRecord('assistant.quota.recorded', {
+        quotaKey: input.quotaKey,
         source: input.source,
         provider,
         identityId: reservation.identityId,
         records: reservation.records
       }),
-      ...reservation.overLimit.map((observation) => quotaAuditAction('assistant.quota.audit_over_limit', {
+      ...reservation.overLimit.map((observation) => quotaAuditRecord('assistant.quota.audit_over_limit', {
+        quotaKey: input.quotaKey,
         source: input.source,
         provider,
         identityId: reservation.identityId,
@@ -265,21 +270,21 @@ export function quotaBlockedText(provider: string, observation: AssistantQuotaOb
   ].join(' ');
 }
 
-function quotaAuditAction(
+function quotaAuditRecord(
   action: string,
   input: {
+    quotaKey: string;
     source: AssistantQuotaSource;
     provider: string;
     identityId: string;
     records?: AssistantQuotaUsageRecord[] | undefined;
     observation?: AssistantQuotaObservation | undefined;
   }
-): PluginAction {
+): AssistantAuditRecord {
   return {
-    type: 'audit.record',
     action,
     targetJson: {
-      pluginId,
+      quotaKey: input.quotaKey,
       identityId: input.identityId,
       provider: input.provider
     },

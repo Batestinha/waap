@@ -6,15 +6,15 @@ import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/m
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { assistantManifest } from '../../../../src/plugins/official/nl-assistant/manifest';
 import { nlAssistantPlugin } from '../../../../src/plugins/official/nl-assistant';
-import { parseAssistantConfig } from '../../../../src/plugins/official/nl-assistant/config';
 import { registerAssistantCommands } from '../../../../src/plugins/official/nl-assistant/commands';
 import { createAssistantHooks } from '../../../../src/plugins/official/nl-assistant/hooks';
 import {
   DEFAULT_OPENAI_ASSISTANT_MODEL,
   OpenAiAssistantModel,
   createAssistantModelWithApiKey,
+  parseAssistantConfig,
   type AssistantModel
-} from '../../../../src/plugins/official/nl-assistant/model';
+} from '../../../../src/platform/nlAssistant';
 import {
   assistantQuotaDimensions,
   type AssistantQuotaObservation,
@@ -22,7 +22,7 @@ import {
   type AssistantQuotaReservationInput,
   type AssistantQuotaStore,
   type AssistantQuotaUsageRecord
-} from '../../../../src/plugins/official/nl-assistant/quota';
+} from '../../../../src/platform/nlAssistant';
 import { moderationManifest } from '../../../../src/plugins/official/moderation-basic/manifest';
 import { insightsManifest } from '../../../../src/plugins/official/insights/manifest';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';

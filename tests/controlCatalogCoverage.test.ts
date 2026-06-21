@@ -7,7 +7,7 @@ import { moderationConfigSchema } from '../src/plugins/official/moderation-basic
 import { onboardingConfigSchema } from '../src/plugins/official/onboarding-rules/config';
 import { schedulerConfigSchema } from '../src/plugins/official/scheduler-announcements/config';
 import { insightsConfigSchema } from '../src/plugins/official/insights/config';
-import { assistantConfigSchema } from '../src/plugins/official/nl-assistant/config';
+import { assistantConfigSchema } from '../src/platform/nlAssistant';
 
 describe('operator console control catalog coverage', () => {
   it('classifies every app config key as visible control or explicit internal entry', () => {

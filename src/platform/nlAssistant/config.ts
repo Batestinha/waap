@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { OPENAI_API_KEY_SETTING_KEY } from '../../../platform/settings';
+import { OPENAI_API_KEY_SETTING_KEY } from '../settings';
 
 export const assistantQuotaConfigSchema = z.object({
   enabled: z.boolean().default(true),

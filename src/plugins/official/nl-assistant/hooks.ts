@@ -1,12 +1,18 @@
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { PluginMessageEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
-import { runAssistant } from './assistant';
-import { assistantAuditInteraction } from './commands';
-import { buildAssistantContext } from './context';
-import { parseAssistantConfig } from './config';
-import { createAssistantModelFromSettings, type AssistantModel } from './model';
-import { checkAssistantQuota, type AssistantQuotaStore } from './quota';
+import {
+  assistantInteractionAuditRecord,
+  buildAssistantContext,
+  checkAssistantQuota,
+  createAssistantModelFromSettings,
+  parseAssistantConfig,
+  runAssistant,
+  type AssistantModel,
+  type AssistantQuotaStore
+} from '../../../platform/nlAssistant';
+import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginActions } from './auditAdapter';
+import { summarizeOfficialPluginConfig } from './contextSummaries';
 
 const pluginId = 'official.nl-assistant';
 
@@ -74,10 +80,12 @@ export function createAssistantHooks(
         assistantConfig: config,
         permission,
         catalog: context.catalog,
-        botCapabilities
+        botCapabilities,
+        summarizePluginConfig: summarizeOfficialPluginConfig
       });
       const model = options.model ?? await createAssistantModelFromSettings(config, context.config);
       const quota = await checkAssistantQuota({
+        quotaKey: pluginId,
         config,
         actorWid: event.actorWid,
         scopeId: event.scopeId,
@@ -94,10 +102,10 @@ export function createAssistantHooks(
               reason: 'management mode OBSERVE permits audit-only plugin actions',
               decisionKind: 'quota-blocked'
             }
-          }, ...quota.auditActions];
+          }, ...assistantAuditRecordsToPluginActions(quota.auditRecords)];
         }
         return [
-          ...quota.auditActions,
+          ...assistantAuditRecordsToPluginActions(quota.auditRecords),
           {
             type: 'message.sendText',
             chatId: event.message.chatId,
@@ -112,13 +120,13 @@ export function createAssistantHooks(
         config,
         model
       });
-      const audit = assistantAuditInteraction(
-        'mention',
-        result.decision.kind,
+      const audit = assistantAuditRecordToPluginAction(assistantInteractionAuditRecord({
+        source: 'mention',
+        decisionKind: result.decision.kind,
         question,
         config,
-        result.decision.kind === 'proposal' ? result.decision.proposedCommands.length : 0
-      );
+        proposedCommandCount: result.decision.kind === 'proposal' ? result.decision.proposedCommands.length : 0
+      }));
 
       if (event.managementMode === 'OBSERVE') {
         return [
@@ -130,13 +138,13 @@ export function createAssistantHooks(
               decisionKind: result.decision.kind
             }
           },
-          ...(quota.kind === 'allowed' ? quota.auditActions : []),
+          ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
           audit
         ];
       }
 
       const actions: PluginAction[] = [
-        ...(quota.kind === 'allowed' ? quota.auditActions : []),
+        ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
         audit,
         {
           type: 'message.sendText',

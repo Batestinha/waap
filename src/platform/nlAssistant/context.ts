@@ -1,16 +1,11 @@
-import type { RegisteredCommand } from '../../../adminBot/router/commandRouter';
-import type { PluginManifest } from '../../../platform/pluginRuntime/manifest';
+import type { RegisteredCommand } from '../../adminBot/router/commandRouter';
+import type { PluginManifest } from '../pluginRuntime/manifest';
 import type {
   PluginGroupCapabilities,
   PluginPermissionExplanation,
   PluginRuntimeCatalog
-} from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
+} from '../pluginRuntime/runtime/pluginRuntimeContext';
 import type { AssistantConfig } from './config';
-import { parseAssistantConfig } from './config';
-import { parseInsightsConfig } from '../insights/config';
-import { parseModerationConfig } from '../moderation-basic/config';
-import { parseOnboardingConfig } from '../onboarding-rules/config';
-import { parseSchedulerConfig } from '../scheduler-announcements/config';
 
 export interface AssistantContext {
   scope: {
@@ -58,6 +53,14 @@ export interface AssistantCommandSummary {
   requiredBotCapabilities: string[];
 }
 
+export type AssistantPluginConfigSummary = AssistantPluginSummary['config'];
+
+export type AssistantPluginConfigSummarizer = (input: {
+  manifest: PluginManifest;
+  pluginId: string;
+  config: Record<string, unknown>;
+}) => AssistantPluginConfigSummary | Promise<AssistantPluginConfigSummary>;
+
 export async function buildAssistantContext(input: {
   scopeId: string;
   groupId?: string | undefined;
@@ -69,6 +72,7 @@ export async function buildAssistantContext(input: {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   commandInventory?: AssistantCommandSummary[] | undefined;
+  summarizePluginConfig?: AssistantPluginConfigSummarizer | undefined;
 }): Promise<AssistantContext> {
   const manifests = input.catalog?.listManifests() ?? [];
   return {
@@ -94,7 +98,7 @@ export async function buildAssistantContext(input: {
     },
     ...(input.botCapabilities ? { botCapabilities: input.botCapabilities } : {}),
     plugins: await Promise.all(manifests.map((manifest) =>
-      summarizePlugin(manifest, input.scopeId, input.catalog)
+      summarizePlugin(manifest, input.scopeId, input.catalog, input.summarizePluginConfig)
     )),
     commands: input.commandInventory ?? commandInventoryFromManifests(manifests)
   };
@@ -138,11 +142,14 @@ export function normalizeCommandUsage(command: string): string {
 async function summarizePlugin(
   manifest: PluginManifest,
   scopeId: string,
-  catalog?: PluginRuntimeCatalog | undefined
+  catalog?: PluginRuntimeCatalog | undefined,
+  summarizeConfig?: AssistantPluginConfigSummarizer | undefined
 ): Promise<AssistantPluginSummary> {
   const enabled = catalog ? await safeBoolean(() => catalog.enabledFor(manifest.pluginId, scopeId)) : false;
   const config = catalog ? await safeRecord(() => catalog.configFor(manifest.pluginId, scopeId)) : {};
-  const summary = summarizePluginConfig(manifest.pluginId, config);
+  const summary = summarizeConfig
+    ? await summarizeConfig({ manifest, pluginId: manifest.pluginId, config })
+    : summarizeUnknownPluginConfig(config);
   return {
     pluginId: manifest.pluginId,
     description: manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey,
@@ -155,123 +162,13 @@ async function summarizePlugin(
   };
 }
 
-function summarizePluginConfig(
-  pluginId: string,
-  rawConfig: Record<string, unknown>
-): AssistantPluginSummary['config'] {
-  switch (pluginId) {
-    case 'official.nl-assistant': {
-      const config = parseAssistantConfig(rawConfig);
-      return {
-        flags: {
-          enabled: config.enabled,
-          respondToMentions: config.respondToMentions,
-          advisoryOnly: config.advisoryOnly,
-          requireConfirmation: config.requireConfirmation,
-          allowCommandExecution: config.allowCommandExecution,
-          provider: config.model.provider
-        },
-        summary: [
-          `enabled=${config.enabled}`,
-          `respondToMentions=${config.respondToMentions}`,
-          `advisoryOnly=${config.advisoryOnly}`,
-          `requireConfirmation=${config.requireConfirmation}`,
-          `allowCommandExecution=${config.allowCommandExecution}`,
-          `provider=${config.model.provider}`
-        ]
-      };
-    }
-    case 'official.moderation-basic': {
-      const config = parseModerationConfig(rawConfig);
-      return {
-        flags: {
-          enabled: config.enabled,
-          dryRun: config.dryRun,
-          linkPolicy: config.linkPolicy,
-          bannedPhrasePolicy: config.bannedPhrasePolicy,
-          floodEnabled: config.flood.enabled,
-          raidEnabled: config.raid.enabled,
-          raidRevokeInvite: config.raid.revokeInvite
-        },
-        summary: [
-          `enabled=${config.enabled}`,
-          `dryRun=${config.dryRun}`,
-          `linkPolicy=${config.linkPolicy}`,
-          `bannedPhrasePolicy=${config.bannedPhrasePolicy}`,
-          `flood=${config.flood.enabled}`,
-          `raid=${config.raid.enabled}`,
-          `raidRevokeInvite=${config.raid.revokeInvite}`
-        ]
-      };
-    }
-    case 'official.onboarding-rules': {
-      const config = parseOnboardingConfig(rawConfig);
-      return {
-        flags: {
-          enabled: config.enabled,
-          welcomeEnabled: config.welcome.enabled,
-          rulesEnabled: config.rules.enabled,
-          requireAcceptance: config.rules.requireAcceptance,
-          captchaEnabled: config.captcha.enabled,
-          removeOnTimeout: config.captcha.removeOnTimeout,
-          probationEnabled: config.probation.enabled,
-          membershipAutoApprove: config.membershipRequests.autoApprove,
-          membershipAutoReject: config.membershipRequests.autoReject
-        },
-        summary: [
-          `enabled=${config.enabled}`,
-          `welcome=${config.welcome.enabled}`,
-          `rules=${config.rules.enabled}`,
-          `requireAcceptance=${config.rules.requireAcceptance}`,
-          `captcha=${config.captcha.enabled}`,
-          `probation=${config.probation.enabled}`,
-          `membershipAutoApprove=${config.membershipRequests.autoApprove}`,
-          `membershipAutoReject=${config.membershipRequests.autoReject}`
-        ]
-      };
-    }
-    case 'official.scheduler-announcements': {
-      const config = parseSchedulerConfig(rawConfig);
-      return {
-        flags: {
-          enabled: config.enabled,
-          quietHoursEnabled: config.quietHours.enabled,
-          quietHoursLockGroup: config.quietHours.lockGroup,
-          timezone: config.timezone
-        },
-        summary: [
-          `enabled=${config.enabled}`,
-          `quietHours=${config.quietHours.enabled}`,
-          `quietHoursLockGroup=${config.quietHours.lockGroup}`,
-          `timezone=${config.timezone}`
-        ]
-      };
-    }
-    case 'official.insights': {
-      const config = parseInsightsConfig(rawConfig);
-      return {
-        flags: {
-          enabled: config.enabled,
-          collectMessages: config.collect.messages,
-          collectParticipants: config.collect.participants,
-          perUserActivity: config.collect.perUserActivity,
-          weeklyReports: config.reports.weeklyEnabled
-        },
-        summary: [
-          `enabled=${config.enabled}`,
-          `collectMessages=${config.collect.messages}`,
-          `collectParticipants=${config.collect.participants}`,
-          `perUserActivity=${config.collect.perUserActivity}`,
-          `weeklyReports=${config.reports.weeklyEnabled}`
-        ]
-      };
-    }
-    default:
-      return {
-        flags: {},
-        summary: Object.keys(redactConfig(rawConfig)).sort().map((key) => `${key}=configured`)
-      };
-  }
+export function summarizeUnknownPluginConfig(
+  config: Record<string, unknown>
+): AssistantPluginConfigSummary {
+  return {
+    flags: {},
+    summary: Object.keys(redactConfig(config)).sort().map((key) => `${key}=configured`)
+  };
 }
 
 function formatRegisteredCommand(command: RegisteredCommand): string {
