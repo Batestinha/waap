@@ -177,6 +177,7 @@ export function registerAssistantCommands(
   router.register('assistant', 'platform', {
     plane: 'bot_admin',
     interaction: 'private_same_chat',
+    pluginId,
     requiredAccessPlane: 'bot_admin',
     permission: 'ops.read',
     mutation: 'none',
