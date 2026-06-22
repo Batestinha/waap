@@ -117,6 +117,7 @@ interface RuntimeCatalog {
 
 export class PluginStoreService {
   private readonly audit: PrismaAuditLogger;
+  private bundledDefinitionsSynced = false;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -126,6 +127,7 @@ export class PluginStoreService {
   }
 
   async getStore(): Promise<PluginStoreResponse> {
+    await this.syncBundledDefinitions();
     const [registries, installations, instances, runtime] = await Promise.all([
       this.loadRegistryIndexes(),
       this.activeInstallations(),
@@ -266,6 +268,19 @@ export class PluginStoreService {
 
   async install(pluginId: string, version?: string | undefined) {
     const manager = await this.createPluginManager();
+    await this.syncBundledDefinitions(manager);
+    const bundledInstallation = await this.bundledInstallation(pluginId, version);
+    if (bundledInstallation) {
+      const result = {
+        pluginId: bundledInstallation.pluginId,
+        version: bundledInstallation.version,
+        status: bundledInstallation.status,
+        trustLevel: bundledInstallation.trustLevel,
+        sourceKind: bundledInstallation.sourceKind
+      };
+      await this.auditOperatorConsole('plugin.install.noop_bundled', { pluginId, version, result });
+      return result;
+    }
     const result = await manager.install(pluginId, version);
     await this.auditOperatorConsole('plugin.installed', { pluginId, version, result });
     return result;
@@ -359,6 +374,27 @@ export class PluginStoreService {
         registryIndexPaths: await this.enabledRegistryUrls()
       }
     );
+  }
+
+  private async syncBundledDefinitions(manager?: PluginManager | undefined): Promise<void> {
+    if (this.bundledDefinitionsSynced) {
+      return;
+    }
+    const pluginManager = manager ?? await this.createPluginManager();
+    await pluginManager.syncDefinitions();
+    this.bundledDefinitionsSynced = true;
+  }
+
+  private async bundledInstallation(pluginId: string, version?: string | undefined): Promise<PluginInstallation | undefined> {
+    const installation = await this.db.pluginInstallation.findFirst({
+      where: {
+        pluginId,
+        status: PluginInstallationStatus.INSTALLED,
+        sourceKind: 'BUNDLED',
+        ...(version ? { version } : {})
+      }
+    });
+    return installation ?? undefined;
   }
 
   private async registrySources(): Promise<OperatorConsoleRegistrySource[]> {

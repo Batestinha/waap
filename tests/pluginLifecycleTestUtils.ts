@@ -12,6 +12,7 @@ export interface TestPluginDb {
   pluginInstances: Array<{ pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> }>;
   pluginDataMigrations: Array<Record<string, any>>;
   pluginDataRecords: Array<Record<string, any>>;
+  permissions: Array<Record<string, any>>;
   db: PrismaClient;
 }
 
@@ -21,7 +22,8 @@ export function createPluginDb(): TestPluginDb {
     pluginDefinitions: [],
     pluginInstances: [],
     pluginDataMigrations: [],
-    pluginDataRecords: []
+    pluginDataRecords: [],
+    permissions: []
   };
   const db = {
     pluginInstallation: {
@@ -146,6 +148,18 @@ export function createPluginDb(): TestPluginDb {
         const before = state.pluginDataRecords.length;
         state.pluginDataRecords = state.pluginDataRecords.filter((row) => !matchesWhere(row, where));
         return { count: before - state.pluginDataRecords.length };
+      })
+    },
+    permission: {
+      upsert: vi.fn(async ({ where, create, update }: { where: { action: string }; create: any; update: any }) => {
+        const row = state.permissions.find((candidate) => candidate.action === where.action);
+        if (row) {
+          Object.assign(row, update);
+          return row;
+        }
+        const next = { id: `permission-${state.permissions.length + 1}`, ...create };
+        state.permissions.push(next);
+        return next;
       })
     },
     scope: {

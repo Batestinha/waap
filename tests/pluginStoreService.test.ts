@@ -43,9 +43,15 @@ describe('PluginStoreService', () => {
 
     expect(response.plugins.map((plugin) => plugin.pluginId)).toEqual(expect.arrayContaining([
       'official.moderation-basic',
+      'official.community-publisher',
+      'official.piwigo-gallery',
       'vendor.installed',
       'vendor.registry'
     ]));
+    expect(response.plugins.find((plugin) => plugin.pluginId === 'official.community-publisher'))
+      .toMatchObject({ installed: true, installedSourceKind: 'BUNDLED' });
+    expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
+      .toMatchObject({ installed: true, installedSourceKind: 'BUNDLED' });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.registry')?.operatorConsole)
       .toMatchObject({ configPaths: ['enabled'] });
     expect(response.registries).toEqual(expect.arrayContaining([
@@ -84,6 +90,20 @@ describe('PluginStoreService', () => {
     });
     await expect(service.deleteRegistrySource(row.id)).resolves.toEqual({ ok: true, id: row.id });
     expect(registrySources(store)).toHaveLength(0);
+  });
+
+  it('treats bundled plugin installs as idempotent after definition sync', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const service = new PluginStoreService(store.db, config());
+
+    await expect(service.install('official.piwigo-gallery', '0.1.0')).resolves.toMatchObject({
+      pluginId: 'official.piwigo-gallery',
+      version: '0.1.0',
+      status: 'INSTALLED',
+      trustLevel: 'OFFICIAL',
+      sourceKind: 'BUNDLED'
+    });
   });
 
   it('loads configured official registry as a managed catalog source', async () => {
