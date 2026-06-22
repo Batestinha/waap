@@ -1,3 +1,4 @@
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../../platform/config/configModel';
 import { logger } from '../../platform/logging/logger';
@@ -485,6 +486,10 @@ void main().catch((error) => {
 });
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
+const WHATSAPP_REGISTRATION_OTP_EXPIRY_MS = 10 * 60 * 1000;
+const WHATSAPP_REGISTRATION_OTP_MAX_ATTEMPTS = 5;
+const WHATSAPP_REGISTRATION_OTP_MESSAGE = (otp: string) =>
+  `Codigo Piwigo: ${otp}\n\nIntroduz este codigo na pagina de registo Piwigo. Expira em 10 minutos.`;
 
 const runtimeActionSchemas = {
   groupChat: z.object({
@@ -496,6 +501,14 @@ const runtimeActionSchemas = {
   }),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
+  }),
+  whatsappRegistrationOtpStart: z.object({
+    phone: z.string().trim().min(1),
+    displayName: z.string().trim().max(100).optional()
+  }),
+  whatsappRegistrationOtpVerify: z.object({
+    requestId: z.string().trim().min(1),
+    otp: z.string().trim().regex(/^\d{6}$/)
   })
 };
 
@@ -506,6 +519,7 @@ function createRuntimeAdminActions(input: {
   i18n: I18nService;
   transport: TransportAdapter;
 }): RuntimeAdminActionRegistry {
+  const whatsappRegistrationOtp = new WhatsappRegistrationOtpService();
   return {
     async execute(actionId, body) {
       switch (actionId) {
@@ -524,6 +538,13 @@ function createRuntimeAdminActions(input: {
           return { text: await input.groups.health(runtimeActionSchemas.groupChat.parse(body).chatId, input.transport) };
         case 'account.refreshContacts':
           return { count: await input.accounts.refreshContacts(input.transport) };
+        case 'piwigo.whatsappRegistrationOtp.start':
+          return whatsappRegistrationOtp.start(
+            runtimeActionSchemas.whatsappRegistrationOtpStart.parse(body),
+            input.transport
+          );
+        case 'piwigo.whatsappRegistrationOtp.verify':
+          return whatsappRegistrationOtp.verify(runtimeActionSchemas.whatsappRegistrationOtpVerify.parse(body));
         case 'owner.accept': {
           const sessionId = runtimeActionSchemas.ownerSession.parse(body).sessionId;
           const accepted = await input.owners.acceptNewOwnerSession(await boundOwnerWid(input.owners), sessionId);
@@ -556,6 +577,132 @@ function createRuntimeAdminActions(input: {
       }
     }
   };
+}
+
+
+class WhatsappRegistrationOtpService {
+  private readonly requests = new Map<string, WhatsappRegistrationOtpRequest>();
+
+  async start(
+    input: z.infer<typeof runtimeActionSchemas.whatsappRegistrationOtpStart>,
+    transport: TransportAdapter
+  ): Promise<{ requestId: string; expiresInMinutes: number }> {
+    this.pruneExpired();
+    const wid = await resolveKnownWhatsAppRegistrationWid(input.phone, transport);
+    const otp = String(randomInt(100000, 1000000));
+    const requestId = randomUUID();
+    const expiresAt = new Date(Date.now() + WHATSAPP_REGISTRATION_OTP_EXPIRY_MS);
+
+    await transport.sendText(wid, WHATSAPP_REGISTRATION_OTP_MESSAGE(otp));
+
+    this.requests.set(requestId, {
+      requestId,
+      wid,
+      displayName: input.displayName,
+      otpHash: hashRegistrationOtp(requestId, otp),
+      expiresAt,
+      attempts: 0
+    });
+
+    return {
+      requestId,
+      expiresInMinutes: Math.ceil(WHATSAPP_REGISTRATION_OTP_EXPIRY_MS / 60000)
+    };
+  }
+
+  verify(input: z.infer<typeof runtimeActionSchemas.whatsappRegistrationOtpVerify>): { whatsappJid: string; displayName?: string } {
+    this.pruneExpired();
+    const request = this.requests.get(input.requestId);
+    if (!request) {
+      throw httpError(404, 'Invalid or expired WhatsApp registration code.');
+    }
+
+    if (request.expiresAt.getTime() < Date.now()) {
+      this.requests.delete(input.requestId);
+      throw httpError(410, 'WhatsApp registration code expired.');
+    }
+
+    request.attempts += 1;
+    if (!registrationOtpMatches(request.otpHash, hashRegistrationOtp(input.requestId, input.otp))) {
+      if (request.attempts >= WHATSAPP_REGISTRATION_OTP_MAX_ATTEMPTS) {
+        this.requests.delete(input.requestId);
+      }
+      throw httpError(401, 'Invalid WhatsApp registration code.');
+    }
+
+    this.requests.delete(input.requestId);
+    return {
+      whatsappJid: request.wid,
+      ...(request.displayName ? { displayName: request.displayName } : {})
+    };
+  }
+
+  private pruneExpired(): void {
+    const now = Date.now();
+    for (const [requestId, request] of this.requests.entries()) {
+      if (request.expiresAt.getTime() < now) {
+        this.requests.delete(requestId);
+      }
+    }
+  }
+}
+
+interface WhatsappRegistrationOtpRequest {
+  requestId: string;
+  wid: string;
+  displayName?: string | undefined;
+  otpHash: string;
+  expiresAt: Date;
+  attempts: number;
+}
+
+async function resolveKnownWhatsAppRegistrationWid(phone: string, transport: TransportAdapter): Promise<string> {
+  const candidateWid = normalizeRegistrationPhoneWid(phone);
+  if (await transport.isKnownContact(candidateWid)) {
+    return candidateWid;
+  }
+
+  const aliases = await transport.getContactAliases(candidateWid);
+  for (const alias of aliases) {
+    if (alias && await transport.isKnownContact(alias)) {
+      return alias;
+    }
+  }
+
+  const candidateDigits = phoneDigitsFromWid(candidateWid);
+  const contacts = await transport.getKnownContacts();
+  const contact = contacts.find((row) => row.wid === candidateWid || aliases.includes(row.wid) || phoneDigitsFromWid(row.wid) === candidateDigits);
+  if (contact) {
+    return contact.wid;
+  }
+
+  throw httpError(404, 'WhatsApp account is not a known bot contact.');
+}
+
+function normalizeRegistrationPhoneWid(phone: string): string {
+  const trimmed = phone.trim().toLowerCase();
+  if (/^\d{7,15}@c\.us$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  const digits = trimmed.replace(/\D/g, '');
+  if (!/^\d{7,15}$/.test(digits)) {
+    throw httpError(400, 'Invalid WhatsApp phone number.');
+  }
+  return `${digits}@c.us`;
+}
+
+function phoneDigitsFromWid(wid: string): string {
+  const match = wid.toLowerCase().match(/^(\d+)@c\.us$/);
+  return match?.[1] ?? '';
+}
+
+function hashRegistrationOtp(requestId: string, otp: string): string {
+  return createHash('sha256').update(`${requestId}:${otp}`).digest('hex');
+}
+
+function registrationOtpMatches(expected: string, actual: string): boolean {
+  return expected.length === actual.length && timingSafeEqual(Buffer.from(expected), Buffer.from(actual));
 }
 
 async function boundOwnerWid(owners: OwnerManager): Promise<string> {
