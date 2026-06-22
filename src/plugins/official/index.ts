@@ -1,4 +1,5 @@
 import type { BotPlugin } from '../../platform/pluginRuntime/types';
+import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
 import { communityPublisherControls } from './community-publisher/controls';
 import { communityPublisherPlugin } from './community-publisher';
 import { insightsControls } from './insights/controls';
@@ -33,6 +34,8 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...insightsControls,
   ...nlAssistantControls
 ];
+
+export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [];
 
 export {
   communityPublisherControls,

@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { appConfigSchema, APP_CONFIG_ENV_BOOTSTRAP_KEYS } from '../src/platform/config/runtimeConfig';
 import { BOT_INSTANCE_BOOTSTRAP_KEYS, CHAT_ARCHIVE_POLICY_SETTING_KEY, PLATFORM_BOOTSTRAP_KEYS } from '../src/platform/config/configModel';
-import { builtinActions, builtinControls, BOT_INSTANCE_CONFIG_CONTROL_KEYS, BOOTSTRAP_ENV_KEYS, CHAT_ARCHIVE_CONTROL_PATHS } from '../src/platform/operatorConsole/controlCatalog';
-import { OFFICIAL_PLUGIN_CONTROLS } from '../src/plugins/official';
-import { moderationConfigSchema } from '../src/plugins/official/moderation-basic/config';
-import { onboardingConfigSchema } from '../src/plugins/official/onboarding-rules/config';
-import { schedulerConfigSchema } from '../src/plugins/official/scheduler-announcements/config';
-import { insightsConfigSchema } from '../src/plugins/official/insights/config';
-import { assistantConfigSchema } from '../src/platform/nlAssistant';
+import { builtinActions, builtinControls, BOT_INSTANCE_CONFIG_CONTROL_KEYS, BOOTSTRAP_ENV_KEYS, CHAT_ARCHIVE_CONTROL_PATHS, pluginControlCoverageIssues } from '../src/platform/operatorConsole/controlCatalog';
+import { OFFICIAL_PLUGINS, OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS } from '../src/plugins/official';
 
 describe('operator console control catalog coverage', () => {
   it('classifies every app config key as visible control or explicit internal entry', () => {
@@ -58,30 +53,10 @@ describe('operator console control catalog coverage', () => {
   });
 
   it('covers all official plugin config paths with curated descriptors', () => {
-    const controlPaths = new Set(OFFICIAL_PLUGIN_CONTROLS.map((control) =>
-      control.storage.kind === 'plugin-scope-config' ? `${control.storage.pluginId}:${control.storage.path}` : ''
-    ));
-    const pluginDefaults = [
-      ['official.moderation-basic', moderationConfigSchema.parse({})],
-      ['official.onboarding-rules', onboardingConfigSchema.parse({})],
-      ['official.scheduler-announcements', schedulerConfigSchema.parse({})],
-      ['official.insights', insightsConfigSchema.parse({})],
-      ['official.nl-assistant', assistantConfigSchema.parse({})]
-    ] as const;
-    for (const [pluginId, value] of pluginDefaults) {
-      for (const path of flattenPaths(value)) {
-        expect(controlPaths.has(`${pluginId}:${path}`), `${pluginId}:${path}`).toBe(true);
-      }
-    }
+    expect(pluginControlCoverageIssues({
+      plugins: OFFICIAL_PLUGINS,
+      controls: OFFICIAL_PLUGIN_CONTROLS,
+      internalPaths: OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS
+    })).toEqual([]);
   });
 });
-
-function flattenPaths(value: unknown, prefix = ''): string[] {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-  return Object.entries(value as Record<string, unknown>).flatMap(([key, child]) => {
-    const path = prefix ? `${prefix}.${key}` : key;
-    return child && typeof child === 'object' && !Array.isArray(child)
-      ? flattenPaths(child, path)
-      : [path];
-  });
-}
