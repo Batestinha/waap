@@ -1,8 +1,11 @@
+name: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
+
 x-wa-bot-app: &wa-bot-app
   build:
     context: .
   image: whatsapp-bot-platform:local
   environment:
+    COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
     NODE_ENV: ${NODE_ENV:-production}
     DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
     REDIS_URL: ${REDIS_URL:-redis://redis:6379}
@@ -84,8 +87,11 @@ services:
   operator-console:
     <<: *wa-bot-app
     user: root
+    security_opt:
+      - label=disable
     command: ["node", "dist/src/platform/operatorConsole/main.js"]
     environment:
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
       NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
