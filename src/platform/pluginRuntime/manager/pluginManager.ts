@@ -49,7 +49,6 @@ import {
   parseTrustedPublicKeys,
   type PluginLoadPolicy
 } from './pluginTrust';
-import { pathToFileURL } from 'node:url';
 import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
 
 type ScopeConfigEntry = {
@@ -883,7 +882,7 @@ export class PluginManager {
       throw new Error(`Plugin ${prepared.packageManifest.pluginId} is not compatible with core API ${PLUGIN_CORE_API_VERSION}.`);
     }
     const entrypoint = await resolvePluginEntrypoint(prepared.packageDir, prepared.packageManifest.entrypoint);
-    const moduleValue = await import(pathToFileURL(entrypoint).href);
+    const moduleValue = await import(entrypoint);
     const plugin = extractBotPlugin(moduleValue);
     validatePluginManifest(plugin.manifest);
     assertRuntimeManifestMatchesPackage(plugin.manifest, prepared.packageManifest);
