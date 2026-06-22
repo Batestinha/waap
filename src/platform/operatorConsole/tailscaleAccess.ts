@@ -95,7 +95,7 @@ export class TailscaleAccessService {
       throw new Error('Configure OPERATOR_CONSOLE_ADMIN_TOKEN and require token auth before enabling Tailscale access.');
     }
 
-    await this.runCompose(['up', '-d', SERVICE_NAME]);
+    await this.runCompose(['up', '-d', '--force-recreate', SERVICE_NAME]);
     let status = await this.tailscaleStatus();
     let loginUrl: string | null = null;
 

@@ -139,7 +139,6 @@ services:
 
   tailscale-operator-console:
     image: tailscale/tailscale:latest
-    hostname: ${TAILSCALE_OPERATOR_HOSTNAME:-wa-bot-operator-console}
     network_mode: "service:operator-console"
     environment:
       TS_AUTHKEY: ${TAILSCALE_AUTHKEY:-}

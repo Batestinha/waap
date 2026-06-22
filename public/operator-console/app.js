@@ -1994,18 +1994,34 @@ async function saveRemoteAccess(event) {
   await renderRemoteAccess();
 }
 
-async function connectTailscaleAccess() {
+async function connectTailscaleAccess(event) {
   if (!confirm('Start the Tailscale sidecar and expose the operator console to your private tailnet?')) return;
-  const result = await api('/api/v1/tailscale-access/connect', { method: 'POST', body: {} });
-  toast(result.loginUrl && !result.loggedIn ? 'Tailscale login required.' : 'Tailscale access updated.');
-  await renderTailscaleAccess();
+  const button = event?.currentTarget;
+  const restoreButtons = setTailscaleActionPending(button, 'Connecting...');
+  toast('Starting Tailscale sidecar...');
+  try {
+    const result = await api('/api/v1/tailscale-access/connect', { method: 'POST', body: {} });
+    toast(result.loginUrl && !result.loggedIn ? 'Tailscale login required.' : 'Tailscale access updated.');
+    await renderTailscaleAccess();
+  } catch (error) {
+    toast(error.message);
+    restoreButtons();
+  }
 }
 
-async function disconnectTailscaleAccess() {
+async function disconnectTailscaleAccess(event) {
   if (!confirm('Stop Tailscale access for the operator console?')) return;
-  await api('/api/v1/tailscale-access/disconnect', { method: 'POST', body: {} });
-  toast('Tailscale access stopped.');
-  await renderTailscaleAccess();
+  const button = event?.currentTarget;
+  const restoreButtons = setTailscaleActionPending(button, 'Disconnecting...');
+  toast('Stopping Tailscale access...');
+  try {
+    await api('/api/v1/tailscale-access/disconnect', { method: 'POST', body: {} });
+    toast('Tailscale access stopped.');
+    await renderTailscaleAccess();
+  } catch (error) {
+    toast(error.message);
+    restoreButtons();
+  }
 }
 
 async function copyTailscaleUrl(event) {
@@ -2013,6 +2029,27 @@ async function copyTailscaleUrl(event) {
   if (!url) return;
   await navigator.clipboard?.writeText(url);
   toast('Tailscale URL copied.');
+}
+
+function setTailscaleActionPending(button, label) {
+  const previous = [...document.querySelectorAll('#tailscaleConnect, #tailscaleDisconnect')].map((node) => ({
+    node,
+    disabled: node.disabled,
+    textContent: node.textContent
+  }));
+  previous.forEach(({ node }) => {
+    node.disabled = true;
+  });
+  if (button) {
+    button.textContent = label;
+  }
+  return () => {
+    previous.forEach(({ node, disabled, textContent }) => {
+      if (!node.isConnected) return;
+      node.disabled = disabled;
+      node.textContent = textContent;
+    });
+  };
 }
 
 function readSettingsForm(form) {

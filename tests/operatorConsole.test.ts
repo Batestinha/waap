@@ -590,6 +590,9 @@ describe('operator console', () => {
     expect(app).toContain('operatorConsoleActionForm');
     expect(app).toContain('renderTailscaleAccess');
     expect(app).toContain('/api/v1/tailscale-access/connect');
+    expect(app).toContain('Starting Tailscale sidecar...');
+    expect(app).toContain('Connecting...');
+    expect(app).toContain('const restoreButtons = setTailscaleActionPending');
     expect(app).toContain('action.apiPath');
     expect(app).toContain('operatorConsoleStatus');
     expect(app).toContain('renderCommandParity');
