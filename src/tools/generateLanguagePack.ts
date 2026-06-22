@@ -1,10 +1,9 @@
-import { CORE_EN_MESSAGES, CORE_MESSAGE_NAMESPACE } from '../platform/i18n/defaultCatalog';
+import { collectDefaultLanguageCatalogs } from '../platform/i18n/sourceCatalogs';
 import {
   DEFAULT_OPENAI_TRANSLATION_MODEL,
   OpenAiTranslationProvider,
   generateLanguagePack,
   type LanguagePackPlaceholderMode,
-  type MessageCatalog,
   type ObsoleteKeyStrategy
 } from '../platform/i18n';
 import { loadRuntimeEnv } from '../platform/config/env';
@@ -14,7 +13,6 @@ import {
   LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY,
   OPENAI_API_KEY_SETTING_KEY
 } from '../platform/settings';
-import { PLUGIN_MANIFESTS } from '../platform/pluginRuntime/registry';
 
 interface CliOptions {
   outDir?: string | undefined;
@@ -46,10 +44,7 @@ async function main(): Promise<void> {
     console.log(usage());
     return;
   }
-  const settings = new BotSettingsService();
-  const config = loadConfig();
-  const translateOnSync = await settings.getBoolean(LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY, false);
-  const cli = parseArgs(args, translateOnSync);
+  const cli = parseArgs(args, await resolveTranslateDefault(args, earlyCli));
   if (!cli.locale || !cli.outDir) {
     throw new Error('Both --locale and --out are required.');
   }
@@ -64,7 +59,7 @@ async function main(): Promise<void> {
     fallbackLocale: cli.fallbackLocale,
     placeholderMode: cli.placeholderMode,
     obsoleteKeyStrategy: cli.obsoleteKeyStrategy,
-    translation: await buildTranslationOptions(cli, settings, config),
+    translation: await buildTranslationOptions(cli),
     write: !cli.check
   });
 
@@ -75,19 +70,6 @@ async function main(): Promise<void> {
   if (cli.checkTranslations && hasTranslationCheckFailures(result.summary)) {
     process.exitCode = 1;
   }
-}
-
-function collectDefaultLanguageCatalogs(): Record<string, MessageCatalog> {
-  const catalogs: Record<string, MessageCatalog> = {
-    [CORE_MESSAGE_NAMESPACE]: CORE_EN_MESSAGES
-  };
-  for (const manifest of PLUGIN_MANIFESTS) {
-    if (catalogs[manifest.messageNamespace]) {
-      throw new Error(`Duplicate message namespace: ${manifest.messageNamespace}`);
-    }
-    catalogs[manifest.messageNamespace] = manifest.defaultMessages;
-  }
-  return catalogs;
 }
 
 function parseArgs(args: string[], translateDefault: boolean): CliOptions {
@@ -179,7 +161,14 @@ function parseArgs(args: string[], translateDefault: boolean): CliOptions {
   return options;
 }
 
-async function buildTranslationOptions(cli: CliOptions, settings: BotSettingsService, config: ReturnType<typeof loadConfig>) {
+async function resolveTranslateDefault(args: string[], earlyCli: CliOptions): Promise<boolean> {
+  if (earlyCli.check || args.some((arg) => arg === '--translate' || arg === '--no-translate')) {
+    return false;
+  }
+  return new BotSettingsService().getBoolean(LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY, false);
+}
+
+async function buildTranslationOptions(cli: CliOptions) {
   if (!cli.translate) {
     return undefined;
   }
@@ -188,7 +177,7 @@ async function buildTranslationOptions(cli: CliOptions, settings: BotSettingsSer
   switch (provider) {
     case 'openai': {
       const apiKeySetting = cli.apiKeySetting ?? OPENAI_API_KEY_SETTING_KEY;
-      const apiKey = await settings.getSecret(apiKeySetting, config);
+      const apiKey = await new BotSettingsService().getSecret(apiKeySetting, loadConfig());
       if (!apiKey) {
         throw new Error(`${apiKeySetting} BotSetting is required when --translate --provider openai is used.`);
       }

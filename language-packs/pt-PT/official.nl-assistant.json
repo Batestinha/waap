@@ -1,15 +1,15 @@
 {
-  "official.nl-assistant.description": "Advisory natural-language assistant for managed group operations.",
-  "official.nl-assistant.help.family": "Assistant",
-  "official.nl-assistant.help.command": "Ask capability and operations questions without applying changes.",
-  "official.nl-assistant.enabled": "Assistant advisory mode is enabled for this scope.",
-  "official.nl-assistant.disabled": "Assistant advisory mode is disabled for this scope.",
-  "official.nl-assistant.status": "Assistant enabled={enabled}, mentions={respondToMentions}, advisoryOnly={advisoryOnly}, requireConfirmation={requireConfirmation}, allowCommandExecution={allowCommandExecution}, model={provider}/{model}.",
-  "official.nl-assistant.updated": "Assistant setting updated.",
-  "official.nl-assistant.quotaUpdated": "Assistant quota override updated.",
-  "official.nl-assistant.quotaCleared": "Assistant quota override cleared.",
-  "official.nl-assistant.quotaNoOverride": "No assistant quota override was set for that account.",
-  "official.nl-assistant.usageAsk": "Usage: /assistant ask <question>",
-  "official.nl-assistant.usageConfig": "Usage: /assistant config [key=value ...]",
-  "official.nl-assistant.usageQuota": "Usage: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear"
+  "official.nl-assistant.description": "Assistente consultivo em linguagem natural para operações de grupos geridos.",
+  "official.nl-assistant.help.family": "Assistente",
+  "official.nl-assistant.help.command": "Fazer perguntas sobre capacidades e operações sem aplicar alterações.",
+  "official.nl-assistant.enabled": "O modo consultivo do assistente está ativado para este âmbito.",
+  "official.nl-assistant.disabled": "O modo consultivo do assistente está desativado para este âmbito.",
+  "official.nl-assistant.status": "Assistente ativo={enabled}, menções={respondToMentions}, sóConsultivo={advisoryOnly}, requerConfirmação={requireConfirmation}, permiteExecuçãoDeComandos={allowCommandExecution}, modelo={provider}/{model}.",
+  "official.nl-assistant.updated": "Definição do assistente atualizada.",
+  "official.nl-assistant.quotaUpdated": "Substituição de quota do assistente atualizada.",
+  "official.nl-assistant.quotaCleared": "Substituição de quota do assistente limpa.",
+  "official.nl-assistant.quotaNoOverride": "Não havia substituição de quota do assistente para essa conta.",
+  "official.nl-assistant.usageAsk": "Utilização: /assistant ask <pergunta>",
+  "official.nl-assistant.usageConfig": "Utilização: /assistant config [key=value ...]",
+  "official.nl-assistant.usageQuota": "Utilização: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear"
 }

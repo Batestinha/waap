@@ -279,22 +279,22 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
-  "core.group.usageMode": {
-    "sourceLocale": "en",
-    "targetLocale": "pt-PT",
-    "sourceHash": "efd309d8a37e173b3d07e0d28c04cbddac237e78d9476f1e4bdd48d5a3d66379",
-    "provider": "openai",
-    "translatedAt": "2026-06-10T23:11:29.145Z",
-    "status": "machine",
-    "warnings": [],
-    "model": "gpt-5.5"
-  },
   "core.group.usageHealth": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
     "sourceHash": "9735246c929f42aa5c504cecfde8f8c8e0c7636b66f1d1d8c37eb215a099b6d2",
     "provider": "openai",
     "translatedAt": "2026-06-15T16:42:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.group.usageMode": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "efd309d8a37e173b3d07e0d28c04cbddac237e78d9476f1e4bdd48d5a3d66379",
+    "provider": "openai",
+    "translatedAt": "2026-06-10T23:11:29.145Z",
     "status": "machine",
     "warnings": [],
     "model": "gpt-5.5"
@@ -859,16 +859,6 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
-  "core.help.description.pluginList": {
-    "sourceLocale": "en",
-    "targetLocale": "pt-PT",
-    "sourceHash": "57c9d36bd53b699a580d0169ce8669822b9d0ee5206791f4131959b79fae0e11",
-    "provider": "openai",
-    "translatedAt": "2026-06-10T23:11:13.228Z",
-    "status": "machine",
-    "warnings": [],
-    "model": "gpt-5.5"
-  },
   "core.help.description.pluginRegistry": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
@@ -1049,26 +1039,6 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
-  "core.help.family.plugins": {
-    "sourceLocale": "en",
-    "targetLocale": "pt-PT",
-    "sourceHash": "9514b7ff4860ead73491768e45cce0ce20e6e3473a7b272e496c43c875d80ac5",
-    "provider": "openai",
-    "translatedAt": "2026-06-10T23:10:56.635Z",
-    "status": "machine",
-    "warnings": [],
-    "model": "gpt-5.5"
-  },
-  "core.help.family.subowners": {
-    "sourceLocale": "en",
-    "targetLocale": "pt-PT",
-    "sourceHash": "595bc12b3626e535cf8b4c8584203cb0ab72e6d4b07b18a252d4d3d30e82eeb5",
-    "provider": "openai",
-    "translatedAt": "2026-06-10T23:10:56.635Z",
-    "status": "machine",
-    "warnings": [],
-    "model": "gpt-5.5"
-  },
   "core.help.family.system": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
@@ -1175,16 +1145,6 @@
     "sourceHash": "8b1bd6d9b58dd0c25c6fc1d8bdb73e80eeb3e7d149d4b4615318453a2f30f6b8",
     "provider": "openai",
     "translatedAt": "2026-06-10T23:11:59.606Z",
-    "status": "machine",
-    "warnings": [],
-    "model": "gpt-5.5"
-  },
-  "core.language.packLine": {
-    "sourceLocale": "en",
-    "targetLocale": "pt-PT",
-    "sourceHash": "1dec438e506b7f4e393bd1a39b033bbe36415906bcbf7bdf80e655eba03ef1a5",
-    "provider": "openai",
-    "translatedAt": "2026-06-10T23:11:59.607Z",
     "status": "machine",
     "warnings": [],
     "model": "gpt-5.5"
@@ -1965,16 +1925,6 @@
     "sourceHash": "e33fa8407017fc45cb2221a73b5c3618060bc47afe92e2bc280b083f13514811",
     "provider": "openai",
     "translatedAt": "2026-06-10T23:10:56.634Z",
-    "status": "machine",
-    "warnings": [],
-    "model": "gpt-5.5"
-  },
-  "core.subowner.auditSystemActor": {
-    "sourceLocale": "en",
-    "targetLocale": "pt-PT",
-    "sourceHash": "bbc5e661e106c6dcd8dc6dd186454c2fcba3c710fb4d8e71a60c93eaf077f073",
-    "provider": "openai",
-    "translatedAt": "2026-06-10T23:11:29.146Z",
     "status": "machine",
     "warnings": [],
     "model": "gpt-5.5"

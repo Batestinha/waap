@@ -1,9 +1,9 @@
 {
-  "official.insights.description": "Lightweight group activity analytics and text reports.",
-  "official.insights.help.family": "Insights",
-  "official.insights.help.command": "View activity statistics and manage weekly text reports.",
-  "official.insights.updated": "Insights setting updated.",
-  "official.insights.status": "Weekly reports enabled={weeklyEnabled}, day={weeklyDay}, time={weeklyTime}.",
-  "official.insights.noData": "No insights data is available for that period.",
-  "official.insights.moderationUnavailable": "Moderation audit aggregation is not enabled yet."
+  "official.insights.description": "Análises leves de atividade de grupo e relatórios de texto.",
+  "official.insights.help.family": "Estatísticas",
+  "official.insights.help.command": "Ver estatísticas de atividade e gerir relatórios semanais de texto.",
+  "official.insights.updated": "Definição de estatísticas atualizada.",
+  "official.insights.status": "Relatórios semanais ativos={weeklyEnabled}, dia={weeklyDay}, hora={weeklyTime}.",
+  "official.insights.noData": "Não há dados de estatísticas disponíveis para esse período.",
+  "official.insights.moderationUnavailable": "A agregação de auditoria de moderação ainda não está ativada."
 }

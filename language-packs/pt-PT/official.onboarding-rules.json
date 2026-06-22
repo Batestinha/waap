@@ -1,10 +1,10 @@
 {
-  "official.onboarding-rules.description": "Welcome, rules, captcha, and probation onboarding.",
-  "official.onboarding-rules.help.family": "Onboarding",
-  "official.onboarding-rules.help.command": "Manage welcome, rules, captcha, and join policy settings.",
-  "official.onboarding-rules.updated": "Onboarding setting updated.",
-  "official.onboarding-rules.status": "Onboarding enabled={enabled}, welcome={welcome}, rules={rules}, captcha={captcha}, probation={probation}.",
-  "official.onboarding-rules.accepted": "Rules accepted. Welcome.",
-  "official.onboarding-rules.captchaPassed": "Captcha passed. Welcome.",
-  "official.onboarding-rules.captchaFailed": "Captcha did not match. Please try again."
+  "official.onboarding-rules.description": "Boas-vindas, regras, captcha e período probatório de integração.",
+  "official.onboarding-rules.help.family": "Integração",
+  "official.onboarding-rules.help.command": "Gerir definições de boas-vindas, regras, captcha e política de entrada.",
+  "official.onboarding-rules.updated": "Definição de integração atualizada.",
+  "official.onboarding-rules.status": "Integração ativa={enabled}, boas-vindas={welcome}, regras={rules}, captcha={captcha}, períodoProbatório={probation}.",
+  "official.onboarding-rules.accepted": "Regras aceites. Bem-vindo.",
+  "official.onboarding-rules.captchaPassed": "Captcha aprovado. Bem-vindo.",
+  "official.onboarding-rules.captchaFailed": "O captcha não correspondeu. Tenta novamente."
 }

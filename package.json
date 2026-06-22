@@ -18,7 +18,7 @@
     "dev": "docker compose up bot operator-console",
     "deps:update": "node scripts/update-dependencies.mjs",
     "deps:update:scheduler": "node scripts/dependency-update-scheduler.mjs",
-    "language-pack:check": "tsx src/tools/generateLanguagePack.ts --check --locale pt-PT --out ./language-packs/pt-PT",
+    "language-pack:check": "tsx src/tools/generateLanguagePack.ts --check --check-translations --locale pt-PT --out ./language-packs/pt-PT",
     "language-pack:generate": "tsx src/tools/generateLanguagePack.ts",
     "lint": "tsc --noEmit",
     "outbox:status": "tsx scripts/outbox-status.ts",
@@ -27,9 +27,10 @@
     "prisma:migrate": "XDG_CACHE_HOME=.cache prisma migrate deploy",
     "prisma:migrate:dev": "XDG_CACHE_HOME=.cache prisma migrate dev",
     "start": "node dist/src/runtime/botInstance/main.js",
-    "test": "vitest run",
+    "test": "vitest run && npm run language-pack:completeness",
     "typecheck": "tsc --noEmit",
-    "worker": "docker compose --profile worker up worker"
+    "worker": "docker compose --profile worker up worker",
+    "language-pack:completeness": "tsx src/tools/checkLanguagePackCompleteness.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.0.0",
