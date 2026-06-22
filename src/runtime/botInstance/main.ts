@@ -37,6 +37,7 @@ import { createPluginCommunityOperations } from '../../platform/pluginRuntime/ru
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createRedisPluginEphemeralStoreFactory } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import { FlowEngine, type FlowPromptLock } from '../../adminBot/flows/flowEngine';
 import { ContactCacheService } from '../../platform/governance/authz/contactCache';
@@ -60,6 +61,11 @@ async function main(): Promise<void> {
     ? new WhatsappWebJsAdapter(config)
     : new MockTransportAdapter('bot@mock', [{ chatId: 'dev-group@g.us', displayName: 'Dev Group' }]);
 
+  const pluginMediaStore = new LocalPluginMediaStore({
+    rootDir: config.MEDIA_STORAGE_DIR,
+    transport,
+    logger
+  });
   const queue = createJobQueue(config);
   const startupRecovery = await recoverStartupJobs(queue);
   logger.info(startupRecovery, 'Startup job recovery completed');
@@ -118,6 +124,7 @@ async function main(): Promise<void> {
     queue,
     i18n,
     ephemeralStoreFactory: pluginEphemeralStores.create,
+    mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     ...pluginCommunityOperations,
@@ -247,6 +254,7 @@ async function main(): Promise<void> {
       manifest: plugin.manifest,
       dataStore,
       ephemeralStore: pluginEphemeralStores.create(pluginId),
+      mediaStore: pluginMediaStore.forPlugin(pluginId),
       configFor: async (scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
       enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId),
       catalog: {

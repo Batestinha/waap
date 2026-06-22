@@ -15,6 +15,7 @@ const officialPluginIds = [
   'official.onboarding-rules',
   'official.scheduler-announcements',
   'official.community-publisher',
+  'official.piwigo-gallery',
   'official.insights',
   'official.nl-assistant'
 ];

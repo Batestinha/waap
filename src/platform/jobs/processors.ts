@@ -13,6 +13,7 @@ import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecu
 import { createPluginCommunityOperations } from '../pluginRuntime/runtime/pluginCommunityOperations';
 import { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
+import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
 import { FlowEngine } from '../../adminBot/flows/flowEngine';
 import { GroupManager } from '../governance/groups/groupManager';
@@ -53,6 +54,11 @@ async function main(): Promise<void> {
     pluginManagerOptionsFromConfig(config)
   );
   const pluginPolicy = new PolicyEngine(prisma, config.BOT_INSTANCE_ID);
+  const pluginMediaStore = new LocalPluginMediaStore({
+    rootDir: config.MEDIA_STORAGE_DIR,
+    transport,
+    logger
+  });
   const queue = createJobQueue(config);
   const flowEngine = new FlowEngine(transport, undefined, undefined, queue);
   const outbox = new OutboxService();
@@ -83,6 +89,7 @@ async function main(): Promise<void> {
     queue,
     i18n,
     ephemeralStoreFactory: pluginEphemeralStores.create,
+    mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     ...pluginCommunityOperations,

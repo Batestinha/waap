@@ -12,6 +12,7 @@ import type { PluginManifest } from './manifest';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
+import type { PluginMediaStore } from './runtime/pluginMediaStore';
 import type {
   PluginIdentityConfigMutationResult,
   PluginPermissionExplanation,
@@ -30,6 +31,7 @@ export interface PluginCommandContext {
   manifest?: PluginManifest | undefined;
   dataStore?: PluginDataStore | undefined;
   ephemeralStore?: PluginEphemeralStore | undefined;
+  mediaStore?: PluginMediaStore | undefined;
   configFor?(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor?(scopeId: string): Promise<boolean>;
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;

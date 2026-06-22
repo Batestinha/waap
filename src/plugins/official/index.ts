@@ -9,6 +9,8 @@ import { nlAssistantControls } from './nl-assistant/controls';
 import { nlAssistantPlugin } from './nl-assistant';
 import { onboardingRulesControls } from './onboarding-rules/controls';
 import { onboardingRulesPlugin } from './onboarding-rules';
+import { piwigoGalleryControls } from './piwigo-gallery/controls';
+import { piwigoGalleryPlugin } from './piwigo-gallery';
 import { schedulerAnnouncementsControls } from './scheduler-announcements/controls';
 import { schedulerAnnouncementsPlugin } from './scheduler-announcements';
 
@@ -17,6 +19,7 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = [
   onboardingRulesPlugin,
   schedulerAnnouncementsPlugin,
   communityPublisherPlugin,
+  piwigoGalleryPlugin,
   insightsPlugin,
   nlAssistantPlugin
 ];
@@ -26,6 +29,7 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...onboardingRulesControls,
   ...schedulerAnnouncementsControls,
   ...communityPublisherControls,
+  ...piwigoGalleryControls,
   ...insightsControls,
   ...nlAssistantControls
 ];
@@ -41,6 +45,8 @@ export {
   nlAssistantPlugin,
   onboardingRulesControls,
   onboardingRulesPlugin,
+  piwigoGalleryControls,
+  piwigoGalleryPlugin,
   schedulerAnnouncementsControls,
   schedulerAnnouncementsPlugin
 };

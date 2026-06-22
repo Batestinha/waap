@@ -12,6 +12,7 @@ import type {
 import type { PluginManifest } from '../manifest';
 import type { PluginDataStore } from '../manager/pluginDataStore';
 import type { PluginEphemeralStore } from './pluginEphemeralStore';
+import type { PluginMediaStore } from './pluginMediaStore';
 
 export type PluginGroupCapabilities = GroupCapabilities;
 
@@ -57,6 +58,7 @@ export interface PluginRuntimeContext {
   audit: AuditLogger;
   dataStore: PluginDataStore;
   ephemeralStore: PluginEphemeralStore;
+  mediaStore?: PluginMediaStore | undefined;
   queue: BotJobQueue;
   i18n: I18nService;
 

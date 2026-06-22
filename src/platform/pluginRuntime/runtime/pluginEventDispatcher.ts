@@ -25,6 +25,7 @@ import type {
 import type { PluginAction } from './pluginActionTypes';
 import { PluginActionExecutor } from './pluginActionExecutor';
 import { MemoryPluginEphemeralStore, type PluginEphemeralStore } from './pluginEphemeralStore';
+import type { PluginMediaStore } from './pluginMediaStore';
 import { PluginScopeResolver, type ResolvedPluginScope } from './pluginScopeResolver';
 import type { PluginPermissionExplanation } from './pluginRuntimeContext';
 
@@ -49,6 +50,7 @@ export interface PluginEventDispatcherDeps {
   i18n: I18nService;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
+  mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   pollVotesFor?: ((pollWaMsgId: string) => Promise<PollVoteUpdate[]>) | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
@@ -318,6 +320,7 @@ export class PluginEventDispatcher {
       audit: this.deps.audit,
       dataStore: this.deps.dataStoreFactory?.(pluginId) ?? new PrismaPluginDataStore(pluginId),
       ephemeralStore: this.deps.ephemeralStoreFactory?.(pluginId) ?? new MemoryPluginEphemeralStore(pluginId),
+      ...(this.deps.mediaStoreFactory ? { mediaStore: this.deps.mediaStoreFactory(pluginId) } : {}),
       queue: this.deps.queue,
       i18n: this.deps.i18n,
       configFor: async (scopeId: string, actorWid?: string | undefined) =>
