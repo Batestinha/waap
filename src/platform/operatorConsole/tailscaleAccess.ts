@@ -12,6 +12,7 @@ import { REMOTE_ACCESS_ENV_KEYS } from './remoteAccessSettings';
 
 const SERVICE_NAME = 'tailscale-operator-console';
 const DEFAULT_HOSTNAME = 'wa-bot-operator-console';
+const TAILSCALE_SOCKET_ARG = '--socket=/tmp/tailscaled.sock';
 const LOGIN_URL_PATTERN = /https:\/\/login\.tailscale\.com\/[A-Za-z0-9/?=._~:+-]+/;
 
 export interface CommandResult {
@@ -35,6 +36,7 @@ interface ParsedTailscaleStatus {
   loggedIn: boolean;
   tailscaleIp: string | null;
   dnsName: string | null;
+  authUrl: string | null;
 }
 
 export class TailscaleAccessService {
@@ -79,7 +81,7 @@ export class TailscaleAccessService {
       loggedIn: status.loggedIn,
       serving,
       logs,
-      loginUrl: extractLoginUrl(logs),
+      loginUrl: status.authUrl ?? extractLoginUrl(logs),
       url: serving ? url : null,
       publicOrigin: serving ? url : null,
       tailscaleIp: status.tailscaleIp,
@@ -100,18 +102,30 @@ export class TailscaleAccessService {
     let loginUrl: string | null = null;
 
     if (!status.loggedIn) {
-      const up = await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', 'up', '--hostname', this.hostname(), '--accept-dns=false'], {
+      const up = await this.runCompose([
+        'exec',
+        '-T',
+        SERVICE_NAME,
+        'tailscale',
+        TAILSCALE_SOCKET_ARG,
+        'up',
+        '--hostname',
+        this.hostname(),
+        '--accept-dns=false',
+        '--timeout=10s'
+      ], {
         rejectOnError: false
       });
       loginUrl = extractLoginUrl(`${up.stdout}\n${up.stderr}`);
       status = await this.tailscaleStatus();
       if (!status.loggedIn) {
         const current = await this.state();
+        const authUrl = loginUrl ?? status.authUrl ?? current.loginUrl;
         return {
           ...current,
-          loginUrl: loginUrl ?? current.loginUrl,
-          message: loginUrl ? 'Open the Tailscale login URL to approve the sidecar.' : current.message,
-          lastError: up.status === 0 ? current.lastError : combinedOutput(up) || current.lastError
+          loginUrl: authUrl,
+          message: authUrl ? 'Open the Tailscale login URL to approve the sidecar.' : current.message,
+          lastError: authUrl || up.status === 0 ? current.lastError : combinedOutput(up) || current.lastError
         };
       }
     }
@@ -121,6 +135,7 @@ export class TailscaleAccessService {
       '-T',
       SERVICE_NAME,
       'tailscale',
+      TAILSCALE_SOCKET_ARG,
       'serve',
       '--yes',
       '--https=443',
@@ -150,7 +165,7 @@ export class TailscaleAccessService {
   async disconnect(): Promise<TailscaleAccessState> {
     const running = await this.serviceRunning();
     if (running) {
-      await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', 'serve', 'reset'], { rejectOnError: false });
+      await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', TAILSCALE_SOCKET_ARG, 'serve', 'reset'], { rejectOnError: false });
       await this.runCompose(['stop', SERVICE_NAME], { rejectOnError: false });
     }
     const current = await this.state();
@@ -179,14 +194,15 @@ export class TailscaleAccessService {
   }
 
   private async tailscaleStatus(): Promise<ParsedTailscaleStatus> {
-    const result = await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', 'status', '--json'], {
+    const result = await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', TAILSCALE_SOCKET_ARG, 'status', '--json'], {
       rejectOnError: false
     });
     if (result.status !== 0) {
-      return { loggedIn: false, tailscaleIp: null, dnsName: null };
+      return { loggedIn: false, tailscaleIp: null, dnsName: null, authUrl: null };
     }
     try {
       const status = JSON.parse(result.stdout) as {
+        AuthURL?: string;
         Self?: {
           Online?: boolean;
           DNSName?: string;
@@ -199,15 +215,16 @@ export class TailscaleAccessService {
       return {
         loggedIn: status.BackendState === 'Running' || Boolean(self?.Online),
         tailscaleIp: self?.TailscaleIPs?.[0] ?? null,
-        dnsName
+        dnsName,
+        authUrl: status.AuthURL?.trim() || null
       };
     } catch {
-      return { loggedIn: false, tailscaleIp: null, dnsName: null };
+      return { loggedIn: false, tailscaleIp: null, dnsName: null, authUrl: null };
     }
   }
 
   private async serveIsConfigured(): Promise<boolean> {
-    const result = await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', 'serve', 'status', '--json'], {
+    const result = await this.runCompose(['exec', '-T', SERVICE_NAME, 'tailscale', TAILSCALE_SOCKET_ARG, 'serve', 'status', '--json'], {
       rejectOnError: false
     });
     if (result.status !== 0) {

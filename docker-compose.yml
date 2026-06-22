@@ -139,6 +139,8 @@ services:
 
   tailscale-operator-console:
     image: tailscale/tailscale:latest
+    entrypoint: ["/usr/local/bin/tailscaled"]
+    command: ["--socket=/tmp/tailscaled.sock", "--statedir=/var/lib/tailscale", "--tun=userspace-networking"]
     network_mode: "service:operator-console"
     environment:
       TS_AUTHKEY: ${TAILSCALE_AUTHKEY:-}

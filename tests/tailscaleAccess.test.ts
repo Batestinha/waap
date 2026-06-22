@@ -39,7 +39,7 @@ describe('tailscale operator-console access', () => {
       if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
       if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
       if (key === 'compose logs --no-color --tail 80 tailscale-operator-console') return ok('');
-      if (key.includes('tailscale status --json')) {
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock status --json')) {
         return ok(JSON.stringify({
           BackendState: 'Running',
           Self: {
@@ -49,8 +49,8 @@ describe('tailscale operator-console access', () => {
           }
         }));
       }
-      if (key.includes('tailscale serve status --json')) return ok('{"TCP":{}}\n');
-      if (key.includes('tailscale serve --yes --https=443 http://127.0.0.1:3100')) return ok('');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve status --json')) return ok('{"TCP":{}}\n');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve --yes --https=443 http://127.0.0.1:3100')) return ok('');
       if (key === 'compose up -d --force-recreate tailscale-operator-console') return ok('');
       return ok('');
     };
@@ -67,7 +67,7 @@ describe('tailscale operator-console access', () => {
     });
     expect(calls).toEqual(expect.arrayContaining([
       'compose up -d --force-recreate tailscale-operator-console',
-      'compose exec -T tailscale-operator-console tailscale serve --yes --https=443 http://127.0.0.1:3100'
+      'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --https=443 http://127.0.0.1:3100'
     ]));
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
     expect(envText).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=https://wa-bot-operator-console.example.ts.net');
@@ -92,8 +92,10 @@ describe('tailscale operator-console access', () => {
       if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
       if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
       if (key === 'compose logs --no-color --tail 80 tailscale-operator-console') return ok('login at https://login.tailscale.com/a/example\n');
-      if (key.includes('tailscale status --json')) return ok(JSON.stringify({ BackendState: 'NeedsLogin' }));
-      if (key.includes('tailscale up')) return fail('To authenticate, visit https://login.tailscale.com/a/example\n');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock status --json')) {
+        return ok(JSON.stringify({ BackendState: 'NeedsLogin', AuthURL: 'https://login.tailscale.com/a/example' }));
+      }
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock up')) return fail('To authenticate, visit https://login.tailscale.com/a/example\n');
       return ok('');
     };
 
@@ -103,7 +105,8 @@ describe('tailscale operator-console access', () => {
       running: true,
       loggedIn: false,
       serving: false,
-      loginUrl: 'https://login.tailscale.com/a/example'
+      loginUrl: 'https://login.tailscale.com/a/example',
+      lastError: null
     });
     expect(state.message).toContain('Open the Tailscale login URL');
   });
