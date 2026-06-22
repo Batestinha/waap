@@ -14,7 +14,10 @@ import {
 import {
   assertPluginOperatorConsoleRuntimeCoverage
 } from '../src/platform/pluginRuntime/manager/pluginOperatorConsoleMetadata';
-import { pluginPackageManifestSchema } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
+import {
+  assertRuntimeManifestMatchesPackage,
+  pluginPackageManifestSchema
+} from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
 import { pluginRegistryIndexSchema } from '../src/platform/pluginRuntime/manager/pluginRegistryIndex';
 
 describe('operator console control catalog coverage', () => {
@@ -89,6 +92,12 @@ describe('operator console control catalog coverage', () => {
         'utf8'
       )));
       expect(packageManifest.pluginId).toBe(plugin.manifest.pluginId);
+      expect(() => assertRuntimeManifestMatchesPackage(plugin.manifest, packageManifest)).not.toThrow();
+      const registryVersion = index.plugins
+        .find((entry) => entry.pluginId === plugin.manifest.pluginId)
+        ?.versions.find((version) => version.version === packageManifest.version);
+      expect(registryVersion).toBeTruthy();
+      expect(registryVersion?.backgroundJobs).toEqual(packageManifest.backgroundJobs);
       expect(packageManifest.operatorConsole.controls.map((control) => control.id).sort()).toEqual(
         OFFICIAL_CATALOG_PLUGIN_CONTROLS
           .filter((control) => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === plugin.manifest.pluginId)

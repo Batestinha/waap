@@ -39,8 +39,8 @@
           "requiredBotCapabilities": [],
           "dangerousActions": [],
           "backgroundJobs": [
-            "community-publisher.poll-close",
-            "community-publisher.outing-cleanup"
+            "community-publisher.poll.close",
+            "community-publisher.outing.cleanup"
           ],
           "dependencies": [],
           "operatorConsole": {

@@ -107,11 +107,11 @@ Distribution: official catalog, not bundled.
 
 Purpose: bot-mediated least-privilege publishing into a configured announcement group. The bot keeps the WhatsApp send/admin capability, while humans receive scoped platform permissions for text, poll, or event publication.
 
-Events: `message`
+Events: `message`, `plugin.job`
 
 Dangerous actions: none
 
-Jobs: none
+Jobs: `community-publisher.poll.close`, `community-publisher.outing.cleanup`
 
 Safety defaults: `enabled=false`, mention publishing enabled only after the plugin and config are enabled for a scope, no announcement target configured.
 
