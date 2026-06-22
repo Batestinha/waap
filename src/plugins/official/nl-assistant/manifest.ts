@@ -16,7 +16,8 @@ export const assistantManifest: PluginManifest = {
     '/assistant off',
     '/assistant config',
     '/assistant quota',
-    '/assistant ask'
+    '/assistant ask',
+    '/assistant platform'
   ],
   eventSubscriptions: ['message'],
   requiredPermissions: ['plugin.configure'],

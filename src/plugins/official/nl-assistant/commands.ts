@@ -8,17 +8,23 @@ import {
   assistantQuotaConfigSchema,
   buildAssistantContext,
   checkAssistantQuota,
-  commandInventoryFromRouter,
+  commandInventoryForAssistant,
   createAssistantModelFromSettings,
   parseAssistantConfig,
   runAssistant,
   type AssistantConfig,
   type AssistantModel,
+  type AssistantPlane,
   type AssistantQuotaConfig,
   type AssistantQuotaStore
 } from '../../../platform/nlAssistant';
 import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginActions } from './auditAdapter';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
+import {
+  registerAssistantExecutionPromptHandler,
+  resolveAssistantExecution,
+  type AssistantExecutionRuntime
+} from './execution';
 
 const pluginId = 'official.nl-assistant';
 
@@ -34,6 +40,12 @@ export function registerAssistantCommands(
 ): void {
   const runtime = requireOfficialCommandRuntime(context);
   const router = context.router;
+  const executionRuntime: AssistantExecutionRuntime = {
+    flowEngine: context.flowEngine,
+    ephemeralStore: runtime.ephemeralStore,
+    ...(context.executeCommand ? { executeCommand: context.executeCommand } : {})
+  };
+  registerAssistantExecutionPromptHandler(executionRuntime);
 
   router.register('assistant', 'status', groupPluginCommand(pluginId, {
     mutation: 'none',
@@ -147,7 +159,51 @@ export function registerAssistantCommands(
       ctx,
       context,
       config,
+      plane: 'managed_group',
       question,
+      executionRuntime,
+      model: options.model,
+      quotaStore: options.quotaStore,
+      now: options.now
+    });
+
+    return {
+      handled: true,
+      text: result.text,
+      pluginActions: result.pluginActions
+    };
+  });
+
+  router.register('assistant', 'platform', {
+    plane: 'bot_admin',
+    interaction: 'private_same_chat',
+    requiredAccessPlane: 'bot_admin',
+    permission: 'ops.read',
+    mutation: 'none',
+    auditAction: 'assistant.platform',
+    help: {
+      familyKey: 'official.nl-assistant.help.family',
+      descriptionKey: 'official.nl-assistant.help.command',
+      usage: '/assistant platform <question>'
+    }
+  }, async (ctx) => {
+    const question = commandText(ctx);
+    if (!question) {
+      return { handled: true, text: 'Usage: /assistant platform <question>' };
+    }
+    const scopeId = requireScopeId(ctx);
+    const config = parseAssistantConfig(await runtime.configFor(scopeId, ctx.message.senderWid));
+    if (question.length > config.maxQuestionLength) {
+      return { handled: true, text: `Question is too long. Limit=${config.maxQuestionLength} characters.` };
+    }
+
+    const result = await askAssistant({
+      ctx,
+      context,
+      config,
+      plane: 'platform_admin',
+      question,
+      executionRuntime,
       model: options.model,
       quotaStore: options.quotaStore,
       now: options.now
@@ -165,37 +221,55 @@ async function askAssistant(input: {
   ctx: CommandContext;
   context: PluginCommandContext;
   config: AssistantConfig;
+  plane: AssistantPlane;
   question: string;
+  executionRuntime: AssistantExecutionRuntime;
   model?: AssistantModel | undefined;
   quotaStore?: AssistantQuotaStore | undefined;
   now?: (() => Date) | undefined;
 }) {
   const scopeId = requireScopeId(input.ctx);
+  const permissionAction = input.plane === 'platform_admin' ? 'ops.read' : 'plugin.configure';
   const permission = await input.context.explainPermission?.({
     actorWid: input.ctx.message.senderWid,
-    action: 'plugin.configure',
+    action: permissionAction,
     scopeId,
-    pluginId,
+    ...(input.plane === 'managed_group' ? { pluginId } : {}),
     ...(input.ctx.groupId ? { groupId: input.ctx.groupId } : {})
   }) ?? {
     allowed: true,
-    reasons: ['Command authorization succeeded for plugin.configure.']
+    reasons: [`Command authorization succeeded for ${permissionAction}.`]
   };
   const groupWid = input.ctx.groupWid ?? input.ctx.message.chatId;
-  const botCapabilities = groupWid && input.context.botCapabilitiesFor
+  const botCapabilities = input.plane === 'managed_group' && groupWid && input.context.botCapabilitiesFor
     ? await input.context.botCapabilitiesFor(groupWid).catch(() => undefined)
     : undefined;
-  const assistantContext = await buildAssistantContext({
+  const commandInventory = await commandInventoryForAssistant({
+    commands: input.context.commandInventory?.() ?? input.context.router.listCommands(),
+    plane: input.plane,
+    actorWid: input.ctx.message.senderWid,
     scopeId,
     ...(input.ctx.groupId ? { groupId: input.ctx.groupId } : {}),
-    groupWid,
+    ...(input.plane === 'managed_group' && groupWid ? { groupWid } : {}),
+    catalog: input.context.catalog,
+    botCapabilities,
+    explainPermission: input.context.explainPermission
+  });
+  const assistantContext = await buildAssistantContext({
+    plane: input.plane,
+    scopeId,
+    ...(input.ctx.groupId ? { groupId: input.ctx.groupId } : {}),
+    ...(input.plane === 'managed_group' ? { groupWid } : {}),
     ...(input.ctx.managementMode ? { managementMode: input.ctx.managementMode } : {}),
     actorWid: input.ctx.message.senderWid,
     assistantConfig: input.config,
     permission,
     catalog: input.context.catalog,
     botCapabilities,
-    commandInventory: commandInventoryFromRouter(input.context.router.listCommands()),
+    commandInventory,
+    ...(input.plane === 'platform_admin' && input.context.assistantPlatformContext
+      ? { platform: await input.context.assistantPlatformContext() }
+      : {}),
     summarizePluginConfig: summarizeOfficialPluginConfig
   });
   const model = input.model ?? await createAssistantModelFromSettings(input.config, input.context.config);
@@ -221,8 +295,27 @@ async function askAssistant(input: {
     config: input.config,
     model
   });
+  const actor = input.ctx.actor ?? {
+    wid: input.ctx.message.senderWid,
+    aliases: [input.ctx.message.senderWid],
+    fromMe: input.ctx.message.fromMe
+  };
+  const execution = await resolveAssistantExecution({
+    decision: result.decision,
+    renderedText: result.text,
+    config: input.config,
+    plane: input.plane,
+    source: 'command',
+    message: input.ctx.message,
+    actor,
+    scopeId,
+    ...(input.ctx.groupId ? { groupId: input.ctx.groupId } : {}),
+    ...(input.ctx.groupWid ? { groupWid: input.ctx.groupWid } : {}),
+    ...(input.ctx.managementMode ? { managementMode: input.ctx.managementMode } : {}),
+    runtime: input.executionRuntime
+  });
   return {
-    text: result.text,
+    text: execution.text,
     pluginActions: [
       ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
       assistantAuditRecordToPluginAction(assistantInteractionAuditRecord({
@@ -233,7 +326,8 @@ async function askAssistant(input: {
         proposedCommandCount: result.decision.kind === 'proposal'
           ? result.decision.proposedCommands.length
           : 0
-      }))
+      })),
+      ...execution.pluginActions
     ]
   };
 }

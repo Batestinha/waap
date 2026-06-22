@@ -5,6 +5,7 @@ import {
   assistantInteractionAuditRecord,
   buildAssistantContext,
   checkAssistantQuota,
+  commandInventoryForAssistant,
   createAssistantModelFromSettings,
   parseAssistantConfig,
   runAssistant,
@@ -13,6 +14,7 @@ import {
 } from '../../../platform/nlAssistant';
 import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginActions } from './auditAdapter';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
+import { resolveAssistantExecution } from './execution';
 
 const pluginId = 'official.nl-assistant';
 
@@ -71,7 +73,19 @@ export function createAssistantHooks(
       const botCapabilities = event.groupWid && context.botCapabilitiesFor
         ? await context.botCapabilitiesFor(event.groupWid).catch(() => undefined)
         : undefined;
+      const commandInventory = await commandInventoryForAssistant({
+        commands: context.commandInventory?.() ?? [],
+        plane: 'managed_group',
+        actorWid: event.actorWid,
+        scopeId: event.scopeId,
+        ...(event.groupId ? { groupId: event.groupId } : {}),
+        ...(event.groupWid ? { groupWid: event.groupWid } : {}),
+        catalog: context.catalog,
+        botCapabilities,
+        explainPermission: context.explainPermission
+      });
       const assistantContext = await buildAssistantContext({
+        plane: 'managed_group',
         scopeId: event.scopeId,
         ...(event.groupId ? { groupId: event.groupId } : {}),
         ...(event.groupWid ? { groupWid: event.groupWid } : {}),
@@ -81,6 +95,7 @@ export function createAssistantHooks(
         permission,
         catalog: context.catalog,
         botCapabilities,
+        commandInventory,
         summarizePluginConfig: summarizeOfficialPluginConfig
       });
       const model = options.model ?? await createAssistantModelFromSettings(config, context.config);
@@ -120,6 +135,28 @@ export function createAssistantHooks(
         config,
         model
       });
+      const execution = await resolveAssistantExecution({
+        decision: result.decision,
+        renderedText: result.text,
+        config,
+        plane: 'managed_group',
+        source: 'mention',
+        message: event.message,
+        actor: {
+          wid: event.actorWid,
+          aliases: [event.actorWid],
+          fromMe: event.message.fromMe
+        },
+        scopeId: event.scopeId,
+        ...(event.groupId ? { groupId: event.groupId } : {}),
+        ...(event.groupWid ? { groupWid: event.groupWid } : {}),
+        ...(event.managementMode ? { managementMode: event.managementMode } : {}),
+        runtime: {
+          flowEngine: context.flowEngine,
+          ephemeralStore: context.ephemeralStore,
+          ...(context.executeCommand ? { executeCommand: context.executeCommand } : {})
+        }
+      });
       const audit = assistantAuditRecordToPluginAction(assistantInteractionAuditRecord({
         source: 'mention',
         decisionKind: result.decision.kind,
@@ -139,18 +176,20 @@ export function createAssistantHooks(
             }
           },
           ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
-          audit
+          audit,
+          ...execution.pluginActions
         ];
       }
 
       const actions: PluginAction[] = [
         ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
         audit,
+        ...execution.pluginActions,
         {
           type: 'message.sendText',
           chatId: event.message.chatId,
           quotedMessageId: event.message.id,
-          text: result.text
+          text: execution.text
         }
       ];
       return actions;

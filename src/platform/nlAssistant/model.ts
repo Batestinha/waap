@@ -154,6 +154,13 @@ export class DeterministicAssistantModel implements AssistantModel {
       return safeModerationProposal(input.context);
     }
 
+    if (
+      input.context.plane === 'platform_admin' &&
+      /\b(platform|ops?|operations?|outbox|queue|jobs?|archive|runtime|health|plugins?|scopes?)\b/.test(normalized)
+    ) {
+      return platformOperationsAnswer(input.context);
+    }
+
     if (/\bwhat can\b|\bwhat do\b|\bcapable\b|\bcapabilities\b|\bcan you\b/.test(normalized)) {
       return capabilitySummaryAnswer(input.context);
     }
@@ -168,6 +175,7 @@ export class DeterministicAssistantModel implements AssistantModel {
 function capabilitySummaryAnswer(context: AssistantContext): AssistantDecision {
   const enabledPlugins = context.plugins.filter((plugin) => plugin.enabled);
   const lines = [
+    `Assistant plane: ${context.plane}.`,
     scopeLine(context),
     `Enabled plugins here: ${enabledPlugins.map((plugin) => plugin.pluginId).join(', ') || 'none'}.`,
     `Management mode: ${context.scope.managementMode}.`,
@@ -175,6 +183,19 @@ function capabilitySummaryAnswer(context: AssistantContext): AssistantDecision {
     capabilityLine(context)
   ];
   return { kind: 'answer', text: lines.join('\n') };
+}
+
+function platformOperationsAnswer(context: AssistantContext): AssistantDecision {
+  return {
+    kind: 'answer',
+    text: [
+      'Platform operations context:',
+      ...(context.platform?.summaries.length
+        ? context.platform.summaries.map((summary) => `- ${summary}`)
+        : ['- Platform summaries are unavailable for this request.']),
+      `Available platform commands: ${context.commands.map((command) => command.usage).slice(0, 20).join(', ') || 'none'}.`
+    ].join('\n')
+  };
 }
 
 function inviteLinksAnswer(context: AssistantContext): AssistantDecision {
@@ -325,6 +346,9 @@ function capabilityLine(context: AssistantContext): string {
 }
 
 function scopeLine(context: AssistantContext): string {
+  if (context.plane === 'platform_admin') {
+    return `Platform admin scope=${context.scope.scopeId}.`;
+  }
   return context.scope.groupWid
     ? `Managed group scope=${context.scope.scopeId}, group=${context.scope.groupWid}.`
     : `Managed scope=${context.scope.scopeId}.`;

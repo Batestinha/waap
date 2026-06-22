@@ -11,8 +11,10 @@ import type { CreatedGroup, GroupCapabilities, NormalizedMessage, PollVoteUpdate
 import type { PluginManifest } from './manifest';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
+import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from './runtime/pluginMediaStore';
+import type { AssistantPlatformContext } from '../nlAssistant';
 import type {
   PluginIdentityConfigMutationResult,
   PluginPermissionExplanation,
@@ -85,6 +87,9 @@ export interface PluginCommandContext {
     delayMs?: number | undefined;
     dedupeKey?: string | undefined;
   }): Promise<void>;
+  executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
+  commandInventory?(): ReturnType<CommandRouter['listCommands']>;
+  assistantPlatformContext?(): Promise<AssistantPlatformContext>;
 }
 
 export interface BotPlugin {

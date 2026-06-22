@@ -7,7 +7,8 @@ import { WhatsappWebJsAdapter } from '../../platform/transport/whatsappAdapter';
 import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter } from '../../platform/transport/transportTypes';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
-import { routeReplyOrCommand } from '../../adminBot/router/replyRouter';
+import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '../../adminBot/router/replyRouter';
+import { parseCommand } from '../../adminBot/router/commandParser';
 import { createJobQueue, enqueuePluginJob } from '../../platform/jobs/queue';
 import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
 import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
@@ -53,6 +54,7 @@ import { prisma } from '../../platform/db/prisma';
 import { I18nService, registerLanguageCommands } from '../../platform/i18n';
 import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
 import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
+import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 
 async function main(): Promise<void> {
   assertContainerRuntime('Bot instance runtime', 'docker compose up bot operator-console');
@@ -113,6 +115,78 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     outbox
   });
+  const assistantPlatformContext = async () => {
+    const [
+      jobCounts,
+      outboxCounts,
+      chatArchivePolicy,
+      archivedMessages,
+      scopeCount,
+      managedGroupCount,
+      enabledPluginInstances
+    ] = await Promise.all([
+      queue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed', 'paused')
+        .catch((): Record<string, number> => ({})),
+      prisma.outboxMessage.groupBy({ by: ['status'], _count: { _all: true } }),
+      runtimeConfig.chatArchivePolicy(config),
+      prisma.waMessageSearchDocument.count({ where: { botInstanceId: config.BOT_INSTANCE_ID, redactedAt: null } }),
+      prisma.scope.count({ where: { botInstanceId: config.BOT_INSTANCE_ID } }),
+      prisma.groupRegistry.count({ where: { botInstanceId: config.BOT_INSTANCE_ID } }),
+      prisma.pluginInstance.count({ where: { enabled: true, scope: { botInstanceId: config.BOT_INSTANCE_ID } } })
+    ]);
+    const outboxSummary = outboxCounts
+      .map((row) => `${row.status.toLowerCase()}=${row._count._all}`)
+      .join(' ') || 'none';
+    return {
+      summaries: [
+        `queue waiting=${Number(jobCounts.waiting ?? 0)} active=${Number(jobCounts.active ?? 0)} delayed=${Number(jobCounts.delayed ?? 0)} failed=${Number(jobCounts.failed ?? 0)} completed=${Number(jobCounts.completed ?? 0)} paused=${Number(jobCounts.paused ?? 0)}`,
+        `outbox ${outboxSummary}`,
+        `chatArchive enabled=${Boolean(chatArchivePolicy.enabled)} documents=${archivedMessages} includeCommands=${Boolean(chatArchivePolicy.includeCommands)} retentionDays=${chatArchivePolicy.retentionDays ?? 'default'}`,
+        `scopes total=${scopeCount} managedGroups=${managedGroupCount}`,
+        `plugins enabledInstances=${enabledPluginInstances}`
+      ]
+    };
+  };
+  const flowEngine = new FlowEngine(transport, undefined, undefined, queue);
+  const executeCommand = async (input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult> => {
+    const command = parseCommand(input.body);
+    if (!command) {
+      throw new Error(`Assistant proposed an invalid command: ${input.body}`);
+    }
+    const message: NormalizedMessage = {
+      ...input.message,
+      id: `${input.message.id}:assistant-command:${command.namespace}:${command.subcommand ?? '*'}`,
+      body: input.body,
+      type: 'chat',
+      hasMedia: false,
+      links: [],
+      mentionedWids: command.mentions
+    };
+    const result = await executeParsedCommand({
+      message,
+      command,
+      commandRouter: router,
+      transport,
+      ...(input.actor ? { actor: input.actor } : {}),
+      outbox,
+      queue,
+      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      pluginActionExecutor,
+      pluginManifests: loadedPluginManifests,
+      dispatchResponse: input.dispatchResponse
+    });
+    const responseText = commandResponseText(result.response);
+    return {
+      commandBody: input.body,
+      handled: result.handled,
+      metadata: result.metadata,
+      ...(result.scopeId ? { scopeId: result.scopeId } : {}),
+      ...(result.groupId ? { groupId: result.groupId } : {}),
+      ...(result.groupWid ? { groupWid: result.groupWid } : {}),
+      ...(result.managementMode ? { managementMode: result.managementMode } : {}),
+      ...(responseText ? { responseText } : {})
+    };
+  };
   const pluginEventDispatcher = new PluginEventDispatcher({
     plugins: loadedPlugins,
     config,
@@ -123,6 +197,10 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     queue,
     i18n,
+    flowEngine,
+    executeCommand,
+    commandInventory: () => router.listCommands(),
+    assistantPlatformContext,
     ephemeralStoreFactory: pluginEphemeralStores.create,
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
@@ -130,7 +208,6 @@ async function main(): Promise<void> {
     ...pluginCommunityOperations,
     explainPermission: (input) => pluginPolicy.explain(input)
   });
-  const flowEngine = new FlowEngine(transport, undefined, undefined, queue);
   const identityAccess = new IdentityAccessService(prisma, config.BOT_INSTANCE_ID);
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
@@ -266,6 +343,9 @@ async function main(): Promise<void> {
       botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
       communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
       explainPermission: (input) => pluginPolicy.explain(input),
+      executeCommand,
+      commandInventory: () => router.listCommands(),
+      assistantPlatformContext,
       setConfig: async (scopeId, patch) => {
         const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
         await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });

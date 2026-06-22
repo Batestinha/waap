@@ -7,7 +7,10 @@ import type {
 } from '../pluginRuntime/runtime/pluginRuntimeContext';
 import type { AssistantConfig } from './config';
 
+export type AssistantPlane = 'managed_group' | 'platform_admin';
+
 export interface AssistantContext {
+  plane: AssistantPlane;
   scope: {
     scopeId: string;
     groupId?: string | undefined;
@@ -26,8 +29,13 @@ export interface AssistantContext {
     model: AssistantConfig['model'];
   };
   botCapabilities?: PluginGroupCapabilities | undefined;
+  platform?: AssistantPlatformContext | undefined;
   plugins: AssistantPluginSummary[];
   commands: AssistantCommandSummary[];
+}
+
+export interface AssistantPlatformContext {
+  summaries: string[];
 }
 
 export interface AssistantPluginSummary {
@@ -72,10 +80,13 @@ export async function buildAssistantContext(input: {
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   commandInventory?: AssistantCommandSummary[] | undefined;
+  plane?: AssistantPlane | undefined;
+  platform?: AssistantPlatformContext | undefined;
   summarizePluginConfig?: AssistantPluginConfigSummarizer | undefined;
 }): Promise<AssistantContext> {
   const manifests = input.catalog?.listManifests() ?? [];
   return {
+    plane: input.plane ?? (input.groupWid ? 'managed_group' : 'platform_admin'),
     scope: {
       scopeId: input.scopeId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
@@ -96,6 +107,7 @@ export async function buildAssistantContext(input: {
       model: input.assistantConfig.model
     },
     ...(input.botCapabilities ? { botCapabilities: input.botCapabilities } : {}),
+    ...(input.platform ? { platform: input.platform } : {}),
     plugins: await Promise.all(manifests.map((manifest) =>
       summarizePlugin(manifest, input.scopeId, input.catalog, input.summarizePluginConfig)
     )),
@@ -112,6 +124,61 @@ export function commandInventoryFromRouter(commands: RegisteredCommand[]): Assis
     mutation: command.metadata.mutation,
     requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])]
   }));
+}
+
+export async function commandInventoryForAssistant(input: {
+  commands: RegisteredCommand[];
+  plane: AssistantPlane;
+  actorWid: string;
+  scopeId?: string | undefined;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  catalog?: PluginRuntimeCatalog | undefined;
+  botCapabilities?: PluginGroupCapabilities | undefined;
+  explainPermission?: ((input: {
+    actorWid: string;
+    action: string;
+    scopeId: string;
+    pluginId?: string | undefined;
+    groupId?: string | undefined;
+  }) => Promise<PluginPermissionExplanation>) | undefined;
+}): Promise<AssistantCommandSummary[]> {
+  const summaries: AssistantCommandSummary[] = [];
+  for (const command of input.commands) {
+    if (!commandVisibleForPlane(command, input.plane)) {
+      continue;
+    }
+    if (command.metadata.pluginId && input.scopeId && input.catalog) {
+      const enabled = await safeBoolean(() => input.catalog!.enabledFor(command.metadata.pluginId!, input.scopeId!));
+      if (!enabled) {
+        continue;
+      }
+    }
+    if (command.metadata.permission && input.scopeId && input.explainPermission) {
+      const permission = await input.explainPermission({
+        actorWid: input.actorWid,
+        action: command.metadata.permission,
+        scopeId: input.scopeId,
+        ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
+        ...(input.groupId ? { groupId: input.groupId } : {})
+      });
+      if (!permission.allowed) {
+        continue;
+      }
+    }
+    if (!botCapabilitiesSatisfy(command.metadata.requiredBotCapabilities ?? [], input.botCapabilities, input.groupWid)) {
+      continue;
+    }
+    summaries.push({
+      usage: formatRegisteredCommand(command),
+      ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
+      ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
+      dangerous: Boolean(command.metadata.dangerous),
+      mutation: command.metadata.mutation,
+      requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])]
+    });
+  }
+  return summaries;
 }
 
 export function commandInventoryFromManifests(manifests: PluginManifest[]): AssistantCommandSummary[] {
@@ -136,6 +203,58 @@ export function knownCommandUsages(context: AssistantContext): Set<string> {
 
 export function normalizeCommandUsage(command: string): string {
   return command.trim().split(/\s+/).slice(0, 2).join(' ').toLowerCase();
+}
+
+function commandVisibleForPlane(command: RegisteredCommand, plane: AssistantPlane): boolean {
+  if (plane === 'managed_group') {
+    return command.metadata.plane === 'group_operation' || command.metadata.plane === 'system';
+  }
+  return command.metadata.plane === 'bot_admin' || command.metadata.plane === 'system';
+}
+
+function botCapabilitiesSatisfy(
+  required: readonly string[],
+  capabilities: PluginGroupCapabilities | undefined,
+  groupWid: string | undefined
+): boolean {
+  if (required.length === 0 || !groupWid) {
+    return true;
+  }
+  if (!capabilities) {
+    return false;
+  }
+  return required.every((capability) => capabilityIsAvailable(capability, capabilities));
+}
+
+function capabilityIsAvailable(capability: string, capabilities: PluginGroupCapabilities): boolean {
+  switch (capability) {
+    case 'botIsMember':
+      return capabilities.botIsMember;
+    case 'botIsAdmin':
+      return capabilities.botIsAdmin;
+    case 'canSend':
+      return capabilities.canSend;
+    case 'canChangeInfo':
+      return capabilities.canChangeInfo;
+    case 'canAddMembers':
+      return capabilities.canAddMembers;
+    case 'canRemoveMembers':
+      return capabilities.canRemoveMembers;
+    case 'canPromoteDemote':
+      return capabilities.canPromoteDemote;
+    case 'canDeleteMessages':
+      return capabilities.canDeleteMessages;
+    case 'canApproveMembers':
+      return capabilities.canApproveMembers;
+    case 'canManageInvite':
+      return capabilities.canManageInvite;
+    case 'canSetSubject':
+      return capabilities.canSetSubject;
+    case 'canSetDescription':
+      return capabilities.canSetDescription;
+    default:
+      return false;
+  }
 }
 
 async function summarizePlugin(

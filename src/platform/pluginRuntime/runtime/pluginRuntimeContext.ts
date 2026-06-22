@@ -4,6 +4,8 @@ import type { ChatArchivePolicy } from '../../chatArchive';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { I18nService } from '../../i18n';
 import type { BotJobQueue } from '../../jobs/queue';
+import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
+import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type {
   CreatedGroup,
   GroupCapabilities,
@@ -13,6 +15,11 @@ import type { PluginManifest } from '../manifest';
 import type { PluginDataStore } from '../manager/pluginDataStore';
 import type { PluginEphemeralStore } from './pluginEphemeralStore';
 import type { PluginMediaStore } from './pluginMediaStore';
+import type {
+  PluginCommandExecutionInput,
+  PluginCommandExecutionResult
+} from './pluginCommandExecution';
+import type { AssistantPlatformContext } from '../../nlAssistant';
 
 export type PluginGroupCapabilities = GroupCapabilities;
 
@@ -61,6 +68,7 @@ export interface PluginRuntimeContext {
   mediaStore?: PluginMediaStore | undefined;
   queue: BotJobQueue;
   i18n: I18nService;
+  flowEngine?: FlowEngine | undefined;
 
   configFor(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor(scopeId: string): Promise<boolean>;
@@ -92,4 +100,7 @@ export interface PluginRuntimeContext {
     pluginId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<PluginPermissionExplanation>;
+  executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
+  commandInventory?(): ReturnType<CommandRouter['listCommands']>;
+  assistantPlatformContext?(): Promise<AssistantPlatformContext>;
 }

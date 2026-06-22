@@ -28,6 +28,10 @@ import { MemoryPluginEphemeralStore, type PluginEphemeralStore } from './pluginE
 import type { PluginMediaStore } from './pluginMediaStore';
 import { PluginScopeResolver, type ResolvedPluginScope } from './pluginScopeResolver';
 import type { PluginPermissionExplanation } from './pluginRuntimeContext';
+import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
+import type { CommandRouter } from '../../../adminBot/router/commandRouter';
+import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
+import type { AssistantPlatformContext } from '../../nlAssistant';
 
 type HookName = keyof PluginRuntimeHooks;
 
@@ -48,6 +52,10 @@ export interface PluginEventDispatcherDeps {
   audit: AuditLogger;
   queue: BotJobQueue;
   i18n: I18nService;
+  flowEngine?: FlowEngine | undefined;
+  executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
+  commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
+  assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
@@ -323,6 +331,10 @@ export class PluginEventDispatcher {
       ...(this.deps.mediaStoreFactory ? { mediaStore: this.deps.mediaStoreFactory(pluginId) } : {}),
       queue: this.deps.queue,
       i18n: this.deps.i18n,
+      ...(this.deps.flowEngine ? { flowEngine: this.deps.flowEngine } : {}),
+      ...(this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),
+      ...(this.deps.commandInventory ? { commandInventory: this.deps.commandInventory } : {}),
+      ...(this.deps.assistantPlatformContext ? { assistantPlatformContext: this.deps.assistantPlatformContext } : {}),
       configFor: async (scopeId: string, actorWid?: string | undefined) =>
         (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
       enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),

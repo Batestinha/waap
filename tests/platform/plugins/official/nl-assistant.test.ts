@@ -11,6 +11,7 @@ import { createAssistantHooks } from '../../../../src/plugins/official/nl-assist
 import {
   DEFAULT_OPENAI_ASSISTANT_MODEL,
   OpenAiAssistantModel,
+  commandInventoryForAssistant,
   createAssistantModelWithApiKey,
   parseAssistantConfig,
   type AssistantModel
@@ -399,6 +400,173 @@ describe('official.nl-assistant', () => {
     expect(result.pluginActions).toEqual([expect.objectContaining({ type: 'audit.record' })]);
   });
 
+  it('answers platform-admin operations questions with curated platform context', async () => {
+    const harness = assistantHarness({
+      assistantPlatformContext: async () => ({
+        summaries: [
+          'queue waiting=1 active=0 delayed=2 failed=0 completed=10 paused=0',
+          'outbox pending=3 failed=1',
+          'chatArchive enabled=true documents=42 includeCommands=false retentionDays=90'
+        ]
+      })
+    });
+
+    const result = await harness.run('/assistant platform show outbox and job status', { context: 'private' });
+
+    expect(result.text).toContain('Platform operations context');
+    expect(result.text).toContain('outbox pending=3 failed=1');
+    expect(result.text).toContain('Available platform commands');
+  });
+
+  it('prompts for confirmation before executing proposed commands by default', async () => {
+    const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
+    const executeCommand = vi.fn().mockResolvedValue({
+      commandBody: '/assistant status',
+      handled: true,
+      metadata: { plane: 'group_operation', invocation: 'group_only', conversation: 'same_chat', mutation: 'none' }
+    });
+    const harness = assistantHarness({
+      config: { enabled: true, allowCommandExecution: true },
+      flowEngine: { promptChoice },
+      executeCommand,
+      model: fakeModel({
+        kind: 'proposal',
+        summary: 'Check assistant status.',
+        proposedCommands: ['/assistant status'],
+        requiresConfirmation: false
+      })
+    });
+
+    const result = await harness.run('/assistant ask check status');
+
+    expect(result.text).toContain('Pending confirmation');
+    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
+      purpose: 'official.nl-assistant.execution.confirm',
+      options: expect.arrayContaining([expect.objectContaining({ id: 'confirm' })])
+    }));
+    expect(executeCommand).not.toHaveBeenCalled();
+  });
+
+  it('executes proposed commands immediately only when confirmation is disabled', async () => {
+    const executeCommand = vi.fn().mockResolvedValue({
+      commandBody: '/assistant status',
+      handled: true,
+      metadata: { plane: 'group_operation', invocation: 'group_only', conversation: 'same_chat', mutation: 'none' }
+    });
+    const harness = assistantHarness({
+      config: { enabled: true, allowCommandExecution: true, requireConfirmation: false },
+      executeCommand,
+      model: fakeModel({
+        kind: 'proposal',
+        summary: 'Check assistant status.',
+        proposedCommands: ['/assistant status'],
+        requiresConfirmation: false
+      })
+    });
+
+    const result = await harness.run('/assistant ask check status');
+
+    expect(result.text).toContain('Assistant executed 1 command.');
+    expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
+      body: '/assistant status',
+      dispatchResponse: true
+    }));
+  });
+
+  it('blocks assistant self-escalation commands even when execution is enabled', async () => {
+    const executeCommand = vi.fn();
+    const harness = assistantHarness({
+      config: { enabled: true, allowCommandExecution: true, requireConfirmation: false },
+      executeCommand,
+      model: fakeModel({
+        kind: 'proposal',
+        summary: 'Enable execution.',
+        proposedCommands: ['/assistant config allowCommandExecution=true'],
+        requiresConfirmation: false
+      })
+    });
+
+    const result = await harness.run('/assistant ask enable yourself');
+
+    expect(result.text).toContain('Execution blocked');
+    expect(result.text).toContain('assistant self-configuration');
+    expect(executeCommand).not.toHaveBeenCalled();
+  });
+
+  it('filters command inventory by assistant plane and actor permission', async () => {
+    const commands = [{
+      namespace: 'mod',
+      subcommand: 'set',
+      registrationOrder: 0,
+      metadata: {
+        plane: 'group_operation' as const,
+        invocation: 'group_only' as const,
+        conversation: 'same_chat' as const,
+        pluginId: 'official.moderation-basic',
+        permission: 'plugin.configure',
+        mutation: 'durable' as const,
+        requiredBotCapabilities: []
+      }
+    }, {
+      namespace: 'ops',
+      subcommand: 'outbox',
+      registrationOrder: 1,
+      metadata: {
+        plane: 'bot_admin' as const,
+        invocation: 'private_only' as const,
+        conversation: 'same_chat' as const,
+        permission: 'ops.read',
+        mutation: 'none' as const,
+        requiredBotCapabilities: []
+      }
+    }, {
+      namespace: 'help',
+      subcommand: '*',
+      registrationOrder: 2,
+      metadata: {
+        plane: 'system' as const,
+        invocation: 'either' as const,
+        conversation: 'same_chat' as const,
+        mutation: 'none' as const,
+        requiredBotCapabilities: []
+      }
+    }];
+    const catalog = {
+      listManifests: () => [],
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({})
+    };
+
+    await expect(commandInventoryForAssistant({
+      commands,
+      plane: 'managed_group',
+      actorWid: 'member@c.us',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      catalog,
+      explainPermission: async () => ({ allowed: true, reasons: [] })
+    })).resolves.toEqual([
+      expect.objectContaining({ usage: '/mod set' }),
+      expect.objectContaining({ usage: '/help' })
+    ]);
+
+    await expect(commandInventoryForAssistant({
+      commands,
+      plane: 'platform_admin',
+      actorWid: 'admin@c.us',
+      scopeId: 'global-scope',
+      catalog,
+      explainPermission: async (input) => ({
+        allowed: input.action === 'ops.read',
+        reasons: []
+      })
+    })).resolves.toEqual([
+      expect.objectContaining({ usage: '/ops outbox' }),
+      expect.objectContaining({ usage: '/help' })
+    ]);
+  });
+
   it('builds an OpenAI assistant model from scoped config and DB-backed key material', () => {
     const model = createAssistantModelWithApiKey(parseAssistantConfig({
       model: {
@@ -476,6 +644,9 @@ function assistantHarness(input: {
   configFor?: ((scopeId: string, actorWid?: string | undefined) => Promise<Record<string, unknown>>) | undefined;
   configureIdentity?: ReturnType<typeof vi.fn> | undefined;
   unsetIdentityConfig?: ReturnType<typeof vi.fn> | undefined;
+  flowEngine?: Record<string, unknown> | undefined;
+  executeCommand?: ReturnType<typeof vi.fn> | undefined;
+  assistantPlatformContext?: (() => Promise<{ summaries: string[] }>) | undefined;
 } = {}) {
   const guard = {
     authorize: vi.fn().mockResolvedValue({
@@ -509,7 +680,7 @@ function assistantHarness(input: {
     router,
     permissions: {} as never,
     config: {} as never,
-    flowEngine: {} as never,
+    flowEngine: (input.flowEngine ?? {}) as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n,
     pluginId: assistantManifest.pluginId,
@@ -549,6 +720,9 @@ function assistantHarness(input: {
       allowed: true,
       reasons: ['Allowed to perform plugin.configure.']
     }),
+    ...(input.executeCommand ? { executeCommand: input.executeCommand } : {}),
+    commandInventory: () => router.listCommands(),
+    assistantPlatformContext: input.assistantPlatformContext ?? (async () => ({ summaries: [] })),
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
   }, { model: input.model, quotaStore: input.quotaStore });
 
@@ -557,10 +731,16 @@ function assistantHarness(input: {
     get config() {
       return config;
     },
-    async run(body: string, options: { actorWid?: string | undefined; mentionedWids?: string[] | undefined } = {}) {
+    async run(body: string, options: {
+      actorWid?: string | undefined;
+      mentionedWids?: string[] | undefined;
+      context?: 'group' | 'private' | undefined;
+    } = {}) {
       const actorWid = options.actorWid ?? 'admin@c.us';
       const message = normalizedMessage({
         body,
+        context: options.context ?? 'group',
+        chatId: options.context === 'private' ? actorWid : 'group@g.us',
         senderWid: actorWid,
         authorWid: actorWid,
         mentionedWids: options.mentionedWids ?? []
@@ -704,6 +884,7 @@ function fakeModel(decision: unknown): AssistantModel {
 
 function assistantContextForModel() {
   return {
+    plane: 'managed_group' as const,
     scope: {
       scopeId: 'scope-1',
       groupId: 'group-1',

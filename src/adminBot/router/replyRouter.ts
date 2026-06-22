@@ -1,5 +1,7 @@
 import { parseIncomingMessage } from './commandParser';
 import type { CommandRouter } from './commandRouter';
+import type { ParsedCommand } from './commandParser';
+import type { MessageActor } from '../../platform/identity/messageActor';
 import { dispatchCommandResponse } from './responseDispatcher';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
 import type { FlowPromptLock } from '../flows/flowEngine';
@@ -90,12 +92,39 @@ export async function routeReplyOrCommand(input: {
     return;
   }
 
-  const result = await input.commandRouter.route({
+  await executeParsedCommand({
     message,
     command: parsed.command,
-    transport: input.transport,
     actor,
-    scopeId: input.scopeId
+    commandRouter: input.commandRouter,
+    transport: input.transport,
+    outbox: input.outbox,
+    queue: input.queue,
+    ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+    ...(input.pluginActionExecutor ? { pluginActionExecutor: input.pluginActionExecutor } : {}),
+    ...(input.pluginManifests ? { pluginManifests: input.pluginManifests } : {})
+  });
+}
+
+export async function executeParsedCommand(input: {
+  message: NormalizedMessage;
+  command: ParsedCommand;
+  commandRouter: CommandRouter;
+  transport: TransportAdapter;
+  actor?: MessageActor | undefined;
+  outbox?: OutboxService | undefined;
+  queue?: BotJobQueue | undefined;
+  scopeId?: string | undefined;
+  pluginActionExecutor?: PluginActionExecutor | undefined;
+  pluginManifests?: PluginManifest[] | undefined;
+  dispatchResponse?: boolean | undefined;
+}) {
+  const result = await input.commandRouter.route({
+    message: input.message,
+    command: input.command,
+    transport: input.transport,
+    ...(input.actor ? { actor: input.actor } : {}),
+    ...(input.scopeId ? { scopeId: input.scopeId } : {})
   });
 
   if (result.pluginActions?.length) {
@@ -114,13 +143,30 @@ export async function routeReplyOrCommand(input: {
     }
   }
 
-  await dispatchCommandResponse({
-    message,
-    actor,
-    metadata: result.metadata,
-    response: result.response,
-    transport: input.transport,
-    outbox: input.outbox,
-    queue: input.queue
-  });
+  if (input.dispatchResponse !== false) {
+    await dispatchCommandResponse({
+      message: input.message,
+      actor: input.actor,
+      metadata: result.metadata,
+      response: result.response,
+      transport: input.transport,
+      outbox: input.outbox,
+      queue: input.queue
+    });
+  }
+
+  return result;
+}
+
+export function commandResponseText(response: Awaited<ReturnType<typeof executeParsedCommand>>['response']): string | undefined {
+  if (!response || response.kind === 'none') {
+    return undefined;
+  }
+  if (response.kind === 'text') {
+    return typeof response.text === 'string' ? response.text : undefined;
+  }
+  return response.responses
+    .map(commandResponseText)
+    .filter((line): line is string => Boolean(line))
+    .join('\n');
 }
