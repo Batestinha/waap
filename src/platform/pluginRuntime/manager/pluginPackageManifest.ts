@@ -84,6 +84,7 @@ export const pluginPackageManifestSchema = z.object({
 });
 
 export type PluginPackageManifest = z.infer<typeof pluginPackageManifestSchema>;
+export type PluginPackageManifestInput = z.input<typeof pluginPackageManifestSchema>;
 
 export async function readPluginPackageManifest(
   packageDir: string,

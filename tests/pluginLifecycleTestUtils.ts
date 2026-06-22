@@ -4,7 +4,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { PrismaClient } from '@prisma/client';
 import { vi } from 'vitest';
-import type { PluginPackageManifest } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
+import type { PluginPackageManifestInput } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
 
 export interface TestPluginDb {
   pluginInstallations: Array<Record<string, any>>;
@@ -166,7 +166,7 @@ export function cleanupDir(dir: string): void {
 
 export function createPluginPackage(
   root: string,
-  manifestInput: Partial<PluginPackageManifest> & {
+  manifestInput: Partial<PluginPackageManifestInput> & {
     pluginId: string;
     version: string;
     runtimeConfigDefaults?: Record<string, unknown> | undefined;

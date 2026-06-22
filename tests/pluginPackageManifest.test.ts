@@ -99,7 +99,7 @@ describe('plugin package manifest', () => {
   });
 
   it('verifies runtime manifest fields against safe package metadata', () => {
-    const safe = packageManifest();
+    const safe = pluginPackageManifestSchema.parse(packageManifest());
     const runtime = {
       pluginId: safe.pluginId,
       kind: safe.kind,
