@@ -110,7 +110,7 @@ describe('runtime env loading', () => {
     expect(config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON).toBe('[]');
   });
 
-  it('ignores optional Puppeteer deployment overrides in env', () => {
+  it('loads optional Puppeteer deployment defaults from env', () => {
     const dir = makeTempDir();
     writeFileSync(
       path.join(dir, '.env'),
@@ -124,8 +124,8 @@ describe('runtime env loading', () => {
     );
 
     const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
-    expect(config.PUPPETEER_EXECUTABLE_PATH).toBeUndefined();
-    expect(config.PUPPETEER_ARGS).toBeUndefined();
+    expect(config.PUPPETEER_EXECUTABLE_PATH).toBe('/usr/bin/chromium');
+    expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
   });
 
   it('applies bot-instance bootstrap and no-restart runtime config from the database', async () => {
@@ -167,6 +167,32 @@ describe('runtime env loading', () => {
     expect(config.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS).toBe(true);
     expect(config.CHAT_ARCHIVE_INCLUDE_COMMANDS).toBe(true);
     expect(config.CHAT_ARCHIVE_RETENTION_DAYS).toBe(14);
+  });
+
+  it('keeps Puppeteer env defaults when bot-instance config does not override them', async () => {
+    const db = {
+      botInstanceConfig: {
+        findUnique: vi.fn(async () => ({
+          configJson: {
+            ENABLE_WHATSAPP_RUNTIME: true
+          }
+        }))
+      },
+      runtimeSetting: {
+        findUnique: vi.fn(),
+        findFirst: vi.fn()
+      }
+    };
+
+    const config = await loadConfigWithDbOverrides({
+      ...baseEnv(),
+      PUPPETEER_EXECUTABLE_PATH: '/usr/bin/chromium',
+      PUPPETEER_ARGS: '--no-sandbox,--disable-setuid-sandbox,--disable-dev-shm-usage'
+    }, db as never);
+
+    expect(config.ENABLE_WHATSAPP_RUNTIME).toBe(true);
+    expect(config.PUPPETEER_EXECUTABLE_PATH).toBe('/usr/bin/chromium');
+    expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']);
   });
 
   it('stores chat archive policy as a no-restart runtime setting', async () => {
