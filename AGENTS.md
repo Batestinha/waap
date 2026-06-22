@@ -15,6 +15,12 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-we
 - `npm run dev`
 - `npm run worker`
 
+## Operator Console Changes
+
+- Any code change that affects the operator console must include a rebuild/recreate verification step before handoff: `docker compose up -d --build operator-console`.
+- Treat changes under `src/platform/operatorConsole`, `public/operator-console`, operator-console action/control catalogs, and plugin controls surfaced in the console as operator-console-affecting changes.
+- After rebuilding, verify the relevant operator-console page or API reflects the change before reporting completion.
+
 ## Style Rules
 
 - Keep WhatsApp runtime adapter code inside `src/platform/transport`.
