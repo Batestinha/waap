@@ -39,9 +39,8 @@ function control(
 export const nlAssistantControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Enable the assistant in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
   control('respondToMentions', 'Respond to mentions', 'Respond when mentioned in group chat.', 20, { type: 'boolean' }, { widget: 'toggle' }),
-  control('advisoryOnly', 'Advisory only', 'Return advice instead of executing changes directly.', 30, { type: 'boolean' }, { widget: 'toggle' }),
-  control('requireConfirmation', 'Require confirmation', 'Require explicit confirmation before proposed commands execute.', 40, { type: 'boolean' }, { widget: 'toggle' }),
-  control('allowCommandExecution', 'Allow command execution', 'Permit assistant to execute eligible bot-admin commands.', 50, { type: 'boolean' }, { widget: 'toggle' }),
+  control('requireConfirmation', 'Require confirmation', 'Require explicit confirmation before proposed commands execute.', 30, { type: 'boolean' }, { widget: 'toggle' }),
+  control('allowCommandExecution', 'Allow command execution', 'Permit assistant to execute eligible bot-admin commands.', 40, { type: 'boolean' }, { widget: 'toggle' }),
   control('model.provider', 'Model provider', 'Assistant model provider.', 60, { type: 'enum', enum: optionValues(['deterministic', 'openai']) }, { widget: 'segmented' }),
   control('model.name', 'Model name', 'Provider model name.', 70, { type: 'string' }, { widget: 'text' }),
   control('model.reasoningEffort', 'Reasoning effort', 'Reasoning effort hint for providers that support it.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),

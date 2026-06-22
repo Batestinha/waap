@@ -242,7 +242,6 @@ function statusPlaceholders(config: AssistantConfig): Record<string, string> {
   return {
     enabled: String(config.enabled),
     respondToMentions: String(config.respondToMentions),
-    advisoryOnly: String(config.advisoryOnly),
     requireConfirmation: String(config.requireConfirmation),
     allowCommandExecution: String(config.allowCommandExecution),
     provider: config.model.provider,
@@ -254,7 +253,6 @@ function formatAssistantConfig(config: AssistantConfig): string {
   return [
     `enabled=${config.enabled}`,
     `respondToMentions=${config.respondToMentions}`,
-    `advisoryOnly=${config.advisoryOnly}`,
     `requireConfirmation=${config.requireConfirmation}`,
     `allowCommandExecution=${config.allowCommandExecution}`,
     `model.provider=${config.model.provider}`,
@@ -288,7 +286,6 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
     switch (key) {
       case 'enabled':
       case 'respondToMentions':
-      case 'advisoryOnly':
       case 'requireConfirmation':
       case 'allowCommandExecution': {
         const parsed = parseBoolean(value);

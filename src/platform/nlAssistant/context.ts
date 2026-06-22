@@ -21,7 +21,7 @@ export interface AssistantContext {
   assistant: {
     config: Pick<
       AssistantConfig,
-      'enabled' | 'respondToMentions' | 'advisoryOnly' | 'requireConfirmation' | 'allowCommandExecution'
+      'enabled' | 'respondToMentions' | 'requireConfirmation' | 'allowCommandExecution'
     >;
     model: AssistantConfig['model'];
   };
@@ -90,7 +90,6 @@ export async function buildAssistantContext(input: {
       config: {
         enabled: input.assistantConfig.enabled,
         respondToMentions: input.assistantConfig.respondToMentions,
-        advisoryOnly: input.assistantConfig.advisoryOnly,
         requireConfirmation: input.assistantConfig.requireConfirmation,
         allowCommandExecution: input.assistantConfig.allowCommandExecution
       },

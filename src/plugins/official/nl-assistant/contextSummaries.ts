@@ -32,7 +32,6 @@ function summarizeAssistantConfig(rawConfig: Record<string, unknown>): Assistant
     flags: {
       enabled: config.enabled,
       respondToMentions: config.respondToMentions,
-      advisoryOnly: config.advisoryOnly,
       requireConfirmation: config.requireConfirmation,
       allowCommandExecution: config.allowCommandExecution,
       provider: config.model.provider
@@ -40,7 +39,6 @@ function summarizeAssistantConfig(rawConfig: Record<string, unknown>): Assistant
     summary: [
       `enabled=${config.enabled}`,
       `respondToMentions=${config.respondToMentions}`,
-      `advisoryOnly=${config.advisoryOnly}`,
       `requireConfirmation=${config.requireConfirmation}`,
       `allowCommandExecution=${config.allowCommandExecution}`,
       `provider=${config.model.provider}`
@@ -136,4 +134,3 @@ function summarizeInsightsConfig(rawConfig: Record<string, unknown>): AssistantP
     ]
   };
 }
-

@@ -68,6 +68,6 @@ function applyGuardrails(
   return {
     ...decision,
     proposedCommands,
-    requiresConfirmation: decision.requiresConfirmation || config.requireConfirmation || config.advisoryOnly || !config.allowCommandExecution
+    requiresConfirmation: decision.requiresConfirmation || config.requireConfirmation || !config.allowCommandExecution
   };
 }

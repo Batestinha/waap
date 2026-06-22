@@ -36,7 +36,6 @@ describe('official.nl-assistant', () => {
     expect(parseAssistantConfig({})).toMatchObject({
       enabled: false,
       respondToMentions: true,
-      advisoryOnly: true,
       requireConfirmation: true,
       allowCommandExecution: false,
       model: {
@@ -53,6 +52,7 @@ describe('official.nl-assistant', () => {
         scopeDailyLimit: 200
       }
     });
+    expect(parseAssistantConfig({ advisoryOnly: false })).not.toHaveProperty('advisoryOnly');
   });
 
   it('is registered as a bundled official plugin', () => {
@@ -721,7 +721,6 @@ function assistantContextForModel() {
       config: {
         enabled: true,
         respondToMentions: true,
-        advisoryOnly: true,
         requireConfirmation: true,
         allowCommandExecution: false
       },

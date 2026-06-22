@@ -6,7 +6,7 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.help.command': 'Ask capability and operations questions without applying changes.',
   'official.nl-assistant.enabled': 'Assistant advisory mode is enabled for this scope.',
   'official.nl-assistant.disabled': 'Assistant advisory mode is disabled for this scope.',
-  'official.nl-assistant.status': 'Assistant enabled={enabled}, mentions={respondToMentions}, advisoryOnly={advisoryOnly}, requireConfirmation={requireConfirmation}, allowCommandExecution={allowCommandExecution}, model={provider}/{model}.',
+  'official.nl-assistant.status': 'Assistant enabled={enabled}, mentions={respondToMentions}, requireConfirmation={requireConfirmation}, allowCommandExecution={allowCommandExecution}, model={provider}/{model}.',
   'official.nl-assistant.updated': 'Assistant setting updated.',
   'official.nl-assistant.quotaUpdated': 'Assistant quota override updated.',
   'official.nl-assistant.quotaCleared': 'Assistant quota override cleared.',

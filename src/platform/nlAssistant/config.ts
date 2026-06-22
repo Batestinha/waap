@@ -12,7 +12,6 @@ export const assistantQuotaConfigSchema = z.object({
 export const assistantConfigSchema = z.object({
   enabled: z.boolean().default(false),
   respondToMentions: z.boolean().default(true),
-  advisoryOnly: z.boolean().default(true),
   requireConfirmation: z.boolean().default(true),
   allowCommandExecution: z.boolean().default(false),
   model: z.object({
@@ -27,7 +26,7 @@ export const assistantConfigSchema = z.object({
   audit: z.object({
     storeQuestionText: z.boolean().default(false)
   }).default({})
-}).strict();
+}).strip();
 
 export type AssistantConfig = z.infer<typeof assistantConfigSchema>;
 export type AssistantQuotaConfig = z.infer<typeof assistantQuotaConfigSchema>;
