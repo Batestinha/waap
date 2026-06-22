@@ -845,9 +845,8 @@ function pluginStoreHeader(data, title = 'Plugin Catalog') {
     : '';
   return panel(title, `
     <div class="plugin-policy">
-      <span class="pill ${data.policy.allowSideload ? 'warn' : ''}">Sideload ${data.policy.allowSideload ? 'allowed' : 'off'}</span>
       <span class="pill ${data.policy.allowLocalDev ? 'warn' : ''}">Local dev ${data.policy.allowLocalDev ? 'allowed' : 'off'}</span>
-      <span class="pill ${data.policy.allowUnverifiedLoad ? 'danger' : ''}">Unverified load ${data.policy.allowUnverifiedLoad ? 'allowed' : 'off'}</span>
+      <span class="pill warn">Unverified warns before proceed</span>
       <span class="pill">${escapeHtml(data.policy.trustedKeyCount)} trusted keys</span>
     </div>
     ${failed.length ? `<p class="warning">Some registries failed: ${escapeHtml(failed.map((registry) => registry.name || registry.url).join(', '))}</p>` : ''}
@@ -1209,32 +1208,31 @@ function registryCard(registry) {
 }
 
 function renderPluginAdvanced(data) {
-  const disabled = !data.policy.allowSideload;
   return `
     <div class="grid cols-2">
       ${panel('Policy', simpleTable([
-        { setting: 'Sideload allowed', value: data.policy.allowSideload },
+        { setting: 'Sideload', value: 'always available' },
         { setting: 'Local dev allowed', value: data.policy.allowLocalDev },
-        { setting: 'Unverified runtime load allowed', value: data.policy.allowUnverifiedLoad },
+        { setting: 'Unverified packages', value: 'warn before proceed' },
         { setting: 'Trusted public keys', value: data.policy.trustedKeyCount }
       ], ['setting', 'value']))}
       ${panel('Sideload', `
-        <p class="warning">Sideloading installs a local package but never enables any scope. Treat unverified packages as unsafe until reviewed.</p>
+        <p class="warning">Sideloading installs a local package but never enables any scope. Unverified packages show a warning before proceeding.</p>
         <form id="pluginSideloadForm" class="form-grid">
-          <label>Source kind<select name="sourceKind" ${disabled ? 'disabled' : ''}>
+          <label>Source kind<select name="sourceKind">
             <option value="archive">archive</option>
             <option value="signed_bundle">signed_bundle</option>
             <option value="directory">directory</option>
             <option value="npm">npm</option>
             <option value="git">git</option>
           </select></label>
-          <label>Trust level<select name="trustLevel" ${disabled ? 'disabled' : ''}>
+          <label>Trust level<select name="trustLevel">
             <option value="UNSAFE">Unsafe</option>
             <option value="VERIFIED">Verified</option>
             <option value="LOCAL_DEV">Local dev</option>
           </select></label>
-          <label class="span-2">Source URI or path<input name="sourceUri" ${disabled ? 'disabled' : ''} placeholder="https://example.invalid/plugin.tgz or /path/to/plugin"></label>
-          <div class="actions span-2"><button type="submit" class="primary" ${disabled ? 'disabled' : ''}>Sideload</button></div>
+          <label class="span-2">Source URI or path<input name="sourceUri" placeholder="https://example.invalid/plugin.tgz or /path/to/plugin"></label>
+          <div class="actions span-2"><button type="submit" class="primary">Sideload</button></div>
         </form>
       `)}
     </div>
@@ -1276,7 +1274,7 @@ async function handlePluginAction(button, data) {
   const plugin = (data.plugins || []).find((candidate) => candidate.pluginId === pluginId);
   const action = button.dataset.pluginAction;
   const version = button.dataset.version || undefined;
-  if ((action === 'install' || action === 'update') && pluginRequiresReview(plugin) && !confirm(`Review required for ${pluginId}. Continue?`)) return;
+  if ((action === 'install' || action === 'update') && pluginRequiresReview(plugin) && !confirm(unverifiedPluginWarning(pluginId))) return;
   if (action === 'remove') {
     const force = document.querySelector(`[data-force-remove="${cssEscape(pluginId)}"]`)?.checked || false;
     if (!confirm(`Remove ${pluginId}${force ? ' and disable affected scopes/dependents' : ''}?`)) return;
@@ -1300,6 +1298,10 @@ async function handlePluginAction(button, data) {
 function pluginRequiresReview(plugin) {
   if (!plugin) return true;
   return Boolean(plugin.dangerousActions?.length || !['OFFICIAL', 'VERIFIED'].includes(plugin.trust));
+}
+
+function unverifiedPluginWarning(pluginId) {
+  return `${pluginId} is not verified by the official/bundled trust path or requests extra review. Proceed only if you trust this package source. Continue?`;
 }
 
 async function handlePluginScopeAction(button, form) {
@@ -1359,13 +1361,17 @@ async function handleRegistryAction(button) {
 async function sideloadPlugin(event) {
   event.preventDefault();
   const data = Object.fromEntries(new FormData(event.currentTarget));
-  if (!confirm('Sideload this package locally? It will not be enabled in any scope.')) return;
+  const trustLevel = data.trustLevel || 'UNSAFE';
+  const warning = trustLevel === 'UNSAFE'
+    ? `This package will be installed as not verified. Proceed only if you trust this package source. Continue?`
+    : 'Sideload this package locally? It will not be enabled in any scope.';
+  if (!confirm(warning)) return;
   await api('/api/v1/plugins/sideload', {
     method: 'POST',
     body: {
       sourceKind: data.sourceKind,
       sourceUri: data.sourceUri,
-      trustLevel: data.trustLevel || 'UNSAFE'
+      trustLevel
     }
   });
   toast('Sideload completed.');

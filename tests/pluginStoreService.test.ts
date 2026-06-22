@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
-import { cleanupDir, createPluginDb, createPluginPackage, makeTempDir } from './pluginLifecycleTestUtils';
+import { createArchiveFromDirectory, createPluginDb, createPluginPackage } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
 
@@ -151,16 +151,29 @@ describe('PluginStoreService', () => {
     await expect(service.deleteRegistrySource('official')).rejects.toThrow('managed by configuration');
   });
 
-  it('rejects sideloads unless sideload policy is explicitly enabled', async () => {
+  it('allows sideloads without a sideload policy toggle', async () => {
+    const sourceDir = tempDir();
+    const archiveDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'vendor.sideload', version: '1.0.0' });
+    const archivePath = createArchiveFromDirectory(sourceDir, path.join(archiveDir, 'sideload.tgz'));
     const store = createPluginDb();
     addPluginStoreDbModels(store);
-    const service = new PluginStoreService(store.db, config({ PLUGIN_ALLOW_SIDELOAD: false }));
+    const service = new PluginStoreService(store.db, config({
+      PLUGIN_ALLOW_SIDELOAD: false,
+      PLUGIN_INSTALL_DIR: installDir
+    }));
 
     await expect(service.sideload({
       sourceKind: 'archive',
-      sourceUri: 'https://plugins.example.test/plugin.tgz',
+      sourceUri: archivePath,
       trustLevel: 'UNSAFE'
-    })).rejects.toThrow('PLUGIN_ALLOW_SIDELOAD=true');
+    })).resolves.toMatchObject({
+      pluginId: 'vendor.sideload',
+      version: '1.0.0',
+      status: 'INSTALLED',
+      trustLevel: 'UNSAFE'
+    });
   });
 
   it('loads trusted installed runtime manifests for scope enable and config after service restart', async () => {

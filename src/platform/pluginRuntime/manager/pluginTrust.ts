@@ -47,7 +47,7 @@ export function isTrustLevelLoadable(trustLevel: PluginTrustLevel, policy: Plugi
     case 'LOCAL_DEV':
       return policy.allowLocalDev;
     case 'UNSAFE':
-      return policy.allowUnverifiedLoad;
+      return true;
   }
 }
 

@@ -6,9 +6,9 @@ export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManager
   return {
     installDir: config.PLUGIN_INSTALL_DIR,
     registryIndexPaths: config.PLUGIN_REGISTRY_INDEX_PATHS,
-    allowSideload: config.PLUGIN_ALLOW_SIDELOAD,
+    allowSideload: true,
     allowLocalDev: config.PLUGIN_ALLOW_LOCAL_DEV,
-    allowUnverifiedLoad: config.PLUGIN_ALLOW_UNVERIFIED_LOAD,
+    allowUnverifiedLoad: true,
     maxPackageBytes: config.PLUGIN_MAX_PACKAGE_BYTES,
     trustedPublicKeysJson: config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON,
     botInstanceId: config.BOT_INSTANCE_ID
@@ -18,7 +18,7 @@ export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManager
 export function pluginLoadPolicyFromConfig(config: AppConfig): PluginLoadPolicy {
   return {
     allowLocalDev: config.PLUGIN_ALLOW_LOCAL_DEV,
-    allowUnverifiedLoad: config.PLUGIN_ALLOW_UNVERIFIED_LOAD,
+    allowUnverifiedLoad: true,
     trustedPublicKeys: parseTrustedPublicKeys(config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON)
   };
 }

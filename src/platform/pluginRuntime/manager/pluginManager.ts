@@ -271,9 +271,6 @@ export class PluginManager {
     trustLevel?: PluginTrustLevel | undefined,
     actorWid?: string | undefined
   ): Promise<PluginLifecycleSummary> {
-    if (!this.options.allowSideload) {
-      throw new Error('Manual plugin source installs require PLUGIN_ALLOW_SIDELOAD=true.');
-    }
     const source = parseInstallSource(sourceKind, sourceUri);
     const prepared = await this.packageSource.prepare({ source, trustLevel });
     return this.installPreparedPackage(prepared, actorWid);

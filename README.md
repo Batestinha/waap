@@ -144,7 +144,7 @@ Legacy host-process control is no longer supported. Host scripts are Compose wra
 
 Plugin package lifecycle is distinct from scope activation. `/plugin install`, `/plugin install-source`, `/plugin update`, `/plugin remove`, `/plugin verify`, and `/plugin trust` mutate installation or review state and are dangerous private bot-admin commands. `/plugin list`, `/plugin enable`, `/plugin disable`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, and `/plugin status` accept an explicit `scopeId` or `--scope scopeId` where applicable, while still falling back to the current/global scope. `/plugin config-unset` and `/plugin config-reset` remove explicit config overrides only; they do not install, remove, reload, or delete plugin config.
 
-The local/private operator console is the preferred plugin-store UI. Plugin Catalog discovers bundled, installed, and registry plugins; shows the official registry at `PLUGIN_OFFICIAL_REGISTRY_URL`; adds no-domain registry URLs such as GitHub Pages JSON indexes; installs compatible registry packages locally; and sideloads from Catalog when explicitly enabled. Official catalog plugins are first-party offers, not default installs. Plugin Management handles installed packages, including verify, update, remove, trust, per-scope enablement, safety review, and per-plugin configuration. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
+The local/private operator console is the preferred plugin-store UI. Plugin Catalog discovers bundled, installed, and registry plugins; shows the official registry at `PLUGIN_OFFICIAL_REGISTRY_URL`; adds no-domain registry URLs such as GitHub Pages JSON indexes; installs compatible registry packages locally; and always exposes audited sideloading in the Advanced tab. Official catalog plugins are first-party offers, not default installs. Plugin Management handles installed packages, including verify, update, remove, trust, per-scope enablement, safety review, and per-plugin configuration. Registry failures are shown per registry and do not break the page. External registries only provide metadata and package URLs; they cannot mutate a bot remotely.
 
 `/pm grant`, `/pm revoke`, and `/pm who-can` accept an explicit scope id or `--scope scopeId`; `/pm why` and `/pm simulate` accept `--scope scopeId`. `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
 
@@ -273,9 +273,7 @@ Plugin package env controls:
 - `PLUGIN_OFFICIAL_REGISTRY_URL`: default official plugin registry index URL. Defaults to `file:///app/src/plugins/official-catalog/index.json` in Docker.
 - `PLUGIN_DISABLE_OFFICIAL_REGISTRY`: disables the default official registry when set to true.
 - `PLUGIN_REGISTRY_INDEX_PATHS`: comma-separated local paths or HTTPS registry index URLs.
-- `PLUGIN_ALLOW_SIDELOAD`: allows manual install-source and Advanced sideload operations. Defaults to false.
 - `PLUGIN_ALLOW_LOCAL_DEV`: allows directory installs and local-dev runtime loading.
-- `PLUGIN_ALLOW_UNVERIFIED_LOAD`: allows unsafe/unverified runtime loading. Defaults to false.
 - `PLUGIN_MAX_PACKAGE_BYTES`: maximum remote package archive size in bytes. Defaults to 52428800.
 - `PLUGIN_TRUSTED_PUBLIC_KEYS_JSON`: trusted public keys for signed bundles.
 
@@ -408,7 +406,7 @@ Keep Prisma migrations in Git. A future clone should be able to build the image,
 
 Do not paste secrets into group chats. Rotate `SECRET_ENCRYPTION_KEY` carefully because local encrypted secret refs depend on it. For production secret references, set `SECRET_PROVIDER=vault` with `VAULT_ADDR`, `VAULT_TOKEN`, and `VAULT_TRANSIT_KEY` to use Vault transit encrypt/decrypt operations. Run the bot account with the minimum WhatsApp group privileges needed. Review audit logs for owner, group, plugin, and permission changes.
 
-Plugin runtime loading is not a strong Node sandbox. The stronger default sandbox is to avoid importing untrusted code: `UNSAFE` installations are not loaded unless `PLUGIN_ALLOW_UNVERIFIED_LOAD=true`, and local development directories are not allowed unless `PLUGIN_ALLOW_LOCAL_DEV=true`. Signatures/checksums support review and tamper detection, but in-process plugins still run with normal Node privileges after they are trusted and loaded.
+Plugin runtime loading is not a strong Node sandbox. The operator console warns before proceeding with unverified plugin installs or sideloads, but unverified packages are not blocked by a runtime policy toggle. Local development directories still require `PLUGIN_ALLOW_LOCAL_DEV=true`. Signatures/checksums support review and tamper detection, but in-process plugins still run with normal Node privileges after they are installed and loaded.
 
 Commands marked as dangerous are durably rate-limited per actor, action, and scope. Commands that declare `auditAction` are centrally audited in the application runtime, including allowed, denied, and failed outcomes. Commands that declare required bot capabilities are checked against live group capabilities before execution.
 

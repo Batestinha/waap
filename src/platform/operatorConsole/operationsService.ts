@@ -439,9 +439,9 @@ export class OperatorConsoleOperationsService {
         generatedAt: new Date().toISOString(),
         coreApiVersion: '',
         policy: {
-          allowSideload: this.config.PLUGIN_ALLOW_SIDELOAD,
+          allowSideload: true,
           allowLocalDev: this.config.PLUGIN_ALLOW_LOCAL_DEV,
-          allowUnverifiedLoad: this.config.PLUGIN_ALLOW_UNVERIFIED_LOAD,
+          allowUnverifiedLoad: true,
           trustedKeyCount: 0
         },
         registries: [],

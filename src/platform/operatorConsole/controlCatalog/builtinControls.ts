@@ -212,9 +212,7 @@ export const BOT_INSTANCE_CONFIG_CONTROL_KEYS = [
   'PLUGIN_OFFICIAL_REGISTRY_URL',
   'PLUGIN_DISABLE_OFFICIAL_REGISTRY',
   'PLUGIN_REGISTRY_INDEX_PATHS',
-  'PLUGIN_ALLOW_SIDELOAD',
   'PLUGIN_ALLOW_LOCAL_DEV',
-  'PLUGIN_ALLOW_UNVERIFIED_LOAD',
   'PLUGIN_MAX_PACKAGE_BYTES',
   'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON',
   'START_ON_OPERATOR_CONSOLE_BOOT'
@@ -276,9 +274,7 @@ export const builtinControls: ControlDescriptor[] = [
   botInstance({ key: 'PLUGIN_OFFICIAL_REGISTRY_URL', description: 'Default official plugin registry index URL shown in Plugin Catalog.', order: 150, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: 'file:///app/src/plugins/official-catalog/index.json', domain: 'plugins', section: 'Plugin Runtime' }),
   botInstance({ key: 'PLUGIN_DISABLE_OFFICIAL_REGISTRY', description: 'Disable loading the configured official plugin registry.', order: 160, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
   botInstance({ key: 'PLUGIN_REGISTRY_INDEX_PATHS', description: 'Bootstrap registry index paths used by plugin discovery.', order: 170, schema: { type: 'array', items: { type: 'string', format: 'path' } }, ui: { widget: 'tags' }, domain: 'plugins', section: 'Plugin Runtime' }),
-  botInstance({ key: 'PLUGIN_ALLOW_SIDELOAD', description: 'Allow operator-console sideload of plugin packages.', order: 180, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
   botInstance({ key: 'PLUGIN_ALLOW_LOCAL_DEV', description: 'Allow local development plugin directories to load.', order: 190, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
-  botInstance({ key: 'PLUGIN_ALLOW_UNVERIFIED_LOAD', description: 'Allow UNSAFE plugin installations to load trusted Node code.', order: 200, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
   botInstance({ key: 'PLUGIN_MAX_PACKAGE_BYTES', description: 'Maximum accepted plugin package size.', order: 210, schema: { type: 'number', unit: 'bytes', min: 1, max: 1073741824 }, ui: { widget: 'number' }, defaultValue: 52428800, domain: 'plugins', section: 'Plugin Runtime' }),
   botInstance({ key: 'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON', description: 'Trusted plugin-signing public keys as JSON.', order: 220, schema: { type: 'secret', format: 'json' }, ui: { widget: 'secret' }, defaultValue: '[]', sensitive: true, domain: 'plugins', section: 'Plugin Runtime' }),
   botInstance({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this bot instance when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true, domain: 'container-runtime', section: 'Container Runtime' }),
@@ -296,6 +292,8 @@ export const builtinControls: ControlDescriptor[] = [
   botSetting({ key: 'languagePack.translateOnSync', label: 'Translate on sync', description: 'Enable machine translation during language-pack generation by default.', order: 20, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'language', section: 'Language Pack Generation' }),
   botSetting({ key: 'operatorConsole.startOnBoot', label: 'Start on boot', description: 'Enable the Compose wrapper boot service on supported hosts.', order: 30, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true, domain: 'bootstrap', section: 'Operator Console Recovery' }),
 
+  internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
+  internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
   internalAppConfig('CHAT_ARCHIVE_ENABLED', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1000),
   internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1010),
   internalAppConfig('CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1020),

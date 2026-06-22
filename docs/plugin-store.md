@@ -114,13 +114,7 @@ There are no public upload accounts, payments, ratings, comments, popularity met
 
 ## Sideloading
 
-Sideloading is an Advanced/Developer escape hatch. It is owner-only, audited, visibly unsafe when appropriate, and never auto-enabled.
-
-Set:
-
-```env
-PLUGIN_ALLOW_SIDELOAD=true
-```
+Sideloading is an Advanced/Developer escape hatch. It is owner-only, audited, always available in the operator console, visibly unsafe when appropriate, and never auto-enabled.
 
 Directory sideloads also require:
 
@@ -128,11 +122,7 @@ Directory sideloads also require:
 PLUGIN_ALLOW_LOCAL_DEV=true
 ```
 
-Loading unsafe runtime code also requires:
-
-```env
-PLUGIN_ALLOW_UNVERIFIED_LOAD=true
-```
+Unverified packages are not blocked by runtime policy. The operator console warns before proceeding and lets the operator continue or cancel.
 
 Supported sideload source kinds are `directory`, `archive`, `signed_bundle`, `npm`, and `git`. For this pass the operator console accepts source URI/path input only; it does not support multipart binary upload.
 
@@ -145,8 +135,8 @@ Supported sideload source kinds are `directory`, `archive`, `signed_bundle`, `np
 - Remote package archive downloads require HTTPS, HTTPS-preserving redirects, and the `PLUGIN_MAX_PACKAGE_BYTES` limit.
 - Registry metadata is not authority. The local package manifest and trust policy are authority.
 - Untrusted code is not imported for registry listing or install previews.
-- Runtime code is imported only through compatibility and trust policy.
-- `UNSAFE` installations do not load unless `PLUGIN_ALLOW_UNVERIFIED_LOAD=true`.
+- Runtime code is imported only after compatibility checks and operator confirmation for unverified packages.
+- `UNSAFE` installations load after operator confirmation; the warning is advisory and audited.
 - In-process Node plugins are not a strong sandbox. Once loaded, trusted plugin code runs with normal Node process privileges.
 - Updates that add dangerous actions should be reviewed before installation and before any scope is enabled.
 - All install, update, remove, trust, enable, config, registry-source, and sideload changes from the operator console are audited with `source: "operator-console"` metadata.

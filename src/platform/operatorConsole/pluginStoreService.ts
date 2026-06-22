@@ -325,9 +325,6 @@ export class PluginStoreService {
     sourceUri: string;
     trustLevel?: Exclude<PluginTrustLevel, 'OFFICIAL'> | undefined;
   }) {
-    if (!this.config.PLUGIN_ALLOW_SIDELOAD) {
-      throw new Error('Sideloading requires PLUGIN_ALLOW_SIDELOAD=true.');
-    }
     if (input.sourceKind === 'directory' && !this.config.PLUGIN_ALLOW_LOCAL_DEV) {
       throw new Error('Directory sideloading requires PLUGIN_ALLOW_LOCAL_DEV=true.');
     }
@@ -544,9 +541,9 @@ export class PluginStoreService {
 
   private policySummary(): PluginStoreResponse['policy'] {
     return {
-      allowSideload: this.config.PLUGIN_ALLOW_SIDELOAD,
+      allowSideload: true,
       allowLocalDev: this.config.PLUGIN_ALLOW_LOCAL_DEV,
-      allowUnverifiedLoad: this.config.PLUGIN_ALLOW_UNVERIFIED_LOAD,
+      allowUnverifiedLoad: true,
       trustedKeyCount: parseTrustedPublicKeys(this.config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON).length
     };
   }
@@ -718,9 +715,6 @@ function installBlockedReason(input: {
   }
   if (!input.installed && !input.bundled && !input.latestCompatible) {
     return 'No compatible registry source is configured.';
-  }
-  if (input.installed && !isTrustLevelLoadable(input.installed.trustLevel, input.policy)) {
-    return `Installed trust level ${input.installed.trustLevel} is not loadable by current policy.`;
   }
   if (input.installed && input.packageManifest && !satisfiesSemverRange(PLUGIN_CORE_API_VERSION, input.packageManifest.coreApiRange)) {
     return `Installed package requires core API ${input.packageManifest.coreApiRange}; current core API is ${PLUGIN_CORE_API_VERSION}.`;
