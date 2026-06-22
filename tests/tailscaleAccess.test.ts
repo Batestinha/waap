@@ -50,8 +50,8 @@ describe('tailscale operator-console access', () => {
         }));
       }
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve status --json')) return ok('{"TCP":{}}\n');
-      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve --yes --https=443 http://127.0.0.1:3100')) return ok('');
-      if (key === 'compose up -d --force-recreate tailscale-operator-console') return ok('');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --http=80 http://127.0.0.1:3100')) return ok('');
+      if (key === 'compose up -d tailscale-operator-console') return ok('');
       return ok('');
     };
 
@@ -62,18 +62,19 @@ describe('tailscale operator-console access', () => {
       running: true,
       loggedIn: true,
       serving: true,
-      url: 'https://wa-bot-operator-console.example.ts.net',
-      publicOrigin: 'https://wa-bot-operator-console.example.ts.net'
+      startOnBoot: true,
+      url: 'http://wa-bot-operator-console.example.ts.net',
+      publicOrigin: 'http://wa-bot-operator-console.example.ts.net'
     });
     expect(calls).toEqual(expect.arrayContaining([
-      'compose up -d --force-recreate tailscale-operator-console',
-      'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --https=443 http://127.0.0.1:3100'
+      'compose up -d tailscale-operator-console',
+      'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --http=80 http://127.0.0.1:3100'
     ]));
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
-    expect(envText).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=https://wa-bot-operator-console.example.ts.net');
+    expect(envText).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://wa-bot-operator-console.example.ts.net');
     expect(envText).toContain('OPERATOR_CONSOLE_REMOTE_ENABLED=true');
     expect(envText).toContain('OPERATOR_CONSOLE_AUTH_REQUIRED=true');
-    expect(config.allowedOrigins).toContain('https://wa-bot-operator-console.example.ts.net');
+    expect(config.allowedOrigins).toContain('http://wa-bot-operator-console.example.ts.net');
   });
 
   it('returns a login URL when the sidecar still needs tailnet approval', async () => {
@@ -123,6 +124,33 @@ describe('tailscale operator-console access', () => {
     const service = new TailscaleAccessService(config, { runCommand: async () => ok('') });
 
     await expect(service.connect()).rejects.toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN');
+  });
+
+  it('persists the Tailscale start-on-boot setting', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token\n', 'utf8');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'true',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+      } as NodeJS.ProcessEnv
+    });
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
+      if (key === 'compose ps --status running tailscale-operator-console') return ok('');
+      if (key === 'compose logs --no-color --tail 80 tailscale-operator-console') return ok('');
+      return ok('');
+    };
+
+    const state = await new TailscaleAccessService(config, { runCommand, env: {} as NodeJS.ProcessEnv }).setStartOnBoot(false);
+
+    expect(state.startOnBoot).toBe(false);
+    const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
+    expect(envText).toContain('TAILSCALE_OPERATOR_START_ON_BOOT=false');
+    expect(envText).toContain('TAILSCALE_OPERATOR_RESTART_POLICY=no');
   });
 });
 

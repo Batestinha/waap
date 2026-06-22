@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { OperatorConsoleConfig, TailscaleAccessState } from './types';
 import { dockerComposeCommand, type CommandSpec } from './processUtils';
 import {
+  parseBoolean,
   readEnvMap,
   readEnvText,
   selectedBotEnvFile,
@@ -13,6 +14,10 @@ import { REMOTE_ACCESS_ENV_KEYS } from './remoteAccessSettings';
 const SERVICE_NAME = 'tailscale-operator-console';
 const DEFAULT_HOSTNAME = 'wa-bot-operator-console';
 const TAILSCALE_SOCKET_ARG = '--socket=/tmp/tailscaled.sock';
+const TAILSCALE_START_ON_BOOT_KEY = 'TAILSCALE_OPERATOR_START_ON_BOOT';
+const TAILSCALE_RESTART_POLICY_KEY = 'TAILSCALE_OPERATOR_RESTART_POLICY';
+const TAILSCALE_ENV_KEYS = [TAILSCALE_START_ON_BOOT_KEY, TAILSCALE_RESTART_POLICY_KEY] as const;
+const TAILSCALE_SERVE_TIMEOUT_MS = 20_000;
 const LOGIN_URL_PATTERN = /https:\/\/login\.tailscale\.com\/[A-Za-z0-9/?=._~:+-]+/;
 
 export interface CommandResult {
@@ -24,7 +29,7 @@ export interface CommandResult {
 export type RunCommand = (
   command: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv }
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number | undefined }
 ) => Promise<CommandResult>;
 
 export interface TailscaleAccessServiceDeps {
@@ -97,7 +102,7 @@ export class TailscaleAccessService {
       throw new Error('Configure OPERATOR_CONSOLE_ADMIN_TOKEN and require token auth before enabling Tailscale access.');
     }
 
-    await this.runCompose(['up', '-d', '--force-recreate', SERVICE_NAME]);
+    await this.runCompose(['up', '-d', SERVICE_NAME]);
     let status = await this.tailscaleStatus();
     let loginUrl: string | null = null;
 
@@ -138,10 +143,26 @@ export class TailscaleAccessService {
       TAILSCALE_SOCKET_ARG,
       'serve',
       '--yes',
-      '--https=443',
+      '--bg',
+      '--http=80',
       `http://127.0.0.1:${this.config.port}`
-    ]);
-    void serve;
+    ], {
+      rejectOnError: false,
+      timeoutMs: TAILSCALE_SERVE_TIMEOUT_MS
+    });
+    if (serve.status !== 0) {
+      const current = await this.state();
+      const output = combinedOutput(serve);
+      const authUrl = extractLoginUrl(output);
+      return {
+        ...current,
+        loginUrl: authUrl ?? current.loginUrl,
+        message: authUrl
+          ? 'Open the Tailscale URL to enable Serve for this tailnet, then retry connecting.'
+          : 'Tailscale Serve failed to configure for the operator console.',
+        lastError: output || current.lastError
+      };
+    }
 
     status = await this.tailscaleStatus();
     const publicOrigin = this.urlFromStatus(status);
@@ -175,6 +196,31 @@ export class TailscaleAccessService {
       url: null,
       publicOrigin: null,
       message: 'Tailscale sidecar is stopped. Stored Tailscale identity is preserved in the Docker volume.'
+    };
+  }
+
+  async setStartOnBoot(enabled: boolean): Promise<TailscaleAccessState> {
+    this.persistTailscaleEnv({
+      [TAILSCALE_START_ON_BOOT_KEY]: String(enabled),
+      [TAILSCALE_RESTART_POLICY_KEY]: enabled ? 'unless-stopped' : 'no'
+    });
+    this.env[TAILSCALE_START_ON_BOOT_KEY] = String(enabled);
+    this.env[TAILSCALE_RESTART_POLICY_KEY] = enabled ? 'unless-stopped' : 'no';
+    return this.state();
+  }
+
+  async startOnBootIfEnabled(): Promise<{ enabled: boolean; started: boolean; message: string | null }> {
+    if (!this.startOnBootEnabled()) {
+      return { enabled: false, started: false, message: 'Tailscale sidecar boot start is disabled.' };
+    }
+    if (!await this.serviceAvailable()) {
+      return { enabled: true, started: false, message: 'Tailscale sidecar service is not present in the Compose file.' };
+    }
+    const result = await this.runCompose(['up', '-d', SERVICE_NAME], { rejectOnError: false });
+    return {
+      enabled: true,
+      started: result.status === 0,
+      message: result.status === 0 ? 'Tailscale sidecar started on operator-console boot.' : combinedOutput(result)
     };
   }
 
@@ -236,10 +282,10 @@ export class TailscaleAccessService {
 
   private urlFromStatus(status: ParsedTailscaleStatus): string | null {
     if (status.dnsName) {
-      return `https://${status.dnsName}`;
+      return `http://${status.dnsName}`;
     }
     if (status.tailscaleIp) {
-      return `https://${status.tailscaleIp}`;
+      return `http://${status.tailscaleIp}`;
     }
     return null;
   }
@@ -270,19 +316,34 @@ export class TailscaleAccessService {
     this.config.allowedOrigins = unique([...this.config.allowedOrigins, publicOrigin]);
   }
 
+  private persistTailscaleEnv(updates: Record<string, string>): void {
+    const envFile = selectedBotEnvFile(this.env);
+    const envPath = path.resolve(this.config.repoRoot, envFile);
+    const sourceText = readEnvText(envPath, this.config.exampleEnvPath);
+    writeEnvFile(envPath, sourceText, updates, TAILSCALE_ENV_KEYS);
+  }
+
+  private startOnBootEnabled(): boolean {
+    return parseBoolean(this.env[TAILSCALE_START_ON_BOOT_KEY], true);
+  }
+
   private hostname(): string {
     return (this.env.TAILSCALE_OPERATOR_HOSTNAME || DEFAULT_HOSTNAME).trim() || DEFAULT_HOSTNAME;
   }
 
-  private async runCompose(args: string[], options: { rejectOnError?: boolean } = {}): Promise<CommandResult> {
+  private async runCompose(
+    args: string[],
+    options: { rejectOnError?: boolean; timeoutMs?: number | undefined } = {}
+  ): Promise<CommandResult> {
     const command = dockerComposeCommand(args);
     return this.run(command, options);
   }
 
-  private async run(command: CommandSpec, options: { rejectOnError?: boolean }): Promise<CommandResult> {
+  private async run(command: CommandSpec, options: { rejectOnError?: boolean; timeoutMs?: number | undefined }): Promise<CommandResult> {
     const result = await this.runCommand(command.command, command.args, {
       cwd: this.config.repoRoot,
-      env: this.env
+      env: this.env,
+      timeoutMs: options.timeoutMs
     });
     if (options.rejectOnError !== false && result.status !== 0) {
       throw new Error(`${command.display} failed: ${combinedOutput(result) || `exit ${result.status}`}`);
@@ -296,6 +357,7 @@ export class TailscaleAccessService {
       serviceName: SERVICE_NAME,
       available: false,
       running: false,
+      startOnBoot: this.startOnBootEnabled(),
       loggedIn: false,
       serving: false,
       loginUrl: null,
@@ -314,13 +376,14 @@ export class TailscaleAccessService {
 function defaultRunCommand(
   command: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv }
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number | undefined }
 ): Promise<CommandResult> {
   return new Promise((resolve) => {
     execFile(command, args, {
       cwd: options.cwd,
       env: options.env,
-      maxBuffer: 1024 * 1024
+      maxBuffer: 1024 * 1024,
+      timeout: options.timeoutMs
     }, (error, stdout, stderr) => {
       const errorCode = (error as NodeJS.ErrnoException | null)?.code;
       resolve({

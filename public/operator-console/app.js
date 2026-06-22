@@ -759,6 +759,7 @@ async function renderTailscaleAccess() {
       ${data.lastError ? `<p class="warning">${escapeHtml(data.lastError)}</p>` : ''}
       ${url ? `<p><a class="button-link primary" href="${escapeAttr(url)}" target="_blank" rel="noreferrer">Open Tailnet URL</a></p>` : ''}
       ${loginUrl ? `<p><a class="button-link" href="${escapeAttr(loginUrl)}" target="_blank" rel="noreferrer">Open Tailscale Login</a></p>` : ''}
+      <label class="check span-2"><input id="tailscaleStartOnBoot" type="checkbox" ${data.startOnBoot ? 'checked' : ''} ${data.available ? '' : 'disabled'}>Start Tailscale when operator console starts</label>
       <div class="actions">
         <button id="tailscaleConnect" type="button" class="primary" ${data.available ? '' : 'disabled'}>Connect with Tailscale</button>
         <button id="tailscaleDisconnect" type="button" class="danger" ${data.running ? '' : 'disabled'}>Disconnect</button>
@@ -770,6 +771,7 @@ async function renderTailscaleAccess() {
       { field: 'Mode', value: data.mode },
       { field: 'DNS name', value: data.dnsName || '' },
       { field: 'Tailscale IP', value: data.tailscaleIp || '' },
+      { field: 'Start on boot', value: data.startOnBoot ? 'enabled' : 'disabled' },
       { field: 'Public origin', value: data.publicOrigin || '' }
     ], ['field', 'value']))}
     ${panel('Sidecar Logs', `<pre class="compact-pre">${escapeHtml(data.logs || 'No Tailscale sidecar logs yet.')}</pre>`)}
@@ -777,6 +779,7 @@ async function renderTailscaleAccess() {
   document.getElementById('tailscaleConnect')?.addEventListener('click', connectTailscaleAccess);
   document.getElementById('tailscaleDisconnect')?.addEventListener('click', disconnectTailscaleAccess);
   document.getElementById('tailscaleCopyUrl')?.addEventListener('click', copyTailscaleUrl);
+  document.getElementById('tailscaleStartOnBoot')?.addEventListener('change', saveTailscaleStartOnBoot);
 }
 
 async function renderGroups() {
@@ -2051,6 +2054,24 @@ async function disconnectTailscaleAccess(event) {
   } catch (error) {
     toast(error.message);
     restoreButtons();
+  }
+}
+
+async function saveTailscaleStartOnBoot(event) {
+  const checkbox = event.currentTarget;
+  const enabled = checkbox.checked;
+  checkbox.disabled = true;
+  try {
+    await api('/api/v1/tailscale-access/start-on-boot', {
+      method: 'PATCH',
+      body: { enabled }
+    });
+    toast(enabled ? 'Tailscale will start with the operator console.' : 'Tailscale boot start disabled.');
+    await renderTailscaleAccess();
+  } catch (error) {
+    checkbox.checked = !enabled;
+    checkbox.disabled = false;
+    toast(error.message);
   }
 }
 

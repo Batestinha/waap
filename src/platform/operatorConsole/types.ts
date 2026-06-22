@@ -125,6 +125,7 @@ export interface TailscaleAccessState {
   serviceName: string;
   available: boolean;
   running: boolean;
+  startOnBoot: boolean;
   loggedIn: boolean;
   serving: boolean;
   loginUrl: string | null;

@@ -152,7 +152,7 @@ services:
       - tailscale-state:/var/lib/tailscale
     depends_on:
       - operator-console
-    restart: unless-stopped
+    restart: ${TAILSCALE_OPERATOR_RESTART_POLICY:-unless-stopped}
 
   worker:
     <<: *wa-bot-app

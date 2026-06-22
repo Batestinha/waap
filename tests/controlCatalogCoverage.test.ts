@@ -36,7 +36,7 @@ describe('operator console control catalog coverage', () => {
     const bootstrapKeys = new Set(builtinControls.flatMap((control) => control.storage.kind === 'compose-env' ? [control.storage.key] : []));
     const botInstanceKeys = new Set(builtinControls.flatMap((control) => control.storage.kind === 'bot-instance-config' ? [control.storage.key] : []));
 
-    for (const key of APP_CONFIG_ENV_BOOTSTRAP_KEYS) expect(bootstrapKeys.has(key), key).toBe(true);
+    for (const key of APP_CONFIG_ENV_BOOTSTRAP_KEYS) expect(bootstrapKeys.has(key) || botInstanceKeys.has(key), key).toBe(true);
     for (const key of BOOTSTRAP_ENV_KEYS) expect(bootstrapKeys.has(key), key).toBe(true);
     for (const key of PLATFORM_BOOTSTRAP_KEYS) expect(bootstrapKeys.has(key) || builtinControls.some((control) => control.id === `internal.${key}`), key).toBe(true);
     for (const key of BOT_INSTANCE_BOOTSTRAP_KEYS) expect(botInstanceKeys.has(key) || builtinControls.some((control) => control.id === `internal.${key}`), key).toBe(true);

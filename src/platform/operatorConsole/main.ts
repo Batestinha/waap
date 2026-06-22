@@ -10,6 +10,7 @@ import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { loadSelectedEnv, readEnvMap, resolveEnvPath, resolveInstanceMetadata, safeFileComponent } from './envFile';
 import { sendSignalToPid } from './processUtils';
+import { TailscaleAccessService } from './tailscaleAccess';
 import { prisma } from '../db/prisma';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
 
@@ -22,13 +23,18 @@ async function main(): Promise<void> {
   const instances = new OperatorConsoleInstanceService(config);
   const operations = new OperatorConsoleOperationsService(prisma);
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
-  const server = createOperatorConsoleServer({ config, auth, instances, operations, registry });
+  const tailscale = new TailscaleAccessService(config);
+  const server = createOperatorConsoleServer({ config, auth, instances, operations, registry, tailscale });
 
   await server.listen({ host: config.host, port: config.port });
   const url = auth.loginUrl();
   instances.appendLauncherLog(`Operator console: ${url}`);
   console.log(`Operator console: ${url}`);
   await instances.startConfiguredInstancesOnBoot();
+  const tailscaleBoot = await tailscale.startOnBootIfEnabled();
+  if (tailscaleBoot.message) {
+    instances.appendLauncherLog(`[tailscale] ${tailscaleBoot.message}`);
+  }
   if (config.remoteEnabled) {
     console.log('Remote mode is enabled. Keep this bound to a private VPN/interface; do not expose it publicly.');
   }

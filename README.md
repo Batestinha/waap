@@ -91,7 +91,11 @@ For unattended server setup, set a one-off or tightly scoped tagged auth key bef
 ```env
 TAILSCALE_AUTHKEY=
 TAILSCALE_OPERATOR_HOSTNAME=wa-bot-operator-console
+TAILSCALE_OPERATOR_START_ON_BOOT=true
+TAILSCALE_OPERATOR_RESTART_POLICY=unless-stopped
 ```
+
+The Tailscale Access page includes a `Start Tailscale when operator console starts` toggle. It writes these Tailscale boot settings to the selected env file and keeps the Compose sidecar restart policy aligned with the toggle.
 
 Manual private-network binding is still available as a recovery/advanced path for WireGuard, SSH tunneling, or host-managed Tailscale:
 

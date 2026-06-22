@@ -12,6 +12,10 @@ const instanceActionBodySchema = z.object({
   settings: z.unknown().optional()
 });
 
+const tailscaleStartOnBootSchema = z.object({
+  enabled: z.boolean()
+});
+
 const pluginIdBodySchema = z.object({
   pluginId: z.string().min(1),
   version: z.string().min(1).optional()
@@ -118,6 +122,10 @@ function tailscaleAccessModule(): OperatorConsoleModule {
       server.get('/api/v1/tailscale-access', async () => deps.tailscale.state());
       server.post('/api/v1/tailscale-access/connect', async () => deps.tailscale.connect());
       server.post('/api/v1/tailscale-access/disconnect', async () => deps.tailscale.disconnect());
+      server.patch('/api/v1/tailscale-access/start-on-boot', async (request) => {
+        const body = tailscaleStartOnBootSchema.parse(request.body ?? {});
+        return deps.tailscale.setStartOnBoot(body.enabled);
+      });
     }
   };
 }

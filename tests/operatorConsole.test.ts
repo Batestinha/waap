@@ -203,7 +203,8 @@ describe('operator console', () => {
     const tailscale = {
       state: vi.fn(async () => ({ mode: 'compose-sidecar', serviceName: 'tailscale-operator-console', available: true })),
       connect: vi.fn(async () => ({ ok: true, serving: true })),
-      disconnect: vi.fn(async () => ({ ok: true, serving: false }))
+      disconnect: vi.fn(async () => ({ ok: true, serving: false })),
+      setStartOnBoot: vi.fn(async (enabled: boolean) => ({ ok: true, startOnBoot: enabled }))
     };
     const server = createOperatorConsoleServer({
       config,
@@ -214,17 +215,20 @@ describe('operator console', () => {
       tailscale: tailscale as never
     });
 
-    const [state, connect] = await Promise.all([
+    const [state, connect, startOnBoot] = await Promise.all([
       server.inject({ method: 'GET', url: '/api/v1/tailscale-access' }),
-      server.inject({ method: 'POST', url: '/api/v1/tailscale-access/connect', payload: {} })
+      server.inject({ method: 'POST', url: '/api/v1/tailscale-access/connect', payload: {} }),
+      server.inject({ method: 'PATCH', url: '/api/v1/tailscale-access/start-on-boot', payload: { enabled: false } })
     ]);
     await server.close();
 
     expect(state.statusCode).toBe(200);
     expect(state.json()).toMatchObject({ serviceName: 'tailscale-operator-console', available: true });
     expect(connect.statusCode).toBe(200);
+    expect(startOnBoot.statusCode).toBe(200);
     expect(tailscale.state).toHaveBeenCalledOnce();
     expect(tailscale.connect).toHaveBeenCalledOnce();
+    expect(tailscale.setStartOnBoot).toHaveBeenCalledWith(false);
   });
 
   it('serves non-empty static operator-console assets', async () => {
@@ -590,6 +594,8 @@ describe('operator console', () => {
     expect(app).toContain('operatorConsoleActionForm');
     expect(app).toContain('renderTailscaleAccess');
     expect(app).toContain('/api/v1/tailscale-access/connect');
+    expect(app).toContain('/api/v1/tailscale-access/start-on-boot');
+    expect(app).toContain('tailscaleStartOnBoot');
     expect(app).toContain('Starting Tailscale sidecar...');
     expect(app).toContain('Connecting...');
     expect(app).toContain('const restoreButtons = setTailscaleActionPending');
