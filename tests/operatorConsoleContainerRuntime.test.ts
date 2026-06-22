@@ -157,6 +157,44 @@ describe('operator console container runtime catalog', () => {
       liveWhatsappActionsAvailable: false
     });
   });
+
+  it('detects a running bot through the Compose service health endpoint', async () => {
+    const healthCalls: Array<{ host?: string; port: number }> = [];
+    const { instances } = fixtureInstances({
+      envText: 'BOT_INSTANCE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n',
+      healthResponding: async (input) => {
+        healthCalls.push({ ...(input.host ? { host: input.host } : {}), port: input.port });
+        return input.host === 'bot' && input.port === 3000;
+      }
+    });
+
+    const state = await instances.instanceState('.env');
+
+    expect(state.bot.running).toBe(true);
+    expect(state.bot.external).toMatchObject({
+      source: 'health',
+      port: 3000,
+      message: expect.stringContaining('http://bot:3000')
+    });
+    expect(healthCalls).toEqual([{ host: 'bot', port: 3000 }]);
+  });
+
+  it('does not recreate a bot when Compose service health already responds', async () => {
+    const { instances } = fixtureInstances({
+      envText: 'BOT_INSTANCE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      healthResponding: async (input) => input.host === 'bot' && input.port === 3000
+    });
+
+    await instances.startBot('.env');
+    const state = await instances.instanceState('.env');
+
+    expect(state.bot.running).toBe(true);
+    expect(state.bot.managed).toBe(false);
+    expect(state.bot.exit).toMatchObject({
+      task: 'duplicate-check',
+      reason: expect.stringContaining('http://bot:3000')
+    });
+  });
 });
 
 function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {}) {
@@ -185,14 +223,22 @@ function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {
   };
 }
 
-function fixtureInstances(input: { envText: string }) {
+function fixtureInstances(input: {
+  envText: string;
+  healthResponding?: ((input: { host?: string | undefined; port: number }) => Promise<boolean>) | undefined;
+}) {
   const repoRoot = makeTempDir();
   writeFileSync(path.join(repoRoot, '.env'), input.envText, 'utf8');
   const config = loadOperatorConsoleConfig({
     repoRoot,
     env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
   });
-  return { instances: new OperatorConsoleInstanceService(config, { db: fakeDb() as never }) };
+  return {
+    instances: new OperatorConsoleInstanceService(config, {
+      db: fakeDb() as never,
+      ...(input.healthResponding ? { healthResponding: input.healthResponding as never } : {})
+    })
+  };
 }
 
 function fakeDb(seed: {

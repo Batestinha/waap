@@ -60,6 +60,13 @@ interface ManagedRuntime {
 interface OperatorConsoleInstanceServiceDeps {
   setBootServiceEnabled?: typeof setOperatorConsoleBootServiceEnabled | undefined;
   db?: PrismaClient | undefined;
+  healthResponding?: typeof isAppHealthResponding | undefined;
+}
+
+interface HealthProbeTarget {
+  host: string;
+  port: number;
+  label: string;
 }
 
 export class OperatorConsoleInstanceService {
@@ -69,11 +76,13 @@ export class OperatorConsoleInstanceService {
   private readonly setBootServiceEnabled: typeof setOperatorConsoleBootServiceEnabled;
   private readonly db: PrismaClient;
   private readonly settings: BotSettingsService;
+  private readonly healthResponding: typeof isAppHealthResponding;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleInstanceServiceDeps = {}) {
     this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
     this.db = deps.db ?? prisma;
     this.settings = new BotSettingsService(this.db);
+    this.healthResponding = deps.healthResponding ?? isAppHealthResponding;
   }
 
   async launcherState(): Promise<LauncherState> {
@@ -160,7 +169,7 @@ export class OperatorConsoleInstanceService {
     const baseUrl = envMap.APP_BASE_URL || process.env.APP_BASE_URL || 'http://localhost:3000';
     const tokenConfigured = Boolean(envMap.BOT_INTERNAL_ADMIN_TOKEN || process.env.BOT_INTERNAL_ADMIN_TOKEN);
     const url = new URL(baseUrl);
-    const healthReachable = await isAppHealthResponding({
+    const healthReachable = await this.healthResponding({
       host: url.hostname === 'localhost' ? '127.0.0.1' : url.hostname,
       port: Number(url.port || 80)
     });
@@ -514,13 +523,27 @@ export class OperatorConsoleInstanceService {
     _cleanStalePid: boolean,
     _envFile: string
   ): Promise<ExternalBotState | null> {
-    if (await isAppHealthResponding({ port: metadata.appPort })) {
+    const target = await this.findRespondingHealthTarget(metadata);
+    if (target) {
       return {
         source: 'health',
         pid: null,
-        port: metadata.appPort,
-        message: `Bot appears to already be running on APP_PORT ${metadata.appPort} (/health responded). Not starting another bot.`
+        port: target.port,
+        message: `Bot appears to already be running at ${target.label} (/health responded). Not starting another bot.`
       };
+    }
+    return null;
+  }
+
+  private async findRespondingHealthTarget(metadata: BotInstanceMetadata): Promise<HealthProbeTarget | null> {
+    for (const target of botHealthProbeTargets(metadata)) {
+      try {
+        if (await this.healthResponding({ host: target.host, port: target.port })) {
+          return target;
+        }
+      } catch {
+        // Health probes are best-effort; failed targets fall through to the next address.
+      }
     }
     return null;
   }
@@ -706,4 +729,45 @@ function positiveIntegerValue(value: unknown, fallback: number): number {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+export function botHealthProbeTargets(metadata: BotInstanceMetadata): HealthProbeTarget[] {
+  const targets: HealthProbeTarget[] = [];
+  const addTarget = (target: HealthProbeTarget): void => {
+    if (!target.host || !target.port) {
+      return;
+    }
+    if (targets.some((existing) => existing.host === target.host && existing.port === target.port)) {
+      return;
+    }
+    targets.push(target);
+  };
+
+  try {
+    const appBaseUrl = new URL(metadata.appBaseUrl);
+    addTarget({
+      host: normalizeHealthHost(appBaseUrl.hostname),
+      port: Number(appBaseUrl.port || (appBaseUrl.protocol === 'https:' ? 443 : 80)),
+      label: metadata.appBaseUrl
+    });
+  } catch {
+    // Ignore invalid APP_BASE_URL here; config validation owns operator-facing errors.
+  }
+
+  addTarget({
+    host: 'bot',
+    port: metadata.appPort,
+    label: `http://bot:${metadata.appPort}`
+  });
+  addTarget({
+    host: '127.0.0.1',
+    port: metadata.appPort,
+    label: `http://127.0.0.1:${metadata.appPort}`
+  });
+
+  return targets;
+}
+
+function normalizeHealthHost(host: string): string {
+  return host === 'localhost' ? '127.0.0.1' : host;
 }
