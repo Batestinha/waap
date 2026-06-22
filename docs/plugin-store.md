@@ -75,7 +75,21 @@ Set `PLUGIN_DISABLE_OFFICIAL_REGISTRY=true` to hide and stop loading the officia
           "requiredBotCapabilities": ["canDeleteMessages"],
           "dangerousActions": ["message.delete"],
           "backgroundJobs": [],
-          "dependencies": []
+          "dependencies": [],
+          "operatorConsole": {
+            "configPaths": ["enabled"],
+            "controls": [
+              {
+                "path": "enabled",
+                "label": "Enabled",
+                "description": "Enable moderation tools in this scope.",
+                "order": 10,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              }
+            ],
+            "internalConfigPaths": []
+          }
         }
       ]
     }
@@ -84,6 +98,8 @@ Set `PLUGIN_DISABLE_OFFICIAL_REGISTRY=true` to hide and stop loading the officia
 ```
 
 Optional display fields include `category`, `tags`, `homepageUrl`, `docsUrl`, `changelogUrl`, `supportUrl`, `license`, `iconUrl`, `screenshots`, `privacyNotes`, `dataStored`, `networkAccess`, and `configUiSchema`. Do not rely on `configUiSchema` for security. Runtime config is still validated by the plugin config schema.
+
+Registry `operatorConsole` metadata is advisory preview data. The installed package's `wa-plugin.json` is the local authority and must include matching `operatorConsole` metadata for plugin config paths. Each control may only represent plugin-scope config for that package's own plugin ID. Paths intentionally not surfaced in the console must appear in `internalConfigPaths` with a reason. When trusted plugin code is imported, the runtime compares package-declared config paths with the plugin's actual config defaults.
 
 ## Third-Party Publishing
 

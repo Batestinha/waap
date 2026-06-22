@@ -7,6 +7,7 @@ import {
   semverRangeSchema,
   semverSchema
 } from './pluginPackageManifest';
+import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
 import { compareSemver, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 
@@ -41,7 +42,8 @@ export const registryPluginVersionSchema = z.object({
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
-  dependencies: z.array(pluginDependencySchema).default([])
+  dependencies: z.array(pluginDependencySchema).default([]),
+  operatorConsole: pluginOperatorConsoleMetadataSchema.optional()
 });
 
 export const registryPluginSchema = z.object({

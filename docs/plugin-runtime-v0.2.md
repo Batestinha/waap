@@ -13,6 +13,8 @@ Use `eventSubscriptions` to opt into runtime hooks:
 
 `commands` can be empty when at least one event subscription is declared. `backgroundJobs` lists plugin-local job names, and `dangerousActions` must list every mutating controlled action the plugin may request.
 
+Third-party package manifests must include safe operator-console config metadata under `operatorConsole` when the plugin has config defaults. `configPaths` lists every leaf config path, `controls` lists plugin-scope config controls the console may render, and `internalConfigPaths` classifies paths that intentionally have no console control. Package parsing rejects uncovered or unknown paths without importing plugin code; trusted runtime loading also verifies that declared paths match `manifest.configSchema.parse({})`.
+
 ## Hooks
 
 `registerHooks(context)` returns hook handlers. The context exposes logger, audit, scoped config lookup, persistent plugin data, ephemeral plugin data, queue, and i18n. It does not expose raw WhatsApp transport.

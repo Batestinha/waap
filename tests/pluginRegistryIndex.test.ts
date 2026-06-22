@@ -58,6 +58,38 @@ describe('plugin registry index', () => {
       .resolves.toMatchObject({ registryName: 'local' });
     expect(fetchImpl).toHaveBeenCalledWith('https://registry.example.test/index.json');
   });
+
+  it('accepts advisory operator-console metadata on registry versions', async () => {
+    const file = registryFile(registryIndex({
+      versions: [
+        versionEntry({
+          operatorConsole: {
+            configPaths: ['enabled'],
+            controls: [{
+              path: 'enabled',
+              label: 'Enabled',
+              description: 'Enable the plugin.',
+              order: 10,
+              schema: { type: 'boolean' },
+              ui: { widget: 'toggle' }
+            }],
+            internalConfigPaths: []
+          }
+        })
+      ]
+    }));
+
+    await expect(loadPluginRegistryIndex(file)).resolves.toMatchObject({
+      plugins: [{
+        versions: [{
+          operatorConsole: {
+            configPaths: ['enabled'],
+            controls: [expect.objectContaining({ path: 'enabled' })]
+          }
+        }]
+      }]
+    });
+  });
 });
 
 function registryFile(value: unknown): string {

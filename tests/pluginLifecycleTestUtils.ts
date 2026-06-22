@@ -164,27 +164,35 @@ export function cleanupDir(dir: string): void {
   rmSync(dir, { recursive: true, force: true });
 }
 
-export function createPluginPackage(root: string, manifestInput: Partial<PluginPackageManifest> & { pluginId: string; version: string }): string {
+export function createPluginPackage(
+  root: string,
+  manifestInput: Partial<PluginPackageManifest> & {
+    pluginId: string;
+    version: string;
+    runtimeConfigDefaults?: Record<string, unknown> | undefined;
+  }
+): string {
   mkdirSync(path.join(root, 'dist'), { recursive: true });
+  const { runtimeConfigDefaults, ...packageManifestInput } = manifestInput;
   const manifest = {
     schemaVersion: 1,
-    name: manifestInput.pluginId,
-    description: `${manifestInput.pluginId} description`,
+    name: packageManifestInput.pluginId,
+    description: `${packageManifestInput.pluginId} description`,
     kind: 'managed_group',
     coreApiRange: '>=0.1.0',
     entrypoint: 'dist/index.js',
-    messageNamespace: manifestInput.pluginId,
-    descriptionKey: `${manifestInput.pluginId}.description`,
-    commands: [`/${manifestInput.pluginId.split('.').at(-1)} run`],
+    messageNamespace: packageManifestInput.pluginId,
+    descriptionKey: `${packageManifestInput.pluginId}.description`,
+    commands: [`/${packageManifestInput.pluginId.split('.').at(-1)} run`],
     requiredPermissions: [],
     requiredBotCapabilities: [],
     dangerousActions: [],
     backgroundJobs: [],
     dependencies: [],
-    ...manifestInput
+    ...packageManifestInput
   };
   writeFileSync(path.join(root, 'wa-plugin.json'), JSON.stringify(manifest, null, 2));
-  writeFileSync(path.join(root, 'dist', 'index.js'), runtimePluginSource(manifest));
+  writeFileSync(path.join(root, 'dist', 'index.js'), runtimePluginSource(manifest, runtimeConfigDefaults ?? {}));
   return root;
 }
 
@@ -219,7 +227,7 @@ export function createTarGzArchive(archivePath: string, entries: TarEntry[]): st
   return archivePath;
 }
 
-function runtimePluginSource(manifest: Record<string, any>): string {
+function runtimePluginSource(manifest: Record<string, any>, runtimeConfigDefaults: Record<string, unknown>): string {
   const hookCode = manifest.pluginId === 'vendor.migrator'
     ? `
   lifecycle: {
@@ -255,8 +263,9 @@ const manifest = ${JSON.stringify({
     dependencies: manifest.dependencies,
     dataVersion: manifest.dataVersion
   })};
+const runtimeConfigDefaults = ${JSON.stringify(runtimeConfigDefaults)};
 module.exports = {
-  manifest: { ...manifest, configSchema: { parse(value) { return value || {}; } } },
+  manifest: { ...manifest, configSchema: { parse(value) { return Object.keys(value || {}).length ? value : runtimeConfigDefaults; } } },
 ${hookCode}
   registerCommands() {}
 };

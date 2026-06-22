@@ -38,6 +38,59 @@ describe('plugin install lifecycle', () => {
     expect(store.pluginInstances).toHaveLength(0);
   });
 
+  it('requires package operator-console metadata to match trusted runtime config defaults', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(sourceDir, {
+      pluginId: 'vendor.configured',
+      version: '1.0.0',
+      runtimeConfigDefaults: { enabled: false },
+      operatorConsole: {
+        configPaths: ['enabled'],
+        controls: [{
+          path: 'enabled',
+          label: 'Enabled',
+          description: 'Enable configured behavior.',
+          order: 10,
+          schema: { type: 'boolean' },
+          ui: { widget: 'toggle' }
+        }],
+        internalConfigPaths: []
+      }
+    });
+    const store = createPluginDb();
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      allowSideload: true,
+      allowLocalDev: true
+    });
+
+    await expect(manager.installSource('directory', sourceDir)).resolves.toMatchObject({
+      pluginId: 'vendor.configured',
+      version: '1.0.0'
+    });
+  });
+
+  it('rejects trusted runtime plugins when operator-console metadata omits config paths', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(sourceDir, {
+      pluginId: 'vendor.missing-console-metadata',
+      version: '1.0.0',
+      runtimeConfigDefaults: { enabled: false }
+    });
+    const store = createPluginDb();
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      allowSideload: true,
+      allowLocalDev: true
+    });
+
+    await expect(manager.installSource('directory', sourceDir))
+      .rejects.toThrow('operator-console metadata does not match runtime config schema');
+    expect(store.pluginInstallations).toHaveLength(0);
+  });
+
   it('installs from an archive and rejects archive path traversal', async () => {
     const sourceDir = tempDir();
     const installDir = tempDir();

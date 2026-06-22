@@ -30,6 +30,7 @@ import {
   resolvePluginEntrypoint,
   type PluginPackageManifest
 } from './pluginPackageManifest';
+import { assertPluginOperatorConsoleRuntimeCoverage } from './pluginOperatorConsoleMetadata';
 import {
   loadPluginRegistryIndexes,
   registryVersions,
@@ -885,6 +886,11 @@ export class PluginManager {
     const plugin = extractBotPlugin(moduleValue);
     validatePluginManifest(plugin.manifest);
     assertRuntimeManifestMatchesPackage(plugin.manifest, prepared.packageManifest);
+    assertPluginOperatorConsoleRuntimeCoverage({
+      pluginId: prepared.packageManifest.pluginId,
+      actualConfigDefaults: plugin.manifest.configSchema.parse({}),
+      metadata: prepared.packageManifest.operatorConsole
+    });
     return plugin;
   }
 

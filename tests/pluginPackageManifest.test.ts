@@ -52,6 +52,52 @@ describe('plugin package manifest', () => {
     expect(isPackageCompatibleWithCore(packageManifest({ coreApiRange: '^2.0.0' }))).toBe(false);
   });
 
+  it('validates operator-console metadata coverage without importing plugin code', () => {
+    const metadata = {
+      configPaths: ['enabled', 'limits.maxItems', 'secretToken'],
+      controls: [
+        {
+          path: 'enabled',
+          label: 'Enabled',
+          description: 'Enable the plugin.',
+          order: 10,
+          schema: { type: 'boolean' },
+          ui: { widget: 'toggle' }
+        },
+        {
+          path: 'limits.maxItems',
+          label: 'Max items',
+          description: 'Maximum item count.',
+          order: 20,
+          schema: { type: 'number', unit: 'items', min: 1, max: 100 },
+          ui: { widget: 'number' }
+        },
+        {
+          path: 'secretToken',
+          label: 'Secret token',
+          description: 'Token used by the plugin.',
+          order: 30,
+          schema: { type: 'secret', format: 'token' },
+          ui: { widget: 'secret' },
+          sensitivity: { sensitive: true, redact: 'configured-state' }
+        }
+      ],
+      internalConfigPaths: []
+    };
+
+    expect(pluginPackageManifestSchema.parse(packageManifest({ operatorConsole: metadata })).operatorConsole)
+      .toMatchObject(metadata);
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      operatorConsole: { ...metadata, configPaths: ['enabled', 'limits.maxItems', 'secretToken', 'orphaned'] }
+    }))).toThrow('Missing operator-console coverage');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      operatorConsole: { ...metadata, controls: [...metadata.controls, { ...metadata.controls[0], path: 'unknownPath' }] }
+    }))).toThrow('Operator-console metadata references unknown config path');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      operatorConsole: { ...metadata, controls: [{ ...metadata.controls[0], pluginId: 'other.plugin' }] }
+    }))).toThrow('Operator-console control belongs to other.plugin');
+  });
+
   it('verifies runtime manifest fields against safe package metadata', () => {
     const safe = packageManifest();
     const runtime = {

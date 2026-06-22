@@ -7,6 +7,7 @@ import type { PluginDependency, PluginKind, PluginManifest } from '../manifest';
 import { PLUGIN_EVENT_SUBSCRIPTIONS } from '../manifest';
 import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
+import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
 
 export const PLUGIN_PACKAGE_MANIFEST_FILE = 'wa-plugin.json';
 export const MAX_PLUGIN_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
@@ -57,7 +58,12 @@ export const pluginPackageManifestSchema = z.object({
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
-  dataVersion: z.string().min(1).optional()
+  dataVersion: z.string().min(1).optional(),
+  operatorConsole: pluginOperatorConsoleMetadataSchema.default({
+    configPaths: [],
+    controls: [],
+    internalConfigPaths: []
+  })
 }).superRefine((manifest, ctx) => {
   if (manifest.commands.length === 0 && manifest.eventSubscriptions.length === 0) {
     ctx.addIssue({
@@ -65,6 +71,15 @@ export const pluginPackageManifestSchema = z.object({
       message: 'Plugin package must declare at least one command or event subscription',
       path: ['commands']
     });
+  }
+  for (const [index, control] of manifest.operatorConsole.controls.entries()) {
+    if (control.pluginId && control.pluginId !== manifest.pluginId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Operator-console control belongs to ${control.pluginId}, not ${manifest.pluginId}`,
+        path: ['operatorConsole', 'controls', index, 'pluginId']
+      });
+    }
   }
 });
 
@@ -119,7 +134,8 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     dangerousActions: packageManifest.dangerousActions,
     backgroundJobs: packageManifest.backgroundJobs,
     dependencies: packageManifest.dependencies,
-    dataVersion: packageManifest.dataVersion
+    dataVersion: packageManifest.dataVersion,
+    operatorConsole: packageManifest.operatorConsole
   };
 }
 

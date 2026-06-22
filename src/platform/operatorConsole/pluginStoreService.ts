@@ -24,6 +24,7 @@ import {
   pluginPackageManifestSchema,
   type PluginPackageManifest
 } from '../pluginRuntime/manager/pluginPackageManifest';
+import type { PluginOperatorConsoleMetadata } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import {
@@ -99,6 +100,7 @@ export interface StorePluginRow {
   dangerousActions: string[];
   backgroundJobs: string[];
   dependencies: PluginDependency[];
+  operatorConsole?: PluginOperatorConsoleMetadata | undefined;
   installBlockedReason?: string | undefined;
 }
 
@@ -607,6 +609,7 @@ function buildPluginRows(input: {
       dangerousActions: manifestSummary.dangerousActions,
       backgroundJobs: manifestSummary.backgroundJobs,
       dependencies: manifestSummary.dependencies,
+      operatorConsole: packageManifest?.operatorConsole ?? selectedRegistry?.version.operatorConsole,
       ...(installBlockedReason({
         installed,
         bundled,

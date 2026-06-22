@@ -46,6 +46,8 @@ describe('PluginStoreService', () => {
       'vendor.installed',
       'vendor.registry'
     ]));
+    expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.registry')?.operatorConsole)
+      .toMatchObject({ configPaths: ['enabled'] });
     expect(response.registries).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'bootstrap', name: 'Bootstrap registry 1', ok: true, pluginCount: 1 }),
       expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
@@ -249,7 +251,19 @@ function registryIndex(pluginId: string) {
         requiredBotCapabilities: [],
         dangerousActions: ['message.sendText'],
         backgroundJobs: [],
-        dependencies: []
+        dependencies: [],
+        operatorConsole: {
+          configPaths: ['enabled'],
+          controls: [{
+            path: 'enabled',
+            label: 'Enabled',
+            description: 'Enable registry plugin behavior.',
+            order: 10,
+            schema: { type: 'boolean' },
+            ui: { widget: 'toggle' }
+          }],
+          internalConfigPaths: []
+        }
       }]
     }]
   };

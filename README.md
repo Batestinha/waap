@@ -258,6 +258,8 @@ Each operational plugin has a runtime manifest declaring ID, kind, version, core
 
 Plugin packages use a safe `wa-plugin.json` manifest that can be parsed without importing plugin code. Registry listing, package validation, checksum calculation, and trust verification do not execute third-party code. Runtime code is imported only after compatibility and trust policy checks, and the exported `BotPlugin.manifest` must match the safe package manifest for identity, version, commands, permissions, capabilities, dangerous actions, jobs, dependencies, core API range, and data version.
 
+Third-party packages must also classify every plugin config path for the operator console in `wa-plugin.json` under `operatorConsole`: list `configPaths`, provide plugin-scope config `controls`, or explicitly classify paths in `internalConfigPaths` with reasons. Package validation rejects uncovered or unknown paths, and trusted runtime loading verifies those safe paths against the actual plugin config schema defaults.
+
 The package lifecycle persists in `PluginInstallation`; scope enablement/config remains in `PluginInstance`. Installing or updating a package creates or updates installation and definition metadata but does not enable the plugin in any scope. Removing an installation refuses while the plugin is enabled or required by another installed plugin unless `force` is used; forced removal disables affected instances but preserves `PluginInstance.configJson` for possible reinstall.
 
 Dependencies are installed in registry order when resolvable. Enabling a plugin requires non-optional dependencies to be installed, compatible, trusted enough to load, and enabled in the effective scope lineage.
