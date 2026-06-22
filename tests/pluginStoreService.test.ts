@@ -37,6 +37,7 @@ describe('PluginStoreService', () => {
     });
 
     const service = new PluginStoreService(store.db, config({
+      PLUGIN_OFFICIAL_REGISTRY_URL: officialCatalogPath(),
       PLUGIN_REGISTRY_INDEX_PATHS: [registryPath]
     }));
     const response = await service.getStore();
@@ -49,12 +50,13 @@ describe('PluginStoreService', () => {
       'vendor.registry'
     ]));
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.community-publisher'))
-      .toMatchObject({ installed: true, installedSourceKind: 'BUNDLED' });
+      .toMatchObject({ installed: false, sourceSummary: 'registry', trust: 'OFFICIAL' });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
-      .toMatchObject({ installed: true, installedSourceKind: 'BUNDLED' });
+      .toMatchObject({ installed: false, sourceSummary: 'registry', trust: 'OFFICIAL' });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.registry')?.operatorConsole)
       .toMatchObject({ configPaths: ['enabled'] });
     expect(response.registries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'official', name: 'Official Plugin Registry', ok: true, pluginCount: 2 }),
       expect.objectContaining({ type: 'bootstrap', name: 'Bootstrap registry 1', ok: true, pluginCount: 1 }),
       expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
     ]));
@@ -97,13 +99,34 @@ describe('PluginStoreService', () => {
     addPluginStoreDbModels(store);
     const service = new PluginStoreService(store.db, config());
 
-    await expect(service.install('official.piwigo-gallery', '0.1.0')).resolves.toMatchObject({
-      pluginId: 'official.piwigo-gallery',
+    await expect(service.install('official.moderation-basic', '0.1.0')).resolves.toMatchObject({
+      pluginId: 'official.moderation-basic',
       version: '0.1.0',
       status: 'INSTALLED',
       trustLevel: 'OFFICIAL',
       sourceKind: 'BUNDLED'
     });
+  });
+
+  it('marks no-longer-bundled official plugins as catalog offers during definition sync', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    store.pluginInstallations.push(installedPlugin('official.piwigo-gallery', {
+      version: '0.1.0',
+      sourceKind: 'BUNDLED',
+      sourceUri: null,
+      trustLevel: 'OFFICIAL'
+    }));
+    const service = new PluginStoreService(store.db, config({
+      PLUGIN_OFFICIAL_REGISTRY_URL: officialCatalogPath()
+    }));
+
+    const response = await service.getStore();
+
+    expect(store.pluginInstallations.find((row) => row.pluginId === 'official.piwigo-gallery'))
+      .toMatchObject({ status: 'REMOVED', sourceKind: 'BUNDLED' });
+    expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
+      .toMatchObject({ installed: false, sourceSummary: 'registry', latestCompatibleVersion: '0.1.0' });
   });
 
   it('loads configured official registry as a managed catalog source', async () => {
@@ -215,12 +238,13 @@ function registrySources(store: ReturnType<typeof createPluginDb>): any[] {
   return (store as any).pluginRegistrySources;
 }
 
-function installedPlugin(pluginId: string) {
-  const manifest = packageManifest(pluginId, '1.0.0');
+function installedPlugin(pluginId: string, overrides: Record<string, unknown> = {}) {
+  const version = typeof overrides.version === 'string' ? overrides.version : '1.0.0';
+  const manifest = packageManifest(pluginId, version);
   return {
     id: `installation-${pluginId}`,
     pluginId,
-    version: '1.0.0',
+    version,
     status: 'INSTALLED',
     sourceKind: 'ARCHIVE',
     sourceUri: 'https://plugins.example.test/plugin.tgz',
@@ -239,8 +263,13 @@ function installedPlugin(pluginId: string) {
     updatedAt: new Date(),
     removedAt: null,
     lastVerifiedAt: null,
-    lastError: null
+    lastError: null,
+    ...overrides
   };
+}
+
+function officialCatalogPath(): string {
+  return path.join(process.cwd(), 'src/plugins/official-catalog/index.json');
 }
 
 function registryFile(value: unknown): string {

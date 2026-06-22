@@ -7,6 +7,7 @@ import {
   PLUGIN_MANIFESTS,
   getPluginManifest
 } from '../../../../src/platform/pluginRuntime/registry';
+import { BUNDLED_OFFICIAL_PLUGINS, OFFICIAL_PLUGINS } from '../../../../src/plugins/official';
 import { DANGEROUS_PLUGIN_ACTION_TYPES } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 
@@ -20,23 +21,38 @@ const officialPluginIds = [
   'official.nl-assistant'
 ];
 
+const bundledOfficialPluginIds = [
+  'official.moderation-basic',
+  'official.onboarding-rules',
+  'official.scheduler-announcements',
+  'official.insights',
+  'official.nl-assistant'
+];
+
 describe('official plugin registry', () => {
-  it('validates all bundled official manifests and keeps them discoverable', () => {
+  it('validates all official manifests and keeps bundled official plugins discoverable', () => {
     expect(DEFAULT_PLUGINS).toEqual([]);
-    expect(BUNDLED_PLUGINS.map((plugin) => plugin.manifest.pluginId)).toEqual(officialPluginIds);
-    expect(PLUGIN_MANIFESTS.map((manifest) => manifest.pluginId)).toEqual(officialPluginIds);
+    expect(OFFICIAL_PLUGINS.map((plugin) => plugin.manifest.pluginId)).toEqual(officialPluginIds);
+    expect(BUNDLED_OFFICIAL_PLUGINS.map((plugin) => plugin.manifest.pluginId)).toEqual(bundledOfficialPluginIds);
+    expect(BUNDLED_PLUGINS.map((plugin) => plugin.manifest.pluginId)).toEqual(bundledOfficialPluginIds);
+    expect(PLUGIN_MANIFESTS.map((manifest) => manifest.pluginId)).toEqual(bundledOfficialPluginIds);
 
     for (const pluginId of officialPluginIds) {
-      const manifest = getPluginManifest(pluginId);
+      const manifest = OFFICIAL_PLUGINS.find((plugin) => plugin.manifest.pluginId === pluginId)?.manifest;
       expect(manifest?.pluginId).toBe(pluginId);
       expect(() => validatePluginManifest(manifest!)).not.toThrow();
     }
+    for (const pluginId of bundledOfficialPluginIds) {
+      expect(getPluginManifest(pluginId)?.pluginId).toBe(pluginId);
+    }
+    expect(getPluginManifest('official.community-publisher')).toBeUndefined();
+    expect(getPluginManifest('official.piwigo-gallery')).toBeUndefined();
   });
 
   it('declares only known dangerous action types', () => {
     const dangerous = new Set<string>(DANGEROUS_PLUGIN_ACTION_TYPES);
 
-    for (const manifest of PLUGIN_MANIFESTS) {
+    for (const manifest of OFFICIAL_PLUGINS.map((plugin) => plugin.manifest)) {
       for (const action of manifest.dangerousActions) {
         expect(dangerous.has(action), `${manifest.pluginId} declares ${action}`).toBe(true);
       }

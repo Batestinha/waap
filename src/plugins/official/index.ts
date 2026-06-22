@@ -25,6 +25,15 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = [
   nlAssistantPlugin
 ];
 
+export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
+  communityPublisherPlugin,
+  piwigoGalleryPlugin
+];
+
+export const BUNDLED_OFFICIAL_PLUGINS: BotPlugin[] = OFFICIAL_PLUGINS.filter((plugin) =>
+  !OFFICIAL_CATALOG_PLUGINS.some((catalogPlugin) => catalogPlugin.manifest.pluginId === plugin.manifest.pluginId)
+);
+
 export const OFFICIAL_PLUGIN_CONTROLS = [
   ...moderationBasicControls,
   ...onboardingRulesControls,
@@ -34,6 +43,15 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...insightsControls,
   ...nlAssistantControls
 ];
+
+export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
+  ...communityPublisherControls,
+  ...piwigoGalleryControls
+];
+
+export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = OFFICIAL_PLUGIN_CONTROLS.filter((control) =>
+  !OFFICIAL_CATALOG_PLUGIN_CONTROLS.some((catalogControl) => catalogControl.id === control.id)
+);
 
 export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [];
 

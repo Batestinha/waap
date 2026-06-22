@@ -71,7 +71,7 @@ export const appConfigSchema = z.object({
   VAULT_TRANSIT_KEY: z.string().optional().default('wa-bot'),
   MEDIA_STORAGE_DIR: z.string().min(1).default('/app/data/media-storage'),
   PLUGIN_INSTALL_DIR: z.string().min(1).default('/app/data/plugin-installations'),
-  PLUGIN_OFFICIAL_REGISTRY_URL: optionalUrlStringWithDefault('https://batestinha.github.io/wbpg/index.json'),
+  PLUGIN_OFFICIAL_REGISTRY_URL: optionalUrlStringWithDefault('file:///app/src/plugins/official-catalog/index.json'),
   PLUGIN_DISABLE_OFFICIAL_REGISTRY: booleanValue(false),
   PLUGIN_REGISTRY_INDEX_PATHS: commaSeparatedList,
   PLUGIN_ALLOW_SIDELOAD: booleanValue(false),

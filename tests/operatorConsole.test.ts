@@ -10,6 +10,7 @@ import { createOperatorConsoleServer } from '../src/platform/operatorConsole/ser
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import { OperatorConsoleInstanceService } from '../src/platform/operatorConsole/instanceService';
 import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
+import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 
 const tempDirs: string[] = [];
 
@@ -138,7 +139,8 @@ describe('operator console', () => {
       auth: new OperatorConsoleAuth(config),
       registry,
       instances: { launcherState: vi.fn() } as never,
-      operations: {} as never
+      operations: {} as never,
+      controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
     });
 
     const response = await server.inject({ method: 'GET', url: '/api/v1/operator-console/manifest' });
@@ -168,7 +170,8 @@ describe('operator console', () => {
       auth: new OperatorConsoleAuth(config),
       registry,
       instances: { launcherState: vi.fn() } as never,
-      operations: {} as never
+      operations: {} as never,
+      controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
     });
 
     const [catalog, search] = await Promise.all([
@@ -798,6 +801,14 @@ function makeTempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'wa-operator-console-'));
   tempDirs.push(dir);
   return dir;
+}
+
+function controlCatalogDb() {
+  return {
+    pluginInstallation: {
+      findMany: vi.fn(async () => [])
+    }
+  };
 }
 
 function writeLanguagePackSource(repoRoot: string, directory: string, manifest: {

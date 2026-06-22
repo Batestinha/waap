@@ -9,7 +9,7 @@ Plugin Catalog is the acquisition surface: official and custom registry sources,
 ## Architecture
 
 - Local operator console: owns install, update, remove, trust, config, and scope enablement.
-- Official registry: the default JSON index configured by `PLUGIN_OFFICIAL_REGISTRY_URL`, currently `https://batestinha.github.io/wbpg/index.json`.
+- Official registry: the default JSON index configured by `PLUGIN_OFFICIAL_REGISTRY_URL`, currently the in-image index at `file:///app/src/plugins/official-catalog/index.json` for Docker deployments.
 - Static registries: JSON indexes hosted anywhere the owner can reach, such as GitHub Pages.
 - Package assets: archives or signed bundles hosted by plugin authors, commonly on GitHub Releases.
 - Local authority: registry metadata is advisory; the bot verifies package manifests and trust policy locally.
@@ -34,10 +34,10 @@ The bot owner adds the GitHub Pages URL under Plugins -> Plugin Catalog in their
 The platform loads an official registry by default from:
 
 ```env
-PLUGIN_OFFICIAL_REGISTRY_URL=https://batestinha.github.io/wbpg/index.json
+PLUGIN_OFFICIAL_REGISTRY_URL=file:///app/src/plugins/official-catalog/index.json
 ```
 
-Set `PLUGIN_DISABLE_OFFICIAL_REGISTRY=true` to hide and stop loading the official source. Custom and bootstrap registries remain explicit owner-controlled sources. The official registry is still advisory metadata; local install, trust, configuration, and scope enablement remain operator decisions.
+Set `PLUGIN_DISABLE_OFFICIAL_REGISTRY=true` to hide and stop loading the official source. Custom and bootstrap registries remain explicit owner-controlled sources. The official registry can offer first-party plugins that are not bundled or installed by default. Its metadata is still advisory: local install, trust, configuration, and scope enablement remain operator decisions.
 
 ## Registry Index Example
 

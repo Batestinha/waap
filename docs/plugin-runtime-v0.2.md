@@ -30,7 +30,7 @@ Hooks return `PluginAction[] | void`. They cannot consume messages or cancel com
 
 ## Commands
 
-Plugin command handlers may continue returning ordinary command text. The command context also exposes plugin-scoped config/data/ephemeral-store helpers and `enqueuePluginJob` for bundled/runtime plugins that need stateful commands.
+Plugin command handlers may continue returning ordinary command text. The command context also exposes plugin-scoped config/data/ephemeral-store helpers and `enqueuePluginJob` for bundled and installed runtime plugins that need stateful commands.
 
 When a plugin command returns `pluginActions`, the reply router passes those actions through `PluginActionExecutor` with the resolved scope, group, and management mode. Command handlers should not call transport directly.
 

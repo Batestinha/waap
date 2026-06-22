@@ -332,6 +332,12 @@ function matchesWhere(row: Record<string, any>, where: Record<string, any>): boo
         }
         continue;
       }
+      if ('notIn' in expected) {
+        if (expected.notIn.includes(row[key])) {
+          return false;
+        }
+        continue;
+      }
       if (!matchesWhere(row[key] ?? {}, expected as Record<string, any>)) {
         return false;
       }

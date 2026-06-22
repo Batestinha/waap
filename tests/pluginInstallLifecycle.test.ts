@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { PluginPackageSourceService } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
@@ -136,6 +137,46 @@ describe('plugin install lifecycle', () => {
     expect(fetchImpl).toHaveBeenCalledWith(expect.any(URL), { redirect: 'manual' });
     expect(store.pluginInstallations).toHaveLength(1);
     expect(store.pluginInstances).toHaveLength(0);
+  });
+
+  it('installs official registry directory packages as verified without local-dev policy', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    createPluginPackage(sourceDir, { pluginId: 'official.catalog-test', version: '1.0.0' });
+    const store = createPluginDb();
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      registryIndexes: [{
+        schemaVersion: 1,
+        registryName: 'official',
+        generatedAt: '2026-06-22T00:00:00.000Z',
+        plugins: [{
+          pluginId: 'official.catalog-test',
+          name: 'Catalog Test',
+          description: 'Official catalog test plugin',
+          trust: 'official',
+          versions: [{
+            version: '1.0.0',
+            coreApiRange: '>=0.1.0',
+            source: { kind: 'directory', uri: pathToFileURL(sourceDir).href },
+            commands: ['/catalog-test run'],
+            eventSubscriptions: [],
+            requiredPermissions: [],
+            requiredBotCapabilities: [],
+            dangerousActions: [],
+            backgroundJobs: [],
+            dependencies: []
+          }]
+        }]
+      }]
+    });
+
+    await expect(manager.install('official.catalog-test')).resolves.toMatchObject({
+      pluginId: 'official.catalog-test',
+      version: '1.0.0',
+      trustLevel: 'VERIFIED',
+      sourceKind: 'DIRECTORY'
+    });
   });
 
   it('rejects HTTPS archive checksum mismatch', async () => {

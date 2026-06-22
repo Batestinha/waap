@@ -1,8 +1,8 @@
-# Official Bundled Plugins
+# Official Plugins
 
-The bundled first-party plugins live under `src/plugins/official` and are exported through `BUNDLED_PLUGINS` by `src/platform/pluginRuntime/registry.ts`. They are discoverable to the plugin manager, but they are not enabled for scopes by default. `DEFAULT_PLUGINS` remains empty.
+The first-party plugin source lives under `src/plugins/official`. Core official plugins are exported through `BUNDLED_PLUGINS` by `src/platform/pluginRuntime/registry.ts`; they are installed as bundled definitions but are not enabled for scopes by default. Niche official plugins are packaged under `src/plugins/official-catalog` and offered by the official registry at `PLUGIN_OFFICIAL_REGISTRY_URL`; they are not installed until an operator installs them from Plugin Catalog. `DEFAULT_PLUGINS` remains empty.
 
-Enable and configure them with the existing plugin lifecycle commands, for example `/plugin enable official.moderation-basic` and `/plugin config official.moderation-basic enabled=true dryRun=true`, using the current scoped plugin administration flow. Plugin-specific commands such as `/mod status` and `/stats today` require the plugin instance to be enabled for the resolved scope.
+Install catalog plugins first, then enable and configure plugins with the existing plugin lifecycle commands, for example `/plugin enable official.moderation-basic` and `/plugin config official.moderation-basic enabled=true dryRun=true`, using the current scoped plugin administration flow. Plugin-specific commands such as `/mod status`, `/pub status`, and `/stats today` require the plugin to be installed and enabled for the resolved scope.
 
 ## `official.moderation-basic`
 
@@ -103,6 +103,8 @@ Notes: ISO 8601 is preferred for one-off times. Local date-time values use the s
 
 ## `official.community-publisher`
 
+Distribution: official catalog, not bundled.
+
 Purpose: bot-mediated least-privilege publishing into a configured announcement group. The bot keeps the WhatsApp send/admin capability, while humans receive scoped platform permissions for text, poll, or event publication.
 
 Events: `message`
@@ -125,6 +127,33 @@ Commands:
 - `/publish text <message>`
 
 Notes: delegated access is stored through the normal permission override layer using `community-publisher.publish.poll`, `community-publisher.publish.event`, and `community-publisher.publish.text`. Mention publishing accepts forms such as `@bot poll Question? | Yes | No` and uses the same scoped permission checks. Private-message publishing can infer a single eligible managed community for the caller; when there are multiple candidates, provide the group or community selector as the first command argument.
+
+## `official.piwigo-gallery`
+
+Distribution: official catalog, not bundled.
+
+Purpose: original-quality WhatsApp document upload workflow for managed Piwigo galleries.
+
+Events: `message`, `plugin.job`
+
+Dangerous actions: none
+
+Jobs: `piwigo-gallery.finalize`
+
+Safety defaults: `enabled=false`, no gallery URL or bot secret configured, auto-finalize after 30 minutes, max file size 512 MiB.
+
+Commands:
+
+- `/gallery status`
+- `/gallery configure enabled=yes url=https://gallery.example secret=SECRET auto=30 max=536870912`
+- `/send gallery`
+- `/upload`
+- `/cancel`
+- `/connect gallery CODE`
+- `/login gallery CODE`
+- `/register gallery Your Name`
+
+Notes: the plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. Gallery URL and secret are scoped operator-console controls and command config fields; the secret is redacted in operator-console responses.
 
 ## `official.insights`
 

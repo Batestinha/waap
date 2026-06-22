@@ -1,8 +1,21 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { appConfigSchema, APP_CONFIG_ENV_BOOTSTRAP_KEYS } from '../src/platform/config/runtimeConfig';
 import { BOT_INSTANCE_BOOTSTRAP_KEYS, CHAT_ARCHIVE_POLICY_SETTING_KEY, PLATFORM_BOOTSTRAP_KEYS } from '../src/platform/config/configModel';
 import { builtinActions, builtinControls, BOT_INSTANCE_CONFIG_CONTROL_KEYS, BOOTSTRAP_ENV_KEYS, CHAT_ARCHIVE_CONTROL_PATHS, pluginControlCoverageIssues } from '../src/platform/operatorConsole/controlCatalog';
-import { OFFICIAL_PLUGINS, OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS } from '../src/plugins/official';
+import {
+  OFFICIAL_CATALOG_PLUGINS,
+  OFFICIAL_CATALOG_PLUGIN_CONTROLS,
+  OFFICIAL_PLUGINS,
+  OFFICIAL_PLUGIN_CONTROLS,
+  OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS
+} from '../src/plugins/official';
+import {
+  assertPluginOperatorConsoleRuntimeCoverage
+} from '../src/platform/pluginRuntime/manager/pluginOperatorConsoleMetadata';
+import { pluginPackageManifestSchema } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
+import { pluginRegistryIndexSchema } from '../src/platform/pluginRuntime/manager/pluginRegistryIndex';
 
 describe('operator console control catalog coverage', () => {
   it('classifies every app config key as visible control or explicit internal entry', () => {
@@ -58,5 +71,35 @@ describe('operator console control catalog coverage', () => {
       controls: OFFICIAL_PLUGIN_CONTROLS,
       internalPaths: OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS
     })).toEqual([]);
+  });
+
+  it('keeps official catalog package metadata aligned with curated controls', () => {
+    const index = pluginRegistryIndexSchema.parse(JSON.parse(readFileSync(
+      path.join(process.cwd(), 'src/plugins/official-catalog/index.json'),
+      'utf8'
+    )));
+    expect(index.plugins.map((plugin) => plugin.pluginId).sort()).toEqual(
+      OFFICIAL_CATALOG_PLUGINS.map((plugin) => plugin.manifest.pluginId).sort()
+    );
+
+    for (const plugin of OFFICIAL_CATALOG_PLUGINS) {
+      const packageDir = plugin.manifest.pluginId.replace(/^official\./, '');
+      const packageManifest = pluginPackageManifestSchema.parse(JSON.parse(readFileSync(
+        path.join(process.cwd(), 'src/plugins/official-catalog', packageDir, 'wa-plugin.json'),
+        'utf8'
+      )));
+      expect(packageManifest.pluginId).toBe(plugin.manifest.pluginId);
+      expect(packageManifest.operatorConsole.controls.map((control) => control.id).sort()).toEqual(
+        OFFICIAL_CATALOG_PLUGIN_CONTROLS
+          .filter((control) => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === plugin.manifest.pluginId)
+          .map((control) => control.id)
+          .sort()
+      );
+      expect(() => assertPluginOperatorConsoleRuntimeCoverage({
+        pluginId: plugin.manifest.pluginId,
+        actualConfigDefaults: plugin.manifest.configSchema.parse({}),
+        metadata: packageManifest.operatorConsole
+      })).not.toThrow();
+    }
   });
 });

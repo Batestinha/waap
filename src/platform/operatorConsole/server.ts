@@ -33,6 +33,7 @@ export interface OperatorConsoleServerDeps {
   operations: OperatorConsoleOperationsService;
   registry: OperatorConsoleModuleRegistry;
   tailscale?: TailscaleAccessService | undefined;
+  controlCatalog?: ControlCatalogService | undefined;
 }
 
 export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): FastifyInstance {
@@ -41,7 +42,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     bodyLimit: deps.config.maxBodyBytes
   });
   const staticRoot = path.join(deps.config.repoRoot, 'public', 'operator-console');
-  const catalog = new ControlCatalogService(deps.config);
+  const catalog = deps.controlCatalog ?? new ControlCatalogService(deps.config);
   const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
 
   server.addHook('onRequest', async (request, reply) => {
@@ -81,7 +82,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.get('/api/v1/operator-console/controls', async (request) => {
     const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
-    const controls = await Promise.all(catalog.listControls().map((control) => catalog.controlValue(control.id, query)));
+    const controls = await Promise.all((await catalog.listControls()).map((control) => catalog.controlValue(control.id, query)));
     return { controls };
   });
   server.get('/api/v1/operator-console/controls/:id', async (request) => {

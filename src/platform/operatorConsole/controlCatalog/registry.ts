@@ -1,4 +1,4 @@
-import { ConfigRestartRequirement, Prisma, type PrismaClient } from '@prisma/client';
+import { ConfigRestartRequirement, PluginInstallationStatus, Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { readEnvMap, readEnvText, selectedBotEnvFile, writeEnvFile } from '../envFile';
 import type { OperatorConsoleConfig } from '../types';
@@ -7,10 +7,15 @@ import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
-import { OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
-import { getPluginManifest } from '../../pluginRuntime/registry';
+import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
+import { BUNDLED_PLUGINS, getPluginManifest } from '../../pluginRuntime/registry';
+import type { PluginManifest } from '../../pluginRuntime/manifest';
+import { pluginLoadPolicyFromConfig } from '../../pluginRuntime/manager/pluginConfig';
+import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
+import { PluginRuntimeLoader } from '../../pluginRuntime/manager/pluginRuntimeLoader';
 import { builtinActions } from './builtinActions';
 import { builtinControls } from './builtinControls';
+import { pluginPackageControlDescriptors } from './pluginPackageControls';
 import type {
   ActionDescriptor,
   CatalogResponse,
@@ -41,7 +46,7 @@ const PLATFORMS = [
 
 export class ControlCatalogService {
   private readonly appConfig: AppConfig;
-  private readonly controls: ControlDescriptor[];
+  private readonly staticControls: ControlDescriptor[];
   private readonly actions: ActionDescriptor[];
 
   constructor(
@@ -50,25 +55,25 @@ export class ControlCatalogService {
     appConfig: AppConfig = loadConfig()
   ) {
     this.appConfig = appConfig;
-    this.controls = [...builtinControls, ...OFFICIAL_PLUGIN_CONTROLS].sort(byOrder);
+    this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS].sort(byOrder);
     this.actions = [...builtinActions].sort(byOrder);
   }
 
-  catalog(): CatalogResponse {
+  async catalog(): Promise<CatalogResponse> {
     return {
       generatedAt: new Date().toISOString(),
       planes: [...PLATFORMS],
-      controls: this.controls,
+      controls: await this.allControls(),
       actions: this.actions
     };
   }
 
-  listControls(): ControlDescriptor[] {
-    return this.controls.filter((control) => control.visibility !== 'internal');
+  async listControls(): Promise<ControlDescriptor[]> {
+    return (await this.allControls()).filter((control) => control.visibility !== 'internal');
   }
 
-  getControlDescriptor(id: string): ControlDescriptor {
-    const control = this.controls.find((candidate) => candidate.id === id);
+  async getControlDescriptor(id: string): Promise<ControlDescriptor> {
+    const control = (await this.allControls()).find((candidate) => candidate.id === id);
     if (!control) {
       throw httpError(404, `Unknown operator-console control: ${id}`);
     }
@@ -79,26 +84,27 @@ export class ControlCatalogService {
     return this.actions.find((candidate) => candidate.id === id);
   }
 
-  search(query: string): CatalogResponse {
+  async search(query: string): Promise<CatalogResponse> {
     const normalized = query.trim().toLowerCase();
     if (!normalized) {
       return this.catalog();
     }
+    const controls = await this.allControls();
     return {
       generatedAt: new Date().toISOString(),
       planes: [...PLATFORMS],
-      controls: this.controls.filter((control) => matches(control, normalized)),
+      controls: controls.filter((control) => matches(control, normalized)),
       actions: this.actions.filter((action) => matches(action, normalized))
     };
   }
 
   async controlValue(id: string, context: ControlReadContext = {}): Promise<ControlValueResponse> {
-    const descriptor = this.getControlDescriptor(id);
+    const descriptor = await this.getControlDescriptor(id);
     return this.readDescriptor(descriptor, context);
   }
 
   async patchControl(id: string, body: unknown): Promise<ControlValueResponse> {
-    const descriptor = this.getControlDescriptor(id);
+    const descriptor = await this.getControlDescriptor(id);
     if (!descriptor.configurable) {
       throw httpError(400, `Control ${id} is not configurable.`);
     }
@@ -115,7 +121,7 @@ export class ControlCatalogService {
         await this.patchRuntimeSetting(descriptor.storage.key, descriptor.storage.path, value);
         break;
       case 'bot-setting':
-        await this.patchBotSetting(descriptor.storage.key, value);
+        await this.patchBotSetting(descriptor, value);
         break;
       case 'plugin-scope-config':
         await this.patchPluginScopeConfig(descriptor, patch.scopeId, value);
@@ -231,7 +237,7 @@ export class ControlCatalogService {
     if (descriptor.storage.kind !== 'plugin-scope-config') {
       return this.valueResponse(descriptor, descriptor.defaultValue, 'internal', {});
     }
-    const defaultConfig = this.pluginDefaultConfig(descriptor.storage.pluginId);
+    const defaultConfig = await this.pluginDefaultConfig(descriptor.storage.pluginId);
     const defaultValue = getPath(defaultConfig, descriptor.storage.path) ?? descriptor.defaultValue;
     if (!scopeId) {
       return this.valueResponse(descriptor, defaultValue, 'default', {
@@ -344,12 +350,13 @@ export class ControlCatalogService {
     });
   }
 
-  private async patchBotSetting(key: string, value: unknown): Promise<void> {
+  private async patchBotSetting(descriptor: ControlDescriptor, value: unknown): Promise<void> {
+    if (descriptor.storage.kind !== 'bot-setting') return;
+    const key = descriptor.storage.key;
     if (value === undefined) {
       await this.db.botSetting.deleteMany({ where: { key } });
       return;
     }
-    const descriptor = this.controls.find((control) => control.storage.kind === 'bot-setting' && control.storage.key === key);
     if (descriptor?.sensitivity.sensitive) {
       await new BotSettingsService(this.db).setSecret(key, String(value), this.appConfig);
       return;
@@ -367,7 +374,7 @@ export class ControlCatalogService {
       throw httpError(400, `Control ${descriptor.id} requires scopeId.`);
     }
     await this.assertScopeBelongsToInstance(scopeId);
-    const manifest = getPluginManifest(descriptor.storage.pluginId);
+    const manifest = await this.pluginManifest(descriptor.storage.pluginId);
     if (!manifest) {
       throw httpError(400, `Unknown plugin: ${descriptor.storage.pluginId}`);
     }
@@ -432,13 +439,77 @@ export class ControlCatalogService {
     throw httpError(404, `Unknown scope: ${scopeId}`);
   }
 
-  private pluginDefaultConfig(pluginId: string): Record<string, unknown> {
-    const manifest = getPluginManifest(pluginId);
+  private async pluginDefaultConfig(pluginId: string): Promise<Record<string, unknown>> {
+    const manifest = await this.pluginManifest(pluginId);
     if (!manifest) {
       return {};
     }
     const parsed = manifest.configSchema.safeParse({});
     return parsed.success && isRecord(parsed.data) ? parsed.data : {};
+  }
+
+  private async allControls(): Promise<ControlDescriptor[]> {
+    return dedupeControls([
+      ...this.staticControls,
+      ...await this.installedPackageControls()
+    ]).sort(byOrder);
+  }
+
+  private async installedPackageControls(): Promise<ControlDescriptor[]> {
+    if (!this.hasInstallationModel()) {
+      return [];
+    }
+    try {
+      const installations = await this.db.pluginInstallation.findMany({
+        where: { status: PluginInstallationStatus.INSTALLED },
+        orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
+      });
+      const controls: ControlDescriptor[] = [];
+      const seenPlugins = new Set<string>();
+      for (const installation of installations) {
+        if (seenPlugins.has(installation.pluginId)) {
+          continue;
+        }
+        seenPlugins.add(installation.pluginId);
+        const packageManifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
+        if (!packageManifest.success || packageManifest.data.operatorConsole.controls.length === 0) {
+          continue;
+        }
+        controls.push(...pluginPackageControlDescriptors({
+          pluginId: packageManifest.data.pluginId,
+          pluginName: packageManifest.data.name,
+          operatorConsole: packageManifest.data.operatorConsole
+        }));
+      }
+      return controls;
+    } catch {
+      return [];
+    }
+  }
+
+  private async pluginManifest(pluginId: string): Promise<PluginManifest | undefined> {
+    const bundled = getPluginManifest(pluginId);
+    if (bundled) {
+      return bundled;
+    }
+    if (!this.hasInstallationModel()) {
+      return undefined;
+    }
+    try {
+      const runtime = await new PluginRuntimeLoader({
+        db: this.db,
+        bundledPlugins: BUNDLED_PLUGINS,
+        policy: pluginLoadPolicyFromConfig(this.appConfig)
+      }).loadPlugins();
+      return runtime.plugins.find((plugin) => plugin.manifest.pluginId === pluginId)?.manifest;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private hasInstallationModel(): boolean {
+    const model = (this.db as PrismaClient & { pluginInstallation?: { findMany?: unknown } }).pluginInstallation;
+    return typeof model?.findMany === 'function';
   }
 
   private async findRuntimeSetting(key: string) {
@@ -522,6 +593,19 @@ function byOrder<T extends { domain: string; section: string; order: number; id:
     left.section.localeCompare(right.section) ||
     left.order - right.order ||
     left.id.localeCompare(right.id);
+}
+
+function dedupeControls(controls: ControlDescriptor[]): ControlDescriptor[] {
+  const seen = new Set<string>();
+  const deduped: ControlDescriptor[] = [];
+  for (const control of controls) {
+    if (seen.has(control.id)) {
+      continue;
+    }
+    seen.add(control.id);
+    deduped.push(control);
+  }
+  return deduped;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

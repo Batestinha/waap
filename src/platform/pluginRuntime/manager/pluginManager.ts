@@ -178,6 +178,7 @@ export class PluginManager {
       );
       await this.syncBundledInstallation(manifest);
     }
+    await this.removeStaleBundledInstallations();
     await this.syncInstalledDefinitions();
   }
 
@@ -1242,6 +1243,23 @@ export class PluginManager {
     });
   }
 
+  private async removeStaleBundledInstallations(): Promise<void> {
+    if (!this.hasInstallationModel()) {
+      return;
+    }
+    await this.db.pluginInstallation.updateMany({
+      where: {
+        status: PluginInstallationStatus.INSTALLED,
+        sourceKind: 'BUNDLED',
+        pluginId: { notIn: this.manifests.map((manifest) => manifest.pluginId) }
+      },
+      data: {
+        status: PluginInstallationStatus.REMOVED,
+        removedAt: new Date()
+      }
+    });
+  }
+
   private async syncInstalledDefinitions(): Promise<void> {
     if (!this.hasInstallationModel()) {
       return;
@@ -1601,13 +1619,14 @@ function registrySourceToInstallSource(version: RegistryPluginVersion): PluginIn
 
 function registryTrustToInstallationTrust(trust: string): PluginTrustLevel | undefined {
   switch (trust) {
+    case 'official':
+      return 'VERIFIED';
     case 'verified':
       return 'VERIFIED';
     case 'local-dev':
       return 'LOCAL_DEV';
     case 'unsafe':
       return 'UNSAFE';
-    case 'official':
     default:
       return undefined;
   }

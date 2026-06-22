@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "official.piwigo-gallery",
+  "name": "Piwigo Gallery",
+  "description": "WhatsApp document upload workflow for managed Piwigo galleries.",
+  "kind": "managed_group",
+  "version": "0.1.0",
+  "coreApiRange": ">=0.2.0",
+  "entrypoint": "index.js",
+  "messageNamespace": "official.piwigo-gallery",
+  "descriptionKey": "official.piwigo-gallery.description",
+  "commands": [
+    "/gallery status",
+    "/gallery configure",
+    "/send gallery",
+    "/upload",
+    "/cancel",
+    "/connect gallery",
+    "/login gallery",
+    "/register gallery"
+  ],
+  "eventSubscriptions": [
+    "message",
+    "plugin.job"
+  ],
+  "requiredPermissions": [
+    "piwigo-gallery.configure",
+    "piwigo-gallery.upload"
+  ],
+  "requiredBotCapabilities": [],
+  "dangerousActions": [],
+  "backgroundJobs": [
+    "piwigo-gallery.finalize"
+  ],
+  "dependencies": [],
+  "operatorConsole": {
+    "configPaths": [
+      "enabled",
+      "piwigoBaseUrl",
+      "botSecret",
+      "autoFinalizeMinutes",
+      "maxFileBytes"
+    ],
+    "controls": [
+      {
+        "id": "plugin.official.piwigo-gallery.enabled",
+        "path": "enabled",
+        "label": "Enabled",
+        "description": "Enable Piwigo gallery uploads in this scope.",
+        "section": "Piwigo Gallery",
+        "order": 10,
+        "schema": { "type": "boolean" },
+        "ui": { "widget": "toggle" }
+      },
+      {
+        "id": "plugin.official.piwigo-gallery.piwigoBaseUrl",
+        "path": "piwigoBaseUrl",
+        "label": "Piwigo URL",
+        "description": "Base URL for the Piwigo gallery used by this scope.",
+        "section": "Piwigo Gallery",
+        "order": 20,
+        "schema": { "type": "string", "format": "url" },
+        "ui": { "widget": "url" },
+        "dangerous": true,
+        "confirmation": {
+          "required": true,
+          "message": "This changes the gallery destination for uploads in this scope."
+        }
+      },
+      {
+        "id": "plugin.official.piwigo-gallery.botSecret",
+        "path": "botSecret",
+        "label": "Bot secret",
+        "description": "Shared secret used by the bot to authenticate with Piwigo.",
+        "section": "Piwigo Gallery",
+        "order": 30,
+        "schema": { "type": "secret", "format": "token" },
+        "ui": { "widget": "secret" },
+        "dangerous": true,
+        "confirmation": {
+          "required": true,
+          "message": "This changes the credential used to authenticate with Piwigo."
+        },
+        "sensitivity": { "sensitive": true, "redact": "configured-state" }
+      },
+      {
+        "id": "plugin.official.piwigo-gallery.autoFinalizeMinutes",
+        "path": "autoFinalizeMinutes",
+        "label": "Auto-finalize minutes",
+        "description": "Minutes after the last accepted document before a gallery upload is finalized automatically.",
+        "section": "Piwigo Gallery",
+        "order": 40,
+        "schema": { "type": "number", "min": 1, "max": 1440 },
+        "ui": { "widget": "number" }
+      },
+      {
+        "id": "plugin.official.piwigo-gallery.maxFileBytes",
+        "path": "maxFileBytes",
+        "label": "Max file size",
+        "description": "Maximum accepted WhatsApp document size for gallery uploads.",
+        "section": "Piwigo Gallery",
+        "order": 50,
+        "schema": { "type": "number", "unit": "bytes", "min": 1, "max": 26843545600 },
+        "ui": { "widget": "number" }
+      }
+    ],
+    "internalConfigPaths": []
+  }
+}
