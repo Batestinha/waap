@@ -598,6 +598,8 @@ describe('operator console', () => {
     expect(app).toContain('renderCommandParity');
     expect(app).toContain('renderAdvancedCatalog');
     expect(app).toContain('data-compose-action');
+    expect(app).toContain('waitForBotLifecycleAction');
+    expect(app).toContain("actionId === 'compose.bot.stop'");
     expect(app).toContain('discoverGroupsButton');
     expect(app).toContain('refreshContactsButton');
     expect(app).toContain("runGroupsAction('group.discover')");
@@ -708,6 +710,62 @@ describe('operator console', () => {
       chatId: '123@g.us',
       confirm: true
     });
+  });
+
+  it('routes bot lifecycle catalog actions through the instance service', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const instances = {
+      launcherState: vi.fn(async () => ({
+        selectedEnvFile: '.env',
+        instances: [{ envFile: '.env' }],
+        launcher: {
+          host: '127.0.0.1',
+          port: 3100,
+          publicOrigin: 'http://localhost:3100',
+          remoteEnabled: false,
+          requireAuth: false,
+          logs: ''
+        }
+      })),
+      stopBot: vi.fn(async () => undefined),
+      instanceState: vi.fn(async () => ({
+        envFile: '.env',
+        bot: { running: false, managed: false }
+      }))
+    };
+    const operations = {
+      executeOperatorConsoleAction: vi.fn()
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      instances: instances as never,
+      operations: operations as never
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/operator-console/actions/compose.bot.stop',
+      payload: {}
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      envFile: '.env',
+      bot: { running: false }
+    });
+    expect(instances.stopBot).toHaveBeenCalledWith('.env');
+    expect(instances.instanceState).toHaveBeenCalledWith('.env');
+    expect(operations.executeOperatorConsoleAction).not.toHaveBeenCalled();
   });
 
   it('reports command-to-console parity status', () => {

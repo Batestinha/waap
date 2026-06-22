@@ -111,6 +111,15 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     const { actionId } = operatorConsoleActionParamsSchema.parse(request.params);
     const action = catalog.getActionDescriptor(actionId);
     if (action?.plane === 'docker-lifecycle-action') {
+      if (actionId === 'compose.bot.start' || actionId === 'compose.bot.stop') {
+        const envFile = await selectedLifecycleEnvFile(deps.instances);
+        if (actionId === 'compose.bot.start') {
+          await deps.instances.startBot(envFile);
+        } else {
+          await deps.instances.stopBot(envFile);
+        }
+        return deps.instances.instanceState(envFile);
+      }
       return catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
     }
     return deps.operations.executeOperatorConsoleAction(actionId, request.body ?? {});
@@ -134,6 +143,15 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
 
   return server;
+}
+
+async function selectedLifecycleEnvFile(instances: OperatorConsoleInstanceService): Promise<string> {
+  const state = await instances.launcherState();
+  const envFile = state.selectedEnvFile || state.selectedInstance?.envFile || state.instances[0]?.envFile;
+  if (!envFile) {
+    throw Object.assign(new Error('No bot runtime config is available.'), { statusCode: 404 });
+  }
+  return envFile;
 }
 
 function sendStatic(reply: FastifyReply, root: string, asset: string): FastifyReply {

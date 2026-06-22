@@ -624,8 +624,36 @@ async function runComposeAction(actionId, action) {
   if (action?.dangerous && !confirm(`Run ${action.label}?`)) return;
   const body = action?.dangerous ? { confirm: true } : {};
   const result = await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, { method: 'POST', body });
-  document.getElementById('composeActionResult').textContent = JSON.stringify(result, null, 2);
+  const finalResult = await waitForBotLifecycleAction(actionId, result);
+  if (finalResult) {
+    await renderContainerRuntime();
+  }
+  document.getElementById('composeActionResult').textContent = JSON.stringify(finalResult || result, null, 2);
   toast('Compose action requested.');
+}
+
+async function waitForBotLifecycleAction(actionId, initialResult) {
+  const expectedRunning = actionId === 'compose.bot.start' ? true : actionId === 'compose.bot.stop' ? false : null;
+  if (expectedRunning === null) return null;
+  const envFile = initialResult?.envFile || state.lastInstances?.selectedEnvFile || state.lastInstances?.instances?.[0]?.envFile;
+  if (!envFile) return initialResult;
+  return waitForInstanceState(envFile, expectedRunning);
+}
+
+async function waitForInstanceState(envFile, expectedRunning) {
+  let latest = null;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    await delay(1000);
+    latest = await api(`/api/v1/instances/${encodeURIComponent(envFile)}`);
+    if (!latest.bot?.managed && latest.bot?.running === expectedRunning) {
+      return latest;
+    }
+  }
+  return latest;
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function renderRuntimeBridge() {
@@ -1947,6 +1975,7 @@ async function startActiveBot() {
     method: 'POST',
     body: { settings: readSettingsForm(form) }
   });
+  await waitForInstanceState(envFile, true);
   toast('Compose bot start requested.');
   await renderInstances();
 }
@@ -1955,6 +1984,7 @@ async function stopActiveBot() {
   const form = document.getElementById('settingsForm');
   const envFile = form.dataset.envFile;
   await api(`/api/v1/instances/${encodeURIComponent(envFile)}/stop`, { method: 'POST', body: {} });
+  await waitForInstanceState(envFile, false);
   toast('Compose bot stop requested.');
   await renderInstances();
 }
