@@ -27,6 +27,7 @@ import {
   readEnvMap,
   readEnvText,
   resolveInstanceMetadata,
+  safeFileComponent,
   selectedBotEnvFile,
   settingsToEnvUpdates,
   writeEnvFile
@@ -41,6 +42,7 @@ import {
   REMOTE_ACCESS_ENV_KEYS
 } from './remoteAccessSettings';
 import {
+  composeProjectName,
   composeEnvFileArgs,
   dockerComposeCommand,
   isAppHealthResponding,
@@ -74,6 +76,7 @@ interface HealthProbeTarget {
 
 interface RuntimeBridgeTarget {
   envFile: string;
+  botInstanceId: string;
   appBaseUrl: string;
   token: string;
 }
@@ -172,8 +175,8 @@ export class OperatorConsoleInstanceService {
     };
   }
 
-  async runtimeBridgeStatus(): Promise<RuntimeBridgeStatus> {
-    const target = this.runtimeBridgeTarget();
+  async runtimeBridgeStatus(envFile = selectedBotEnvFile(process.env)): Promise<RuntimeBridgeStatus> {
+    const target = this.runtimeBridgeTarget(envFile);
     const tokenConfigured = Boolean(target.token);
     const url = new URL(target.appBaseUrl);
     const healthReachable = await this.healthResponding({
@@ -181,6 +184,8 @@ export class OperatorConsoleInstanceService {
       port: Number(url.port || 80)
     });
     return {
+      envFile: target.envFile,
+      botInstanceId: target.botInstanceId,
       appBaseUrl: target.appBaseUrl,
       healthReachable,
       internalAdminToken: tokenConfigured ? 'configured' : 'missing',
@@ -193,11 +198,11 @@ export class OperatorConsoleInstanceService {
     };
   }
 
-  async whatsappConnectionStatus(): Promise<WhatsappConnectionState> {
-    const target = this.runtimeBridgeTarget();
+  async whatsappConnectionStatus(envFile = selectedBotEnvFile(process.env)): Promise<WhatsappConnectionState> {
+    const target = this.runtimeBridgeTarget(envFile);
     const [instance, bridge] = await Promise.all([
       this.instanceState(target.envFile),
-      this.runtimeBridgeStatus()
+      this.runtimeBridgeStatus(target.envFile)
     ]);
     let runtimeStatus: BotRuntimeConnectionStatus | null = null;
     let runtimeStatusError: WhatsappConnectionState['runtimeStatusError'] = bridge.lastBridgeError;
@@ -214,6 +219,7 @@ export class OperatorConsoleInstanceService {
     }
     return {
       envFile: target.envFile,
+      botInstanceId: target.botInstanceId,
       appBaseUrl: target.appBaseUrl,
       settings: instance.settings,
       bot: instance.bot,
@@ -223,12 +229,14 @@ export class OperatorConsoleInstanceService {
     };
   }
 
-  private runtimeBridgeTarget(): RuntimeBridgeTarget {
-    const envFile = selectedBotEnvFile(process.env);
+  runtimeBridgeTarget(envFile = selectedBotEnvFile(process.env)): RuntimeBridgeTarget {
+    this.assertKnownEnvFile(envFile);
     const envMap = this.readEnvMap(envFile);
+    const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     return {
       envFile,
-      appBaseUrl: envMap.APP_BASE_URL || process.env.APP_BASE_URL || 'http://localhost:3000',
+      botInstanceId: metadata.botInstanceId,
+      appBaseUrl: metadata.appBaseUrl,
       token: envMap.BOT_INTERNAL_ADMIN_TOKEN || process.env.BOT_INTERNAL_ADMIN_TOKEN || ''
     };
   }
@@ -257,6 +265,9 @@ export class OperatorConsoleInstanceService {
     }
     if (!isBotRuntimeConnectionStatus(payload)) {
       throw new Error('Bot runtime status returned an invalid response.');
+    }
+    if (payload.botInstanceId !== target.botInstanceId) {
+      throw new Error(`Bot runtime status mismatch: expected ${target.botInstanceId}, got ${payload.botInstanceId}.`);
     }
     return payload;
   }
@@ -479,6 +490,32 @@ export class OperatorConsoleInstanceService {
     this.pushBounded(this.launcherLogs, normalizeLogLine(message));
   }
 
+  private assertUniqueInstanceConfig(input: CreateBotInstanceInput): void {
+    const requestedAuthPath = input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botInstanceId}`;
+    const requestedAppBaseUrl = input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`;
+    const requestedProjectName = composeProjectName(safeFileComponent(input.botInstanceId));
+    for (const envFile of this.listEnvFiles()) {
+      const envMap = this.readEnvMap(envFile);
+      const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
+      if (metadata.botInstanceId === input.botInstanceId) {
+        throw new Error(`Bot instance ID ${input.botInstanceId} already exists in ${envFile}.`);
+      }
+      if (metadata.appPort === input.appPort) {
+        throw new Error(`APP_PORT ${input.appPort} is already used by ${metadata.botInstanceId} (${envFile}).`);
+      }
+      if (metadata.appBaseUrl === requestedAppBaseUrl) {
+        throw new Error(`APP_BASE_URL ${requestedAppBaseUrl} is already used by ${metadata.botInstanceId} (${envFile}).`);
+      }
+      const authPath = envMap.WA_LOCAL_AUTH_PATH || `/app/data/wwebjs_auth/${metadata.botInstanceId}`;
+      if (authPath === requestedAuthPath) {
+        throw new Error(`WA_LOCAL_AUTH_PATH ${requestedAuthPath} is already used by ${metadata.botInstanceId} (${envFile}).`);
+      }
+      if (composeProjectName(metadata.safeInstanceId) === requestedProjectName) {
+        throw new Error(`Compose project ${requestedProjectName} is already used by ${metadata.botInstanceId} (${envFile}).`);
+      }
+    }
+  }
+
   private async createNormalizedInstance(input: CreateBotInstanceInput): Promise<void> {
     if (!input.envFile?.startsWith('.env.')) {
       throw new Error('New bot env files must use the .env.<name> format.');
@@ -486,11 +523,12 @@ export class OperatorConsoleInstanceService {
     if (this.listEnvFiles().includes(input.envFile)) {
       throw new Error(`${input.envFile} already exists.`);
     }
+    this.assertUniqueInstanceConfig(input);
     const updates = {
       BOT_ENV_FILE: input.envFile,
       BOT_INSTANCE_ID: input.botInstanceId,
       APP_PORT: String(input.appPort),
-      APP_BASE_URL: input.appBaseUrl ?? `http://localhost:${input.appPort}`,
+      APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botInstanceId}`,
       ...settingsToEnvUpdates(input.settings)
@@ -717,7 +755,9 @@ export class OperatorConsoleInstanceService {
   }
 
   private composeCommand(envFile: string, args: string[]): CommandSpec {
-    return dockerComposeCommand([...composeEnvFileArgs(envFile), ...args]);
+    const envMap = this.readEnvMap(envFile);
+    const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
+    return dockerComposeCommand([...composeEnvFileArgs(envFile, metadata.safeInstanceId), ...args]);
   }
 
   private composeProcessEnv(envFile: string): NodeJS.ProcessEnv {
@@ -833,6 +873,7 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
   }
   return value.ok === true &&
     (value.runtime === 'whatsapp-web.js' || value.runtime === 'mock') &&
+    typeof value.botInstanceId === 'string' &&
     typeof value.whatsappEnabled === 'boolean' &&
     typeof value.whatsappReady === 'boolean' &&
     ['starting', 'ready', 'disconnected', 'failed', 'mock'].includes(String(value.state)) &&

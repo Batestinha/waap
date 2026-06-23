@@ -2,7 +2,7 @@ import { ConfigRestartRequirement, PluginInstallationStatus, Prisma, type Prisma
 import { z } from 'zod';
 import { readEnvMap, readEnvText, selectedBotEnvFile, writeEnvFile } from '../envFile';
 import type { OperatorConsoleConfig } from '../types';
-import { dockerComposeCommand } from '../processUtils';
+import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
@@ -137,6 +137,7 @@ export class ControlCatalogService {
     if (!action?.composeCommand) {
       throw httpError(404, `Unknown Docker lifecycle action: ${id}`);
     }
+    const envFile = z.object({ envFile: z.string().trim().min(1).optional() }).passthrough().parse(body ?? {}).envFile;
     if (action.dangerous) {
       const parsed = z.object({ confirm: z.boolean().optional(), confirmationPhrase: z.string().optional() }).parse(body ?? {});
       if (!parsed.confirm && (!action.confirmation?.phrase || parsed.confirmationPhrase !== action.confirmation.phrase)) {
@@ -146,7 +147,7 @@ export class ControlCatalogService {
     return {
       ok: true,
       actionId: id,
-      command: dockerComposeCommand(action.composeCommand)
+      command: dockerComposeCommand([...composeEnvFileArgs(envFile ?? '.env'), ...action.composeCommand])
     };
   }
 

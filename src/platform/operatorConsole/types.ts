@@ -99,6 +99,8 @@ export interface LauncherState {
 }
 
 export interface RuntimeBridgeStatus {
+  envFile: string;
+  botInstanceId: string;
   appBaseUrl: string;
   healthReachable: boolean;
   internalAdminToken: 'configured' | 'missing';
@@ -122,6 +124,7 @@ export interface RuntimeQrCodeStatus {
 export interface BotRuntimeConnectionStatus {
   ok: boolean;
   runtime: 'whatsapp-web.js' | 'mock';
+  botInstanceId: string;
   whatsappEnabled: boolean;
   whatsappReady: boolean;
   state: 'starting' | 'ready' | 'disconnected' | 'failed' | 'mock';
@@ -135,6 +138,7 @@ export interface BotRuntimeConnectionStatus {
 
 export interface WhatsappConnectionState {
   envFile: string;
+  botInstanceId: string;
   appBaseUrl: string;
   settings: BotInstanceSettings;
   bot: BotRuntimeState;

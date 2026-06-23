@@ -70,6 +70,8 @@ Required bootstrap values are documented in `.env.docker.example`; Docker Compos
 
 Mock transport is the default. Enable the real WhatsApp runtime from the operator console's WhatsApp Connection page, then use Start pairing on that page. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting one code at a time. Enter the displayed code from the dedicated bot account's linked-devices screen. To use QR linking instead, select QR login in WhatsApp Connection and scan the displayed QR code. The first successful real WhatsApp ready event binds `BotInstance.boundWid`; mock transport startup does not claim the durable owner binding. Future real sessions must match unless development rebinding is enabled in bot-instance config.
 
+For multiple bot accounts, each `.env.*` file is treated as a separate runtime instance and the WhatsApp Connection page targets the selected instance only. See `docs/instance-isolation.md` for the runtime, Compose, and shared-DB isolation boundaries.
+
 For deployments that need `whatsapp-web.js` RemoteAuth, set `WA_AUTH_STRATEGY=remote` and provide `WA_REMOTE_AUTH_STORE_MODULE` as a CommonJS module path that exports a RemoteAuth-compatible store, either as `module.exports`, `exports.store`, or `exports.default`. The platform loads the store inside the WhatsApp adapter boundary and passes it to `RemoteAuth` with `WA_REMOTE_AUTH_BACKUP_INTERVAL_MS`.
 
 The operator console is started by Compose:

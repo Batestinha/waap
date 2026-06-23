@@ -72,6 +72,9 @@ export class OwnerManager {
 
     if (!existing) {
       const boundWid = isMockRuntime ? null : botWid;
+      if (boundWid) {
+        await this.assertBotWidAvailable(botWid);
+      }
       await this.db.botInstance.create({
         data: {
           id: this.config.BOT_INSTANCE_ID,
@@ -96,6 +99,10 @@ export class OwnerManager {
         data: { lastReadyAt: now }
       });
       return;
+    }
+
+    if (existing.boundWid !== botWid) {
+      await this.assertBotWidAvailable(botWid);
     }
 
     if (existing.boundWid && existing.boundWid !== botWid) {
@@ -142,6 +149,19 @@ export class OwnerManager {
   async getOwnerWid(): Promise<string | null> {
     const instance = await this.db.botInstance.findUnique({ where: { id: this.config.BOT_INSTANCE_ID } });
     return instance?.boundWid ?? null;
+  }
+
+  private async assertBotWidAvailable(botWid: string): Promise<void> {
+    const duplicate = await this.db.botInstance.findFirst({
+      where: {
+        boundWid: botWid,
+        id: { not: this.config.BOT_INSTANCE_ID }
+      },
+      select: { id: true }
+    });
+    if (duplicate) {
+      throw new Error(`WhatsApp account ${botWid} is already bound to bot instance ${duplicate.id}.`);
+    }
   }
 
   async clearBotBinding(actorWid?: string): Promise<string | null> {

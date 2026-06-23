@@ -146,6 +146,17 @@ export function dockerComposeCommand(args, platform = process.platform) {
   };
 }
 
+export function composeEnvFileArgs(envFile, projectKey) {
+  if (!envFile || envFile === '.env') {
+    return [];
+  }
+  return ['--env-file', envFile, '-p', composeProjectName(projectKey ?? envFileProjectKey(envFile))];
+}
+
+export function composeProjectName(projectKey) {
+  return `wa-bot-${safeComposeComponent(projectKey)}`;
+}
+
 export function sendSignalToPid(pid, signal, { platform = process.platform, kill = process.kill } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) {
     throw new Error(`Invalid process id: ${pid}`);
@@ -196,4 +207,18 @@ export function isAppHealthResponding({
     });
     req.end();
   });
+}
+
+function envFileProjectKey(envFile) {
+  const trimmed = String(envFile || '').trim().replace(/^.*[/\\]/, '');
+  return trimmed.startsWith('.env.') ? trimmed.slice('.env.'.length) : trimmed.replace(/^\.+/, '');
+}
+
+function safeComposeComponent(value) {
+  const safe = String(value || 'instance')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return safe || 'instance';
 }

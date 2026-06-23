@@ -142,6 +142,13 @@ describe('operator console container runtime catalog', () => {
         display: 'docker compose restart bot'
       }
     });
+    expect(service.executeDockerLifecycleAction('compose.bot.restart', { confirm: true, envFile: '.env.bot-a' })).toMatchObject({
+      command: {
+        command: 'docker',
+        args: ['compose', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', 'restart', 'bot'],
+        display: 'docker compose --env-file .env.bot-a -p wa-bot-bot-a restart bot'
+      }
+    });
   });
 
   it('exposes a runtime bridge unavailable error shape', async () => {
@@ -156,6 +163,32 @@ describe('operator console container runtime catalog', () => {
       },
       liveWhatsappActionsAvailable: false
     });
+  });
+
+  it('targets runtime bridge status by explicit env file', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'BOT_INSTANCE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_INSTANCE_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nBOT_INTERNAL_ADMIN_TOKEN=token-a\n', 'utf8');
+    const calls: Array<{ host?: string; port: number }> = [];
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
+    });
+    const instances = new OperatorConsoleInstanceService(config, {
+      db: fakeDb() as never,
+      healthResponding: async (input) => {
+        calls.push({ ...(input.host ? { host: input.host } : {}), port: input.port });
+        return false;
+      }
+    });
+
+    await expect(instances.runtimeBridgeStatus('.env.bot-a')).resolves.toMatchObject({
+      envFile: '.env.bot-a',
+      botInstanceId: 'bot-a',
+      appBaseUrl: 'http://host.docker.internal:3210',
+      internalAdminToken: 'configured'
+    });
+    expect(calls).toEqual([{ host: 'host.docker.internal', port: 3210 }]);
   });
 
   it('detects a running bot through the Compose service health endpoint', async () => {
@@ -194,6 +227,75 @@ describe('operator console container runtime catalog', () => {
       task: 'duplicate-check',
       reason: expect.stringContaining('http://bot:3000')
     });
+  });
+
+  it('rejects duplicate instance ports, base URLs, auth paths, and Compose projects', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'BOT_INSTANCE_ID=docker-local\nAPP_PORT=3000\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/docker-local\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_INSTANCE_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/bot-a\n', 'utf8');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
+    });
+    const instances = new OperatorConsoleInstanceService(config, { db: fakeDb() as never });
+
+    await expect(instances.createInstance({
+      botInstanceId: 'bot-b',
+      appPort: 3210,
+      settings: {
+        enableWhatsappRuntime: false,
+        startOnOperatorConsoleBoot: true,
+        waLinkMethod: 'qr',
+        waPairingPhoneNumber: '',
+        waPairingCodeShowNotification: true,
+        waPairingCodeIntervalMs: 180000
+      }
+    })).rejects.toThrow('APP_PORT 3210 is already used');
+
+    await expect(instances.createInstance({
+      botInstanceId: 'bot-c',
+      appPort: 3220,
+      appBaseUrl: 'http://host.docker.internal:3210',
+      waLocalAuthPath: '/app/data/wwebjs_auth/bot-c',
+      settings: {
+        enableWhatsappRuntime: false,
+        startOnOperatorConsoleBoot: true,
+        waLinkMethod: 'qr',
+        waPairingPhoneNumber: '',
+        waPairingCodeShowNotification: true,
+        waPairingCodeIntervalMs: 180000
+      }
+    })).rejects.toThrow('APP_BASE_URL http://host.docker.internal:3210 is already used');
+
+    await expect(instances.createInstance({
+      botInstanceId: 'bot-d',
+      appPort: 3221,
+      appBaseUrl: 'http://host.docker.internal:3221',
+      waLocalAuthPath: '/app/data/wwebjs_auth/bot-a',
+      settings: {
+        enableWhatsappRuntime: false,
+        startOnOperatorConsoleBoot: true,
+        waLinkMethod: 'qr',
+        waPairingPhoneNumber: '',
+        waPairingCodeShowNotification: true,
+        waPairingCodeIntervalMs: 180000
+      }
+    })).rejects.toThrow('WA_LOCAL_AUTH_PATH /app/data/wwebjs_auth/bot-a is already used');
+
+    await expect(instances.createInstance({
+      botInstanceId: 'bot a',
+      envFile: '.env.bot-space',
+      appPort: 3230,
+      waLocalAuthPath: '/app/data/wwebjs_auth/bot-space',
+      settings: {
+        enableWhatsappRuntime: false,
+        startOnOperatorConsoleBoot: true,
+        waLinkMethod: 'qr',
+        waPairingPhoneNumber: '',
+        waPairingCodeShowNotification: true,
+        waPairingCodeIntervalMs: 180000
+      }
+    })).rejects.toThrow('Compose project wa-bot-bot-a is already used');
   });
 });
 

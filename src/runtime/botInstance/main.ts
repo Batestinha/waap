@@ -223,6 +223,7 @@ async function main(): Promise<void> {
   let currentBotWid: string | undefined;
   const runtimeStatus: RuntimeStatus = {
     runtime: config.ENABLE_WHATSAPP_RUNTIME ? 'whatsapp-web.js' : 'mock',
+    botInstanceId: config.BOT_INSTANCE_ID,
     whatsappEnabled: config.ENABLE_WHATSAPP_RUNTIME,
     whatsappReady: !config.ENABLE_WHATSAPP_RUNTIME,
     state: config.ENABLE_WHATSAPP_RUNTIME ? 'starting' : 'mock'

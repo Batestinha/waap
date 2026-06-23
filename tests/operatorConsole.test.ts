@@ -17,6 +17,8 @@ const tempDirs: string[] = [];
 describe('operator console', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -249,12 +251,14 @@ describe('operator console', () => {
       } as NodeJS.ProcessEnv
     });
     const instances = {
-      whatsappConnectionStatus: vi.fn(async () => ({
-        envFile: '.env',
+      whatsappConnectionStatus: vi.fn(async (envFile = '.env') => ({
+        envFile,
+        botInstanceId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
         appBaseUrl: 'http://bot:3000',
         runtimeStatus: {
           ok: true,
           runtime: 'whatsapp-web.js',
+          botInstanceId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
           whatsappEnabled: true,
           whatsappReady: false,
           state: 'starting',
@@ -278,10 +282,14 @@ describe('operator console', () => {
       operations: {} as never
     });
 
-    const response = await server.inject({ method: 'GET', url: '/api/v1/whatsapp-connection' });
+    const [response, instanceResponse] = await Promise.all([
+      server.inject({ method: 'GET', url: '/api/v1/whatsapp-connection' }),
+      server.inject({ method: 'GET', url: '/api/v1/instances/.env.bot-a/whatsapp-connection' })
+    ]);
     await server.close();
 
     expect(response.statusCode).toBe(200);
+    expect(instanceResponse.statusCode).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.json()).toMatchObject({
       runtimeStatus: {
@@ -293,7 +301,13 @@ describe('operator console', () => {
         }
       }
     });
-    expect(instances.whatsappConnectionStatus).toHaveBeenCalledOnce();
+    expect(instanceResponse.json()).toMatchObject({
+      envFile: '.env.bot-a',
+      botInstanceId: 'bot-a',
+      runtimeStatus: { botInstanceId: 'bot-a' }
+    });
+    expect(instances.whatsappConnectionStatus).toHaveBeenCalledWith();
+    expect(instances.whatsappConnectionStatus).toHaveBeenCalledWith('.env.bot-a');
   });
 
   it('serves non-empty static operator-console assets', async () => {
@@ -335,7 +349,10 @@ describe('operator console', () => {
   it('renders WhatsApp pairing flow controls on the connection tab', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
-    expect(app).toContain('/api/v1/whatsapp-connection');
+    expect(app).toContain('/api/v1/instances/${encodeURIComponent(active.envFile)}/whatsapp-connection');
+    expect(app).toContain('/whatsapp-connection`).catch');
+    expect(app).toContain('data-whatsapp-env-file');
+    expect(app).toContain('whatsappSettingsForm');
     expect(app).toContain("cache: 'no-store'");
     expect(app).toContain('One-time pairing code');
     expect(app).toContain('data-whatsapp-action="start-pairing"');
@@ -347,6 +364,7 @@ describe('operator console', () => {
     expect(app).toContain('data-whatsapp-action="compose.bot.restart"');
     expect(app).toContain('whatsapp.pairing.request');
     expect(app).toContain('requestPairingAfterBridge');
+    expect(app).toContain('envFile }');
     expect(app).toContain('Pairing code requested.');
     expect(app).toContain('data-whatsapp-action="whatsapp.session.unpair"');
     expect(app).toContain("['disconnected', 'failed'].includes(runtimeState)");
@@ -461,7 +479,7 @@ describe('operator console', () => {
     expect(unit).toContain(`WorkingDirectory=${repoRoot}`);
     expect(unit).toContain('Environment="NO_OPEN=1"');
     expect(unit).toContain('Environment="OPERATOR_CONSOLE_OPEN_BROWSER=false"');
-    expect(unit).toContain('ExecStart="docker" "compose" "up" "operator-console"');
+    expect(unit).toContain('ExecStart="docker" "compose" "--env-file" ".env.bot-a" "-p" "wa-bot-bot-a" "up" "operator-console"');
     expect(unit).toContain('WantedBy=default.target');
     expect(calls).toEqual([
       { command: 'systemctl', args: ['--user', 'daemon-reload'] },
@@ -838,8 +856,8 @@ describe('operator console', () => {
         }
       })),
       stopBot: vi.fn(async () => undefined),
-      instanceState: vi.fn(async () => ({
-        envFile: '.env',
+      instanceState: vi.fn(async (envFile: string) => ({
+        envFile,
         bot: { running: false, managed: false }
       }))
     };
@@ -857,17 +875,17 @@ describe('operator console', () => {
     const response = await server.inject({
       method: 'POST',
       url: '/api/v1/operator-console/actions/compose.bot.stop',
-      payload: {}
+      payload: { envFile: '.env.bot-a' }
     });
     await server.close();
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
-      envFile: '.env',
+      envFile: '.env.bot-a',
       bot: { running: false }
     });
-    expect(instances.stopBot).toHaveBeenCalledWith('.env');
-    expect(instances.instanceState).toHaveBeenCalledWith('.env');
+    expect(instances.stopBot).toHaveBeenCalledWith('.env.bot-a');
+    expect(instances.instanceState).toHaveBeenCalledWith('.env.bot-a');
     expect(operations.executeOperatorConsoleAction).not.toHaveBeenCalled();
   });
 
@@ -926,11 +944,15 @@ describe('operator console', () => {
       statusCode: 409
     });
 
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      ok: true,
-      actionId: 'group.discover',
-      result: [{ chatId: '123@g.us', displayName: 'Group' }]
-    }), {
+    const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
+      String(url).includes('/internal/runtime/status')
+        ? { ok: true, botInstanceId: 'docker-local' }
+        : {
+            ok: true,
+            actionId: 'group.discover',
+            result: [{ chatId: '123@g.us', displayName: 'Group' }]
+          }
+    ), {
       status: 200,
       headers: { 'content-type': 'application/json' }
     }));
@@ -944,6 +966,7 @@ describe('operator console', () => {
       }
     };
     const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
+      BOT_INSTANCE_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
     } as never);
@@ -952,11 +975,61 @@ describe('operator console', () => {
       ok: true,
       result: [{ chatId: '123@g.us' }]
     });
-    expect(fetchMock).toHaveBeenCalledWith(new URL('http://localhost:3000/internal/admin/actions/group.discover'), expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(1, new URL('http://localhost:3000/internal/runtime/status'), expect.objectContaining({
+      headers: expect.objectContaining({
+        'x-wa-bot-admin-token': 'bridge-token'
+      })
+    }));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://localhost:3000/internal/admin/actions/group.discover'), expect.objectContaining({
       method: 'POST',
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bridge-token'
       })
+    }));
+  });
+
+  it('routes runtime actions to the selected bot instance bridge', async () => {
+    const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
+      String(url).includes('/internal/runtime/status')
+        ? { ok: true, botInstanceId: 'bot-a' }
+        : { ok: true, actionId: 'whatsapp.pairing.request', result: { requested: true } }
+    ), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const db = {
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
+      BOT_INSTANCE_ID: 'docker-local',
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
+    } as never, process.cwd(), {
+      runtimeBridgeTarget: (envFile) => ({
+        envFile,
+        botInstanceId: 'bot-a',
+        appBaseUrl: 'http://host.docker.internal:3210',
+        token: 'bot-a-token'
+      })
+    });
+
+    await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.pairing.request', { envFile: '.env.bot-a' }))
+      .resolves.toMatchObject({
+        ok: true,
+        result: { requested: true }
+      });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, new URL('http://host.docker.internal:3210/internal/runtime/status'), expect.objectContaining({
+      headers: expect.objectContaining({ 'x-wa-bot-admin-token': 'bot-a-token' })
+    }));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/whatsapp.pairing.request'), expect.objectContaining({
+      body: JSON.stringify({ envFile: '.env.bot-a' })
     }));
   });
 });

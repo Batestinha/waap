@@ -219,6 +219,10 @@ function runtimeBridgeModule(): OperatorConsoleModule {
     permissions: ['operator_console.read', 'bot.runtime.manage'],
     register(server, deps) {
       server.get('/api/v1/runtime-bridge', async () => deps.instances.runtimeBridgeStatus());
+      server.get('/api/v1/instances/:envFile/runtime-bridge', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        return deps.instances.runtimeBridgeStatus(decodeURIComponent(envFile));
+      });
     }
   });
 }
@@ -243,6 +247,10 @@ function whatsappConnectionModule(): OperatorConsoleModule {
     ],
     register(server, deps) {
       server.get('/api/v1/whatsapp-connection', async () => deps.instances.whatsappConnectionStatus());
+      server.get('/api/v1/instances/:envFile/whatsapp-connection', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        return deps.instances.whatsappConnectionStatus(decodeURIComponent(envFile));
+      });
     }
   });
 }

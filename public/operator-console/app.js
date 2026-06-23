@@ -356,21 +356,35 @@ async function renderBootstrapRecovery() {
 
 async function renderWhatsAppConnection() {
   clearWhatsAppConnectionRefresh();
-  const [data, connection] = await Promise.all([
-    api('/api/v1/operator-console/controls'),
-    api('/api/v1/whatsapp-connection').catch((error) => ({ error: error.message })),
+  const [instances, _catalog] = await Promise.all([
+    api('/api/v1/instances'),
     loadCatalog()
   ]);
-  const rows = data.controls.filter((entry) => entry.descriptor.domain === 'whatsapp-connection');
-  const sections = unique(rows.map((row) => row.descriptor.section));
+  state.lastInstances = instances;
+  if (!state.activeEnvFile) {
+    state.activeEnvFile = instances.selectedEnvFile || instances.instances[0]?.envFile || '.env';
+  }
+  const active = instances.instances.find((instance) => instance.envFile === state.activeEnvFile) || instances.instances[0];
+  if (active) {
+    state.activeEnvFile = active.envFile;
+  }
+  const connection = active
+    ? await api(`/api/v1/instances/${encodeURIComponent(active.envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }))
+    : { error: 'No bot runtime config is available.' };
   nodes.content.innerHTML = `
+    ${panel('Bot Instance', `<div class="instance-list">${instances.instances.map(whatsappInstanceButton).join('')}</div>`)}
     <div id="whatsappConnectionStatusHost">${whatsappConnectionStatusPanel(connection)}</div>
-    ${restartBanner(rows)}
-    ${sections.map((section) => panel(section, controlSection(rows.filter((row) => row.descriptor.section === section)))).join('')}
+    ${active ? panel('WhatsApp Connection Settings', whatsappConnectionSettingsForm(active)) : ''}
   `;
+  for (const row of nodes.content.querySelectorAll('[data-whatsapp-env-file]')) {
+    row.addEventListener('click', () => {
+      state.activeEnvFile = row.dataset.whatsappEnvFile;
+      renderWhatsAppConnection();
+    });
+  }
   renderQrCanvases();
   wireWhatsAppConnectionActions();
-  wireControlForms();
+  wireWhatsAppConnectionSettingsForm(document.getElementById('whatsappSettingsForm'));
   scheduleWhatsAppConnectionRefresh(connection);
 }
 
@@ -400,7 +414,8 @@ async function refreshWhatsAppConnectionStatus() {
   if (state.page !== 'whatsapp-connection') return;
   const host = document.getElementById('whatsappConnectionStatusHost');
   if (!host) return;
-  const connection = await api('/api/v1/whatsapp-connection').catch((error) => ({ error: error.message }));
+  const envFile = state.activeEnvFile || state.lastInstances?.selectedEnvFile || '.env';
+  const connection = await api(`/api/v1/instances/${encodeURIComponent(envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }));
   host.innerHTML = whatsappConnectionStatusPanel(connection);
   renderQrCanvases(host);
   wireWhatsAppConnectionActions(host);
@@ -518,10 +533,10 @@ function whatsappConnectionStatusPanel(connection) {
         ${connection.runtimeStatusError ? `<pre class="compact-pre">${escapeHtml(connection.runtimeStatusError.message)}</pre>` : ''}
         <div class="actions">
           <button type="button" data-whatsapp-action="refresh">Refresh</button>
-          <button type="button" data-whatsapp-action="start-pairing" data-bot-running="${bot.running ? 'true' : 'false'}" data-runtime-state="${escapeAttr(runtime?.state || '')}" class="primary" ${activePairingCode ? 'disabled' : ''}>${activePairingCode ? 'Pairing code active' : 'Start pairing'}</button>
-          <button type="button" data-whatsapp-action="whatsapp.session.unpair" class="danger">Unpair</button>
-          <button type="button" data-whatsapp-action="compose.bot.start">Start bot</button>
-          <button type="button" data-whatsapp-action="compose.bot.restart">Restart bot</button>
+          <button type="button" data-whatsapp-action="start-pairing" data-env-file="${escapeAttr(connection.envFile || '')}" data-bot-running="${bot.running ? 'true' : 'false'}" data-runtime-state="${escapeAttr(runtime?.state || '')}" class="primary" ${activePairingCode ? 'disabled' : ''}>${activePairingCode ? 'Pairing code active' : 'Start pairing'}</button>
+          <button type="button" data-whatsapp-action="whatsapp.session.unpair" data-env-file="${escapeAttr(connection.envFile || '')}" class="danger">Unpair</button>
+          <button type="button" data-whatsapp-action="compose.bot.start" data-env-file="${escapeAttr(connection.envFile || '')}">Start bot</button>
+          <button type="button" data-whatsapp-action="compose.bot.restart" data-env-file="${escapeAttr(connection.envFile || '')}">Restart bot</button>
         </div>
       </div>
     </div>
@@ -616,7 +631,11 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
   if (action.dangerous && !confirm(`Run ${label}?`)) return;
   button.disabled = true;
   try {
-    const body = action.dangerous ? { confirm: true } : {};
+    const envFile = button.dataset.envFile || state.activeEnvFile || state.lastInstances?.selectedEnvFile;
+    const body = {
+      ...(action.dangerous ? { confirm: true } : {}),
+      ...(envFile ? { envFile } : {})
+    };
     await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, { method: 'POST', body });
     toast(`${label} requested.`);
     if (actionId === 'compose.bot.start' || actionId === 'compose.bot.restart') {
@@ -628,7 +647,10 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
           status.settings?.waLinkMethod === 'pairing_code' &&
           !hasActivePairingCode(status.runtimeStatus)
         ) {
-          await api('/api/v1/operator-console/actions/whatsapp.pairing.request', { method: 'POST', body: {} });
+          await api('/api/v1/operator-console/actions/whatsapp.pairing.request', {
+            method: 'POST',
+            body: envFile ? { envFile } : {}
+          });
           toast('Pairing code requested.');
           await delay(1200);
         }
@@ -903,10 +925,11 @@ async function waitForInstanceState(envFile, expectedRunning) {
 }
 
 async function waitForWhatsAppBridge() {
+  const envFile = state.activeEnvFile || state.lastInstances?.selectedEnvFile || '.env';
   let latest = null;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     await delay(1000);
-    latest = await api('/api/v1/whatsapp-connection').catch((error) => ({ error: error.message }));
+    latest = await api(`/api/v1/instances/${encodeURIComponent(envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }));
     if (latest?.bridge?.healthReachable) {
       return latest;
     }
@@ -2233,6 +2256,49 @@ async function saveActiveSettings(event) {
   await renderInstances();
 }
 
+function wireWhatsAppConnectionSettingsForm(form) {
+  if (!form) return;
+  form.dataset.lastSavedValue = JSON.stringify(readSettingsForm(form));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    await saveWhatsAppConnectionSettings(form, { force: true });
+  });
+  for (const input of form.querySelectorAll('input, select, textarea')) {
+    const eventName = input.matches('input[type="text"], input[type="number"], input:not([type]), textarea')
+      ? 'blur'
+      : 'change';
+    input.addEventListener(eventName, () => {
+      void saveWhatsAppConnectionSettings(form);
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !input.matches('textarea')) {
+        event.preventDefault();
+        input.blur();
+      }
+    });
+  }
+}
+
+async function saveWhatsAppConnectionSettings(form, options = {}) {
+  const envFile = form.dataset.envFile;
+  const settings = readSettingsForm(form);
+  const signature = JSON.stringify(settings);
+  if (!options.force && signature === form.dataset.lastSavedValue) {
+    return;
+  }
+  setControlStatus(form, 'Saving...');
+  try {
+    await api(`/api/v1/instances/${encodeURIComponent(envFile)}/settings`, { method: 'POST', body: settings });
+    form.dataset.lastSavedValue = signature;
+    setControlStatus(form, 'Saved');
+    toast('Runtime config saved.');
+    await refreshWhatsAppConnectionStatus();
+  } catch (error) {
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
+}
+
 async function startActiveBot() {
   const form = document.getElementById('settingsForm');
   const envFile = form.dataset.envFile;
@@ -2404,6 +2470,16 @@ function instanceButton(instance) {
   `;
 }
 
+function whatsappInstanceButton(instance) {
+  const status = instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>';
+  return `
+    <button class="instance-row ${instance.envFile === state.activeEnvFile ? 'active' : ''}" type="button" data-whatsapp-env-file="${escapeAttr(instance.envFile)}">
+      <span><b>${escapeHtml(instance.botInstanceId)}</b><span class="muted">${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
+      ${status}
+    </button>
+  `;
+}
+
 function remoteAccessForm(settings) {
   const tokenPlaceholder = settings.adminTokenConfigured ? 'Configured; leave blank to keep current token' : 'Set a token before enabling authenticated remote access';
   return `
@@ -2466,13 +2542,31 @@ function instanceForm(instance) {
   `;
 }
 
+function whatsappConnectionSettingsForm(instance) {
+  const settings = instance.settings;
+  return `
+    <form id="whatsappSettingsForm" data-env-file="${escapeAttr(instance.envFile)}" class="form-grid">
+      <label class="check span-2"><input name="enableWhatsappRuntime" type="checkbox" ${settings.enableWhatsappRuntime ? 'checked' : ''}>WhatsApp runtime</label>
+      <label class="check span-2"><input name="startOnOperatorConsoleBoot" type="checkbox" ${settings.startOnOperatorConsoleBoot ? 'checked' : ''}>Start when operator console starts</label>
+      <label>Link method<select name="waLinkMethod">
+        <option value="pairing_code" ${settings.waLinkMethod === 'pairing_code' ? 'selected' : ''}>Pairing code</option>
+        <option value="qr" ${settings.waLinkMethod === 'qr' ? 'selected' : ''}>QR</option>
+      </select></label>
+      <label>Pairing phone<input name="waPairingPhoneNumber" value="${escapeAttr(settings.waPairingPhoneNumber)}"></label>
+      <label class="check"><input name="waPairingCodeShowNotification" type="checkbox" ${settings.waPairingCodeShowNotification ? 'checked' : ''}>Show pairing notification</label>
+      <label>Pairing interval ms<input name="waPairingCodeIntervalMs" type="number" min="1" value="${settings.waPairingCodeIntervalMs}"></label>
+      <span class="control-save-status muted span-2" aria-live="polite">Auto-save</span>
+    </form>
+  `;
+}
+
 function createInstanceForm() {
   return `
     <form id="createInstanceForm" class="form-grid">
       <label>Bot Instance ID<input name="botInstanceId" required placeholder="bot-a"></label>
       <label>Env file<input name="envFile" placeholder=".env.bot-a"></label>
       <label>App port<input name="appPort" type="number" min="1" max="65535" required placeholder="3210"></label>
-      <label>App base URL<input name="appBaseUrl" placeholder="http://localhost:3210"></label>
+      <label>App base URL<input name="appBaseUrl" placeholder="http://host.docker.internal:3210"></label>
       <label>Local auth path<input name="waLocalAuthPath" placeholder="/app/data/wwebjs_auth/bot-a"></label>
       <label>Link method<select name="waLinkMethod"><option value="pairing_code">Pairing code</option><option value="qr">QR</option></select></label>
       <label class="check"><input name="enableWhatsappRuntime" type="checkbox">WhatsApp runtime</label>

@@ -14,13 +14,18 @@ export function dockerComposeCommand(args: string[], platform = process.platform
   };
 }
 
-export function composeEnvFileArgs(envFile: string): string[] {
-  void envFile;
-  return [];
+export function composeEnvFileArgs(envFile: string, projectKey?: string | undefined): string[] {
+  if (!envFile || envFile === '.env') {
+    return [];
+  }
+  return ['--env-file', envFile, '-p', composeProjectName(projectKey ?? envFileProjectKey(envFile))];
+}
+
+export function composeProjectName(projectKey: string): string {
+  return `wa-bot-${safeComposeComponent(projectKey)}`;
 }
 
 export function resolveOperatorConsoleRunCommand(_repoRoot: string, platform = process.platform, envFile = '.env'): CommandSpec {
-  void envFile;
   return dockerComposeCommand([...composeEnvFileArgs(envFile), 'up', 'operator-console'], platform);
 }
 
@@ -78,4 +83,18 @@ export function isAppHealthResponding(input: {
     });
     req.end();
   });
+}
+
+function envFileProjectKey(envFile: string): string {
+  const trimmed = envFile.trim().replace(/^.*[/\\]/, '');
+  return trimmed.startsWith('.env.') ? trimmed.slice('.env.'.length) : trimmed.replace(/^\.+/, '');
+}
+
+function safeComposeComponent(value: string): string {
+  const safe = String(value || 'instance')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return safe || 'instance';
 }

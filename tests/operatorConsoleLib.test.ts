@@ -80,6 +80,11 @@ describe('operator console wrapper helpers', () => {
       args: ['compose', 'up', '-d', 'bot'],
       display: 'docker compose up -d bot'
     });
+    expect(lib.dockerComposeCommand([...lib.composeEnvFileArgs('.env.bot-a', 'bot-a'), 'up', '-d', 'bot'], 'linux')).toEqual({
+      command: 'docker',
+      args: ['compose', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', 'up', '-d', 'bot'],
+      display: 'docker compose --env-file .env.bot-a -p wa-bot-bot-a up -d bot'
+    });
   });
 
   it('signals only the selected pid or its process group', () => {

@@ -84,7 +84,8 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
 
 const actionEnvelopeSchema = z.object({
-  confirm: z.boolean().optional()
+  confirm: z.boolean().optional(),
+  envFile: z.string().trim().min(1).optional()
 }).passthrough();
 
 const groupChatIdSchema = z.string()
@@ -250,6 +251,17 @@ const actionSchemas = {
 
 type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate>;
 
+interface RuntimeBridgeActionTarget {
+  envFile?: string | undefined;
+  botInstanceId: string;
+  appBaseUrl: string;
+  token: string;
+}
+
+interface OperatorConsoleOperationsServiceDeps {
+  runtimeBridgeTarget?: ((envFile?: string | undefined) => RuntimeBridgeActionTarget) | undefined;
+}
+
 export class OperatorConsoleOperationsService {
   private readonly groups: GroupManager;
   private readonly scopes: ScopeManager;
@@ -267,7 +279,8 @@ export class OperatorConsoleOperationsService {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly config: AppConfig = loadConfig(),
-    private readonly repoRoot: string = process.cwd()
+    private readonly repoRoot: string = process.cwd(),
+    private readonly deps: OperatorConsoleOperationsServiceDeps = {}
   ) {
     this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
     this.scopes = new ScopeManager(db, config.BOT_INSTANCE_ID);
@@ -538,7 +551,7 @@ export class OperatorConsoleOperationsService {
     }
 
     const result = action.runtime === 'bot'
-      ? await this.executeRuntimeBridgeAction(actionId, body ?? {})
+      ? await this.executeRuntimeBridgeAction(actionId, body ?? {}, envelope.envFile)
       : await this.executeImplementedOperatorConsoleAction(actionId, body ?? {});
     if (action.mutation !== 'none') {
       await this.auditOperatorConsoleAction(actionId, body);
@@ -922,12 +935,22 @@ export class OperatorConsoleOperationsService {
     }
   }
 
-  private async executeRuntimeBridgeAction(actionId: string, body: unknown): Promise<unknown> {
-    const url = new URL(`/internal/admin/actions/${encodeURIComponent(actionId)}`, this.config.APP_BASE_URL);
+  private runtimeBridgeActionTarget(envFile?: string | undefined): RuntimeBridgeActionTarget {
+    return this.deps.runtimeBridgeTarget?.(envFile) ?? {
+      botInstanceId: this.config.BOT_INSTANCE_ID,
+      appBaseUrl: this.config.APP_BASE_URL,
+      token: this.config.BOT_INTERNAL_ADMIN_TOKEN ?? ''
+    };
+  }
+
+  private async executeRuntimeBridgeAction(actionId: string, body: unknown, envFile?: string | undefined): Promise<unknown> {
+    const target = this.runtimeBridgeActionTarget(envFile);
+    await this.assertRuntimeBridgeTarget(target);
+    const url = new URL(`/internal/admin/actions/${encodeURIComponent(actionId)}`, target.appBaseUrl);
     const headers: Record<string, string> = {
       'content-type': 'application/json'
     };
-    const token = this.config.BOT_INTERNAL_ADMIN_TOKEN?.trim();
+    const token = target.token?.trim();
     if (token) {
       headers['x-wa-bot-admin-token'] = token;
     }
@@ -952,6 +975,31 @@ export class OperatorConsoleOperationsService {
       throw httpError(response.status, payload?.error ?? `Bot runtime bridge returned HTTP ${response.status}.`);
     }
     return payload?.result;
+  }
+
+  private async assertRuntimeBridgeTarget(target: RuntimeBridgeActionTarget): Promise<void> {
+    const url = new URL('/internal/runtime/status', target.appBaseUrl);
+    const headers: Record<string, string> = {};
+    const token = target.token?.trim();
+    if (token) {
+      headers['x-wa-bot-admin-token'] = token;
+    }
+    let response: Response;
+    try {
+      response = await fetch(url, { headers });
+    } catch (error) {
+      throw httpError(502, `Unable to verify bot runtime bridge: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const payload = await response.json().catch(() => null) as { botInstanceId?: unknown; error?: string } | null;
+    if (!response.ok) {
+      throw httpError(response.status, payload?.error ?? `Bot runtime bridge status returned HTTP ${response.status}.`);
+    }
+    if (payload?.botInstanceId !== target.botInstanceId) {
+      throw httpError(
+        409,
+        `Bot runtime bridge target mismatch: expected ${target.botInstanceId}, got ${String(payload?.botInstanceId ?? 'unknown')}.`
+      );
+    }
   }
 
   async permissionsView(filter?: string | undefined) {

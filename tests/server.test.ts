@@ -71,6 +71,7 @@ describe('app server runtime admin actions', () => {
       config: config({ ENABLE_WHATSAPP_RUNTIME: true }),
       runtimeStatus: () => ({
         runtime: 'whatsapp-web.js',
+        botInstanceId: 'test-bot',
         whatsappEnabled: true,
         whatsappReady: false,
         state: 'starting',
@@ -106,6 +107,7 @@ describe('app server runtime admin actions', () => {
       config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token', ENABLE_WHATSAPP_RUNTIME: true }),
       runtimeStatus: () => ({
         runtime: 'whatsapp-web.js',
+        botInstanceId: 'test-bot',
         whatsappEnabled: true,
         whatsappReady: false,
         state: 'starting',
@@ -134,6 +136,7 @@ describe('app server runtime admin actions', () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({
       ok: true,
+      botInstanceId: 'test-bot',
       pairingCode: {
         code: 'ABCD1234'
       },

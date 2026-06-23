@@ -18,6 +18,10 @@ const operatorConsoleActionParamsSchema = z.object({
   actionId: z.string().min(1)
 });
 
+const operatorConsoleActionBodySchema = z.object({
+  envFile: z.string().trim().min(1).optional()
+}).passthrough();
+
 const operatorConsoleControlParamsSchema = z.object({
   id: z.string().min(1)
 });
@@ -119,7 +123,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (action?.plane === 'docker-lifecycle-action') {
       catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
       if (actionId === 'compose.bot.start' || actionId === 'compose.bot.stop' || actionId === 'compose.bot.restart') {
-        const envFile = await selectedLifecycleEnvFile(deps.instances);
+        const envFile = await selectedLifecycleEnvFile(deps.instances, request.body);
         if (actionId === 'compose.bot.start') {
           await deps.instances.startBot(envFile);
         } else if (actionId === 'compose.bot.stop') {
@@ -154,7 +158,11 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   return server;
 }
 
-async function selectedLifecycleEnvFile(instances: OperatorConsoleInstanceService): Promise<string> {
+async function selectedLifecycleEnvFile(instances: OperatorConsoleInstanceService, body: unknown): Promise<string> {
+  const requested = operatorConsoleActionBodySchema.parse(body ?? {}).envFile;
+  if (requested) {
+    return requested;
+  }
   const state = await instances.launcherState();
   const envFile = state.selectedEnvFile || state.selectedInstance?.envFile || state.instances[0]?.envFile;
   if (!envFile) {

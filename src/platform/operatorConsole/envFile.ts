@@ -168,7 +168,7 @@ export function normalizeCreateInstanceInput(input: unknown): CreateBotInstanceI
     botInstanceId,
     envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeInstanceId}`,
     appPort,
-    appBaseUrl: String(value.appBaseUrl || `http://localhost:${appPort}`).trim(),
+    appBaseUrl: String(value.appBaseUrl || `http://host.docker.internal:${appPort}`).trim(),
     waLocalAuthPath: String(value.waLocalAuthPath || `/app/data/wwebjs_auth/${safeInstanceId}`).trim(),
     settings
   };

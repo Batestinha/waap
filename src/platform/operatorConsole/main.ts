@@ -21,7 +21,9 @@ async function main(): Promise<void> {
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
   const auth = new OperatorConsoleAuth(config);
   const instances = new OperatorConsoleInstanceService(config);
-  const operations = new OperatorConsoleOperationsService(prisma);
+  const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
+    runtimeBridgeTarget: (envFile) => instances.runtimeBridgeTarget(envFile)
+  });
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
   const tailscale = new TailscaleAccessService(config);
   const server = createOperatorConsoleServer({ config, auth, instances, operations, registry, tailscale });

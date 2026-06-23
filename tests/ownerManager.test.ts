@@ -282,6 +282,23 @@ describe('OwnerManager owner onboarding gate', () => {
     ]);
   });
 
+  it('rejects a live WhatsApp binding already claimed by another bot instance', async () => {
+    const fixture = createBotReadyFixture({
+      config: { ENABLE_WHATSAPP_RUNTIME: true }
+    });
+    fixture.botInstances.push({
+      id: 'other-bot',
+      boundWid: '351920121402@c.us',
+      createdAt: NOW,
+      firstSeenAt: NOW,
+      lastReadyAt: NOW
+    });
+
+    await expect(fixture.manager.handleBotReady('351920121402@c.us'))
+      .rejects.toThrow('WhatsApp account 351920121402@c.us is already bound to bot instance other-bot.');
+    expect(fixture.botInstances.some((row) => row.id === 'test-bot')).toBe(false);
+  });
+
   it('clears the bot instance binding when unpairing', async () => {
     const fixture = createBotReadyFixture({
       config: { ENABLE_WHATSAPP_RUNTIME: true },
@@ -770,6 +787,14 @@ function createBotReadyFixture(input: {
     },
     botInstance: {
       findUnique: async (args: any) => botInstances.find((row) => row.id === args.where.id) ?? null,
+      findFirst: async (args: any) => {
+        const boundWid = args.where?.boundWid;
+        const excludedId = args.where?.id?.not;
+        return botInstances.find((row) =>
+          row.boundWid === boundWid &&
+          (!excludedId || row.id !== excludedId)
+        ) ?? null;
+      },
       create: async (args: any) => {
         const instance = {
           id: args.data.id,
