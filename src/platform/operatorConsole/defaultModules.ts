@@ -224,13 +224,23 @@ function runtimeBridgeModule(): OperatorConsoleModule {
 }
 
 function whatsappConnectionModule(): OperatorConsoleModule {
-  return catalogPageModule({
+  return dataModule({
     id: 'whatsapp-connection',
     title: 'WhatsApp Connection',
     description: 'DB-backed WhatsApp runtime, auth, pairing, and Chromium controls for the bot service.',
     navOrder: 50,
+    apiPath: '/api/v1/whatsapp-connection',
     renderer: 'whatsappConnection',
-    navGroup: NAV_GROUPS.runtimeRecovery
+    navGroup: NAV_GROUPS.runtimeRecovery,
+    permissions: ['operator_console.read', 'bot.runtime.manage'],
+    actions: operatorConsoleActionsForDomain('container-runtime').filter((action) =>
+      action.id === 'compose.bot.start' ||
+      action.id === 'compose.bot.stop' ||
+      action.id === 'compose.bot.restart'
+    ),
+    register(server, deps) {
+      server.get('/api/v1/whatsapp-connection', async () => deps.instances.whatsappConnectionStatus());
+    }
   });
 }
 

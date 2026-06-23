@@ -2,7 +2,7 @@ import { createHash, randomInt, randomUUID, timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../../platform/config/configModel';
 import { logger } from '../../platform/logging/logger';
-import { createServer, type RuntimeAdminActionRegistry } from './httpServer';
+import { createServer, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
 import { OutboxService } from '../../platform/outbox/outboxService';
 import { WhatsappWebJsAdapter } from '../../platform/transport/whatsappAdapter';
 import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter } from '../../platform/transport/transportTypes';
@@ -221,9 +221,16 @@ async function main(): Promise<void> {
   const chatArchive = new ChatArchiveService(prisma, config.BOT_INSTANCE_ID);
   const pluginPolicy = new PolicyEngine(prisma, config.BOT_INSTANCE_ID);
   let currentBotWid: string | undefined;
+  const runtimeStatus: RuntimeStatus = {
+    runtime: config.ENABLE_WHATSAPP_RUNTIME ? 'whatsapp-web.js' : 'mock',
+    whatsappEnabled: config.ENABLE_WHATSAPP_RUNTIME,
+    whatsappReady: !config.ENABLE_WHATSAPP_RUNTIME,
+    state: config.ENABLE_WHATSAPP_RUNTIME ? 'starting' : 'mock'
+  };
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
   const server = createServer({
     config,
+    runtimeStatus: () => runtimeStatus,
     runtimeActions: createRuntimeAdminActions({
       groups: groupManager,
       accounts: accountManager,
@@ -563,106 +570,138 @@ async function main(): Promise<void> {
   await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
   logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');
 
-  await transport.start({
-    onReady: async (botWid) => {
-      currentBotWid = botWid;
-      await ownerManager.handleBotReady(botWid);
-      await permissionManager.seedDefaults();
-      await pluginManager.syncDefinitions();
-      await scheduleContactRefresh(queue);
-      startEmbeddedWorker();
-    },
-    onMessage: async (message) => {
-      await messageLedger.remember(message);
-      await archiveIncomingMessage(message);
-      const actor = await resolveMessageActor(message, transport);
-      const actorMessage = messageWithActor(message, actor);
-      const ownerWid = await ownerManager.getOwnerWid();
-      const ownerSelfMessage =
-        actorMessage.fromMe &&
-        actorMessage.context === 'private' &&
-        actorMatchesWid(actor, ownerWid) &&
-        (message.chatId === message.senderWid || await identityResolver.matches(message.chatId, ownerWid));
-      if (await observePrivateFlowPromptReply(actorMessage)) {
-        return;
-      }
-      if (actorMessage.fromMe && !ownerSelfMessage) {
-        return;
-      }
-      const normalizedBody = actorMessage.body.trim().toLowerCase();
-      if (actorMessage.context === 'private' && !(await anyActorWid(actor.aliases, (wid) => identityAccess.mayReceivePrivateMessage(wid)))) {
-        const classification = await classifyActorWids(actor.aliases, (wid) => knownAccounts.classify({ wid, transport }));
-        if (!classification.known) {
+  try {
+    await transport.start({
+      onPairingCode: async (code) => {
+        const receivedAt = new Date();
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'starting';
+        runtimeStatus.pairingCode = {
+          code,
+          receivedAt: receivedAt.toISOString(),
+          expiresAt: new Date(receivedAt.getTime() + config.WA_PAIRING_CODE_INTERVAL_MS).toISOString()
+        };
+        delete runtimeStatus.lastError;
+      },
+      onReady: async (botWid) => {
+        currentBotWid = botWid;
+        runtimeStatus.whatsappReady = true;
+        runtimeStatus.state = 'ready';
+        runtimeStatus.botWid = botWid;
+        runtimeStatus.lastReadyAt = new Date().toISOString();
+        delete runtimeStatus.pairingCode;
+        delete runtimeStatus.lastError;
+        await ownerManager.handleBotReady(botWid);
+        await permissionManager.seedDefaults();
+        await pluginManager.syncDefinitions();
+        await scheduleContactRefresh(queue);
+        startEmbeddedWorker();
+      },
+      onDisconnected: async (reason) => {
+        currentBotWid = undefined;
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'disconnected';
+        runtimeStatus.lastDisconnectedAt = new Date().toISOString();
+        runtimeStatus.lastError = reason;
+        delete runtimeStatus.botWid;
+      },
+      onMessage: async (message) => {
+        await messageLedger.remember(message);
+        await archiveIncomingMessage(message);
+        const actor = await resolveMessageActor(message, transport);
+        const actorMessage = messageWithActor(message, actor);
+        const ownerWid = await ownerManager.getOwnerWid();
+        const ownerSelfMessage =
+          actorMessage.fromMe &&
+          actorMessage.context === 'private' &&
+          actorMatchesWid(actor, ownerWid) &&
+          (message.chatId === message.senderWid || await identityResolver.matches(message.chatId, ownerWid));
+        if (await observePrivateFlowPromptReply(actorMessage)) {
           return;
         }
-        const isHelpRequest = normalizedBody === '/help' || normalizedBody.startsWith('/help ');
-        const isOwnerOnboardingRequest = normalizedBody === '/om new-owner' || normalizedBody.startsWith('/om new-owner ');
-        if (classification.type === 'bot_contact' && !isHelpRequest && !isOwnerOnboardingRequest) {
+        if (actorMessage.fromMe && !ownerSelfMessage) {
           return;
         }
-      }
+        const normalizedBody = actorMessage.body.trim().toLowerCase();
+        if (actorMessage.context === 'private' && !(await anyActorWid(actor.aliases, (wid) => identityAccess.mayReceivePrivateMessage(wid)))) {
+          const classification = await classifyActorWids(actor.aliases, (wid) => knownAccounts.classify({ wid, transport }));
+          if (!classification.known) {
+            return;
+          }
+          const isHelpRequest = normalizedBody === '/help' || normalizedBody.startsWith('/help ');
+          const isOwnerOnboardingRequest = normalizedBody === '/om new-owner' || normalizedBody.startsWith('/om new-owner ');
+          if (classification.type === 'bot_contact' && !isHelpRequest && !isOwnerOnboardingRequest) {
+            return;
+          }
+        }
 
-      await identityAccess.rememberIdentityAliases({
-        wid: actorMessage.senderWid,
-        aliases: actor.aliases,
-        displayName: actorMessage.senderDisplayName,
-        source: actorMessage.fromMe ? 'self_message' : 'message'
-      });
-
-      if (actorMessage.context === 'group') {
-        await groupManager.ensureCommunityInheritanceForGroup(actorMessage.chatId, transport);
-        await identityAccess.rememberManagedGroupParticipant({
+        await identityAccess.rememberIdentityAliases({
           wid: actorMessage.senderWid,
           aliases: actor.aliases,
           displayName: actorMessage.senderDisplayName,
-          chatId: actorMessage.chatId
+          source: actorMessage.fromMe ? 'self_message' : 'message'
         });
-        const isQuoteReplyToBot = actorMessage.quotedMsgId
-          ? await messageLedger.isKnownBotMessage({
-              waMsgId: actorMessage.quotedMsgId,
-              chatId: actorMessage.chatId
-            })
-          : false;
-        await pluginEventDispatcher.dispatchMessage({
-          message: actorMessage,
-          actorWid: actorMessage.senderWid,
-          isCommandLike: actorMessage.body.trim().startsWith('/'),
-          isQuoteReplyToBot,
-          ...(currentBotWid ? { botWid: currentBotWid } : {}),
-          receivedAt: new Date()
-        });
-      }
 
-      await routeReplyOrCommand({
-        message: actorMessage,
-        commandRouter: router,
-        flowLookup: flowEngine,
-        transport,
-        outbox,
-        queue,
-        pluginActionExecutor,
-        pluginManifests: loadedPluginManifests,
-        textFallback: ({ message, actor: fallbackActor, text }) =>
-          handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
-      });
-    },
-    onPollVote: async (vote) => {
-      const prompt = await flowEngine.observeVote(vote, transport);
-      if (prompt.handled) {
-        if (prompt.locked) {
-          await dispatchFlowPromptLock(prompt.lock);
+        if (actorMessage.context === 'group') {
+          await groupManager.ensureCommunityInheritanceForGroup(actorMessage.chatId, transport);
+          await identityAccess.rememberManagedGroupParticipant({
+            wid: actorMessage.senderWid,
+            aliases: actor.aliases,
+            displayName: actorMessage.senderDisplayName,
+            chatId: actorMessage.chatId
+          });
+          const isQuoteReplyToBot = actorMessage.quotedMsgId
+            ? await messageLedger.isKnownBotMessage({
+                waMsgId: actorMessage.quotedMsgId,
+                chatId: actorMessage.chatId
+              })
+            : false;
+          await pluginEventDispatcher.dispatchMessage({
+            message: actorMessage,
+            actorWid: actorMessage.senderWid,
+            isCommandLike: actorMessage.body.trim().startsWith('/'),
+            isQuoteReplyToBot,
+            ...(currentBotWid ? { botWid: currentBotWid } : {}),
+            receivedAt: new Date()
+          });
         }
+
+        await routeReplyOrCommand({
+          message: actorMessage,
+          commandRouter: router,
+          flowLookup: flowEngine,
+          transport,
+          outbox,
+          queue,
+          pluginActionExecutor,
+          pluginManifests: loadedPluginManifests,
+          textFallback: ({ message, actor: fallbackActor, text }) =>
+            handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
+        });
+      },
+      onPollVote: async (vote) => {
+        const prompt = await flowEngine.observeVote(vote, transport);
+        if (prompt.handled) {
+          if (prompt.locked) {
+            await dispatchFlowPromptLock(prompt.lock);
+          }
+        }
+        if (vote.pollChatId) {
+          await groupManager.ensureCommunityInheritanceForGroup(vote.pollChatId, transport);
+        }
+        await pluginEventDispatcher.dispatchPollVote({ vote, receivedAt: new Date() });
+      },
+      onParticipantChange: async (event) => {
+        await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
+        await pluginEventDispatcher.dispatchParticipantChange({ event, receivedAt: new Date() });
       }
-      if (vote.pollChatId) {
-        await groupManager.ensureCommunityInheritanceForGroup(vote.pollChatId, transport);
-      }
-      await pluginEventDispatcher.dispatchPollVote({ vote, receivedAt: new Date() });
-    },
-    onParticipantChange: async (event) => {
-      await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
-      await pluginEventDispatcher.dispatchParticipantChange({ event, receivedAt: new Date() });
-    }
-  });
+    });
+  } catch (error) {
+    runtimeStatus.whatsappReady = false;
+    runtimeStatus.state = 'failed';
+    runtimeStatus.lastError = runtimeErrorMessage(error);
+    throw error;
+  }
 
   let shuttingDown = false;
   const shutdown = () => {
@@ -686,9 +725,27 @@ async function main(): Promise<void> {
 }
 
 void main().catch((error) => {
-  logger.error({ error }, 'Application failed');
-  process.exitCode = 1;
+  logger.error({ error: describeRuntimeError(error) }, 'Application failed');
+  process.exit(1);
 });
+
+function runtimeErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function describeRuntimeError(error: unknown): Record<string, unknown> {
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: error.message,
+      stack: error.stack
+    };
+  }
+  return { message: String(error) };
+}
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
 const WHATSAPP_REGISTRATION_OTP_EXPIRY_MS = 10 * 60 * 1000;

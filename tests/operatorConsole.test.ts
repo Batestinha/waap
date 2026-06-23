@@ -109,6 +109,10 @@ describe('operator console', () => {
       apiPath: '/api/v1/tailscale-access',
       renderer: 'tailscaleAccess'
     });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-connection')).toMatchObject({
+      apiPath: '/api/v1/whatsapp-connection',
+      renderer: 'whatsappConnection'
+    });
     const groupActions = manifest.modules.find((module) => module.id === 'groups-scopes')?.actions ?? [];
     expect(groupActions).toEqual(expect.arrayContaining([
       expect.objectContaining({
@@ -231,6 +235,54 @@ describe('operator console', () => {
     expect(tailscale.setStartOnBoot).toHaveBeenCalledWith(false);
   });
 
+  it('serves WhatsApp connection status through the module route', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1',
+        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+      } as NodeJS.ProcessEnv
+    });
+    const instances = {
+      whatsappConnectionStatus: vi.fn(async () => ({
+        envFile: '.env',
+        appBaseUrl: 'http://bot:3000',
+        runtimeStatus: {
+          ok: true,
+          runtime: 'whatsapp-web.js',
+          whatsappEnabled: true,
+          whatsappReady: false,
+          state: 'starting',
+          pairingCode: {
+            code: 'ABCD1234',
+            receivedAt: '2026-06-23T10:00:00.000Z'
+          }
+        }
+      }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      instances: instances as never,
+      operations: {} as never
+    });
+
+    const response = await server.inject({ method: 'GET', url: '/api/v1/whatsapp-connection' });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      runtimeStatus: {
+        pairingCode: {
+          code: 'ABCD1234'
+        }
+      }
+    });
+    expect(instances.whatsappConnectionStatus).toHaveBeenCalledOnce();
+  });
+
   it('serves non-empty static operator-console assets', async () => {
     const repoRoot = process.cwd();
     const config = loadOperatorConsoleConfig({
@@ -265,6 +317,16 @@ describe('operator console', () => {
     expect(js.headers['cache-control']).toBe('no-store');
     expect(cacheBustedJs.statusCode).toBe(200);
     expect(cacheBustedJs.body).toContain('location.hash = page.id;');
+  });
+
+  it('renders WhatsApp pairing flow controls on the connection tab', () => {
+    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+
+    expect(app).toContain('/api/v1/whatsapp-connection');
+    expect(app).toContain('One-time pairing code');
+    expect(app).toContain('data-whatsapp-action="compose.bot.start"');
+    expect(app).toContain('data-whatsapp-action="compose.bot.restart"');
+    expect(app).toContain('function pairingCodeBlock');
   });
 
   it('saves remote access settings without echoing the admin token', async () => {

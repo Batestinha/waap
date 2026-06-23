@@ -111,12 +111,15 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     const { actionId } = operatorConsoleActionParamsSchema.parse(request.params);
     const action = catalog.getActionDescriptor(actionId);
     if (action?.plane === 'docker-lifecycle-action') {
-      if (actionId === 'compose.bot.start' || actionId === 'compose.bot.stop') {
+      catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
+      if (actionId === 'compose.bot.start' || actionId === 'compose.bot.stop' || actionId === 'compose.bot.restart') {
         const envFile = await selectedLifecycleEnvFile(deps.instances);
         if (actionId === 'compose.bot.start') {
           await deps.instances.startBot(envFile);
-        } else {
+        } else if (actionId === 'compose.bot.stop') {
           await deps.instances.stopBot(envFile);
+        } else {
+          await deps.instances.restartBot(envFile);
         }
         return deps.instances.instanceState(envFile);
       }

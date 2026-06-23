@@ -7,12 +7,15 @@ import type {
   BotInstanceSettings,
   BotInstanceState,
   BotRuntimeState,
+  BotRuntimeConnectionStatus,
   OperatorConsoleConfig,
   CreateBotInstanceInput,
   ExternalBotState,
   LauncherState,
   ManagedExitState,
-  RemoteAccessSettingsState
+  RemoteAccessSettingsState,
+  RuntimeBridgeStatus,
+  WhatsappConnectionState
 } from './types';
 import {
   DEFAULT_BOT_ENV_FILE,
@@ -67,6 +70,12 @@ interface HealthProbeTarget {
   host: string;
   port: number;
   label: string;
+}
+
+interface RuntimeBridgeTarget {
+  envFile: string;
+  appBaseUrl: string;
+  token: string;
 }
 
 export class OperatorConsoleInstanceService {
@@ -163,27 +172,93 @@ export class OperatorConsoleInstanceService {
     };
   }
 
-  async runtimeBridgeStatus() {
-    const envFile = selectedBotEnvFile(process.env);
-    const envMap = this.readEnvMap(envFile);
-    const baseUrl = envMap.APP_BASE_URL || process.env.APP_BASE_URL || 'http://localhost:3000';
-    const tokenConfigured = Boolean(envMap.BOT_INTERNAL_ADMIN_TOKEN || process.env.BOT_INTERNAL_ADMIN_TOKEN);
-    const url = new URL(baseUrl);
+  async runtimeBridgeStatus(): Promise<RuntimeBridgeStatus> {
+    const target = this.runtimeBridgeTarget();
+    const tokenConfigured = Boolean(target.token);
+    const url = new URL(target.appBaseUrl);
     const healthReachable = await this.healthResponding({
       host: url.hostname === 'localhost' ? '127.0.0.1' : url.hostname,
       port: Number(url.port || 80)
     });
     return {
-      appBaseUrl: baseUrl,
+      appBaseUrl: target.appBaseUrl,
       healthReachable,
       internalAdminToken: tokenConfigured ? 'configured' : 'missing',
       bridgeActionAvailability: healthReachable && tokenConfigured ? 'available' : 'unavailable',
       lastBridgeError: healthReachable ? null : {
         kind: 'runtime_bridge_unavailable',
-        message: `Bot /health is not reachable at ${baseUrl}. Live WhatsApp actions require the running bot service.`
+        message: `Bot /health is not reachable at ${target.appBaseUrl}. Live WhatsApp actions require the running bot service.`
       },
       liveWhatsappActionsAvailable: healthReachable && tokenConfigured
     };
+  }
+
+  async whatsappConnectionStatus(): Promise<WhatsappConnectionState> {
+    const target = this.runtimeBridgeTarget();
+    const [instance, bridge] = await Promise.all([
+      this.instanceState(target.envFile),
+      this.runtimeBridgeStatus()
+    ]);
+    let runtimeStatus: BotRuntimeConnectionStatus | null = null;
+    let runtimeStatusError: WhatsappConnectionState['runtimeStatusError'] = bridge.lastBridgeError;
+    if (bridge.healthReachable) {
+      try {
+        runtimeStatus = await this.fetchRuntimeStatus(target);
+        runtimeStatusError = null;
+      } catch (error) {
+        runtimeStatusError = {
+          kind: 'runtime_status_unavailable',
+          message: error instanceof Error ? error.message : String(error)
+        };
+      }
+    }
+    return {
+      envFile: target.envFile,
+      appBaseUrl: target.appBaseUrl,
+      settings: instance.settings,
+      bot: instance.bot,
+      bridge,
+      runtimeStatus,
+      runtimeStatusError
+    };
+  }
+
+  private runtimeBridgeTarget(): RuntimeBridgeTarget {
+    const envFile = selectedBotEnvFile(process.env);
+    const envMap = this.readEnvMap(envFile);
+    return {
+      envFile,
+      appBaseUrl: envMap.APP_BASE_URL || process.env.APP_BASE_URL || 'http://localhost:3000',
+      token: envMap.BOT_INTERNAL_ADMIN_TOKEN || process.env.BOT_INTERNAL_ADMIN_TOKEN || ''
+    };
+  }
+
+  private async fetchRuntimeStatus(target: RuntimeBridgeTarget): Promise<BotRuntimeConnectionStatus> {
+    const url = new URL('/internal/runtime/status', target.appBaseUrl);
+    const headers: Record<string, string> = {};
+    if (target.token.trim()) {
+      headers['x-wa-bot-admin-token'] = target.token.trim();
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(url, { headers });
+    } catch (error) {
+      throw new Error(`Unable to reach bot runtime status: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
+    const payload = await response.json().catch(() => null) as unknown;
+    if (!response.ok) {
+      throw new Error(
+        isRecord(payload) && typeof payload.error === 'string'
+          ? payload.error
+          : `Bot runtime status returned HTTP ${response.status}.`
+      );
+    }
+    if (!isBotRuntimeConnectionStatus(payload)) {
+      throw new Error('Bot runtime status returned an invalid response.');
+    }
+    return payload;
   }
 
   listEnvFiles(): string[] {
@@ -365,6 +440,27 @@ export class OperatorConsoleInstanceService {
           current.startedAt = null;
         }
       }
+    );
+  }
+
+  async restartBot(envFile: string): Promise<void> {
+    this.assertKnownEnvFile(envFile);
+    const runtime = this.ensureRuntime(envFile);
+    if (runtime.process) {
+      this.appendInstanceLog(envFile, `Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
+      return;
+    }
+
+    const generation = runtime.generation + 1;
+    runtime.generation = generation;
+    runtime.exit = null;
+    runtime.startedAt = new Date().toISOString();
+    this.runManagedProcess(
+      envFile,
+      'docker restart bot',
+      this.composeCommand(envFile, ['restart', 'bot']),
+      this.composeProcessEnv(envFile),
+      generation
     );
   }
 
@@ -729,6 +825,17 @@ function positiveIntegerValue(value: unknown, fallback: number): number {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnectionStatus {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return value.ok === true &&
+    (value.runtime === 'whatsapp-web.js' || value.runtime === 'mock') &&
+    typeof value.whatsappEnabled === 'boolean' &&
+    typeof value.whatsappReady === 'boolean' &&
+    ['starting', 'ready', 'disconnected', 'failed', 'mock'].includes(String(value.state));
 }
 
 export function botHealthProbeTargets(metadata: BotInstanceMetadata): HealthProbeTarget[] {

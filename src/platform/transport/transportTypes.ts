@@ -185,6 +185,7 @@ export interface NormalizedParticipantChangeEvent {
 }
 
 export interface TransportEventHandlers {
+  onPairingCode?(code: string): Promise<void> | void;
   onReady?(botWid: string): Promise<void> | void;
   onDisconnected?(reason: string): Promise<void> | void;
   onMessage?(message: NormalizedMessage): Promise<void> | void;

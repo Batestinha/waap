@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
@@ -37,6 +37,45 @@ describe('WhatsappWebJsAdapter', () => {
       body: '1',
       context: 'private'
     }));
+  });
+
+  it('emits pairing codes to runtime status handlers', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onPairingCode = vi.fn();
+
+    await adapter.start({ onPairingCode });
+    await fake.client.emit('code', 'ABCD1234');
+
+    expect(onPairingCode).toHaveBeenCalledWith('ABCD1234');
+  });
+
+  it('removes stale Chromium profile locks and retries local auth startup once', async () => {
+    const authDir = await mkdtemp(join(tmpdir(), 'wa-auth-'));
+    const profileDir = join(authDir, 'session-retry-bot');
+    await mkdir(profileDir, { recursive: true });
+    await writeFile(join(profileDir, 'SingletonLock'), 'stale');
+    await writeFile(join(profileDir, 'SingletonSocket'), 'stale');
+    const firstClient = new FakeWhatsappClient();
+    firstClient.initializeError = new Error(
+      'The profile appears to be in use by another Chromium process. Chromium has locked the profile.'
+    );
+    const secondClient = new FakeWhatsappClient();
+    const createClient = vi.fn()
+      .mockReturnValueOnce(firstClient)
+      .mockReturnValueOnce(secondClient);
+    const adapter = new WhatsappWebJsAdapter({
+      WA_AUTH_STRATEGY: 'local',
+      WA_LOCAL_AUTH_PATH: authDir,
+      BOT_INSTANCE_ID: 'retry-bot'
+    } as AppConfig, { createClient });
+
+    await adapter.start({});
+
+    await expect(readdir(profileDir)).resolves.not.toContain('SingletonLock');
+    expect(createClient).toHaveBeenCalledTimes(2);
+    expect(firstClient.destroyCalls).toBe(1);
+    expect(secondClient.initializeCalls).toBe(1);
   });
 
   it('normalizes outgoing self messages as sent by the current bot account', async () => {
@@ -423,6 +462,9 @@ class FakeWhatsappClient {
   readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown> }> = [];
   readonly createGroupCalls: Array<{ title: string; participants: string[]; options?: Record<string, unknown> }> = [];
   readonly info = { wid: { _serialized: 'owner@c.us' } };
+  initializeCalls = 0;
+  destroyCalls = 0;
+  initializeError: Error | undefined;
   createGroupResult: unknown = {
     title: 'Created Group',
     gid: { _serialized: 'created-group@g.us' },
@@ -445,9 +487,16 @@ class FakeWhatsappClient {
     await this.listeners.get(event)?.(...args);
   }
 
-  async initialize(): Promise<void> {}
+  async initialize(): Promise<void> {
+    this.initializeCalls += 1;
+    if (this.initializeError) {
+      throw this.initializeError;
+    }
+  }
 
-  async destroy(): Promise<void> {}
+  async destroy(): Promise<void> {
+    this.destroyCalls += 1;
+  }
 
   async sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<unknown> {
     this.sentMessages.push({

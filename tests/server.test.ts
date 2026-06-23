@@ -65,6 +65,68 @@ describe('app server runtime admin actions', () => {
     expect(response.statusCode).toBe(200);
     expect(execute).toHaveBeenCalledWith('account.refreshContacts', {});
   });
+
+  it('reports readiness without exposing the pairing code', async () => {
+    const server = createServer({
+      config: config({ ENABLE_WHATSAPP_RUNTIME: true }),
+      runtimeStatus: () => ({
+        runtime: 'whatsapp-web.js',
+        whatsappEnabled: true,
+        whatsappReady: false,
+        state: 'starting',
+        pairingCode: {
+          code: 'ABCD1234',
+          receivedAt: '2026-06-23T10:00:00.000Z'
+        }
+      })
+    });
+
+    const response = await server.inject({ method: 'GET', url: '/ready' });
+    await server.close();
+
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({
+      ok: false,
+      runtime: 'whatsapp-web.js',
+      state: 'starting'
+    });
+    expect(response.json()).not.toHaveProperty('pairingCode');
+    expect(response.body).not.toContain('ABCD1234');
+  });
+
+  it('exposes pairing code status only on the internal runtime status endpoint', async () => {
+    const server = createServer({
+      config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token', ENABLE_WHATSAPP_RUNTIME: true }),
+      runtimeStatus: () => ({
+        runtime: 'whatsapp-web.js',
+        whatsappEnabled: true,
+        whatsappReady: false,
+        state: 'starting',
+        pairingCode: {
+          code: 'ABCD1234',
+          receivedAt: '2026-06-23T10:00:00.000Z',
+          expiresAt: '2026-06-23T10:03:00.000Z'
+        }
+      })
+    });
+
+    const missingToken = await server.inject({ method: 'GET', url: '/internal/runtime/status' });
+    const ok = await server.inject({
+      method: 'GET',
+      url: '/internal/runtime/status',
+      headers: { 'x-wa-bot-admin-token': 'secret-token' }
+    });
+    await server.close();
+
+    expect(missingToken.statusCode).toBe(401);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({
+      ok: true,
+      pairingCode: {
+        code: 'ABCD1234'
+      }
+    });
+  });
 });
 
 function config(overrides: Partial<AppConfig> = {}): AppConfig {

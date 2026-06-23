@@ -304,6 +304,59 @@ nav {
   min-width: 0;
 }
 
+.connection-grid {
+  margin-top: 14px;
+}
+
+.pairing-code {
+  display: grid;
+  gap: 4px;
+  margin: 14px 0;
+}
+
+.pairing-code span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.pairing-code strong {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 30px;
+  letter-spacing: 0;
+  line-height: 1.15;
+}
+
+.pairing-code.empty strong {
+  color: var(--muted);
+}
+
+.detail-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.detail-list div {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.detail-list dt {
+  color: var(--muted);
+  font-weight: 800;
+}
+
+.detail-list dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .meta-row,
 .action-grid {
   display: flex;

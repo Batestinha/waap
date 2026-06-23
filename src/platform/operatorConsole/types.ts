@@ -98,6 +98,44 @@ export interface LauncherState {
   };
 }
 
+export interface RuntimeBridgeStatus {
+  appBaseUrl: string;
+  healthReachable: boolean;
+  internalAdminToken: 'configured' | 'missing';
+  bridgeActionAvailability: 'available' | 'unavailable';
+  lastBridgeError: { kind: string; message: string } | null;
+  liveWhatsappActionsAvailable: boolean;
+}
+
+export interface RuntimePairingCodeStatus {
+  code: string;
+  receivedAt: string;
+  expiresAt?: string | undefined;
+}
+
+export interface BotRuntimeConnectionStatus {
+  ok: boolean;
+  runtime: 'whatsapp-web.js' | 'mock';
+  whatsappEnabled: boolean;
+  whatsappReady: boolean;
+  state: 'starting' | 'ready' | 'disconnected' | 'failed' | 'mock';
+  botWid?: string | undefined;
+  pairingCode?: RuntimePairingCodeStatus | undefined;
+  lastReadyAt?: string | undefined;
+  lastDisconnectedAt?: string | undefined;
+  lastError?: string | undefined;
+}
+
+export interface WhatsappConnectionState {
+  envFile: string;
+  appBaseUrl: string;
+  settings: BotInstanceSettings;
+  bot: BotRuntimeState;
+  bridge: RuntimeBridgeStatus;
+  runtimeStatus: BotRuntimeConnectionStatus | null;
+  runtimeStatusError: { kind: string; message: string } | null;
+}
+
 export interface RemoteAccessConfigView {
   host: string;
   port: number;

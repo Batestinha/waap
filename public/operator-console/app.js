@@ -352,9 +352,20 @@ async function renderBootstrapRecovery() {
 }
 
 async function renderWhatsAppConnection() {
-  await renderControlDomain('whatsapp-connection', {
-    intro: 'WhatsApp runtime controls are stored in BotInstanceConfig and take effect after restarting the bot service.'
-  });
+  const [data, connection] = await Promise.all([
+    api('/api/v1/operator-console/controls'),
+    api('/api/v1/whatsapp-connection').catch((error) => ({ error: error.message })),
+    loadCatalog()
+  ]);
+  const rows = data.controls.filter((entry) => entry.descriptor.domain === 'whatsapp-connection');
+  const sections = unique(rows.map((row) => row.descriptor.section));
+  nodes.content.innerHTML = `
+    ${whatsappConnectionStatusPanel(connection)}
+    ${restartBanner(rows)}
+    ${sections.map((section) => panel(section, controlSection(rows.filter((row) => row.descriptor.section === section)))).join('')}
+  `;
+  wireWhatsAppConnectionActions();
+  wireControlForms();
 }
 
 async function renderRuntimePolicy() {
@@ -415,6 +426,122 @@ async function renderControlDomain(domain, options = {}) {
     ${options.includeRawWarning ? panel('Advanced Raw Env Editor', '<p class="warning">Raw env editing is for break-glass recovery only. Review diff, keep a backup, redact secrets, and restart affected Compose services.</p>') : ''}
   `;
   wireControlForms();
+}
+
+function whatsappConnectionStatusPanel(connection) {
+  if (!connection || connection.error) {
+    return panel('Connection Status', `
+      <p>${statusPill('Unavailable', 'danger')}</p>
+      <p class="muted">${escapeHtml(connection?.error || 'Unable to load WhatsApp connection status.')}</p>
+      <div class="actions">
+        <button type="button" data-whatsapp-action="refresh">Refresh</button>
+      </div>
+    `);
+  }
+  const runtime = connection.runtimeStatus;
+  const bridge = connection.bridge || {};
+  const settings = connection.settings || {};
+  const bot = connection.bot || {};
+  const botState = bot.running ? 'Running' : 'Stopped';
+  const whatsappState = runtime?.whatsappReady
+    ? 'Ready'
+    : runtime?.state ? titleCase(runtime.state) : 'Unknown';
+  return panel('Connection Status', `
+    <div class="grid cols-3">
+      ${metric('Bot service', botState, connection.envFile || 'selected config')}
+      ${metric('Runtime', runtime?.runtime || (settings.enableWhatsappRuntime ? 'whatsapp-web.js' : 'mock'), bridge.appBaseUrl || connection.appBaseUrl || '')}
+      ${metric('WhatsApp', whatsappState, runtime?.botWid || runtime?.lastError || 'not bound')}
+    </div>
+    <div class="grid cols-2 connection-grid">
+      <div class="mini-card">
+        <h3>Pairing</h3>
+        <div class="meta-row">
+          ${statusPill(settings.waLinkMethod === 'qr' ? 'QR' : 'Pairing code', settings.waLinkMethod === 'pairing_code' ? 'ok' : '')}
+          ${statusPill(settings.enableWhatsappRuntime ? 'Runtime enabled' : 'Runtime disabled', settings.enableWhatsappRuntime ? 'ok' : 'warn')}
+          ${statusPill(bridge.healthReachable ? 'HTTP reachable' : 'HTTP unavailable', bridge.healthReachable ? 'ok' : 'danger')}
+        </div>
+        ${pairingCodeBlock(runtime)}
+        <dl class="detail-list">
+          <div><dt>Phone</dt><dd>${escapeHtml(settings.waPairingPhoneNumber || 'not configured')}</dd></div>
+          <div><dt>Received</dt><dd>${escapeHtml(formatDateTime(runtime?.pairingCode?.receivedAt))}</dd></div>
+          <div><dt>Expires</dt><dd>${escapeHtml(formatDateTime(runtime?.pairingCode?.expiresAt))}</dd></div>
+        </dl>
+      </div>
+      <div class="mini-card">
+        <h3>Runtime</h3>
+        <div class="meta-row">
+          ${statusPill(runtime?.state || 'unknown', runtime?.whatsappReady ? 'ok' : runtime?.state === 'failed' ? 'danger' : 'warn')}
+          ${statusPill(bridge.internalAdminToken === 'configured' ? 'Internal token configured' : 'Internal token missing', bridge.internalAdminToken === 'configured' ? 'ok' : 'warn')}
+        </div>
+        ${connection.runtimeStatusError ? `<pre class="compact-pre">${escapeHtml(connection.runtimeStatusError.message)}</pre>` : ''}
+        <div class="actions">
+          <button type="button" data-whatsapp-action="refresh">Refresh</button>
+          <button type="button" data-whatsapp-action="compose.bot.start" class="primary">Start bot</button>
+          <button type="button" data-whatsapp-action="compose.bot.restart">Restart bot</button>
+        </div>
+      </div>
+    </div>
+  `);
+}
+
+function pairingCodeBlock(runtime) {
+  const code = runtime?.pairingCode?.code;
+  if (!code) {
+    return `<div class="pairing-code empty">
+      <span>${escapeHtml(runtime?.whatsappReady ? 'Linked' : 'No current code')}</span>
+      <strong>${escapeHtml(runtime?.whatsappReady ? 'Ready' : '---- ----')}</strong>
+    </div>`;
+  }
+  return `<div class="pairing-code">
+    <span>One-time pairing code</span>
+    <strong>${escapeHtml(formatPairingCode(code))}</strong>
+  </div>`;
+}
+
+function wireWhatsAppConnectionActions() {
+  for (const button of nodes.content.querySelectorAll('[data-whatsapp-action]')) {
+    button.addEventListener('click', async () => {
+      const actionId = button.dataset.whatsappAction;
+      if (actionId === 'refresh') {
+        await renderWhatsAppConnection();
+        return;
+      }
+      await runWhatsAppConnectionAction(button, actionId);
+    });
+  }
+}
+
+async function runWhatsAppConnectionAction(button, actionId) {
+  const action = catalogCache?.actions?.find((candidate) => candidate.id === actionId);
+  if (!action) return;
+  if (action.dangerous && !confirm(`Run ${action.label}?`)) return;
+  button.disabled = true;
+  try {
+    const body = action.dangerous ? { confirm: true } : {};
+    await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, { method: 'POST', body });
+    toast(`${action.label} requested.`);
+    await delay(1200);
+    await renderWhatsAppConnection();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function formatPairingCode(code) {
+  return String(code).replace(/\s+/g, '').replace(/(.{4})/g, '$1 ').trim();
+}
+
+function formatDateTime(value) {
+  if (!value) return 'n/a';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+}
+
+function titleCase(value) {
+  return String(value || '').replace(/[_-]/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function controlSection(rows, options = {}) {

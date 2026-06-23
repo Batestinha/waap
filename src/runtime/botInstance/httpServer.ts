@@ -11,14 +11,65 @@ export interface RuntimeAdminActionRegistry {
   execute(actionId: string, body: unknown): Promise<unknown>;
 }
 
-export function createServer(input: { config: AppConfig; runtimeActions?: RuntimeAdminActionRegistry | undefined }) {
+export type RuntimeKind = 'whatsapp-web.js' | 'mock';
+export type RuntimeReadinessState = 'starting' | 'ready' | 'disconnected' | 'failed' | 'mock';
+
+export interface RuntimeStatus {
+  runtime: RuntimeKind;
+  whatsappEnabled: boolean;
+  whatsappReady: boolean;
+  state: RuntimeReadinessState;
+  botWid?: string | undefined;
+  pairingCode?: RuntimePairingCodeStatus | undefined;
+  lastReadyAt?: string | undefined;
+  lastDisconnectedAt?: string | undefined;
+  lastError?: string | undefined;
+}
+
+export interface RuntimePairingCodeStatus {
+  code: string;
+  receivedAt: string;
+  expiresAt?: string | undefined;
+}
+
+export function createServer(input: {
+  config: AppConfig;
+  runtimeActions?: RuntimeAdminActionRegistry | undefined;
+  runtimeStatus?: (() => RuntimeStatus) | undefined;
+}) {
   const server = fastify({ logger: false });
   void server.register(cors);
 
   server.get('/health', async () => ({
     ok: true,
-    runtime: input.config.ENABLE_WHATSAPP_RUNTIME ? 'whatsapp-web.js' : 'mock'
+    runtime: runtimeKind(input.config)
   }));
+
+  server.get('/ready', async (_request, reply) => {
+    const status = input.runtimeStatus?.() ?? defaultRuntimeStatus(input.config);
+    const ok = !status.whatsappEnabled || status.whatsappReady;
+    const { pairingCode: _pairingCode, ...publicStatus } = status;
+    return reply.code(ok ? 200 : 503).send({
+      ok,
+      ...publicStatus
+    });
+  });
+
+  server.get('/internal/runtime/status', async (request) => {
+    assertInternalAdminRequest(request, input.config);
+    return {
+      ok: true,
+      ...(input.runtimeStatus?.() ?? defaultRuntimeStatus(input.config))
+    };
+  });
+
+  server.get('/internal/whatsapp/connection', async (request) => {
+    assertInternalAdminRequest(request, input.config);
+    return {
+      ok: true,
+      ...(input.runtimeStatus?.() ?? defaultRuntimeStatus(input.config))
+    };
+  });
 
   server.post('/internal/admin/actions/:actionId', async (request, reply) => {
     assertInternalAdminRequest(request, input.config);
@@ -34,6 +85,20 @@ export function createServer(input: { config: AppConfig; runtimeActions?: Runtim
   });
 
   return server;
+}
+
+function defaultRuntimeStatus(config: AppConfig): RuntimeStatus {
+  const whatsappEnabled = config.ENABLE_WHATSAPP_RUNTIME;
+  return {
+    runtime: runtimeKind(config),
+    whatsappEnabled,
+    whatsappReady: !whatsappEnabled,
+    state: whatsappEnabled ? 'starting' : 'mock'
+  };
+}
+
+function runtimeKind(config: AppConfig): RuntimeKind {
+  return config.ENABLE_WHATSAPP_RUNTIME ? 'whatsapp-web.js' : 'mock';
 }
 
 function assertInternalAdminRequest(request: FastifyRequest, config: AppConfig): void {

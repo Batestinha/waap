@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
+import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './chromiumProfileLock';
 import { createWhatsappClient } from './clientFactory';
 import { normalizeWhatsAppMessage } from './normalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
@@ -55,6 +56,7 @@ const DEFAULT_MESSAGE_CACHE_LIMIT = 500;
 
 interface WhatsappWebJsAdapterOptions {
   messageCacheLimit?: number | undefined;
+  createClient?: ((config: AppConfig) => WhatsappClientLike) | undefined;
 }
 
 export class WhatsappWebJsAdapter implements TransportAdapter {
@@ -63,34 +65,48 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private readonly messageCache = new Map<string, any>();
   private pollCharacterLimits: PollCharacterLimits | undefined;
   private readonly messageCacheLimit: number;
+  private readonly createClient: (config: AppConfig) => WhatsappClientLike;
 
   constructor(
     private readonly config: AppConfig,
     options: WhatsappWebJsAdapterOptions = {}
   ) {
     this.messageCacheLimit = normalizeMessageCacheLimit(options.messageCacheLimit);
+    this.createClient = options.createClient ?? ((config) => createWhatsappClient(config) as WhatsappClientLike);
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
     this.handlers = handlers;
-    this.client = createWhatsappClient(this.config) as WhatsappClientLike;
+    this.client = this.createRegisteredClient();
+    await this.initializeClientWithRetry();
+  }
 
-    this.client.on('qr', (qr: string) => {
+  private createRegisteredClient(): WhatsappClientLike {
+    const client = this.createClient(this.config);
+    this.registerClientEventHandlers(client);
+    return client;
+  }
+
+  private registerClientEventHandlers(client: WhatsappClientLike): void {
+    client.on('qr', (qr: string) => {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const qrcode = require('qrcode-terminal') as { generate(value: string, options?: Record<string, unknown>): void };
       qrcode.generate(qr, { small: true });
       logger.info('WhatsApp QR received. Scan it with the dedicated bot account.');
     });
 
-    this.client.on('code', (code: string) => {
-      logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated bot account linked-devices screen.');
+    client.on('code', (code: string) => {
+      return this.runEventHandler('code', async () => {
+        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated bot account linked-devices screen.');
+        await this.handlers.onPairingCode?.(code);
+      });
     });
 
-    this.client.on('authenticated', () => {
+    client.on('authenticated', () => {
       logger.info('WhatsApp client authenticated');
     });
 
-    this.client.on('ready', () => {
+    client.on('ready', () => {
       return this.runEventHandler('ready', async () => {
         const botWid = await this.getCurrentBotWid();
         logger.info({ botWid }, 'WhatsApp client ready');
@@ -98,14 +114,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       });
     });
 
-    this.client.on('disconnected', (reason: string) => {
+    client.on('disconnected', (reason: string) => {
       return this.runEventHandler('disconnected', async () => {
         logger.warn({ reason }, 'WhatsApp client disconnected');
         await this.handlers.onDisconnected?.(reason);
       });
     });
 
-    this.client.on('message', (message: any) => {
+    client.on('message', (message: any) => {
       return this.runEventHandler('message', async () => {
         const normalized = await this.normalizeMessage(message);
         this.cacheMessage(normalized.id, message);
@@ -113,7 +129,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       });
     });
 
-    this.client.on('message_create', (message: any) => {
+    client.on('message_create', (message: any) => {
       return this.runEventHandler('message_create', async () => {
         const normalized = await this.normalizeMessage(message);
         this.cacheMessage(normalized.id, message);
@@ -123,7 +139,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       });
     });
 
-    this.client.on('vote_update', (vote: any) => {
+    client.on('vote_update', (vote: any) => {
       return this.runEventHandler('vote_update', async () => {
         const normalizedVote = normalizePollVote(vote);
         if (normalizedVote) {
@@ -133,7 +149,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     });
 
     for (const eventName of ['group_join', 'group_leave', 'group_admin_changed', 'group_membership_request']) {
-      this.client.on(eventName, (event: any) => {
+      client.on(eventName, (event: any) => {
         return this.runEventHandler(eventName, async () => {
           const normalized = normalizeParticipantChangeEvent(eventName, event);
           if (!normalized) {
@@ -144,8 +160,51 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         });
       });
     }
+  }
 
-    await this.client.initialize();
+  private async initializeClientWithRetry(): Promise<void> {
+    try {
+      await this.requireClient().initialize();
+      return;
+    } catch (error) {
+      if (!this.shouldRetryAfterStaleProfileLock(error)) {
+        throw error;
+      }
+
+      const cleanup = await cleanupStaleChromiumProfileLocks(this.config);
+      if (cleanup.skippedReason) {
+        logger.warn({
+          error: describeError(error),
+          profileDir: cleanup.profileDir,
+          activeProcessPids: cleanup.activeProcessPids,
+          skippedReason: cleanup.skippedReason
+        }, 'Skipping Chromium profile lock cleanup');
+        throw error;
+      }
+
+      logger.warn({
+        error: describeError(error),
+        profileDir: cleanup.profileDir,
+        removedFiles: cleanup.removedFiles
+      }, 'Removed stale Chromium profile locks; retrying WhatsApp initialization');
+      await this.destroyFailedClientBeforeRetry();
+      this.client = this.createRegisteredClient();
+      await this.requireClient().initialize();
+    }
+  }
+
+  private shouldRetryAfterStaleProfileLock(error: unknown): boolean {
+    return this.config.WA_AUTH_STRATEGY === 'local' && isChromiumProfileLockError(error);
+  }
+
+  private async destroyFailedClientBeforeRetry(): Promise<void> {
+    try {
+      await this.client?.destroy();
+    } catch (error) {
+      logger.debug({ error }, 'Unable to destroy failed WhatsApp client before retry');
+    } finally {
+      this.client = undefined;
+    }
   }
 
   async stop(): Promise<void> {
@@ -953,4 +1012,15 @@ function normalizeMessageCacheLimit(value: number | undefined): number {
     return DEFAULT_MESSAGE_CACHE_LIMIT;
   }
   return Math.floor(requested);
+}
+
+function describeError(error: unknown): Record<string, unknown> {
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: error.message,
+      stack: error.stack
+    };
+  }
+  return { message: String(error) };
 }
