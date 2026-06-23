@@ -65,6 +65,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       reply.code(401).send({ error: 'Authentication required.' });
     }
   });
+  server.addHook('onSend', async (request, reply, payload) => {
+    if (request.url.startsWith('/api/')) {
+      reply.header('Cache-Control', 'no-store');
+    }
+    return payload;
+  });
 
   server.setErrorHandler((error: FastifyError, _request, reply) => {
     const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : 400;

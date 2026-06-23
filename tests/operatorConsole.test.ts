@@ -273,6 +273,7 @@ describe('operator console', () => {
     await server.close();
 
     expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
     expect(response.json()).toMatchObject({
       runtimeStatus: {
         pairingCode: {
@@ -323,6 +324,7 @@ describe('operator console', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
     expect(app).toContain('/api/v1/whatsapp-connection');
+    expect(app).toContain("cache: 'no-store'");
     expect(app).toContain('One-time pairing code');
     expect(app).toContain('data-whatsapp-action="start-pairing"');
     expect(app).toContain('Start pairing');

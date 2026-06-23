@@ -2641,6 +2641,7 @@ function formatCell(value) {
 async function api(path, options = {}) {
   const response = await fetch(path, {
     method: options.method || 'GET',
+    cache: 'no-store',
     headers: {
       ...(options.body ? { 'content-type': 'application/json' } : {})
     },
