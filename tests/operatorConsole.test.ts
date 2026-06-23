@@ -304,13 +304,13 @@ describe('operator console', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260612-boot-start' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260623-whatsapp-pairing' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260612-boot-start');
+    expect(html.body).toContain('/app.js?v=20260623-whatsapp-pairing');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
