@@ -1,16 +1,13 @@
 import type { OperatorConsoleConfig, RemoteAccessConfigView } from './types';
 import { assertAllowedBind } from './config';
-import { parseBoolean, parsePort } from './envFile';
+import { parsePort } from './envFile';
 
 export const REMOTE_ACCESS_ENV_KEYS = [
   'OPERATOR_CONSOLE_HOST',
   'OPERATOR_CONSOLE_PORT',
   'OPERATOR_CONSOLE_PUBLIC_ORIGIN',
-  'OPERATOR_CONSOLE_REMOTE_ENABLED',
-  'OPERATOR_CONSOLE_AUTH_REQUIRED',
   'OPERATOR_CONSOLE_ADMIN_TOKEN',
   'OPERATOR_CONSOLE_ALLOWED_ORIGINS',
-  'OPERATOR_CONSOLE_OPEN_BROWSER',
   'OPERATOR_CONSOLE_ALLOW_BROAD_BIND'
 ] as const;
 
@@ -30,7 +27,6 @@ export function remoteAccessViewFromConfig(config: OperatorConsoleConfig): Remot
     adminTokenConfigured: Boolean(config.adminToken),
     allowedOrigins: allowedOrigins.join(', '),
     effectiveAllowedOrigins: config.allowedOrigins,
-    openBrowser: config.openBrowser,
     allowBroadBind: config.allowBroadBind,
     startOnBoot: config.startOnBoot
   };
@@ -45,13 +41,12 @@ export function remoteAccessViewFromEnvMap(envMap: Record<string, string>, start
     host,
     port,
     publicOrigin,
-    remoteEnabled: parseBoolean(envMap.OPERATOR_CONSOLE_REMOTE_ENABLED, false),
-    requireAuth: parseBoolean(envMap.OPERATOR_CONSOLE_AUTH_REQUIRED, true),
+    remoteEnabled: true,
+    requireAuth: true,
     adminTokenConfigured: Boolean(envMap.OPERATOR_CONSOLE_ADMIN_TOKEN?.trim()),
     allowedOrigins,
     effectiveAllowedOrigins: unique([publicOrigin, ...originsFromList(allowedOrigins)]),
-    openBrowser: parseBoolean(envMap.OPERATOR_CONSOLE_OPEN_BROWSER, true),
-    allowBroadBind: parseBoolean(envMap.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false),
+    allowBroadBind: booleanValue(envMap.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false),
     startOnBoot
   };
 }
@@ -76,17 +71,16 @@ export function normalizeRemoteAccessSettings(
     throw new Error('A valid OPERATOR_CONSOLE_PORT is required.');
   }
 
-  const remoteEnabled = booleanValue(value.operatorConsoleRemoteEnabled, current.remoteEnabled);
-  const requireAuth = booleanValue(value.operatorConsoleAuthRequired, current.requireAuth);
+  const remoteEnabled = true;
+  const requireAuth = true;
   const allowBroadBind = booleanValue(value.operatorConsoleAllowBroadBind, current.allowBroadBind);
-  assertAllowedBind({ host, remoteEnabled, allowBroadBind });
+  assertAllowedBind({ host, allowBroadBind });
 
   const publicOrigin = normalizeOrigin(
     stringValue(value.operatorConsolePublicOrigin, '').trim() || defaultPublicOrigin(host, port),
     'OPERATOR_CONSOLE_PUBLIC_ORIGIN'
   );
   const allowedOrigins = normalizeOriginsList(stringValue(value.operatorConsoleAllowedOrigins, current.allowedOrigins));
-  const openBrowser = booleanValue(value.operatorConsoleOpenBrowser, current.openBrowser);
   const startOnBoot = booleanValue(value.operatorConsoleStartOnBoot, current.startOnBoot);
 
   const existingToken = currentEnvMap.OPERATOR_CONSOLE_ADMIN_TOKEN?.trim() || '';
@@ -107,7 +101,6 @@ export function normalizeRemoteAccessSettings(
       adminTokenConfigured: Boolean(nextToken),
       allowedOrigins,
       effectiveAllowedOrigins: unique([publicOrigin, ...originsFromList(allowedOrigins)]),
-      openBrowser,
       allowBroadBind,
       startOnBoot
     },
@@ -122,10 +115,7 @@ export function remoteAccessSettingsToEnvUpdates(
     OPERATOR_CONSOLE_HOST: normalized.settings.host,
     OPERATOR_CONSOLE_PORT: String(normalized.settings.port),
     OPERATOR_CONSOLE_PUBLIC_ORIGIN: normalized.settings.publicOrigin,
-    OPERATOR_CONSOLE_REMOTE_ENABLED: String(normalized.settings.remoteEnabled),
-    OPERATOR_CONSOLE_AUTH_REQUIRED: String(normalized.settings.requireAuth),
     OPERATOR_CONSOLE_ALLOWED_ORIGINS: normalized.settings.allowedOrigins,
-    OPERATOR_CONSOLE_OPEN_BROWSER: String(normalized.settings.openBrowser),
     OPERATOR_CONSOLE_ALLOW_BROAD_BIND: String(normalized.settings.allowBroadBind)
   };
   if (normalized.adminTokenUpdate !== undefined) {
@@ -146,7 +136,6 @@ export function remoteAccessRestartRequired(
     effective.requireAuth !== saved.requireAuth ||
     effective.adminTokenConfigured !== saved.adminTokenConfigured ||
     effective.allowedOrigins !== saved.allowedOrigins ||
-    effective.openBrowser !== saved.openBrowser ||
     effective.allowBroadBind !== saved.allowBroadBind
   );
 }

@@ -305,14 +305,10 @@ export class TailscaleAccessService {
 
     writeEnvFile(envPath, sourceText, {
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: publicOrigin,
-      OPERATOR_CONSOLE_REMOTE_ENABLED: 'true',
-      OPERATOR_CONSOLE_AUTH_REQUIRED: 'true',
       OPERATOR_CONSOLE_ALLOWED_ORIGINS: allowedOrigins
     }, REMOTE_ACCESS_ENV_KEYS);
 
     this.config.publicOrigin = publicOrigin;
-    this.config.remoteEnabled = true;
-    this.config.requireAuth = true;
     this.config.allowedOrigins = unique([...this.config.allowedOrigins, publicOrigin]);
   }
 

@@ -8,13 +8,10 @@ const operatorConsoleEnvSchema = z.object({
   OPERATOR_CONSOLE_HOST: z.string().optional(),
   OPERATOR_CONSOLE_PORT: z.string().optional(),
   OPERATOR_CONSOLE_PUBLIC_ORIGIN: z.string().optional(),
-  OPERATOR_CONSOLE_REMOTE_ENABLED: z.string().optional(),
-  OPERATOR_CONSOLE_AUTH_REQUIRED: z.string().optional(),
   OPERATOR_CONSOLE_ADMIN_TOKEN: z.string().optional(),
   OPERATOR_CONSOLE_SESSION_SECRET: z.string().optional(),
   OPERATOR_CONSOLE_ALLOWED_ORIGINS: z.string().optional(),
   OPERATOR_CONSOLE_ALLOW_BROAD_BIND: z.string().optional(),
-  OPERATOR_CONSOLE_OPEN_BROWSER: z.string().optional(),
   OPERATOR_CONSOLE_MAX_BODY_BYTES: z.string().optional(),
   OPERATOR_CONSOLE_LOG_LIMIT: z.string().optional(),
   OPERATOR_CONSOLE_GRACEFUL_STOP_MS: z.string().optional(),
@@ -30,31 +27,28 @@ export function loadOperatorConsoleConfig(input: {
   const env = operatorConsoleEnvSchema.parse(rawEnv);
   const host = env.OPERATOR_CONSOLE_HOST || '127.0.0.1';
   const port = parsePort(env.OPERATOR_CONSOLE_PORT, 3100);
-  const remoteEnabled = parseBoolean(env.OPERATOR_CONSOLE_REMOTE_ENABLED, false);
   const allowBroadBind = parseBoolean(env.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false);
-  assertAllowedBind({ host, remoteEnabled, allowBroadBind });
+  assertAllowedBind({ host, allowBroadBind });
 
   const publicOrigin = env.OPERATOR_CONSOLE_PUBLIC_ORIGIN || `http://${hostForUrl(host)}:${port}`;
   const allowedOrigins = unique([
     publicOrigin,
     ...(env.OPERATOR_CONSOLE_ALLOWED_ORIGINS || '').split(',').map((entry) => entry.trim()).filter(Boolean)
   ]);
-  const requireAuth = parseBoolean(env.OPERATOR_CONSOLE_AUTH_REQUIRED, true);
   const adminToken = env.OPERATOR_CONSOLE_ADMIN_TOKEN?.trim() || undefined;
-  if (remoteEnabled && requireAuth && !adminToken) {
-    throw new Error('OPERATOR_CONSOLE_ADMIN_TOKEN is required when OPERATOR_CONSOLE_REMOTE_ENABLED=true.');
+  if (!isLoopbackHost(host) && !adminToken) {
+    throw new Error('OPERATOR_CONSOLE_ADMIN_TOKEN is required when binding operator console outside loopback.');
   }
 
   return {
     host,
     port,
     publicOrigin,
-    remoteEnabled,
-    requireAuth,
+    remoteEnabled: true,
+    requireAuth: true,
     adminToken,
     sessionSecret: env.OPERATOR_CONSOLE_SESSION_SECRET?.trim() || randomBytes(32).toString('base64url'),
     allowedOrigins,
-    openBrowser: parseBoolean(env.OPERATOR_CONSOLE_OPEN_BROWSER, process.env.NO_OPEN !== '1'),
     allowBroadBind,
     startOnBoot: true,
     maxBodyBytes: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_MAX_BODY_BYTES, 64 * 1024),
@@ -81,16 +75,10 @@ export function isBroadHost(host: string): boolean {
 
 export function assertAllowedBind(input: {
   host: string;
-  remoteEnabled: boolean;
   allowBroadBind?: boolean | undefined;
 }): void {
   if (isLoopbackHost(input.host)) {
     return;
-  }
-  if (!input.remoteEnabled) {
-    throw new Error(
-      `Refusing to bind operator console to ${input.host}. Set OPERATOR_CONSOLE_REMOTE_ENABLED=true for private remote access.`
-    );
   }
   const allowBroadBind = input.allowBroadBind ?? parseBoolean(process.env.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false);
   if (isBroadHost(input.host) && !allowBroadBind) {

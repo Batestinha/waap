@@ -4,6 +4,13 @@ let dynamicPluginPages = [];
 let actions = [];
 let catalogCache = null;
 const WHATSAPP_CONNECTION_REFRESH_MS = 3000;
+const PAGE_REFRESH_INTERVALS_MS = {
+  overview: 15000,
+  database: 30000,
+  'container-runtime': 10000,
+  'runtime-bridge': 5000,
+  'audit-ops': 20000
+};
 
 const state = {
   page: 'overview',
@@ -14,7 +21,8 @@ const state = {
   pluginSettingsScopeId: null,
   groupsActionResult: '{}',
   languageLastResult: null,
-  whatsappConnectionRefreshTimer: null
+  whatsappConnectionRefreshTimer: null,
+  pageRefreshTimer: null
 };
 
 const nodes = {
@@ -159,6 +167,7 @@ async function logout() {
 
 async function loadPage() {
   clearWhatsAppConnectionRefresh();
+  clearPageAutoRefresh();
   syncNav();
   if (pages.length === 0) {
     await loadManifest();
@@ -170,6 +179,7 @@ async function loadPage() {
   nodes.subtitle.textContent = descriptor?.description || '';
   nodes.content.innerHTML = '<div class="panel muted">Loading...</div>';
 
+  let rendered = false;
   try {
     if (page === 'overview') await renderOverview();
     else if (page === 'database') await renderDatabase();
@@ -203,6 +213,7 @@ async function loadPage() {
     else if (page === 'commands') await renderCommands();
     else if (page === 'chat') await renderChat();
     else await renderGenericPage(descriptor);
+    rendered = true;
   } catch (error) {
     if (error.status === 401) {
       nodes.loginPanel.classList.remove('hidden');
@@ -210,6 +221,9 @@ async function loadPage() {
       return;
     }
     nodes.content.innerHTML = panel('Error', `<p class="muted">${escapeHtml(error.message)}</p>`);
+  }
+  if (rendered) {
+    schedulePageAutoRefresh(page);
   }
 }
 
@@ -396,6 +410,40 @@ function clearWhatsAppConnectionRefresh() {
   if (!state.whatsappConnectionRefreshTimer) return;
   clearTimeout(state.whatsappConnectionRefreshTimer);
   state.whatsappConnectionRefreshTimer = null;
+}
+
+function clearPageAutoRefresh() {
+  if (!state.pageRefreshTimer) return;
+  clearTimeout(state.pageRefreshTimer);
+  state.pageRefreshTimer = null;
+}
+
+function schedulePageAutoRefresh(page) {
+  clearPageAutoRefresh();
+  const interval = PAGE_REFRESH_INTERVALS_MS[page];
+  if (!interval) return;
+  state.pageRefreshTimer = setTimeout(() => {
+    if (state.page !== page) return;
+    if (shouldDeferPageAutoRefresh()) {
+      schedulePageAutoRefresh(page);
+      return;
+    }
+    void loadPage();
+  }, interval);
+}
+
+function shouldDeferPageAutoRefresh() {
+  const active = document.activeElement;
+  if (active && nodes.content.contains(active) && active.matches('input, select, textarea, button')) {
+    return true;
+  }
+  for (const form of nodes.content.querySelectorAll('.control-field')) {
+    const descriptor = catalogControlDescriptorFromForm(form);
+    if (descriptor && controlFormSignature(descriptor, form) !== form.dataset.lastSavedValue) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function scheduleWhatsAppConnectionRefresh(connection) {
@@ -700,10 +748,10 @@ function controlSection(rows, options = {}) {
 
 function controlField(entry, options = {}) {
   const descriptor = entry.descriptor;
-  const value = entry.effectiveValue;
-  const input = controlInput(descriptor, value);
+  const input = controlInput(entry);
   const source = `${entry.source}${entry.redacted ? ' / redacted' : ''}`;
   const manualSave = controlRequiresManualSave(descriptor);
+  const warnings = controlValidationMessages(entry);
   return `
     <form class="control-field" data-control-id="${escapeAttr(descriptor.id)}"${options.scopeId ? ` data-scope-id="${escapeAttr(options.scopeId)}"` : ''}>
       <div>
@@ -722,33 +770,91 @@ function controlField(entry, options = {}) {
         ${manualSave ? `<button type="submit" class="primary" ${descriptor.configurable ? '' : 'disabled'}>Apply</button>` : ''}
         <span class="control-save-status muted" aria-live="polite">${descriptor.configurable ? 'Auto-save' : 'Read only'}</span>
       </div>
+      <div class="control-validation danger-text span-all" aria-live="polite">${warnings.map((warning) => `<p>${escapeHtml(warning)}</p>`).join('')}</div>
     </form>
   `;
 }
 
-function controlInput(descriptor, value) {
+function controlInput(entry) {
+  const descriptor = entry.descriptor;
+  const value = entry.effectiveValue;
   const name = 'value';
   const widget = descriptor.ui?.widget;
   if (descriptor.sensitivity?.sensitive || widget === 'secret') {
+    const configured = Boolean(value?.configured);
     return `
-      <p>${statusPill(value?.configured ? 'configured' : 'not configured', value?.configured ? 'ok' : 'warn')}</p>
-      <input name="${name}" type="password" placeholder="Replace value">
-      <label class="check"><input name="clear" type="checkbox">Clear</label>
+      <div class="control-current">
+        <span>Current value</span>
+        <input type="password" readonly aria-label="Current ${escapeAttr(descriptor.label)}" value="${configured ? 'configured secret' : ''}" placeholder="${configured ? 'Configured' : 'Not configured'}">
+        <small>${escapeHtml(configured ? 'Stored secrets are intentionally not revealable. Enter a replacement below.' : 'No value is configured.')}</small>
+      </div>
+      <label>New value
+        <div class="secret-input-row">
+          <input name="${name}" type="password" autocomplete="new-password" placeholder="${configured ? 'Replace value' : 'Set value'}" data-secret-input>
+          <button type="button" class="compact-button" data-secret-toggle aria-label="Show new value" title="Show new value">${secretToggleIcon(false)}</button>
+        </div>
+      </label>
+      <label class="check"><input name="clear" type="checkbox">Clear saved value</label>
     `;
   }
   if (descriptor.schema.type === 'boolean' || widget === 'toggle') {
-    return `<label class="check"><input name="${name}" type="checkbox" ${value ? 'checked' : ''}>Enabled</label>`;
+    return `
+      <div class="control-current">
+        <span>Current value</span>
+        <label class="check readonly-check"><input type="checkbox" disabled ${value ? 'checked' : ''}>${value ? 'Enabled' : 'Disabled'}</label>
+      </div>
+      <label class="check"><input name="${name}" type="checkbox" ${value ? 'checked' : ''}>New value</label>
+    `;
   }
   if (descriptor.schema.type === 'enum') {
-    return `<select name="${name}">${(descriptor.schema.enum || []).map((option) => `<option value="${escapeAttr(option.value)}" ${option.value === value ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select>`;
+    return `
+      ${currentValueField(descriptor, value)}
+      <label>New value<select name="${name}">${(descriptor.schema.enum || []).map((option) => `<option value="${escapeAttr(option.value)}" ${option.value === value ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select></label>
+    `;
   }
   if (descriptor.schema.type === 'number') {
-    return `<input name="${name}" type="number" min="${escapeAttr(descriptor.schema.min ?? '')}" max="${escapeAttr(descriptor.schema.max ?? '')}" value="${escapeAttr(value ?? '')}">`;
+    return `
+      ${currentValueField(descriptor, value)}
+      <label>New value<input name="${name}" type="number" min="${escapeAttr(descriptor.schema.min ?? '')}" max="${escapeAttr(descriptor.schema.max ?? '')}" value="${escapeAttr(value ?? '')}"></label>
+    `;
   }
   if (descriptor.schema.type === 'array') {
-    return `<input name="${name}" value="${escapeAttr(Array.isArray(value) ? value.join(', ') : '')}" placeholder="comma-separated values">`;
+    const text = Array.isArray(value) ? value.join(', ') : '';
+    return `
+      ${currentValueField(descriptor, text)}
+      <label>New value<input name="${name}" value="${escapeAttr(text)}" placeholder="comma-separated values"></label>
+    `;
   }
-  return `<input name="${name}" value="${escapeAttr(value ?? '')}">`;
+  if (descriptor.schema.type === 'object' || widget === 'json') {
+    const text = formatControlValue(value);
+    return `
+      ${currentValueField(descriptor, text, true)}
+      <label>New value<textarea name="${name}" rows="6">${escapeHtml(text)}</textarea></label>
+    `;
+  }
+  return `
+    ${currentValueField(descriptor, value)}
+    <label>New value<input name="${name}" value="${escapeAttr(value ?? '')}"></label>
+  `;
+}
+
+function currentValueField(descriptor, value, multiline = false) {
+  const text = formatControlValue(value);
+  const field = multiline
+    ? `<textarea readonly rows="4" aria-label="Current ${escapeAttr(descriptor.label)}">${escapeHtml(text)}</textarea>`
+    : `<input readonly aria-label="Current ${escapeAttr(descriptor.label)}" value="${escapeAttr(text)}">`;
+  return `<div class="control-current"><span>Current value</span>${field}</div>`;
+}
+
+function formatControlValue(value) {
+  if (value === undefined || value === null) return '';
+  if (Array.isArray(value)) return value.join(', ');
+  if (typeof value === 'object') return JSON.stringify(value, null, 2);
+  return String(value);
+}
+
+function controlValidationMessages(entry) {
+  return (entry.validationWarnings || []).filter(Boolean);
 }
 
 function wireControlForms() {
@@ -762,26 +868,50 @@ function wireControlForms() {
     if (!descriptor?.configurable) {
       continue;
     }
-    for (const input of form.querySelectorAll('input, select, textarea')) {
-      const eventName = input.matches('input[type="text"], input[type="password"], input[type="number"], input:not([type]), textarea')
-        ? 'blur'
-        : 'change';
-      input.addEventListener(eventName, () => {
-        if (descriptor.dangerous) {
-          void saveControlForm(form, { confirmDangerous: true });
-          return;
-        }
-        if (!controlRequiresManualSave(descriptor)) {
-          void saveControlForm(form);
-        }
-      });
-      input.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && !input.matches('textarea')) {
-          event.preventDefault();
-          input.blur();
-        }
-      });
+    wireControlFormInputs(form, descriptor);
+  }
+}
+
+function wireControlFormInputs(form, descriptor) {
+  for (const toggle of form.querySelectorAll('[data-secret-toggle]')) {
+    if (toggle.dataset.wired === 'true') continue;
+    toggle.dataset.wired = 'true';
+    toggle.addEventListener('click', () => {
+      const input = form.querySelector('[data-secret-input]');
+      if (!input) return;
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      toggle.innerHTML = secretToggleIcon(!showing);
+      toggle.setAttribute('aria-label', showing ? 'Show new value' : 'Hide new value');
+      toggle.setAttribute('title', showing ? 'Show new value' : 'Hide new value');
+    });
+  }
+  for (const input of form.querySelectorAll('input, select, textarea')) {
+    if (input.readOnly || input.disabled || input.dataset.wired === 'true') {
+      continue;
     }
+    input.dataset.wired = 'true';
+    const eventName = input.matches('input[type="text"], input[type="password"], input[type="number"], input:not([type]), textarea')
+      ? 'blur'
+      : 'change';
+    input.addEventListener(eventName, () => {
+      if (descriptor.dangerous) {
+        void saveControlForm(form, { confirmDangerous: true });
+        return;
+      }
+      if (!controlRequiresManualSave(descriptor)) {
+        void saveControlForm(form);
+      }
+    });
+    input.addEventListener('input', () => {
+      setControlValidation(form, '');
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !input.matches('textarea')) {
+        event.preventDefault();
+        input.blur();
+      }
+    });
   }
 }
 
@@ -800,14 +930,22 @@ async function saveControlForm(form, options = {}) {
     return;
   }
   const body = JSON.parse(signature);
+  const validationError = validateControlPatch(descriptor, body);
+  if (validationError) {
+    setControlValidation(form, validationError);
+    setControlStatus(form, 'Invalid value', 'danger');
+    return;
+  }
+  const requestBody = prepareControlPatchBody(descriptor, body);
   setControlStatus(form, 'Saving...');
   try {
     const controlId = form.dataset.controlId;
-    await api(`/api/v1/operator-console/controls/${encodeURIComponent(controlId)}`, { method: 'PATCH', body });
-    form.dataset.lastSavedValue = signature;
+    const result = await api(`/api/v1/operator-console/controls/${encodeURIComponent(controlId)}`, { method: 'PATCH', body: requestBody });
+    applyControlSaveResult(form, result);
     setControlStatus(form, 'Saved');
     toast('Control saved.');
   } catch (error) {
+    setControlValidation(form, error.message);
     setControlStatus(form, error.message, 'danger');
     toast(error.message);
   }
@@ -833,12 +971,109 @@ function setControlStatus(form, message, kind = '') {
   status.classList.toggle('danger-text', kind === 'danger');
 }
 
+function setControlValidation(form, message) {
+  const validation = form.querySelector('.control-validation');
+  if (!validation) return;
+  validation.innerHTML = message ? `<p>${escapeHtml(message)}</p>` : '';
+}
+
+function applyControlSaveResult(form, result) {
+  const descriptor = result?.descriptor || catalogControlDescriptorFromForm(form);
+  if (!descriptor) return;
+  const editor = form.querySelector('.control-editor');
+  if (editor && result?.descriptor) {
+    editor.innerHTML = controlInput(result);
+    wireControlFormInputs(form, descriptor);
+  }
+  const messages = controlValidationMessages(result || {});
+  setControlValidation(form, messages.join(' '));
+  form.dataset.lastSavedValue = controlFormSignature(descriptor, form);
+}
+
+function validateControlPatch(descriptor, body) {
+  if (!descriptor) return null;
+  const schema = descriptor.schema || {};
+  const sensitive = descriptor.sensitivity?.sensitive || schema.type === 'secret' || descriptor.ui?.widget === 'secret';
+  if (sensitive) {
+    if (body.clear) return null;
+    const value = String(body.value || '');
+    if (!value) return 'Enter a new value or choose Clear saved value.';
+    if (schema.min !== undefined && value.length < schema.min) {
+      return `${descriptor.label} must be at least ${schema.min} characters.`;
+    }
+    if (schema.format === 'url' && !validUrl(value)) return `${descriptor.label} must be a valid URL.`;
+    if (schema.format === 'json' && !validJson(value)) return `${descriptor.label} must be valid JSON.`;
+    return null;
+  }
+  if (schema.required && (body.value === undefined || body.value === null || body.value === '')) {
+    return `${descriptor.label} is required.`;
+  }
+  if (schema.type === 'number') {
+    const value = Number(body.value);
+    if (!Number.isInteger(value)) return `${descriptor.label} must be a whole number.`;
+    if (schema.min !== undefined && value < schema.min) return `${descriptor.label} must be at least ${schema.min}.`;
+    if (schema.max !== undefined && value > schema.max) return `${descriptor.label} must be at most ${schema.max}.`;
+  }
+  if (schema.type === 'enum' && !schema.enum?.some((option) => option.value === body.value)) {
+    return `${descriptor.label} must be one of: ${(schema.enum || []).map((option) => option.value).join(', ')}.`;
+  }
+  if (schema.type === 'string' && schema.format === 'url' && body.value && !validUrl(String(body.value))) {
+    return `${descriptor.label} must be a valid URL.`;
+  }
+  if ((schema.type === 'object' || descriptor.ui?.widget === 'json') && body.value && !validJson(String(body.value))) {
+    return `${descriptor.label} must be valid JSON.`;
+  }
+  if (schema.type === 'array' && schema.items?.format === 'url') {
+    const invalid = (body.value || []).find((value) => !validUrl(String(value)));
+    if (invalid) return `${descriptor.label} contains an invalid URL: ${invalid}.`;
+  }
+  return null;
+}
+
+function prepareControlPatchBody(descriptor, body) {
+  if (!body.clear && (descriptor.schema?.type === 'object' || descriptor.ui?.widget === 'json')) {
+    return {
+      ...body,
+      value: body.value ? JSON.parse(String(body.value)) : {}
+    };
+  }
+  return body;
+}
+
+function validUrl(value) {
+  try {
+    const url = new URL(value);
+    return Boolean(url.protocol && (url.host || url.protocol === 'file:'));
+  } catch {
+    return false;
+  }
+}
+
+function secretToggleIcon(showing) {
+  if (showing) {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20C7 20 2.73 16.89 1 12c.73-2.06 2.03-3.84 3.68-5.18M9.9 4.24A10.8 10.8 0 0 1 12 4c5 0 9.27 3.11 11 8a11.46 11.46 0 0 1-2.16 3.64M14.12 14.12A3 3 0 0 1 9.88 9.88M1 1l22 22"/></svg>';
+  }
+  return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+}
+
+function validJson(value) {
+  try {
+    JSON.parse(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function readControlInputValue(descriptor, form, data) {
   const input = form.elements.value;
   if (descriptor?.schema?.type === 'boolean') return Boolean(input?.checked);
   if (descriptor?.schema?.type === 'number') return Number(data.get('value'));
   if (descriptor?.schema?.type === 'array') {
     return String(data.get('value') || '').split(',').map((entry) => entry.trim()).filter(Boolean);
+  }
+  if (descriptor?.schema?.type === 'object' || descriptor?.ui?.widget === 'json') {
+    return String(data.get('value') || '');
   }
   return data.get('value') || '';
 }
@@ -2381,12 +2616,39 @@ async function createProfile(event) {
 
 async function saveRemoteAccess(event) {
   event.preventDefault();
-  await api('/api/v1/remote-access', {
-    method: 'POST',
-    body: readRemoteAccessForm(event.currentTarget)
-  });
-  toast('Remote access settings saved. Restart required to apply changes.');
-  await renderRemoteAccess();
+  const form = event.currentTarget;
+  const validation = validateRemoteAccessForm(form);
+  setControlValidation(form, validation || '');
+  if (validation) {
+    toast(validation);
+    return;
+  }
+  try {
+    await api('/api/v1/remote-access', {
+      method: 'POST',
+      body: readRemoteAccessForm(form)
+    });
+    toast('Remote access settings saved. Restart required to apply changes.');
+    await renderRemoteAccess();
+  } catch (error) {
+    setControlValidation(form, error.message);
+    toast(error.message);
+  }
+}
+
+function validateRemoteAccessForm(form) {
+  const data = Object.fromEntries(new FormData(form));
+  const port = Number(data.operatorConsolePort || 0);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return 'OPERATOR_CONSOLE_PORT must be a port from 1 to 65535.';
+  }
+  if (data.operatorConsolePublicOrigin && !validUrl(String(data.operatorConsolePublicOrigin))) {
+    return 'OPERATOR_CONSOLE_PUBLIC_ORIGIN must be a valid URL.';
+  }
+  for (const origin of String(data.operatorConsoleAllowedOrigins || '').split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean)) {
+    if (!validUrl(origin)) return `OPERATOR_CONSOLE_ALLOWED_ORIGINS contains an invalid URL: ${origin}.`;
+  }
+  return null;
 }
 
 async function connectTailscaleAccess(event) {
@@ -2483,14 +2745,11 @@ function readRemoteAccessForm(form) {
     operatorConsoleHost: data.operatorConsoleHost || '',
     operatorConsolePort: Number(data.operatorConsolePort || 3100),
     operatorConsolePublicOrigin: data.operatorConsolePublicOrigin || '',
-    operatorConsoleRemoteEnabled: form.operatorConsoleRemoteEnabled.checked,
-    operatorConsoleAuthRequired: form.operatorConsoleAuthRequired.checked,
     operatorConsoleAdminToken: data.operatorConsoleAdminToken || '',
-    clearOperatorConsoleAdminToken: form.clearOperatorConsoleAdminToken.checked,
+    clearOperatorConsoleAdminToken: form.clearOperatorConsoleAdminToken?.checked || false,
     operatorConsoleAllowedOrigins: data.operatorConsoleAllowedOrigins || '',
-    operatorConsoleOpenBrowser: form.operatorConsoleOpenBrowser.checked,
-    operatorConsoleAllowBroadBind: form.operatorConsoleAllowBroadBind.checked,
-    operatorConsoleStartOnBoot: form.operatorConsoleStartOnBoot.checked
+    operatorConsoleAllowBroadBind: form.operatorConsoleAllowBroadBind?.checked || false,
+    operatorConsoleStartOnBoot: form.operatorConsoleStartOnBoot?.checked || false
   };
 }
 
@@ -2529,15 +2788,14 @@ function remoteAccessForm(settings) {
       <label>Host<input name="operatorConsoleHost" value="${escapeAttr(settings.host)}" placeholder="127.0.0.1 or 100.x.y.z"></label>
       <label>Port<input name="operatorConsolePort" type="number" min="1" max="65535" value="${settings.port}"></label>
       <label class="span-2">Public origin<input name="operatorConsolePublicOrigin" value="${escapeAttr(settings.publicOrigin)}" placeholder="http://100.x.y.z:3100"></label>
-      <label class="check"><input name="operatorConsoleRemoteEnabled" type="checkbox" ${settings.remoteEnabled ? 'checked' : ''}>Private remote access</label>
-      <label class="check"><input name="operatorConsoleAuthRequired" type="checkbox" ${settings.requireAuth ? 'checked' : ''}>Require token</label>
+      <p class="muted span-2">Private remote access and token authentication are always enabled for non-local console access.</p>
       <label class="span-2">New admin token<input name="operatorConsoleAdminToken" type="password" autocomplete="new-password" placeholder="${escapeAttr(tokenPlaceholder)}"></label>
       <label class="check span-2"><input name="clearOperatorConsoleAdminToken" type="checkbox">Clear saved token</label>
       <label class="span-2">Additional allowed origins<textarea name="operatorConsoleAllowedOrigins" rows="3" placeholder="http://100.x.y.z:3100">${escapeHtml(settings.allowedOrigins)}</textarea></label>
-      <label class="check"><input name="operatorConsoleOpenBrowser" type="checkbox" ${settings.openBrowser ? 'checked' : ''}>Open browser on launch</label>
       <label class="check"><input name="operatorConsoleAllowBroadBind" type="checkbox" ${settings.allowBroadBind ? 'checked' : ''}>Allow all interfaces</label>
       <label class="check span-2"><input name="operatorConsoleStartOnBoot" type="checkbox" ${settings.startOnBoot ? 'checked' : ''}>Start operator console on machine boot</label>
       <div class="actions span-2"><button type="submit" class="primary">Save Remote Access</button></div>
+      <div class="control-validation danger-text span-2" aria-live="polite"></div>
     </form>
   `;
 }
@@ -2550,7 +2808,6 @@ function remoteAccessSummary(settings) {
     { field: 'Public origin', value: settings.publicOrigin },
     { field: 'Require token', value: settings.requireAuth },
     { field: 'Admin token configured', value: settings.adminTokenConfigured },
-    { field: 'Open browser on launch', value: settings.openBrowser },
     { field: 'Allow all interfaces', value: settings.allowBroadBind }
   ], ['field', 'value']);
 }

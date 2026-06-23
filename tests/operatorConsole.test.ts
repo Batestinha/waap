@@ -24,35 +24,30 @@ describe('operator console', () => {
     }
   });
 
-  it('defaults to loopback and refuses private-interface bind unless remote mode is enabled', () => {
-    expect(() => assertAllowedBind({ host: '127.0.0.1', remoteEnabled: false })).not.toThrow();
-    expect(() => assertAllowedBind({ host: '192.168.10.20', remoteEnabled: false })).toThrow(
-      'OPERATOR_CONSOLE_REMOTE_ENABLED=true'
-    );
-    expect(() => assertAllowedBind({ host: '192.168.10.20', remoteEnabled: true })).not.toThrow();
+  it('defaults to loopback and allows private-interface binds with always-on auth', () => {
+    expect(() => assertAllowedBind({ host: '127.0.0.1' })).not.toThrow();
+    expect(() => assertAllowedBind({ host: '192.168.10.20' })).not.toThrow();
   });
 
   it('refuses broad remote binds unless explicitly allowed', () => {
     vi.stubEnv('OPERATOR_CONSOLE_ALLOW_BROAD_BIND', 'false');
-    expect(() => assertAllowedBind({ host: '0.0.0.0', remoteEnabled: true })).toThrow('all interfaces');
+    expect(() => assertAllowedBind({ host: '0.0.0.0' })).toThrow('all interfaces');
 
     vi.stubEnv('OPERATOR_CONSOLE_ALLOW_BROAD_BIND', 'true');
-    expect(() => assertAllowedBind({ host: '0.0.0.0', remoteEnabled: true })).not.toThrow();
+    expect(() => assertAllowedBind({ host: '0.0.0.0' })).not.toThrow();
   });
 
-  it('requires a configured admin token for private remote mode', () => {
+  it('requires a configured admin token for non-loopback binds', () => {
     const repoRoot = makeTempDir();
 
     expect(() =>
       loadOperatorConsoleConfig({
         repoRoot,
         env: {
-          OPERATOR_CONSOLE_HOST: '192.168.10.20',
-          OPERATOR_CONSOLE_REMOTE_ENABLED: 'true',
-          OPERATOR_CONSOLE_AUTH_REQUIRED: 'true'
+          OPERATOR_CONSOLE_HOST: '192.168.10.20'
         } as NodeJS.ProcessEnv
       })
-    ).toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN is required');
+    ).toThrow('OPERATOR_CONSOLE_ADMIN_TOKEN is required when binding operator console outside loopback');
   });
 
   it('includes a launcher token without exposing the configured admin token', () => {
@@ -60,7 +55,6 @@ describe('operator console', () => {
       repoRoot: makeTempDir(),
       env: {
         OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'true',
         OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-secret'
       } as NodeJS.ProcessEnv
     });
@@ -76,11 +70,11 @@ describe('operator console', () => {
 
   it('builds a manifest from registered modules', () => {
     const repoRoot = makeTempDir();
-    const config = loadOperatorConsoleConfig({ repoRoot, env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv });
+    const config = loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() });
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const manifest = registry.manifest(config);
 
-    expect(manifest.remote.mode).toBe('local');
+    expect(manifest.remote.mode).toBe('private');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'overview',
       'bootstrap-recovery',
@@ -143,10 +137,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'true'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
@@ -175,10 +166,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
@@ -190,9 +178,10 @@ describe('operator console', () => {
       controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
     });
 
+    const headers = await authenticatedHeaders(server);
     const [catalog, search] = await Promise.all([
-      server.inject({ method: 'GET', url: '/api/v1/operator-console/catalog' }),
-      server.inject({ method: 'GET', url: '/api/v1/operator-console/catalog/search?q=compose' })
+      server.inject({ method: 'GET', url: '/api/v1/operator-console/catalog', headers }),
+      server.inject({ method: 'GET', url: '/api/v1/operator-console/catalog/search?q=compose', headers })
     ]);
     await server.close();
 
@@ -211,10 +200,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const tailscale = {
       state: vi.fn(async () => ({ mode: 'compose-sidecar', serviceName: 'tailscale-operator-console', available: true })),
@@ -231,10 +217,11 @@ describe('operator console', () => {
       tailscale: tailscale as never
     });
 
+    const headers = await authenticatedHeaders(server);
     const [state, connect, startOnBoot] = await Promise.all([
-      server.inject({ method: 'GET', url: '/api/v1/tailscale-access' }),
-      server.inject({ method: 'POST', url: '/api/v1/tailscale-access/connect', payload: {} }),
-      server.inject({ method: 'PATCH', url: '/api/v1/tailscale-access/start-on-boot', payload: { enabled: false } })
+      server.inject({ method: 'GET', url: '/api/v1/tailscale-access', headers }),
+      server.inject({ method: 'POST', url: '/api/v1/tailscale-access/connect', payload: {}, headers }),
+      server.inject({ method: 'PATCH', url: '/api/v1/tailscale-access/start-on-boot', payload: { enabled: false }, headers })
     ]);
     await server.close();
 
@@ -251,10 +238,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const profiles = {
       whatsappConnectionStatus: vi.fn(async (envFile = '.env') => ({
@@ -288,9 +272,10 @@ describe('operator console', () => {
       operations: {} as never
     });
 
+    const headers = await authenticatedHeaders(server);
     const [response, instanceResponse] = await Promise.all([
-      server.inject({ method: 'GET', url: '/api/v1/whatsapp-connection' }),
-      server.inject({ method: 'GET', url: '/api/v1/profiles/.env.bot-a/whatsapp-connection' })
+      server.inject({ method: 'GET', url: '/api/v1/whatsapp-connection', headers }),
+      server.inject({ method: 'GET', url: '/api/v1/profiles/.env.bot-a/whatsapp-connection', headers })
     ]);
     await server.close();
 
@@ -320,10 +305,7 @@ describe('operator console', () => {
     const repoRoot = process.cwd();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
@@ -393,10 +375,7 @@ describe('operator console', () => {
     writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_HOST=127.0.0.1\nOPERATOR_CONSOLE_PORT=3100\n', 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const setBootServiceEnabled = vi.fn(() => ({
       serviceName: 'wa-bot-operator-console-default.service',
@@ -416,16 +395,14 @@ describe('operator console', () => {
     const response = await server.inject({
       method: 'POST',
       url: '/api/v1/remote-access',
+      headers: await authenticatedHeaders(server),
       payload: {
         operatorConsoleHost: '100.94.230.31',
         operatorConsolePort: 3100,
         operatorConsolePublicOrigin: 'http://100.94.230.31:3100',
-        operatorConsoleRemoteEnabled: true,
-        operatorConsoleAuthRequired: true,
         operatorConsoleAdminToken: 'secret-token',
         clearOperatorConsoleAdminToken: false,
         operatorConsoleAllowedOrigins: 'http://100.94.230.31:3100',
-        operatorConsoleOpenBrowser: false,
         operatorConsoleAllowBroadBind: false,
         operatorConsoleStartOnBoot: true
       }
@@ -453,7 +430,9 @@ describe('operator console', () => {
     expect(response.body).not.toContain('secret-token');
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
     expect(envText).toContain('OPERATOR_CONSOLE_HOST=100.94.230.31');
-    expect(envText).toContain('OPERATOR_CONSOLE_REMOTE_ENABLED=true');
+    expect(envText).not.toContain('OPERATOR_CONSOLE_REMOTE_ENABLED');
+    expect(envText).not.toContain('OPERATOR_CONSOLE_AUTH_REQUIRED');
+    expect(envText).not.toContain('OPERATOR_CONSOLE_OPEN_BROWSER');
     expect(envText).toContain('OPERATOR_CONSOLE_ADMIN_TOKEN=secret-token');
     expect(envText).not.toContain('OPERATOR_CONSOLE_START_ON_BOOT');
     expect(db.rows.get('operatorConsole.startOnBoot')?.valueJson).toBe(true);
@@ -484,7 +463,7 @@ describe('operator console', () => {
     expect(result.serviceName).toBe('wa-bot-operator-console-env-bot-a.service');
     expect(unit).toContain(`WorkingDirectory=${repoRoot}`);
     expect(unit).toContain('Environment="NO_OPEN=1"');
-    expect(unit).toContain('Environment="OPERATOR_CONSOLE_OPEN_BROWSER=false"');
+    expect(unit).not.toContain('OPERATOR_CONSOLE_OPEN_BROWSER');
     expect(unit).toContain('ExecStart="docker" "compose" "--env-file" ".env.bot-a" "-p" "wa-bot-bot-a" "up" "operator-console"');
     expect(unit).toContain('WantedBy=default.target');
     expect(calls).toEqual([
@@ -628,24 +607,13 @@ describe('operator console', () => {
     expect(app).not.toContain('location.hash = id;');
   });
 
-  it('opens the generated operator console launch URL instead of the bare origin', () => {
-    const script = readFileSync(path.resolve('scripts/start-and-open-operator-console.mjs'), 'utf8');
+  it('does not keep legacy browser-launch wrapper paths', () => {
+    const packageJson = JSON.parse(readFileSync(path.resolve('package.json'), 'utf8'));
 
-    expect(script).toContain('const openUrl = await resolveOperatorConsoleOpenUrl();');
-    expect(script).toContain("path: '/api/settings'");
-    expect(script).toContain('latestOperatorConsoleUrl(payload?.launcher?.logs)');
-    expect(script).toContain('latestOperatorConsoleUrl(readFileSync(operatorConsoleLogPath,');
-    expect(script).toContain('openBrowser(openUrl);');
-    expect(script).not.toContain('openBrowser(panel.url);');
-  });
-
-  it('falls back when the default port is occupied by a non-operator service', () => {
-    const script = readFileSync(path.resolve('scripts/start-and-open-operator-console.mjs'), 'utf8');
-
-    expect(script).toContain('resolveFallbackOperatorConsoleTarget');
-    expect(script).toContain("payload?.service === 'operator-console'");
-    expect(script).toContain('OPERATOR_CONSOLE_PORT: String(operatorConsole.port)');
-    expect(script).toContain('redactLaunchToken(targetUrl)');
+    expect(packageJson.scripts).not.toHaveProperty('operator-console:open');
+    expect(() => readFileSync(path.resolve('scripts/start-and-open-operator-console.mjs'), 'utf8')).toThrow();
+    expect(() => readFileSync(path.resolve('scripts/open-operator-console.mjs'), 'utf8')).toThrow();
+    expect(() => readFileSync(path.resolve('start-and-open-operator-console'), 'utf8')).toThrow();
   });
 
   it('splits plugin acquisition and installed-plugin management surfaces', () => {
@@ -677,10 +645,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const operations = {
       scopesDump: vi.fn(async () => [{
@@ -698,7 +663,7 @@ describe('operator console', () => {
       operations: operations as never
     });
 
-    const response = await server.inject({ method: 'GET', url: '/api/v1/scopes' });
+    const response = await server.inject({ method: 'GET', url: '/api/v1/scopes', headers: await authenticatedHeaders(server) });
     await server.close();
 
     expect(response.statusCode).toBe(200);
@@ -753,10 +718,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const server = createOperatorConsoleServer({
@@ -767,7 +729,7 @@ describe('operator console', () => {
       operations: {} as never
     });
 
-    const response = await server.inject({ method: 'GET', url: '/api/v1/plugins' });
+    const response = await server.inject({ method: 'GET', url: '/api/v1/plugins', headers: await authenticatedHeaders(server) });
     await server.close();
 
     expect(response.statusCode).toBe(404);
@@ -777,10 +739,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const operations = {
@@ -797,6 +756,7 @@ describe('operator console', () => {
     const response = await server.inject({
       method: 'POST',
       url: '/api/v1/plugins/trust',
+      headers: await authenticatedHeaders(server),
       payload: { pluginId: 'vendor.plugin', trustLevel: 'OFFICIAL' }
     });
     await server.close();
@@ -809,10 +769,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const operations = {
       executeOperatorConsoleAction: vi.fn(async (actionId: string, body: unknown) => ({ ok: true, actionId, body }))
@@ -828,6 +785,7 @@ describe('operator console', () => {
     const response = await server.inject({
       method: 'POST',
       url: '/api/v1/operator-console/actions/group.restore',
+      headers: await authenticatedHeaders(server),
       payload: { chatId: '123@g.us', confirm: true }
     });
     await server.close();
@@ -843,10 +801,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
-      } as NodeJS.ProcessEnv
+      env: consoleEnv()
     });
     const profiles = {
       launcherState: vi.fn(async () => ({
@@ -856,8 +811,8 @@ describe('operator console', () => {
           host: '127.0.0.1',
           port: 3100,
           publicOrigin: 'http://localhost:3100',
-          remoteEnabled: false,
-          requireAuth: false,
+          remoteEnabled: true,
+          requireAuth: true,
           logs: ''
         }
       })),
@@ -881,6 +836,7 @@ describe('operator console', () => {
     const response = await server.inject({
       method: 'POST',
       url: '/api/v1/operator-console/actions/compose.bot.stop',
+      headers: await authenticatedHeaders(server),
       payload: { envFile: '.env.bot-a' }
     });
     await server.close();
@@ -1039,6 +995,25 @@ describe('operator console', () => {
     }));
   });
 });
+
+function consoleEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return {
+    OPERATOR_CONSOLE_HOST: '127.0.0.1',
+    OPERATOR_CONSOLE_ADMIN_TOKEN: 'test-token',
+    ...overrides
+  } as NodeJS.ProcessEnv;
+}
+
+async function authenticatedHeaders(server: ReturnType<typeof createOperatorConsoleServer>): Promise<{ cookie: string }> {
+  const response = await server.inject({
+    method: 'POST',
+    url: '/api/v1/auth/session',
+    payload: { token: 'test-token' }
+  });
+  const cookie = response.headers['set-cookie'];
+  const rawCookie = Array.isArray(cookie) ? cookie[0] : cookie;
+  return { cookie: String(rawCookie).split(';')[0] ?? '' };
+}
 
 function makeTempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'wa-operator-console-'));

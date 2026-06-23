@@ -9,7 +9,6 @@ export interface OperatorConsoleConfig {
   adminToken?: string | undefined;
   sessionSecret: string;
   allowedOrigins: string[];
-  openBrowser: boolean;
   allowBroadBind: boolean;
   startOnBoot: boolean;
   maxBodyBytes: number;
@@ -170,7 +169,6 @@ export interface RemoteAccessConfigView {
   adminTokenConfigured: boolean;
   allowedOrigins: string;
   effectiveAllowedOrigins: string[];
-  openBrowser: boolean;
   allowBroadBind: boolean;
   startOnBoot: boolean;
 }

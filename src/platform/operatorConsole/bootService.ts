@@ -105,7 +105,6 @@ function systemdUnit(repoRoot: string, envFile: string, commandSpec: CommandSpec
     'Type=simple',
     `WorkingDirectory=${systemdPath(repoRoot)}`,
     `Environment=${systemdQuote('NO_OPEN=1')}`,
-    `Environment=${systemdQuote('OPERATOR_CONSOLE_OPEN_BROWSER=false')}`,
     `ExecStart=${[resolvedCommand.command, ...resolvedCommand.args].map(systemdQuote).join(' ')}`,
     'Restart=on-failure',
     'RestartSec=5',

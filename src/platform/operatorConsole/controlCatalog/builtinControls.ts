@@ -165,6 +165,37 @@ function internalAppConfig(key: string, reason: string, order: number): ControlD
   });
 }
 
+function internalBootstrapEnv(input: {
+  key: string;
+  reason: string;
+  order: number;
+  schema?: ControlSchemaMetadata | undefined;
+  defaultValue?: unknown;
+}): ControlDescriptor {
+  return defineControl({
+    id: `internal.${input.key}`,
+    label: input.key,
+    description: input.reason,
+    plane: 'compose-bootstrap',
+    domain: 'bootstrap',
+    section: 'Internal Bootstrap',
+    order: input.order,
+    visibility: 'internal',
+    configurable: false,
+    storage: { kind: 'compose-env', key: input.key },
+    schema: input.schema ?? { type: 'string' },
+    ui: { widget: input.schema?.unit === 'port' ? 'port' : 'text' },
+    defaultValue: input.defaultValue,
+    restartRequirement: 'PLATFORM_RESTART',
+    dangerous: false,
+    sensitivity: { sensitive: false, redact: 'none' },
+    auditExemptReason: 'Internal classification only; lifecycle screens own this setting.',
+    relatedCommandIds: [],
+    relatedActionIds: [],
+    internalReason: input.reason
+  });
+}
+
 export const BOOTSTRAP_ENV_KEYS = [
   'NODE_ENV',
   'DATABASE_URL',
@@ -178,14 +209,10 @@ export const BOOTSTRAP_ENV_KEYS = [
   'OPERATOR_CONSOLE_HOST',
   'OPERATOR_CONSOLE_PORT',
   'OPERATOR_CONSOLE_PUBLIC_ORIGIN',
-  'OPERATOR_CONSOLE_REMOTE_ENABLED',
-  'OPERATOR_CONSOLE_AUTH_REQUIRED',
   'OPERATOR_CONSOLE_ADMIN_TOKEN',
   'OPERATOR_CONSOLE_SESSION_SECRET',
   'OPERATOR_CONSOLE_ALLOWED_ORIGINS',
   'OPERATOR_CONSOLE_ALLOW_BROAD_BIND',
-  'OPERATOR_CONSOLE_OPEN_BROWSER',
-  'OPERATOR_CONSOLE_BROWSER',
   'LOG_LEVEL'
 ] as const;
 
@@ -237,14 +264,10 @@ export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'OPERATOR_CONSOLE_HOST', description: 'Bind address inside the operator-console container.', order: 140, schema: { type: 'string' }, ui: { widget: 'text' }, defaultValue: '0.0.0.0' }),
   bootstrap({ key: 'OPERATOR_CONSOLE_PORT', description: 'Operator console container port and host-published localhost port.', order: 150, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, ui: { widget: 'port' }, defaultValue: 3100 }),
   bootstrap({ key: 'OPERATOR_CONSOLE_PUBLIC_ORIGIN', description: 'Public origin used for redirects, cookies, and origin checks.', order: 160, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: 'http://localhost:3100' }),
-  bootstrap({ key: 'OPERATOR_CONSOLE_REMOTE_ENABLED', description: 'Allow private-network access to this host-level admin console.', order: 170, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
-  bootstrap({ key: 'OPERATOR_CONSOLE_AUTH_REQUIRED', description: 'Require operator-console token authentication.', order: 180, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   bootstrap({ key: 'OPERATOR_CONSOLE_ADMIN_TOKEN', description: 'Operator console admin token. Console access is host-admin level because Docker socket is mounted.', order: 190, schema: { type: 'secret', format: 'token' }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'OPERATOR_CONSOLE_SESSION_SECRET', description: 'Cookie/session signing secret for the console.', order: 200, schema: { type: 'secret' }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'OPERATOR_CONSOLE_ALLOWED_ORIGINS', description: 'Additional trusted browser origins.', order: 210, schema: { type: 'array', items: { type: 'string', format: 'url' } }, ui: { widget: 'tags' } }),
   bootstrap({ key: 'OPERATOR_CONSOLE_ALLOW_BROAD_BIND', description: 'Permit 0.0.0.0 container binding. Host published port should still remain private.', order: 220, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
-  bootstrap({ key: 'OPERATOR_CONSOLE_OPEN_BROWSER', description: 'Open a browser from launcher wrappers when supported.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
-  bootstrap({ key: 'OPERATOR_CONSOLE_BROWSER', description: 'Browser command used by launcher wrappers.', order: 250, schema: { type: 'string' }, ui: { widget: 'text' } }),
   bootstrap({ key: 'LOG_LEVEL', description: 'Platform log level.', order: 270, schema: { type: 'enum', enum: enumOptions(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']) }, ui: { widget: 'select' }, defaultValue: 'info' }),
 
   botProfile({ key: 'ENABLE_WHATSAPP_RUNTIME', description: 'Enable the live WhatsApp adapter in the bot container.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
@@ -282,6 +305,11 @@ export const builtinControls: ControlDescriptor[] = [
   botSetting({ key: 'languagePack.translateOnSync', label: 'Translate on sync', description: 'Enable machine translation during language-pack generation by default.', order: 20, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'language', section: 'Language Pack Generation' }),
   botSetting({ key: 'operatorConsole.startOnBoot', label: 'Start on boot', description: 'Enable the Compose wrapper boot service on supported hosts.', order: 30, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true, domain: 'bootstrap', section: 'Operator Console Recovery' }),
 
+  internalBootstrapEnv({ key: 'BOT_ACCOUNT_ID', reason: 'Bot account identity is managed through the account/profile lifecycle UI, not generic bootstrap editing.', order: 900 }),
+  internalBootstrapEnv({ key: 'BOT_PROFILE_ID', reason: 'Bot profile identity is managed through the account/profile lifecycle UI, not generic bootstrap editing.', order: 910, defaultValue: 'docker-local' }),
+  internalBootstrapEnv({ key: 'APP_HOST', reason: 'Internal runtime HTTP bind address used by container wiring.', order: 920, defaultValue: '0.0.0.0' }),
+  internalBootstrapEnv({ key: 'APP_PORT', reason: 'Internal runtime HTTP port used by container wiring.', order: 930, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, defaultValue: 3000 }),
+  internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 940, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
   internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
   internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
   internalAppConfig('CHAT_ARCHIVE_ENABLED', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1000),
@@ -292,10 +320,10 @@ export const builtinControls: ControlDescriptor[] = [
 ];
 
 function bootstrapSection(key: string): string {
-  if (key.startsWith('OPERATOR_CONSOLE_')) return 'Operator Console Recovery';
+  if (key.startsWith('OPERATOR_CONSOLE_')) return 'Operator Console Settings';
   if (key.startsWith('VAULT_') || key.startsWith('SECRET_')) return 'Secret Resolution';
-  if (key === 'DATABASE_URL' || key === 'REDIS_URL') return 'Infrastructure';
-  return 'App Bootstrap';
+  if (key === 'DATABASE_URL' || key === 'REDIS_URL') return 'Database Settings';
+  return 'Service Runtime Bootstrap';
 }
 
 function bootstrapAffectedService(key: string): string {

@@ -18,16 +18,12 @@ describe('tailscale operator-console access', () => {
       'OPERATOR_CONSOLE_HOST=0.0.0.0',
       'OPERATOR_CONSOLE_PORT=3100',
       'OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100',
-      'OPERATOR_CONSOLE_REMOTE_ENABLED=true',
-      'OPERATOR_CONSOLE_AUTH_REQUIRED=true',
       'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token'
     ].join('\n'), 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
         OPERATOR_CONSOLE_HOST: '0.0.0.0',
-        OPERATOR_CONSOLE_REMOTE_ENABLED: 'true',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'true',
         OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token',
         OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
       } as NodeJS.ProcessEnv
@@ -72,8 +68,8 @@ describe('tailscale operator-console access', () => {
     ]));
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
     expect(envText).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://wa-bot-operator-console.example.ts.net');
-    expect(envText).toContain('OPERATOR_CONSOLE_REMOTE_ENABLED=true');
-    expect(envText).toContain('OPERATOR_CONSOLE_AUTH_REQUIRED=true');
+    expect(envText).not.toContain('OPERATOR_CONSOLE_REMOTE_ENABLED');
+    expect(envText).not.toContain('OPERATOR_CONSOLE_AUTH_REQUIRED');
     expect(config.allowedOrigins).toContain('http://wa-bot-operator-console.example.ts.net');
   });
 
@@ -84,7 +80,6 @@ describe('tailscale operator-console access', () => {
       repoRoot,
       env: {
         OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'true',
         OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
       } as NodeJS.ProcessEnv
     });
@@ -117,8 +112,7 @@ describe('tailscale operator-console access', () => {
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: {
-        OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
+        OPERATOR_CONSOLE_HOST: '127.0.0.1'
       } as NodeJS.ProcessEnv
     });
     const service = new TailscaleAccessService(config, { runCommand: async () => ok('') });
@@ -133,7 +127,6 @@ describe('tailscale operator-console access', () => {
       repoRoot,
       env: {
         OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        OPERATOR_CONSOLE_AUTH_REQUIRED: 'true',
         OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
       } as NodeJS.ProcessEnv
     });

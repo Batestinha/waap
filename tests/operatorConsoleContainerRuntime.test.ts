@@ -172,7 +172,7 @@ describe('operator console container runtime catalog', () => {
     const calls: Array<{ host?: string; port: number }> = [];
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
     const profiles = new OperatorConsoleProfileService(config, {
       db: fakeDb() as never,
@@ -235,7 +235,7 @@ describe('operator console container runtime catalog', () => {
     writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_PROFILE_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/bot-a\n', 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
-      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
     const profiles = new OperatorConsoleProfileService(config, { db: fakeDb() as never });
 
@@ -304,7 +304,7 @@ function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {
   writeFileSync(path.join(repoRoot, '.env'), input.envText ?? 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
   const config = loadOperatorConsoleConfig({
     repoRoot,
-    env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
+    env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
   });
   const appConfig = parseAppConfigInput({
     NODE_ENV: 'test',
@@ -333,7 +333,7 @@ function fixtureInstances(input: {
   writeFileSync(path.join(repoRoot, '.env'), input.envText, 'utf8');
   const config = loadOperatorConsoleConfig({
     repoRoot,
-    env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
+    env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
   });
   return {
     profiles: new OperatorConsoleProfileService(config, {

@@ -14,7 +14,6 @@
     "backup:scheduler": "node scripts/backup-scheduler.mjs",
     "config:import-env": "tsx scripts/import-env-config.ts",
     "operator-console": "docker compose up operator-console",
-    "operator-console:open": "node scripts/start-and-open-operator-console.mjs",
     "dev": "docker compose up bot operator-console",
     "deps:update": "node scripts/update-dependencies.mjs",
     "deps:update:scheduler": "node scripts/dependency-update-scheduler.mjs",

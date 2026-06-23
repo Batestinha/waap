@@ -86,7 +86,7 @@ The operator console opens at `http://localhost:3100/` by default and is organiz
 
 Operator-console actions that need live WhatsApp state are forwarded to the running bot over the bot app's internal runtime bridge at `APP_BASE_URL`. When `BOT_INTERNAL_ADMIN_TOKEN` is set, the bridge requires the same value in an internal header. When it is unset, the bridge accepts loopback callers only. Set `APP_BASE_URL` to a loopback or private-network URL reachable from the operator console process, and set `BOT_INTERNAL_ADMIN_TOKEN` when the bot app is reachable from anything other than local loopback.
 
-The operator console is local-only by default. For private remote access over Tailscale, use the Tailscale Access page in the operator console. It starts the managed `tailscale-operator-console` Docker Compose sidecar, shows the Tailscale login URL when tailnet approval is needed, configures Tailscale Serve for the local console, and persists the generated tailnet origin. This path does not require Tailscale to be installed on the host.
+The operator console always requires token authentication for API access. For private remote access over Tailscale, use the Tailscale Access page in the operator console. It starts the managed `tailscale-operator-console` Docker Compose sidecar, shows the Tailscale login URL when tailnet approval is needed, configures Tailscale Serve for the local console, and persists the generated tailnet origin. This path does not require Tailscale to be installed on the host.
 
 For unattended server setup, set a one-off or tightly scoped tagged auth key before starting the sidecar:
 
@@ -105,17 +105,16 @@ Manual private-network binding is still available as a recovery/advanced path fo
 OPERATOR_CONSOLE_HOST=100.x.y.z
 OPERATOR_CONSOLE_PORT=3100
 OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://100.x.y.z:3100
-OPERATOR_CONSOLE_REMOTE_ENABLED=true
 OPERATOR_CONSOLE_ADMIN_TOKEN=replace-with-a-long-random-token
 ```
 
-The console refuses non-loopback binds unless `OPERATOR_CONSOLE_REMOTE_ENABLED=true`, and refuses broad binds such as `0.0.0.0` unless `OPERATOR_CONSOLE_ALLOW_BROAD_BIND=true` is explicitly set behind a VPN or firewall. Do not expose the operator console directly to the public internet.
+The console refuses broad binds such as `0.0.0.0` unless `OPERATOR_CONSOLE_ALLOW_BROAD_BIND=true` is explicitly set behind a VPN or firewall. Non-loopback binds require `OPERATOR_CONSOLE_ADMIN_TOKEN`. Do not expose the operator console directly to the public internet.
 
 The operator-console service mounts `/var/run/docker.sock` so console lifecycle actions can start, stop, and migrate Compose services. Treat operator-console access as host-level administrative access.
 
 Bootstrap & Recovery can write startup values to the selected env file. Restart the operator-console service after saving host, port, origin, or auth changes.
 
-Bootstrap & Recovery also has a DB-backed `Start operator console on machine boot` control. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-operator-console-<env>.service`; the boot service runs Docker Compose without opening a browser. Each bot profile also has a DB-backed `Start on console boot` setting, defaulting to enabled, that controls whether the console starts that profile when the console process starts. The shortcut above is still the clearest way to open the UI during an interactive session, and it skips starting the service when the console is already running.
+Bootstrap & Recovery also has a DB-backed `Start operator console on machine boot` control. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-operator-console-<env>.service`; the boot service runs Docker Compose without opening a browser. Each bot profile also has a DB-backed `Start on console boot` setting, defaulting to enabled, that controls whether the console starts that profile when the console process starts.
 
 Operator console growth is registry- and catalog-driven. Domain modules contribute a manifest and routes through the operator-console module registry, and the frontend discovers pages from `GET /api/v1/operator-console/manifest`. Controls and actions are described by `src/platform/operatorConsole/controlCatalog`; new knobs must register a descriptor or an explicit internal classification. See `docs/operator-console-control-catalog.md`.
 
