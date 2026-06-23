@@ -324,8 +324,8 @@ async function renderBootstrapRecovery() {
 async function renderPlatformSettings() {
   const [controlData, remoteData, tailscaleData] = await Promise.all([
     api('/api/v1/operator-console/controls'),
-    api('/api/v1/remote-access').catch(() => null),
-    api('/api/v1/tailscale-access').catch((error) => ({ error: error.message }))
+    api('/api/v1/platform-settings/remote-access').catch(() => null),
+    api('/api/v1/platform-settings/tailscale-access').catch((error) => ({ error: error.message }))
   ]);
   const rows = (controlData.controls || []).filter(isPlatformSettingsControl);
   const operatorRows = rows.filter((row) => platformSettingsSection(row) === 'Operator Console Settings');
@@ -396,7 +396,7 @@ async function renderWhatsAppConnection() {
     state.activeEnvFile = active.envFile;
   }
   const connection = active
-    ? await api(`/api/v1/profiles/${encodeURIComponent(active.envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }))
+    ? await api(`/api/v1/profiles/${encodeURIComponent(active.envFile)}/wa-account-connection`).catch((error) => ({ error: error.message }))
     : { error: 'No bot runtime config is available.' };
   nodes.content.innerHTML = `
     ${panel('Bot Accounts', `<div class="instance-list">${profiles.profiles.map(whatsappProfileButton).join('')}</div>`)}
@@ -433,14 +433,12 @@ async function renderWaAccountsBotProfiles() {
     state.activeEnvFile = active.envFile;
   }
   const connection = active
-    ? await api(`/api/v1/profiles/${encodeURIComponent(active.envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }))
+    ? await api(`/api/v1/profiles/${encodeURIComponent(active.envFile)}/wa-account-connection`).catch((error) => ({ error: error.message }))
     : { error: 'No bot runtime config is available.' };
   nodes.remoteMode.textContent = profiles.launcher.remoteEnabled ? 'Private remote' : 'Local only';
   nodes.content.innerHTML = `
-    <div class="grid cols-2">
-      ${panel('WA Accounts & Bot Profiles', `<div class="instance-list">${profiles.profiles.map(accountProfileButton).join('')}</div>`)}
-      ${panel('Create Bot Profile', createProfileForm())}
-    </div>
+    ${panel('Pair WA Account', createProfileForm(profiles, connection))}
+    ${panel('Bot Account Lifecycle', accountLifecycleCards(profiles.profiles))}
     ${active ? panel(`Manage ${escapeHtml(accountDisplayLabel(active))}`, `
       ${accountNameForm(active)}
       ${profileNameForm(active)}
@@ -462,6 +460,8 @@ async function renderWaAccountsBotProfiles() {
   document.getElementById('startBot')?.addEventListener('click', startActiveBot);
   document.getElementById('stopBot')?.addEventListener('click', stopActiveBot);
   document.getElementById('createProfileForm')?.addEventListener('submit', createProfile);
+  wireDefaultPlaceholders();
+  wireProfileLifecycleControls();
   wireWhatsAppConnectionSettingsForm(document.getElementById('whatsappSettingsForm'));
   renderQrCanvases();
   wireWhatsAppConnectionActions();
@@ -529,7 +529,7 @@ async function refreshWhatsAppConnectionStatus() {
   const host = document.getElementById('whatsappConnectionStatusHost');
   if (!host) return;
   const envFile = state.activeEnvFile || state.lastProfiles?.selectedEnvFile || '.env';
-  const connection = await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }));
+  const connection = await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/wa-account-connection`).catch((error) => ({ error: error.message }));
   host.innerHTML = whatsappConnectionStatusPanel(connection);
   renderQrCanvases(host);
   wireWhatsAppConnectionActions(host);
@@ -1230,7 +1230,7 @@ async function waitForWhatsAppBridge() {
   let latest = null;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     await delay(1000);
-    latest = await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }));
+    latest = await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/wa-account-connection`).catch((error) => ({ error: error.message }));
     if (latest?.bridge?.healthReachable) {
       return latest;
     }
@@ -1309,7 +1309,7 @@ async function renderProfiles() {
 }
 
 async function renderRemoteAccess() {
-  const data = await api('/api/v1/remote-access');
+  const data = await api('/api/v1/platform-settings/remote-access');
   nodes.remoteMode.textContent = data.effective.remoteEnabled ? 'Private remote' : 'Local only';
   const restart = data.restartRequired
     ? panel('Restart Required', '<p class="muted">Saved Bootstrap & Recovery settings differ from the running container. Restart the operator-console service to apply host, port, origin, or auth changes.</p>')
@@ -1326,7 +1326,7 @@ async function renderRemoteAccess() {
 }
 
 async function renderTailscaleAccess() {
-  const data = await api('/api/v1/tailscale-access');
+  const data = await api('/api/v1/platform-settings/tailscale-access');
   if (data.publicOrigin || data.url) {
     nodes.remoteMode.textContent = 'Private remote';
   }
@@ -2591,7 +2591,7 @@ function wireWhatsAppConnectionSettingsForm(form) {
     await saveWhatsAppConnectionSettings(form, { force: true });
   });
   for (const input of form.querySelectorAll('input, select, textarea')) {
-    const eventName = input.matches('input[type="text"], input[type="number"], input:not([type]), textarea')
+    const eventName = input.matches('input[type="text"], input[type="tel"], input[type="number"], input:not([type]), textarea')
       ? 'blur'
       : 'change';
     input.addEventListener(eventName, () => {
@@ -2647,18 +2647,135 @@ async function stopActiveBot() {
   await renderAccountProfilePage();
 }
 
+async function profileLifecycleAction(event) {
+  const button = event.currentTarget;
+  const action = button.dataset.profileAction;
+  const envFile = button.dataset.envFile;
+  if (!envFile || !action) return;
+  if (action === 'delete') {
+    if (!confirm(`Delete bot profile ${envFile}?`)) return;
+    button.disabled = true;
+    try {
+      await api(`/api/v1/profiles/${encodeURIComponent(envFile)}`, { method: 'DELETE' });
+      if (state.activeEnvFile === envFile) state.activeEnvFile = null;
+      toast('Bot profile deleted.');
+      await renderAccountProfilePage();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
+  if (['stop', 'restart'].includes(action) && !confirm(`${titleCase(action)} bot profile ${envFile}?`)) return;
+  button.disabled = true;
+  try {
+    await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/${encodeURIComponent(action)}`, {
+      method: 'POST',
+      body: {}
+    });
+    if (action === 'start') await waitForProfileState(envFile, true);
+    if (action === 'stop') await waitForProfileState(envFile, false);
+    toast(`${titleCase(action)} requested.`);
+    await renderAccountProfilePage();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function toggleProfileRuntime(event) {
+  const button = event.currentTarget;
+  const envFile = button.dataset.envFile;
+  const enabled = button.dataset.profileRuntimeToggle === 'true';
+  const profile = profileByEnvFile(envFile);
+  if (!profile) return;
+  button.disabled = true;
+  try {
+    await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/settings`, {
+      method: 'POST',
+      body: profileSettingsPayload(profile, { enableWhatsappRuntime: enabled })
+    });
+    toast(enabled ? 'WhatsApp runtime enabled.' : 'WhatsApp runtime disabled.');
+    await renderAccountProfilePage();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function toggleProfileBoot(event) {
+  const checkbox = event.currentTarget;
+  const envFile = checkbox.dataset.envFile;
+  const profile = profileByEnvFile(envFile);
+  if (!profile) return;
+  checkbox.disabled = true;
+  try {
+    await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/settings`, {
+      method: 'POST',
+      body: profileSettingsPayload(profile, { startOnOperatorConsoleBoot: checkbox.checked })
+    });
+    toast(checkbox.checked ? 'Profile will start with the operator console.' : 'Profile boot start disabled.');
+    await renderAccountProfilePage();
+  } catch (error) {
+    checkbox.checked = !checkbox.checked;
+    toast(error.message);
+  } finally {
+    checkbox.disabled = false;
+  }
+}
+
+function wireProfileLifecycleControls(root = nodes.content) {
+  for (const button of root.querySelectorAll('[data-profile-action]')) {
+    button.addEventListener('click', profileLifecycleAction);
+  }
+  for (const button of root.querySelectorAll('[data-profile-runtime-toggle]')) {
+    button.addEventListener('click', toggleProfileRuntime);
+  }
+  for (const checkbox of root.querySelectorAll('[data-profile-boot-toggle]')) {
+    checkbox.addEventListener('change', toggleProfileBoot);
+  }
+}
+
+function profileByEnvFile(envFile) {
+  return (state.lastProfiles?.profiles || []).find((profile) => profile.envFile === envFile);
+}
+
+function profileSettingsPayload(profile, patch = {}) {
+  return {
+    enableWhatsappRuntime: profile.settings.enableWhatsappRuntime,
+    startOnOperatorConsoleBoot: profile.settings.startOnOperatorConsoleBoot,
+    waLinkMethod: profile.settings.waLinkMethod,
+    waPairingPhoneNumber: profile.settings.waPairingPhoneNumber,
+    waPairingCodeShowNotification: profile.settings.waPairingCodeShowNotification,
+    waPairingCodeIntervalMs: profile.settings.waPairingCodeIntervalMs,
+    ...patch
+  };
+}
+
 async function createProfile(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form));
+  const useWaDisplayName = form.useWhatsappDisplayName?.checked !== false;
+  const defaultAccountName = form.dataset.defaultBotAccountName || 'Bot1';
+  const waDisplayName = form.dataset.waDisplayName || '';
+  const botAccountDisplayName = String(data.botAccountDisplayName || '').trim() ||
+    (useWaDisplayName && waDisplayName ? waDisplayName : defaultAccountName);
+  const botProfileId = String(data.botProfileId || '').trim() || form.dataset.defaultBotProfileId || safeId(botAccountDisplayName);
+  const botAccountId = String(data.botAccountId || '').trim() || form.dataset.defaultBotAccountId || botProfileId;
+  const envFile = String(data.envFile || '').trim() || form.dataset.defaultEnvFile || `.env.${botProfileId}`;
   const input = {
-    botAccountId: data.botAccountId || data.botProfileId,
-    botProfileId: data.botProfileId,
-    botProfileDisplayName: data.botProfileDisplayName || undefined,
-    envFile: data.envFile || undefined,
-    appPort: Number(data.appPort),
-    appBaseUrl: data.appBaseUrl || undefined,
-    waLocalAuthPath: data.waLocalAuthPath || undefined,
+    botAccountId,
+    botAccountDisplayName,
+    botProfileId,
+    botProfileDisplayName: data.botProfileDisplayName || form.dataset.defaultBotProfileName || botAccountDisplayName,
+    envFile,
+    appPort: Number(data.appPort || form.dataset.defaultAppPort),
+    appBaseUrl: data.appBaseUrl || form.dataset.defaultAppBaseUrl || undefined,
+    waLocalAuthPath: data.waLocalAuthPath || form.dataset.defaultAuthPath || undefined,
     settings: {
       enableWhatsappRuntime: form.enableWhatsappRuntime.checked,
       startOnOperatorConsoleBoot: form.startOnOperatorConsoleBoot.checked,
@@ -2669,9 +2786,22 @@ async function createProfile(event) {
     }
   };
   await api('/api/v1/profiles', { method: 'POST', body: input });
-  state.activeEnvFile = input.envFile || `.env.${input.botProfileId}`;
+  state.activeEnvFile = input.envFile;
   toast('Bot runtime config created.');
   await renderAccountProfilePage();
+}
+
+function wireDefaultPlaceholders(root = nodes.content) {
+  for (const input of root.querySelectorAll('input[data-default-placeholder]')) {
+    const value = input.dataset.defaultPlaceholder || '';
+    input.placeholder = value;
+    input.addEventListener('focus', () => {
+      if (!input.value) input.placeholder = '';
+    });
+    input.addEventListener('blur', () => {
+      if (!input.value) input.placeholder = value;
+    });
+  }
 }
 
 async function renderAccountProfilePage() {
@@ -2688,7 +2818,7 @@ async function saveRemoteAccess(event) {
     return;
   }
   try {
-    await api('/api/v1/remote-access', {
+    await api('/api/v1/platform-settings/remote-access', {
       method: 'POST',
       body: readRemoteAccessForm(form)
     });
@@ -2721,7 +2851,7 @@ async function connectTailscaleAccess(event) {
   const restoreButtons = setTailscaleActionPending(button, 'Connecting...');
   toast('Starting Tailscale sidecar...');
   try {
-    const result = await api('/api/v1/tailscale-access/connect', { method: 'POST', body: {} });
+    const result = await api('/api/v1/platform-settings/tailscale-access/connect', { method: 'POST', body: {} });
     toast(result.loginUrl && !result.loggedIn ? 'Tailscale login required.' : 'Tailscale access updated.');
     await renderTailscalePage();
   } catch (error) {
@@ -2736,7 +2866,7 @@ async function disconnectTailscaleAccess(event) {
   const restoreButtons = setTailscaleActionPending(button, 'Disconnecting...');
   toast('Stopping Tailscale access...');
   try {
-    await api('/api/v1/tailscale-access/disconnect', { method: 'POST', body: {} });
+    await api('/api/v1/platform-settings/tailscale-access/disconnect', { method: 'POST', body: {} });
     toast('Tailscale access stopped.');
     await renderTailscalePage();
   } catch (error) {
@@ -2750,7 +2880,7 @@ async function saveTailscaleStartOnBoot(event) {
   const enabled = checkbox.checked;
   checkbox.disabled = true;
   try {
-    await api('/api/v1/tailscale-access/start-on-boot', {
+    await api('/api/v1/platform-settings/tailscale-access/start-on-boot', {
       method: 'PATCH',
       body: { enabled }
     });
@@ -2926,7 +3056,7 @@ function instanceForm(instance) {
         <option value="pairing_code" ${settings.waLinkMethod === 'pairing_code' ? 'selected' : ''}>Pairing code</option>
         <option value="qr" ${settings.waLinkMethod === 'qr' ? 'selected' : ''}>QR</option>
       </select></label>
-      <label>Pairing phone<input name="waPairingPhoneNumber" value="${escapeAttr(settings.waPairingPhoneNumber)}"></label>
+      <label>Pairing phone<input name="waPairingPhoneNumber" type="tel" inputmode="tel" autocomplete="tel" value="${escapeAttr(settings.waPairingPhoneNumber)}"></label>
       <label class="check"><input name="waPairingCodeShowNotification" type="checkbox" ${settings.waPairingCodeShowNotification ? 'checked' : ''}>Show pairing notification</label>
       <label>Pairing interval ms<input name="waPairingCodeIntervalMs" type="number" min="1" value="${settings.waPairingCodeIntervalMs}"></label>
       <div class="actions span-2">
@@ -2948,7 +3078,7 @@ function whatsappConnectionSettingsForm(instance) {
         <option value="pairing_code" ${settings.waLinkMethod === 'pairing_code' ? 'selected' : ''}>Pairing code</option>
         <option value="qr" ${settings.waLinkMethod === 'qr' ? 'selected' : ''}>QR</option>
       </select></label>
-      <label>Pairing phone<input name="waPairingPhoneNumber" value="${escapeAttr(settings.waPairingPhoneNumber)}"></label>
+      <label>Pairing phone<input name="waPairingPhoneNumber" type="tel" inputmode="tel" autocomplete="tel" value="${escapeAttr(settings.waPairingPhoneNumber)}"></label>
       <label class="check"><input name="waPairingCodeShowNotification" type="checkbox" ${settings.waPairingCodeShowNotification ? 'checked' : ''}>Show pairing notification</label>
       <label>Pairing interval ms<input name="waPairingCodeIntervalMs" type="number" min="1" value="${settings.waPairingCodeIntervalMs}"></label>
       <span class="control-save-status muted span-2" aria-live="polite">Auto-save</span>
@@ -2956,25 +3086,134 @@ function whatsappConnectionSettingsForm(instance) {
   `;
 }
 
-function createProfileForm() {
+function createProfileForm(profiles = { profiles: [] }, connection = null) {
+  const defaults = createProfileDefaults(profiles.profiles || [], connection);
   return `
-    <form id="createProfileForm" class="form-grid">
-      <label>Bot account ID<input name="botAccountId" placeholder="bot-a"></label>
-      <label>Bot Profile ID<input name="botProfileId" required placeholder="bot-a"></label>
-      <label>Bot profile name<input name="botProfileDisplayName" placeholder="Primary runtime"></label>
-      <label>Env file<input name="envFile" placeholder=".env.bot-a"></label>
-      <label>App port<input name="appPort" type="number" min="1" max="65535" required placeholder="3210"></label>
-      <label>App base URL<input name="appBaseUrl" placeholder="http://host.docker.internal:3210"></label>
-      <label>Local auth path<input name="waLocalAuthPath" placeholder="/app/data/wwebjs_auth/bot-a"></label>
+    <form id="createProfileForm" class="form-grid"
+      data-default-bot-account-name="${escapeAttr(defaults.botAccountName)}"
+      data-default-bot-account-id="${escapeAttr(defaults.botAccountId)}"
+      data-default-bot-profile-id="${escapeAttr(defaults.botProfileId)}"
+      data-default-bot-profile-name="${escapeAttr(defaults.botProfileName)}"
+      data-default-env-file="${escapeAttr(defaults.envFile)}"
+      data-default-app-port="${escapeAttr(defaults.appPort)}"
+      data-default-app-base-url="${escapeAttr(defaults.appBaseUrl)}"
+      data-default-auth-path="${escapeAttr(defaults.waLocalAuthPath)}"
+      data-wa-display-name="${escapeAttr(defaults.waDisplayName || '')}">
+      <label class="span-2">Bot account name<input name="botAccountDisplayName" data-default-placeholder="${escapeAttr(defaults.botAccountName)}" placeholder="${escapeAttr(defaults.botAccountName)}"></label>
+      <label class="check span-2"><input name="useWhatsappDisplayName" type="checkbox" checked>Use WA displayName</label>
+      <label>Bot profile ID<input name="botProfileId" data-default-placeholder="${escapeAttr(defaults.botProfileId)}" placeholder="${escapeAttr(defaults.botProfileId)}"></label>
+      <label>Bot profile name<input name="botProfileDisplayName" data-default-placeholder="${escapeAttr(defaults.botProfileName)}" placeholder="${escapeAttr(defaults.botProfileName)}"></label>
+      <label>Env file<input name="envFile" data-default-placeholder="${escapeAttr(defaults.envFile)}" placeholder="${escapeAttr(defaults.envFile)}"></label>
+      <label>App port<input name="appPort" type="number" min="1" max="65535" value="${escapeAttr(defaults.appPort)}" required></label>
+      <label>App base URL<input name="appBaseUrl" data-default-placeholder="${escapeAttr(defaults.appBaseUrl)}" placeholder="${escapeAttr(defaults.appBaseUrl)}"></label>
+      <label>Local auth path<input name="waLocalAuthPath" data-default-placeholder="${escapeAttr(defaults.waLocalAuthPath)}" placeholder="${escapeAttr(defaults.waLocalAuthPath)}"></label>
       <label>Link method<select name="waLinkMethod"><option value="pairing_code">Pairing code</option><option value="qr">QR</option></select></label>
       <label class="check"><input name="enableWhatsappRuntime" type="checkbox">WhatsApp runtime</label>
-      <label class="check"><input name="startOnOperatorConsoleBoot" type="checkbox" checked>Start with operator console</label>
+      <label class="check"><input name="startOnOperatorConsoleBoot" type="checkbox">Start when operator console starts</label>
       <label class="check"><input name="waPairingCodeShowNotification" type="checkbox" checked>Show pairing notification</label>
-      <label>Pairing phone<input name="waPairingPhoneNumber"></label>
+      <label>Pairing phone<input name="waPairingPhoneNumber" type="tel" inputmode="tel" autocomplete="tel"></label>
       <label>Pairing interval ms<input name="waPairingCodeIntervalMs" type="number" min="1" value="180000"></label>
       <div class="actions span-2"><button type="submit" class="primary">Create</button></div>
     </form>
   `;
+}
+
+function createProfileDefaults(profiles, connection) {
+  const accountCount = unique((profiles || []).map((profile) => profile.botAccountId)).length;
+  const index = accountCount + 1;
+  const waDisplayName = connection?.runtimeStatus?.displayName || connection?.runtimeStatus?.pushname || '';
+  const botAccountName = waDisplayName || `Bot${index}`;
+  const botProfileId = safeId(botAccountName || `Bot${index}`);
+  const appPort = nextProfilePort(profiles);
+  return {
+    waDisplayName,
+    botAccountName,
+    botAccountId: botProfileId,
+    botProfileId,
+    botProfileName: botAccountName,
+    envFile: `.env.${botProfileId}`,
+    appPort,
+    appBaseUrl: `http://host.docker.internal:${appPort}`,
+    waLocalAuthPath: `/app/data/wwebjs_auth/${botProfileId}`
+  };
+}
+
+function nextProfilePort(profiles) {
+  const ports = (profiles || []).map((profile) => Number(profile.appPort)).filter((port) => Number.isInteger(port) && port > 0);
+  return Math.max(3210, ...ports.map((port) => port + 1));
+}
+
+function safeId(value) {
+  return String(value || 'bot')
+    .trim()
+    .replace(/[^A-Za-z0-9_.-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'bot';
+}
+
+function accountLifecycleCards(profiles) {
+  const groups = accountGroups(profiles);
+  if (!groups.length) return '<p class="muted">No bot accounts configured.</p>';
+  return `<div class="account-card-list">${groups.map((group) => accountLifecycleCard(group, profiles)).join('')}</div>`;
+}
+
+function accountGroups(profiles) {
+  const byAccount = new Map();
+  for (const profile of profiles || []) {
+    const accountId = profile.botAccountId || profile.botProfileId;
+    if (!byAccount.has(accountId)) {
+      byAccount.set(accountId, {
+        id: accountId,
+        displayName: accountDisplayLabel(profile),
+        profiles: []
+      });
+    }
+    byAccount.get(accountId).profiles.push(profile);
+  }
+  return [...byAccount.values()].sort((left, right) => left.displayName.localeCompare(right.displayName));
+}
+
+function accountLifecycleCard(group, allProfiles) {
+  const running = group.profiles.filter((profile) => profile.bot.running).length;
+  return `
+    <article class="mini-card account-card">
+      <div class="account-card-head">
+        <div>
+          <h3>${escapeHtml(group.displayName)}</h3>
+          <p class="muted">${escapeHtml(group.id)} - ${group.profiles.length} profiles</p>
+        </div>
+        ${statusPill(`${running} running`, running ? 'ok' : '')}
+      </div>
+      <h4>Owned bot profiles</h4>
+      <div class="profile-lifecycle-list">${group.profiles.map(profileLifecycleRow).join('')}</div>
+      <h4>Existing bot profiles</h4>
+      <div class="profile-chip-list">${allProfiles.map((profile) => profileProfileChip(profile, profile.botAccountId === group.id)).join('')}</div>
+    </article>
+  `;
+}
+
+function profileLifecycleRow(profile) {
+  const runtimeEnabled = profile.settings.enableWhatsappRuntime;
+  return `
+    <div class="profile-lifecycle-row">
+      <button class="instance-row ${profile.envFile === state.activeEnvFile ? 'active' : ''}" type="button" data-account-profile-env-file="${escapeAttr(profile.envFile)}">
+        <span><b>${escapeHtml(profileDisplayLabel(profile))}</b><span class="muted">${escapeHtml(profile.envFile)} - ${escapeHtml(profile.appBaseUrl)}</span></span>
+        ${profile.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>'}
+      </button>
+      <div class="actions profile-actions">
+        <button type="button" data-profile-action="start" data-env-file="${escapeAttr(profile.envFile)}">Start</button>
+        <button type="button" data-profile-action="stop" data-env-file="${escapeAttr(profile.envFile)}" class="danger">Stop</button>
+        <button type="button" data-profile-action="restart" data-env-file="${escapeAttr(profile.envFile)}">Restart</button>
+        <button type="button" data-whatsapp-action="whatsapp.session.unpair" data-env-file="${escapeAttr(profile.envFile)}" class="danger">Unpair</button>
+        <button type="button" data-profile-runtime-toggle="${runtimeEnabled ? 'false' : 'true'}" data-env-file="${escapeAttr(profile.envFile)}">${runtimeEnabled ? 'Disable' : 'Enable'}</button>
+        <button type="button" data-profile-action="delete" data-env-file="${escapeAttr(profile.envFile)}" class="danger">Delete</button>
+        <label class="check profile-boot-toggle"><input type="checkbox" data-profile-boot-toggle data-env-file="${escapeAttr(profile.envFile)}" ${profile.settings.startOnOperatorConsoleBoot ? 'checked' : ''}>Start when operator console starts</label>
+      </div>
+    </div>
+  `;
+}
+
+function profileProfileChip(profile, owned) {
+  return `<span class="pill ${owned ? 'ok' : ''}">${escapeHtml(profileDisplayLabel(profile))} ${owned ? 'enabled' : 'available'}</span>`;
 }
 
 function profileTable(profiles) {
@@ -3289,7 +3528,6 @@ function subtitleFor(page) {
     overview: 'Health, workload, and operational state at a glance.',
     database: 'Database connectivity and migration readiness.',
     profiles: 'Docker Compose bot runtime profile configuration.',
-    'remote-access': 'Local, Tailscale, and private-network access settings for this control surface.',
     groups: 'Managed group inventory and latest capability snapshots.',
     scopes: 'Scope hierarchy used by plugins, permissions, and language settings.',
     plugins: 'Package lifecycle, trust, and scope enablement state.',

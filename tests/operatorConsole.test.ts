@@ -11,6 +11,7 @@ import { OperatorConsoleOperationsService } from '../src/platform/operatorConsol
 import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/profileService';
 import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
+import { loadProfileSettings, normalizeCreateProfileInput } from '../src/platform/operatorConsole/envFile';
 
 const tempDirs: string[] = [];
 
@@ -219,9 +220,9 @@ describe('operator console', () => {
 
     const headers = await authenticatedHeaders(server);
     const [state, connect, startOnBoot] = await Promise.all([
-      server.inject({ method: 'GET', url: '/api/v1/tailscale-access', headers }),
-      server.inject({ method: 'POST', url: '/api/v1/tailscale-access/connect', payload: {}, headers }),
-      server.inject({ method: 'PATCH', url: '/api/v1/tailscale-access/start-on-boot', payload: { enabled: false }, headers })
+      server.inject({ method: 'GET', url: '/api/v1/platform-settings/tailscale-access', headers }),
+      server.inject({ method: 'POST', url: '/api/v1/platform-settings/tailscale-access/connect', payload: {}, headers }),
+      server.inject({ method: 'PATCH', url: '/api/v1/platform-settings/tailscale-access/start-on-boot', payload: { enabled: false }, headers })
     ]);
     await server.close();
 
@@ -274,8 +275,8 @@ describe('operator console', () => {
 
     const headers = await authenticatedHeaders(server);
     const [response, instanceResponse] = await Promise.all([
-      server.inject({ method: 'GET', url: '/api/v1/whatsapp-connection', headers }),
-      server.inject({ method: 'GET', url: '/api/v1/profiles/.env.bot-a/whatsapp-connection', headers })
+      server.inject({ method: 'GET', url: '/api/v1/wa-accounts-bot-profiles/connection', headers }),
+      server.inject({ method: 'GET', url: '/api/v1/profiles/.env.bot-a/wa-account-connection', headers })
     ]);
     await server.close();
 
@@ -319,13 +320,13 @@ describe('operator console', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260623-whatsapp-pairing' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260623-wa-lifecycle' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260623-settings-refresh');
+    expect(html.body).toContain('/app.js?v=20260623-wa-lifecycle');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
@@ -337,9 +338,18 @@ describe('operator console', () => {
   it('renders WhatsApp pairing flow controls on the connection tab', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
-    expect(app).toContain('/api/v1/profiles/${encodeURIComponent(active.envFile)}/whatsapp-connection');
-    expect(app).toContain('/whatsapp-connection`).catch');
-    expect(app).toContain('data-whatsapp-env-file');
+    expect(app).toContain('/api/v1/profiles/${encodeURIComponent(active.envFile)}/wa-account-connection');
+    expect(app).toContain('/wa-account-connection`).catch');
+    expect(app).toContain('async function renderWaAccountsBotProfiles');
+    expect(app).toContain('Pair WA Account');
+    expect(app).toContain('Bot Account Lifecycle');
+    expect(app).toContain('Bot account name');
+    expect(app).toContain('Use WA displayName');
+    expect(app).toContain('data-default-placeholder');
+    expect(app).toContain('data-profile-action="restart"');
+    expect(app).toContain('data-profile-action="delete"');
+    expect(app).toContain('data-profile-runtime-toggle');
+    expect(app).toContain('data-profile-boot-toggle');
     expect(app).toContain('whatsappSettingsForm');
     expect(app).toContain("cache: 'no-store'");
     expect(app).toContain('One-time pairing code');
@@ -368,6 +378,28 @@ describe('operator console', () => {
     expect(app).toContain('function refreshWhatsAppConnectionStatus');
     expect(app).toContain('function waitForWhatsAppBridge');
     expect(app).toContain('Waiting for bot health');
+    expect(app).toContain('type="tel" inputmode="tel" autocomplete="tel"');
+    expect(app).toContain('function accountLifecycleCards');
+    expect(app).toContain('function wireProfileLifecycleControls');
+    expect(app).not.toContain('Start with operator console');
+  });
+
+  it('defaults bot profiles to manual operator-console boot start', () => {
+    const settings = loadProfileSettings({}, path.join(makeTempDir(), '.env.missing'));
+    const input = normalizeCreateProfileInput({
+      botProfileId: 'bot-a',
+      appPort: 3210,
+      settings: {}
+    });
+    const explicit = normalizeCreateProfileInput({
+      botProfileId: 'bot-b',
+      appPort: 3211,
+      settings: { startOnOperatorConsoleBoot: true }
+    });
+
+    expect(settings.startOnOperatorConsoleBoot).toBe(false);
+    expect(input.settings.startOnOperatorConsoleBoot).toBe(false);
+    expect(explicit.settings.startOnOperatorConsoleBoot).toBe(true);
   });
 
   it('saves remote access settings without echoing the admin token', async () => {
@@ -394,7 +426,7 @@ describe('operator console', () => {
 
     const response = await server.inject({
       method: 'POST',
-      url: '/api/v1/remote-access',
+      url: '/api/v1/platform-settings/remote-access',
       headers: await authenticatedHeaders(server),
       payload: {
         operatorConsoleHost: '100.94.230.31',
@@ -680,8 +712,8 @@ describe('operator console', () => {
 
     expect(app).toContain('operatorConsoleActionForm');
     expect(app).toContain('renderTailscaleAccess');
-    expect(app).toContain('/api/v1/tailscale-access/connect');
-    expect(app).toContain('/api/v1/tailscale-access/start-on-boot');
+    expect(app).toContain('/api/v1/platform-settings/tailscale-access/connect');
+    expect(app).toContain('/api/v1/platform-settings/tailscale-access/start-on-boot');
     expect(app).toContain('tailscaleStartOnBoot');
     expect(app).toContain('Starting Tailscale sidecar...');
     expect(app).toContain('Connecting...');
@@ -817,7 +849,9 @@ describe('operator console', () => {
           logs: ''
         }
       })),
+      restartBot: vi.fn(async () => undefined),
       stopBot: vi.fn(async () => undefined),
+      deleteProfile: vi.fn(async (envFile: string) => ({ envFile, botProfileId: 'bot-a', deleted: true })),
       profileState: vi.fn(async (envFile: string) => ({
         envFile,
         bot: { running: false, managed: false }
@@ -840,6 +874,17 @@ describe('operator console', () => {
       headers: await authenticatedHeaders(server),
       payload: { envFile: '.env.bot-a' }
     });
+    const restartResponse = await server.inject({
+      method: 'POST',
+      url: '/api/v1/profiles/.env.bot-a/restart',
+      headers: await authenticatedHeaders(server),
+      payload: {}
+    });
+    const deleteResponse = await server.inject({
+      method: 'DELETE',
+      url: '/api/v1/profiles/.env.bot-a',
+      headers: await authenticatedHeaders(server)
+    });
     await server.close();
 
     expect(response.statusCode).toBe(200);
@@ -849,6 +894,11 @@ describe('operator console', () => {
     });
     expect(profiles.stopBot).toHaveBeenCalledWith('.env.bot-a');
     expect(profiles.profileState).toHaveBeenCalledWith('.env.bot-a');
+    expect(restartResponse.statusCode).toBe(200);
+    expect(profiles.restartBot).toHaveBeenCalledWith('.env.bot-a');
+    expect(deleteResponse.statusCode).toBe(200);
+    expect(deleteResponse.json()).toEqual({ envFile: '.env.bot-a', botProfileId: 'bot-a', deleted: true });
+    expect(profiles.deleteProfile).toHaveBeenCalledWith('.env.bot-a');
     expect(operations.executeOperatorConsoleAction).not.toHaveBeenCalled();
   });
 

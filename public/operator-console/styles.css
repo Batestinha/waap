@@ -111,6 +111,11 @@ input, select, textarea {
   padding: 7px 9px;
 }
 
+input::placeholder,
+textarea::placeholder {
+  color: color-mix(in srgb, var(--muted), transparent 22%);
+}
+
 textarea {
   resize: vertical;
 }
@@ -476,6 +481,51 @@ nav {
 .instance-list {
   display: grid;
   gap: 8px;
+}
+
+.account-card-list,
+.profile-lifecycle-list {
+  display: grid;
+  gap: 12px;
+}
+
+.account-card {
+  display: grid;
+  gap: 10px;
+}
+
+.account-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-card h4 {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.profile-lifecycle-row {
+  display: grid;
+  gap: 8px;
+}
+
+.profile-actions {
+  margin-top: 0;
+}
+
+.profile-boot-toggle {
+  min-height: 36px;
+}
+
+.profile-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .instance-row {

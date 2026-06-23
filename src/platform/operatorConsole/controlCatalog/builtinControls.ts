@@ -62,7 +62,7 @@ function botProfile(input: {
     label: input.label ?? input.key,
     description: input.description,
     plane: 'db-bot-profile-config',
-    domain: input.domain ?? 'whatsapp-connection',
+    domain: input.domain ?? 'wa-accounts-bot-profiles',
     section: input.section ?? 'Bot Accounts',
     order: input.order,
     storage: { kind: 'bot-profile-config', key: input.key },
@@ -290,7 +290,7 @@ export const builtinControls: ControlDescriptor[] = [
   botProfile({ key: 'PLUGIN_ALLOW_LOCAL_DEV', description: 'Allow local development plugin directories to load.', order: 190, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
   botProfile({ key: 'PLUGIN_MAX_PACKAGE_BYTES', description: 'Maximum accepted plugin package size.', order: 210, schema: { type: 'number', unit: 'bytes', min: 1, max: 1073741824 }, ui: { widget: 'number' }, defaultValue: 52428800, domain: 'plugins', section: 'Plugin Runtime' }),
   botProfile({ key: 'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON', description: 'Trusted plugin-signing public keys as JSON.', order: 220, schema: { type: 'secret', format: 'json' }, ui: { widget: 'secret' }, defaultValue: '[]', sensitive: true, domain: 'plugins', section: 'Plugin Runtime' }),
-  botProfile({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this bot profile when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true, domain: 'container-runtime', section: 'Container Runtime' }),
+  botProfile({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this bot profile when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
 
   runtimeSetting({ path: 'enabled', label: 'Archive chats', description: 'Enable durable chat archive capture.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
   runtimeSetting({ path: 'scopeIds', label: 'Included scopes', description: 'Limit archive capture to selected scopes.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),

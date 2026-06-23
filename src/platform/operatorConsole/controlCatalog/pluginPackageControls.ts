@@ -26,7 +26,7 @@ function pluginPackageControlDescriptor(
     label: control.label,
     description: control.description,
     plane: 'plugin-scope-config',
-    domain: effectivePluginId.startsWith('official.') ? 'official-plugin-settings' : 'plugin-settings',
+    domain: 'plugin-management',
     section: control.section ?? pluginName,
     order: control.order,
     visibility: 'bot_admin',

@@ -143,7 +143,7 @@ export function resolveProfileMetadata(input: {
 export function loadProfileSettings(envMap: Record<string, string>, envPath: string): BotProfileSettings {
   return {
     enableWhatsappRuntime: parseBoolean(envMap.ENABLE_WHATSAPP_RUNTIME, false),
-    startOnOperatorConsoleBoot: true,
+    startOnOperatorConsoleBoot: parseBoolean(envMap.START_ON_OPERATOR_CONSOLE_BOOT, false),
     waLinkMethod: envMap.WA_LINK_METHOD === 'qr' ? 'qr' : 'pairing_code',
     waPairingPhoneNumber: envMap.WA_PAIRING_PHONE_NUMBER || '',
     waPairingCodeShowNotification: parseBoolean(envMap.WA_PAIRING_CODE_SHOW_NOTIFICATION, true),
@@ -195,7 +195,7 @@ export function normalizeSettings(input: unknown): Omit<BotProfileSettings, 'env
   const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
   const settings = {
     enableWhatsappRuntime: Boolean(value.enableWhatsappRuntime),
-    startOnOperatorConsoleBoot: value.startOnOperatorConsoleBoot !== false,
+    startOnOperatorConsoleBoot: value.startOnOperatorConsoleBoot === true,
     waLinkMethod: value.waLinkMethod === 'qr' ? 'qr' as const : 'pairing_code' as const,
     waPairingPhoneNumber: String(value.waPairingPhoneNumber || '').trim(),
     waPairingCodeShowNotification: value.waPairingCodeShowNotification !== false,
