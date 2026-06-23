@@ -35,7 +35,7 @@ describe('PluginScopeResolver', () => {
                 communityScopeId: 'community-scope',
                 communityScope: {
                   id: 'community-scope',
-                  botInstanceId: 'local-dev'
+                  botInstanceId: 'test-bot'
                 }
               }
             };
@@ -56,7 +56,7 @@ describe('PluginScopeResolver', () => {
           return {
             id: where.id,
             parentScopeId: parentScopeIdById[where.id],
-            botInstanceId: 'local-dev'
+            botInstanceId: 'test-bot'
           };
         })
       },
@@ -76,7 +76,7 @@ describe('PluginScopeResolver', () => {
         )
       }
     };
-    const resolver = new PluginScopeResolver(db as never, 'local-dev');
+    const resolver = new PluginScopeResolver(db as never, 'test-bot');
 
     await expect(resolver.resolveGroupScopes('child@g.us')).resolves.toEqual([
       {

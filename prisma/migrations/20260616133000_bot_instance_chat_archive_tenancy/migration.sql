@@ -1,7 +1,7 @@
 -- Add bot-instance tenancy to archived chats and messages.
 
 INSERT INTO "BotInstance" ("id")
-VALUES ('local-dev')
+VALUES ('docker-local')
 ON CONFLICT ("id") DO NOTHING;
 
 ALTER TABLE "WaChat" ADD COLUMN "botInstanceId" TEXT;
@@ -12,7 +12,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "WaChat" AS wc
@@ -26,7 +26,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "WaMessage" AS wm
@@ -41,7 +41,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "WaMessageSearchDocument" AS wmsd

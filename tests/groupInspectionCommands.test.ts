@@ -299,7 +299,7 @@ describe('group inspection commands', () => {
         findUnique: vi.fn()
       }
     };
-    const manager = new GroupManager(db as never, undefined, 'local-dev');
+    const manager = new GroupManager(db as never, undefined, 'test-bot');
 
     await expect(manager.listGroups()).resolves.toMatchObject({
       ok: true,
@@ -311,12 +311,12 @@ describe('group inspection commands', () => {
 
     await manager.listGroups('ignored');
     expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { botInstanceId: 'local-dev', enrollmentStatus: EnrollmentStatus.IGNORED }
+      where: { botInstanceId: 'test-bot', enrollmentStatus: EnrollmentStatus.IGNORED }
     }));
 
     await manager.listGroups('scope-1');
     expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { botInstanceId: 'local-dev', scopes: { some: { scopeId: 'scope-1' } } }
+      where: { botInstanceId: 'test-bot', scopes: { some: { scopeId: 'scope-1' } } }
     }));
 
     await expect(manager.listGroups('missing')).resolves.toEqual({
@@ -389,15 +389,15 @@ describe('group inspection commands', () => {
         }
       }
     );
-    const manager = new GroupManager(db as never, undefined, 'local-dev');
+    const manager = new GroupManager(db as never, undefined, 'test-bot');
 
     await expect(manager.discover(transport)).resolves.toEqual([
       { chatId: GROUP_CHAT_ID, displayName: 'Ops Group' }
     ]);
 
     expect(db.groupRegistry.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { botInstanceId_chatId: { botInstanceId: 'local-dev', chatId: GROUP_CHAT_ID } },
-      create: expect.objectContaining({ botInstanceId: 'local-dev' }),
+      where: { botInstanceId_chatId: { botInstanceId: 'test-bot', chatId: GROUP_CHAT_ID } },
+      create: expect.objectContaining({ botInstanceId: 'test-bot' }),
       select: { id: true }
     }));
     expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
@@ -450,7 +450,7 @@ describe('group inspection commands', () => {
                 communityScopeId: 'scope-community',
                 communityScope: {
                   id: 'scope-community',
-                  botInstanceId: 'local-dev'
+                  botInstanceId: 'test-bot'
                 }
               }
             };
@@ -490,7 +490,7 @@ describe('group inspection commands', () => {
         }
       }
     );
-    const manager = new GroupManager(db as never, audit as never, 'local-dev');
+    const manager = new GroupManager(db as never, audit as never, 'test-bot');
 
     await manager.discover(transport);
 

@@ -1,7 +1,7 @@
 -- Add bot-instance tenancy to plugin identity/quota state and i18n data.
 
 INSERT INTO "BotInstance" ("id")
-VALUES ('local-dev')
+VALUES ('docker-local')
 ON CONFLICT ("id") DO NOTHING;
 
 ALTER TABLE "PluginIdentityConfig" ADD COLUMN "botInstanceId" TEXT;
@@ -13,7 +13,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "PluginIdentityConfig" AS pic
@@ -27,7 +27,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "PluginQuotaUsage" AS pqu
@@ -41,7 +41,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "LanguagePackInstallation" AS lpi
@@ -60,7 +60,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "LocalePreference" AS lp

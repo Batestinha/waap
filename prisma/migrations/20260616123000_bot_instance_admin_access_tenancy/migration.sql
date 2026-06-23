@@ -2,10 +2,10 @@
 --
 -- Existing deployments were effectively single-tenant. Rows with a scope/group
 -- reference inherit that bot instance; remaining rows fall back to the first
--- known/bound bot instance or local-dev.
+-- known/bound bot instance or docker-local.
 
 INSERT INTO "BotInstance" ("id")
-VALUES ('local-dev')
+VALUES ('docker-local')
 ON CONFLICT ("id") DO NOTHING;
 
 ALTER TABLE "OwnerOtpSession" ADD COLUMN "botInstanceId" TEXT;
@@ -17,7 +17,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "OwnerOtpSession"
@@ -28,7 +28,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "OwnerOnboardingBlock"
@@ -39,7 +39,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "Subowner"
@@ -50,7 +50,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "IdentityAccessRecord" AS iar

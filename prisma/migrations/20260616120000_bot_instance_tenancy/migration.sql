@@ -1,11 +1,11 @@
 -- Add bot-instance tenancy to scopes and groups.
 --
 -- Existing deployments were effectively single-tenant. Backfill all existing
--- scope/group rows to the first known bot instance, or create/use local-dev
+-- scope/group rows to the first known bot instance, or create/use docker-local
 -- when no BotInstance row exists yet.
 
 INSERT INTO "BotInstance" ("id")
-VALUES ('local-dev')
+VALUES ('docker-local')
 ON CONFLICT ("id") DO NOTHING;
 
 ALTER TABLE "Scope" ADD COLUMN "botInstanceId" TEXT;
@@ -15,7 +15,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "Scope"
@@ -26,7 +26,7 @@ WITH default_bot AS (
   SELECT COALESCE(
     (SELECT "id" FROM "BotInstance" WHERE "boundWid" IS NOT NULL ORDER BY "createdAt" ASC LIMIT 1),
     (SELECT "id" FROM "BotInstance" ORDER BY "createdAt" ASC LIMIT 1),
-    'local-dev'
+    'docker-local'
   ) AS "id"
 )
 UPDATE "GroupRegistry"
