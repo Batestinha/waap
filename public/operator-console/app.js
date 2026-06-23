@@ -17,6 +17,9 @@ const state = {
   authenticated: false,
   activeEnvFile: null,
   lastProfiles: null,
+  lastScopes: [],
+  lastGroups: [],
+  lastChatArchivePolicy: null,
   pluginTab: 'discover',
   pluginSettingsScopeId: null,
   groupsActionResult: '{}',
@@ -1398,18 +1401,27 @@ async function renderGroups() {
 }
 
 async function renderGroupsScopes() {
-  const [groups, scopes, tree] = await Promise.all([
+  const [groups, scopes, tree, permissions, archivePolicyState, pluginStore] = await Promise.all([
     api('/api/v1/groups'),
     api('/api/v1/scopes'),
-    api('/api/v1/scopes/tree')
+    api('/api/v1/scopes/tree'),
+    api('/api/v1/permissions').catch(() => ({ roles: [] })),
+    api('/api/v1/chat/archive-policy').catch(() => ({ policy: null })),
+    api('/api/v1/plugin-store').catch(() => ({ plugins: [] }))
   ]);
+  state.lastScopes = scopes || [];
+  state.lastGroups = groups.groups || [];
+  state.lastChatArchivePolicy = archivePolicyState.policy || null;
   nodes.content.innerHTML = `
     ${panel('Groups', `${groups.ok ? groupTable(groups.groups) : `<p>${escapeHtml(groups.filter)} is not a known filter.</p>`}`)}
     ${panel('Scope Inventory', scopeInventory(scopes))}
+    ${panel('Scope Lifecycle', `${scopeCreateForm()}${scopeDeleteForm(scopes)}`)}
+    ${panel('Scope Cards', renderScopeCards(scopes, groups.groups || [], permissions.roles || [], state.lastChatArchivePolicy, pluginStore))}
     ${panel('Scope Tree', renderScopeTree(tree?.roots || []))}
-    ${panel('Delete Scope', scopeDeleteForm(scopes))}
   `;
+  document.getElementById('scopeCreateForm')?.addEventListener('submit', createScope);
   document.getElementById('scopeDeleteForm')?.addEventListener('submit', deleteScope);
+  wireScopeCardControls();
 }
 
 async function renderScopes() {
@@ -2600,6 +2612,240 @@ function scopeDeleteForm(scopes) {
   `;
 }
 
+function scopeCreateForm() {
+  return `
+    <form id="scopeCreateForm" class="form-grid">
+      <label>Kind<select name="kind">
+        <option value="GLOBAL">GLOBAL</option>
+        <option value="COMMUNITY_LIKE">COMMUNITY_LIKE</option>
+        <option value="GROUP_BUNDLE">GROUP_BUNDLE</option>
+        <option value="STANDALONE_GROUP">STANDALONE_GROUP</option>
+        <option value="SINGLE_GROUP">SINGLE_GROUP</option>
+      </select></label>
+      <label>Name<input name="name" required placeholder="Scope name"></label>
+      <div class="control-validation danger-text span-all" aria-live="polite"></div>
+      <span class="control-save-status muted span-all" aria-live="polite"></span>
+      <div class="actions span-2"><button type="submit" class="primary">Create Scope</button></div>
+    </form>
+  `;
+}
+
+async function createScope(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form));
+  if (!data.name) {
+    setControlValidation(form, 'Scope name is required.');
+    toast('Scope name is required.');
+    return;
+  }
+  if (!confirm(`Create scope ${data.name}?`)) return;
+  setControlValidation(form, '');
+  setControlStatus(form, 'Saving...');
+  try {
+    await operatorAction('group.newScope', { kind: data.kind, name: data.name, confirm: true });
+    toast('Scope created.');
+    await renderGroupsScopes();
+  } catch (error) {
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
+}
+
+function wireScopeCardControls() {
+  for (const form of nodes.content.querySelectorAll('[data-scope-attach-form]')) {
+    form.addEventListener('submit', attachGroupToScope);
+  }
+  for (const button of nodes.content.querySelectorAll('[data-scope-detach-group]')) {
+    button.addEventListener('click', () => detachGroupFromScope(button));
+  }
+  for (const button of nodes.content.querySelectorAll('[data-scope-plugin-action]')) {
+    button.addEventListener('click', () => toggleScopePlugin(button));
+  }
+  for (const form of nodes.content.querySelectorAll('[data-scope-plugin-config]')) {
+    form.addEventListener('submit', (event) => event.preventDefault());
+    for (const input of form.querySelectorAll('[data-scope-plugin-config-input]')) {
+      const eventName = input.type === 'checkbox' ? 'change' : 'blur';
+      input.addEventListener(eventName, () => saveScopePluginConfigInput(input));
+    }
+  }
+  for (const select of nodes.content.querySelectorAll('[data-scope-role-select]')) {
+    select.addEventListener('change', () => changeScopeRole(select));
+  }
+  for (const input of nodes.content.querySelectorAll('[data-scope-archive-toggle]')) {
+    input.addEventListener('change', () => saveScopeArchiveToggle(input));
+  }
+}
+
+async function attachGroupToScope(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const scopeId = form.dataset.scopeId;
+  const chatId = new FormData(form).get('chatId');
+  if (!scopeId || !chatId) {
+    setControlValidation(form, 'Choose a group to attach.');
+    return;
+  }
+  if (!confirm(`Attach ${chatId} to scope ${scopeId}?`)) return;
+  setControlValidation(form, '');
+  setControlStatus(form, 'Saving...');
+  try {
+    await operatorAction('group.attach', { scopeId, chatId, confirm: true });
+    toast('Group attached.');
+    await renderGroupsScopes();
+  } catch (error) {
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
+}
+
+async function detachGroupFromScope(button) {
+  const { scopeId, chatId } = button.dataset;
+  if (!scopeId || !chatId) return;
+  if (!confirm(`Detach ${chatId} from scope ${scopeId}?`)) return;
+  try {
+    await operatorAction('group.detach', { scopeId, chatId, confirm: true });
+    toast('Group detached.');
+    await renderGroupsScopes();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function toggleScopePlugin(button) {
+  const { scopeId, pluginId, scopePluginAction } = button.dataset;
+  if (!scopeId || !pluginId || !scopePluginAction) return;
+  if (!confirm(`${scopePluginAction === 'enable' ? 'Enable' : 'Disable'} ${pluginId} for ${scopeId}?`)) return;
+  try {
+    await operatorAction(`plugin.${scopePluginAction}`, { scopeId, pluginId, confirm: true });
+    toast('Plugin scope state saved.');
+    await renderGroupsScopes();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function saveScopePluginConfigInput(input) {
+  const form = input.closest('[data-scope-plugin-config]');
+  if (!form) return;
+  const scopeId = form.dataset.scopeId;
+  const pluginId = form.dataset.pluginId;
+  const key = input.dataset.configKey;
+  const serialized = serializeInputCurrentValue(input);
+  if (serialized === input.dataset.lastValue) return;
+  let parsed;
+  try {
+    parsed = parsePluginConfigInputValue(input);
+  } catch (error) {
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    return;
+  }
+  const scope = state.lastScopes.find((candidate) => candidate.id === scopeId);
+  const instance = (scope?.pluginInstances || []).find((candidate) => candidate.pluginId === pluginId);
+  const config = { ...normalizeRecord(instance?.configJson), [key]: parsed };
+  setControlValidation(form, '');
+  setControlStatus(form, 'Saving...');
+  try {
+    await operatorAction('plugin.config', { scopeId, pluginId, config, confirm: true });
+    input.dataset.lastValue = serializePluginConfigValue(parsed);
+    setControlStatus(form, 'Saved');
+    toast('Plugin config saved.');
+  } catch (error) {
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
+}
+
+function parsePluginConfigInputValue(input) {
+  const kind = input.dataset.configKind;
+  if (kind === 'boolean') return input.checked;
+  if (kind === 'number') {
+    const value = String(input.value ?? '').trim();
+    if (!value) throw new Error(`${input.dataset.configKey} must be a number.`);
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) throw new Error(`${input.dataset.configKey} must be a finite number.`);
+    return parsed;
+  }
+  if (kind === 'json') {
+    try {
+      return JSON.parse(input.value || 'null');
+    } catch {
+      throw new Error(`${input.dataset.configKey} must be valid JSON.`);
+    }
+  }
+  return input.value;
+}
+
+function serializeInputCurrentValue(input) {
+  if (input.dataset.configKind === 'boolean') return JSON.stringify(input.checked);
+  if (input.dataset.configKind === 'json') {
+    try {
+      return serializePluginConfigValue(JSON.parse(input.value || 'null'));
+    } catch {
+      return input.value;
+    }
+  }
+  return input.value;
+}
+
+async function changeScopeRole(select) {
+  const form = select.closest('[data-scope-role-form]');
+  const scopeId = select.dataset.scopeId;
+  const targetWid = select.dataset.targetWid;
+  const oldRole = select.dataset.currentRole;
+  const newRole = select.value;
+  if (!scopeId || !targetWid || !newRole) {
+    setControlValidation(form, 'Role, target WID, and scope are required.');
+    return;
+  }
+  if (newRole === oldRole) return;
+  if (!confirm(`Change ${targetWid} from ${oldRole} to ${newRole} in ${scopeId}?`)) {
+    select.value = oldRole;
+    return;
+  }
+  setControlValidation(form, '');
+  setControlStatus(form, 'Saving...');
+  try {
+    if (oldRole) await operatorAction('permission.revoke', { targetWid, roleName: oldRole, scopeId, confirm: true });
+    await operatorAction('permission.grant', { targetWid, roleName: newRole, scopeId, confirm: true });
+    toast('Role assignment saved.');
+    await renderGroupsScopes();
+  } catch (error) {
+    select.value = oldRole;
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
+}
+
+async function saveScopeArchiveToggle(input) {
+  const form = input.closest('[data-scope-archive-form]');
+  const scopeId = form?.dataset.scopeId;
+  if (!form || !scopeId) return;
+  const policy = { ...normalizeRecord(state.lastChatArchivePolicy) };
+  const scopeIds = new Set(Array.isArray(policy.scopeIds) ? policy.scopeIds : []);
+  if (input.checked) scopeIds.add(scopeId);
+  else scopeIds.delete(scopeId);
+  const nextPolicy = { ...policy, scopeIds: [...scopeIds] };
+  setControlValidation(form, '');
+  setControlStatus(form, 'Saving...');
+  try {
+    const result = await api('/api/v1/chat/archive-policy', { method: 'POST', body: nextPolicy });
+    state.lastChatArchivePolicy = result.policy;
+    setControlStatus(form, 'Saved');
+    toast('Chat Archive scope policy saved.');
+  } catch (error) {
+    input.checked = !input.checked;
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
+}
+
 async function deleteScope(event) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -2614,10 +2860,18 @@ async function deleteScope(event) {
     clearRuntimeData: form.clearRuntimeData.checked
   };
   if (body.confirm && !confirm(`Delete scope ${body.scopeId}?`)) return;
-  const result = await api('/api/v1/operator-console/actions/scope.delete', { method: 'POST', body });
-  document.getElementById('scopeDeleteResult').textContent = JSON.stringify(result, null, 2);
-  toast(result.deleted ? 'Scope deleted.' : 'Scope deletion blocked.');
-  if (result.deleted) await renderScopes();
+  try {
+    const result = await api('/api/v1/operator-console/actions/scope.delete', { method: 'POST', body });
+    document.getElementById('scopeDeleteResult').textContent = JSON.stringify(result, null, 2);
+    toast(result.deleted ? 'Scope deleted.' : 'Scope deletion blocked.');
+    if (result.deleted) {
+      if (state.page === 'groups-scopes') await renderGroupsScopes();
+      else await renderScopes();
+    }
+  } catch (error) {
+    document.getElementById('scopeDeleteResult').textContent = JSON.stringify({ error: error.message }, null, 2);
+    toast(error.message);
+  }
 }
 
 async function saveChatArchivePolicy(event) {
@@ -3340,6 +3594,327 @@ function scopeInventory(scopes) {
   })), ['kind', 'name', 'id', 'parent', 'groups', 'plugins', 'permissions', 'language', 'audit', 'createdAt']);
 }
 
+function renderScopeCards(scopes, allGroups, roles, archivePolicy, pluginStore) {
+  if (!scopes?.length) return '<p class="muted">No scopes found.</p>';
+  return `<div class="scope-card-grid">${scopes.map((scope) => scopeCard(scope, allGroups, roles, archivePolicy, pluginStore)).join('')}</div>`;
+}
+
+function scopeCard(scope, allGroups, roles, archivePolicy, pluginStore) {
+  const permissionCount = (scope.roleAssignments || []).length + (scope.permissionOverrides || []).length;
+  return `
+    <article class="scope-card" data-scope-card="${escapeAttr(scope.id)}">
+      <div class="scope-card-head">
+        <div>
+          <h3>${escapeHtml(scope.name)}</h3>
+          <p class="muted">${escapeHtml(scope.kind)} - ${escapeHtml(scope.id)}</p>
+        </div>
+        <div class="scope-counts">
+          ${statusPill(`${scope.groups?.length ?? scope.groupCount ?? 0} groups`)}
+          ${statusPill(`${enabledCount(scope.pluginInstances)} plugins`, enabledCount(scope.pluginInstances) ? 'ok' : '')}
+          ${statusPill(`${permissionCount} permissions`)}
+        </div>
+      </div>
+      ${scopeCardSection('Attached Groups', `
+        ${renderScopeAttachedGroups(scope)}
+        ${scopeAttachGroupForm(scope, allGroups)}
+      `)}
+      ${scopeCardSection('Plugins', renderScopePlugins(scope, pluginStore))}
+      ${scopeCardSection('Roles', renderScopeRoles(scope, roles))}
+      ${scopeCardSection('Language', renderScopeLanguage(scope))}
+      ${scopeCardSection('Chat Archive', renderScopeChatArchive(scope, archivePolicy))}
+      ${scopeCardSection('FlowSession', renderScopeFlowSessions(scope))}
+      ${scopeCardSection('PermissionOverride', renderScopePermissionOverrides(scope))}
+      ${scopeCardSection('IdentityAccessRecord', renderScopeAccessRecords(scope))}
+      ${scopeCardSection('CommunityInheritancePolicy', renderScopeCommunityPolicies(scope))}
+    </article>
+  `;
+}
+
+function scopeCardSection(title, body) {
+  return `<section class="scope-card-section"><h4>${escapeHtml(title)}</h4>${body}</section>`;
+}
+
+function renderScopeAttachedGroups(scope) {
+  const rows = orderedScopeGroups(scope);
+  if (!rows.length) return '<p class="muted">No groups attached.</p>';
+  return `
+    <div class="scope-group-list">
+      ${rows.map(({ group, child }) => `
+        <div class="scope-group-row ${child ? 'scope-child-group' : ''}">
+          <span>
+            <b>${escapeHtml(group.displayName || group.chatId)}</b>
+            <small>${escapeHtml(group.chatId)}${group.communityMetadata?.linkedParentChatId ? ` parent ${escapeHtml(group.communityMetadata.linkedParentChatId)}` : ''}</small>
+          </span>
+          <button type="button" class="danger" data-scope-detach-group data-scope-id="${escapeAttr(scope.id)}" data-chat-id="${escapeAttr(group.chatId)}">Detach</button>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function orderedScopeGroups(scope) {
+  const groups = [...(scope.groups || [])].sort(compareGroupNames);
+  const byParent = new Map();
+  const groupIds = new Set(groups.map((group) => group.chatId));
+  for (const group of groups) {
+    const parentId = group.communityMetadata?.linkedParentChatId;
+    if (!parentId || !groupIds.has(parentId)) continue;
+    byParent.set(parentId, [...(byParent.get(parentId) || []), group]);
+  }
+  const emitted = new Set();
+  const rows = [];
+  const appendGroup = (group, child = false) => {
+    if (emitted.has(group.chatId)) return;
+    emitted.add(group.chatId);
+    rows.push({ group, child });
+    for (const nested of (byParent.get(group.chatId) || []).sort(compareGroupNames)) {
+      appendGroup(nested, true);
+    }
+  };
+  for (const group of groups) {
+    const parentId = group.communityMetadata?.linkedParentChatId;
+    if (!parentId || !groupIds.has(parentId)) appendGroup(group, false);
+  }
+  for (const group of groups) appendGroup(group, false);
+  return rows;
+}
+
+function compareGroupNames(left, right) {
+  return String(left.displayName || left.chatId).localeCompare(String(right.displayName || right.chatId));
+}
+
+function scopeAttachGroupForm(scope, allGroups) {
+  const attached = new Set((scope.groups || []).map((group) => group.chatId));
+  const choices = (allGroups || [])
+    .filter((group) => group.chatId && !attached.has(group.chatId))
+    .sort(compareGroupNames);
+  if (!choices.length) return '<p class="muted">No unattached groups available.</p>';
+  return `
+    <form class="scope-inline-form" data-scope-attach-form data-scope-id="${escapeAttr(scope.id)}">
+      <label>Attach group<select name="chatId">
+        ${choices.map((group) => `<option value="${escapeAttr(group.chatId)}">${escapeHtml(group.displayName || group.chatId)} (${escapeHtml(group.chatId)})</option>`).join('')}
+      </select></label>
+      <button type="submit">Attach</button>
+      <div class="control-validation danger-text span-all" aria-live="polite"></div>
+      <span class="control-save-status muted span-all" aria-live="polite"></span>
+    </form>
+  `;
+}
+
+function renderScopePlugins(scope, pluginStore) {
+  const plugins = scopePluginRows(scope, pluginStore);
+  if (!plugins.length) return '<p class="muted">No downloaded plugins are available.</p>';
+  return `<div class="scope-plugin-list">${plugins.map((plugin) => scopePluginRow(scope, plugin)).join('')}</div>`;
+}
+
+function scopePluginRows(scope, pluginStore) {
+  const configured = new Map((scope.pluginInstances || []).map((instance) => [instance.pluginId, instance]));
+  const installed = (pluginStore?.plugins || []).filter((plugin) => plugin.installed);
+  if (!installed.length) {
+    return (scope.pluginInstances || []).map((instance) => ({
+      pluginId: instance.pluginId,
+      name: instance.pluginId,
+      instance
+    }));
+  }
+  return installed.map((plugin) => ({
+    ...plugin,
+    instance: configured.get(plugin.pluginId) || null
+  }));
+}
+
+function scopePluginRow(scope, plugin) {
+  const instance = plugin.instance || (scope.pluginInstances || []).find((candidate) => candidate.pluginId === plugin.pluginId) || null;
+  const enabled = Boolean(instance?.enabled);
+  return `
+    <div class="scope-plugin-row">
+      <div class="scope-plugin-title">
+        <span>
+          <b>${escapeHtml(pluginDisplayName(plugin))}</b>
+          <small>${escapeHtml(plugin.pluginId)}</small>
+        </span>
+        ${statusPill(enabled ? 'Enabled' : 'Disabled', enabled ? 'ok' : '')}
+      </div>
+      <div class="actions scope-card-actions">
+        <button type="button" data-scope-plugin-action="${enabled ? 'disable' : 'enable'}" data-scope-id="${escapeAttr(scope.id)}" data-plugin-id="${escapeAttr(plugin.pluginId)}">${enabled ? 'Disable' : 'Enable'}</button>
+      </div>
+      ${instance ? renderScopePluginConfig(scope, instance) : '<p class="muted">Enable this plugin before editing its scope config.</p>'}
+      ${renderScopePluginQuotas(scope, plugin.pluginId)}
+    </div>
+  `;
+}
+
+function renderScopePluginConfig(scope, plugin) {
+  const config = normalizeRecord(plugin.configJson);
+  const entries = Object.entries(config);
+  if (!entries.length) return '<p class="muted">No configurable quota/config fields reported.</p>';
+  return `
+    <form class="scope-plugin-config-form" data-scope-plugin-config data-scope-id="${escapeAttr(scope.id)}" data-plugin-id="${escapeAttr(plugin.pluginId)}">
+      ${entries.map(([key, value]) => pluginConfigField(key, value)).join('')}
+      <div class="control-validation danger-text span-all" aria-live="polite"></div>
+      <span class="control-save-status muted span-all" aria-live="polite">Auto-save on blur/change</span>
+    </form>
+  `;
+}
+
+function pluginConfigField(key, value) {
+  const kind = pluginConfigInputKind(key, value);
+  const serialized = serializePluginConfigValue(value);
+  if (kind === 'boolean') {
+    return `
+      <label class="check">
+        <input type="checkbox" data-scope-plugin-config-input data-config-key="${escapeAttr(key)}" data-config-kind="boolean" data-last-value="${escapeAttr(serialized)}" ${value ? 'checked' : ''}>
+        ${escapeHtml(key)}
+      </label>
+    `;
+  }
+  if (kind === 'json') {
+    return `
+      <label class="span-all">${escapeHtml(key)}
+        <textarea rows="3" data-scope-plugin-config-input data-config-key="${escapeAttr(key)}" data-config-kind="json" data-last-value="${escapeAttr(serialized)}">${escapeHtml(JSON.stringify(value, null, 2))}</textarea>
+      </label>
+    `;
+  }
+  return `
+    <label>${escapeHtml(key)}
+      <input type="${kind === 'number' ? 'number' : 'text'}" data-scope-plugin-config-input data-config-key="${escapeAttr(key)}" data-config-kind="${escapeAttr(kind)}" data-last-value="${escapeAttr(serialized)}" value="${escapeAttr(serialized)}">
+    </label>
+  `;
+}
+
+function pluginConfigInputKind(key, value) {
+  if (typeof value === 'boolean') return 'boolean';
+  if (typeof value === 'number') return 'number';
+  if (value && typeof value === 'object') return 'json';
+  return /quota|limit|max|min|count|ttl|retention|timeout|days|seconds/i.test(key) ? 'number' : 'text';
+}
+
+function renderScopePluginQuotas(scope, pluginId) {
+  const rows = (scope.pluginQuotaUsages || []).filter((usage) => usage.pluginId === pluginId);
+  if (!rows.length) return '<p class="muted">No Plugin Quotas usage reported.</p>';
+  return `
+    <div class="scope-quota-list" aria-label="Plugin Quotas">
+      ${rows.map((usage) => `
+        <div class="scope-quota-row">
+          <span><b>${escapeHtml(usage.provider)}</b><small>${escapeHtml(usage.periodKind)}:${escapeHtml(usage.periodKey)} - ${escapeHtml(identityText(usage.identity))}</small></span>
+          <span class="pill">${escapeHtml(usage.requestCount)} requests</span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderScopeRoles(scope, roles) {
+  const assignments = scope.roleAssignments || [];
+  if (!assignments.length) return '<p class="muted">No role assignments.</p>';
+  const names = roleNames(roles, assignments);
+  return `
+    <div class="scope-role-list">
+      ${assignments.map((assignment) => scopeRoleRow(scope, assignment, names)).join('')}
+    </div>
+  `;
+}
+
+function scopeRoleRow(scope, assignment, names) {
+  const targetWid = assignment.identity?.wid || '';
+  const currentRole = assignment.roleName || '';
+  const options = unique([currentRole, ...names].filter(Boolean));
+  return `
+    <form class="scope-role-row" data-scope-role-form>
+      <span>
+        <b>${escapeHtml(identityText(assignment.identity) || targetWid)}</b>
+        <small>${escapeHtml(targetWid)}</small>
+      </span>
+      <label>Role<select data-scope-role-select data-scope-id="${escapeAttr(scope.id)}" data-target-wid="${escapeAttr(targetWid)}" data-current-role="${escapeAttr(currentRole)}">
+        ${options.map((roleName) => `<option value="${escapeAttr(roleName)}" ${roleName === currentRole ? 'selected' : ''}>${escapeHtml(roleName)}</option>`).join('')}
+      </select></label>
+      <div class="control-validation danger-text span-all" aria-live="polite"></div>
+      <span class="control-save-status muted span-all" aria-live="polite"></span>
+    </form>
+  `;
+}
+
+function roleNames(roles, assignments) {
+  return unique([
+    ...(roles || []).map((role) => role.name || role.roleName || role.id).filter(Boolean),
+    ...(assignments || []).map((assignment) => assignment.roleName).filter(Boolean)
+  ]).sort((left, right) => left.localeCompare(right));
+}
+
+function renderScopeLanguage(scope) {
+  const packRows = (scope.languagePacks || []).map((pack) => `${pack.locale}: ${pack.displayName || pack.packId}@${pack.version}`);
+  const preferenceRows = (scope.localePreferences || []).map((preference) => `Preference ${preference.locale}`);
+  const rows = [...packRows, ...preferenceRows];
+  if (!rows.length) return '<p class="muted">No language rows.</p>';
+  return `<ul class="scope-compact-list">${rows.map((row) => `<li>${escapeHtml(row)}</li>`).join('')}</ul>`;
+}
+
+function renderScopeChatArchive(scope, archivePolicy) {
+  if (!archivePolicy) return '<p class="muted">Chat Archive policy is unavailable.</p>';
+  const scopeIds = Array.isArray(archivePolicy.scopeIds) ? archivePolicy.scopeIds : [];
+  const included = scopeIds.includes(scope.id);
+  return `
+    <form class="scope-archive-form" data-scope-archive-form data-scope-id="${escapeAttr(scope.id)}">
+      <label class="check"><input type="checkbox" data-scope-archive-toggle ${included ? 'checked' : ''}>Included in archive policy</label>
+      <div class="scope-inline-meta">
+        ${statusPill(archivePolicy.enabled ? 'Archive enabled' : 'Archive disabled', archivePolicy.enabled ? 'ok' : '')}
+        ${statusPill(archivePolicy.requireScope === false ? 'Scope optional' : 'Scope required')}
+        ${statusPill(`${escapeHtml(archivePolicy.retentionDays || 'default')} retention days`)}
+      </div>
+      <div class="control-validation danger-text span-all" aria-live="polite"></div>
+      <span class="control-save-status muted span-all" aria-live="polite"></span>
+    </form>
+  `;
+}
+
+function renderScopeFlowSessions(scope) {
+  const rows = scope.flowSessions || [];
+  if (!rows.length) return '<p class="muted">No FlowSession rows.</p>';
+  return simpleTable(rows.map((session) => ({
+    type: session.flowType,
+    chat: session.chatId,
+    status: session.status,
+    expiresAt: session.expiresAt,
+    updatedAt: session.updatedAt
+  })), ['type', 'chat', 'status', 'expiresAt', 'updatedAt']);
+}
+
+function renderScopePermissionOverrides(scope) {
+  const rows = scope.permissionOverrides || [];
+  if (!rows.length) return '<p class="muted">No PermissionOverride rows.</p>';
+  return simpleTable(rows.map((override) => ({
+    identity: identityText(override.identity),
+    permission: override.permissionAction,
+    effect: override.effect,
+    expiresAt: override.expiresAt,
+    createdAt: override.createdAt
+  })), ['identity', 'permission', 'effect', 'expiresAt', 'createdAt']);
+}
+
+function renderScopeAccessRecords(scope) {
+  const rows = scope.accessRecords || [];
+  if (!rows.length) return '<p class="muted">No IdentityAccessRecord rows.</p>';
+  return simpleTable(rows.map((record) => ({
+    identity: identityText(record.identity),
+    plane: record.plane,
+    source: record.sourceId ? `${record.sourceKind}:${record.sourceId}` : record.sourceKind,
+    group: record.group ? `${record.group.displayName} (${record.group.chatId})` : '',
+    active: record.active,
+    lastSeenAt: record.lastSeenAt
+  })), ['identity', 'plane', 'source', 'group', 'active', 'lastSeenAt']);
+}
+
+function renderScopeCommunityPolicies(scope) {
+  const rows = (scope.groups || []).map((group) => ({
+    group: `${group.displayName || group.chatId} (${group.chatId})`,
+    parentChatId: group.communityMetadata?.linkedParentChatId || '',
+    enabled: group.communityPolicy?.enabled ?? '',
+    communityScopeId: group.communityPolicy?.communityScopeId || group.communityPolicy?.communityScopeName || ''
+  }));
+  if (!rows.length) return '<p class="muted">No CommunityInheritancePolicy rows.</p>';
+  return simpleTable(rows, ['group', 'parentChatId', 'enabled', 'communityScopeId']);
+}
+
 function renderScopeDumpDetails(scopes) {
   if (!scopes?.length) return '<p class="muted">No scopes found.</p>';
   return `<div class="scope-detail-list">${scopes.map((scope, index) => scopeDetail(scope, index === 0)).join('')}</div>`;
@@ -3665,6 +4240,24 @@ function cssEscape(value) {
     return window.CSS.escape(value);
   }
   return String(value ?? '').replace(/["\\]/g, '\\$&');
+}
+
+function normalizeRecord(value) {
+  if (!value) return {};
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function serializePluginConfigValue(value) {
+  if (value === undefined || value === null) return '';
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
 function sumValues(record) {

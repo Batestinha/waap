@@ -290,7 +290,9 @@ function groupsScopesModule(): OperatorConsoleModule {
     permissions: ['operator_console.read'],
     actions: [
       ...operatorConsoleActionsForDomain('groups'),
-      ...operatorConsoleActionsForDomain('scopes')
+      ...operatorConsoleActionsForDomain('scopes'),
+      ...operatorConsoleActionsForDomain('plugins').filter((action) => ['plugin.enable', 'plugin.disable', 'plugin.config'].includes(action.id)),
+      ...operatorConsoleActionsForDomain('permissions').filter((action) => ['permission.roles', 'permission.grant', 'permission.revoke'].includes(action.id))
     ],
     register(server, deps) {
       server.get('/api/v1/groups', async (request) => {

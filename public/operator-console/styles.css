@@ -738,6 +738,124 @@ input[type="checkbox"] {
   gap: 10px;
 }
 
+.scope-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.scope-card {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 14px;
+}
+
+.scope-card-head,
+.scope-plugin-title,
+.scope-group-row,
+.scope-quota-row,
+.scope-role-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.scope-card-head {
+  align-items: flex-start;
+}
+
+.scope-card-head h3,
+.scope-card-section h4 {
+  margin: 0;
+  letter-spacing: 0;
+}
+
+.scope-card-head p,
+.scope-plugin-title small,
+.scope-group-row small,
+.scope-quota-row small,
+.scope-role-row small {
+  display: block;
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.scope-card-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.scope-card-section h4 {
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.scope-group-list,
+.scope-plugin-list,
+.scope-role-list,
+.scope-quota-list,
+.scope-compact-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.scope-group-row,
+.scope-plugin-row,
+.scope-quota-row,
+.scope-role-row {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  padding: 10px;
+}
+
+.scope-plugin-row {
+  display: grid;
+  gap: 10px;
+}
+
+.scope-child-group {
+  margin-left: 18px;
+  border-left: 3px solid var(--line);
+}
+
+.scope-inline-form,
+.scope-plugin-config-form,
+.scope-archive-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.scope-plugin-config-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+
+.scope-inline-meta,
+.scope-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scope-compact-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
 .scope-detail-list {
   display: grid;
   gap: 10px;
@@ -899,13 +1017,24 @@ pre {
     flex-direction: column;
   }
 
-  .grid.cols-2, .grid.cols-3, .form-grid, .plugin-grid {
+  .grid.cols-2, .grid.cols-3, .form-grid, .plugin-grid, .scope-card-grid {
     grid-template-columns: 1fr;
   }
 
   .scope-detail summary {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .scope-card-head,
+  .scope-plugin-title,
+  .scope-group-row,
+  .scope-quota-row,
+  .scope-role-row,
+  .scope-inline-form,
+  .scope-plugin-config-form,
+  .scope-archive-form {
+    grid-template-columns: 1fr;
   }
 
   .scope-counts {

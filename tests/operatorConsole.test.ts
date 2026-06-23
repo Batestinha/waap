@@ -137,6 +137,16 @@ describe('operator console', () => {
         id: 'group.discover',
         commands: ['/gm discover'],
         status: 'implemented'
+      }),
+      expect.objectContaining({
+        id: 'plugin.enable',
+        commands: ['/plugin enable'],
+        status: 'implemented'
+      }),
+      expect.objectContaining({
+        id: 'permission.grant',
+        commands: ['/pm grant'],
+        status: 'implemented'
       })
     ]));
   });
@@ -327,13 +337,13 @@ describe('operator console', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260623-wa-lifecycle' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260623-scope-cards' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260623-wa-lifecycle');
+    expect(html.body).toContain('/app.js?v=20260623-scope-cards');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
@@ -690,7 +700,27 @@ describe('operator console', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
     expect(app).toContain('function renderScopeDumpDetails');
+    expect(app).toContain('function renderScopeCards');
+    expect(app).toContain('Scope Lifecycle');
+    expect(app).toContain('Scope Cards');
+    expect(app).toContain('data-scope-attach-form');
+    expect(app).toContain('data-scope-detach-group');
+    expect(app).toContain('data-scope-plugin-action');
+    expect(app).toContain('data-scope-plugin-config-input');
+    expect(app).toContain('data-scope-role-select');
+    expect(app).toContain('data-scope-archive-toggle');
+    expect(app).toContain("operatorAction('group.newScope'");
+    expect(app).toContain("operatorAction('group.attach'");
+    expect(app).toContain("operatorAction('group.detach'");
+    expect(app).toContain("operatorAction('plugin.config'");
+    expect(app).toContain("operatorAction('permission.grant'");
     expect(app).toContain('Plugin Instances');
+    expect(app).toContain('Plugin Quotas');
+    expect(app).toContain('Chat Archive');
+    expect(app).toContain('FlowSession');
+    expect(app).toContain('PermissionOverride');
+    expect(app).toContain('IdentityAccessRecord');
+    expect(app).toContain('CommunityInheritancePolicy');
     expect(app).toContain('Permission Overrides');
     expect(app).toContain('Recent Audit');
   });
