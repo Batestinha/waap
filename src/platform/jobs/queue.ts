@@ -25,8 +25,8 @@ export function createJobQueue(config: AppConfig): BotJobQueue {
   }) as BotJobQueue;
 }
 
-export function getBotQueueName(config: Pick<AppConfig, 'BOT_INSTANCE_ID'>): string {
-  const instanceId = config.BOT_INSTANCE_ID.trim().replace(/[^A-Za-z0-9_.-]+/g, '.').replace(/^\.+|\.+$/g, '');
+export function getBotQueueName(config: Pick<AppConfig, 'BOT_PROFILE_ID'>): string {
+  const instanceId = config.BOT_PROFILE_ID.trim().replace(/[^A-Za-z0-9_.-]+/g, '.').replace(/^\.+|\.+$/g, '');
   return `${queueNamePrefix}.${instanceId || 'default'}`;
 }
 

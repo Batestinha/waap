@@ -132,7 +132,7 @@ export class PluginStoreService {
       this.loadRegistryIndexes(),
       this.activeInstallations(),
       this.db.pluginInstance.findMany({
-        where: { scope: { botInstanceId: this.config.BOT_INSTANCE_ID } },
+        where: { scope: { botProfileId: this.config.BOT_PROFILE_ID } },
         orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }]
       }),
       this.loadRuntimeCatalog()

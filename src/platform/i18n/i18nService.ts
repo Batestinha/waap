@@ -20,13 +20,13 @@ import type {
   ResolvedLocale,
   TranslateFn
 } from './types';
-import { ensureBotInstance, resolveBotInstanceId } from '../tenancy/botInstanceTenant';
+import { ensureBotProfile, resolveBotProfileId } from '../tenancy/botProfileTenant';
 
 interface I18nServiceOptions {
   db?: PrismaClient | undefined;
   defaultLocale?: string | undefined;
   audit?: AuditLogger | undefined;
-  botInstanceId?: string | undefined;
+  botProfileId?: string | undefined;
 }
 
 interface LocalePreferenceRecord {
@@ -86,11 +86,11 @@ export class I18nService {
   private readonly defaultLocale: string;
   private readonly audit?: AuditLogger | undefined;
   private readonly identities?: IdentityRepository | undefined;
-  private readonly botInstanceId: string;
+  private readonly botProfileId: string;
 
   constructor(private readonly options: I18nServiceOptions = {}) {
     this.defaultLocale = normalizeLocale(options.defaultLocale ?? 'en');
-    this.botInstanceId = resolveBotInstanceId(options.botInstanceId);
+    this.botProfileId = resolveBotProfileId(options.botProfileId);
     this.audit = options.audit ?? (options.db ? new PrismaAuditLogger(options.db) : undefined);
     this.identities = options.db ? new IdentityRepository(options.db) : undefined;
     this.defaultCatalogs.push({
@@ -160,7 +160,7 @@ export class I18nService {
     }
 
     const packs = await this.options.db.languagePackInstallation.findMany({
-      where: { botInstanceId: this.botInstanceId, enabled: true }
+      where: { botProfileId: this.botProfileId, enabled: true }
     });
     for (const pack of packs) {
       this.registerLanguagePack({
@@ -201,13 +201,13 @@ export class I18nService {
     scope: LanguagePackScope = GLOBAL_LANGUAGE_PACK_SCOPE
   ): Promise<LanguagePackManifest> {
     const db = this.requireDb();
-    await ensureBotInstance(db, this.botInstanceId);
+    await ensureBotProfile(db, this.botProfileId);
     const normalizedScope = normalizeLanguagePackScope(scope);
     const definition = await readLanguagePackDirectory(sourcePath);
     await db.languagePackInstallation.upsert({
       where: {
-        botInstanceId_scopeKind_scopeId_packId_version_locale: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_scopeKind_scopeId_packId_version_locale: {
+          botProfileId: this.botProfileId,
           scopeKind: normalizedScope.kind,
           scopeId: normalizedScope.subjectId,
           packId: definition.manifest.packId,
@@ -216,7 +216,7 @@ export class I18nService {
         }
       },
       create: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         scopeKind: normalizedScope.kind,
         scopeId: normalizedScope.subjectId,
         packId: definition.manifest.packId,
@@ -253,7 +253,7 @@ export class I18nService {
     const normalizedLocale = normalizeLocale(locale);
     const updated = await this.requireDb().languagePackInstallation.updateMany({
       where: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         scopeKind: normalizedScope.kind,
         scopeId: normalizedScope.subjectId,
         locale: normalizedLocale
@@ -279,7 +279,7 @@ export class I18nService {
 
     const installed = await db.languagePackInstallation.findMany({
       where: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         scopeKind: scope.kind,
         scopeId: scope.subjectId,
         locale
@@ -295,8 +295,8 @@ export class I18nService {
 
     const preferenceBefore = await db.localePreference.findUnique({
       where: {
-        botInstanceId_subjectKind_subjectId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_subjectKind_subjectId: {
+          botProfileId: this.botProfileId,
           subjectKind: scope.kind,
           subjectId: scope.subjectId
         }
@@ -305,7 +305,7 @@ export class I18nService {
 
     const removed = await db.languagePackInstallation.deleteMany({
       where: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         scopeKind: scope.kind,
         scopeId: scope.subjectId,
         locale
@@ -321,8 +321,8 @@ export class I18nService {
     ) {
       await db.localePreference.update({
         where: {
-          botInstanceId_subjectKind_subjectId: {
-            botInstanceId: this.botInstanceId,
+          botProfileId_subjectKind_subjectId: {
+            botProfileId: this.botProfileId,
             subjectKind: scope.kind,
             subjectId: scope.subjectId
           }
@@ -402,11 +402,11 @@ export class I18nService {
     const normalizedScope = scope ? normalizeLanguagePackScope(scope) : undefined;
     const where: Prisma.LanguagePackInstallationWhereInput = normalizedScope
       ? {
-          botInstanceId: this.botInstanceId,
+          botProfileId: this.botProfileId,
           scopeKind: normalizedScope.kind,
           scopeId: normalizedScope.subjectId
         }
-      : { botInstanceId: this.botInstanceId };
+      : { botProfileId: this.botProfileId };
     const packs = await this.options.db.languagePackInstallation.findMany({
       where,
       orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }, { version: 'asc' }]
@@ -458,17 +458,17 @@ export class I18nService {
       throw new Error(`Locale ${normalizedLocale} is not available for ${subjectKind}:${subjectId}.`);
     }
     const db = this.requireDb();
-    await ensureBotInstance(db, this.botInstanceId);
+    await ensureBotProfile(db, this.botProfileId);
     await db.localePreference.upsert({
       where: {
-        botInstanceId_subjectKind_subjectId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_subjectKind_subjectId: {
+          botProfileId: this.botProfileId,
           subjectKind,
           subjectId
         }
       },
       create: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         subjectKind,
         subjectId,
         locale: normalizedLocale
@@ -508,8 +508,8 @@ export class I18nService {
 
     const identityPreference = await this.options.db.localePreference.findUnique({
       where: {
-        botInstanceId_subjectKind_subjectId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_subjectKind_subjectId: {
+          botProfileId: this.botProfileId,
           subjectKind: 'IDENTITY',
           subjectId: wid
         }
@@ -526,8 +526,8 @@ export class I18nService {
 
     const globalPreference = await this.options.db.localePreference.findUnique({
       where: {
-        botInstanceId_subjectKind_subjectId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_subjectKind_subjectId: {
+          botProfileId: this.botProfileId,
           subjectKind: 'GLOBAL',
           subjectId: 'global'
         }
@@ -600,8 +600,8 @@ export class I18nService {
     if (input.message.context === 'group') {
       const groupPreference = await db.localePreference.findUnique({
         where: {
-          botInstanceId_subjectKind_subjectId: {
-            botInstanceId: this.botInstanceId,
+          botProfileId_subjectKind_subjectId: {
+            botProfileId: this.botProfileId,
             subjectKind: 'GROUP',
             subjectId: input.message.chatId
           }
@@ -615,7 +615,7 @@ export class I18nService {
       if (identitySubjectIds.length > 0) {
         const rows = await db.localePreference.findMany({
           where: {
-            botInstanceId: this.botInstanceId,
+            botProfileId: this.botProfileId,
             subjectKind: 'IDENTITY',
             subjectId: { in: identitySubjectIds }
           }
@@ -634,8 +634,8 @@ export class I18nService {
     if (input.scopeId) {
       const scopePreference = await db.localePreference.findUnique({
         where: {
-          botInstanceId_subjectKind_subjectId: {
-            botInstanceId: this.botInstanceId,
+          botProfileId_subjectKind_subjectId: {
+            botProfileId: this.botProfileId,
             subjectKind: 'SCOPE',
             subjectId: input.scopeId
           }
@@ -648,8 +648,8 @@ export class I18nService {
 
     const globalPreference = await db.localePreference.findUnique({
       where: {
-        botInstanceId_subjectKind_subjectId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_subjectKind_subjectId: {
+          botProfileId: this.botProfileId,
           subjectKind: 'GLOBAL',
           subjectId: 'global'
         }
@@ -681,7 +681,7 @@ export class I18nService {
     }
     const installed = await this.options.db.languagePackInstallation.findMany({
       where: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         locale,
         enabled: true
       }

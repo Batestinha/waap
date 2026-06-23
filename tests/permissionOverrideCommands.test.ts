@@ -9,7 +9,7 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
-vi.mock('../src/db/prisma', () => ({
+vi.mock('../src/platform/db/prisma', () => ({
   prisma: {
     waIdentity: {
       findUnique: vi.fn(async () => null),
@@ -400,7 +400,7 @@ describe('permission override mutation commands', () => {
   it('rejects deny overrides that target owner-critical permissions for a bound owner', async () => {
     const audit = { record: vi.fn(async () => undefined) };
     const db = permissionOverrideDb();
-    db.botInstance.findFirst.mockResolvedValueOnce({ id: 'bot-1', boundWid: 'owner@c.us' });
+    db.botAccount.findFirst.mockResolvedValueOnce({ id: 'bot-1', boundWid: 'owner@c.us' });
     const manager = new PermissionManager(db as never, audit as AuditLogger);
 
     await expect(manager.setOverride({
@@ -617,7 +617,10 @@ function permissionOverrideDb() {
     roleAssignment: {
       findMany: vi.fn(async () => [])
     },
-    botInstance: {
+    botAccount: {
+      findFirst: vi.fn(async (): Promise<unknown> => null)
+    },
+    botProfile: {
       findFirst: vi.fn(async (): Promise<unknown> => null)
     },
     identityAccessRecord: {

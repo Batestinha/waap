@@ -253,7 +253,7 @@ type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate>;
 
 interface RuntimeBridgeActionTarget {
   envFile?: string | undefined;
-  botInstanceId: string;
+  botProfileId: string;
   appBaseUrl: string;
   token: string;
 }
@@ -282,21 +282,21 @@ export class OperatorConsoleOperationsService {
     private readonly repoRoot: string = process.cwd(),
     private readonly deps: OperatorConsoleOperationsServiceDeps = {}
   ) {
-    this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
-    this.scopes = new ScopeManager(db, config.BOT_INSTANCE_ID);
-    this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
+    this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID);
+    this.scopes = new ScopeManager(db, config.BOT_PROFILE_ID);
+    this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID);
     this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({
       db,
-      botInstanceId: config.BOT_INSTANCE_ID
+      botProfileId: config.BOT_PROFILE_ID
     }));
-    this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.BOT_INSTANCE_ID);
-    this.accountManager = new AccountManager(db, config.BOT_INSTANCE_ID);
+    this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID);
+    this.accountManager = new AccountManager(db, config.BOT_PROFILE_ID);
     this.audit = new AuditService(db);
-    this.ops = new OpsService(db, config.BOT_INSTANCE_ID);
+    this.ops = new OpsService(db, config.BOT_PROFILE_ID);
     this.pluginStore = new PluginStoreService(db, config);
     this.settings = new BotSettingsService(db);
-    this.chatArchive = new ChatArchiveService(db, config.BOT_INSTANCE_ID);
-    this.runtimeConfig = new RuntimeConfigService(db, config.BOT_INSTANCE_ID);
+    this.chatArchive = new ChatArchiveService(db, config.BOT_PROFILE_ID);
+    this.runtimeConfig = new RuntimeConfigService(db, config.BOT_PROFILE_ID);
   }
 
   async databaseStatus(): Promise<OperatorConsoleDatabaseStatus> {
@@ -359,11 +359,11 @@ export class OperatorConsoleOperationsService {
       auditCount
     ] = await Promise.all([
       this.db.groupRegistry.findMany({
-        where: { botInstanceId: this.config.BOT_INSTANCE_ID },
+        where: { botProfileId: this.config.BOT_PROFILE_ID },
         select: { enrollmentStatus: true, managementMode: true }
       }),
       this.db.pluginInstance.count({
-        where: { enabled: true, scope: { botInstanceId: this.config.BOT_INSTANCE_ID } }
+        where: { enabled: true, scope: { botProfileId: this.config.BOT_PROFILE_ID } }
       }),
       this.db.pluginInstallation.findMany({
         where: { status: PluginInstallationStatus.INSTALLED },
@@ -385,7 +385,7 @@ export class OperatorConsoleOperationsService {
     return {
       generatedAt: new Date().toISOString(),
       database,
-      instances: {
+      profiles: {
         total: 0,
         running: 0,
         whatsappRuntimeEnabled: 0
@@ -783,24 +783,24 @@ export class OperatorConsoleOperationsService {
       case 'language.list':
         return this.languagePacks();
       case 'language.validate':
-        return new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).validateDirectory(actionSchemas.languageSource.parse(body).sourcePath);
+        return new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).validateDirectory(actionSchemas.languageSource.parse(body).sourcePath);
       case 'language.install': {
         const input = actionSchemas.languageInstall.parse(body);
-        return new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).installFromDirectory(input.sourcePath, languageScope(input.scope));
+        return new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).installFromDirectory(input.sourcePath, languageScope(input.scope));
       }
       case 'language.enable': {
         const input = actionSchemas.languageLocaleScope.parse(body);
-        const count = await new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
+        const count = await new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
         return { locale: input.locale, count, enabled: true };
       }
       case 'language.disable': {
         const input = actionSchemas.languageLocaleScope.parse(body);
-        const count = await new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).setPackLocaleEnabled(input.locale, false, languageScope(input.scope));
+        const count = await new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).setPackLocaleEnabled(input.locale, false, languageScope(input.scope));
         return { locale: input.locale, count, enabled: false };
       }
       case 'language.uninstall': {
         const input = actionSchemas.languageLocaleScope.parse(body);
-        return new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).uninstallLanguagePack({
+        return new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).uninstallLanguagePack({
           locale: input.locale,
           scope: languageScope(input.scope),
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
@@ -808,18 +808,18 @@ export class OperatorConsoleOperationsService {
       }
       case 'language.set': {
         const input = actionSchemas.languageSet.parse(body);
-        const i18n = new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID });
+        const i18n = new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID });
         await i18n.loadInstalledLanguagePacks();
         await i18n.setLocalePreference(input.subjectKind, input.subjectId, input.locale);
         return { subjectKind: input.subjectKind, subjectId: input.subjectId, locale: input.locale };
       }
       case 'language.reload':
-        return new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID }).reloadLanguagePacks({
+        return new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).reloadLanguagePacks({
           ...actionSchemas.languageReload.parse(body),
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
         });
       case 'language.status': {
-        const i18n = new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID });
+        const i18n = new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID });
         await i18n.loadInstalledLanguagePacks();
         return { defaultLocale: i18n.getDefaultLocale(), installedLocales: i18n.installedLocales() };
       }
@@ -937,7 +937,7 @@ export class OperatorConsoleOperationsService {
 
   private runtimeBridgeActionTarget(envFile?: string | undefined): RuntimeBridgeActionTarget {
     return this.deps.runtimeBridgeTarget?.(envFile) ?? {
-      botInstanceId: this.config.BOT_INSTANCE_ID,
+      botProfileId: this.config.BOT_PROFILE_ID,
       appBaseUrl: this.config.APP_BASE_URL,
       token: this.config.BOT_INTERNAL_ADMIN_TOKEN ?? ''
     };
@@ -990,14 +990,14 @@ export class OperatorConsoleOperationsService {
     } catch (error) {
       throw httpError(502, `Unable to verify bot runtime bridge: ${error instanceof Error ? error.message : String(error)}`);
     }
-    const payload = await response.json().catch(() => null) as { botInstanceId?: unknown; error?: string } | null;
+    const payload = await response.json().catch(() => null) as { botProfileId?: unknown; error?: string } | null;
     if (!response.ok) {
       throw httpError(response.status, payload?.error ?? `Bot runtime bridge status returned HTTP ${response.status}.`);
     }
-    if (payload?.botInstanceId !== target.botInstanceId) {
+    if (payload?.botProfileId !== target.botProfileId) {
       throw httpError(
         409,
-        `Bot runtime bridge target mismatch: expected ${target.botInstanceId}, got ${String(payload?.botInstanceId ?? 'unknown')}.`
+        `Bot runtime bridge target mismatch: expected ${target.botProfileId}, got ${String(payload?.botProfileId ?? 'unknown')}.`
       );
     }
   }
@@ -1052,7 +1052,7 @@ export class OperatorConsoleOperationsService {
       return [];
     }
     return this.db.languagePackInstallation.findMany({
-      where: { botInstanceId: this.config.BOT_INSTANCE_ID },
+      where: { botProfileId: this.config.BOT_PROFILE_ID },
       orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }]
     });
   }
@@ -1065,7 +1065,7 @@ export class OperatorConsoleOperationsService {
     const database = await this.databaseStatus();
     const preferences = database.ok
       ? await this.db.localePreference.findMany({
-          where: { botInstanceId: this.config.BOT_INSTANCE_ID },
+          where: { botProfileId: this.config.BOT_PROFILE_ID },
           orderBy: [{ subjectKind: 'asc' }, { subjectId: 'asc' }]
         })
       : [];
@@ -1162,7 +1162,7 @@ export class OperatorConsoleOperationsService {
     if (input.install === true && input.check !== true) {
       installed = await new I18nService({
         db: this.db,
-        botInstanceId: this.config.BOT_INSTANCE_ID
+        botProfileId: this.config.BOT_PROFILE_ID
       }).installFromDirectory(outDir, languageScope(input.scope));
     }
 
@@ -1215,10 +1215,10 @@ export class OperatorConsoleOperationsService {
   }
 
   commandInventory(): OperatorConsoleCommandSummary[] {
-    const router = new CommandRouter(new CommandGuard(this.db, this.config.BOT_INSTANCE_ID));
-    const i18n = new I18nService({ db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID });
+    const router = new CommandRouter(new CommandGuard(this.db, this.config.BOT_PROFILE_ID));
+    const i18n = new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID });
     const ownerManager = new OwnerManager(this.config, this.db, new PrismaAuditLogger(this.db), i18n);
-    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_INSTANCE_ID);
+    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID);
     const pluginManager = new PluginManager(
       this.db,
       BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
@@ -1227,15 +1227,15 @@ export class OperatorConsoleOperationsService {
     );
     const flowEngine = new FlowEngine({} as TransportAdapter, this.db);
 
-    registerHelpCommand(router, { db: this.db, botInstanceId: this.config.BOT_INSTANCE_ID });
+    registerHelpCommand(router, { db: this.db, botProfileId: this.config.BOT_PROFILE_ID });
     registerOwnerCommands(router, ownerManager, flowEngine, async () => false);
-    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_INSTANCE_ID));
-    registerAccountCommands(router, new AccountManager(this.db, this.config.BOT_INSTANCE_ID));
+    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID));
+    registerAccountCommands(router, new AccountManager(this.db, this.config.BOT_PROFILE_ID));
     registerPermissionCommands(router, permissionManager);
-    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_INSTANCE_ID));
-    registerScopeCommands(router, new ScopeManager(this.db, this.config.BOT_INSTANCE_ID));
+    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID));
+    registerScopeCommands(router, new ScopeManager(this.db, this.config.BOT_PROFILE_ID));
     registerAuditCommands(router, new AuditService(this.db));
-    registerOpsCommands(router, new OpsService(this.db, this.config.BOT_INSTANCE_ID), new OutboxService(this.db));
+    registerOpsCommands(router, new OpsService(this.db, this.config.BOT_PROFILE_ID), new OutboxService(this.db));
     registerPluginCommands(router, pluginManager, permissionManager);
     registerLanguageCommands(router, i18n);
 
@@ -1408,7 +1408,7 @@ function emptyOverview(database: OperatorConsoleDatabaseStatus): OperatorConsole
   return {
     generatedAt: new Date().toISOString(),
     database,
-    instances: {
+    profiles: {
       total: 0,
       running: 0,
       whatsappRuntimeEnabled: 0

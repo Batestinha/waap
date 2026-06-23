@@ -55,7 +55,7 @@ export class UserLabelService {
       identityModel?.findMany ? identityModel.findMany({
         where: { wid: { in: uniqueWids } },
         select: { wid: true, displayName: true }
-      }) : Promise.resolve([]),
+      }).catch(() => []) : Promise.resolve([]),
       transport ? transport.getKnownContacts() : Promise.resolve([])
     ]);
     const identityNames = new Map(identities.map((identity) => [identity.wid, cleanDisplayName(identity.displayName)]));
@@ -79,7 +79,7 @@ export class UserLabelService {
     const identity = identityModel?.findUnique ? await identityModel.findUnique({
       where: { wid: input.wid },
       select: { displayName: true }
-    }) : null;
+    }).catch(() => null) : null;
     const identityDisplayName = cleanDisplayName(identity?.displayName);
     if (identityDisplayName) {
       return identityDisplayName;

@@ -49,7 +49,7 @@ import {
   parseTrustedPublicKeys,
   type PluginLoadPolicy
 } from './pluginTrust';
-import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
+import { resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 type ScopeConfigEntry = {
   scopeId: string;
@@ -74,7 +74,7 @@ export interface PluginManagerOptions {
   maxPackageBytes?: number | undefined;
   trustedPublicKeysJson?: string | undefined;
   packageSource?: PluginPackageSourceService | undefined;
-  botInstanceId?: string | undefined;
+  botProfileId?: string | undefined;
 }
 
 export type PluginConfigMutationResult =
@@ -129,7 +129,7 @@ export class PluginManager {
   private readonly identities: IdentityRepository;
   private readonly policy: PluginLoadPolicy;
   private readonly packageSource: PluginPackageSourceService;
-  private readonly botInstanceId: string;
+  private readonly botProfileId: string;
   private registryIndexes?: PluginRegistryIndex[] | undefined;
 
   constructor(
@@ -144,7 +144,7 @@ export class PluginManager {
       allowUnverifiedLoad: options.allowUnverifiedLoad ?? false,
       trustedPublicKeys: parseTrustedPublicKeys(options.trustedPublicKeysJson)
     };
-    this.botInstanceId = resolveBotInstanceId(options.botInstanceId);
+    this.botProfileId = resolveBotProfileId(options.botProfileId);
     this.packageSource = options.packageSource ?? new PluginPackageSourceService({
       installDir: options.installDir ?? '/app/data/plugin-installations',
       policy: this.policy,
@@ -223,7 +223,7 @@ export class PluginManager {
       where: {
         pluginId,
         enabled: true,
-        scope: { botInstanceId: this.botInstanceId }
+        scope: { botProfileId: this.botProfileId }
       },
       include: {
         scope: {
@@ -475,7 +475,7 @@ export class PluginManager {
 
     const target = await this.identities.ensureIdentity(targetWid);
     const current = await this.db.pluginIdentityConfig.findFirst({
-      where: { botInstanceId: this.botInstanceId, pluginId, identityId: target.id, scopeId }
+      where: { botProfileId: this.botProfileId, pluginId, identityId: target.id, scopeId }
     });
     const currentConfig = asConfigRecord(current?.configJson);
     const nextConfig = { ...currentConfig, ...config };
@@ -486,15 +486,15 @@ export class PluginManager {
 
     await this.db.pluginIdentityConfig.upsert({
       where: {
-        botInstanceId_pluginId_identityId_scopeId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_pluginId_identityId_scopeId: {
+          botProfileId: this.botProfileId,
           pluginId,
           identityId: target.id,
           scopeId
         }
       },
       create: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         pluginId,
         identityId: target.id,
         scopeId,
@@ -547,7 +547,7 @@ export class PluginManager {
 
     const target = await this.identities.ensureIdentity(targetWid);
     const current = await this.db.pluginIdentityConfig.findFirst({
-      where: { botInstanceId: this.botInstanceId, pluginId, identityId: target.id, scopeId }
+      where: { botProfileId: this.botProfileId, pluginId, identityId: target.id, scopeId }
     });
     const currentConfig = asConfigRecord(current?.configJson);
     if (!Object.hasOwn(currentConfig, key)) {
@@ -571,7 +571,7 @@ export class PluginManager {
 
     if (Object.keys(nextConfig).length === 0) {
       await this.db.pluginIdentityConfig.deleteMany({
-        where: { botInstanceId: this.botInstanceId, pluginId, identityId: target.id, scopeId }
+        where: { botProfileId: this.botProfileId, pluginId, identityId: target.id, scopeId }
       });
     } else if (current) {
       await this.db.pluginIdentityConfig.update({
@@ -776,7 +776,7 @@ export class PluginManager {
       if (identity) {
         const identityConfigs = await this.db.pluginIdentityConfig.findMany({
           where: {
-            botInstanceId: this.botInstanceId,
+            botProfileId: this.botProfileId,
             pluginId,
             identityId: identity.id,
             OR: [
@@ -1133,8 +1133,8 @@ export class PluginManager {
     };
     if (scopeModel.findFirst) {
       const scope = await scopeModel.findFirst({
-        where: { id: scopeId, botInstanceId: this.botInstanceId },
-        select: { id: true, parentScopeId: true, botInstanceId: true }
+        where: { id: scopeId, botProfileId: this.botProfileId },
+        select: { id: true, parentScopeId: true, botProfileId: true }
       });
       if (scope) {
         return scope;
@@ -1145,13 +1145,13 @@ export class PluginManager {
     }
     const scope = await scopeModel.findUnique({
       where: { id: scopeId },
-      select: { id: true, parentScopeId: true, botInstanceId: true }
+      select: { id: true, parentScopeId: true, botProfileId: true }
     });
     if (!scope) {
       return null;
     }
-    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { botInstanceId?: string | null | undefined };
-    return !scoped.botInstanceId || scoped.botInstanceId === this.botInstanceId
+    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { botProfileId?: string | null | undefined };
+    return !scoped.botProfileId || scoped.botProfileId === this.botProfileId
       ? scoped
       : null;
   }
@@ -1381,7 +1381,7 @@ export class PluginManager {
     }
 
     const links = await scopeGroups.findMany({
-      where: { scopeId, scope: { botInstanceId: this.botInstanceId } },
+      where: { scopeId, scope: { botProfileId: this.botProfileId } },
       take: 2,
       orderBy: { id: 'asc' },
       include: {
@@ -1401,8 +1401,8 @@ export class PluginManager {
     }
     const communityGroup = await groupRegistry.findUnique({
       where: {
-        botInstanceId_chatId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_chatId: {
+          botProfileId: this.botProfileId,
           chatId: linkedParentChatId
         }
       },
@@ -1466,7 +1466,7 @@ export class PluginManager {
 
       const identityConfigs = await this.db.pluginIdentityConfig.findMany({
         where: {
-          botInstanceId: this.botInstanceId,
+          botProfileId: this.botProfileId,
           pluginId,
           identityId,
           OR: [

@@ -34,7 +34,7 @@ const controlPatchSchema = z.object({
 const PLATFORMS = [
   'compose-bootstrap',
   'container-runtime',
-  'db-bot-instance-config',
+  'db-bot-profile-config',
   'db-runtime-setting',
   'db-bot-setting',
   'db-domain-state',
@@ -114,8 +114,8 @@ export class ControlCatalogService {
       case 'compose-env':
         await this.patchComposeEnv(descriptor, value);
         break;
-      case 'bot-instance-config':
-        await this.patchBotInstanceConfig(descriptor.storage.key, value);
+      case 'bot-profile-config':
+        await this.patchBotProfileConfig(descriptor.storage.key, value);
         break;
       case 'runtime-setting':
         await this.patchRuntimeSetting(descriptor.storage.key, descriptor.storage.path, value);
@@ -155,8 +155,8 @@ export class ControlCatalogService {
     switch (descriptor.storage.kind) {
       case 'compose-env':
         return this.readComposeEnv(descriptor);
-      case 'bot-instance-config':
-        return this.readBotInstanceConfig(descriptor);
+      case 'bot-profile-config':
+        return this.readBotProfileConfig(descriptor);
       case 'runtime-setting':
         return this.readRuntimeSetting(descriptor);
       case 'bot-setting':
@@ -188,10 +188,10 @@ export class ControlCatalogService {
     });
   }
 
-  private async readBotInstanceConfig(descriptor: ControlDescriptor): Promise<ControlValueResponse> {
-    const key = descriptor.storage.kind === 'bot-instance-config' ? descriptor.storage.key : descriptor.id;
-    const row = await this.db.botInstanceConfig.findUnique({
-      where: { botInstanceId: this.appConfig.BOT_INSTANCE_ID },
+  private async readBotProfileConfig(descriptor: ControlDescriptor): Promise<ControlValueResponse> {
+    const key = descriptor.storage.kind === 'bot-profile-config' ? descriptor.storage.key : descriptor.id;
+    const row = await this.db.botProfileConfig.findUnique({
+      where: { botProfileId: this.appConfig.BOT_PROFILE_ID },
       select: { configJson: true, updatedAt: true, importedFromEnvAt: true }
     });
     const dbOverride = isRecord(row?.configJson) ? row.configJson[key] : undefined;
@@ -294,14 +294,19 @@ export class ControlCatalogService {
     writeEnvFile(this.envPath(envFile), text, { [descriptor.storage.key]: value === undefined ? '' : serializeEnvValue(value) }, [descriptor.storage.key]);
   }
 
-  private async patchBotInstanceConfig(key: string, value: unknown): Promise<void> {
-    await this.db.botInstance.upsert({
-      where: { id: this.appConfig.BOT_INSTANCE_ID },
-      create: { id: this.appConfig.BOT_INSTANCE_ID },
+  private async patchBotProfileConfig(key: string, value: unknown): Promise<void> {
+    await this.db.botAccount.upsert({
+      where: { id: this.appConfig.BOT_ACCOUNT_ID },
+      create: { id: this.appConfig.BOT_ACCOUNT_ID },
       update: {}
     });
-    const existing = await this.db.botInstanceConfig.findUnique({
-      where: { botInstanceId: this.appConfig.BOT_INSTANCE_ID },
+    await this.db.botProfile.upsert({
+      where: { id: this.appConfig.BOT_PROFILE_ID },
+      create: { id: this.appConfig.BOT_PROFILE_ID, botAccountId: this.appConfig.BOT_ACCOUNT_ID },
+      update: { botAccountId: this.appConfig.BOT_ACCOUNT_ID }
+    });
+    const existing = await this.db.botProfileConfig.findUnique({
+      where: { botProfileId: this.appConfig.BOT_PROFILE_ID },
       select: { configJson: true }
     });
     const next = { ...(isRecord(existing?.configJson) ? existing.configJson : {}) };
@@ -310,16 +315,16 @@ export class ControlCatalogService {
     } else {
       next[key] = value;
     }
-    await this.db.botInstanceConfig.upsert({
-      where: { botInstanceId: this.appConfig.BOT_INSTANCE_ID },
+    await this.db.botProfileConfig.upsert({
+      where: { botProfileId: this.appConfig.BOT_PROFILE_ID },
       create: {
-        botInstanceId: this.appConfig.BOT_INSTANCE_ID,
+        botProfileId: this.appConfig.BOT_PROFILE_ID,
         configJson: next as Prisma.InputJsonObject,
-        restartRequirement: ConfigRestartRequirement.BOT_INSTANCE_RESTART
+        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
       },
       update: {
         configJson: next as Prisma.InputJsonObject,
-        restartRequirement: ConfigRestartRequirement.BOT_INSTANCE_RESTART
+        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
       }
     });
   }
@@ -332,17 +337,17 @@ export class ControlCatalogService {
     }
     await this.db.runtimeSetting.upsert({
       where: {
-        botInstanceId_key: {
-          botInstanceId: this.appConfig.BOT_INSTANCE_ID,
+        botProfileId_key: {
+          botProfileId: this.appConfig.BOT_PROFILE_ID,
           key
         }
       },
       create: {
-        botInstanceId: this.appConfig.BOT_INSTANCE_ID,
+        botProfileId: this.appConfig.BOT_PROFILE_ID,
         key,
         valueJson: next as Prisma.InputJsonObject,
         restartRequirement: ConfigRestartRequirement.NO_RESTART,
-        description: 'Live chat archive policy for this bot instance.'
+        description: 'Live chat archive policy for this bot profile.'
       },
       update: {
         valueJson: next as Prisma.InputJsonObject,
@@ -421,7 +426,7 @@ export class ControlCatalogService {
     };
     if (scopeModel.findFirst) {
       const scope = await scopeModel.findFirst({
-        where: { id: scopeId, botInstanceId: this.appConfig.BOT_INSTANCE_ID },
+        where: { id: scopeId, botProfileId: this.appConfig.BOT_PROFILE_ID },
         select: { id: true }
       });
       if (scope) {
@@ -431,9 +436,9 @@ export class ControlCatalogService {
     if (scopeModel.findUnique) {
       const scope = await scopeModel.findUnique({
         where: { id: scopeId },
-        select: { id: true, botInstanceId: true }
+        select: { id: true, botProfileId: true }
       });
-      if (scope && (!('botInstanceId' in scope) || !scope.botInstanceId || scope.botInstanceId === this.appConfig.BOT_INSTANCE_ID)) {
+      if (scope && (!('botProfileId' in scope) || !scope.botProfileId || scope.botProfileId === this.appConfig.BOT_PROFILE_ID)) {
         return;
       }
     }
@@ -518,12 +523,12 @@ export class ControlCatalogService {
       where: {
         key,
         OR: [
-          { botInstanceId: this.appConfig.BOT_INSTANCE_ID },
-          { botInstanceId: null }
+          { botProfileId: this.appConfig.BOT_PROFILE_ID },
+          { botProfileId: null }
         ]
       },
       orderBy: [
-        { botInstanceId: 'desc' },
+        { botProfileId: 'desc' },
         { updatedAt: 'desc' }
       ]
     });

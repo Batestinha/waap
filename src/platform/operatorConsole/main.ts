@@ -3,12 +3,12 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { loadOperatorConsoleConfig } from './config';
 import { OperatorConsoleAuth } from './auth';
-import { OperatorConsoleInstanceService } from './instanceService';
+import { OperatorConsoleProfileService } from './profileService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { createOperatorConsoleServer } from './server';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { createDefaultOperatorConsoleModules } from './defaultModules';
-import { loadSelectedEnv, readEnvMap, resolveEnvPath, resolveInstanceMetadata, safeFileComponent } from './envFile';
+import { loadSelectedEnv, readEnvMap, resolveEnvPath, resolveProfileMetadata, safeFileComponent } from './envFile';
 import { sendSignalToPid } from './processUtils';
 import { TailscaleAccessService } from './tailscaleAccess';
 import { prisma } from '../db/prisma';
@@ -20,22 +20,22 @@ async function main(): Promise<void> {
   assertContainerRuntime('Operator console', 'docker compose up operator-console');
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
   const auth = new OperatorConsoleAuth(config);
-  const instances = new OperatorConsoleInstanceService(config);
+  const profiles = new OperatorConsoleProfileService(config);
   const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
-    runtimeBridgeTarget: (envFile) => instances.runtimeBridgeTarget(envFile)
+    runtimeBridgeTarget: (envFile) => profiles.runtimeBridgeTarget(envFile)
   });
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
   const tailscale = new TailscaleAccessService(config);
-  const server = createOperatorConsoleServer({ config, auth, instances, operations, registry, tailscale });
+  const server = createOperatorConsoleServer({ config, auth, profiles, operations, registry, tailscale });
 
   await server.listen({ host: config.host, port: config.port });
   const url = auth.loginUrl();
-  instances.appendLauncherLog(`Operator console: ${url}`);
+  profiles.appendLauncherLog(`Operator console: ${url}`);
   console.log(`Operator console: ${url}`);
-  await instances.startConfiguredInstancesOnBoot();
+  await profiles.startConfiguredProfilesOnBoot();
   const tailscaleBoot = await tailscale.startOnBootIfEnabled();
   if (tailscaleBoot.message) {
-    instances.appendLauncherLog(`[tailscale] ${tailscaleBoot.message}`);
+    profiles.appendLauncherLog(`[tailscale] ${tailscaleBoot.message}`);
   }
   if (config.remoteEnabled) {
     console.log('Remote mode is enabled. Keep this bound to a private VPN/interface; do not expose it publicly.');
@@ -49,7 +49,7 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     stopChild(browser, 'browser');
-    await instances.shutdown();
+    await profiles.shutdown();
     await server.close();
     await prisma.$disconnect();
   };
@@ -77,7 +77,7 @@ function openBrowser(targetUrl: string, repoRoot: string): ChildProcess | null {
 function resolveBrowserCommand(targetUrl: string, repoRoot: string): { command: string; args: string[]; display: string } {
   const envPath = resolveEnvPath(repoRoot, process.env);
   const envMap = readEnvMap(envPath, path.join(repoRoot, '.env.docker.example'));
-  const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap });
+  const metadata = resolveProfileMetadata({ repoRoot, env: process.env, envMap });
   const browserEnv = process.env.OPERATOR_CONSOLE_BROWSER || process.env.BROWSER;
   if (browserEnv) {
     const [command, ...args] = splitCommand(browserEnv);
@@ -92,7 +92,7 @@ function resolveBrowserCommand(targetUrl: string, repoRoot: string): { command: 
     return { command: 'cmd', args: ['/c', 'start', '/wait', '', targetUrl], display: 'cmd /c start /wait' };
   }
 
-  const profileDir = path.join(repoRoot, 'tmp', 'operator-console-browser-profiles', safeFileComponent(metadata.botInstanceId));
+  const profileDir = path.join(repoRoot, 'tmp', 'operator-console-browser-profiles', safeFileComponent(metadata.botProfileId));
   mkdirSync(profileDir, { recursive: true });
   for (const command of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'brave-browser']) {
     if (commandExists(command)) {

@@ -11,7 +11,7 @@ import type { TransportAdapter } from '../../transport/transportTypes';
 import { UserLabelService, formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { ContactCacheService } from '../authz/contactCache';
-import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
+import { resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
 export const ACCESS_PLANES = ['bot_admin', 'group_admin', 'group_member'] as const;
@@ -51,9 +51,9 @@ export class AccountManager {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botInstanceId: string = resolveBotInstanceId()
+    private readonly botProfileId: string = resolveBotProfileId()
   ) {
-    this.access = new IdentityAccessService(db, botInstanceId);
+    this.access = new IdentityAccessService(db, botProfileId);
     this.contacts = new ContactCacheService(db);
     this.knownAccounts = new KnownAccountService(db, this.access, this.contacts);
     this.userLabels = new UserLabelService(db);
@@ -115,22 +115,22 @@ export class AccountManager {
           where: { id: identityBase.id },
           include: {
             subowners: {
-              where: { botInstanceId: this.botInstanceId },
+              where: { botProfileId: this.botProfileId },
               take: 1
             },
             aliases: { select: { wid: true } },
             accessRecords: {
-              where: { botInstanceId: this.botInstanceId },
+              where: { botProfileId: this.botProfileId },
               include: { scope: true, group: true },
               orderBy: [{ active: 'desc' }, { lastSeenAt: 'desc' }]
             },
             roleAssignments: {
-              where: { scope: { botInstanceId: this.botInstanceId } },
+              where: { scope: { botProfileId: this.botProfileId } },
               include: { role: true, scope: true },
               orderBy: { createdAt: 'desc' }
             },
             permissionOverrides: {
-              where: { scope: { botInstanceId: this.botInstanceId } },
+              where: { scope: { botProfileId: this.botProfileId } },
               include: { permission: true, scope: true },
               orderBy: { createdAt: 'desc' }
             }
@@ -144,11 +144,11 @@ export class AccountManager {
 
     const lines: string[] = [];
     const candidateWids = [...new Set([wid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])];
-    const owner = await this.db.botInstance.findFirst({
-      where: { id: this.botInstanceId, boundWid: { in: candidateWids } }
+    const owner = await this.db.botAccount.findFirst({
+      where: { profiles: { some: { id: this.botProfileId } }, boundWid: { in: candidateWids } }
     });
     if (owner) {
-      lines.push(`active bot_admin via owner botInstance=${owner.id}`);
+      lines.push(`active bot_admin via owner botProfile=${owner.id}`);
     }
     const subowner = identity.subowners[0];
     if (subowner) {
@@ -280,16 +280,16 @@ export class AccountManager {
 
     if (type === 'bot_admin') {
       const [owners, subowners, records] = await Promise.all([
-        this.db.botInstance.findMany({
-          where: { id: this.botInstanceId, boundWid: { not: null } },
+        this.db.botAccount.findMany({
+          where: { profiles: { some: { id: this.botProfileId } }, boundWid: { not: null } },
           select: { boundWid: true }
         }),
         this.db.subowner.findMany({
-          where: { botInstanceId: this.botInstanceId, status: 'ACTIVE' },
+          where: { botProfileId: this.botProfileId, status: 'ACTIVE' },
           include: { identity: true }
         }),
         this.db.identityAccessRecord.findMany({
-          where: { botInstanceId: this.botInstanceId, active: true, plane: KnownAccessPlane.BOT_ADMIN },
+          where: { botProfileId: this.botProfileId, active: true, plane: KnownAccessPlane.BOT_ADMIN },
           include: { identity: true }
         })
       ]);
@@ -304,7 +304,7 @@ export class AccountManager {
       this.db.identityAccessRecord.findMany({
         where: {
           active: true,
-          botInstanceId: this.botInstanceId,
+          botProfileId: this.botProfileId,
           OR: [
             { plane: { in: GROUP_ACCESS_PLANES } },
             { sourceKind: { in: MANAGED_GROUP_SOURCES } }
@@ -315,7 +315,7 @@ export class AccountManager {
       this.db.permissionOverride.findMany({
         where: {
                   effect: PermissionEffect.ALLOW,
-                  scope: { botInstanceId: this.botInstanceId },
+                  scope: { botProfileId: this.botProfileId },
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
           permission: {
             OR: GROUP_ADMIN_PERMISSION_PREFIXES.map((prefix) => ({ action: { startsWith: prefix } }))
@@ -337,7 +337,7 @@ export class AccountManager {
         accessRecords: {
           some: {
             active: true,
-            botInstanceId: this.botInstanceId,
+            botProfileId: this.botProfileId,
             plane: dbPlane,
             ...(scopeId ? { OR: [{ scopeId }, { scopeId: null }] } : {})
           }
@@ -353,7 +353,7 @@ export class AccountManager {
               permissionOverrides: {
                 some: {
                   effect: PermissionEffect.ALLOW,
-                  scope: { botInstanceId: this.botInstanceId },
+                  scope: { botProfileId: this.botProfileId },
                   ...(scopeId ? { scopeId } : {}),
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
                   permission: {
@@ -369,12 +369,12 @@ export class AccountManager {
     }
 
     const [owners, subowners] = await Promise.all([
-      this.db.botInstance.findMany({
-        where: { id: this.botInstanceId, boundWid: { not: null } },
+      this.db.botAccount.findMany({
+        where: { profiles: { some: { id: this.botProfileId } }, boundWid: { not: null } },
         select: { boundWid: true }
       }),
       this.db.subowner.findMany({
-        where: { botInstanceId: this.botInstanceId, status: 'ACTIVE' },
+        where: { botProfileId: this.botProfileId, status: 'ACTIVE' },
         include: { identity: true }
       })
     ]);
@@ -403,7 +403,7 @@ export class AccountManager {
       await this.db.identityAccessRecord.findFirst({
         where: {
           identityId: identity.id,
-          botInstanceId: this.botInstanceId,
+          botProfileId: this.botProfileId,
           active: true,
           sourceKind: { in: MANAGED_GROUP_SOURCES },
           ...(groupId ? { groupId } : {})

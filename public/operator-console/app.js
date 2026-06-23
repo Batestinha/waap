@@ -9,7 +9,7 @@ const state = {
   page: 'overview',
   authenticated: false,
   activeEnvFile: null,
-  lastInstances: null,
+  lastProfiles: null,
   pluginTab: 'discover',
   pluginSettingsScopeId: null,
   groupsActionResult: '{}',
@@ -189,7 +189,7 @@ async function loadPage() {
     else if (page === 'chat-archive') await renderChatArchive();
     else if (page === 'command-parity') await renderCommandParity();
     else if (page === 'advanced-catalog') await renderAdvancedCatalog();
-    else if (page === 'instances') await renderInstances();
+    else if (page === 'profiles') await renderProfiles();
     else if (page === 'remote-access') await renderRemoteAccess();
     else if (page === 'groups') await renderGroups();
     else if (page === 'scopes') await renderScopes();
@@ -322,23 +322,23 @@ function syncNav() {
 }
 
 async function renderOverview() {
-  const [overview, instances] = await Promise.all([
+  const [overview, profiles] = await Promise.all([
     api('/api/v1/overview'),
-    api('/api/v1/instances')
+    api('/api/v1/profiles')
   ]);
-  state.lastInstances = instances;
-  nodes.remoteMode.textContent = instances.launcher.remoteEnabled ? 'Private remote' : 'Local only';
+  state.lastProfiles = profiles;
+  nodes.remoteMode.textContent = profiles.launcher.remoteEnabled ? 'Private remote' : 'Local only';
   nodes.content.innerHTML = `
     ${overview.database && !overview.database.ok ? panel('Database Attention', databaseStatusCard(overview.database)) : ''}
     <div class="grid cols-3">
-      ${metric('Bot Runtime', overview.instances.total, `${overview.instances.running} health/running`)}
+      ${metric('Bot Runtime', overview.profiles.total, `${overview.profiles.running} health/running`)}
       ${metric('Groups', overview.groups.total, `${overview.groups.byEnrollmentStatus.ENROLLED || 0} enrolled`)}
       ${metric('Plugins', overview.plugins.installed, `${overview.plugins.enabledInstances} enabled scopes`)}
       ${metric('Outbox', sumValues(overview.outbox.byStatus), `${overview.outbox.byStatus.FAILED || 0} failed`)}
       ${metric('Audit', overview.recentAuditCount, 'events in last 24h')}
-      ${metric('Runtime', overview.instances.whatsappRuntimeEnabled, 'WhatsApp-enabled configs')}
+      ${metric('Runtime', overview.profiles.whatsappRuntimeEnabled, 'WhatsApp-enabled configs')}
     </div>
-    ${panel('Container Runtime', '<p class="muted">Docker Compose is the required runtime boundary for bot, operator-console, postgres, redis, migrate, and worker services.</p>' + instanceTable(instances.instances))}
+    ${panel('Container Runtime', '<p class="muted">Docker Compose is the required runtime boundary for bot, operator-console, postgres, redis, migrate, and worker services.</p>' + profileTable(profiles.profiles))}
   `;
 }
 
@@ -356,23 +356,23 @@ async function renderBootstrapRecovery() {
 
 async function renderWhatsAppConnection() {
   clearWhatsAppConnectionRefresh();
-  const [instances, _catalog] = await Promise.all([
-    api('/api/v1/instances'),
+  const [profiles, _catalog] = await Promise.all([
+    api('/api/v1/profiles'),
     loadCatalog()
   ]);
-  state.lastInstances = instances;
+  state.lastProfiles = profiles;
   if (!state.activeEnvFile) {
-    state.activeEnvFile = instances.selectedEnvFile || instances.instances[0]?.envFile || '.env';
+    state.activeEnvFile = profiles.selectedEnvFile || profiles.profiles[0]?.envFile || '.env';
   }
-  const active = instances.instances.find((instance) => instance.envFile === state.activeEnvFile) || instances.instances[0];
+  const active = profiles.profiles.find((profile) => profile.envFile === state.activeEnvFile) || profiles.profiles[0];
   if (active) {
     state.activeEnvFile = active.envFile;
   }
   const connection = active
-    ? await api(`/api/v1/instances/${encodeURIComponent(active.envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }))
+    ? await api(`/api/v1/profiles/${encodeURIComponent(active.envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }))
     : { error: 'No bot runtime config is available.' };
   nodes.content.innerHTML = `
-    ${panel('Bot Instance', `<div class="instance-list">${instances.instances.map(whatsappInstanceButton).join('')}</div>`)}
+    ${panel('Bot Profile', `<div class="instance-list">${profiles.profiles.map(whatsappProfileButton).join('')}</div>`)}
     <div id="whatsappConnectionStatusHost">${whatsappConnectionStatusPanel(connection)}</div>
     ${active ? panel('WhatsApp Connection Settings', whatsappConnectionSettingsForm(active)) : ''}
   `;
@@ -414,8 +414,8 @@ async function refreshWhatsAppConnectionStatus() {
   if (state.page !== 'whatsapp-connection') return;
   const host = document.getElementById('whatsappConnectionStatusHost');
   if (!host) return;
-  const envFile = state.activeEnvFile || state.lastInstances?.selectedEnvFile || '.env';
-  const connection = await api(`/api/v1/instances/${encodeURIComponent(envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }));
+  const envFile = state.activeEnvFile || state.lastProfiles?.selectedEnvFile || '.env';
+  const connection = await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }));
   host.innerHTML = whatsappConnectionStatusPanel(connection);
   renderQrCanvases(host);
   wireWhatsAppConnectionActions(host);
@@ -631,7 +631,7 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
   if (action.dangerous && !confirm(`Run ${label}?`)) return;
   button.disabled = true;
   try {
-    const envFile = button.dataset.envFile || state.activeEnvFile || state.lastInstances?.selectedEnvFile;
+    const envFile = button.dataset.envFile || state.activeEnvFile || state.lastProfiles?.selectedEnvFile;
     const body = {
       ...(action.dangerous ? { confirm: true } : {}),
       ...(envFile ? { envFile } : {})
@@ -907,16 +907,16 @@ async function runComposeAction(actionId, action) {
 async function waitForBotLifecycleAction(actionId, initialResult) {
   const expectedRunning = actionId === 'compose.bot.start' ? true : actionId === 'compose.bot.stop' ? false : null;
   if (expectedRunning === null) return null;
-  const envFile = initialResult?.envFile || state.lastInstances?.selectedEnvFile || state.lastInstances?.instances?.[0]?.envFile;
+  const envFile = initialResult?.envFile || state.lastProfiles?.selectedEnvFile || state.lastProfiles?.profiles?.[0]?.envFile;
   if (!envFile) return initialResult;
-  return waitForInstanceState(envFile, expectedRunning);
+  return waitForProfileState(envFile, expectedRunning);
 }
 
-async function waitForInstanceState(envFile, expectedRunning) {
+async function waitForProfileState(envFile, expectedRunning) {
   let latest = null;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     await delay(1000);
-    latest = await api(`/api/v1/instances/${encodeURIComponent(envFile)}`);
+    latest = await api(`/api/v1/profiles/${encodeURIComponent(envFile)}`);
     if (!latest.bot?.managed && latest.bot?.running === expectedRunning) {
       return latest;
     }
@@ -925,11 +925,11 @@ async function waitForInstanceState(envFile, expectedRunning) {
 }
 
 async function waitForWhatsAppBridge() {
-  const envFile = state.activeEnvFile || state.lastInstances?.selectedEnvFile || '.env';
+  const envFile = state.activeEnvFile || state.lastProfiles?.selectedEnvFile || '.env';
   let latest = null;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     await delay(1000);
-    latest = await api(`/api/v1/instances/${encodeURIComponent(envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }));
+    latest = await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }));
     if (latest?.bridge?.healthReachable) {
       return latest;
     }
@@ -969,26 +969,26 @@ function databaseStatusCard(status) {
   `;
 }
 
-async function renderInstances() {
-  const data = await api('/api/v1/instances');
-  state.lastInstances = data;
+async function renderProfiles() {
+  const data = await api('/api/v1/profiles');
+  state.lastProfiles = data;
   if (!state.activeEnvFile) {
-    state.activeEnvFile = data.selectedEnvFile || data.instances[0]?.envFile || '.env.docker';
+    state.activeEnvFile = data.selectedEnvFile || data.profiles[0]?.envFile || '.env.docker';
   }
-  const active = data.instances.find((instance) => instance.envFile === state.activeEnvFile) || data.instances[0];
+  const active = data.profiles.find((profile) => profile.envFile === state.activeEnvFile) || data.profiles[0];
   nodes.remoteMode.textContent = data.launcher.remoteEnabled ? 'Private remote' : 'Local only';
   nodes.content.innerHTML = `
     <div class="grid cols-2">
-      ${panel('Bot Runtime Configs', `<div class="instance-list">${data.instances.map(instanceButton).join('')}</div>`)}
-      ${panel('Create Bot Runtime Config', createInstanceForm())}
+      ${panel('Bot Runtime Profiles', `<div class="instance-list">${data.profiles.map(profileButton).join('')}</div>`)}
+      ${panel('Create Bot Runtime Config', createProfileForm())}
     </div>
-    ${active ? panel(`Manage ${escapeHtml(active.botInstanceId)}`, instanceForm(active)) : ''}
+    ${active ? panel(`Manage ${escapeHtml(active.botProfileId)}`, instanceForm(active)) : ''}
     ${active ? panel('Logs', `<pre>${escapeHtml(active.logs || 'No logs for this session.')}</pre>`) : ''}
   `;
   for (const row of nodes.content.querySelectorAll('[data-env-file]')) {
     row.addEventListener('click', () => {
       state.activeEnvFile = row.dataset.envFile;
-      renderInstances();
+      renderProfiles();
     });
   }
   const form = document.getElementById('settingsForm');
@@ -999,8 +999,8 @@ async function renderInstances() {
   const stop = document.getElementById('stopBot');
   if (start) start.addEventListener('click', startActiveBot);
   if (stop) stop.addEventListener('click', stopActiveBot);
-  const create = document.getElementById('createInstanceForm');
-  if (create) create.addEventListener('submit', createInstance);
+  const create = document.getElementById('createProfileForm');
+  if (create) create.addEventListener('submit', createProfile);
 }
 
 async function renderRemoteAccess() {
@@ -2251,9 +2251,9 @@ async function saveActiveSettings(event) {
   const form = event.currentTarget;
   const envFile = form.dataset.envFile;
   const settings = readSettingsForm(form);
-  await api(`/api/v1/instances/${encodeURIComponent(envFile)}/settings`, { method: 'POST', body: settings });
+  await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/settings`, { method: 'POST', body: settings });
   toast('Runtime config saved.');
-  await renderInstances();
+  await renderProfiles();
 }
 
 function wireWhatsAppConnectionSettingsForm(form) {
@@ -2288,7 +2288,7 @@ async function saveWhatsAppConnectionSettings(form, options = {}) {
   }
   setControlStatus(form, 'Saving...');
   try {
-    await api(`/api/v1/instances/${encodeURIComponent(envFile)}/settings`, { method: 'POST', body: settings });
+    await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/settings`, { method: 'POST', body: settings });
     form.dataset.lastSavedValue = signature;
     setControlStatus(form, 'Saved');
     toast('Runtime config saved.');
@@ -2302,30 +2302,30 @@ async function saveWhatsAppConnectionSettings(form, options = {}) {
 async function startActiveBot() {
   const form = document.getElementById('settingsForm');
   const envFile = form.dataset.envFile;
-  await api(`/api/v1/instances/${encodeURIComponent(envFile)}/start`, {
+  await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/start`, {
     method: 'POST',
     body: { settings: readSettingsForm(form) }
   });
-  await waitForInstanceState(envFile, true);
+  await waitForProfileState(envFile, true);
   toast('Compose bot start requested.');
-  await renderInstances();
+  await renderProfiles();
 }
 
 async function stopActiveBot() {
   const form = document.getElementById('settingsForm');
   const envFile = form.dataset.envFile;
-  await api(`/api/v1/instances/${encodeURIComponent(envFile)}/stop`, { method: 'POST', body: {} });
-  await waitForInstanceState(envFile, false);
+  await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/stop`, { method: 'POST', body: {} });
+  await waitForProfileState(envFile, false);
   toast('Compose bot stop requested.');
-  await renderInstances();
+  await renderProfiles();
 }
 
-async function createInstance(event) {
+async function createProfile(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form));
   const input = {
-    botInstanceId: data.botInstanceId,
+    botProfileId: data.botProfileId,
     envFile: data.envFile || undefined,
     appPort: Number(data.appPort),
     appBaseUrl: data.appBaseUrl || undefined,
@@ -2339,10 +2339,10 @@ async function createInstance(event) {
       waPairingCodeIntervalMs: Number(data.waPairingCodeIntervalMs || 180000)
     }
   };
-  await api('/api/v1/instances', { method: 'POST', body: input });
-  state.activeEnvFile = input.envFile || `.env.${input.botInstanceId}`;
+  await api('/api/v1/profiles', { method: 'POST', body: input });
+  state.activeEnvFile = input.envFile || `.env.${input.botProfileId}`;
   toast('Bot runtime config created.');
-  await renderInstances();
+  await renderProfiles();
 }
 
 async function saveRemoteAccess(event) {
@@ -2460,21 +2460,21 @@ function readRemoteAccessForm(form) {
   };
 }
 
-function instanceButton(instance) {
+function profileButton(instance) {
   const status = instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>';
   return `
     <button class="instance-row ${instance.envFile === state.activeEnvFile ? 'active' : ''}" type="button" data-env-file="${escapeAttr(instance.envFile)}">
-      <span><b>${escapeHtml(instance.botInstanceId)}</b><span class="muted">${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
+      <span><b>${escapeHtml(instance.botProfileId)}</b><span class="muted">${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
       ${status}
     </button>
   `;
 }
 
-function whatsappInstanceButton(instance) {
+function whatsappProfileButton(instance) {
   const status = instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>';
   return `
     <button class="instance-row ${instance.envFile === state.activeEnvFile ? 'active' : ''}" type="button" data-whatsapp-env-file="${escapeAttr(instance.envFile)}">
-      <span><b>${escapeHtml(instance.botInstanceId)}</b><span class="muted">${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
+      <span><b>${escapeHtml(instance.botProfileId)}</b><span class="muted">${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
       ${status}
     </button>
   `;
@@ -2518,7 +2518,7 @@ function instanceForm(instance) {
   return `
     <div class="panel-header">
       <div>
-        <h2>${escapeHtml(instance.botInstanceId)}</h2>
+        <h2>${escapeHtml(instance.botProfileId)}</h2>
         <p class="muted">${escapeHtml(instance.envPath)}</p>
       </div>
       ${instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>'}
@@ -2560,10 +2560,10 @@ function whatsappConnectionSettingsForm(instance) {
   `;
 }
 
-function createInstanceForm() {
+function createProfileForm() {
   return `
-    <form id="createInstanceForm" class="form-grid">
-      <label>Bot Instance ID<input name="botInstanceId" required placeholder="bot-a"></label>
+    <form id="createProfileForm" class="form-grid">
+      <label>Bot Profile ID<input name="botProfileId" required placeholder="bot-a"></label>
       <label>Env file<input name="envFile" placeholder=".env.bot-a"></label>
       <label>App port<input name="appPort" type="number" min="1" max="65535" required placeholder="3210"></label>
       <label>App base URL<input name="appBaseUrl" placeholder="http://host.docker.internal:3210"></label>
@@ -2579,17 +2579,17 @@ function createInstanceForm() {
   `;
 }
 
-function instanceTable(instances) {
-  return simpleTable(instances.map((instance) => ({
-    botInstanceId: instance.botInstanceId,
-    envFile: instance.envFile,
-    appPort: instance.appPort,
-    runtime: instance.settings.enableWhatsappRuntime ? 'whatsapp-web.js' : 'mock',
-    startOnConsoleBoot: instance.settings.startOnOperatorConsoleBoot ? 'yes' : 'no',
-    status: instance.bot.running ? 'running' : 'stopped',
-    task: instance.bot.task || '',
-    logPath: instance.logPath
-  })), ['botInstanceId', 'envFile', 'appPort', 'runtime', 'startOnConsoleBoot', 'status', 'task', 'logPath']);
+function profileTable(profiles) {
+  return simpleTable(profiles.map((profile) => ({
+    botProfileId: profile.botProfileId,
+    envFile: profile.envFile,
+    appPort: profile.appPort,
+    runtime: profile.settings.enableWhatsappRuntime ? 'whatsapp-web.js' : 'mock',
+    startOnConsoleBoot: profile.settings.startOnOperatorConsoleBoot ? 'yes' : 'no',
+    status: profile.bot.running ? 'running' : 'stopped',
+    task: profile.bot.task || '',
+    logPath: profile.logPath
+  })), ['botProfileId', 'envFile', 'appPort', 'runtime', 'startOnConsoleBoot', 'status', 'task', 'logPath']);
 }
 
 function groupTable(groups) {
@@ -2887,7 +2887,7 @@ function subtitleFor(page) {
   const subtitles = {
     overview: 'Health, workload, and operational state at a glance.',
     database: 'Database connectivity and migration readiness.',
-    instances: 'Backend alias for Docker Compose bot runtime configuration.',
+    profiles: 'Docker Compose bot runtime profile configuration.',
     'remote-access': 'Local, Tailscale, and private-network access settings for this control surface.',
     groups: 'Managed group inventory and latest capability snapshots.',
     scopes: 'Scope hierarchy used by plugins, permissions, and language settings.',

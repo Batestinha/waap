@@ -213,7 +213,7 @@ describe('WhatsappWebJsAdapter', () => {
     const adapter = new WhatsappWebJsAdapter({
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: authDir,
-      BOT_INSTANCE_ID: 'retry-bot'
+      BOT_PROFILE_ID: 'retry-bot'
     } as AppConfig, { createClient });
 
     await adapter.start({});

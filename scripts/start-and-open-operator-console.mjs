@@ -10,7 +10,7 @@ import {
   parsePort,
   readEnvMap,
   resolveEnvPath,
-  resolveInstanceMetadata,
+  resolveProfileMetadata,
   safeFileComponent
 } from './operator-console-lib.mjs';
 
@@ -22,9 +22,9 @@ loadSelectedEnv(repoRoot, process.env);
 const envPath = resolveEnvPath(repoRoot, process.env);
 const exampleEnvPath = path.join(repoRoot, '.env.docker.example');
 const envMap = readEnvMap(envPath, exampleEnvPath);
-const metadata = resolveInstanceMetadata({ repoRoot, env: process.env, envMap });
+const metadata = resolveProfileMetadata({ repoRoot, env: process.env, envMap });
 let operatorConsole = resolveOperatorConsoleTarget();
-const operatorConsoleLogPath = path.join(repoRoot, 'logs', `${safeFileComponent(metadata.botInstanceId)}-operator-console.log`);
+const operatorConsoleLogPath = path.join(repoRoot, 'logs', `${safeFileComponent(metadata.botProfileId)}-operator-console.log`);
 
 const initialProbe = await probeOperatorConsole(operatorConsole);
 if (!initialProbe.running && initialProbe.responding) {
@@ -294,7 +294,7 @@ function resolveBrowserCommand(targetUrl) {
     return { command: 'cmd', args: ['/c', 'start', '', targetUrl], display: 'cmd /c start' };
   }
 
-  const profileDir = path.join(repoRoot, 'tmp', 'operator-console-browser-profiles', safeFileComponent(metadata.botInstanceId));
+  const profileDir = path.join(repoRoot, 'tmp', 'operator-console-browser-profiles', safeFileComponent(metadata.botProfileId));
   mkdirSync(profileDir, { recursive: true });
   for (const command of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'brave-browser']) {
     if (commandExists(command)) {

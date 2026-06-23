@@ -5,7 +5,7 @@ import { KnownAccountService, type KnownAccountClassification, type KnownAccount
 import type { CommandContext, CommandResult, CommandRouter, RegisteredCommand } from './commandRouter';
 import type { TranslateFn } from '../../platform/i18n';
 import type { CommandPrincipal } from './commandMetadata';
-import { resolveBotInstanceId } from '../../platform/tenancy/botInstanceTenant';
+import { resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
 
 interface HelpVisibility {
   classification: KnownAccountClassification;
@@ -18,7 +18,7 @@ export interface HelpCommandOptions {
   db?: PrismaClient | undefined;
   access?: IdentityAccessService | undefined;
   knownAccounts?: KnownAccountService | undefined;
-  botInstanceId?: string | undefined;
+  botProfileId?: string | undefined;
 }
 
 export function registerHelpCommand(router: CommandRouter, options: HelpCommandOptions = {}): void {
@@ -164,16 +164,16 @@ class HelpCommand {
   private readonly db: PrismaClient;
   private readonly access: IdentityAccessService;
   private readonly knownAccounts: KnownAccountService;
-  private readonly botInstanceId: string;
+  private readonly botProfileId: string;
 
   constructor(
     private readonly router: CommandRouter,
     options: HelpCommandOptions
   ) {
     this.db = options.db ?? prisma;
-    this.botInstanceId = resolveBotInstanceId(options.botInstanceId);
-    this.access = options.access ?? new IdentityAccessService(this.db, this.botInstanceId);
-    this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access, undefined, this.botInstanceId);
+    this.botProfileId = resolveBotProfileId(options.botProfileId);
+    this.access = options.access ?? new IdentityAccessService(this.db, this.botProfileId);
+    this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access, undefined, this.botProfileId);
   }
 
   async handle(context: CommandContext): Promise<CommandResult> {
@@ -212,8 +212,8 @@ class HelpCommand {
 
     const group = await this.db.groupRegistry.findUnique({
       where: {
-        botInstanceId_chatId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_chatId: {
+          botProfileId: this.botProfileId,
           chatId: context.message.chatId
         }
       },
@@ -286,7 +286,7 @@ class HelpCommand {
     if (accessPlanes.includes('bot_admin')) {
       principals.add('bot_admin');
     }
-    if (await this.db.botInstance.findFirst({ where: { id: this.botInstanceId, boundWid: { in: aliases } } })) {
+    if (await this.db.botAccount.findFirst({ where: { profiles: { some: { id: this.botProfileId } }, boundWid: { in: aliases } } })) {
       principals.add('bound_owner');
     }
     const identity = await this.db.waIdentity.findFirst({
@@ -298,7 +298,7 @@ class HelpCommand {
       },
       include: {
         subowners: {
-          where: { botInstanceId: this.botInstanceId },
+          where: { botProfileId: this.botProfileId },
           take: 1
         }
       }

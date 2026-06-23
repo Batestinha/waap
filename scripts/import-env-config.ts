@@ -4,9 +4,9 @@ import { prisma } from '../src/platform/db/prisma';
 import { loadRuntimeEnv } from '../src/platform/config/env';
 import { parseAppConfigEnv } from '../src/platform/config/runtimeConfig';
 import {
-  BOT_INSTANCE_BOOTSTRAP_KEYS,
+  BOT_PROFILE_BOOTSTRAP_KEYS,
   CHAT_ARCHIVE_POLICY_SETTING_KEY,
-  botInstanceBootstrapConfigFromAppConfig,
+  botProfileBootstrapConfigFromAppConfig,
   chatArchivePolicyFromAppConfig
 } from '../src/platform/config/configModel';
 import {
@@ -21,46 +21,52 @@ async function main(): Promise<void> {
   const config = parseAppConfigEnv(loaded.env);
   const importedAt = new Date();
 
-  await prisma.botInstance.upsert({
-    where: { id: config.BOT_INSTANCE_ID },
-    create: { id: config.BOT_INSTANCE_ID },
+  await prisma.botAccount.upsert({
+    where: { id: config.BOT_ACCOUNT_ID },
+    create: { id: config.BOT_ACCOUNT_ID },
     update: {}
   });
 
-  await prisma.botInstanceConfig.upsert({
-    where: { botInstanceId: config.BOT_INSTANCE_ID },
+  await prisma.botProfile.upsert({
+    where: { id: config.BOT_PROFILE_ID },
+    create: { id: config.BOT_PROFILE_ID, botAccountId: config.BOT_ACCOUNT_ID },
+    update: { botAccountId: config.BOT_ACCOUNT_ID }
+  });
+
+  await prisma.botProfileConfig.upsert({
+    where: { botProfileId: config.BOT_PROFILE_ID },
     create: {
-      botInstanceId: config.BOT_INSTANCE_ID,
-      configJson: botInstanceBootstrapConfigFromAppConfig(config),
-      restartRequirement: ConfigRestartRequirement.BOT_INSTANCE_RESTART,
+      botProfileId: config.BOT_PROFILE_ID,
+      configJson: botProfileBootstrapConfigFromAppConfig(config),
+      restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART,
       importedFromEnvAt: importedAt
     },
     update: {
-      configJson: botInstanceBootstrapConfigFromAppConfig(config),
-      restartRequirement: ConfigRestartRequirement.BOT_INSTANCE_RESTART,
+      configJson: botProfileBootstrapConfigFromAppConfig(config),
+      restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART,
       importedFromEnvAt: importedAt
     }
   });
 
   await prisma.runtimeSetting.upsert({
     where: {
-      botInstanceId_key: {
-        botInstanceId: config.BOT_INSTANCE_ID,
+      botProfileId_key: {
+        botProfileId: config.BOT_PROFILE_ID,
         key: CHAT_ARCHIVE_POLICY_SETTING_KEY
       }
     },
     create: {
-      botInstanceId: config.BOT_INSTANCE_ID,
+      botProfileId: config.BOT_PROFILE_ID,
       key: CHAT_ARCHIVE_POLICY_SETTING_KEY,
       valueJson: chatArchivePolicyFromAppConfig(config),
       restartRequirement: ConfigRestartRequirement.NO_RESTART,
-      description: 'Live chat archive policy for this bot instance.',
+      description: 'Live chat archive policy for this bot profile.',
       importedFromEnvAt: importedAt
     },
     update: {
       valueJson: chatArchivePolicyFromAppConfig(config),
       restartRequirement: ConfigRestartRequirement.NO_RESTART,
-      description: 'Live chat archive policy for this bot instance.',
+      description: 'Live chat archive policy for this bot profile.',
       importedFromEnvAt: importedAt
     }
   });
@@ -87,7 +93,7 @@ async function main(): Promise<void> {
     'Enable the operator console Compose wrapper boot service.'
   );
 
-  console.log(`Imported ${BOT_INSTANCE_BOOTSTRAP_KEYS.length} bot-instance bootstrap key(s) from ${loaded.envFile}.`);
+  console.log(`Imported ${BOT_PROFILE_BOOTSTRAP_KEYS.length} bot-profile bootstrap key(s) from ${loaded.envFile}.`);
   console.log(`Imported runtime setting: ${CHAT_ARCHIVE_POLICY_SETTING_KEY}.`);
   console.log('Imported DB-backed bot settings where env migration values were present.');
   console.log('Platform bootstrap keys stayed in the environment or configured secret provider.');

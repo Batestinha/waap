@@ -8,7 +8,7 @@ import { createDefaultOperatorConsoleModules } from '../src/platform/operatorCon
 import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/moduleRegistry';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
-import { OperatorConsoleInstanceService } from '../src/platform/operatorConsole/instanceService';
+import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/profileService';
 import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 
@@ -148,7 +148,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      instances: { launcherState: vi.fn() } as never,
+      profiles: { launcherState: vi.fn() } as never,
       operations: {} as never,
       controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
     });
@@ -179,7 +179,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      instances: { launcherState: vi.fn() } as never,
+      profiles: { launcherState: vi.fn() } as never,
       operations: {} as never,
       controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
     });
@@ -220,7 +220,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      instances: { launcherState: vi.fn() } as never,
+      profiles: { launcherState: vi.fn() } as never,
       operations: {} as never,
       tailscale: tailscale as never
     });
@@ -250,15 +250,15 @@ describe('operator console', () => {
         OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
       } as NodeJS.ProcessEnv
     });
-    const instances = {
+    const profiles = {
       whatsappConnectionStatus: vi.fn(async (envFile = '.env') => ({
         envFile,
-        botInstanceId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
+        botProfileId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
         appBaseUrl: 'http://bot:3000',
         runtimeStatus: {
           ok: true,
           runtime: 'whatsapp-web.js',
-          botInstanceId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
+          botProfileId: envFile === '.env.bot-a' ? 'bot-a' : 'docker-local',
           whatsappEnabled: true,
           whatsappReady: false,
           state: 'starting',
@@ -278,13 +278,13 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      instances: instances as never,
+      profiles: profiles as never,
       operations: {} as never
     });
 
     const [response, instanceResponse] = await Promise.all([
       server.inject({ method: 'GET', url: '/api/v1/whatsapp-connection' }),
-      server.inject({ method: 'GET', url: '/api/v1/instances/.env.bot-a/whatsapp-connection' })
+      server.inject({ method: 'GET', url: '/api/v1/profiles/.env.bot-a/whatsapp-connection' })
     ]);
     await server.close();
 
@@ -303,11 +303,11 @@ describe('operator console', () => {
     });
     expect(instanceResponse.json()).toMatchObject({
       envFile: '.env.bot-a',
-      botInstanceId: 'bot-a',
-      runtimeStatus: { botInstanceId: 'bot-a' }
+      botProfileId: 'bot-a',
+      runtimeStatus: { botProfileId: 'bot-a' }
     });
-    expect(instances.whatsappConnectionStatus).toHaveBeenCalledWith();
-    expect(instances.whatsappConnectionStatus).toHaveBeenCalledWith('.env.bot-a');
+    expect(profiles.whatsappConnectionStatus).toHaveBeenCalledWith();
+    expect(profiles.whatsappConnectionStatus).toHaveBeenCalledWith('.env.bot-a');
   });
 
   it('serves non-empty static operator-console assets', async () => {
@@ -324,7 +324,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      instances: { launcherState: vi.fn() } as never,
+      profiles: { launcherState: vi.fn() } as never,
       operations: {} as never
     });
 
@@ -349,7 +349,7 @@ describe('operator console', () => {
   it('renders WhatsApp pairing flow controls on the connection tab', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
-    expect(app).toContain('/api/v1/instances/${encodeURIComponent(active.envFile)}/whatsapp-connection');
+    expect(app).toContain('/api/v1/profiles/${encodeURIComponent(active.envFile)}/whatsapp-connection');
     expect(app).toContain('/whatsapp-connection`).catch');
     expect(app).toContain('data-whatsapp-env-file');
     expect(app).toContain('whatsappSettingsForm');
@@ -403,7 +403,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      instances: new OperatorConsoleInstanceService(config, { setBootServiceEnabled, db: db as never }),
+      profiles: new OperatorConsoleProfileService(config, { setBootServiceEnabled, db: db as never }),
       operations: {} as never
     });
 
@@ -524,7 +524,7 @@ describe('operator console', () => {
     const sourcePath = path.join(repoRoot, 'language-packs', 'pt-PT');
     const db = migratedLanguageDb({
       installedPacks: [{
-        botInstanceId: 'docker-local',
+        botProfileId: 'docker-local',
         scopeKind: 'GLOBAL',
         scopeId: 'global',
         packId: 'community.pt-pt',
@@ -536,7 +536,7 @@ describe('operator console', () => {
         updatedAt: new Date('2026-06-21T09:00:00.000Z')
       }]
     });
-    const operations = new OperatorConsoleOperationsService(db as never, appConfig({ BOT_INSTANCE_ID: 'docker-local' }), repoRoot);
+    const operations = new OperatorConsoleOperationsService(db as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }), repoRoot);
 
     await expect(operations.languagePackControlPanel()).resolves.toMatchObject({
       defaultLocale: 'en',
@@ -562,7 +562,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const operations = new OperatorConsoleOperationsService(
       migratedLanguageDb() as never,
-      appConfig({ BOT_INSTANCE_ID: 'docker-local' }),
+      appConfig({ BOT_PROFILE_ID: 'docker-local' }),
       repoRoot
     );
 
@@ -601,7 +601,7 @@ describe('operator console', () => {
     const repoRoot = makeTempDir();
     const operations = new OperatorConsoleOperationsService(
       migratedLanguageDb() as never,
-      appConfig({ BOT_INSTANCE_ID: 'docker-local' }),
+      appConfig({ BOT_PROFILE_ID: 'docker-local' }),
       repoRoot
     );
 
@@ -688,7 +688,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      instances: { launcherState: vi.fn() } as never,
+      profiles: { launcherState: vi.fn() } as never,
       operations: operations as never
     });
 
@@ -757,7 +757,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      instances: { launcherState: vi.fn() } as never,
+      profiles: { launcherState: vi.fn() } as never,
       operations: {} as never
     });
 
@@ -784,7 +784,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry,
-      instances: { launcherState: vi.fn() } as never,
+      profiles: { launcherState: vi.fn() } as never,
       operations: operations as never
     });
 
@@ -815,7 +815,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      instances: { launcherState: vi.fn() } as never,
+      profiles: { launcherState: vi.fn() } as never,
       operations: operations as never
     });
 
@@ -842,10 +842,10 @@ describe('operator console', () => {
         OPERATOR_CONSOLE_AUTH_REQUIRED: 'false'
       } as NodeJS.ProcessEnv
     });
-    const instances = {
+    const profiles = {
       launcherState: vi.fn(async () => ({
         selectedEnvFile: '.env',
-        instances: [{ envFile: '.env' }],
+        profiles: [{ envFile: '.env' }],
         launcher: {
           host: '127.0.0.1',
           port: 3100,
@@ -856,7 +856,7 @@ describe('operator console', () => {
         }
       })),
       stopBot: vi.fn(async () => undefined),
-      instanceState: vi.fn(async (envFile: string) => ({
+      profileState: vi.fn(async (envFile: string) => ({
         envFile,
         bot: { running: false, managed: false }
       }))
@@ -868,7 +868,7 @@ describe('operator console', () => {
       config,
       auth: new OperatorConsoleAuth(config),
       registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
-      instances: instances as never,
+      profiles: profiles as never,
       operations: operations as never
     });
 
@@ -884,8 +884,8 @@ describe('operator console', () => {
       envFile: '.env.bot-a',
       bot: { running: false }
     });
-    expect(instances.stopBot).toHaveBeenCalledWith('.env.bot-a');
-    expect(instances.instanceState).toHaveBeenCalledWith('.env.bot-a');
+    expect(profiles.stopBot).toHaveBeenCalledWith('.env.bot-a');
+    expect(profiles.profileState).toHaveBeenCalledWith('.env.bot-a');
     expect(operations.executeOperatorConsoleAction).not.toHaveBeenCalled();
   });
 
@@ -946,7 +946,7 @@ describe('operator console', () => {
 
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
-        ? { ok: true, botInstanceId: 'docker-local' }
+        ? { ok: true, botProfileId: 'docker-local' }
         : {
             ok: true,
             actionId: 'group.discover',
@@ -966,7 +966,7 @@ describe('operator console', () => {
       }
     };
     const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
-      BOT_INSTANCE_ID: 'docker-local',
+      BOT_PROFILE_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
     } as never);
@@ -988,10 +988,10 @@ describe('operator console', () => {
     }));
   });
 
-  it('routes runtime actions to the selected bot instance bridge', async () => {
+  it('routes runtime actions to the selected bot profile bridge', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
-        ? { ok: true, botInstanceId: 'bot-a' }
+        ? { ok: true, botProfileId: 'bot-a' }
         : { ok: true, actionId: 'whatsapp.pairing.request', result: { requested: true } }
     ), {
       status: 200,
@@ -1007,13 +1007,13 @@ describe('operator console', () => {
       }
     };
     const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
-      BOT_INSTANCE_ID: 'docker-local',
+      BOT_PROFILE_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
     } as never, process.cwd(), {
       runtimeBridgeTarget: (envFile) => ({
         envFile,
-        botInstanceId: 'bot-a',
+        botProfileId: 'bot-a',
         appBaseUrl: 'http://host.docker.internal:3210',
         token: 'bot-a-token'
       })
@@ -1091,9 +1091,9 @@ function migratedLanguageDb(input: {
   };
 }
 
-function appConfig(input: { BOT_INSTANCE_ID: string }) {
+function appConfig(input: { BOT_PROFILE_ID: string }) {
   return {
-    BOT_INSTANCE_ID: input.BOT_INSTANCE_ID,
+    BOT_PROFILE_ID: input.BOT_PROFILE_ID,
     APP_BASE_URL: 'http://localhost:3000',
     BOT_INTERNAL_ADMIN_TOKEN: '',
     SECRET_PROVIDER: 'local',

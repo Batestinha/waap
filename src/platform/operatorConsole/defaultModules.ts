@@ -8,7 +8,7 @@ const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
 });
 
-const instanceActionBodySchema = z.object({
+const profileActionBodySchema = z.object({
   settings: z.unknown().optional()
 });
 
@@ -141,8 +141,8 @@ function bootstrapRecoveryModule(): OperatorConsoleModule {
     navGroup: NAV_GROUPS.runtimeRecovery,
     permissions: ['operator_console.read', 'bot.runtime.manage'],
     register(server, deps) {
-      server.get('/api/v1/remote-access', async () => deps.instances.remoteAccessSettings());
-      server.post('/api/v1/remote-access', async (request) => deps.instances.saveRemoteAccessSettings(request.body));
+      server.get('/api/v1/remote-access', async () => deps.profiles.remoteAccessSettings());
+      server.post('/api/v1/remote-access', async (request) => deps.profiles.saveRemoteAccessSettings(request.body));
     }
   });
 }
@@ -172,35 +172,35 @@ function containerRuntimeModule(): OperatorConsoleModule {
       }]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/container-runtime', async () => deps.instances.containerRuntimeState());
-      server.get('/api/v1/instances', async () => deps.instances.launcherState());
-      server.post('/api/v1/instances', async (request) => {
-        await deps.instances.createInstance(request.body);
-        return deps.instances.launcherState();
+      server.get('/api/v1/container-runtime', async () => deps.profiles.containerRuntimeState());
+      server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
+      server.post('/api/v1/profiles', async (request) => {
+        await deps.profiles.createProfile(request.body);
+        return deps.profiles.launcherState();
       });
-      server.get('/api/v1/instances/:envFile', async (request) => {
+      server.get('/api/v1/profiles/:envFile', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.instances.instanceState(decodeURIComponent(envFile));
+        return deps.profiles.profileState(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/instances/:envFile/settings', async (request) => {
+      server.post('/api/v1/profiles/:envFile/settings', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        await deps.instances.saveSettings(decodeURIComponent(envFile), request.body);
-        return deps.instances.instanceState(decodeURIComponent(envFile));
+        await deps.profiles.saveSettings(decodeURIComponent(envFile), request.body);
+        return deps.profiles.profileState(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/instances/:envFile/start', async (request) => {
+      server.post('/api/v1/profiles/:envFile/start', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        const body = instanceActionBodySchema.parse(request.body ?? {});
-        await deps.instances.startBot(decodeURIComponent(envFile), body.settings);
-        return deps.instances.instanceState(decodeURIComponent(envFile));
+        const body = profileActionBodySchema.parse(request.body ?? {});
+        await deps.profiles.startBot(decodeURIComponent(envFile), body.settings);
+        return deps.profiles.profileState(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/instances/:envFile/stop', async (request) => {
+      server.post('/api/v1/profiles/:envFile/stop', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        await deps.instances.stopBot(decodeURIComponent(envFile));
-        return deps.instances.instanceState(decodeURIComponent(envFile));
+        await deps.profiles.stopBot(decodeURIComponent(envFile));
+        return deps.profiles.profileState(decodeURIComponent(envFile));
       });
-      server.get('/api/v1/instances/:envFile/logs', async (request) => {
+      server.get('/api/v1/profiles/:envFile/logs', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        const state = await deps.instances.instanceState(decodeURIComponent(envFile));
+        const state = await deps.profiles.profileState(decodeURIComponent(envFile));
         return { envFile: state.envFile, logs: state.logs, logPath: state.logPath };
       });
     }
@@ -218,10 +218,10 @@ function runtimeBridgeModule(): OperatorConsoleModule {
     navGroup: NAV_GROUPS.runtimeRecovery,
     permissions: ['operator_console.read', 'bot.runtime.manage'],
     register(server, deps) {
-      server.get('/api/v1/runtime-bridge', async () => deps.instances.runtimeBridgeStatus());
-      server.get('/api/v1/instances/:envFile/runtime-bridge', async (request) => {
+      server.get('/api/v1/runtime-bridge', async () => deps.profiles.runtimeBridgeStatus());
+      server.get('/api/v1/profiles/:envFile/runtime-bridge', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.instances.runtimeBridgeStatus(decodeURIComponent(envFile));
+        return deps.profiles.runtimeBridgeStatus(decodeURIComponent(envFile));
       });
     }
   });
@@ -246,10 +246,10 @@ function whatsappConnectionModule(): OperatorConsoleModule {
       ...operatorConsoleActionsForDomain('whatsapp-connection')
     ],
     register(server, deps) {
-      server.get('/api/v1/whatsapp-connection', async () => deps.instances.whatsappConnectionStatus());
-      server.get('/api/v1/instances/:envFile/whatsapp-connection', async (request) => {
+      server.get('/api/v1/whatsapp-connection', async () => deps.profiles.whatsappConnectionStatus());
+      server.get('/api/v1/profiles/:envFile/whatsapp-connection', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.instances.whatsappConnectionStatus(decodeURIComponent(envFile));
+        return deps.profiles.whatsappConnectionStatus(decodeURIComponent(envFile));
       });
     }
   });
@@ -449,14 +449,14 @@ function overviewModule(): OperatorConsoleModule {
       server.get('/api/v1/overview', async () => {
         const [overview, state] = await Promise.all([
           deps.operations.overview(),
-          deps.instances.launcherState()
+          deps.profiles.launcherState()
         ]);
         return {
           ...overview,
-          instances: {
-            total: state.instances.length,
-            running: state.instances.filter((instance) => instance.bot.running).length,
-            whatsappRuntimeEnabled: state.instances.filter((instance) => instance.settings.enableWhatsappRuntime).length
+          profiles: {
+            total: state.profiles.length,
+            running: state.profiles.filter((profile) => profile.bot.running).length,
+            whatsappRuntimeEnabled: state.profiles.filter((profile) => profile.settings.enableWhatsappRuntime).length
           }
         };
       });
@@ -464,22 +464,22 @@ function overviewModule(): OperatorConsoleModule {
   };
 }
 
-function instancesModule(): OperatorConsoleModule {
+function profilesModule(): OperatorConsoleModule {
   return {
     manifest: {
-      id: 'instances',
+      id: 'profiles',
       title: 'Container Runtime',
       description: 'Backend alias for Docker Compose bot runtime configuration.',
       navOrder: 20,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       pages: [{
-        id: 'instances',
+        id: 'profiles',
         title: 'Container Runtime',
         navLabel: 'Container Runtime',
         description: 'Backend alias for Docker Compose bot runtime configuration.',
-        path: '#instances',
-        apiPath: '/api/v1/instances',
-        renderer: 'instances',
+        path: '#profiles',
+        apiPath: '/api/v1/profiles',
+        renderer: 'profiles',
         order: 20,
         mutation: 'durable',
         dangerous: true,
@@ -487,34 +487,34 @@ function instancesModule(): OperatorConsoleModule {
       }]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/instances', async () => deps.instances.launcherState());
-      server.post('/api/v1/instances', async (request) => {
-        await deps.instances.createInstance(request.body);
-        return deps.instances.launcherState();
+      server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
+      server.post('/api/v1/profiles', async (request) => {
+        await deps.profiles.createProfile(request.body);
+        return deps.profiles.launcherState();
       });
-      server.get('/api/v1/instances/:envFile', async (request) => {
+      server.get('/api/v1/profiles/:envFile', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.instances.instanceState(decodeURIComponent(envFile));
+        return deps.profiles.profileState(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/instances/:envFile/settings', async (request) => {
+      server.post('/api/v1/profiles/:envFile/settings', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        await deps.instances.saveSettings(decodeURIComponent(envFile), request.body);
-        return deps.instances.instanceState(decodeURIComponent(envFile));
+        await deps.profiles.saveSettings(decodeURIComponent(envFile), request.body);
+        return deps.profiles.profileState(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/instances/:envFile/start', async (request) => {
+      server.post('/api/v1/profiles/:envFile/start', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        const body = instanceActionBodySchema.parse(request.body ?? {});
-        await deps.instances.startBot(decodeURIComponent(envFile), body.settings);
-        return deps.instances.instanceState(decodeURIComponent(envFile));
+        const body = profileActionBodySchema.parse(request.body ?? {});
+        await deps.profiles.startBot(decodeURIComponent(envFile), body.settings);
+        return deps.profiles.profileState(decodeURIComponent(envFile));
       });
-      server.post('/api/v1/instances/:envFile/stop', async (request) => {
+      server.post('/api/v1/profiles/:envFile/stop', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        await deps.instances.stopBot(decodeURIComponent(envFile));
-        return deps.instances.instanceState(decodeURIComponent(envFile));
+        await deps.profiles.stopBot(decodeURIComponent(envFile));
+        return deps.profiles.profileState(decodeURIComponent(envFile));
       });
-      server.get('/api/v1/instances/:envFile/logs', async (request) => {
+      server.get('/api/v1/profiles/:envFile/logs', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        const state = await deps.instances.instanceState(decodeURIComponent(envFile));
+        const state = await deps.profiles.profileState(decodeURIComponent(envFile));
         return { envFile: state.envFile, logs: state.logs, logPath: state.logPath };
       });
     }
@@ -544,8 +544,8 @@ function remoteAccessModule(): OperatorConsoleModule {
       }]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/remote-access', async () => deps.instances.remoteAccessSettings());
-      server.post('/api/v1/remote-access', async (request) => deps.instances.saveRemoteAccessSettings(request.body));
+      server.get('/api/v1/remote-access', async () => deps.profiles.remoteAccessSettings());
+      server.post('/api/v1/remote-access', async (request) => deps.profiles.saveRemoteAccessSettings(request.body));
     }
   };
 }

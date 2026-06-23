@@ -184,7 +184,7 @@ function createI18nDb(): PrismaClient {
   return {
     languagePackInstallation: {
       upsert: vi.fn(async ({ where, create, update }) => {
-        const key = where.botInstanceId_scopeKind_scopeId_packId_version_locale ?? where.scopeKind_scopeId_packId_version_locale;
+        const key = where.botProfileId_scopeKind_scopeId_packId_version_locale ?? where.scopeKind_scopeId_packId_version_locale;
         const existing = packs.find((pack) =>
           pack.scopeKind === key.scopeKind &&
           pack.scopeId === key.scopeId &&
@@ -226,7 +226,7 @@ function createI18nDb(): PrismaClient {
     },
     localePreference: {
       upsert: vi.fn(async ({ where, create, update }) => {
-        const key = where.botInstanceId_subjectKind_subjectId ?? where.subjectKind_subjectId;
+        const key = where.botProfileId_subjectKind_subjectId ?? where.subjectKind_subjectId;
         const existing = preferences.find((preference) =>
           preference.subjectKind === key.subjectKind &&
           preference.subjectId === key.subjectId
@@ -245,7 +245,7 @@ function createI18nDb(): PrismaClient {
         )
       ),
       findUnique: vi.fn(async ({ where }) => {
-        const key = where.botInstanceId_subjectKind_subjectId ?? where.subjectKind_subjectId;
+        const key = where.botProfileId_subjectKind_subjectId ?? where.subjectKind_subjectId;
         return preferences.find((preference) =>
           preference.subjectKind === key.subjectKind &&
           preference.subjectId === key.subjectId

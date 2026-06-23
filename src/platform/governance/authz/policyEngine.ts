@@ -3,7 +3,7 @@ import { prisma } from '../../db/prisma';
 import { canActorTarget } from './roleHierarchy';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { IdentityAccessService } from './accessPlanes';
-import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
+import { resolveBotProfileId } from '../../tenancy/botProfileTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 
 export interface PolicySnapshot {
@@ -80,11 +80,11 @@ export class PolicyEngine {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botInstanceId: string = resolveBotInstanceId()
+    private readonly botProfileId: string = resolveBotProfileId()
   ) {
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, botInstanceId);
-    this.scopeResolver = new PluginScopeResolver(db, botInstanceId);
+    this.access = new IdentityAccessService(db, botProfileId);
+    this.scopeResolver = new PluginScopeResolver(db, botProfileId);
   }
 
   async explain(input: {
@@ -109,7 +109,7 @@ export class PolicyEngine {
           where: { id: actorBase.id },
           include: {
             subowners: {
-              where: { botInstanceId: this.botInstanceId },
+              where: { botProfileId: this.botProfileId },
               take: 1
             },
             aliases: true
@@ -143,7 +143,7 @@ export class PolicyEngine {
             where: {
               identityId: actor.id,
               scopeId: input.scopeId,
-              scope: { botInstanceId: this.botInstanceId },
+              scope: { botProfileId: this.botProfileId },
               permissionId: permission.id,
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
             }
@@ -154,7 +154,7 @@ export class PolicyEngine {
             where: {
               identityId: actor.id,
               scopeId: input.scopeId,
-              scope: { botInstanceId: this.botInstanceId },
+              scope: { botProfileId: this.botProfileId },
               revokedAt: null,
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
             },
@@ -174,13 +174,13 @@ export class PolicyEngine {
             where: { id: targetBase.id },
             include: {
               subowners: {
-                where: { botInstanceId: this.botInstanceId },
+                where: { botProfileId: this.botProfileId },
                 take: 1
               },
               roleAssignments: {
                 where: {
                   scopeId: input.scopeId,
-                  scope: { botInstanceId: this.botInstanceId },
+                  scope: { botProfileId: this.botProfileId },
                   revokedAt: null,
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
                 },
@@ -189,7 +189,7 @@ export class PolicyEngine {
             }
           })
         : Promise.resolve(null),
-      this.db.botInstance.findFirst({ where: { id: this.botInstanceId, boundWid: { in: actorWids } } })
+      ((this.db as any).botAccount?.findFirst ? (this.db as any).botAccount.findFirst({ where: { profiles: { some: { id: this.botProfileId } }, boundWid: { in: actorWids } } }) : Promise.resolve(null))
     ]);
 
     return evaluatePolicySnapshot({
@@ -220,7 +220,7 @@ export class PolicyEngine {
         pluginId,
         enabled: true,
         scopeId: { in: scopeIds },
-        scope: { botInstanceId: this.botInstanceId }
+        scope: { botProfileId: this.botProfileId }
       }
     });
   }

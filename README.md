@@ -1,6 +1,6 @@
 # WhatsApp Bot Platform
 
-A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a built-in admin/control bot, a bot-instance runtime, durable platform services, an operator console, and optional first-party plugins for managed-group behavior. It uses `whatsapp-web.js` behind a transport adapter, Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for HTTP surfaces, Zod for validation, Pino logging, and Vitest tests.
+A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a built-in admin/control bot, a bot-profile runtime, durable platform services, an operator console, and optional first-party plugins for managed-group behavior. It uses `whatsapp-web.js` behind a transport adapter, Prisma/PostgreSQL for durable state, Redis/BullMQ for jobs, Fastify for HTTP surfaces, Zod for validation, Pino logging, and Vitest tests.
 
 ## Disclaimer
 
@@ -9,7 +9,7 @@ A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a
 ## Architecture
 
 ```text
-Bot Instance Runtime
+Bot Profile Runtime
   -> Platform Transport Adapter
   -> Message Normalizer
   -> Admin Bot Router / Flow Engine
@@ -23,7 +23,7 @@ Business logic lives outside the WhatsApp adapter. Platform services and plugins
 
 The repository has a deliberate split:
 
-- `src/runtime/botInstance`: executable bot-instance process, HTTP runtime bridge, and message loop.
+- `src/runtime/botProfile`: executable bot-profile process, HTTP runtime bridge, and message loop.
 - `src/adminBot`: built-in admin/control bot command router, flows, command metadata, and command handlers.
 - `src/platform`: shared platform substrate: config, transport, database, governance, audit, jobs, outbox, operator console, security, settings, and plugin runtime.
 - `src/platform/pluginRuntime`: plugin contracts, registry, lifecycle manager, event runtime, controlled actions, and plugin job support.
@@ -58,19 +58,19 @@ See `docs/docker.md` for runtime, worker, migration, and real WhatsApp linking d
 
 ## Configuration
 
-`.env.docker.example` is the bootstrap/recovery template. Copy it to `.env` for local Compose overrides. The env file should hold only values that must exist before the platform can read the database, reach Redis, select `BOT_INSTANCE_ID`, expose the recovery console, resolve secrets, or find the bot runtime bridge.
+`.env.docker.example` is the bootstrap/recovery template. Copy it to `.env` for local Compose overrides. The env file should hold only values that must exist before the platform can read the database, reach Redis, select `BOT_ACCOUNT_ID` and `BOT_PROFILE_ID`, expose the recovery console, resolve secrets, or find the bot runtime bridge.
 
-Runtime policy belongs in the database and can be edited without a platform reboot where the setting is marked `no restart`. Bot-instance settings are persisted in `BotInstanceConfig` and take effect after a bot instance restart. Platform bootstrap values still require a platform/operator-console restart. To seed the database with the current code defaults and any bootstrap identity from `.env`, run:
+Runtime policy belongs in the database and can be edited without a platform reboot where the setting is marked `no restart`. Bot-profile settings are persisted in `BotProfileConfig` and take effect after a bot profile restart. Platform bootstrap values still require a platform/operator-console restart. To seed the database with the current code defaults and any bootstrap identity from `.env`, run:
 
 ```bash
 docker compose run --rm bot npm run config:import-env
 ```
 
-Required bootstrap values are documented in `.env.docker.example`; Docker Compose also provides local defaults for Postgres, Redis, ports, and development-only placeholder secrets. Normal mutable config is DB-backed through `BotInstanceConfig`, `RuntimeSetting`, `BotSetting`, plugin scope config, and domain tables.
+Required bootstrap values are documented in `.env.docker.example`; Docker Compose also provides local defaults for Postgres, Redis, ports, and development-only placeholder secrets. Normal mutable config is DB-backed through `BotProfileConfig`, `RuntimeSetting`, `BotSetting`, plugin scope config, and domain tables.
 
-Mock transport is the default. Enable the real WhatsApp runtime from the operator console's WhatsApp Connection page, then use Start pairing on that page. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting one code at a time. Enter the displayed code from the dedicated bot account's linked-devices screen. To use QR linking instead, select QR login in WhatsApp Connection and scan the displayed QR code. The first successful real WhatsApp ready event binds `BotInstance.boundWid`; mock transport startup does not claim the durable owner binding. Future real sessions must match unless development rebinding is enabled in bot-instance config.
+Mock transport is the default. Enable the real WhatsApp runtime from the operator console's WhatsApp Connection page, then use Start pairing on that page. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting one code at a time. Enter the displayed code from the dedicated bot account's linked-devices screen. To use QR linking instead, select QR login in WhatsApp Connection and scan the displayed QR code. The first successful real WhatsApp ready event binds `BotAccount.boundWid`; mock transport startup does not claim the durable owner binding. Future real sessions for that bot account must match unless development rebinding is enabled in bot-profile config.
 
-For multiple bot accounts, each `.env.*` file is treated as a separate runtime instance and the WhatsApp Connection page targets the selected instance only. See `docs/instance-isolation.md` for the runtime, Compose, and shared-DB isolation boundaries.
+`BotAccount` is the WhatsApp-account abstraction. `BotProfile` is a platform runtime/profile under a bot account; one bot account can have many bot profiles. Each `.env.*` file selects both `BOT_ACCOUNT_ID` and `BOT_PROFILE_ID`, and the WhatsApp Connection page targets the selected runtime only. See `docs/profile-isolation.md` for the account, profile, Compose, and shared-DB isolation boundaries.
 
 For deployments that need `whatsapp-web.js` RemoteAuth, set `WA_AUTH_STRATEGY=remote` and provide `WA_REMOTE_AUTH_STORE_MODULE` as a CommonJS module path that exports a RemoteAuth-compatible store, either as `module.exports`, `exports.store`, or `exports.default`. The platform loads the store inside the WhatsApp adapter boundary and passes it to `RemoteAuth` with `WA_REMOTE_AUTH_BACKUP_INTERVAL_MS`.
 
@@ -82,7 +82,7 @@ docker compose up operator-console
 
 The operator console opens at `http://localhost:3100/` by default and is organized into explicit side-panel sections: Runtime & Recovery, Policy & Governance, Plugins, and Operations & Data. Plugin Catalog owns discovery, registry sources, install/update, and package acquisition. Plugin Management lists installed plugins and links to per-plugin management subpages for package operations, scope enablement, safety review, and configuration. Docker Compose lifecycle actions belong in Container Runtime. Bot-admin/domain operations belong in their domain pages or Command Parity. The generic action/catalog views are advanced fallbacks, not the primary workflow.
 
-`OPERATOR_CONSOLE_PORT` and `OPERATOR_CONSOLE_HOST` may be set in `.env`, the container environment, or Bootstrap & Recovery, so multiple local Compose projects can run side by side when each instance has distinct published ports and `APP_PORT`. The old `PANEL_*` names are no longer read.
+`OPERATOR_CONSOLE_PORT` and `OPERATOR_CONSOLE_HOST` may be set in `.env`, the container environment, or Bootstrap & Recovery, so multiple local Compose projects can run side by side when each profile has distinct published ports and `APP_PORT`. The old `PANEL_*` names are no longer read.
 
 Operator-console actions that need live WhatsApp state are forwarded to the running bot over the bot app's internal runtime bridge at `APP_BASE_URL`. When `BOT_INTERNAL_ADMIN_TOKEN` is set, the bridge requires the same value in an internal header. When it is unset, the bridge accepts loopback callers only. Set `APP_BASE_URL` to a loopback or private-network URL reachable from the operator console process, and set `BOT_INTERNAL_ADMIN_TOKEN` when the bot app is reachable from anything other than local loopback.
 
@@ -115,7 +115,7 @@ The operator-console service mounts `/var/run/docker.sock` so console lifecycle 
 
 Bootstrap & Recovery can write startup values to the selected env file. Restart the operator-console service after saving host, port, origin, or auth changes.
 
-Bootstrap & Recovery also has a DB-backed `Start operator console on machine boot` control. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-operator-console-<env>.service`; the boot service runs Docker Compose without opening a browser. Each bot instance also has a DB-backed `Start on console boot` setting, defaulting to enabled, that controls whether the console starts that instance when the console process starts. The shortcut above is still the clearest way to open the UI during an interactive session, and it skips starting the service when the console is already running.
+Bootstrap & Recovery also has a DB-backed `Start operator console on machine boot` control. On Linux systemd hosts this writes and enables a per-env-file user service named `wa-bot-operator-console-<env>.service`; the boot service runs Docker Compose without opening a browser. Each bot profile also has a DB-backed `Start on console boot` setting, defaulting to enabled, that controls whether the console starts that profile when the console process starts. The shortcut above is still the clearest way to open the UI during an interactive session, and it skips starting the service when the console is already running.
 
 Operator console growth is registry- and catalog-driven. Domain modules contribute a manifest and routes through the operator-console module registry, and the frontend discovers pages from `GET /api/v1/operator-console/manifest`. Controls and actions are described by `src/platform/operatorConsole/controlCatalog`; new knobs must register a descriptor or an explicit internal classification. See `docs/operator-console-control-catalog.md`.
 
@@ -312,7 +312,7 @@ For mock-runtime development or future transport-sharing deployments, a standalo
 docker compose --profile worker up worker
 ```
 
-Queues are scoped by `BOT_INSTANCE_ID`, so bot instances sharing Redis do not consume each other's jobs.
+Queues are scoped by `BOT_PROFILE_ID`, so bot profiles sharing Redis do not consume each other's jobs.
 
 The outbox stores outbound payloads before sending, deduplicates by key, marks sent only after transport success, retries transient failures, and delays between sends to reduce duplicate or bursty output.
 
@@ -401,7 +401,7 @@ Tests use mock transports and do not require a live WhatsApp session.
 
 - Config validation fails: compare `.env` with `.env.docker.example`.
 - Prisma engine cache fails in restricted environments: scripts set `XDG_CACHE_HOME=.cache`.
-- WhatsApp pairing code never appears: confirm the instance has real WhatsApp runtime enabled, pairing-code login selected, an international phone number, browser dependencies, and a valid LocalAuth path. Use Start pairing on the WhatsApp Connection page and avoid repeated pairing-code requests; WhatsApp rate-limits them. For QR linking, select QR login in the instance settings.
+- WhatsApp pairing code never appears: confirm the profile has real WhatsApp runtime enabled, pairing-code login selected, an international phone number, browser dependencies, and a valid LocalAuth path. Use Start pairing on the WhatsApp Connection page and avoid repeated pairing-code requests; WhatsApp rate-limits them. For QR linking, select QR login in the profile settings.
 - Owner mismatch on startup: use the originally bound bot account, or set `ALLOW_WA_REBIND_IN_DEV=true` only in development. Development databases previously bound to `bot@mock` are automatically rebound on the first real WhatsApp startup.
 
 ## Reproducibility

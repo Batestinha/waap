@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import { loadOperatorConsoleConfig } from '../src/platform/operatorConsole/config';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
-import { OperatorConsoleInstanceService } from '../src/platform/operatorConsole/instanceService';
+import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/profileService';
 
 const tempDirs: string[] = [];
 
@@ -14,11 +14,11 @@ describe('operator console container runtime catalog', () => {
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('reads a BotInstanceConfig control with env fallback and DB override', async () => {
+  it('reads a BotProfileConfig control with env fallback and DB override', async () => {
     const { service } = fixture({
-      envText: 'BOT_INSTANCE_ID=docker-local\nENABLE_WHATSAPP_RUNTIME=false\n',
+      envText: 'BOT_PROFILE_ID=docker-local\nENABLE_WHATSAPP_RUNTIME=false\n',
       db: fakeDb({
-        botInstanceConfig: {
+        botProfileConfig: {
           configJson: { ENABLE_WHATSAPP_RUNTIME: true },
           updatedAt: new Date('2026-06-16T10:00:00Z'),
           importedFromEnvAt: null
@@ -26,25 +26,25 @@ describe('operator console container runtime catalog', () => {
       })
     });
 
-    const value = await service.controlValue('botInstance.ENABLE_WHATSAPP_RUNTIME');
+    const value = await service.controlValue('botProfile.ENABLE_WHATSAPP_RUNTIME');
 
     expect(value).toMatchObject({
       effectiveValue: true,
       source: 'db',
       envFallback: 'false',
       dbOverride: true,
-      restartRequirement: 'BOT_INSTANCE_RESTART'
+      restartRequirement: 'BOT_PROFILE_RESTART'
     });
   });
 
-  it('patches BotInstanceConfig controls', async () => {
+  it('patches BotProfileConfig controls', async () => {
     const db = fakeDb();
     const { service } = fixture({ db });
 
-    const value = await service.patchControl('botInstance.START_ON_OPERATOR_CONSOLE_BOOT', { value: false });
+    const value = await service.patchControl('botProfile.START_ON_OPERATOR_CONSOLE_BOOT', { value: false });
 
     expect(value.source).toBe('db');
-    expect(db.state.botInstanceConfig?.configJson).toMatchObject({ START_ON_OPERATOR_CONSOLE_BOOT: false });
+    expect(db.state.botProfileConfig?.configJson).toMatchObject({ START_ON_OPERATOR_CONSOLE_BOOT: false });
   });
 
   it('patches DB-backed bot settings', async () => {
@@ -59,7 +59,7 @@ describe('operator console container runtime catalog', () => {
 
   it('reads and patches plugin scope config controls for a selected scope', async () => {
     const db = fakeDb({
-      scopes: [{ id: 'scope-1', botInstanceId: 'docker-local' }],
+      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
       pluginInstances: [{
         pluginId: 'official.moderation-basic',
         scopeId: 'scope-1',
@@ -119,7 +119,7 @@ describe('operator console container runtime catalog', () => {
 
   it('redacts secret controls to configured state', async () => {
     const { service } = fixture({
-      envText: 'BOT_INSTANCE_ID=docker-local\nBOT_INTERNAL_ADMIN_TOKEN=super-secret\n'
+      envText: 'BOT_PROFILE_ID=docker-local\nBOT_INTERNAL_ADMIN_TOKEN=super-secret\n'
     });
 
     const value = await service.controlValue('bootstrap.BOT_INTERNAL_ADMIN_TOKEN');
@@ -152,11 +152,11 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('exposes a runtime bridge unavailable error shape', async () => {
-    const { instances } = fixtureInstances({
+    const { profiles } = fixtureInstances({
       envText: 'APP_BASE_URL=http://localhost:39999\nBOT_INTERNAL_ADMIN_TOKEN=token\n'
     });
 
-    await expect(instances.runtimeBridgeStatus()).resolves.toMatchObject({
+    await expect(profiles.runtimeBridgeStatus()).resolves.toMatchObject({
       healthReachable: false,
       lastBridgeError: {
         kind: 'runtime_bridge_unavailable'
@@ -167,14 +167,14 @@ describe('operator console container runtime catalog', () => {
 
   it('targets runtime bridge status by explicit env file', async () => {
     const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_INSTANCE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
-    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_INSTANCE_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nBOT_INTERNAL_ADMIN_TOKEN=token-a\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_PROFILE_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nBOT_INTERNAL_ADMIN_TOKEN=token-a\n', 'utf8');
     const calls: Array<{ host?: string; port: number }> = [];
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
     });
-    const instances = new OperatorConsoleInstanceService(config, {
+    const profiles = new OperatorConsoleProfileService(config, {
       db: fakeDb() as never,
       healthResponding: async (input) => {
         calls.push({ ...(input.host ? { host: input.host } : {}), port: input.port });
@@ -182,9 +182,9 @@ describe('operator console container runtime catalog', () => {
       }
     });
 
-    await expect(instances.runtimeBridgeStatus('.env.bot-a')).resolves.toMatchObject({
+    await expect(profiles.runtimeBridgeStatus('.env.bot-a')).resolves.toMatchObject({
       envFile: '.env.bot-a',
-      botInstanceId: 'bot-a',
+      botProfileId: 'bot-a',
       appBaseUrl: 'http://host.docker.internal:3210',
       internalAdminToken: 'configured'
     });
@@ -193,15 +193,15 @@ describe('operator console container runtime catalog', () => {
 
   it('detects a running bot through the Compose service health endpoint', async () => {
     const healthCalls: Array<{ host?: string; port: number }> = [];
-    const { instances } = fixtureInstances({
-      envText: 'BOT_INSTANCE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n',
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n',
       healthResponding: async (input) => {
         healthCalls.push({ ...(input.host ? { host: input.host } : {}), port: input.port });
         return input.host === 'bot' && input.port === 3000;
       }
     });
 
-    const state = await instances.instanceState('.env');
+    const state = await profiles.profileState('.env');
 
     expect(state.bot.running).toBe(true);
     expect(state.bot.external).toMatchObject({
@@ -213,13 +213,13 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('does not recreate a bot when Compose service health already responds', async () => {
-    const { instances } = fixtureInstances({
-      envText: 'BOT_INSTANCE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
       healthResponding: async (input) => input.host === 'bot' && input.port === 3000
     });
 
-    await instances.startBot('.env');
-    const state = await instances.instanceState('.env');
+    await profiles.startBot('.env');
+    const state = await profiles.profileState('.env');
 
     expect(state.bot.running).toBe(true);
     expect(state.bot.managed).toBe(false);
@@ -231,16 +231,16 @@ describe('operator console container runtime catalog', () => {
 
   it('rejects duplicate instance ports, base URLs, auth paths, and Compose projects', async () => {
     const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_INSTANCE_ID=docker-local\nAPP_PORT=3000\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/docker-local\n', 'utf8');
-    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_INSTANCE_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/bot-a\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/docker-local\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_PROFILE_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/bot-a\n', 'utf8');
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
     });
-    const instances = new OperatorConsoleInstanceService(config, { db: fakeDb() as never });
+    const profiles = new OperatorConsoleProfileService(config, { db: fakeDb() as never });
 
-    await expect(instances.createInstance({
-      botInstanceId: 'bot-b',
+    await expect(profiles.createProfile({
+      botProfileId: 'bot-b',
       appPort: 3210,
       settings: {
         enableWhatsappRuntime: false,
@@ -252,8 +252,8 @@ describe('operator console container runtime catalog', () => {
       }
     })).rejects.toThrow('APP_PORT 3210 is already used');
 
-    await expect(instances.createInstance({
-      botInstanceId: 'bot-c',
+    await expect(profiles.createProfile({
+      botProfileId: 'bot-c',
       appPort: 3220,
       appBaseUrl: 'http://host.docker.internal:3210',
       waLocalAuthPath: '/app/data/wwebjs_auth/bot-c',
@@ -267,8 +267,8 @@ describe('operator console container runtime catalog', () => {
       }
     })).rejects.toThrow('APP_BASE_URL http://host.docker.internal:3210 is already used');
 
-    await expect(instances.createInstance({
-      botInstanceId: 'bot-d',
+    await expect(profiles.createProfile({
+      botProfileId: 'bot-d',
       appPort: 3221,
       appBaseUrl: 'http://host.docker.internal:3221',
       waLocalAuthPath: '/app/data/wwebjs_auth/bot-a',
@@ -282,8 +282,8 @@ describe('operator console container runtime catalog', () => {
       }
     })).rejects.toThrow('WA_LOCAL_AUTH_PATH /app/data/wwebjs_auth/bot-a is already used');
 
-    await expect(instances.createInstance({
-      botInstanceId: 'bot a',
+    await expect(profiles.createProfile({
+      botProfileId: 'bot a',
       envFile: '.env.bot-space',
       appPort: 3230,
       waLocalAuthPath: '/app/data/wwebjs_auth/bot-space',
@@ -301,7 +301,7 @@ describe('operator console container runtime catalog', () => {
 
 function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {}) {
   const repoRoot = makeTempDir();
-  writeFileSync(path.join(repoRoot, '.env'), input.envText ?? 'BOT_INSTANCE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
+  writeFileSync(path.join(repoRoot, '.env'), input.envText ?? 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
   const config = loadOperatorConsoleConfig({
     repoRoot,
     env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
@@ -310,7 +310,7 @@ function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {
     NODE_ENV: 'test',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
     REDIS_URL: 'redis://localhost:6379',
-    BOT_INSTANCE_ID: 'docker-local',
+    BOT_PROFILE_ID: 'docker-local',
     APP_HOST: '0.0.0.0',
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',
@@ -336,7 +336,7 @@ function fixtureInstances(input: {
     env: { OPERATOR_CONSOLE_HOST: '127.0.0.1', OPERATOR_CONSOLE_AUTH_REQUIRED: 'false' } as NodeJS.ProcessEnv
   });
   return {
-    instances: new OperatorConsoleInstanceService(config, {
+    profiles: new OperatorConsoleProfileService(config, {
       db: fakeDb() as never,
       ...(input.healthResponding ? { healthResponding: input.healthResponding as never } : {})
     })
@@ -344,9 +344,9 @@ function fixtureInstances(input: {
 }
 
 function fakeDb(seed: {
-  botInstanceConfig?: { configJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
+  botProfileConfig?: { configJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   runtimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
-  scopes?: Array<{ id: string; botInstanceId: string | null }> | undefined;
+  scopes?: Array<{ id: string; botProfileId: string | null }> | undefined;
   pluginInstances?: Array<{
     pluginId: string;
     scopeId: string;
@@ -356,10 +356,10 @@ function fakeDb(seed: {
   }> | undefined;
 } = {}) {
   const state: {
-    botInstanceConfig: typeof seed.botInstanceConfig;
+    botProfileConfig: typeof seed.botProfileConfig;
     runtimeSetting: typeof seed.runtimeSetting;
     botSetting?: { valueJson: unknown; updatedAt: Date } | undefined;
-    scopes: Array<{ id: string; botInstanceId: string | null }>;
+    scopes: Array<{ id: string; botProfileId: string | null }>;
     pluginInstances: Array<{
       pluginId: string;
       scopeId: string;
@@ -368,25 +368,28 @@ function fakeDb(seed: {
       updatedAt: Date;
     }>;
   } = {
-    botInstanceConfig: seed.botInstanceConfig ?? null,
+    botProfileConfig: seed.botProfileConfig ?? null,
     runtimeSetting: seed.runtimeSetting ?? null,
     scopes: seed.scopes ?? [],
     pluginInstances: seed.pluginInstances ?? []
   };
   return {
     state,
-    botInstance: {
+    botAccount: {
       upsert: async () => ({})
     },
-    botInstanceConfig: {
-      findUnique: async () => state.botInstanceConfig,
+    botProfile: {
+      upsert: async () => ({})
+    },
+    botProfileConfig: {
+      findUnique: async () => state.botProfileConfig,
       upsert: async (input: { create: { configJson: Record<string, unknown> }; update: { configJson: Record<string, unknown> } }) => {
-        state.botInstanceConfig = {
+        state.botProfileConfig = {
           configJson: input.update.configJson ?? input.create.configJson,
           updatedAt: new Date('2026-06-16T12:00:00Z'),
           importedFromEnvAt: null
         };
-        return state.botInstanceConfig;
+        return state.botProfileConfig;
       }
     },
     runtimeSetting: {
@@ -412,8 +415,8 @@ function fakeDb(seed: {
       }
     },
     scope: {
-      findFirst: async (input: { where: { id: string; botInstanceId: string }; select?: unknown }) =>
-        state.scopes.find((scope) => scope.id === input.where.id && scope.botInstanceId === input.where.botInstanceId) ?? null,
+      findFirst: async (input: { where: { id: string; botProfileId: string }; select?: unknown }) =>
+        state.scopes.find((scope) => scope.id === input.where.id && scope.botProfileId === input.where.botProfileId) ?? null,
       findUnique: async (input: { where: { id: string }; select?: unknown }) =>
         state.scopes.find((scope) => scope.id === input.where.id) ?? null
     },

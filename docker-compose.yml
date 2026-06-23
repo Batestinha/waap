@@ -9,7 +9,8 @@ x-wa-bot-app: &wa-bot-app
     NODE_ENV: ${NODE_ENV:-production}
     DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
     REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-    BOT_INSTANCE_ID: ${BOT_INSTANCE_ID:-docker-local}
+    BOT_ACCOUNT_ID: ${BOT_ACCOUNT_ID:-docker-local}
+    BOT_PROFILE_ID: ${BOT_PROFILE_ID:-docker-local}
     APP_HOST: ${APP_HOST:-0.0.0.0}
     APP_PORT: ${APP_PORT:-3000}
     APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
@@ -77,7 +78,7 @@ services:
 
   bot:
     <<: *wa-bot-app
-    command: ["node", "dist/src/runtime/botInstance/main.js"]
+    command: ["node", "dist/src/runtime/botProfile/main.js"]
     ports:
       - "${APP_PORT:-3000}:${APP_PORT:-3000}"
     healthcheck:
@@ -97,7 +98,8 @@ services:
       NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      BOT_INSTANCE_ID: ${BOT_INSTANCE_ID:-docker-local}
+      BOT_ACCOUNT_ID: ${BOT_ACCOUNT_ID:-docker-local}
+      BOT_PROFILE_ID: ${BOT_PROFILE_ID:-docker-local}
       APP_HOST: ${APP_HOST:-0.0.0.0}
       APP_PORT: ${APP_PORT:-3000}
       APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}

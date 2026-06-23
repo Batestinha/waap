@@ -5,7 +5,7 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { IdentityResolver } from '../../identity/identityResolver';
-import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
+import { resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export interface RevokeSubownerResult {
   ok: boolean;
@@ -20,11 +20,11 @@ export class SubownerManager {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
-    private readonly botInstanceId: string = resolveBotInstanceId()
+    private readonly botProfileId: string = resolveBotProfileId()
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, botInstanceId);
+    this.access = new IdentityAccessService(db, botProfileId);
   }
 
   async isActiveSubowner(wid: string): Promise<boolean> {
@@ -32,8 +32,8 @@ export class SubownerManager {
     const subowner = identityBase
       ? await this.db.subowner.findUnique({
           where: {
-            botInstanceId_identityId: {
-              botInstanceId: this.botInstanceId,
+            botProfileId_identityId: {
+              botProfileId: this.botProfileId,
               identityId: identityBase.id
             }
           }
@@ -50,7 +50,7 @@ export class SubownerManager {
 
   async listSubowners(): Promise<Array<{ wid: string; displayName: string | null; createdAt: Date }>> {
     const rows = await this.db.subowner.findMany({
-      where: { botInstanceId: this.botInstanceId, status: 'ACTIVE' },
+      where: { botProfileId: this.botProfileId, status: 'ACTIVE' },
       include: { identity: true },
       orderBy: { createdAt: 'asc' }
     });
@@ -68,8 +68,8 @@ export class SubownerManager {
     const targetSubowner = targetBase
       ? await this.db.subowner.findUnique({
           where: {
-            botInstanceId_identityId: {
-              botInstanceId: this.botInstanceId,
+            botProfileId_identityId: {
+              botProfileId: this.botProfileId,
               identityId: targetBase.id
             }
           }
@@ -81,7 +81,7 @@ export class SubownerManager {
     }
 
     const activeCount = await this.db.subowner.count({
-      where: { botInstanceId: this.botInstanceId, status: 'ACTIVE' }
+      where: { botProfileId: this.botProfileId, status: 'ACTIVE' }
     });
     const isSelf = await this.identityResolver.matches(revokerWid, targetWid);
     if (isSelf && activeCount > 1) {
@@ -94,8 +94,8 @@ export class SubownerManager {
     // TODO: Require quorum-based revocation for high-risk deployments.
     await this.db.subowner.update({
       where: {
-        botInstanceId_identityId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_identityId: {
+          botProfileId: this.botProfileId,
           identityId: targetBase.id
         }
       },
@@ -109,7 +109,7 @@ export class SubownerManager {
       actorIdentityId: revoker.id,
       action: 'subowner.revoked',
       targetJson: { targetWid },
-      metadataJson: { botInstanceId: this.botInstanceId }
+      metadataJson: { botProfileId: this.botProfileId }
     });
 
     return { ok: true };

@@ -36,8 +36,8 @@ async function main(): Promise<void> {
     : new MockTransportAdapter('bot@mock');
 
   const ownerManager = new OwnerManager(config);
-  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
-  const i18n = new I18nService({ db: prisma, botInstanceId: config.BOT_INSTANCE_ID });
+  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID);
+  const i18n = new I18nService({ db: prisma, botProfileId: config.BOT_PROFILE_ID });
   await i18n.loadInstalledLanguagePacks();
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
@@ -53,7 +53,7 @@ async function main(): Promise<void> {
     new PrismaAuditLogger(prisma),
     pluginManagerOptionsFromConfig(config)
   );
-  const pluginPolicy = new PolicyEngine(prisma, config.BOT_INSTANCE_ID);
+  const pluginPolicy = new PolicyEngine(prisma, config.BOT_PROFILE_ID);
   const pluginMediaStore = new LocalPluginMediaStore({
     rootDir: config.MEDIA_STORAGE_DIR,
     transport,
@@ -62,11 +62,11 @@ async function main(): Promise<void> {
   const queue = createJobQueue(config);
   const flowEngine = new FlowEngine(transport, undefined, undefined, queue);
   const outbox = new OutboxService();
-  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_INSTANCE_ID);
-  const runtimeConfig = new RuntimeConfigService(prisma, config.BOT_INSTANCE_ID);
+  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID);
+  const runtimeConfig = new RuntimeConfigService(prisma, config.BOT_PROFILE_ID);
   const pluginCommunityOperations = createPluginCommunityOperations({
     db: prisma,
-    botInstanceId: config.BOT_INSTANCE_ID,
+    botProfileId: config.BOT_PROFILE_ID,
     config,
     runtimeConfig,
     groups: groupManager,
@@ -83,7 +83,7 @@ async function main(): Promise<void> {
       audit: new PrismaAuditLogger(prisma),
       outbox
     }),
-    scopeResolver: new PluginScopeResolver(prisma, config.BOT_INSTANCE_ID),
+    scopeResolver: new PluginScopeResolver(prisma, config.BOT_PROFILE_ID),
     logger,
     audit: new PrismaAuditLogger(prisma),
     queue,

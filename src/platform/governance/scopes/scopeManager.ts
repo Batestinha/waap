@@ -1,6 +1,6 @@
 import { LocalePreferenceSubjectKind, Prisma, type EnrollmentStatus, type ManagementMode, type PrismaClient, type ScopeKind } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
+import { resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 const scopeInclude = Prisma.validator<Prisma.ScopeInclude>()({
   parent: {
@@ -484,7 +484,7 @@ export interface ScopeDeleteResult {
 export class ScopeManager {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botInstanceId: string = resolveBotInstanceId()
+    private readonly botProfileId: string = resolveBotProfileId()
   ) {}
 
   async listScopes(): Promise<ScopeSummary[]> {
@@ -497,7 +497,7 @@ export class ScopeManager {
       where: { id: scopeId },
       include: scopeInclude
     });
-    if (!scope || scope.botInstanceId !== this.botInstanceId) {
+    if (!scope || scope.botProfileId !== this.botProfileId) {
       return null;
     }
     return {
@@ -522,7 +522,7 @@ export class ScopeManager {
   async dumpScopes(scopeId?: string | undefined): Promise<ScopeDump[] | null> {
     const scopes = await this.db.scope.findMany({
       where: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         ...(scopeId ? { id: scopeId } : {})
       },
       include: scopeDumpInclude,
@@ -604,7 +604,7 @@ export class ScopeManager {
 
   async deleteScope(scopeId: string, options: ScopeDeleteOptions = {}): Promise<ScopeDeleteResult | null> {
     const scope = await this.db.scope.findFirst({
-      where: { id: scopeId, botInstanceId: this.botInstanceId },
+      where: { id: scopeId, botProfileId: this.botProfileId },
       select: { id: true }
     });
     if (!scope) {
@@ -629,7 +629,7 @@ export class ScopeManager {
       }
       if (options.clearPluginConfig) {
         await tx.pluginInstance.deleteMany({ where: { scopeId: { in: scopeIds } } });
-        await tx.pluginIdentityConfig.deleteMany({ where: { botInstanceId: this.botInstanceId, scopeId: { in: scopeIds } } });
+        await tx.pluginIdentityConfig.deleteMany({ where: { botProfileId: this.botProfileId, scopeId: { in: scopeIds } } });
         await tx.pluginDataRecord.deleteMany({ where: { scopeId: { in: scopeIds } } });
       }
       if (options.clearPermissions) {
@@ -638,13 +638,13 @@ export class ScopeManager {
       }
       if (options.clearRuntimeData) {
         await tx.languagePackInstallation.deleteMany({
-          where: { botInstanceId: this.botInstanceId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+          where: { botProfileId: this.botProfileId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
         });
         await tx.localePreference.deleteMany({
-          where: { botInstanceId: this.botInstanceId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+          where: { botProfileId: this.botProfileId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
         });
       }
-      await tx.scope.deleteMany({ where: { id: { in: scopeIds }, botInstanceId: this.botInstanceId } });
+      await tx.scope.deleteMany({ where: { id: { in: scopeIds }, botProfileId: this.botProfileId } });
     });
 
     return {
@@ -657,7 +657,7 @@ export class ScopeManager {
 
   private async loadScopes(): Promise<ScopeRecord[]> {
     return this.db.scope.findMany({
-      where: { botInstanceId: this.botInstanceId },
+      where: { botProfileId: this.botProfileId },
       include: scopeInclude,
       orderBy: [
         { kind: 'asc' },
@@ -669,7 +669,7 @@ export class ScopeManager {
 
   private async descendantScopeIds(rootScopeId: string): Promise<string[]> {
     const all = await this.db.scope.findMany({
-      where: { botInstanceId: this.botInstanceId },
+      where: { botProfileId: this.botProfileId },
       select: { id: true, parentScopeId: true }
     });
     const childrenByParent = new Map<string, string[]>();
@@ -711,15 +711,15 @@ export class ScopeManager {
       this.db.scope.count({ where: { parentScopeId: { in: scopeIds } } }),
       this.db.scopeGroup.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.pluginInstance.count({ where: { scopeId: { in: scopeIds } } }),
-      this.db.pluginIdentityConfig.count({ where: { botInstanceId: this.botInstanceId, scopeId: { in: scopeIds } } }),
+      this.db.pluginIdentityConfig.count({ where: { botProfileId: this.botProfileId, scopeId: { in: scopeIds } } }),
       this.db.pluginDataRecord.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.roleAssignment.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.permissionOverride.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.languagePackInstallation.count({
-        where: { botInstanceId: this.botInstanceId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+        where: { botProfileId: this.botProfileId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
       }),
       this.db.localePreference.count({
-        where: { botInstanceId: this.botInstanceId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+        where: { botProfileId: this.botProfileId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
       })
     ]);
     return {
@@ -752,7 +752,7 @@ export class ScopeManager {
     const db = this.optionalModels();
     return db.languagePackInstallation?.findMany
       ? db.languagePackInstallation.findMany({
-        where: { botInstanceId: this.botInstanceId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } },
+        where: { botProfileId: this.botProfileId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } },
         orderBy: [
           { scopeId: 'asc' },
           { locale: 'asc' },
@@ -767,7 +767,7 @@ export class ScopeManager {
     const db = this.optionalModels();
     return db.localePreference?.findMany
       ? db.localePreference.findMany({
-        where: { botInstanceId: this.botInstanceId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } },
+        where: { botProfileId: this.botProfileId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } },
         orderBy: [
           { subjectId: 'asc' },
           { locale: 'asc' }

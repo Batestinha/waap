@@ -4,13 +4,13 @@ import type {
   OperatorConsoleManifest,
   OperatorConsoleModuleManifest
 } from './types';
-import type { OperatorConsoleInstanceService } from './instanceService';
+import type { OperatorConsoleProfileService } from './profileService';
 import type { OperatorConsoleOperationsService } from './operationsService';
 import type { TailscaleAccessService } from './tailscaleAccess';
 
 export interface OperatorConsoleModuleRouteDeps {
   config: OperatorConsoleConfig;
-  instances: OperatorConsoleInstanceService;
+  profiles: OperatorConsoleProfileService;
   operations: OperatorConsoleOperationsService;
   tailscale: TailscaleAccessService;
 }

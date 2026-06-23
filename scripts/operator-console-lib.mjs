@@ -4,7 +4,7 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 
 export const defaultBotEnvFile = '.env';
-export const defaultBotInstanceId = 'docker-local';
+export const defaultBotProfileId = 'docker-local';
 
 export function selectedBotEnvFile(env = process.env) {
   return env.BOT_ENV_FILE?.trim() || defaultBotEnvFile;
@@ -110,31 +110,31 @@ export function parsePort(value, fallback) {
 }
 
 export function safeFileComponent(value) {
-  const safe = String(value || defaultBotInstanceId)
+  const safe = String(value || defaultBotProfileId)
     .trim()
     .replace(/[^A-Za-z0-9_.-]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return safe || defaultBotInstanceId;
+  return safe || defaultBotProfileId;
 }
 
-export function resolveInstanceMetadata({ repoRoot, env = process.env, envMap = {} }) {
-  const botInstanceId = envMap.BOT_INSTANCE_ID || env.BOT_INSTANCE_ID || defaultBotInstanceId;
-  const safeInstanceId = safeFileComponent(botInstanceId);
+export function resolveProfileMetadata({ repoRoot, env = process.env, envMap = {} }) {
+  const botProfileId = envMap.BOT_PROFILE_ID || env.BOT_PROFILE_ID || defaultBotProfileId;
+  const safeProfileId = safeFileComponent(botProfileId);
   const envPath = resolveEnvPath(repoRoot, env);
   const appPort = parsePort(envMap.APP_PORT ?? env.APP_PORT, 3000);
 
   return {
     envFile: selectedBotEnvFile(env),
     envPath,
-    botInstanceId,
-    safeInstanceId,
+    botProfileId,
+    safeProfileId,
     appPort,
     appBaseUrl: envMap.APP_BASE_URL || env.APP_BASE_URL || `http://localhost:${appPort}`,
     logPath:
-      env.BOT_INSTANCE_LOG_PATH ||
-      envMap.BOT_INSTANCE_LOG_PATH ||
-      path.posix.join('/app/logs', `${safeInstanceId}-bot-instance.log`),
-    pidPath: path.posix.join('/app/tmp', `${safeInstanceId}.pid`)
+      env.BOT_PROFILE_LOG_PATH ||
+      envMap.BOT_PROFILE_LOG_PATH ||
+      path.posix.join('/app/logs', `${safeProfileId}-bot-profile.log`),
+    pidPath: path.posix.join('/app/tmp', `${safeProfileId}.pid`)
   };
 }
 

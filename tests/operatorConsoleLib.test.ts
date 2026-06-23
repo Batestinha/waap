@@ -25,7 +25,7 @@ describe('operator console wrapper helpers', () => {
     writeFileSync(
       path.join(dir, '.env.bot-a'),
       [
-        'BOT_INSTANCE_ID=bot-a',
+        'BOT_PROFILE_ID=bot-a',
         'APP_PORT=3210',
         'APP_BASE_URL=http://localhost:3210'
       ].join('\n')
@@ -33,19 +33,19 @@ describe('operator console wrapper helpers', () => {
 
     const envPath = lib.resolveEnvPath(dir, { BOT_ENV_FILE: '.env.bot-a' });
     const envMap = lib.readEnvMap(envPath, path.join(dir, '.env.docker.example'));
-    const metadata = lib.resolveInstanceMetadata({
+    const metadata = lib.resolveProfileMetadata({
       repoRoot: dir,
       env: { BOT_ENV_FILE: '.env.bot-a' },
       envMap
     });
 
-    expect(envMap.BOT_INSTANCE_ID).toBe('bot-a');
+    expect(envMap.BOT_PROFILE_ID).toBe('bot-a');
     expect(metadata).toMatchObject({
       envPath,
-      botInstanceId: 'bot-a',
+      botProfileId: 'bot-a',
       appPort: 3210,
       appBaseUrl: 'http://localhost:3210',
-      logPath: '/app/logs/bot-a-bot-instance.log',
+      logPath: '/app/logs/bot-a-bot-profile.log',
       pidPath: '/app/tmp/bot-a.pid'
     });
   });
@@ -118,7 +118,7 @@ describe('operator console wrapper helpers', () => {
     const dir = makeTempDir();
     const envPath = path.join(dir, '.env');
     const sourceText = [
-      'BOT_INSTANCE_ID=docker-local',
+      'BOT_PROFILE_ID=docker-local',
       'APP_PORT=3000',
       'APP_BASE_URL=http://localhost:3000'
     ].join('\n');
@@ -128,7 +128,7 @@ describe('operator console wrapper helpers', () => {
       sourceText,
       { ENABLE_WHATSAPP_RUNTIME: 'true' },
       [
-        'BOT_INSTANCE_ID',
+        'BOT_PROFILE_ID',
         'APP_PORT',
         'APP_BASE_URL',
         'WA_AUTH_STRATEGY',
@@ -138,7 +138,7 @@ describe('operator console wrapper helpers', () => {
     );
 
     expect(readFileSync(envPath, 'utf8')).toBe([
-      'BOT_INSTANCE_ID=docker-local',
+      'BOT_PROFILE_ID=docker-local',
       'APP_PORT=3000',
       'APP_BASE_URL=http://localhost:3000',
       'ENABLE_WHATSAPP_RUNTIME=true',

@@ -7,7 +7,7 @@ import type { CreatedGroup, TransportAdapter } from '../../transport/transportTy
 
 export interface PluginCommunityOperationsDeps {
   db: PrismaClient;
-  botInstanceId: string;
+  botProfileId: string;
   config: AppConfig;
   runtimeConfig: RuntimeConfigService;
   groups: GroupManager;
@@ -42,7 +42,7 @@ export function createPluginCommunityOperations(
     async communityGroupWidForScope(scopeId) {
       const group = await deps.db.groupRegistry.findFirst({
         where: {
-          botInstanceId: deps.botInstanceId,
+          botProfileId: deps.botProfileId,
           communityPolicy: {
             is: {
               enabled: true,

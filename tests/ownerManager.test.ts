@@ -27,7 +27,7 @@ interface FakeIdentityAlias {
 
 interface FakeOwnerOtpSession {
   id: string;
-  botInstanceId?: string;
+  botProfileId?: string;
   requesterIdentityId: string;
   status: OwnerOtpSessionStatus;
   purpose: OtpPurpose;
@@ -42,7 +42,7 @@ interface FakeOwnerOtpSession {
 
 interface FakeOwnerOnboardingBlock {
   id: string;
-  botInstanceId?: string;
+  botProfileId?: string;
   identityId: string;
   blockedByIdentityId: string | null;
   sessionId: string | null;
@@ -54,7 +54,7 @@ interface FakeOwnerOnboardingBlock {
 }
 
 interface FakeSubowner {
-  botInstanceId?: string;
+  botProfileId?: string;
   identityId: string;
   grantedByIdentityId: string | null;
   status: 'ACTIVE' | 'REVOKED';
@@ -63,9 +63,17 @@ interface FakeSubowner {
   identity: FakeIdentity;
 }
 
-interface FakeBotInstance {
+interface FakeBotAccount {
   id: string;
   boundWid: string | null;
+  createdAt: Date;
+  firstSeenAt: Date | null;
+  lastReadyAt: Date | null;
+}
+
+interface FakeBotProfile {
+  id: string;
+  botAccountId: string;
   createdAt: Date;
   firstSeenAt: Date | null;
   lastReadyAt: Date | null;
@@ -225,7 +233,7 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.auditRecords).toEqual(expect.arrayContaining([
       expect.objectContaining({
         action: 'owner.new_owner_session.accepted',
-        metadataJson: expect.objectContaining({ botInstanceId: 'test-bot', directGrant: true })
+        metadataJson: expect.objectContaining({ botProfileId: 'test-bot', directGrant: true })
       })
     ]));
 
@@ -243,15 +251,23 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.blocks).toHaveLength(0);
   });
 
-  it('does not bind the bot instance owner to the mock transport account', async () => {
+  it('does not bind the bot profile owner to the mock transport account', async () => {
     const fixture = createBotReadyFixture();
 
     await fixture.manager.handleBotReady('bot@mock');
 
-    expect(fixture.botInstances).toMatchObject([
+    expect(fixture.botAccounts).toMatchObject([
       {
         id: 'test-bot',
         boundWid: null,
+        firstSeenAt: null,
+        lastReadyAt: NOW
+      }
+    ]);
+    expect(fixture.botProfiles).toMatchObject([
+      {
+        id: 'test-bot',
+        botAccountId: 'test-bot',
         firstSeenAt: null,
         lastReadyAt: NOW
       }
@@ -262,9 +278,16 @@ describe('OwnerManager owner onboarding gate', () => {
   it('replaces an old mock owner binding when real WhatsApp runtime is enabled', async () => {
     const fixture = createBotReadyFixture({
       config: { ENABLE_WHATSAPP_RUNTIME: true },
-      botInstance: {
+      botAccount: {
         id: 'test-bot',
         boundWid: 'bot@mock',
+        createdAt: NOW,
+        firstSeenAt: NOW,
+        lastReadyAt: NOW
+      },
+      botProfile: {
+        id: 'test-bot',
+        botAccountId: 'test-bot',
         createdAt: NOW,
         firstSeenAt: NOW,
         lastReadyAt: NOW
@@ -273,7 +296,7 @@ describe('OwnerManager owner onboarding gate', () => {
 
     await fixture.manager.handleBotReady('351920121402@c.us');
 
-    expect(fixture.botInstances[0]?.boundWid).toBe('351920121402@c.us');
+    expect(fixture.botAccounts[0]?.boundWid).toBe('351920121402@c.us');
     expect(fixture.auditRecords).toEqual([
       expect.objectContaining({
         action: 'owner.rebound.from_mock',
@@ -282,11 +305,11 @@ describe('OwnerManager owner onboarding gate', () => {
     ]);
   });
 
-  it('rejects a live WhatsApp binding already claimed by another bot instance', async () => {
+  it('rejects a live WhatsApp binding already claimed by another bot profile', async () => {
     const fixture = createBotReadyFixture({
       config: { ENABLE_WHATSAPP_RUNTIME: true }
     });
-    fixture.botInstances.push({
+    fixture.botAccounts.push({
       id: 'other-bot',
       boundWid: '351920121402@c.us',
       createdAt: NOW,
@@ -295,16 +318,24 @@ describe('OwnerManager owner onboarding gate', () => {
     });
 
     await expect(fixture.manager.handleBotReady('351920121402@c.us'))
-      .rejects.toThrow('WhatsApp account 351920121402@c.us is already bound to bot instance other-bot.');
-    expect(fixture.botInstances.some((row) => row.id === 'test-bot')).toBe(false);
+      .rejects.toThrow('WhatsApp account 351920121402@c.us is already bound to bot account other-bot.');
+    expect(fixture.botAccounts.some((row) => row.id === 'test-bot')).toBe(false);
+    expect(fixture.botProfiles.some((row) => row.id === 'test-bot')).toBe(false);
   });
 
-  it('clears the bot instance binding when unpairing', async () => {
+  it('clears the bot profile binding when unpairing', async () => {
     const fixture = createBotReadyFixture({
       config: { ENABLE_WHATSAPP_RUNTIME: true },
-      botInstance: {
+      botAccount: {
         id: 'test-bot',
         boundWid: '351920121402@c.us',
+        createdAt: NOW,
+        firstSeenAt: NOW,
+        lastReadyAt: NOW
+      },
+      botProfile: {
+        id: 'test-bot',
+        botAccountId: 'test-bot',
         createdAt: NOW,
         firstSeenAt: NOW,
         lastReadyAt: NOW
@@ -313,13 +344,14 @@ describe('OwnerManager owner onboarding gate', () => {
 
     await expect(fixture.manager.clearBotBinding('operator-console@system')).resolves.toBe('351920121402@c.us');
 
-    expect(fixture.botInstances[0]?.boundWid).toBeNull();
+    expect(fixture.botAccounts[0]?.boundWid).toBeNull();
     expect(fixture.auditRecords).toEqual([
       expect.objectContaining({
         action: 'owner.unbound',
         targetJson: { previousWid: '351920121402@c.us' },
         metadataJson: {
-          botInstanceId: 'test-bot',
+          botAccountId: 'test-bot',
+          botProfileId: 'test-bot',
           actorWid: 'operator-console@system'
         }
       })
@@ -380,7 +412,7 @@ function createOwnerManagerFixture() {
   function addSubowner(wid: string): FakeSubowner {
     const identity = ensureIdentity(wid);
     const subowner = {
-      botInstanceId: 'test-bot',
+      botProfileId: 'test-bot',
       identityId: identity.id,
       grantedByIdentityId: null,
       status: 'ACTIVE' as const,
@@ -415,7 +447,7 @@ function createOwnerManagerFixture() {
   }
 
   function identityIdFromCompositeWhere(where: any): string | undefined {
-    return where?.botInstanceId_identityId?.identityId ?? where?.identityId;
+    return where?.botProfileId_identityId?.identityId ?? where?.identityId;
   }
 
   const db: any = {
@@ -486,14 +518,17 @@ function createOwnerManagerFixture() {
         return alias;
       }
     },
-    botInstance: {
+    botAccount: {
       findUnique: async () => ({ id: 'test-bot', boundWid: 'owner@c.us' })
+    },
+    botProfile: {
+      findUnique: async () => ({ id: 'test-bot', botAccountId: 'test-bot' })
     },
     ownerOtpSession: {
       create: async (args: any) => {
         const session: FakeOwnerOtpSession = {
           id: `session-${sessionSequence}`,
-          botInstanceId: args.data.botInstanceId,
+          botProfileId: args.data.botProfileId,
           requesterIdentityId: args.data.requesterIdentityId,
           status: OwnerOtpSessionStatus.ACTIVE,
           purpose: args.data.purpose,
@@ -564,7 +599,7 @@ function createOwnerManagerFixture() {
         }
         const block = {
           id: `block-${blockSequence}`,
-          botInstanceId: args.create.botInstanceId,
+          botProfileId: args.create.botProfileId,
           identityId: args.create.identityId,
           blockedByIdentityId: args.create.blockedByIdentityId ?? null,
           sessionId: args.create.sessionId ?? null,
@@ -608,7 +643,7 @@ function createOwnerManagerFixture() {
           return existing;
         }
         const subowner = {
-          botInstanceId: args.create.botInstanceId,
+          botProfileId: args.create.botProfileId,
           identityId: args.create.identityId,
           grantedByIdentityId: args.create.grantedByIdentityId ?? null,
           status: args.create.status ?? 'ACTIVE',
@@ -690,11 +725,13 @@ function createOwnerManagerFixture() {
 
 function createBotReadyFixture(input: {
   config?: Partial<AppConfig>;
-  botInstance?: FakeBotInstance;
+  botAccount?: FakeBotAccount;
+  botProfile?: FakeBotProfile;
 } = {}) {
   const identities: FakeIdentity[] = [];
   const identityAliases: FakeIdentityAlias[] = [];
-  const botInstances: FakeBotInstance[] = input.botInstance ? [{ ...input.botInstance }] : [];
+  const botAccounts: FakeBotAccount[] = input.botAccount ? [{ ...input.botAccount }] : [];
+  const botProfiles: FakeBotProfile[] = input.botProfile ? [{ ...input.botProfile }] : [];
   const accessRecords: any[] = [];
   const auditRecords: AuditRecordInput[] = [];
   let identitySequence = 1;
@@ -785,31 +822,75 @@ function createBotReadyFixture(input: {
         throw new Error('Unexpected fake access record update');
       }
     },
-    botInstance: {
-      findUnique: async (args: any) => botInstances.find((row) => row.id === args.where.id) ?? null,
+    botAccount: {
+      findUnique: async (args: any) => botAccounts.find((row) => row.id === args.where.id) ?? null,
       findFirst: async (args: any) => {
         const boundWid = args.where?.boundWid;
         const excludedId = args.where?.id?.not;
-        return botInstances.find((row) =>
+        return botAccounts.find((row) =>
           row.boundWid === boundWid &&
           (!excludedId || row.id !== excludedId)
         ) ?? null;
       },
+      findUniqueOrThrow: async (args: any) => {
+        const account = botAccounts.find((row) => row.id === args.where.id);
+        if (!account) throw new Error(`Missing fake bot account ${args.where.id}`);
+        return account;
+      },
+      upsert: async (args: any) => {
+        let account = botAccounts.find((row) => row.id === args.where.id);
+        if (!account) {
+          account = {
+            id: args.create.id,
+            boundWid: args.create.boundWid ?? null,
+            createdAt: new Date(),
+            firstSeenAt: args.create.firstSeenAt ?? null,
+            lastReadyAt: args.create.lastReadyAt ?? null
+          };
+          botAccounts.push(account);
+        }
+        Object.assign(account, args.update ?? {});
+        return account;
+      },
+      update: async (args: any) => {
+        const account = botAccounts.find((row) => row.id === args.where.id);
+        if (!account) throw new Error(`Missing fake bot account ${args.where.id}`);
+        Object.assign(account, args.data);
+        return account;
+      }
+    },
+    botProfile: {
+      findUnique: async (args: any) => botProfiles.find((row) => row.id === args.where.id) ?? null,
+      upsert: async (args: any) => {
+        let instance = botProfiles.find((row) => row.id === args.where.id);
+        if (!instance) {
+          instance = {
+            id: args.create.id,
+            botAccountId: args.create.botAccountId,
+            createdAt: new Date(),
+            firstSeenAt: args.create.firstSeenAt ?? null,
+            lastReadyAt: args.create.lastReadyAt ?? null
+          };
+          botProfiles.push(instance);
+        }
+        Object.assign(instance, args.update ?? {});
+        return instance;
+      },
       create: async (args: any) => {
         const instance = {
           id: args.data.id,
-          boundWid: args.data.boundWid ?? null,
+          botAccountId: args.data.botAccountId,
           createdAt: new Date(),
           firstSeenAt: args.data.firstSeenAt ?? null,
           lastReadyAt: args.data.lastReadyAt ?? null
         };
-        botInstances.push(instance);
+        botProfiles.push(instance);
         return instance;
       },
       update: async (args: any) => {
-        const instance = botInstances.find((row) => row.id === args.where.id);
+        const instance = botProfiles.find((row) => row.id === args.where.id);
         if (!instance) {
-          throw new Error(`Missing fake bot instance ${args.where.id}`);
+          throw new Error(`Missing fake bot profile ${args.where.id}`);
         }
         Object.assign(instance, args.data);
         return instance;
@@ -824,7 +905,7 @@ function createBotReadyFixture(input: {
   };
   const manager = new OwnerManager({ ...testConfig(), ...input.config }, db as PrismaClient, audit);
 
-  return { manager, identities, identityAliases, botInstances, accessRecords, auditRecords };
+  return { manager, identities, identityAliases, botAccounts, botProfiles, accessRecords, auditRecords };
 }
 
 function testConfig(): AppConfig {
@@ -832,7 +913,8 @@ function testConfig(): AppConfig {
     NODE_ENV: 'test',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
     REDIS_URL: 'redis://localhost:6379',
-    BOT_INSTANCE_ID: 'test-bot',
+    BOT_ACCOUNT_ID: 'test-bot',
+    BOT_PROFILE_ID: 'test-bot',
     WA_AUTH_STRATEGY: 'local',
     WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth',
     WA_LINK_METHOD: 'pairing_code',

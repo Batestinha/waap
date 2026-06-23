@@ -11,7 +11,7 @@ export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManager
     allowUnverifiedLoad: true,
     maxPackageBytes: config.PLUGIN_MAX_PACKAGE_BYTES,
     trustedPublicKeysJson: config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON,
-    botInstanceId: config.BOT_INSTANCE_ID
+    botProfileId: config.BOT_PROFILE_ID
   };
 }
 

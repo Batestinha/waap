@@ -3,13 +3,13 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { ConfigRestartRequirement, type Prisma, type PrismaClient } from '@prisma/client';
 import type {
-  BotInstanceMetadata,
-  BotInstanceSettings,
-  BotInstanceState,
+  BotProfileMetadata,
+  BotProfileSettings,
+  BotProfileState,
   BotRuntimeState,
   BotRuntimeConnectionStatus,
   OperatorConsoleConfig,
-  CreateBotInstanceInput,
+  CreateBotProfileInput,
   ExternalBotState,
   LauncherState,
   ManagedExitState,
@@ -21,12 +21,12 @@ import {
   DEFAULT_BOT_ENV_FILE,
   EDITABLE_ENV_KEYS,
   listBotEnvFiles,
-  loadInstanceSettings,
-  normalizeCreateInstanceInput,
+  loadProfileSettings,
+  normalizeCreateProfileInput,
   normalizeSettings,
   readEnvMap,
   readEnvText,
-  resolveInstanceMetadata,
+  resolveProfileMetadata,
   safeFileComponent,
   selectedBotEnvFile,
   settingsToEnvUpdates,
@@ -62,7 +62,7 @@ interface ManagedRuntime {
   logs: string[];
 }
 
-interface OperatorConsoleInstanceServiceDeps {
+interface OperatorConsoleProfileServiceDeps {
   setBootServiceEnabled?: typeof setOperatorConsoleBootServiceEnabled | undefined;
   db?: PrismaClient | undefined;
   healthResponding?: typeof isAppHealthResponding | undefined;
@@ -76,12 +76,13 @@ interface HealthProbeTarget {
 
 interface RuntimeBridgeTarget {
   envFile: string;
-  botInstanceId: string;
+  botAccountId: string;
+  botProfileId: string;
   appBaseUrl: string;
   token: string;
 }
 
-export class OperatorConsoleInstanceService {
+export class OperatorConsoleProfileService {
   private readonly managed = new Map<string, ManagedRuntime>();
   private readonly launcherLogs: string[] = [];
   private readonly infrastructureServices = ['postgres', 'redis'];
@@ -90,7 +91,7 @@ export class OperatorConsoleInstanceService {
   private readonly settings: BotSettingsService;
   private readonly healthResponding: typeof isAppHealthResponding;
 
-  constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleInstanceServiceDeps = {}) {
+  constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleProfileServiceDeps = {}) {
     this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
     this.db = deps.db ?? prisma;
     this.settings = new BotSettingsService(this.db);
@@ -98,13 +99,13 @@ export class OperatorConsoleInstanceService {
   }
 
   async launcherState(): Promise<LauncherState> {
-    const instances = await Promise.all(this.listEnvFiles().map((envFile) => this.instanceState(envFile)));
+    const profiles = await Promise.all(this.listEnvFiles().map((envFile) => this.profileState(envFile)));
     const selected = selectedBotEnvFile(process.env);
-    const selectedInstance = instances.find((instance) => instance.envFile === selected) ?? instances[0];
+    const selectedProfile = profiles.find((instance) => instance.envFile === selected) ?? profiles[0];
     return {
-      selectedEnvFile: selectedInstance?.envFile ?? DEFAULT_BOT_ENV_FILE,
-      ...(selectedInstance ? { selectedInstance } : {}),
-      instances,
+      selectedEnvFile: selectedProfile?.envFile ?? DEFAULT_BOT_ENV_FILE,
+      ...(selectedProfile ? { selectedProfile } : {}),
+      profiles,
       launcher: {
         host: this.config.host,
         port: this.config.port,
@@ -118,7 +119,7 @@ export class OperatorConsoleInstanceService {
 
   async containerRuntimeState() {
     const state = await this.launcherState();
-    const selected = state.selectedInstance;
+    const selected = state.selectedProfile;
     const pendingRestart = selected?.settings
       ? [
           selected.settings.enableWhatsappRuntime ? 'bot service restart applies WhatsApp runtime config changes' : null
@@ -185,7 +186,8 @@ export class OperatorConsoleInstanceService {
     });
     return {
       envFile: target.envFile,
-      botInstanceId: target.botInstanceId,
+      botAccountId: target.botAccountId,
+      botProfileId: target.botProfileId,
       appBaseUrl: target.appBaseUrl,
       healthReachable,
       internalAdminToken: tokenConfigured ? 'configured' : 'missing',
@@ -201,7 +203,7 @@ export class OperatorConsoleInstanceService {
   async whatsappConnectionStatus(envFile = selectedBotEnvFile(process.env)): Promise<WhatsappConnectionState> {
     const target = this.runtimeBridgeTarget(envFile);
     const [instance, bridge] = await Promise.all([
-      this.instanceState(target.envFile),
+      this.profileState(target.envFile),
       this.runtimeBridgeStatus(target.envFile)
     ]);
     let runtimeStatus: BotRuntimeConnectionStatus | null = null;
@@ -219,7 +221,8 @@ export class OperatorConsoleInstanceService {
     }
     return {
       envFile: target.envFile,
-      botInstanceId: target.botInstanceId,
+      botAccountId: target.botAccountId,
+      botProfileId: target.botProfileId,
       appBaseUrl: target.appBaseUrl,
       settings: instance.settings,
       bot: instance.bot,
@@ -235,7 +238,8 @@ export class OperatorConsoleInstanceService {
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     return {
       envFile,
-      botInstanceId: metadata.botInstanceId,
+      botAccountId: metadata.botAccountId,
+      botProfileId: metadata.botProfileId,
       appBaseUrl: metadata.appBaseUrl,
       token: envMap.BOT_INTERNAL_ADMIN_TOKEN || process.env.BOT_INTERNAL_ADMIN_TOKEN || ''
     };
@@ -266,8 +270,11 @@ export class OperatorConsoleInstanceService {
     if (!isBotRuntimeConnectionStatus(payload)) {
       throw new Error('Bot runtime status returned an invalid response.');
     }
-    if (payload.botInstanceId !== target.botInstanceId) {
-      throw new Error(`Bot runtime status mismatch: expected ${target.botInstanceId}, got ${payload.botInstanceId}.`);
+    if (payload.botAccountId !== target.botAccountId) {
+      throw new Error(`Bot runtime account mismatch: expected ${target.botAccountId}, got ${payload.botAccountId}.`);
+    }
+    if (payload.botProfileId !== target.botProfileId) {
+      throw new Error(`Bot runtime status mismatch: expected ${target.botProfileId}, got ${payload.botProfileId}.`);
     }
     return payload;
   }
@@ -276,17 +283,17 @@ export class OperatorConsoleInstanceService {
     return listBotEnvFiles(this.config.repoRoot);
   }
 
-  async instanceState(envFile: string): Promise<BotInstanceState> {
+  async profileState(envFile: string): Promise<BotProfileState> {
     this.assertKnownEnvFile(envFile);
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
-    const dbConfig = await this.botInstanceConfig(metadata.botInstanceId);
+    const dbConfig = await this.botProfileConfig(metadata.botProfileId);
     const runtime = this.managed.get(envFile);
     const external = runtime?.process ? null : await this.findExternalBot(metadata, false, envFile);
     return {
       ...metadata,
-      settings: this.instanceSettings(envMap, metadata.envPath, dbConfig),
+      settings: this.profileSettings(envMap, metadata.envPath, dbConfig),
       bot: {
         running: Boolean(runtime?.process) || Boolean(external),
         managed: Boolean(runtime?.process),
@@ -296,30 +303,30 @@ export class OperatorConsoleInstanceService {
         startedAt: runtime?.startedAt ?? null,
         exit: runtime?.exit ?? null
       },
-      logs: this.instanceLogs(envFile)
+      logs: this.profileLogs(envFile)
     };
   }
 
-  async createInstance(rawInput: unknown): Promise<void> {
-    const input = normalizeCreateInstanceInput(rawInput);
-    await this.createNormalizedInstance(input);
+  async createProfile(rawInput: unknown): Promise<void> {
+    const input = normalizeCreateProfileInput(rawInput);
+    await this.createNormalizedProfile(input);
   }
 
-  async startConfiguredInstancesOnBoot(): Promise<void> {
+  async startConfiguredProfilesOnBoot(): Promise<void> {
     for (const envFile of this.listEnvFiles()) {
       try {
         const env = this.envForFile(envFile);
         const envMap = this.readEnvMap(envFile);
         const metadata = this.metadataFor(envFile, env, envMap);
-        const dbConfig = await this.botInstanceConfig(metadata.botInstanceId);
-        const settings = this.instanceSettings(envMap, metadata.envPath, dbConfig);
+        const dbConfig = await this.botProfileConfig(metadata.botProfileId);
+        const settings = this.profileSettings(envMap, metadata.envPath, dbConfig);
         if (!settings.startOnOperatorConsoleBoot) {
-          this.appendInstanceLog(envFile, 'Skipped operator-console boot start by instance policy.');
+          this.appendProfileLog(envFile, 'Skipped operator-console boot start by instance policy.');
           continue;
         }
         await this.startBot(envFile);
       } catch (error) {
-        this.appendInstanceLog(envFile, `Operator-console boot start failed: ${error instanceof Error ? error.message : String(error)}`);
+        this.appendProfileLog(envFile, `Operator-console boot start failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
@@ -380,7 +387,7 @@ export class OperatorConsoleInstanceService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
-    await this.upsertBotInstanceConfig(metadata.botInstanceId, {
+    await this.upsertBotProfileConfig(metadata.botProfileId, metadata.botAccountId, {
       ...settingsToEnvUpdates(settings),
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: settings.startOnOperatorConsoleBoot
     });
@@ -390,7 +397,7 @@ export class OperatorConsoleInstanceService {
       settingsToEnvUpdates(settings),
       EDITABLE_ENV_KEYS
     );
-    this.appendInstanceLog(envFile, 'Saved WhatsApp runtime settings.');
+    this.appendProfileLog(envFile, 'Saved WhatsApp runtime settings.');
   }
 
   async startBot(envFile: string, rawSettings?: unknown): Promise<void> {
@@ -400,7 +407,7 @@ export class OperatorConsoleInstanceService {
     }
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process) {
-      this.appendInstanceLog(envFile, 'Bot is already running.');
+      this.appendProfileLog(envFile, 'Bot is already running.');
       return;
     }
 
@@ -416,7 +423,7 @@ export class OperatorConsoleInstanceService {
         exitedAt: new Date().toISOString(),
         reason: duplicate.message
       };
-      this.appendInstanceLog(envFile, duplicate.message);
+      this.appendProfileLog(envFile, duplicate.message);
       return;
     }
 
@@ -432,7 +439,7 @@ export class OperatorConsoleInstanceService {
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process) {
-      this.appendInstanceLog(envFile, `Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
+      this.appendProfileLog(envFile, `Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
       return;
     }
 
@@ -458,7 +465,7 @@ export class OperatorConsoleInstanceService {
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process) {
-      this.appendInstanceLog(envFile, `Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
+      this.appendProfileLog(envFile, `Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
       return;
     }
 
@@ -480,7 +487,7 @@ export class OperatorConsoleInstanceService {
     for (const [envFile, runtime] of this.managed) {
       if (runtime.process) {
         children.push(runtime.process);
-        this.appendInstanceLog(envFile, `Waiting for ${runtime.label ?? 'Docker Compose'} command ${runtime.process.pid} before shutdown.`);
+        this.appendProfileLog(envFile, `Waiting for ${runtime.label ?? 'Docker Compose'} command ${runtime.process.pid} before shutdown.`);
       }
     }
     await Promise.all(children.map((child) => this.waitForProcessExit(child, 5000)));
@@ -490,67 +497,69 @@ export class OperatorConsoleInstanceService {
     this.pushBounded(this.launcherLogs, normalizeLogLine(message));
   }
 
-  private assertUniqueInstanceConfig(input: CreateBotInstanceInput): void {
-    const requestedAuthPath = input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botInstanceId}`;
+  private assertUniqueProfileConfig(input: CreateBotProfileInput): void {
+    const requestedAuthPath = input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botProfileId}`;
     const requestedAppBaseUrl = input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`;
-    const requestedProjectName = composeProjectName(safeFileComponent(input.botInstanceId));
+    const requestedProjectName = composeProjectName(safeFileComponent(input.botProfileId));
     for (const envFile of this.listEnvFiles()) {
       const envMap = this.readEnvMap(envFile);
       const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
-      if (metadata.botInstanceId === input.botInstanceId) {
-        throw new Error(`Bot instance ID ${input.botInstanceId} already exists in ${envFile}.`);
+      if (metadata.botProfileId === input.botProfileId) {
+        throw new Error(`Bot profile ID ${input.botProfileId} already exists in ${envFile}.`);
       }
       if (metadata.appPort === input.appPort) {
-        throw new Error(`APP_PORT ${input.appPort} is already used by ${metadata.botInstanceId} (${envFile}).`);
+        throw new Error(`APP_PORT ${input.appPort} is already used by ${metadata.botProfileId} (${envFile}).`);
       }
       if (metadata.appBaseUrl === requestedAppBaseUrl) {
-        throw new Error(`APP_BASE_URL ${requestedAppBaseUrl} is already used by ${metadata.botInstanceId} (${envFile}).`);
+        throw new Error(`APP_BASE_URL ${requestedAppBaseUrl} is already used by ${metadata.botProfileId} (${envFile}).`);
       }
-      const authPath = envMap.WA_LOCAL_AUTH_PATH || `/app/data/wwebjs_auth/${metadata.botInstanceId}`;
+      const authPath = envMap.WA_LOCAL_AUTH_PATH || `/app/data/wwebjs_auth/${metadata.botProfileId}`;
       if (authPath === requestedAuthPath) {
-        throw new Error(`WA_LOCAL_AUTH_PATH ${requestedAuthPath} is already used by ${metadata.botInstanceId} (${envFile}).`);
+        throw new Error(`WA_LOCAL_AUTH_PATH ${requestedAuthPath} is already used by ${metadata.botProfileId} (${envFile}).`);
       }
-      if (composeProjectName(metadata.safeInstanceId) === requestedProjectName) {
-        throw new Error(`Compose project ${requestedProjectName} is already used by ${metadata.botInstanceId} (${envFile}).`);
+      if (composeProjectName(metadata.safeProfileId) === requestedProjectName) {
+        throw new Error(`Compose project ${requestedProjectName} is already used by ${metadata.botProfileId} (${envFile}).`);
       }
     }
   }
 
-  private async createNormalizedInstance(input: CreateBotInstanceInput): Promise<void> {
+  private async createNormalizedProfile(input: CreateBotProfileInput): Promise<void> {
     if (!input.envFile?.startsWith('.env.')) {
       throw new Error('New bot env files must use the .env.<name> format.');
     }
     if (this.listEnvFiles().includes(input.envFile)) {
       throw new Error(`${input.envFile} already exists.`);
     }
-    this.assertUniqueInstanceConfig(input);
+    this.assertUniqueProfileConfig(input);
     const updates = {
       BOT_ENV_FILE: input.envFile,
-      BOT_INSTANCE_ID: input.botInstanceId,
+      BOT_ACCOUNT_ID: input.botAccountId,
+      BOT_PROFILE_ID: input.botProfileId,
       APP_PORT: String(input.appPort),
       APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
-      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botInstanceId}`,
+      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botProfileId}`,
       ...settingsToEnvUpdates(input.settings)
     };
-    await this.upsertBotInstanceConfig(input.botInstanceId, {
-      BOT_INSTANCE_ID: input.botInstanceId,
+    await this.upsertBotProfileConfig(input.botProfileId, input.botAccountId, {
+      BOT_ACCOUNT_ID: input.botAccountId,
+      BOT_PROFILE_ID: input.botProfileId,
       WA_AUTH_STRATEGY: 'local',
-      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botInstanceId}`,
+      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botProfileId}`,
       ...settingsToEnvUpdates(input.settings),
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: input.settings.startOnOperatorConsoleBoot
     });
     writeEnvFile(this.envPathForFile(input.envFile), this.readEnvText(DEFAULT_BOT_ENV_FILE), updates, EDITABLE_ENV_KEYS);
-    this.appendInstanceLog(input.envFile, `Created bot config ${input.envFile}.`);
+    this.appendProfileLog(input.envFile, `Created bot config ${input.envFile}.`);
   }
 
   private runInfrastructureThenMigration(
     envFile: string,
-    metadata: BotInstanceMetadata,
+    metadata: BotProfileMetadata,
     childEnv: NodeJS.ProcessEnv,
     generation: number
   ): void {
-    this.appendInstanceLog(envFile, `Starting Docker infrastructure services: ${this.infrastructureServices.join(', ')}.`);
+    this.appendProfileLog(envFile, `Starting Docker infrastructure services: ${this.infrastructureServices.join(', ')}.`);
     this.runManagedProcess(
       envFile,
       'docker infrastructure',
@@ -574,11 +583,11 @@ export class OperatorConsoleInstanceService {
 
   private runMigrationThenBot(
     envFile: string,
-    metadata: BotInstanceMetadata,
+    metadata: BotProfileMetadata,
     childEnv: NodeJS.ProcessEnv,
     generation: number
   ): void {
-    this.appendInstanceLog(envFile, 'Applying database migrations before starting the bot.');
+    this.appendProfileLog(envFile, 'Applying database migrations before starting the bot.');
     this.runManagedProcess(
       envFile,
       'migration',
@@ -595,7 +604,7 @@ export class OperatorConsoleInstanceService {
           runtime.startedAt = null;
           return;
         }
-        this.appendInstanceLog(envFile, 'Database migrations applied.');
+        this.appendProfileLog(envFile, 'Database migrations applied.');
         const duplicateAfterMigration = await this.findExternalBot(metadata, true, envFile);
         if (duplicateAfterMigration) {
           runtime.startedAt = null;
@@ -606,7 +615,7 @@ export class OperatorConsoleInstanceService {
             exitedAt: new Date().toISOString(),
             reason: duplicateAfterMigration.message
           };
-          this.appendInstanceLog(envFile, duplicateAfterMigration.message);
+          this.appendProfileLog(envFile, duplicateAfterMigration.message);
           return;
         }
         this.runManagedProcess(envFile, 'docker up bot', this.composeCommand(envFile, ['up', '-d', 'bot']), childEnv, generation);
@@ -631,29 +640,29 @@ export class OperatorConsoleInstanceService {
     });
     runtime.process = child;
     runtime.label = label;
-    this.appendInstanceLog(envFile, `Running ${label}: ${commandSpec.display} (pid ${child.pid}).`);
+    this.appendProfileLog(envFile, `Running ${label}: ${commandSpec.display} (pid ${child.pid}).`);
 
-    child.stdout?.on('data', (chunk) => this.appendInstanceLog(envFile, chunk.toString()));
-    child.stderr?.on('data', (chunk) => this.appendInstanceLog(envFile, chunk.toString()));
+    child.stdout?.on('data', (chunk) => this.appendProfileLog(envFile, chunk.toString()));
+    child.stderr?.on('data', (chunk) => this.appendProfileLog(envFile, chunk.toString()));
     child.on('error', (error) => {
-      this.appendInstanceLog(envFile, `${label} failed to start: ${error.message}`);
+      this.appendProfileLog(envFile, `${label} failed to start: ${error.message}`);
     });
     child.on('exit', (code, signal) => {
       runtime.exit = { task: label, code, signal, exitedAt: new Date().toISOString() };
-      this.appendInstanceLog(envFile, `${label} exited with code=${code ?? 'null'} signal=${signal ?? 'null'}.`);
+      this.appendProfileLog(envFile, `${label} exited with code=${code ?? 'null'} signal=${signal ?? 'null'}.`);
       if (runtime.process === child) {
         runtime.process = null;
         runtime.label = null;
       }
       const exitResult = onExit?.(code, signal, generation);
       if (exitResult && typeof exitResult.catch === 'function') {
-        exitResult.catch((error: unknown) => this.appendInstanceLog(envFile, error instanceof Error ? error.message : String(error)));
+        exitResult.catch((error: unknown) => this.appendProfileLog(envFile, error instanceof Error ? error.message : String(error)));
       }
     });
   }
 
   private async findExternalBot(
-    metadata: BotInstanceMetadata,
+    metadata: BotProfileMetadata,
     _cleanStalePid: boolean,
     _envFile: string
   ): Promise<ExternalBotState | null> {
@@ -669,7 +678,7 @@ export class OperatorConsoleInstanceService {
     return null;
   }
 
-  private async findRespondingHealthTarget(metadata: BotInstanceMetadata): Promise<HealthProbeTarget | null> {
+  private async findRespondingHealthTarget(metadata: BotProfileMetadata): Promise<HealthProbeTarget | null> {
     for (const target of botHealthProbeTargets(metadata)) {
       try {
         if (await this.healthResponding({ host: target.host, port: target.port })) {
@@ -706,7 +715,7 @@ export class OperatorConsoleInstanceService {
     return runtime;
   }
 
-  private instanceLogs(envFile: string): string {
+  private profileLogs(envFile: string): string {
     return this.ensureRuntime(envFile).logs.join('');
   }
 
@@ -714,7 +723,7 @@ export class OperatorConsoleInstanceService {
     return this.settings.getBoolean(OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY, true);
   }
 
-  private appendInstanceLog(envFile: string, message: string): void {
+  private appendProfileLog(envFile: string, message: string): void {
     const text = normalizeLogLine(message);
     const runtime = this.ensureRuntime(envFile);
     this.pushBounded(runtime.logs, text);
@@ -757,7 +766,7 @@ export class OperatorConsoleInstanceService {
   private composeCommand(envFile: string, args: string[]): CommandSpec {
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
-    return dockerComposeCommand([...composeEnvFileArgs(envFile, metadata.safeInstanceId), ...args]);
+    return dockerComposeCommand([...composeEnvFileArgs(envFile, metadata.safeProfileId), ...args]);
   }
 
   private composeProcessEnv(envFile: string): NodeJS.ProcessEnv {
@@ -772,28 +781,28 @@ export class OperatorConsoleInstanceService {
     return readEnvMap(this.envPathForFile(envFile), this.config.exampleEnvPath);
   }
 
-  private metadataFor(envFile: string, env: NodeJS.ProcessEnv, envMap: Record<string, string>): BotInstanceMetadata {
-    return resolveInstanceMetadata({
+  private metadataFor(envFile: string, env: NodeJS.ProcessEnv, envMap: Record<string, string>): BotProfileMetadata {
+    return resolveProfileMetadata({
       repoRoot: this.config.repoRoot,
       env: { ...env, BOT_ENV_FILE: envFile },
       envMap
     });
   }
 
-  private async botInstanceConfig(botInstanceId: string): Promise<Record<string, unknown> | undefined> {
-    const row = await this.db.botInstanceConfig.findUnique({
-      where: { botInstanceId },
+  private async botProfileConfig(botProfileId: string): Promise<Record<string, unknown> | undefined> {
+    const row = await this.db.botProfileConfig.findUnique({
+      where: { botProfileId },
       select: { configJson: true }
     });
     return isRecord(row?.configJson) ? row.configJson : undefined;
   }
 
-  private instanceSettings(
+  private profileSettings(
     envMap: Record<string, string>,
     envPath: string,
     dbConfig: Record<string, unknown> | undefined
-  ): BotInstanceSettings {
-    const fallback = loadInstanceSettings(envMap, envPath);
+  ): BotProfileSettings {
+    const fallback = loadProfileSettings(envMap, envPath);
     if (!dbConfig) {
       return fallback;
     }
@@ -814,27 +823,32 @@ export class OperatorConsoleInstanceService {
     };
   }
 
-  private async upsertBotInstanceConfig(botInstanceId: string, updates: Record<string, unknown>): Promise<void> {
-    await this.db.botInstance.upsert({
-      where: { id: botInstanceId },
-      create: { id: botInstanceId },
+  private async upsertBotProfileConfig(botProfileId: string, botAccountId: string, updates: Record<string, unknown>): Promise<void> {
+    await this.db.botAccount.upsert({
+      where: { id: botAccountId },
+      create: { id: botAccountId },
       update: {}
     });
-    const existing = await this.botInstanceConfig(botInstanceId);
+    await this.db.botProfile.upsert({
+      where: { id: botProfileId },
+      create: { id: botProfileId, botAccountId },
+      update: { botAccountId }
+    });
+    const existing = await this.botProfileConfig(botProfileId);
     const configJson = {
       ...(existing ?? {}),
       ...updates
     } as Prisma.InputJsonObject;
-    await this.db.botInstanceConfig.upsert({
-      where: { botInstanceId },
+    await this.db.botProfileConfig.upsert({
+      where: { botProfileId },
       create: {
-        botInstanceId,
+        botProfileId,
         configJson,
-        restartRequirement: ConfigRestartRequirement.BOT_INSTANCE_RESTART
+        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
       },
       update: {
         configJson,
-        restartRequirement: ConfigRestartRequirement.BOT_INSTANCE_RESTART
+        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
       }
     });
   }
@@ -873,7 +887,7 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
   }
   return value.ok === true &&
     (value.runtime === 'whatsapp-web.js' || value.runtime === 'mock') &&
-    typeof value.botInstanceId === 'string' &&
+    typeof value.botProfileId === 'string' &&
     typeof value.whatsappEnabled === 'boolean' &&
     typeof value.whatsappReady === 'boolean' &&
     ['starting', 'ready', 'disconnected', 'failed', 'mock'].includes(String(value.state)) &&
@@ -888,7 +902,7 @@ function isRuntimeQrCodeStatus(value: unknown): boolean {
     value.matrix.every((row) => typeof row === 'string' && /^[01]+$/.test(row));
 }
 
-export function botHealthProbeTargets(metadata: BotInstanceMetadata): HealthProbeTarget[] {
+export function botHealthProbeTargets(metadata: BotProfileMetadata): HealthProbeTarget[] {
   const targets: HealthProbeTarget[] = [];
   const addTarget = (target: HealthProbeTarget): void => {
     if (!target.host || !target.port) {

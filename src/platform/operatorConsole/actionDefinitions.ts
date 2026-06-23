@@ -136,7 +136,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'whatsapp.session.unpair',
     title: 'Unpair WhatsApp',
-    description: 'Log out the linked WhatsApp Web session and clear the bot-instance binding.',
+    description: 'Log out the linked WhatsApp Web session and clear the bot-profile binding.',
     domain: 'whatsapp-connection',
     commands: [],
     mutation: 'durable',

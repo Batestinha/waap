@@ -555,12 +555,12 @@ function createDb(input: {
       upsert: vi.fn(async ({ where, create, update }: {
         where: {
           pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
-          botInstanceId_pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
+          botProfileId_pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
         };
         create: { pluginId: string; identityId: string; scopeId: string; configJson: Record<string, unknown> };
         update: { configJson: Record<string, unknown> };
       }) => {
-        const key = where.botInstanceId_pluginId_identityId_scopeId ?? where.pluginId_identityId_scopeId!;
+        const key = where.botProfileId_pluginId_identityId_scopeId ?? where.pluginId_identityId_scopeId!;
         const existing = pluginIdentityConfigs.find((config) =>
           config.pluginId === key.pluginId &&
           config.identityId === key.identityId &&
@@ -650,8 +650,8 @@ function createDb(input: {
       )
     },
     groupRegistry: {
-      findUnique: vi.fn(async ({ where }: { where: { chatId?: string; botInstanceId_chatId?: { chatId: string } } }) => {
-        const chatId = where.botInstanceId_chatId?.chatId ?? where.chatId;
+      findUnique: vi.fn(async ({ where }: { where: { chatId?: string; botProfileId_chatId?: { chatId: string } } }) => {
+        const chatId = where.botProfileId_chatId?.chatId ?? where.chatId;
         const group = groups.find((candidate) => candidate.chatId === chatId);
         return group
           ? {

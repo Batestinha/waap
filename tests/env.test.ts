@@ -34,7 +34,7 @@ describe('runtime env loading', () => {
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
-        'BOT_INSTANCE_ID=bot-a',
+        'BOT_PROFILE_ID=bot-a',
         'APP_PORT=3210',
         'APP_BASE_URL=http://localhost:3210',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
@@ -45,7 +45,7 @@ describe('runtime env loading', () => {
     const env = loadRuntimeEnv({ BOT_ENV_FILE: '.env.bot-a', NODE_ENV: 'test' }, dir).env;
     const config = loadConfig(env);
 
-    expect(config.BOT_INSTANCE_ID).toBe('bot-a');
+    expect(config.BOT_PROFILE_ID).toBe('bot-a');
     expect(config.APP_PORT).toBe(3210);
     expect(config.APP_BASE_URL).toBe('http://localhost:3210');
   });
@@ -57,7 +57,7 @@ describe('runtime env loading', () => {
       [
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
-        'BOT_INSTANCE_ID=bot-a',
+        'BOT_PROFILE_ID=bot-a',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
         'CHAT_ARCHIVE_ENABLED=true',
         'CHAT_ARCHIVE_RETENTION_DAYS=30',
@@ -128,9 +128,9 @@ describe('runtime env loading', () => {
     expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
   });
 
-  it('applies bot-instance bootstrap and no-restart runtime config from the database', async () => {
+  it('applies bot-profile bootstrap and no-restart runtime config from the database', async () => {
     const db = {
-      botInstanceConfig: {
+      botProfileConfig: {
         findUnique: vi.fn(async () => ({
           configJson: {
             APP_PORT: 4444,
@@ -169,9 +169,9 @@ describe('runtime env loading', () => {
     expect(config.CHAT_ARCHIVE_RETENTION_DAYS).toBe(14);
   });
 
-  it('keeps Puppeteer env defaults when bot-instance config does not override them', async () => {
+  it('keeps Puppeteer env defaults when bot-profile config does not override them', async () => {
     const db = {
-      botInstanceConfig: {
+      botProfileConfig: {
         findUnique: vi.fn(async () => ({
           configJson: {
             ENABLE_WHATSAPP_RUNTIME: true
@@ -212,8 +212,8 @@ describe('runtime env loading', () => {
 
     expect(runtimeSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: {
-        botInstanceId_key: {
-          botInstanceId: 'bot-a',
+        botProfileId_key: {
+          botProfileId: 'bot-a',
           key: CHAT_ARCHIVE_POLICY_SETTING_KEY
         }
       },
@@ -238,7 +238,7 @@ function baseEnv(): NodeJS.ProcessEnv {
     NODE_ENV: 'test',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/bot_a',
     REDIS_URL: 'redis://localhost:6379/2',
-    BOT_INSTANCE_ID: 'bot-a',
+    BOT_PROFILE_ID: 'bot-a',
     APP_PORT: '3210',
     APP_BASE_URL: 'http://localhost:3210',
     SECRET_ENCRYPTION_KEY: 'test-secret-key-material',

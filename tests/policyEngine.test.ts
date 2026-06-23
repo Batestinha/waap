@@ -86,7 +86,7 @@ describe('policy engine', () => {
       roleAssignment: {
         findMany: async () => []
       },
-      botInstance: {
+      botProfile: {
         findFirst: async () => null
       },
       identityAccessRecord: {

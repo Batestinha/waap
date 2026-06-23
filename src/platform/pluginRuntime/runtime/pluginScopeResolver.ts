@@ -1,6 +1,6 @@
 import { EnrollmentStatus, type ManagementMode, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import { resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
+import { resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export interface ResolvedPluginScope {
   scopeId: string;
@@ -12,14 +12,14 @@ export interface ResolvedPluginScope {
 export class PluginScopeResolver {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botInstanceId: string = resolveBotInstanceId()
+    private readonly botProfileId: string = resolveBotProfileId()
   ) {}
 
   async resolveGroupScopes(groupWid: string): Promise<ResolvedPluginScope[]> {
     const group = await this.db.groupRegistry.findUnique({
       where: {
-        botInstanceId_chatId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_chatId: {
+          botProfileId: this.botProfileId,
           chatId: groupWid
         }
       },
@@ -66,7 +66,7 @@ export class PluginScopeResolver {
 
   async resolveCommunityInheritanceScopeForScope(scopeId: string): Promise<string | undefined> {
     const links = await this.db.scopeGroup.findMany({
-      where: { scopeId, scope: { botInstanceId: this.botInstanceId } },
+      where: { scopeId, scope: { botProfileId: this.botProfileId } },
       take: 2,
       orderBy: { id: 'asc' },
       include: {
@@ -105,8 +105,8 @@ export class PluginScopeResolver {
     }
     const communityGroup = await this.db.groupRegistry.findUnique({
       where: {
-        botInstanceId_chatId: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_chatId: {
+          botProfileId: this.botProfileId,
           chatId: linkedParentChatId
         }
       },
@@ -116,7 +116,7 @@ export class PluginScopeResolver {
             communityScope: {
               select: {
                 id: true,
-                botInstanceId: true
+                botProfileId: true
               }
             }
           }
@@ -125,7 +125,7 @@ export class PluginScopeResolver {
     });
     const policy = communityGroup?.communityPolicy;
     const communityScope = policy?.communityScope;
-    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.botInstanceId !== this.botInstanceId) {
+    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.botProfileId !== this.botProfileId) {
       return undefined;
     }
     return communityScope.id;
@@ -159,8 +159,8 @@ export class PluginScopeResolver {
     };
     if (scopeModel.findFirst) {
       const scope = await scopeModel.findFirst({
-        where: { id: scopeId, botInstanceId: this.botInstanceId },
-        select: { id: true, parentScopeId: true, botInstanceId: true }
+        where: { id: scopeId, botProfileId: this.botProfileId },
+        select: { id: true, parentScopeId: true, botProfileId: true }
       });
       if (scope) {
         return scope;
@@ -171,20 +171,20 @@ export class PluginScopeResolver {
     }
     const scope = await scopeModel.findUnique({
       where: { id: scopeId },
-      select: { id: true, parentScopeId: true, botInstanceId: true }
+      select: { id: true, parentScopeId: true, botProfileId: true }
     });
     if (!scope) {
       return null;
     }
-    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { botInstanceId?: string | null | undefined };
-    return !scoped.botInstanceId || scoped.botInstanceId === this.botInstanceId
+    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { botProfileId?: string | null | undefined };
+    return !scoped.botProfileId || scoped.botProfileId === this.botProfileId
       ? scoped
       : null;
   }
 
   async resolveScope(scopeId: string): Promise<ResolvedPluginScope | undefined> {
     const link = await this.db.scopeGroup.findFirst({
-      where: { scopeId, scope: { botInstanceId: this.botInstanceId } },
+      where: { scopeId, scope: { botProfileId: this.botProfileId } },
       orderBy: { id: 'asc' },
       include: {
         group: true

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { ChatContext, NormalizedMessage } from '../transport/transportTypes';
-import { ensureBotInstance, resolveBotInstanceId } from '../tenancy/botInstanceTenant';
+import { ensureBotProfile, resolveBotProfileId } from '../tenancy/botProfileTenant';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
 
@@ -98,7 +98,7 @@ const MAX_SEARCH_LIMIT = 100;
 export class ChatArchiveService {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botInstanceId: string = resolveBotInstanceId()
+    private readonly botProfileId: string = resolveBotProfileId()
   ) {}
 
   async archiveMessageIfEligible(
@@ -170,10 +170,10 @@ export class ChatArchiveService {
     const context = toPrismaChatContext(message.context);
     const mentionedWids = uniqueStrings(message.mentionedWids);
 
-    await ensureBotInstance(this.db, this.botInstanceId);
+    await ensureBotProfile(this.db, this.botProfileId);
     return this.db.$transaction(async (tx) => {
       await rememberChat(tx, {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         chatId: message.chatId,
         context,
         timestamp: message.timestamp,
@@ -183,13 +183,13 @@ export class ChatArchiveService {
 
       const waMessage = await tx.waMessage.upsert({
         where: {
-          botInstanceId_waMsgId: {
-            botInstanceId: this.botInstanceId,
+          botProfileId_waMsgId: {
+            botProfileId: this.botProfileId,
             waMsgId: message.id
           }
         },
         create: {
-          botInstanceId: this.botInstanceId,
+          botProfileId: this.botProfileId,
           waMsgId: message.id,
           chatId: message.chatId,
           authorWid: message.authorWid,
@@ -219,7 +219,7 @@ export class ChatArchiveService {
         where: { waMessageId: waMessage.id },
         create: {
           waMessageId: waMessage.id,
-          botInstanceId: this.botInstanceId,
+          botProfileId: this.botProfileId,
           chatId: message.chatId,
           authorWid: message.authorWid,
           fromMe: message.fromMe,
@@ -231,7 +231,7 @@ export class ChatArchiveService {
           ...(expiresAt ? { expiresAt } : {})
         },
         update: {
-          botInstanceId: this.botInstanceId,
+          botProfileId: this.botProfileId,
           chatId: message.chatId,
           authorWid: message.authorWid,
           fromMe: message.fromMe,
@@ -282,7 +282,7 @@ export class ChatArchiveService {
     }
 
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
-      botInstanceId: this.botInstanceId,
+      botProfileId: this.botProfileId,
       redactedAt: null,
       AND: [
         searchPredicate(query, input.mode ?? 'literal'),
@@ -346,7 +346,7 @@ export class ChatArchiveService {
 
   async redactMessageByWaMsgId(waMsgId: string, redactedAt: Date = new Date()): Promise<ChatArchiveRedactResult> {
     const message = await this.db.waMessage.findFirst({
-      where: { botInstanceId: this.botInstanceId, waMsgId },
+      where: { botProfileId: this.botProfileId, waMsgId },
       select: {
         id: true,
         searchDocument: {
@@ -378,7 +378,7 @@ export class ChatArchiveService {
   async pruneExpired(now: Date = new Date(), limit: number = 1000): Promise<number> {
     const expired = await this.db.waMessageSearchDocument.findMany({
       where: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         expiresAt: {
           lte: now
         }
@@ -465,7 +465,7 @@ export class ChatArchiveService {
     const globalScope = await this.db.scope.findFirst({
       where: {
         id: { in: boundScopeIds },
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         kind: ScopeKind.GLOBAL
       },
       select: { id: true }
@@ -488,7 +488,7 @@ export class ChatArchiveService {
             communityScope: {
               select: {
                 id: true,
-                botInstanceId: true
+                botProfileId: true
               }
             }
           }
@@ -497,7 +497,7 @@ export class ChatArchiveService {
     });
     const policy = communityGroup?.communityPolicy;
     const communityScope = policy?.communityScope;
-    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.botInstanceId !== this.botInstanceId) {
+    if (!policy?.enabled || !policy.communityScopeId || !communityScope || communityScope.botProfileId !== this.botProfileId) {
       return undefined;
     }
     return communityScope.id;
@@ -522,7 +522,7 @@ export class ChatArchiveService {
       }
       visited.add(currentScopeId);
       const scope: Pick<Scope, 'id' | 'parentScopeId'> | null = await this.db.scope.findFirst({
-        where: { id: currentScopeId, botInstanceId: this.botInstanceId },
+        where: { id: currentScopeId, botProfileId: this.botProfileId },
         select: { id: true, parentScopeId: true }
       });
       if (!scope) {
@@ -561,7 +561,7 @@ export class ChatArchiveService {
           in: scopeIds
         },
         scope: {
-          botInstanceId: this.botInstanceId
+          botProfileId: this.botProfileId
         }
       },
       select: {
@@ -581,8 +581,8 @@ export class ChatArchiveService {
 
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
     return {
-      botInstanceId_chatId: {
-        botInstanceId: this.botInstanceId,
+      botProfileId_chatId: {
+        botProfileId: this.botProfileId,
         chatId
       }
     };
@@ -610,7 +610,7 @@ type SearchChatIdFilter =
 async function rememberChat(
   tx: Prisma.TransactionClient,
   input: {
-    botInstanceId: string;
+    botProfileId: string;
     chatId: string;
     context: PrismaChatContext;
     timestamp: Date;
@@ -620,13 +620,13 @@ async function rememberChat(
 ): Promise<void> {
   await tx.waChat.upsert({
     where: {
-      botInstanceId_chatId: {
-        botInstanceId: input.botInstanceId,
+      botProfileId_chatId: {
+        botProfileId: input.botProfileId,
         chatId: input.chatId
       }
     },
     create: {
-      botInstanceId: input.botInstanceId,
+      botProfileId: input.botProfileId,
       chatId: input.chatId,
       context: input.context,
       firstSeenAt: input.timestamp,

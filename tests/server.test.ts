@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
-import { createServer } from '../src/runtime/botInstance/httpServer';
+import { createServer } from '../src/runtime/botProfile/httpServer';
 
 describe('app server runtime admin actions', () => {
   it('dispatches runtime admin actions when the configured token matches', async () => {
@@ -71,7 +71,8 @@ describe('app server runtime admin actions', () => {
       config: config({ ENABLE_WHATSAPP_RUNTIME: true }),
       runtimeStatus: () => ({
         runtime: 'whatsapp-web.js',
-        botInstanceId: 'test-bot',
+        botAccountId: 'test-account',
+        botProfileId: 'test-bot',
         whatsappEnabled: true,
         whatsappReady: false,
         state: 'starting',
@@ -107,7 +108,8 @@ describe('app server runtime admin actions', () => {
       config: config({ BOT_INTERNAL_ADMIN_TOKEN: 'secret-token', ENABLE_WHATSAPP_RUNTIME: true }),
       runtimeStatus: () => ({
         runtime: 'whatsapp-web.js',
-        botInstanceId: 'test-bot',
+        botAccountId: 'test-account',
+        botProfileId: 'test-bot',
         whatsappEnabled: true,
         whatsappReady: false,
         state: 'starting',
@@ -136,7 +138,7 @@ describe('app server runtime admin actions', () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toMatchObject({
       ok: true,
-      botInstanceId: 'test-bot',
+      botProfileId: 'test-bot',
       pairingCode: {
         code: 'ABCD1234'
       },
@@ -153,7 +155,8 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     NODE_ENV: 'test',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
     REDIS_URL: 'redis://localhost:6379',
-    BOT_INSTANCE_ID: 'test-bot',
+    BOT_ACCOUNT_ID: 'test-account',
+    BOT_PROFILE_ID: 'test-bot',
     WA_AUTH_STRATEGY: 'local',
     WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth',
     WA_LINK_METHOD: 'pairing_code',

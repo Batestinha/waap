@@ -7,9 +7,9 @@ describe('PluginScopeResolver', () => {
     const db = {
       groupRegistry: {
         findUnique: vi.fn(async ({ where }: {
-          where: { botInstanceId_chatId: { chatId: string } };
+          where: { botProfileId_chatId: { chatId: string } };
         }) => {
-          const chatId = where.botInstanceId_chatId.chatId;
+          const chatId = where.botProfileId_chatId.chatId;
           if (chatId === 'child@g.us') {
             return {
               id: 'child-group',
@@ -35,7 +35,7 @@ describe('PluginScopeResolver', () => {
                 communityScopeId: 'community-scope',
                 communityScope: {
                   id: 'community-scope',
-                  botInstanceId: 'test-bot'
+                  botProfileId: 'test-bot'
                 }
               }
             };
@@ -56,7 +56,7 @@ describe('PluginScopeResolver', () => {
           return {
             id: where.id,
             parentScopeId: parentScopeIdById[where.id],
-            botInstanceId: 'test-bot'
+            botProfileId: 'test-bot'
           };
         })
       },

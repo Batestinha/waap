@@ -20,8 +20,8 @@ describe('CommandGuard principal authorization', () => {
       requiredPrincipal: 'bound_owner'
     }))).resolves.toMatchObject({ allowed: true });
 
-    expect(db.botInstance.findFirst).toHaveBeenCalledWith({
-      where: { id: 'test-bot', boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+    expect(db.botAccount.findFirst).toHaveBeenCalledWith({
+      where: { profiles: { some: { id: 'test-bot' } }, boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
     });
   });
 
@@ -45,8 +45,8 @@ describe('CommandGuard principal authorization', () => {
       requiredPrincipal: 'bound_owner'
     }))).resolves.toMatchObject({ allowed: true });
 
-    expect(db.botInstance.findFirst).toHaveBeenCalledWith({
-      where: { id: 'test-bot', boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+    expect(db.botAccount.findFirst).toHaveBeenCalledWith({
+      where: { profiles: { some: { id: 'test-bot' } }, boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
     });
   });
 
@@ -99,7 +99,7 @@ describe('CommandGuard permission authorization', () => {
 
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith({
       where: {
-        botInstanceId: 'test-bot',
+        botProfileId: 'test-bot',
         identityId: 'identity-admin',
         active: true,
         AND: [{ OR: [{ scopeId: 'scope-global' }, { scopeId: null }] }]
@@ -129,9 +129,9 @@ describe('CommandGuard community scope authorization', () => {
     const db = {
       groupRegistry: {
         findUnique: vi.fn(async ({ where }: {
-          where: { botInstanceId_chatId: { chatId: string } };
+          where: { botProfileId_chatId: { chatId: string } };
         }) => {
-          const chatId = where.botInstanceId_chatId.chatId;
+          const chatId = where.botProfileId_chatId.chatId;
           if (chatId === 'child@g.us') {
             return {
               id: 'child-group',
@@ -155,7 +155,7 @@ describe('CommandGuard community scope authorization', () => {
                 communityScopeId: 'community-scope',
                 communityScope: {
                   id: 'community-scope',
-                  botInstanceId: 'test-bot'
+                  botProfileId: 'test-bot'
                 }
               }
             };
@@ -380,7 +380,7 @@ function principalDb(input: {
     scope: {
       findFirst: vi.fn(async () => ({ id: 'scope-1' }))
     },
-    botInstance: {
+    botAccount: {
       findFirst: vi.fn(async (args) =>
         typeof input.boundOwner === 'function' ? input.boundOwner(args) : input.boundOwner
       )
@@ -417,7 +417,10 @@ function permissionDb(input: {
       findUnique: vi.fn(async () => null),
       findFirst: vi.fn(async () => null)
     },
-    botInstance: {
+    botAccount: {
+      findFirst: vi.fn(async () => null)
+    },
+    botProfile: {
       findFirst: vi.fn(async () => null)
     },
     roleAssignment: {
@@ -494,7 +497,7 @@ interface PrivateManagedAccessRecord {
 
 interface PrivateManagedGroup {
   id: string;
-  botInstanceId: string;
+  botProfileId: string;
   chatId: string;
   displayName: string;
   enrollmentStatus: EnrollmentStatus;
@@ -511,11 +514,11 @@ function privateManagedDb(input: {
   const testIdentity = identity({ id: 'identity-user', wid: 'user@c.us' });
   const groupsById = new Map(input.groups.map((group) => [group.id, group]));
   const groupsByChatId = new Map(input.groups.map((group) => [group.chatId, group]));
-  const scopes = new Map<string, { id: string; parentScopeId: string | null; botInstanceId: string }>();
-  scopes.set('scope-global', { id: 'scope-global', parentScopeId: null, botInstanceId: 'test-bot' });
+  const scopes = new Map<string, { id: string; parentScopeId: string | null; botProfileId: string }>();
+  scopes.set('scope-global', { id: 'scope-global', parentScopeId: null, botProfileId: 'test-bot' });
   for (const group of input.groups) {
     for (const scope of group.scopes) {
-      scopes.set(scope.scopeId, { id: scope.scopeId, parentScopeId: null, botInstanceId: 'test-bot' });
+      scopes.set(scope.scopeId, { id: scope.scopeId, parentScopeId: null, botProfileId: 'test-bot' });
     }
   }
 
@@ -555,7 +558,10 @@ function privateManagedDb(input: {
       }),
       findFirst: vi.fn(async () => null)
     },
-    botInstance: {
+    botAccount: {
+      findFirst: vi.fn(async () => null)
+    },
+    botProfile: {
       findFirst: vi.fn(async () => null)
     },
     roleAssignment: {
@@ -571,7 +577,7 @@ function privateManagedDb(input: {
           identityId?: string;
           active?: boolean;
           sourceKind?: { in?: KnownAccessSourceKind[] };
-          group?: { is?: { enrollmentStatus?: EnrollmentStatus; botInstanceId?: string } };
+          group?: { is?: { enrollmentStatus?: EnrollmentStatus; botProfileId?: string } };
           AND?: Array<{ OR: Array<{ scopeId?: string | null; groupId?: string | null }> }>;
         };
         include?: { group?: unknown };
@@ -582,8 +588,8 @@ function privateManagedDb(input: {
     },
     groupRegistry: {
       findUnique: vi.fn(async ({ where }: {
-        where: { botInstanceId_chatId: { chatId: string } };
-      }) => groupsByChatId.get(where.botInstanceId_chatId.chatId) ?? null),
+        where: { botProfileId_chatId: { chatId: string } };
+      }) => groupsByChatId.get(where.botProfileId_chatId.chatId) ?? null),
       findMany: vi.fn(async ({ where }: { where: { chatId: { in: string[] } } }) =>
         where.chatId.in
           .map((chatId) => groupsByChatId.get(chatId))
@@ -610,7 +616,7 @@ function accessRecordMatches(
     identityId?: string;
     active?: boolean;
     sourceKind?: { in?: KnownAccessSourceKind[] };
-    group?: { is?: { enrollmentStatus?: EnrollmentStatus; botInstanceId?: string } };
+    group?: { is?: { enrollmentStatus?: EnrollmentStatus; botProfileId?: string } };
     AND?: Array<{ OR: Array<{ scopeId?: string | null; groupId?: string | null }> }>;
   },
   groupsById: Map<string, PrivateManagedGroup>
@@ -629,7 +635,7 @@ function accessRecordMatches(
     if (!group) {
       return false;
     }
-    if (where.group.is.botInstanceId && group.botInstanceId !== where.group.is.botInstanceId) {
+    if (where.group.is.botProfileId && group.botProfileId !== where.group.is.botProfileId) {
       return false;
     }
     if (where.group.is.enrollmentStatus && group.enrollmentStatus !== where.group.is.enrollmentStatus) {
@@ -672,7 +678,7 @@ function managedGroup(input: {
 }): PrivateManagedGroup {
   return {
     id: input.id,
-    botInstanceId: 'test-bot',
+    botProfileId: 'test-bot',
     chatId: input.chatId,
     displayName: input.displayName,
     enrollmentStatus: EnrollmentStatus.ENROLLED,

@@ -23,7 +23,7 @@ export interface OperatorConsoleConfig {
   };
 }
 
-export interface BotInstanceSettings {
+export interface BotProfileSettings {
   enableWhatsappRuntime: boolean;
   startOnOperatorConsoleBoot: boolean;
   waLinkMethod: 'pairing_code' | 'qr';
@@ -33,13 +33,14 @@ export interface BotInstanceSettings {
   envExists: boolean;
 }
 
-export interface CreateBotInstanceInput {
-  botInstanceId: string;
+export interface CreateBotProfileInput {
+  botAccountId: string;
+  botProfileId: string;
   envFile?: string | undefined;
   appPort: number;
   appBaseUrl?: string | undefined;
   waLocalAuthPath?: string | undefined;
-  settings: Omit<BotInstanceSettings, 'envExists'>;
+  settings: Omit<BotProfileSettings, 'envExists'>;
 }
 
 export interface BotRuntimeState {
@@ -67,27 +68,28 @@ export interface ManagedExitState {
   reason?: string | undefined;
 }
 
-export interface BotInstanceMetadata {
+export interface BotProfileMetadata {
   envFile: string;
   envPath: string;
-  botInstanceId: string;
-  safeInstanceId: string;
+  botAccountId: string;
+  botProfileId: string;
+  safeProfileId: string;
   appPort: number;
   appBaseUrl: string;
   logPath: string;
   pidPath: string;
 }
 
-export interface BotInstanceState extends BotInstanceMetadata {
-  settings: BotInstanceSettings;
+export interface BotProfileState extends BotProfileMetadata {
+  settings: BotProfileSettings;
   bot: BotRuntimeState;
   logs: string;
 }
 
 export interface LauncherState {
   selectedEnvFile: string;
-  selectedInstance?: BotInstanceState | undefined;
-  instances: BotInstanceState[];
+  selectedProfile?: BotProfileState | undefined;
+  profiles: BotProfileState[];
   launcher: {
     host: string;
     port: number;
@@ -100,7 +102,8 @@ export interface LauncherState {
 
 export interface RuntimeBridgeStatus {
   envFile: string;
-  botInstanceId: string;
+  botAccountId: string;
+  botProfileId: string;
   appBaseUrl: string;
   healthReachable: boolean;
   internalAdminToken: 'configured' | 'missing';
@@ -124,7 +127,8 @@ export interface RuntimeQrCodeStatus {
 export interface BotRuntimeConnectionStatus {
   ok: boolean;
   runtime: 'whatsapp-web.js' | 'mock';
-  botInstanceId: string;
+  botAccountId: string;
+  botProfileId: string;
   whatsappEnabled: boolean;
   whatsappReady: boolean;
   state: 'starting' | 'ready' | 'disconnected' | 'failed' | 'mock';
@@ -138,9 +142,10 @@ export interface BotRuntimeConnectionStatus {
 
 export interface WhatsappConnectionState {
   envFile: string;
-  botInstanceId: string;
+  botAccountId: string;
+  botProfileId: string;
   appBaseUrl: string;
-  settings: BotInstanceSettings;
+  settings: BotProfileSettings;
   bot: BotRuntimeState;
   bridge: RuntimeBridgeStatus;
   runtimeStatus: BotRuntimeConnectionStatus | null;
@@ -190,7 +195,7 @@ export interface TailscaleAccessState {
 export interface OperatorConsoleOverview {
   generatedAt: string;
   database: OperatorConsoleDatabaseStatus;
-  instances: {
+  profiles: {
     total: number;
     running: number;
     whatsappRuntimeEnabled: number;
@@ -316,7 +321,7 @@ export interface OperatorConsoleNavGroup {
 export type OperatorConsolePageRenderer =
   | 'overview'
   | 'database'
-  | 'instances'
+  | 'profiles'
   | 'remoteAccess'
   | 'tailscaleAccess'
   | 'containerRuntime'

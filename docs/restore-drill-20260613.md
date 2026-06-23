@@ -83,7 +83,7 @@ Result: exited `0`. The restore output included `CREATE EXTENSION`, table creati
 Run sanity checks:
 
 ```bash
-PGPASSWORD=<redacted> psql -h localhost -U wa_bot -d wa_bot_restore_20260613 -v ON_ERROR_STOP=1 -c "select count(*) as migrations from \"_prisma_migrations\"; select count(*) as bot_instances from \"BotInstance\"; select count(*) as outbox_messages from \"OutboxMessage\"; select count(*) as audit_logs from \"AuditLog\"; select extname from pg_extension where extname = 'pg_trgm';"
+PGPASSWORD=<redacted> psql -h localhost -U wa_bot -d wa_bot_restore_20260613 -v ON_ERROR_STOP=1 -c "select count(*) as migrations from \"_prisma_migrations\"; select count(*) as bot_profiles from \"BotProfile\"; select count(*) as outbox_messages from \"OutboxMessage\"; select count(*) as audit_logs from \"AuditLog\"; select extname from pg_extension where extname = 'pg_trgm';"
 ```
 
 Result:
@@ -93,7 +93,7 @@ Result:
 ------------
          24
 
- bot_instances
+ bot_profiles
 ---------------
              1
 

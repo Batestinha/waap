@@ -8,7 +8,7 @@ import { PolicyEngine } from '../authz/policyEngine';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
-import { ensureBotInstance, resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
+import { ensureBotProfile, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export type PermissionInspectionFilter =
   | { kind: 'identity'; value: string }
@@ -121,12 +121,12 @@ export class PermissionManager {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
-    private readonly botInstanceId: string = resolveBotInstanceId()
+    private readonly botProfileId: string = resolveBotProfileId()
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.policy = new PolicyEngine(db, botInstanceId);
-    this.access = new IdentityAccessService(db, botInstanceId);
+    this.policy = new PolicyEngine(db, botProfileId);
+    this.access = new IdentityAccessService(db, botProfileId);
   }
 
   async setOverride(input: PermissionOverrideMutationInput): Promise<PermissionOverrideMutationResult> {
@@ -376,14 +376,14 @@ export class PermissionManager {
         include: {
           aliases: { select: { wid: true } },
           subowners: {
-            where: { botInstanceId: this.botInstanceId },
+            where: { botProfileId: this.botProfileId },
             take: 1
           }
         }
       }),
       scopeId
         ? this.findOwnedScopeById(scopeId)
-        : this.db.scope.findFirst({ where: { botInstanceId: this.botInstanceId, kind: ScopeKind.GLOBAL, name: 'Global' }, select: { id: true, name: true } })
+        : this.db.scope.findFirst({ where: { botProfileId: this.botProfileId, kind: ScopeKind.GLOBAL, name: 'Global' }, select: { id: true, name: true } })
     ]);
 
     if (!identity) {
@@ -399,7 +399,7 @@ export class PermissionManager {
         where: {
           identityId: identity.id,
           scopeId: scope.id,
-          scope: { botInstanceId: this.botInstanceId },
+          scope: { botProfileId: this.botProfileId },
           revokedAt: null,
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
         },
@@ -417,22 +417,24 @@ export class PermissionManager {
         where: {
           identityId: identity.id,
           scopeId: scope.id,
-          scope: { botInstanceId: this.botInstanceId },
+          scope: { botProfileId: this.botProfileId },
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
         },
         include: { permission: true }
       }),
-      this.db.botInstance.findFirst({
-        where: {
-          id: this.botInstanceId,
-          boundWid: {
-            in: unique([targetWid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])
+      ((this.db as any).botAccount?.findFirst
+        ? (this.db as any).botAccount.findFirst({
+          where: {
+            profiles: { some: { id: this.botProfileId } },
+            boundWid: {
+              in: unique([targetWid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])
+            }
           }
-        }
-      }),
+        })
+        : Promise.resolve(null)),
       this.db.identityAccessRecord.findFirst({
         where: {
-          botInstanceId: this.botInstanceId,
+          botProfileId: this.botProfileId,
           identityId: identity.id,
           active: true,
           plane: KnownAccessPlane.BOT_ADMIN,
@@ -555,9 +557,9 @@ export class PermissionManager {
 
   async ensureGlobalScope(createdByWid?: string): Promise<string> {
     const createdBy = createdByWid ? await this.identities.ensureIdentity(createdByWid) : null;
-    await ensureBotInstance(this.db, this.botInstanceId);
+    await ensureBotProfile(this.db, this.botProfileId);
     const existing = await this.db.scope.findFirst({
-      where: { botInstanceId: this.botInstanceId, kind: ScopeKind.GLOBAL, name: 'Global' }
+      where: { botProfileId: this.botProfileId, kind: ScopeKind.GLOBAL, name: 'Global' }
     });
     if (existing) {
       return existing.id;
@@ -565,7 +567,7 @@ export class PermissionManager {
     const data: Prisma.ScopeUncheckedCreateInput = {
       kind: ScopeKind.GLOBAL,
       name: 'Global',
-      botInstanceId: this.botInstanceId,
+      botProfileId: this.botProfileId,
       ...(createdBy ? { createdByIdentityId: createdBy.id } : {})
     };
     const scope = await this.db.scope.create({
@@ -711,13 +713,13 @@ export class PermissionManager {
     if (input.createGlobal) {
       const scopeId = await this.ensureGlobalScope(input.actorWid);
       return this.db.scope.findFirst({
-        where: { id: scopeId, botInstanceId: this.botInstanceId },
+        where: { id: scopeId, botProfileId: this.botProfileId },
         select: { id: true, name: true }
       });
     }
 
     return this.db.scope.findFirst({
-      where: { botInstanceId: this.botInstanceId, kind: ScopeKind.GLOBAL, name: 'Global' },
+      where: { botProfileId: this.botProfileId, kind: ScopeKind.GLOBAL, name: 'Global' },
       select: { id: true, name: true }
     });
   }
@@ -732,20 +734,21 @@ export class PermissionManager {
       identity?.wid,
       ...(identity?.aliases.map((alias) => alias.wid) ?? [])
     ].filter((wid): wid is string => Boolean(wid)));
-    return Boolean(await this.db.botInstance.findFirst({
-      where: { id: this.botInstanceId, boundWid: { in: candidateWids } }
+    const botAccount = (this.db as PrismaClient & { botAccount?: PrismaClient['botAccount'] }).botAccount;
+    return Boolean(botAccount?.findFirst && await botAccount.findFirst({
+      where: { profiles: { some: { id: this.botProfileId } }, boundWid: { in: candidateWids } }
     }));
   }
 
   private async findOwnedScopeById(scopeId: string): Promise<{ id: string; name: string } | null> {
     const scope = await this.db.scope.findUnique({
       where: { id: scopeId },
-      select: { id: true, name: true, botInstanceId: true }
+      select: { id: true, name: true, botProfileId: true }
     });
     if (!scope) {
       return null;
     }
-    return !scope.botInstanceId || scope.botInstanceId === this.botInstanceId
+    return !scope.botProfileId || scope.botProfileId === this.botProfileId
       ? { id: scope.id, name: scope.name }
       : null;
   }

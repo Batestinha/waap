@@ -6,7 +6,7 @@ import { IdentityAccessService } from '../authz/accessPlanes';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { logger } from '../../logging/logger';
-import { ensureBotInstance, resolveBotInstanceId } from '../../tenancy/botInstanceTenant';
+import { ensureBotProfile, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export const GROUP_ENROLLMENT_STATUSES = Object.values(EnrollmentStatus);
 
@@ -139,10 +139,10 @@ export class GroupManager {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
-    private readonly botInstanceId: string = resolveBotInstanceId()
+    private readonly botProfileId: string = resolveBotProfileId()
   ) {
     this.identities = new IdentityRepository(db);
-    this.access = new IdentityAccessService(db, botInstanceId);
+    this.access = new IdentityAccessService(db, botProfileId);
   }
 
   async listGroups(filterInput?: string | undefined): Promise<GroupListResult> {
@@ -152,10 +152,10 @@ export class GroupManager {
     }
 
     const where: Prisma.GroupRegistryWhereInput = filter.filter?.kind === 'status'
-        ? { botInstanceId: this.botInstanceId, enrollmentStatus: filter.filter.status }
+        ? { botProfileId: this.botProfileId, enrollmentStatus: filter.filter.status }
         : filter.filter?.kind === 'scope'
-          ? { botInstanceId: this.botInstanceId, scopes: { some: { scopeId: filter.filter.scopeId } } }
-          : { botInstanceId: this.botInstanceId };
+          ? { botProfileId: this.botProfileId, scopes: { some: { scopeId: filter.filter.scopeId } } }
+          : { botProfileId: this.botProfileId };
     const groups = await this.db.groupRegistry.findMany({
       where,
       include: groupInspectionInclude
@@ -349,7 +349,7 @@ export class GroupManager {
     const [group, scope] = await Promise.all([
       this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) }),
       this.db.scope.findFirst({
-        where: { id: scopeId, botInstanceId: this.botInstanceId },
+        where: { id: scopeId, botProfileId: this.botProfileId },
         select: { id: true, name: true, kind: true }
       })
     ]);
@@ -393,13 +393,13 @@ export class GroupManager {
   }
 
   async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
-    await ensureBotInstance(this.db, this.botInstanceId);
+    await ensureBotProfile(this.db, this.botProfileId);
     const groups = await transport.getKnownGroups();
     for (const group of groups) {
       const record = await this.db.groupRegistry.upsert({
         where: this.groupChatWhere(group.chatId),
         create: {
-          botInstanceId: this.botInstanceId,
+          botProfileId: this.botProfileId,
           chatId: group.chatId,
           displayName: group.displayName,
           enrollmentStatus: EnrollmentStatus.DISCOVERED
@@ -440,7 +440,7 @@ export class GroupManager {
   }
 
   async addCurrentGroup(actorWid: string, chatId: string, displayName?: string | undefined): Promise<string> {
-    await ensureBotInstance(this.db, this.botInstanceId);
+    await ensureBotProfile(this.db, this.botProfileId);
     const actor = await this.identities.ensureIdentity(actorWid);
     const existing = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
     const requestedDisplayName = displayName?.trim();
@@ -448,7 +448,7 @@ export class GroupManager {
     const group = await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(chatId),
       create: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         chatId,
         displayName: effectiveDisplayName,
         enrollmentStatus: EnrollmentStatus.ENROLLED
@@ -460,7 +460,7 @@ export class GroupManager {
     });
     const scope = await this.db.scope.create({
       data: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         kind: ScopeKind.SINGLE_GROUP,
         name: effectiveDisplayName,
         createdByIdentityId: actor.id,
@@ -484,12 +484,12 @@ export class GroupManager {
     transport: TransportAdapter,
     displayName?: string | undefined
   ): Promise<GroupCommunityMetadataSummary | null> {
-    await ensureBotInstance(this.db, this.botInstanceId);
+    await ensureBotProfile(this.db, this.botProfileId);
     const requestedDisplayName = displayName?.trim();
     const group = await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(chatId),
       create: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         chatId,
         displayName: requestedDisplayName || chatId,
         enrollmentStatus: EnrollmentStatus.DISCOVERED
@@ -501,10 +501,10 @@ export class GroupManager {
   }
 
   async newScope(actorWid: string, kind: ScopeKind, name: string): Promise<string> {
-    await ensureBotInstance(this.db, this.botInstanceId);
+    await ensureBotProfile(this.db, this.botProfileId);
     const actor = await this.identities.ensureIdentity(actorWid);
     const scope = await this.db.scope.create({
-      data: { botInstanceId: this.botInstanceId, kind, name, createdByIdentityId: actor.id }
+      data: { botProfileId: this.botProfileId, kind, name, createdByIdentityId: actor.id }
     });
     await this.audit.record({
       actorIdentityId: actor.id,
@@ -516,9 +516,9 @@ export class GroupManager {
   }
 
   async attach(scopeId: string, chatId: string, displayName?: string | undefined): Promise<void> {
-    await ensureBotInstance(this.db, this.botInstanceId);
+    await ensureBotProfile(this.db, this.botProfileId);
     const scope = await this.db.scope.findFirst({
-      where: { id: scopeId, botInstanceId: this.botInstanceId },
+      where: { id: scopeId, botProfileId: this.botProfileId },
       select: { id: true }
     });
     if (!scope) {
@@ -527,7 +527,7 @@ export class GroupManager {
     const effectiveDisplayName = displayName?.trim() || chatId;
     const group = await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(chatId),
-      create: { botInstanceId: this.botInstanceId, chatId, displayName: effectiveDisplayName, enrollmentStatus: EnrollmentStatus.ENROLLED },
+      create: { botProfileId: this.botProfileId, chatId, displayName: effectiveDisplayName, enrollmentStatus: EnrollmentStatus.ENROLLED },
       update: {
         enrollmentStatus: EnrollmentStatus.ENROLLED,
         ...(displayName?.trim() ? { displayName: effectiveDisplayName } : {})
@@ -546,17 +546,17 @@ export class GroupManager {
       return 0;
     }
     const deleted = await this.db.scopeGroup.deleteMany({
-      where: { scopeId, groupId: group.id, scope: { botInstanceId: this.botInstanceId } }
+      where: { scopeId, groupId: group.id, scope: { botProfileId: this.botProfileId } }
     });
     return deleted.count;
   }
 
   async setMode(chatId: string, mode: ManagementMode): Promise<void> {
-    await ensureBotInstance(this.db, this.botInstanceId);
+    await ensureBotProfile(this.db, this.botProfileId);
     await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(chatId),
       create: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         chatId,
         displayName: chatId,
         enrollmentStatus: EnrollmentStatus.ENROLLED,
@@ -587,7 +587,7 @@ export class GroupManager {
 
   async markLeft(chatId: string): Promise<void> {
     await this.db.groupRegistry.updateMany({
-      where: { botInstanceId: this.botInstanceId, chatId },
+      where: { botProfileId: this.botProfileId, chatId },
       data: { enrollmentStatus: EnrollmentStatus.LEFT }
     });
   }
@@ -623,7 +623,7 @@ export class GroupManager {
   }): Promise<void> {
     const children = await this.db.groupRegistry.findMany({
       where: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         communityMetadata: {
           linkedParentChatId: communityGroup.chatId
         }
@@ -670,7 +670,7 @@ export class GroupManager {
               communityScope: {
                 select: {
                   id: true,
-                  botInstanceId: true
+                  botProfileId: true
                 }
               }
             }
@@ -686,7 +686,7 @@ export class GroupManager {
       !policy?.enabled ||
       !policy.communityScopeId ||
       !communityScope ||
-      communityScope.botInstanceId !== this.botInstanceId
+      communityScope.botProfileId !== this.botProfileId
     ) {
       return;
     }
@@ -759,7 +759,7 @@ export class GroupManager {
     }
 
     const scope = await this.db.scope.findFirst({
-      where: { id: filter, botInstanceId: this.botInstanceId },
+      where: { id: filter, botProfileId: this.botProfileId },
       select: { id: true }
     });
     if (scope) {
@@ -823,8 +823,8 @@ export class GroupManager {
 
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
     return {
-      botInstanceId_chatId: {
-        botInstanceId: this.botInstanceId,
+      botProfileId_chatId: {
+        botProfileId: this.botProfileId,
         chatId
       }
     };

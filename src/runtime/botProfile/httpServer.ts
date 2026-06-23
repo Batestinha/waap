@@ -16,7 +16,8 @@ export type RuntimeReadinessState = 'starting' | 'ready' | 'disconnected' | 'fai
 
 export interface RuntimeStatus {
   runtime: RuntimeKind;
-  botInstanceId: string;
+  botAccountId: string;
+  botProfileId: string;
   whatsappEnabled: boolean;
   whatsappReady: boolean;
   state: RuntimeReadinessState;
@@ -99,7 +100,8 @@ function defaultRuntimeStatus(config: AppConfig): RuntimeStatus {
   const whatsappEnabled = config.ENABLE_WHATSAPP_RUNTIME;
   return {
     runtime: runtimeKind(config),
-    botInstanceId: config.BOT_INSTANCE_ID,
+    botAccountId: config.BOT_ACCOUNT_ID,
+    botProfileId: config.BOT_PROFILE_ID,
     whatsappEnabled,
     whatsappReady: !whatsappEnabled,
     state: whatsappEnabled ? 'starting' : 'mock'

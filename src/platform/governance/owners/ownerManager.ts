@@ -10,7 +10,7 @@ import { formatUserLabel } from '../../identity/userLabel';
 import { actorIdentityWids, type ActorIdentityRef } from '../../identity/messageActor';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { I18nService } from '../../i18n';
-import { ensureBotInstance } from '../../tenancy/botInstanceTenant';
+import { ensureBotAccount, ensureBotProfile } from '../../tenancy/botProfileTenant';
 
 const SESSION_MINUTES = 5;
 const NEW_OWNER_REQUEST_COOLDOWN_MINUTES = 15;
@@ -56,7 +56,7 @@ export class OwnerManager {
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, config.BOT_INSTANCE_ID);
+    this.access = new IdentityAccessService(db, config.BOT_PROFILE_ID);
   }
 
   async handleBotReady(botWid: string): Promise<void> {
@@ -65,112 +65,114 @@ export class OwnerManager {
     }
 
     const isMockRuntime = !this.config.ENABLE_WHATSAPP_RUNTIME;
+    if (!isMockRuntime) {
+      await this.assertBotWidAvailable(botWid);
+    }
     await this.identities.ensureIdentity(botWid);
     await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });
     const now = new Date();
-    const existing = await this.db.botInstance.findUnique({ where: { id: this.config.BOT_INSTANCE_ID } });
-
-    if (!existing) {
-      const boundWid = isMockRuntime ? null : botWid;
-      if (boundWid) {
-        await this.assertBotWidAvailable(botWid);
-      }
-      await this.db.botInstance.create({
-        data: {
-          id: this.config.BOT_INSTANCE_ID,
-          boundWid,
-          firstSeenAt: boundWid ? now : null,
-          lastReadyAt: now
-        }
-      });
-      if (boundWid) {
-        await this.audit.record({
-          action: 'owner.bound',
-          targetJson: { botWid },
-          metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
-        });
-      }
-      return;
-    }
+    await ensureBotProfile(this.db, this.config.BOT_PROFILE_ID, this.config.BOT_ACCOUNT_ID);
+    const existing = await this.db.botAccount.findUnique({ where: { id: this.config.BOT_ACCOUNT_ID } });
 
     if (isMockRuntime) {
-      await this.db.botInstance.update({
-        where: { id: existing.id },
-        data: { lastReadyAt: now }
-      });
+      await Promise.all([
+        this.db.botAccount.update({
+          where: { id: this.config.BOT_ACCOUNT_ID },
+          data: { lastReadyAt: now }
+        }),
+        this.db.botProfile.update({
+          where: { id: this.config.BOT_PROFILE_ID },
+          data: { lastReadyAt: now }
+        })
+      ]);
       return;
     }
 
-    if (existing.boundWid !== botWid) {
-      await this.assertBotWidAvailable(botWid);
+    if (!existing) {
+      await ensureBotAccount(this.db, this.config.BOT_ACCOUNT_ID);
     }
 
-    if (existing.boundWid && existing.boundWid !== botWid) {
-      const previousWid = existing.boundWid;
+    const account = existing ?? await this.db.botAccount.findUniqueOrThrow({ where: { id: this.config.BOT_ACCOUNT_ID } });
+
+    if (account.boundWid && account.boundWid !== botWid) {
+      const previousWid = account.boundWid;
       const canReplaceMockBinding = isMockWid(previousWid);
       const canRebind =
         canReplaceMockBinding ||
         (this.config.NODE_ENV === 'development' && this.config.ALLOW_WA_REBIND_IN_DEV);
       if (!canRebind) {
         throw new Error(
-          `Bot instance is bound to ${previousWid}, but current WhatsApp session is ${botWid}. Refusing to start.`
+          `Bot account is bound to ${previousWid}, but current WhatsApp session is ${botWid}. Refusing to start.`
         );
       }
-      await this.db.botInstance.update({
-        where: { id: existing.id },
+      await this.db.botAccount.update({
+        where: { id: this.config.BOT_ACCOUNT_ID },
         data: { boundWid: botWid, lastReadyAt: now }
+      });
+      await this.db.botProfile.update({
+        where: { id: this.config.BOT_PROFILE_ID },
+        data: { lastReadyAt: now }
       });
       await this.audit.record({
         action: canReplaceMockBinding ? 'owner.rebound.from_mock' : 'owner.rebound.development',
         targetJson: { previousWid, botWid },
-        metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
+        metadataJson: { botAccountId: this.config.BOT_ACCOUNT_ID, botProfileId: this.config.BOT_PROFILE_ID }
       });
       return;
     }
 
-    const wasUnbound = !existing.boundWid;
-    await this.db.botInstance.update({
-      where: { id: existing.id },
-      data: {
-        boundWid: existing.boundWid ?? botWid,
-        firstSeenAt: existing.firstSeenAt ?? now,
-        lastReadyAt: now
-      }
-    });
+    const wasUnbound = !account.boundWid;
+    await Promise.all([
+      this.db.botAccount.update({
+        where: { id: this.config.BOT_ACCOUNT_ID },
+        data: {
+          boundWid: account.boundWid ?? botWid,
+          firstSeenAt: account.firstSeenAt ?? now,
+          lastReadyAt: now
+        }
+      }),
+      this.db.botProfile.update({
+        where: { id: this.config.BOT_PROFILE_ID },
+        data: {
+          firstSeenAt: account.firstSeenAt ?? now,
+          lastReadyAt: now
+        }
+      })
+    ]);
     if (wasUnbound) {
       await this.audit.record({
         action: 'owner.bound',
         targetJson: { botWid },
-        metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
+        metadataJson: { botAccountId: this.config.BOT_ACCOUNT_ID, botProfileId: this.config.BOT_PROFILE_ID }
       });
     }
   }
 
   async getOwnerWid(): Promise<string | null> {
-    const instance = await this.db.botInstance.findUnique({ where: { id: this.config.BOT_INSTANCE_ID } });
-    return instance?.boundWid ?? null;
+    const account = await this.db.botAccount.findUnique({ where: { id: this.config.BOT_ACCOUNT_ID } });
+    return account?.boundWid ?? null;
   }
 
   private async assertBotWidAvailable(botWid: string): Promise<void> {
-    const duplicate = await this.db.botInstance.findFirst({
+    const duplicate = await this.db.botAccount.findFirst({
       where: {
         boundWid: botWid,
-        id: { not: this.config.BOT_INSTANCE_ID }
+        id: { not: this.config.BOT_ACCOUNT_ID }
       },
       select: { id: true }
     });
     if (duplicate) {
-      throw new Error(`WhatsApp account ${botWid} is already bound to bot instance ${duplicate.id}.`);
+      throw new Error(`WhatsApp account ${botWid} is already bound to bot account ${duplicate.id}.`);
     }
   }
 
   async clearBotBinding(actorWid?: string): Promise<string | null> {
-    const existing = await this.db.botInstance.findUnique({ where: { id: this.config.BOT_INSTANCE_ID } });
+    const existing = await this.db.botAccount.findUnique({ where: { id: this.config.BOT_ACCOUNT_ID } });
     if (!existing?.boundWid) {
       return null;
     }
     const previousWid = existing.boundWid;
-    await this.db.botInstance.update({
+    await this.db.botAccount.update({
       where: { id: existing.id },
       data: { boundWid: null }
     });
@@ -178,7 +180,8 @@ export class OwnerManager {
       action: 'owner.unbound',
       targetJson: { previousWid },
       metadataJson: {
-        botInstanceId: this.config.BOT_INSTANCE_ID,
+        botAccountId: this.config.BOT_ACCOUNT_ID,
+        botProfileId: this.config.BOT_PROFILE_ID,
         ...(actorWid ? { actorWid } : {})
       }
     });
@@ -218,7 +221,7 @@ export class OwnerManager {
   async listOwnerDecisionRecipientWids(): Promise<string[]> {
     const ownerWid = await this.getOwnerWid();
     const subowners = await this.db.subowner.findMany({
-      where: { botInstanceId: this.config.BOT_INSTANCE_ID, status: 'ACTIVE' },
+      where: { botProfileId: this.config.BOT_PROFILE_ID, status: 'ACTIVE' },
       include: { identity: true },
       orderBy: { createdAt: 'asc' }
     });
@@ -229,13 +232,13 @@ export class OwnerManager {
   }
 
   async requestNewOwnerSession(requesterWid: string): Promise<NewOwnerSessionRequestResult> {
-    await ensureBotInstance(this.db, this.config.BOT_INSTANCE_ID);
+    await ensureBotProfile(this.db, this.config.BOT_PROFILE_ID, this.config.BOT_ACCOUNT_ID);
     const requester = await this.identities.ensureIdentity(requesterWid);
     const now = new Date();
 
     const block = await this.db.ownerOnboardingBlock.findFirst({
       where: {
-        botInstanceId: this.config.BOT_INSTANCE_ID,
+        botProfileId: this.config.BOT_PROFILE_ID,
         identityId: requester.id,
         active: true
       }
@@ -246,7 +249,7 @@ export class OwnerManager {
 
     const existingSession = await this.db.ownerOtpSession.findFirst({
       where: {
-        botInstanceId: this.config.BOT_INSTANCE_ID,
+        botProfileId: this.config.BOT_PROFILE_ID,
         requesterIdentityId: requester.id,
         purpose: OtpPurpose.NEW_SUBOWNER,
         status: OwnerOtpSessionStatus.ACTIVE,
@@ -267,7 +270,7 @@ export class OwnerManager {
 
     const lastSession = await this.db.ownerOtpSession.findFirst({
       where: {
-        botInstanceId: this.config.BOT_INSTANCE_ID,
+        botProfileId: this.config.BOT_PROFILE_ID,
         requesterIdentityId: requester.id,
         purpose: OtpPurpose.NEW_SUBOWNER
       },
@@ -281,7 +284,7 @@ export class OwnerManager {
     const expiresAt = addMinutes(now, SESSION_MINUTES);
     const session = await this.db.ownerOtpSession.create({
       data: {
-        botInstanceId: this.config.BOT_INSTANCE_ID,
+        botProfileId: this.config.BOT_PROFILE_ID,
         requesterIdentityId: requester.id,
         purpose: OtpPurpose.NEW_SUBOWNER,
         expiresAt
@@ -291,7 +294,7 @@ export class OwnerManager {
       actorIdentityId: requester.id,
       action: 'owner.new_owner_session.requested',
       targetJson: { sessionId: session.id, requesterWid },
-      metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID, expiresAt }
+      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID, expiresAt }
     });
     return {
       status: 'created',
@@ -310,7 +313,7 @@ export class OwnerManager {
     let granted = false;
     await this.db.$transaction(async (tx) => {
       const locked = await tx.ownerOtpSession.updateMany({
-        where: { id: session.id, botInstanceId: this.config.BOT_INSTANCE_ID, status: OwnerOtpSessionStatus.ACTIVE },
+        where: { id: session.id, botProfileId: this.config.BOT_PROFILE_ID, status: OwnerOtpSessionStatus.ACTIVE },
         data: {
           status: OwnerOtpSessionStatus.COMPLETED,
           acceptedAt: now,
@@ -323,13 +326,13 @@ export class OwnerManager {
       granted = true;
       await tx.subowner.upsert({
         where: {
-          botInstanceId_identityId: {
-            botInstanceId: this.config.BOT_INSTANCE_ID,
+          botProfileId_identityId: {
+            botProfileId: this.config.BOT_PROFILE_ID,
             identityId: session.requesterIdentityId
           }
         },
         create: {
-          botInstanceId: this.config.BOT_INSTANCE_ID,
+          botProfileId: this.config.BOT_PROFILE_ID,
           identityId: session.requesterIdentityId,
           grantedByIdentityId: owner.id,
           status: 'ACTIVE'
@@ -353,7 +356,7 @@ export class OwnerManager {
       actorIdentityId: owner.id,
       action: 'owner.new_owner_session.accepted',
       targetJson: { sessionId, requesterWid: session.requester.wid },
-      metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID, directGrant: true }
+      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID, directGrant: true }
     });
     return { sessionId, requesterWid: session.requester.wid, expiresAt: session.expiresAt };
   }
@@ -365,7 +368,7 @@ export class OwnerManager {
       return null;
     }
     const locked = await this.db.ownerOtpSession.updateMany({
-      where: { id: session.id, botInstanceId: this.config.BOT_INSTANCE_ID, status: OwnerOtpSessionStatus.ACTIVE },
+      where: { id: session.id, botProfileId: this.config.BOT_PROFILE_ID, status: OwnerOtpSessionStatus.ACTIVE },
       data: { status: OwnerOtpSessionStatus.REFUSED, completedAt: new Date() }
     });
     if (locked.count !== 1) {
@@ -384,7 +387,7 @@ export class OwnerManager {
     let locked = false;
     await this.db.$transaction(async (tx) => {
       const updated = await tx.ownerOtpSession.updateMany({
-        where: { id: session.id, botInstanceId: this.config.BOT_INSTANCE_ID, status: OwnerOtpSessionStatus.ACTIVE },
+        where: { id: session.id, botProfileId: this.config.BOT_PROFILE_ID, status: OwnerOtpSessionStatus.ACTIVE },
         data: { status: OwnerOtpSessionStatus.BLOCKED, completedAt: new Date() }
       });
       if (updated.count !== 1) {
@@ -393,13 +396,13 @@ export class OwnerManager {
       locked = true;
       await tx.ownerOnboardingBlock.upsert({
         where: {
-          botInstanceId_identityId: {
-            botInstanceId: this.config.BOT_INSTANCE_ID,
+          botProfileId_identityId: {
+            botProfileId: this.config.BOT_PROFILE_ID,
             identityId: session.requesterIdentityId
           }
         },
         create: {
-          botInstanceId: this.config.BOT_INSTANCE_ID,
+          botProfileId: this.config.BOT_PROFILE_ID,
           identityId: session.requesterIdentityId,
           blockedByIdentityId: owner.id,
           sessionId: session.id
@@ -419,7 +422,7 @@ export class OwnerManager {
       actorIdentityId: owner.id,
       action: 'owner.new_owner_requester.blocked',
       targetJson: { requesterWid: session.requester.wid, sessionId: session.id },
-      metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
+      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID }
     });
     return session.requester.wid;
   }
@@ -464,7 +467,7 @@ export class OwnerManager {
     }
     const block = await this.db.ownerOnboardingBlock.findFirst({
       where: {
-        botInstanceId: this.config.BOT_INSTANCE_ID,
+        botProfileId: this.config.BOT_PROFILE_ID,
         identityId: requester.id,
         active: true
       }
@@ -475,8 +478,8 @@ export class OwnerManager {
 
     await this.db.ownerOnboardingBlock.update({
       where: {
-        botInstanceId_identityId: {
-          botInstanceId: this.config.BOT_INSTANCE_ID,
+        botProfileId_identityId: {
+          botProfileId: this.config.BOT_PROFILE_ID,
           identityId: requester.id
         }
       },
@@ -487,7 +490,7 @@ export class OwnerManager {
       actorIdentityId: owner.id,
       action: 'owner.new_owner_requester.unblocked',
       targetJson: { requesterWid },
-      metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
+      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID }
     });
     return true;
   }
@@ -495,13 +498,13 @@ export class OwnerManager {
   async listOwnerState(): Promise<string[]> {
     const [subowners, sessions, blocks] = await Promise.all([
       this.db.subowner.findMany({
-        where: { botInstanceId: this.config.BOT_INSTANCE_ID, status: 'ACTIVE' },
+        where: { botProfileId: this.config.BOT_PROFILE_ID, status: 'ACTIVE' },
         include: { identity: true },
         orderBy: { createdAt: 'asc' }
       }),
       this.db.ownerOtpSession.findMany({
         where: {
-          botInstanceId: this.config.BOT_INSTANCE_ID,
+          botProfileId: this.config.BOT_PROFILE_ID,
           status: OwnerOtpSessionStatus.ACTIVE
         },
         include: { requester: true },
@@ -509,7 +512,7 @@ export class OwnerManager {
         take: 20
       }),
       this.db.ownerOnboardingBlock.findMany({
-        where: { botInstanceId: this.config.BOT_INSTANCE_ID, active: true },
+        where: { botProfileId: this.config.BOT_PROFILE_ID, active: true },
         include: { identity: true },
         orderBy: { createdAt: 'desc' },
         take: 20
@@ -528,8 +531,8 @@ export class OwnerManager {
     const targetSubowner = targetBase
       ? await this.db.subowner.findUnique({
           where: {
-            botInstanceId_identityId: {
-              botInstanceId: this.config.BOT_INSTANCE_ID,
+            botProfileId_identityId: {
+              botProfileId: this.config.BOT_PROFILE_ID,
               identityId: targetBase.id
             }
           }
@@ -540,8 +543,8 @@ export class OwnerManager {
     }
     await this.db.subowner.update({
       where: {
-        botInstanceId_identityId: {
-          botInstanceId: this.config.BOT_INSTANCE_ID,
+        botProfileId_identityId: {
+          botProfileId: this.config.BOT_PROFILE_ID,
           identityId: targetBase.id
         }
       },
@@ -551,14 +554,14 @@ export class OwnerManager {
     await this.audit.record({
       action: 'owner.subowner.revoked',
       targetJson: { targetWid },
-      metadataJson: { botInstanceId: this.config.BOT_INSTANCE_ID }
+      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID }
     });
     return true;
   }
 
   private async activeRequestedSession(sessionId: string) {
     const session = await this.db.ownerOtpSession.findFirst({
-      where: { id: sessionId, botInstanceId: this.config.BOT_INSTANCE_ID },
+      where: { id: sessionId, botProfileId: this.config.BOT_PROFILE_ID },
       include: { requester: true }
     });
     if (!session || session.status !== OwnerOtpSessionStatus.ACTIVE) {
@@ -577,8 +580,8 @@ export class OwnerManager {
   private async isActiveSubowner(identityId: string): Promise<boolean> {
     const subowner = await this.db.subowner.findUnique({
       where: {
-        botInstanceId_identityId: {
-          botInstanceId: this.config.BOT_INSTANCE_ID,
+        botProfileId_identityId: {
+          botProfileId: this.config.BOT_PROFILE_ID,
           identityId
         }
       }

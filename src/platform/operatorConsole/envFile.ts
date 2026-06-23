@@ -1,14 +1,15 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
-import type { BotInstanceMetadata, BotInstanceSettings, CreateBotInstanceInput } from './types';
+import type { BotProfileMetadata, BotProfileSettings, CreateBotProfileInput } from './types';
 
 export const DEFAULT_BOT_ENV_FILE = '.env';
-export const DEFAULT_BOT_INSTANCE_ID = 'docker-local';
+export const DEFAULT_BOT_PROFILE_ID = 'docker-local';
 
 export const EDITABLE_ENV_KEYS = [
   'BOT_ENV_FILE',
-  'BOT_INSTANCE_ID',
+  'BOT_ACCOUNT_ID',
+  'BOT_PROFILE_ID',
   'APP_PORT',
   'APP_BASE_URL',
   'WA_AUTH_STRATEGY',
@@ -112,32 +113,34 @@ export function writeEnvFile(
   writeFileSync(envPath, `${lines.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
 }
 
-export function resolveInstanceMetadata(input: {
+export function resolveProfileMetadata(input: {
   repoRoot: string;
   env?: NodeJS.ProcessEnv | undefined;
   envMap?: Record<string, string> | undefined;
-}): BotInstanceMetadata {
+}): BotProfileMetadata {
   const env = input.env ?? process.env;
   const envMap = input.envMap ?? {};
-  const botInstanceId = envMap.BOT_INSTANCE_ID || env.BOT_INSTANCE_ID || DEFAULT_BOT_INSTANCE_ID;
-  const safeInstanceId = safeFileComponent(botInstanceId);
+  const botProfileId = envMap.BOT_PROFILE_ID || env.BOT_PROFILE_ID || DEFAULT_BOT_PROFILE_ID;
+  const botAccountId = envMap.BOT_ACCOUNT_ID || env.BOT_ACCOUNT_ID || botProfileId;
+  const safeProfileId = safeFileComponent(botProfileId);
   const appPort = parsePort(envMap.APP_PORT ?? env.APP_PORT, 3000);
   return {
     envFile: selectedBotEnvFile(env),
     envPath: resolveEnvPath(input.repoRoot, env),
-    botInstanceId,
-    safeInstanceId,
+    botAccountId,
+    botProfileId,
+    safeProfileId,
     appPort,
     appBaseUrl: envMap.APP_BASE_URL || env.APP_BASE_URL || `http://localhost:${appPort}`,
     logPath:
-      env.BOT_INSTANCE_LOG_PATH ||
-      envMap.BOT_INSTANCE_LOG_PATH ||
-      path.posix.join('/app/logs', `${safeInstanceId}-bot-instance.log`),
-    pidPath: path.posix.join('/app/tmp', `${safeInstanceId}.pid`)
+      env.BOT_PROFILE_LOG_PATH ||
+      envMap.BOT_PROFILE_LOG_PATH ||
+      path.posix.join('/app/logs', `${safeProfileId}-bot-profile.log`),
+    pidPath: path.posix.join('/app/tmp', `${safeProfileId}.pid`)
   };
 }
 
-export function loadInstanceSettings(envMap: Record<string, string>, envPath: string): BotInstanceSettings {
+export function loadProfileSettings(envMap: Record<string, string>, envPath: string): BotProfileSettings {
   return {
     enableWhatsappRuntime: parseBoolean(envMap.ENABLE_WHATSAPP_RUNTIME, false),
     startOnOperatorConsoleBoot: true,
@@ -149,32 +152,34 @@ export function loadInstanceSettings(envMap: Record<string, string>, envPath: st
   };
 }
 
-export function normalizeCreateInstanceInput(input: unknown): CreateBotInstanceInput {
+export function normalizeCreateProfileInput(input: unknown): CreateBotProfileInput {
   if (!input || typeof input !== 'object') {
-    throw new Error('Create instance input must be an object.');
+    throw new Error('Create profile input must be an object.');
   }
   const value = input as Record<string, unknown>;
   const settings = normalizeSettings(value.settings);
-  const botInstanceId = String(value.botInstanceId || '').trim();
-  if (!botInstanceId) {
-    throw new Error('Bot instance ID is required.');
+  const botProfileId = String(value.botProfileId || '').trim();
+  const botAccountId = String(value.botAccountId || botProfileId).trim();
+  if (!botProfileId) {
+    throw new Error('Bot profile ID is required.');
   }
   const appPort = parsePort(value.appPort, 0);
   if (!appPort) {
     throw new Error('A valid app port is required.');
   }
-  const safeInstanceId = safeFileComponent(botInstanceId);
+  const safeProfileId = safeFileComponent(botProfileId);
   return {
-    botInstanceId,
-    envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeInstanceId}`,
+    botAccountId,
+    botProfileId,
+    envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeProfileId}`,
     appPort,
     appBaseUrl: String(value.appBaseUrl || `http://host.docker.internal:${appPort}`).trim(),
-    waLocalAuthPath: String(value.waLocalAuthPath || `/app/data/wwebjs_auth/${safeInstanceId}`).trim(),
+    waLocalAuthPath: String(value.waLocalAuthPath || `/app/data/wwebjs_auth/${safeProfileId}`).trim(),
     settings
   };
 }
 
-export function normalizeSettings(input: unknown): Omit<BotInstanceSettings, 'envExists'> {
+export function normalizeSettings(input: unknown): Omit<BotProfileSettings, 'envExists'> {
   const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
   const settings = {
     enableWhatsappRuntime: Boolean(value.enableWhatsappRuntime),
@@ -188,7 +193,7 @@ export function normalizeSettings(input: unknown): Omit<BotInstanceSettings, 'en
   return settings;
 }
 
-export function settingsToEnvUpdates(settings: Omit<BotInstanceSettings, 'envExists'>): Record<string, string> {
+export function settingsToEnvUpdates(settings: Omit<BotProfileSettings, 'envExists'>): Record<string, string> {
   return {
     ENABLE_WHATSAPP_RUNTIME: String(settings.enableWhatsappRuntime),
     WA_LINK_METHOD: settings.waLinkMethod,
@@ -216,11 +221,11 @@ export function parsePort(value: unknown, fallback: number): number {
 }
 
 export function safeFileComponent(value: unknown): string {
-  const safe = String(value || DEFAULT_BOT_INSTANCE_ID)
+  const safe = String(value || DEFAULT_BOT_PROFILE_ID)
     .trim()
     .replace(/[^A-Za-z0-9_.-]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return safe || DEFAULT_BOT_INSTANCE_ID;
+  return safe || DEFAULT_BOT_PROFILE_ID;
 }
 
 export function quoteEnvValue(value: unknown): string {
@@ -242,7 +247,7 @@ export function unquoteEnvValue(value: string): string {
   return trimmed;
 }
 
-function validatePairingSettings(settings: Omit<BotInstanceSettings, 'envExists'>): void {
+function validatePairingSettings(settings: Omit<BotProfileSettings, 'envExists'>): void {
   if (
     settings.enableWhatsappRuntime &&
     settings.waLinkMethod === 'pairing_code' &&

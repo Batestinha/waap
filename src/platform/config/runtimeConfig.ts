@@ -47,7 +47,8 @@ export const appConfigSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
-  BOT_INSTANCE_ID: z.string().min(1).default('docker-local'),
+  BOT_ACCOUNT_ID: z.string().optional().default(''),
+  BOT_PROFILE_ID: z.string().min(1).default('docker-local'),
   WA_AUTH_STRATEGY: z.enum(['local', 'remote']).default('local'),
   WA_LOCAL_AUTH_PATH: z.string().min(1).default('/app/data/wwebjs_auth'),
   WA_LINK_METHOD: z.enum(['pairing_code', 'qr']).default('pairing_code'),
@@ -87,13 +88,14 @@ export const appConfigSchema = z.object({
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });
 
-export type AppConfig = z.infer<typeof appConfigSchema>;
+export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'BOT_ACCOUNT_ID'> & { BOT_ACCOUNT_ID: string };
 
 export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'NODE_ENV',
   'DATABASE_URL',
   'REDIS_URL',
-  'BOT_INSTANCE_ID',
+  'BOT_ACCOUNT_ID',
+  'BOT_PROFILE_ID',
   'APP_HOST',
   'APP_PORT',
   'APP_BASE_URL',
@@ -120,7 +122,8 @@ export function parseAppConfigEnv(env: NodeJS.ProcessEnv): AppConfig {
 }
 
 export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
-  return appConfigSchema.parse(input);
+  const parsed = appConfigSchema.parse(input);
+  return { ...parsed, BOT_ACCOUNT_ID: parsed.BOT_ACCOUNT_ID || parsed.BOT_PROFILE_ID };
 }
 
 function selectBootstrapEnv(env: NodeJS.ProcessEnv): Record<string, string> {

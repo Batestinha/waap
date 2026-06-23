@@ -18,9 +18,9 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient();
   const queue = createJobQueue(config);
   try {
-    const bot = await prisma.botInstance.findUnique({ where: { id: config.BOT_INSTANCE_ID } });
+    const bot = await prisma.botProfile.findUnique({ where: { id: config.BOT_PROFILE_ID } });
     if (!bot?.boundWid) {
-      throw new Error(`BotInstance ${config.BOT_INSTANCE_ID} has no boundWid.`);
+      throw new Error(`BotProfile ${config.BOT_PROFILE_ID} has no boundWid.`);
     }
 
     const body = args.body.replaceAll('{ownerWid}', bot.boundWid);
@@ -32,7 +32,7 @@ async function main(): Promise<void> {
     const dedupeKey = `soak-self-command:${Date.now()}:${createHash('sha256').update(body).digest('hex').slice(0, 12)}`;
     const outboxId = await outbox.enqueue({
       dedupeKey,
-      chatId: bot.boundWid,
+      chatId: account.boundWid,
       payload: { kind: 'text', text: body }
     });
     await enqueueJob(queue, 'outbox.send', { limit: 25 });
@@ -42,7 +42,7 @@ async function main(): Promise<void> {
       outboxId,
       status,
       command: redactSensitive(body),
-      target: redactWid(bot.boundWid),
+      target: redactWid(account.boundWid),
       redacted: true
     }, null, 2));
   } finally {

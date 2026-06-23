@@ -8,7 +8,7 @@ import type { ChatArchivePolicy } from '../chatArchive';
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
 
-export const BOT_INSTANCE_BOOTSTRAP_KEYS = [
+export const BOT_PROFILE_BOOTSTRAP_KEYS = [
   'WA_AUTH_STRATEGY',
   'WA_LOCAL_AUTH_PATH',
   'WA_LINK_METHOD',
@@ -35,7 +35,8 @@ export const PLATFORM_BOOTSTRAP_KEYS = [
   'NODE_ENV',
   'DATABASE_URL',
   'REDIS_URL',
-  'BOT_INSTANCE_ID',
+  'BOT_ACCOUNT_ID',
+  'BOT_PROFILE_ID',
   'BOT_INTERNAL_ADMIN_TOKEN',
   'SECRET_PROVIDER',
   'SECRET_ENCRYPTION_KEY',
@@ -64,11 +65,11 @@ export async function loadConfigWithDbOverrides(
   const configInput: Record<string, unknown> = { ...base };
 
   try {
-    const instanceConfig = await db.botInstanceConfig.findUnique({
-      where: { botInstanceId: base.BOT_INSTANCE_ID }
+    const instanceConfig = await db.botProfileConfig.findUnique({
+      where: { botProfileId: base.BOT_PROFILE_ID }
     });
     if (instanceConfig && isRecord(instanceConfig.configJson)) {
-      for (const key of BOT_INSTANCE_BOOTSTRAP_KEYS) {
+      for (const key of BOT_PROFILE_BOOTSTRAP_KEYS) {
         const value = instanceConfig.configJson[key];
         if (value !== undefined) {
           configInput[key] = value;
@@ -76,7 +77,7 @@ export async function loadConfigWithDbOverrides(
       }
     }
 
-    const runtimeConfig = new RuntimeConfigService(db, base.BOT_INSTANCE_ID);
+    const runtimeConfig = new RuntimeConfigService(db, base.BOT_PROFILE_ID);
     const chatArchivePolicy = await runtimeConfig.chatArchivePolicy(base);
     configInput.CHAT_ARCHIVE_ENABLED = Boolean(chatArchivePolicy.enabled);
     configInput.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS = Boolean(chatArchivePolicy.includePrivateChats);
@@ -95,7 +96,7 @@ export async function loadConfigWithDbOverrides(
 export class RuntimeConfigService {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botInstanceId?: string | undefined
+    private readonly botProfileId?: string | undefined
   ) {}
 
   async chatArchivePolicy(fallback: Pick<
@@ -128,7 +129,7 @@ export class RuntimeConfigService {
       key: CHAT_ARCHIVE_POLICY_SETTING_KEY,
       valueJson: parsed,
       restartRequirement: ConfigRestartRequirement.NO_RESTART,
-      description: 'Live chat archive policy for this bot instance.'
+      description: 'Live chat archive policy for this bot profile.'
     });
     return parsed;
   }
@@ -145,9 +146,9 @@ export class RuntimeConfigService {
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.importedFromEnvAt !== undefined ? { importedFromEnvAt: input.importedFromEnvAt } : {})
     };
-    if (!this.botInstanceId) {
+    if (!this.botProfileId) {
       const existing = await this.db.runtimeSetting.findFirst({
-        where: { botInstanceId: null, key: input.key },
+        where: { botProfileId: null, key: input.key },
         select: { id: true }
       });
       if (existing) {
@@ -174,13 +175,13 @@ export class RuntimeConfigService {
 
     await this.db.runtimeSetting.upsert({
       where: {
-        botInstanceId_key: {
-          botInstanceId: this.botInstanceId,
+        botProfileId_key: {
+          botProfileId: this.botProfileId,
           key: input.key
         }
       },
       create: {
-        botInstanceId: this.botInstanceId,
+        botProfileId: this.botProfileId,
         key: input.key,
         valueJson,
         restartRequirement: input.restartRequirement,
@@ -195,11 +196,11 @@ export class RuntimeConfigService {
   }
 
   private async findSetting(key: string) {
-    if (this.botInstanceId) {
+    if (this.botProfileId) {
       const instanceSetting = await this.db.runtimeSetting.findUnique({
         where: {
-          botInstanceId_key: {
-            botInstanceId: this.botInstanceId,
+          botProfileId_key: {
+            botProfileId: this.botProfileId,
             key
           }
         }
@@ -209,14 +210,14 @@ export class RuntimeConfigService {
       }
     }
     return this.db.runtimeSetting.findFirst({
-      where: { botInstanceId: null, key },
+      where: { botProfileId: null, key },
       orderBy: { updatedAt: 'desc' }
     });
   }
 }
 
-export function botInstanceBootstrapConfigFromAppConfig(config: AppConfig): Record<string, unknown> {
-  return Object.fromEntries(BOT_INSTANCE_BOOTSTRAP_KEYS.map((key) => [key, config[key]]));
+export function botProfileBootstrapConfigFromAppConfig(config: AppConfig): Record<string, unknown> {
+  return Object.fromEntries(BOT_PROFILE_BOOTSTRAP_KEYS.map((key) => [key, config[key]]));
 }
 
 export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePolicy {
@@ -236,7 +237,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isMissingConfigTableError(error: unknown): boolean {
   return error instanceof Error && (
-    error.message.includes('BotInstanceConfig') ||
+    error.message.includes('BotProfileConfig') ||
     error.message.includes('RuntimeSetting') ||
     error.message.includes('does not exist')
   );

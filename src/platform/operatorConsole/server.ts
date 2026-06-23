@@ -4,7 +4,7 @@ import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, ty
 import { z } from 'zod';
 import type { OperatorConsoleConfig } from './types';
 import { OperatorConsoleAuth } from './auth';
-import { OperatorConsoleInstanceService } from './instanceService';
+import { OperatorConsoleProfileService } from './profileService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { ControlCatalogService } from './controlCatalog';
@@ -33,7 +33,7 @@ const operatorConsoleControlQuerySchema = z.object({
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
   auth: OperatorConsoleAuth;
-  instances: OperatorConsoleInstanceService;
+  profiles: OperatorConsoleProfileService;
   operations: OperatorConsoleOperationsService;
   registry: OperatorConsoleModuleRegistry;
   tailscale?: TailscaleAccessService | undefined;
@@ -83,7 +83,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
 
   server.get('/health', async () => ({ ok: true, service: 'operator-console' }));
   server.get('/api/v1/health', async () => ({ ok: true, service: 'operator-console' }));
-  server.get('/api/settings', async () => deps.instances.launcherState());
+  server.get('/api/settings', async () => deps.profiles.launcherState());
   server.get('/api/v1/operator-console/manifest', async () => deps.registry.manifest(deps.config));
   server.get('/api/v1/operator-console/catalog', async () => catalog.catalog());
   server.get('/api/v1/operator-console/catalog/search', async (request) => {
@@ -123,15 +123,15 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (action?.plane === 'docker-lifecycle-action') {
       catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
       if (actionId === 'compose.bot.start' || actionId === 'compose.bot.stop' || actionId === 'compose.bot.restart') {
-        const envFile = await selectedLifecycleEnvFile(deps.instances, request.body);
+        const envFile = await selectedLifecycleEnvFile(deps.profiles, request.body);
         if (actionId === 'compose.bot.start') {
-          await deps.instances.startBot(envFile);
+          await deps.profiles.startBot(envFile);
         } else if (actionId === 'compose.bot.stop') {
-          await deps.instances.stopBot(envFile);
+          await deps.profiles.stopBot(envFile);
         } else {
-          await deps.instances.restartBot(envFile);
+          await deps.profiles.restartBot(envFile);
         }
-        return deps.instances.instanceState(envFile);
+        return deps.profiles.profileState(envFile);
       }
       return catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
     }
@@ -140,7 +140,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
 
   deps.registry.registerRoutes(server, {
     config: deps.config,
-    instances: deps.instances,
+    profiles: deps.profiles,
     operations: deps.operations,
     tailscale
   });
@@ -158,13 +158,13 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   return server;
 }
 
-async function selectedLifecycleEnvFile(instances: OperatorConsoleInstanceService, body: unknown): Promise<string> {
+async function selectedLifecycleEnvFile(profiles: OperatorConsoleProfileService, body: unknown): Promise<string> {
   const requested = operatorConsoleActionBodySchema.parse(body ?? {}).envFile;
   if (requested) {
     return requested;
   }
-  const state = await instances.launcherState();
-  const envFile = state.selectedEnvFile || state.selectedInstance?.envFile || state.instances[0]?.envFile;
+  const state = await profiles.launcherState();
+  const envFile = state.selectedEnvFile || state.selectedProfile?.envFile || state.profiles[0]?.envFile;
   if (!envFile) {
     throw Object.assign(new Error('No bot runtime config is available.'), { statusCode: 404 });
   }

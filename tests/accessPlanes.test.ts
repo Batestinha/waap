@@ -19,7 +19,7 @@ describe('IdentityAccessService', () => {
       waIdentityAlias: {
         findUnique: vi.fn(async () => null)
       },
-      botInstance: {
+      botProfile: {
         findFirst: vi.fn(async () => null)
       },
       roleAssignment: {
@@ -92,7 +92,7 @@ describe('IdentityAccessService', () => {
     });
     expect(findAccessRecords).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        botInstanceId: 'bot-1',
+        botProfileId: 'bot-1',
         identityId: { in: ['identity-1'] },
         active: true
       }),

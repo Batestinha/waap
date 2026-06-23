@@ -8,7 +8,7 @@ Controls and actions are classified into one of these planes:
 
 - `compose-bootstrap`: `.env.docker.example` / `.env` bootstrap and recovery values needed before DB config is available.
 - `container-runtime`: Docker Compose service and volume state.
-- `db-bot-instance-config`: `BotInstanceConfig` values applied by restarting the `bot` service.
+- `db-bot-profile-config`: `BotProfileConfig` values applied by restarting the `bot` service.
 - `db-runtime-setting`: live runtime policy in `RuntimeSetting`.
 - `db-bot-setting`: global durable bot settings.
 - `db-domain-state`: groups, scopes, permissions, plugins, language, audit, outbox, and archive domain state.
@@ -43,11 +43,11 @@ Operator-console controls should auto-save by default, including non-dangerous s
 
 ## Config Ownership
 
-`.env.docker.example` is bootstrap/recovery only. It covers DB/Redis reachability, selected bot instance, HTTP bridge/bind values, secret-provider bootstrap, log level, and operator-console bind/auth bootstrap.
+`.env.docker.example` is bootstrap/recovery only. It covers DB/Redis reachability, selected bot account and bot profile, HTTP bridge/bind values, secret-provider bootstrap, log level, and operator-console bind/auth bootstrap.
 
 Normal mutable config lives in the database:
 
-- `BotInstanceConfig`: WhatsApp runtime/auth, Puppeteer, media/plugin runtime paths, and plugin loading policy.
+- `BotProfileConfig`: WhatsApp runtime/auth, Puppeteer, media/plugin runtime paths, and plugin loading policy.
 - `RuntimeSetting`: live runtime policy such as `chatArchive.policy`.
 - `BotSetting`: durable bot-wide settings.
 - `PluginInstance.configJson`: plugin scope config.
@@ -76,6 +76,6 @@ When adding a new platform knob:
 4. If the knob belongs to an official plugin, add it to that plugin's `controls.ts`.
 5. Update coverage tests if a new RuntimeSetting key, plugin schema path, or command/action surface is introduced.
 
-Coverage tests fail when app config keys, bootstrap keys, bot-instance keys, runtime settings, official plugin config paths, dangerous actions, mutable controls, secret-like keys, numeric unit controls, enum controls, or command parity entries lack required catalog metadata.
+Coverage tests fail when app config keys, bootstrap keys, bot-profile keys, runtime settings, official plugin config paths, dangerous actions, mutable controls, secret-like keys, numeric unit controls, enum controls, or command parity entries lack required catalog metadata.
 
 Docker lifecycle controls belong to Container Runtime. Bot-admin commands are for bot-admin/domain operations, not host bootstrap. Legacy host-process lifecycle and PID-file-centered process control are not supported.

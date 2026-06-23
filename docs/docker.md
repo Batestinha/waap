@@ -2,7 +2,7 @@
 
 Docker Compose is the required runtime for long-running platform services:
 
-- `bot`: the WhatsApp bot-instance runtime.
+- `bot`: the WhatsApp bot-profile runtime.
 - `operator-console`: the local/private management console.
 - `postgres`: durable platform state.
 - `redis`: BullMQ jobs and plugin ephemeral state.
@@ -75,7 +75,7 @@ The operator console is a Docker Compose deployment cockpit, DB-backed configura
 - Bootstrap & Recovery: `.env.docker.example` / `.env` startup values only.
 - Container Runtime: Compose services, lifecycle actions, migrations, logs, image/build status, and named volumes.
 - Runtime Bridge: `APP_BASE_URL`, bot `/health`, internal admin token state, and live WhatsApp action availability.
-- WhatsApp Connection and Runtime Policy: DB-backed `BotInstanceConfig`, `RuntimeSetting`, and `BotSetting`.
+- WhatsApp Connection and Runtime Policy: DB-backed `BotProfileConfig`, `RuntimeSetting`, and `BotSetting`.
 - Groups & Scopes, Access & Permissions, Plugins, Language, Audit & Ops, Chat Archive, and Command Parity: domain operations backed by database state and bot-admin commands.
 
 Normal mutable configuration lives in the database. `.env.docker.example` is bootstrap/recovery only.
