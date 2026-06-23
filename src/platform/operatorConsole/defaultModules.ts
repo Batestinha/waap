@@ -316,7 +316,12 @@ function accessPermissionsModule(): OperatorConsoleModule {
     renderer: 'permissions',
     navGroup: NAV_GROUPS.botSettings,
     permissions: ['operator_console.read', 'permission.inspect'],
-    actions: operatorConsoleActionsForDomain('permissions'),
+    actions: [
+      ...operatorConsoleActionsForDomain('permissions'),
+      ...operatorConsoleActionsForDomain('owners'),
+      ...operatorConsoleActionsForDomain('subowners'),
+      ...operatorConsoleActionsForDomain('accounts')
+    ],
     register(server, deps) {
       server.get('/api/v1/permissions', async (request) => {
         const query = request.query as { filter?: string | undefined };

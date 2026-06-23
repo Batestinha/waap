@@ -2049,12 +2049,101 @@ function wirePluginSettingsJsonForm() {
 }
 
 async function renderPermissions() {
-  const data = await api('/api/v1/permissions');
+  const [data, ownerState, subowners, subownerAudit] = await Promise.all([
+    api('/api/v1/permissions'),
+    operatorAction('owner.list').catch((error) => ({ error: error.message })),
+    operatorAction('subowner.list').catch((error) => ({ error: error.message })),
+    operatorAction('subowner.audit', { limit: 20 }).catch((error) => ({ error: error.message }))
+  ]);
   nodes.content.innerHTML = `
     ${panel('Roles', simpleTable(data.roles || [], ['name', 'description', 'builtIn']))}
+    ${panel('Subowners', subownersPanel(ownerState, subowners, subownerAudit))}
     ${panel('Assignments', simpleTable(data.assignments || [], ['principalWid', 'principalDisplayName', 'roleName', 'scopeName', 'createdAt']))}
     ${panel('Overrides', simpleTable(data.overrides || [], ['principalWid', 'permissionAction', 'effect', 'scopeName', 'createdAt']))}
   `;
+  document.getElementById('subownerAcceptForm')?.addEventListener('submit', acceptSubownerSession);
+  document.getElementById('subownerRevokeForm')?.addEventListener('submit', revokeSubowner);
+}
+
+function subownersPanel(ownerStateResponse, subownersResponse, auditResponse) {
+  const ownerState = actionResult(ownerStateResponse);
+  const subowners = actionResult(subownersResponse);
+  const audit = actionResult(auditResponse);
+  return `
+    <div class="grid cols-2">
+      <div>
+        <h3>Active Subowners</h3>
+        ${Array.isArray(subowners) ? simpleTable(subowners, ['wid', 'displayName', 'createdAt']) : actionErrorBlock(subownersResponse)}
+      </div>
+      <div>
+        <h3>Owner State</h3>
+        ${Array.isArray(ownerState) ? simpleTable(ownerState.map((line) => ({ state: line })), ['state']) : actionErrorBlock(ownerStateResponse)}
+      </div>
+    </div>
+    <div class="grid cols-2">
+      <form id="subownerAcceptForm" class="form-grid">
+        <label class="span-2">Pending session ID<input name="sessionId" placeholder="owner onboarding session id"></label>
+        <div class="actions span-2"><button type="submit" class="primary">Accept subowner</button></div>
+      </form>
+      <form id="subownerRevokeForm" class="form-grid">
+        <label class="span-2">Subowner WID<input name="targetWid" placeholder="15551234567@c.us"></label>
+        <div class="actions span-2"><button type="submit" class="danger">Revoke subowner</button></div>
+      </form>
+    </div>
+    <h3>Recent Subowner Audit</h3>
+    ${Array.isArray(audit) ? simpleTable(audit, ['createdAt', 'action', 'actorWid']) : actionErrorBlock(auditResponse)}
+  `;
+}
+
+function actionResult(response) {
+  return response?.result ?? response;
+}
+
+function actionErrorBlock(response) {
+  return `<p class="warning">${escapeHtml(response?.error || 'Unavailable')}</p>`;
+}
+
+async function acceptSubownerSession(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const sessionId = String(new FormData(form).get('sessionId') || '').trim();
+  if (!sessionId) {
+    toast('Pending session ID is required.');
+    return;
+  }
+  if (!confirm(`Accept pending subowner session ${sessionId}?`)) return;
+  try {
+    await operatorAction('owner.accept', { sessionId, confirm: true });
+    toast('Subowner session accepted.');
+    await renderPermissions();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function revokeSubowner(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const targetWid = String(new FormData(form).get('targetWid') || '').trim();
+  if (!targetWid) {
+    toast('Subowner WID is required.');
+    return;
+  }
+  if (!confirm(`Revoke subowner ${targetWid}?`)) return;
+  try {
+    await operatorAction('subowner.revoke', { targetWid, confirm: true });
+    toast('Subowner revoked.');
+    await renderPermissions();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function operatorAction(actionId, body = {}) {
+  return api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
+    method: 'POST',
+    body
+  });
 }
 
 async function renderAudit() {

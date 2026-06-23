@@ -119,6 +119,13 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
       expect.objectContaining({ id: 'whatsapp.session.unpair', dangerous: true })
     ]));
+    expect(manifest.modules.find((module) => module.id === 'access-permissions')?.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'owner.list' }),
+      expect.objectContaining({ id: 'owner.accept', dangerous: true }),
+      expect.objectContaining({ id: 'subowner.list' }),
+      expect.objectContaining({ id: 'subowner.revoke', dangerous: true }),
+      expect.objectContaining({ id: 'subowner.audit' })
+    ]));
     const groupActions = manifest.modules.find((module) => module.id === 'groups-scopes')?.actions ?? [];
     expect(groupActions).toEqual(expect.arrayContaining([
       expect.objectContaining({
@@ -400,6 +407,20 @@ describe('operator console', () => {
     expect(settings.startOnOperatorConsoleBoot).toBe(false);
     expect(input.settings.startOnOperatorConsoleBoot).toBe(false);
     expect(explicit.settings.startOnOperatorConsoleBoot).toBe(true);
+  });
+
+  it('renders subowner management controls on access permissions', () => {
+    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+
+    expect(app).toContain("operatorAction('owner.list')");
+    expect(app).toContain("operatorAction('subowner.list')");
+    expect(app).toContain("operatorAction('subowner.audit'");
+    expect(app).toContain('id="subownerAcceptForm"');
+    expect(app).toContain('Accept subowner');
+    expect(app).toContain('id="subownerRevokeForm"');
+    expect(app).toContain('Revoke subowner');
+    expect(app).toContain("operatorAction('owner.accept'");
+    expect(app).toContain("operatorAction('subowner.revoke'");
   });
 
   it('saves remote access settings without echoing the admin token', async () => {
