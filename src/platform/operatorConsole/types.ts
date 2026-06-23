@@ -35,7 +35,9 @@ export interface BotProfileSettings {
 
 export interface CreateBotProfileInput {
   botAccountId: string;
+  botAccountDisplayName?: string | undefined;
   botProfileId: string;
+  botProfileDisplayName?: string | undefined;
   envFile?: string | undefined;
   appPort: number;
   appBaseUrl?: string | undefined;
@@ -81,9 +83,16 @@ export interface BotProfileMetadata {
 }
 
 export interface BotProfileState extends BotProfileMetadata {
+  botAccountDisplayName: string | null;
+  botProfileDisplayName: string | null;
   settings: BotProfileSettings;
   bot: BotRuntimeState;
   logs: string;
+}
+
+export interface BotProfileNamesInput {
+  botAccountDisplayName?: string | null | undefined;
+  botProfileDisplayName?: string | null | undefined;
 }
 
 export interface LauncherState {

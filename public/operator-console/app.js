@@ -177,6 +177,7 @@ async function loadPage() {
     else if (page === 'tailscale-access') await renderTailscaleAccess();
     else if (page === 'container-runtime') await renderContainerRuntime();
     else if (page === 'runtime-bridge') await renderRuntimeBridge();
+    else if (page === 'bot-profiles' || page === 'profiles') await renderProfiles();
     else if (page === 'whatsapp-connection') await renderWhatsAppConnection();
     else if (page === 'runtime-policy') await renderRuntimePolicy();
     else if (page === 'groups-scopes') await renderGroupsScopes();
@@ -372,7 +373,8 @@ async function renderWhatsAppConnection() {
     ? await api(`/api/v1/profiles/${encodeURIComponent(active.envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }))
     : { error: 'No bot runtime config is available.' };
   nodes.content.innerHTML = `
-    ${panel('Bot Profile', `<div class="instance-list">${profiles.profiles.map(whatsappProfileButton).join('')}</div>`)}
+    ${panel('Bot Accounts', `<div class="instance-list">${profiles.profiles.map(whatsappProfileButton).join('')}</div>`)}
+    ${active ? panel(`Manage ${escapeHtml(accountDisplayLabel(active))}`, accountNameForm(active)) : ''}
     <div id="whatsappConnectionStatusHost">${whatsappConnectionStatusPanel(connection)}</div>
     ${active ? panel('WhatsApp Connection Settings', whatsappConnectionSettingsForm(active)) : ''}
   `;
@@ -384,6 +386,8 @@ async function renderWhatsAppConnection() {
   }
   renderQrCanvases();
   wireWhatsAppConnectionActions();
+  const accountName = document.getElementById('accountNameForm');
+  if (accountName) accountName.addEventListener('submit', saveAccountName);
   wireWhatsAppConnectionSettingsForm(document.getElementById('whatsappSettingsForm'));
   scheduleWhatsAppConnectionRefresh(connection);
 }
@@ -533,7 +537,7 @@ function whatsappConnectionStatusPanel(connection) {
         ${connection.runtimeStatusError ? `<pre class="compact-pre">${escapeHtml(connection.runtimeStatusError.message)}</pre>` : ''}
         <div class="actions">
           <button type="button" data-whatsapp-action="refresh">Refresh</button>
-          <button type="button" data-whatsapp-action="start-pairing" data-env-file="${escapeAttr(connection.envFile || '')}" data-bot-running="${bot.running ? 'true' : 'false'}" data-runtime-state="${escapeAttr(runtime?.state || '')}" class="primary" ${activePairingCode ? 'disabled' : ''}>${activePairingCode ? 'Pairing code active' : 'Start pairing'}</button>
+          <button type="button" data-whatsapp-action="start-pairing" data-env-file="${escapeAttr(connection.envFile || '')}" data-bot-running="${bot.running ? 'true' : 'false'}" data-runtime-state="${escapeAttr(runtime?.state || '')}" class="primary" ${activePairingCode ? 'disabled' : ''}>${activePairingCode ? 'Pairing code active' : 'Request pairing code'}</button>
           <button type="button" data-whatsapp-action="whatsapp.session.unpair" data-env-file="${escapeAttr(connection.envFile || '')}" class="danger">Unpair</button>
           <button type="button" data-whatsapp-action="compose.bot.start" data-env-file="${escapeAttr(connection.envFile || '')}">Start bot</button>
           <button type="button" data-whatsapp-action="compose.bot.restart" data-env-file="${escapeAttr(connection.envFile || '')}">Restart bot</button>
@@ -614,7 +618,7 @@ function wireWhatsAppConnectionActions(root = nodes.content) {
             ? 'compose.bot.restart'
             : 'whatsapp.pairing.request';
         await runWhatsAppConnectionAction(button, lifecycleAction, {
-          toastLabel: 'Start pairing',
+          toastLabel: 'Request pairing code',
           requestPairingAfterBridge: lifecycleAction !== 'whatsapp.pairing.request'
         });
         return;
@@ -979,10 +983,10 @@ async function renderProfiles() {
   nodes.remoteMode.textContent = data.launcher.remoteEnabled ? 'Private remote' : 'Local only';
   nodes.content.innerHTML = `
     <div class="grid cols-2">
-      ${panel('Bot Runtime Profiles', `<div class="instance-list">${data.profiles.map(profileButton).join('')}</div>`)}
+      ${panel('Bot Profiles', `<div class="instance-list">${data.profiles.map(profileButton).join('')}</div>`)}
       ${panel('Create Bot Runtime Config', createProfileForm())}
     </div>
-    ${active ? panel(`Manage ${escapeHtml(active.botProfileId)}`, instanceForm(active)) : ''}
+    ${active ? panel(`Manage ${escapeHtml(profileDisplayLabel(active))}`, profileNameForm(active) + instanceForm(active)) : ''}
     ${active ? panel('Logs', `<pre>${escapeHtml(active.logs || 'No logs for this session.')}</pre>`) : ''}
   `;
   for (const row of nodes.content.querySelectorAll('[data-env-file]')) {
@@ -990,6 +994,10 @@ async function renderProfiles() {
       state.activeEnvFile = row.dataset.envFile;
       renderProfiles();
     });
+  }
+  const namesForm = document.getElementById('profileNameForm');
+  if (namesForm) {
+    namesForm.addEventListener('submit', saveProfileName);
   }
   const form = document.getElementById('settingsForm');
   if (form) {
@@ -2246,6 +2254,30 @@ async function saveChatArchivePolicy(event) {
   await renderChat();
 }
 
+async function saveAccountName(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const envFile = form.dataset.envFile;
+  await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/names`, {
+    method: 'PATCH',
+    body: { botAccountDisplayName: form.botAccountDisplayName.value }
+  });
+  toast('Bot account name saved.');
+  await renderWhatsAppConnection();
+}
+
+async function saveProfileName(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const envFile = form.dataset.envFile;
+  await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/names`, {
+    method: 'PATCH',
+    body: { botProfileDisplayName: form.botProfileDisplayName.value }
+  });
+  toast('Bot profile name saved.');
+  await renderProfiles();
+}
+
 async function saveActiveSettings(event) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -2325,7 +2357,9 @@ async function createProfile(event) {
   const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form));
   const input = {
+    botAccountId: data.botAccountId || data.botProfileId,
     botProfileId: data.botProfileId,
+    botProfileDisplayName: data.botProfileDisplayName || undefined,
     envFile: data.envFile || undefined,
     appPort: Number(data.appPort),
     appBaseUrl: data.appBaseUrl || undefined,
@@ -2464,7 +2498,7 @@ function profileButton(instance) {
   const status = instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>';
   return `
     <button class="instance-row ${instance.envFile === state.activeEnvFile ? 'active' : ''}" type="button" data-env-file="${escapeAttr(instance.envFile)}">
-      <span><b>${escapeHtml(instance.botProfileId)}</b><span class="muted">${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
+      <span><b>${escapeHtml(profileDisplayLabel(instance))}</b><span class="muted">${escapeHtml(accountDisplayLabel(instance))} - ${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
       ${status}
     </button>
   `;
@@ -2474,10 +2508,18 @@ function whatsappProfileButton(instance) {
   const status = instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>';
   return `
     <button class="instance-row ${instance.envFile === state.activeEnvFile ? 'active' : ''}" type="button" data-whatsapp-env-file="${escapeAttr(instance.envFile)}">
-      <span><b>${escapeHtml(instance.botProfileId)}</b><span class="muted">${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
+      <span><b>${escapeHtml(accountDisplayLabel(instance))}</b><span class="muted">${escapeHtml(profileDisplayLabel(instance))} - ${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
       ${status}
     </button>
   `;
+}
+
+function accountDisplayLabel(instance) {
+  return instance.botAccountDisplayName || instance.botAccountId;
+}
+
+function profileDisplayLabel(instance) {
+  return instance.botProfileDisplayName || instance.botProfileId;
 }
 
 function remoteAccessForm(settings) {
@@ -2513,13 +2555,31 @@ function remoteAccessSummary(settings) {
   ], ['field', 'value']);
 }
 
+function accountNameForm(instance) {
+  return `
+    <form id="accountNameForm" data-env-file="${escapeAttr(instance.envFile)}" class="form-grid">
+      <label>Bot account name<input name="botAccountDisplayName" value="${escapeAttr(instance.botAccountDisplayName || '')}" placeholder="${escapeAttr(instance.botAccountId)}"></label>
+      <div class="actions"><button type="submit">Save account name</button></div>
+    </form>
+  `;
+}
+
+function profileNameForm(instance) {
+  return `
+    <form id="profileNameForm" data-env-file="${escapeAttr(instance.envFile)}" class="form-grid">
+      <label>Bot profile name<input name="botProfileDisplayName" value="${escapeAttr(instance.botProfileDisplayName || '')}" placeholder="${escapeAttr(instance.botProfileId)}"></label>
+      <div class="actions"><button type="submit">Save profile name</button></div>
+    </form>
+  `;
+}
+
 function instanceForm(instance) {
   const settings = instance.settings;
   return `
     <div class="panel-header">
       <div>
-        <h2>${escapeHtml(instance.botProfileId)}</h2>
-        <p class="muted">${escapeHtml(instance.envPath)}</p>
+        <h2>${escapeHtml(profileDisplayLabel(instance))}</h2>
+        <p class="muted">${escapeHtml(accountDisplayLabel(instance))} - ${escapeHtml(instance.envPath)}</p>
       </div>
       ${instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>'}
     </div>
@@ -2563,7 +2623,9 @@ function whatsappConnectionSettingsForm(instance) {
 function createProfileForm() {
   return `
     <form id="createProfileForm" class="form-grid">
+      <label>Bot account ID<input name="botAccountId" placeholder="bot-a"></label>
       <label>Bot Profile ID<input name="botProfileId" required placeholder="bot-a"></label>
+      <label>Bot profile name<input name="botProfileDisplayName" placeholder="Primary runtime"></label>
       <label>Env file<input name="envFile" placeholder=".env.bot-a"></label>
       <label>App port<input name="appPort" type="number" min="1" max="65535" required placeholder="3210"></label>
       <label>App base URL<input name="appBaseUrl" placeholder="http://host.docker.internal:3210"></label>
@@ -2581,6 +2643,9 @@ function createProfileForm() {
 
 function profileTable(profiles) {
   return simpleTable(profiles.map((profile) => ({
+    botAccount: accountDisplayLabel(profile),
+    botProfile: profileDisplayLabel(profile),
+    botAccountId: profile.botAccountId,
     botProfileId: profile.botProfileId,
     envFile: profile.envFile,
     appPort: profile.appPort,

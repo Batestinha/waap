@@ -8,6 +8,7 @@ import type {
   BotProfileState,
   BotRuntimeState,
   BotRuntimeConnectionStatus,
+  BotProfileNamesInput,
   OperatorConsoleConfig,
   CreateBotProfileInput,
   ExternalBotState,
@@ -23,6 +24,7 @@ import {
   listBotEnvFiles,
   loadProfileSettings,
   normalizeCreateProfileInput,
+  optionalDisplayName,
   normalizeSettings,
   readEnvMap,
   readEnvText,
@@ -288,11 +290,15 @@ export class OperatorConsoleProfileService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
-    const dbConfig = await this.botProfileConfig(metadata.botProfileId);
+    const [dbConfig, names] = await Promise.all([
+      this.botProfileConfig(metadata.botProfileId),
+      this.profileNames(metadata.botAccountId, metadata.botProfileId)
+    ]);
     const runtime = this.managed.get(envFile);
     const external = runtime?.process ? null : await this.findExternalBot(metadata, false, envFile);
     return {
       ...metadata,
+      ...names,
       settings: this.profileSettings(envMap, metadata.envPath, dbConfig),
       bot: {
         running: Boolean(runtime?.process) || Boolean(external),
@@ -398,6 +404,41 @@ export class OperatorConsoleProfileService {
       EDITABLE_ENV_KEYS
     );
     this.appendProfileLog(envFile, 'Saved WhatsApp runtime settings.');
+  }
+
+  async saveProfileNames(envFile: string, rawInput: BotProfileNamesInput): Promise<BotProfileState> {
+    this.assertKnownEnvFile(envFile);
+    const env = this.envForFile(envFile);
+    const envMap = this.readEnvMap(envFile);
+    const metadata = this.metadataFor(envFile, env, envMap);
+    const hasAccountName = Object.hasOwn(rawInput, 'botAccountDisplayName');
+    const hasProfileName = Object.hasOwn(rawInput, 'botProfileDisplayName');
+    const botAccountDisplayName = optionalDisplayName(rawInput.botAccountDisplayName);
+    const botProfileDisplayName = optionalDisplayName(rawInput.botProfileDisplayName);
+
+    if (hasAccountName) {
+      await this.db.botAccount.upsert({
+        where: { id: metadata.botAccountId },
+        create: { id: metadata.botAccountId, displayName: botAccountDisplayName ?? null },
+        update: { displayName: botAccountDisplayName ?? null }
+      });
+    }
+    if (hasProfileName) {
+      await this.db.botProfile.upsert({
+        where: { id: metadata.botProfileId },
+        create: {
+          id: metadata.botProfileId,
+          botAccountId: metadata.botAccountId,
+          displayName: botProfileDisplayName ?? null
+        },
+        update: {
+          botAccountId: metadata.botAccountId,
+          displayName: botProfileDisplayName ?? null
+        }
+      });
+    }
+    this.appendProfileLog(envFile, 'Saved bot account/profile names.');
+    return this.profileState(envFile);
   }
 
   async startBot(envFile: string, rawSettings?: unknown): Promise<void> {
@@ -549,6 +590,18 @@ export class OperatorConsoleProfileService {
       ...settingsToEnvUpdates(input.settings),
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: input.settings.startOnOperatorConsoleBoot
     });
+    if (input.botAccountDisplayName !== undefined) {
+      await this.db.botAccount.update({
+        where: { id: input.botAccountId },
+        data: { displayName: input.botAccountDisplayName }
+      });
+    }
+    if (input.botProfileDisplayName !== undefined) {
+      await this.db.botProfile.update({
+        where: { id: input.botProfileId },
+        data: { displayName: input.botProfileDisplayName }
+      });
+    }
     writeEnvFile(this.envPathForFile(input.envFile), this.readEnvText(DEFAULT_BOT_ENV_FILE), updates, EDITABLE_ENV_KEYS);
     this.appendProfileLog(input.envFile, `Created bot config ${input.envFile}.`);
   }
@@ -787,6 +840,26 @@ export class OperatorConsoleProfileService {
       env: { ...env, BOT_ENV_FILE: envFile },
       envMap
     });
+  }
+
+  private async profileNames(botAccountId: string, botProfileId: string): Promise<{
+    botAccountDisplayName: string | null;
+    botProfileDisplayName: string | null;
+  }> {
+    const botAccount = this.db.botAccount as unknown as {
+      findUnique?: (args: { where: { id: string }; select: { displayName: true } }) => Promise<{ displayName: string | null } | null>;
+    };
+    const botProfile = this.db.botProfile as unknown as {
+      findUnique?: (args: { where: { id: string }; select: { displayName: true } }) => Promise<{ displayName: string | null } | null>;
+    };
+    const [account, profile] = await Promise.all([
+      botAccount.findUnique?.({ where: { id: botAccountId }, select: { displayName: true } }) ?? null,
+      botProfile.findUnique?.({ where: { id: botProfileId }, select: { displayName: true } }) ?? null
+    ]);
+    return {
+      botAccountDisplayName: account?.displayName ?? null,
+      botProfileDisplayName: profile?.displayName ?? null
+    };
   }
 
   private async botProfileConfig(botProfileId: string): Promise<Record<string, unknown> | undefined> {

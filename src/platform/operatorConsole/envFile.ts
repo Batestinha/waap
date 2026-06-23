@@ -160,6 +160,8 @@ export function normalizeCreateProfileInput(input: unknown): CreateBotProfileInp
   const settings = normalizeSettings(value.settings);
   const botProfileId = String(value.botProfileId || '').trim();
   const botAccountId = String(value.botAccountId || botProfileId).trim();
+  const botAccountDisplayName = optionalDisplayName(value.botAccountDisplayName);
+  const botProfileDisplayName = optionalDisplayName(value.botProfileDisplayName);
   if (!botProfileId) {
     throw new Error('Bot profile ID is required.');
   }
@@ -170,13 +172,23 @@ export function normalizeCreateProfileInput(input: unknown): CreateBotProfileInp
   const safeProfileId = safeFileComponent(botProfileId);
   return {
     botAccountId,
+    ...(botAccountDisplayName !== undefined ? { botAccountDisplayName } : {}),
     botProfileId,
+    ...(botProfileDisplayName !== undefined ? { botProfileDisplayName } : {}),
     envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeProfileId}`,
     appPort,
     appBaseUrl: String(value.appBaseUrl || `http://host.docker.internal:${appPort}`).trim(),
     waLocalAuthPath: String(value.waLocalAuthPath || `/app/data/wwebjs_auth/${safeProfileId}`).trim(),
     settings
   };
+}
+
+export function optionalDisplayName(value: unknown): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  const trimmed = String(value).trim();
+  return trimmed || undefined;
 }
 
 export function normalizeSettings(input: unknown): Omit<BotProfileSettings, 'envExists'> {

@@ -87,6 +87,7 @@ describe('operator console', () => {
       'bootstrap-recovery',
       'tailscale-access',
       'container-runtime',
+      'bot-profiles',
       'runtime-bridge',
       'whatsapp-connection',
       'runtime-policy',
@@ -111,7 +112,13 @@ describe('operator console', () => {
       apiPath: '/api/v1/tailscale-access',
       renderer: 'tailscaleAccess'
     });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'bot-profiles')).toMatchObject({
+      apiPath: '/api/v1/profiles',
+      renderer: 'profiles',
+      navGroup: { label: 'Runtime & Recovery' }
+    });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-connection')).toMatchObject({
+      title: 'Bot Accounts',
       apiPath: '/api/v1/whatsapp-connection',
       renderer: 'whatsappConnection'
     });
@@ -356,7 +363,7 @@ describe('operator console', () => {
     expect(app).toContain("cache: 'no-store'");
     expect(app).toContain('One-time pairing code');
     expect(app).toContain('data-whatsapp-action="start-pairing"');
-    expect(app).toContain('Start pairing');
+    expect(app).toContain('Request pairing code');
     expect(app).toContain('data-runtime-state');
     expect(app).toContain('Pairing code active');
     expect(app).toContain('function hasActivePairingCode');

@@ -12,6 +12,11 @@ const profileActionBodySchema = z.object({
   settings: z.unknown().optional()
 });
 
+const profileNamesBodySchema = z.object({
+  botAccountDisplayName: z.string().trim().nullable().optional(),
+  botProfileDisplayName: z.string().trim().nullable().optional()
+});
+
 const tailscaleStartOnBootSchema = z.object({
   enabled: z.boolean()
 });
@@ -81,6 +86,7 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     bootstrapRecoveryModule(),
     tailscaleAccessModule(),
     containerRuntimeModule(),
+    botProfilesModule(),
     runtimeBridgeModule(),
     whatsappConnectionModule(),
     runtimePolicyModule(),
@@ -207,6 +213,25 @@ function containerRuntimeModule(): OperatorConsoleModule {
   };
 }
 
+function botProfilesModule(): OperatorConsoleModule {
+  return dataModule({
+    id: 'bot-profiles',
+    title: 'Bot Profiles',
+    description: 'Configure bot profiles, display names, account grouping, and per-profile runtime settings.',
+    navOrder: 35,
+    apiPath: '/api/v1/profiles',
+    renderer: 'profiles',
+    navGroup: NAV_GROUPS.runtimeRecovery,
+    permissions: ['operator_console.read', 'bot.runtime.manage'],
+    register(server, deps) {
+      server.patch('/api/v1/profiles/:envFile/names', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        return deps.profiles.saveProfileNames(decodeURIComponent(envFile), profileNamesBodySchema.parse(request.body ?? {}));
+      });
+    }
+  });
+}
+
 function runtimeBridgeModule(): OperatorConsoleModule {
   return dataModule({
     id: 'runtime-bridge',
@@ -230,8 +255,8 @@ function runtimeBridgeModule(): OperatorConsoleModule {
 function whatsappConnectionModule(): OperatorConsoleModule {
   return dataModule({
     id: 'whatsapp-connection',
-    title: 'WhatsApp Connection',
-    description: 'DB-backed WhatsApp runtime, auth, pairing, and Chromium controls for the bot service.',
+    title: 'Bot Accounts',
+    description: 'WhatsApp bot accounts, runtime auth, pairing, and Chromium controls for the bot service.',
     navOrder: 50,
     apiPath: '/api/v1/whatsapp-connection',
     renderer: 'whatsappConnection',

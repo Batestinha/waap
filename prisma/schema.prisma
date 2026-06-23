@@ -150,6 +150,7 @@ enum ConfigRestartRequirement {
 
 model BotAccount {
   id          String        @id
+  displayName String?
   boundWid    String?       @unique
   createdAt   DateTime      @default(now())
   firstSeenAt DateTime?
@@ -160,6 +161,7 @@ model BotAccount {
 model BotProfile {
   id          String    @id
   botAccountId String
+  displayName String?
   createdAt   DateTime  @default(now())
   firstSeenAt DateTime?
   lastReadyAt DateTime?
