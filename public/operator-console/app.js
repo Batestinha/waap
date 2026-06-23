@@ -2061,15 +2061,17 @@ function wirePluginSettingsJsonForm() {
 }
 
 async function renderPermissions() {
-  const [data, ownerState, subowners, subownerAudit] = await Promise.all([
+  const [data, ownerState, subowners, subownerAudit, knownAccounts] = await Promise.all([
     api('/api/v1/permissions'),
     operatorAction('owner.list').catch((error) => ({ error: error.message })),
     operatorAction('subowner.list').catch((error) => ({ error: error.message })),
-    operatorAction('subowner.audit', { limit: 20 }).catch((error) => ({ error: error.message }))
+    operatorAction('subowner.audit', { limit: 20 }).catch((error) => ({ error: error.message })),
+    operatorAction('account.list').catch((error) => ({ error: error.message }))
   ]);
   nodes.content.innerHTML = `
     ${panel('Roles', simpleTable(data.roles || [], ['name', 'description', 'builtIn']))}
     ${panel('Subowners', subownersPanel(ownerState, subowners, subownerAudit))}
+    ${panel('Known Accounts', knownAccountsPanel(knownAccounts))}
     ${panel('Assignments', simpleTable(data.assignments || [], ['principalWid', 'principalDisplayName', 'roleName', 'scopeName', 'createdAt']))}
     ${panel('Overrides', simpleTable(data.overrides || [], ['principalWid', 'permissionAction', 'effect', 'scopeName', 'createdAt']))}
   `;
@@ -2105,6 +2107,17 @@ function subownersPanel(ownerStateResponse, subownersResponse, auditResponse) {
     <h3>Recent Subowner Audit</h3>
     ${Array.isArray(audit) ? simpleTable(audit, ['createdAt', 'action', 'actorWid']) : actionErrorBlock(auditResponse)}
   `;
+}
+
+function knownAccountsPanel(response) {
+  const rows = actionResult(response);
+  if (!Array.isArray(rows)) return actionErrorBlock(response);
+  return simpleTable(rows.map(parseKnownAccountInventoryRow), ['displayName', 'wid', 'knownType', 'accessPlanes']);
+}
+
+function parseKnownAccountInventoryRow(row) {
+  const [displayName = '', wid = '', knownType = '', accessPlanes = ''] = String(row).split('|');
+  return { displayName, wid, knownType, accessPlanes };
 }
 
 function actionResult(response) {

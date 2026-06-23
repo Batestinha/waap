@@ -124,7 +124,8 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'owner.accept', dangerous: true }),
       expect.objectContaining({ id: 'subowner.list' }),
       expect.objectContaining({ id: 'subowner.revoke', dangerous: true }),
-      expect.objectContaining({ id: 'subowner.audit' })
+      expect.objectContaining({ id: 'subowner.audit' }),
+      expect.objectContaining({ id: 'account.list' })
     ]));
     const groupActions = manifest.modules.find((module) => module.id === 'groups-scopes')?.actions ?? [];
     expect(groupActions).toEqual(expect.arrayContaining([
@@ -337,13 +338,13 @@ describe('operator console', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260623-scope-cards' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260623-access-accounts' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260623-scope-cards');
+    expect(html.body).toContain('/app.js?v=20260623-access-accounts');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
@@ -425,6 +426,10 @@ describe('operator console', () => {
     expect(app).toContain("operatorAction('owner.list')");
     expect(app).toContain("operatorAction('subowner.list')");
     expect(app).toContain("operatorAction('subowner.audit'");
+    expect(app).toContain("operatorAction('account.list')");
+    expect(app).toContain('Known Accounts');
+    expect(app).toContain('function knownAccountsPanel');
+    expect(app).toContain('knownType');
     expect(app).toContain('id="subownerAcceptForm"');
     expect(app).toContain('Accept subowner');
     expect(app).toContain('id="subownerRevokeForm"');
@@ -698,6 +703,7 @@ describe('operator console', () => {
 
   it('renders expanded scope dump data in the operator-console scopes page', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+    const css = readFileSync(path.resolve('public/operator-console/styles.css'), 'utf8');
 
     expect(app).toContain('function renderScopeDumpDetails');
     expect(app).toContain('function renderScopeCards');
@@ -723,6 +729,8 @@ describe('operator console', () => {
     expect(app).toContain('CommunityInheritancePolicy');
     expect(app).toContain('Permission Overrides');
     expect(app).toContain('Recent Audit');
+    expect(css).toContain('.scope-archive-form');
+    expect(css).toContain('grid-template-columns: 1fr;');
   });
 
   it('serves scope dump data from the scopes API route', async () => {

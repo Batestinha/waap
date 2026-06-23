@@ -844,6 +844,16 @@ input[type="checkbox"] {
   align-items: stretch;
 }
 
+.scope-archive-form {
+  grid-template-columns: 1fr;
+  align-items: start;
+}
+
+.scope-archive-form label.check {
+  align-items: flex-start;
+  min-height: auto;
+}
+
 .scope-inline-meta,
 .scope-card-actions {
   display: flex;
