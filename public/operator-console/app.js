@@ -529,7 +529,16 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
     const body = action.dangerous ? { confirm: true } : {};
     await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, { method: 'POST', body });
     toast(`${label} requested.`);
-    await delay(1200);
+    if (actionId === 'compose.bot.start' || actionId === 'compose.bot.restart') {
+      toast(`${label} requested. Waiting for bot health...`);
+      const status = await waitForWhatsAppBridge();
+      if (status?.bridge?.healthReachable) {
+        await renderWhatsAppConnection();
+        return;
+      }
+    } else {
+      await delay(1200);
+    }
     await renderWhatsAppConnection();
   } catch (error) {
     toast(error.message);
@@ -782,6 +791,18 @@ async function waitForInstanceState(envFile, expectedRunning) {
     await delay(1000);
     latest = await api(`/api/v1/instances/${encodeURIComponent(envFile)}`);
     if (!latest.bot?.managed && latest.bot?.running === expectedRunning) {
+      return latest;
+    }
+  }
+  return latest;
+}
+
+async function waitForWhatsAppBridge() {
+  let latest = null;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    await delay(1000);
+    latest = await api('/api/v1/whatsapp-connection').catch((error) => ({ error: error.message }));
+    if (latest?.bridge?.healthReachable) {
       return latest;
     }
   }

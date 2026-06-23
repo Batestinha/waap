@@ -331,6 +331,8 @@ describe('operator console', () => {
     expect(app).toContain('data-whatsapp-action="compose.bot.start"');
     expect(app).toContain('data-whatsapp-action="compose.bot.restart"');
     expect(app).toContain('function pairingCodeBlock');
+    expect(app).toContain('function waitForWhatsAppBridge');
+    expect(app).toContain('Waiting for bot health');
   });
 
   it('saves remote access settings without echoing the admin token', async () => {
