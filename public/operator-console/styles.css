@@ -334,6 +334,34 @@ nav {
   color: var(--muted);
 }
 
+.qr-code {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.qr-code span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.qr-code canvas {
+  width: min(100%, 260px);
+  max-width: 260px;
+  aspect-ratio: 1;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  image-rendering: pixelated;
+}
+
+.qr-code small {
+  color: var(--muted);
+}
+
 .detail-list {
   display: grid;
   gap: 8px;

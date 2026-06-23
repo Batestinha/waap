@@ -77,6 +77,11 @@ describe('app server runtime admin actions', () => {
         pairingCode: {
           code: 'ABCD1234',
           receivedAt: '2026-06-23T10:00:00.000Z'
+        },
+        qrCode: {
+          value: 'qr-session-value',
+          receivedAt: '2026-06-23T10:00:00.000Z',
+          matrix: ['101', '010', '101']
         }
       })
     });
@@ -91,7 +96,9 @@ describe('app server runtime admin actions', () => {
       state: 'starting'
     });
     expect(response.json()).not.toHaveProperty('pairingCode');
+    expect(response.json()).not.toHaveProperty('qrCode');
     expect(response.body).not.toContain('ABCD1234');
+    expect(response.body).not.toContain('qr-session-value');
   });
 
   it('exposes pairing code status only on the internal runtime status endpoint', async () => {
@@ -106,6 +113,11 @@ describe('app server runtime admin actions', () => {
           code: 'ABCD1234',
           receivedAt: '2026-06-23T10:00:00.000Z',
           expiresAt: '2026-06-23T10:03:00.000Z'
+        },
+        qrCode: {
+          value: 'qr-session-value',
+          receivedAt: '2026-06-23T10:00:00.000Z',
+          matrix: ['101', '010', '101']
         }
       })
     });
@@ -124,6 +136,10 @@ describe('app server runtime admin actions', () => {
       ok: true,
       pairingCode: {
         code: 'ABCD1234'
+      },
+      qrCode: {
+        value: 'qr-session-value',
+        matrix: ['101', '010', '101']
       }
     });
   });

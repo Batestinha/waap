@@ -51,6 +51,21 @@ describe('WhatsappWebJsAdapter', () => {
     expect(onPairingCode).toHaveBeenCalledWith('ABCD1234');
   });
 
+  it('emits QR codes to runtime status handlers', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onQrCode = vi.fn();
+
+    await adapter.start({ onQrCode });
+    await fake.client.emit('qr', 'qr-session-value');
+
+    expect(onQrCode).toHaveBeenCalledWith(expect.objectContaining({
+      value: 'qr-session-value',
+      receivedAt: expect.any(String),
+      matrix: expect.arrayContaining([expect.stringMatching(/^[01]+$/)])
+    }));
+  });
+
   it('requests a configured pairing code after WhatsApp startup', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.pupPage = undefined;

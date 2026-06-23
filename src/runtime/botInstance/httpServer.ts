@@ -21,6 +21,7 @@ export interface RuntimeStatus {
   state: RuntimeReadinessState;
   botWid?: string | undefined;
   pairingCode?: RuntimePairingCodeStatus | undefined;
+  qrCode?: RuntimeQrCodeStatus | undefined;
   lastReadyAt?: string | undefined;
   lastDisconnectedAt?: string | undefined;
   lastError?: string | undefined;
@@ -30,6 +31,12 @@ export interface RuntimePairingCodeStatus {
   code: string;
   receivedAt: string;
   expiresAt?: string | undefined;
+}
+
+export interface RuntimeQrCodeStatus {
+  value: string;
+  receivedAt: string;
+  matrix: string[];
 }
 
 export function createServer(input: {
@@ -48,7 +55,7 @@ export function createServer(input: {
   server.get('/ready', async (_request, reply) => {
     const status = input.runtimeStatus?.() ?? defaultRuntimeStatus(input.config);
     const ok = !status.whatsappEnabled || status.whatsappReady;
-    const { pairingCode: _pairingCode, ...publicStatus } = status;
+    const { pairingCode: _pairingCode, qrCode: _qrCode, ...publicStatus } = status;
     return reply.code(ok ? 200 : 503).send({
       ok,
       ...publicStatus

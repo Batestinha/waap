@@ -583,6 +583,11 @@ async function main(): Promise<void> {
 
   try {
     await transport.start({
+      onQrCode: async (qr) => {
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'starting';
+        runtimeStatus.qrCode = qr;
+      },
       onPairingCode: async (code) => {
         const receivedAt = new Date();
         runtimeStatus.whatsappReady = false;
@@ -607,6 +612,7 @@ async function main(): Promise<void> {
         runtimeStatus.botWid = botWid;
         runtimeStatus.lastReadyAt = new Date().toISOString();
         delete runtimeStatus.pairingCode;
+        delete runtimeStatus.qrCode;
         delete runtimeStatus.lastError;
         await ownerManager.handleBotReady(botWid);
         await permissionManager.seedDefaults();

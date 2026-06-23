@@ -185,6 +185,7 @@ export interface NormalizedParticipantChangeEvent {
 }
 
 export interface TransportEventHandlers {
+  onQrCode?(qr: TransportQrCode): Promise<void> | void;
   onPairingCode?(code: string): Promise<void> | void;
   onPairingCodeError?(message: string): Promise<void> | void;
   onReady?(botWid: string): Promise<void> | void;
@@ -192,6 +193,12 @@ export interface TransportEventHandlers {
   onMessage?(message: NormalizedMessage): Promise<void> | void;
   onPollVote?(vote: PollVoteUpdate): Promise<void> | void;
   onParticipantChange?(event: NormalizedParticipantChangeEvent): Promise<void> | void;
+}
+
+export interface TransportQrCode {
+  value: string;
+  receivedAt: string;
+  matrix: string[];
 }
 
 export interface TransportAdapter {

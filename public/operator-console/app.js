@@ -364,6 +364,7 @@ async function renderWhatsAppConnection() {
     ${restartBanner(rows)}
     ${sections.map((section) => panel(section, controlSection(rows.filter((row) => row.descriptor.section === section)))).join('')}
   `;
+  renderQrCanvases();
   wireWhatsAppConnectionActions();
   wireControlForms();
 }
@@ -461,6 +462,7 @@ function whatsappConnectionStatusPanel(connection) {
           ${statusPill(bridge.healthReachable ? 'HTTP reachable' : 'HTTP unavailable', bridge.healthReachable ? 'ok' : 'danger')}
         </div>
         ${pairingCodeBlock(runtime)}
+        ${qrCodeBlock(runtime)}
         ${runtime?.lastError ? `<p class="warning">${escapeHtml(runtime.lastError)}</p>` : ''}
         <dl class="detail-list">
           <div><dt>Phone</dt><dd>${escapeHtml(settings.waPairingPhoneNumber || 'not configured')}</dd></div>
@@ -498,6 +500,47 @@ function pairingCodeBlock(runtime) {
     <span>One-time pairing code</span>
     <strong>${escapeHtml(formatPairingCode(code))}</strong>
   </div>`;
+}
+
+function qrCodeBlock(runtime) {
+  const matrix = runtime?.qrCode?.matrix;
+  if (!Array.isArray(matrix) || matrix.length === 0) {
+    return '';
+  }
+  return `<div class="qr-code">
+    <span>QR pairing</span>
+    <canvas data-qr-matrix="${escapeAttr(matrix.join('|'))}" aria-label="WhatsApp QR pairing code"></canvas>
+    <small>${escapeHtml(formatDateTime(runtime?.qrCode?.receivedAt))}</small>
+  </div>`;
+}
+
+function renderQrCanvases() {
+  for (const canvas of nodes.content.querySelectorAll('canvas[data-qr-matrix]')) {
+    const rows = String(canvas.dataset.qrMatrix || '').split('|').filter(Boolean);
+    if (!rows.length) continue;
+    const quietZone = 4;
+    const cellSize = 8;
+    const moduleCount = rows.length + quietZone * 2;
+    canvas.width = moduleCount * cellSize;
+    canvas.height = moduleCount * cellSize;
+    const context = canvas.getContext('2d');
+    if (!context) continue;
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#000000';
+    rows.forEach((row, rowIndex) => {
+      for (let colIndex = 0; colIndex < row.length; colIndex += 1) {
+        if (row[colIndex] === '1') {
+          context.fillRect(
+            (colIndex + quietZone) * cellSize,
+            (rowIndex + quietZone) * cellSize,
+            cellSize,
+            cellSize
+          );
+        }
+      }
+    });
+  }
 }
 
 function wireWhatsAppConnectionActions() {

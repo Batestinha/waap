@@ -835,7 +835,16 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
     (value.runtime === 'whatsapp-web.js' || value.runtime === 'mock') &&
     typeof value.whatsappEnabled === 'boolean' &&
     typeof value.whatsappReady === 'boolean' &&
-    ['starting', 'ready', 'disconnected', 'failed', 'mock'].includes(String(value.state));
+    ['starting', 'ready', 'disconnected', 'failed', 'mock'].includes(String(value.state)) &&
+    (value.qrCode === undefined || isRuntimeQrCodeStatus(value.qrCode));
+}
+
+function isRuntimeQrCodeStatus(value: unknown): boolean {
+  return isRecord(value) &&
+    typeof value.value === 'string' &&
+    typeof value.receivedAt === 'string' &&
+    Array.isArray(value.matrix) &&
+    value.matrix.every((row) => typeof row === 'string' && /^[01]+$/.test(row));
 }
 
 export function botHealthProbeTargets(metadata: BotInstanceMetadata): HealthProbeTarget[] {

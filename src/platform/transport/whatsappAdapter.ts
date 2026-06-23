@@ -5,6 +5,7 @@ import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './
 import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFactory';
 import { normalizeWhatsAppMessage } from './normalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
+import { qrCodeMatrix } from './qrCodeMatrix';
 import type {
   CreateGroupOptions,
   CreatedGroup,
@@ -26,7 +27,8 @@ import type {
   SendTextOptions,
   TransportAdapter,
   TransportEventHandlers,
-  TransportFile
+  TransportFile,
+  TransportQrCode
 } from './transportTypes';
 
 type WhatsappClientLike = {
@@ -111,7 +113,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const qrcode = require('qrcode-terminal') as { generate(value: string, options?: Record<string, unknown>): void };
       qrcode.generate(qr, { small: true });
-      logger.info('WhatsApp QR received. Scan it with the dedicated bot account.');
+      return this.runEventHandler('qr', async () => {
+        logger.info('WhatsApp QR received. Scan it with the dedicated bot account.');
+        await this.handlers.onQrCode?.(transportQrCode(qr));
+      });
     });
 
     client.on('code', (code: string) => {
@@ -1127,6 +1132,14 @@ function normalizeMessageCacheLimit(value: number | undefined): number {
     return DEFAULT_MESSAGE_CACHE_LIMIT;
   }
   return Math.floor(requested);
+}
+
+function transportQrCode(value: string): TransportQrCode {
+  return {
+    value,
+    receivedAt: new Date().toISOString(),
+    matrix: qrCodeMatrix(value)
+  };
 }
 
 function describeError(error: unknown): Record<string, unknown> {

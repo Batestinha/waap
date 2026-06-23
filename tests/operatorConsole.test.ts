@@ -260,6 +260,11 @@ describe('operator console', () => {
           pairingCode: {
             code: 'ABCD1234',
             receivedAt: '2026-06-23T10:00:00.000Z'
+          },
+          qrCode: {
+            value: 'qr-session-value',
+            receivedAt: '2026-06-23T10:00:00.000Z',
+            matrix: ['101', '010', '101']
           }
         }
       }))
@@ -281,6 +286,9 @@ describe('operator console', () => {
       runtimeStatus: {
         pairingCode: {
           code: 'ABCD1234'
+        },
+        qrCode: {
+          matrix: ['101', '010', '101']
         }
       }
     });
@@ -336,6 +344,9 @@ describe('operator console', () => {
     expect(app).toContain('whatsapp.pairing.request');
     expect(app).toContain('runtime?.lastError');
     expect(app).toContain('function pairingCodeBlock');
+    expect(app).toContain('function qrCodeBlock');
+    expect(app).toContain('function renderQrCanvases');
+    expect(app).toContain('data-qr-matrix');
     expect(app).toContain('function waitForWhatsAppBridge');
     expect(app).toContain('Waiting for bot health');
   });

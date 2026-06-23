@@ -113,6 +113,12 @@ export interface RuntimePairingCodeStatus {
   expiresAt?: string | undefined;
 }
 
+export interface RuntimeQrCodeStatus {
+  value: string;
+  receivedAt: string;
+  matrix: string[];
+}
+
 export interface BotRuntimeConnectionStatus {
   ok: boolean;
   runtime: 'whatsapp-web.js' | 'mock';
@@ -121,6 +127,7 @@ export interface BotRuntimeConnectionStatus {
   state: 'starting' | 'ready' | 'disconnected' | 'failed' | 'mock';
   botWid?: string | undefined;
   pairingCode?: RuntimePairingCodeStatus | undefined;
+  qrCode?: RuntimeQrCodeStatus | undefined;
   lastReadyAt?: string | undefined;
   lastDisconnectedAt?: string | undefined;
   lastError?: string | undefined;
