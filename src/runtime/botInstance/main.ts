@@ -235,6 +235,14 @@ async function main(): Promise<void> {
       logger.warn({ error: describeRuntimeError(reason) }, 'WhatsApp pairing code request failed');
       return;
     }
+    if (isWhatsappWebNavigationRace(reason)) {
+      runtimeStatus.whatsappReady = false;
+      if (runtimeStatus.state === 'ready') {
+        runtimeStatus.state = 'disconnected';
+      }
+      logger.warn({ error: describeRuntimeError(reason) }, 'WhatsApp Web navigation changed during linking');
+      return;
+    }
     logger.error({ error: describeRuntimeError(reason) }, 'Unhandled runtime promise rejection');
     process.exit(1);
   });
@@ -587,6 +595,7 @@ async function main(): Promise<void> {
         runtimeStatus.whatsappReady = false;
         runtimeStatus.state = 'starting';
         runtimeStatus.qrCode = qr;
+        delete runtimeStatus.lastError;
       },
       onPairingCode: async (code) => {
         const receivedAt = new Date();
@@ -772,6 +781,14 @@ function describeRuntimeError(error: unknown): Record<string, unknown> {
 
 function isWhatsappPairingRequestError(error: unknown): boolean {
   return error instanceof Error && Boolean(error.stack?.includes('Client.requestPairingCode'));
+}
+
+function isWhatsappWebNavigationRace(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return error.message.includes('Execution context was destroyed') &&
+    Boolean(error.stack?.includes('whatsapp-web.js/src/Client.js'));
 }
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
