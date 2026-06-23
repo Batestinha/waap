@@ -3549,6 +3549,9 @@ function accountLifecycleCard(group, allProfiles) {
 
 function profileLifecycleRow(profile) {
   const runtimeEnabled = profile.settings.enableWhatsappRuntime;
+  const deleteControl = profile.envFile === '.env'
+    ? '<span class="pill">Base profile</span>'
+    : `<button type="button" data-profile-action="delete" data-env-file="${escapeAttr(profile.envFile)}" class="danger">Delete</button>`;
   return `
     <div class="profile-lifecycle-row">
       <button class="instance-row ${profile.envFile === state.activeEnvFile ? 'active' : ''}" type="button" data-account-profile-env-file="${escapeAttr(profile.envFile)}">
@@ -3561,7 +3564,7 @@ function profileLifecycleRow(profile) {
         <button type="button" data-profile-action="restart" data-env-file="${escapeAttr(profile.envFile)}">Restart</button>
         <button type="button" data-whatsapp-action="whatsapp.session.unpair" data-env-file="${escapeAttr(profile.envFile)}" class="danger">Unpair</button>
         <button type="button" data-profile-runtime-toggle="${runtimeEnabled ? 'false' : 'true'}" data-env-file="${escapeAttr(profile.envFile)}">${runtimeEnabled ? 'Disable' : 'Enable'}</button>
-        <button type="button" data-profile-action="delete" data-env-file="${escapeAttr(profile.envFile)}" class="danger">Delete</button>
+        ${deleteControl}
         <label class="check profile-boot-toggle"><input type="checkbox" data-profile-boot-toggle data-env-file="${escapeAttr(profile.envFile)}" ${profile.settings.startOnOperatorConsoleBoot ? 'checked' : ''}>Start when operator console starts</label>
       </div>
     </div>

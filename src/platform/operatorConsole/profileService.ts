@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, unlinkSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { ConfigRestartRequirement, type Prisma, type PrismaClient } from '@prisma/client';
@@ -525,15 +525,21 @@ export class OperatorConsoleProfileService {
 
   async deleteProfile(envFile: string): Promise<{ envFile: string; botProfileId: string; deleted: true }> {
     this.assertKnownEnvFile(envFile);
+    if (envFile === DEFAULT_BOT_ENV_FILE) {
+      throw new Error('The default .env bot profile cannot be deleted. Delete a named bot profile instead.');
+    }
     const state = await this.profileState(envFile);
     const runtime = this.ensureRuntime(envFile);
     if (state.bot.running || runtime.process) {
       throw new Error('Stop the bot profile before deleting it.');
     }
-    unlinkSync(this.envPathForFile(envFile));
-    await this.db.botProfile.delete({
+    await this.db.botProfile.deleteMany({
       where: { id: state.botProfileId }
     });
+    const envPath = this.envPathForFile(envFile);
+    if (existsSync(envPath)) {
+      unlinkSync(envPath);
+    }
     this.managed.delete(envFile);
     this.appendLauncherLog(`[operator-console] Deleted bot profile ${state.botProfileId} (${envFile}).`);
     return { envFile, botProfileId: state.botProfileId, deleted: true };

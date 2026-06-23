@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -229,6 +229,39 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('deletes named bot profile env files even when no DB row exists', async () => {
+    const repoRoot = makeTempDir();
+    const envPath = path.join(repoRoot, '.env.bot-a');
+    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\n', 'utf8');
+    writeFileSync(envPath, 'BOT_PROFILE_ID=bot-a\nBOT_ACCOUNT_ID=bot-a\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n', 'utf8');
+    const db = fakeDb();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
+    });
+    const profiles = new OperatorConsoleProfileService(config, { db: db as never });
+
+    await expect(profiles.deleteProfile('.env.bot-a')).resolves.toMatchObject({
+      envFile: '.env.bot-a',
+      botProfileId: 'bot-a',
+      deleted: true
+    });
+
+    expect(existsSync(envPath)).toBe(false);
+    expect(db.state.deletedBotProfileIds).toEqual(['bot-a']);
+    await expect(profiles.launcherState()).resolves.toMatchObject({
+      profiles: [expect.objectContaining({ envFile: '.env' })]
+    });
+  });
+
+  it('rejects default bot profile deletion instead of rediscovering it', async () => {
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n'
+    });
+
+    await expect(profiles.deleteProfile('.env')).rejects.toThrow('default .env bot profile cannot be deleted');
+  });
+
   it('rejects duplicate instance ports, base URLs, auth paths, and Compose projects', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/docker-local\n', 'utf8');
@@ -359,6 +392,7 @@ function fakeDb(seed: {
     botProfileConfig: typeof seed.botProfileConfig;
     runtimeSetting: typeof seed.runtimeSetting;
     botSetting?: { valueJson: unknown; updatedAt: Date } | undefined;
+    deletedBotProfileIds: string[];
     scopes: Array<{ id: string; botProfileId: string | null }>;
     pluginInstances: Array<{
       pluginId: string;
@@ -370,6 +404,7 @@ function fakeDb(seed: {
   } = {
     botProfileConfig: seed.botProfileConfig ?? null,
     runtimeSetting: seed.runtimeSetting ?? null,
+    deletedBotProfileIds: [],
     scopes: seed.scopes ?? [],
     pluginInstances: seed.pluginInstances ?? []
   };
@@ -379,7 +414,11 @@ function fakeDb(seed: {
       upsert: async () => ({})
     },
     botProfile: {
-      upsert: async () => ({})
+      upsert: async () => ({}),
+      deleteMany: async (input: { where: { id: string } }) => {
+        state.deletedBotProfileIds.push(input.where.id);
+        return { count: 0 };
+      }
     },
     botProfileConfig: {
       findUnique: async () => state.botProfileConfig,

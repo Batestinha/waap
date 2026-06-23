@@ -338,13 +338,13 @@ describe('operator console', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260623-access-accounts' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260624-profile-delete' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260623-access-accounts');
+    expect(html.body).toContain('/app.js?v=20260624-profile-delete');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
@@ -366,6 +366,8 @@ describe('operator console', () => {
     expect(app).toContain('data-default-placeholder');
     expect(app).toContain('data-profile-action="restart"');
     expect(app).toContain('data-profile-action="delete"');
+    expect(app).toContain("profile.envFile === '.env'");
+    expect(app).toContain('Base profile');
     expect(app).toContain('data-profile-runtime-toggle');
     expect(app).toContain('data-profile-boot-toggle');
     expect(app).toContain('whatsappSettingsForm');
