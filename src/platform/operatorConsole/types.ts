@@ -328,7 +328,9 @@ export interface OperatorConsoleNavGroup {
 export type OperatorConsolePageRenderer =
   | 'overview'
   | 'database'
+  | 'platformSettings'
   | 'profiles'
+  | 'waAccountsBotProfiles'
   | 'remoteAccess'
   | 'tailscaleAccess'
   | 'containerRuntime'

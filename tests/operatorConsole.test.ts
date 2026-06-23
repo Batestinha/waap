@@ -77,10 +77,8 @@ describe('operator console', () => {
     expect(manifest.remote.mode).toBe('private');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'overview',
-      'bootstrap-recovery',
-      'tailscale-access',
-      'bot-profiles',
-      'whatsapp-connection',
+      'platform-settings',
+      'wa-accounts-bot-profiles',
       'groups-scopes',
       'access-permissions',
       'plugin-catalog',
@@ -97,24 +95,26 @@ describe('operator console', () => {
       'advanced-catalog'
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
+      title: 'WABS',
       apiPath: '/api/v1/plugin-store',
-      navGroup: { label: 'Plugins' }
+      navGroup: { label: 'Bot Settings' }
     });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'tailscale-access')).toMatchObject({
-      apiPath: '/api/v1/tailscale-access',
-      renderer: 'tailscaleAccess'
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-management')).toMatchObject({
+      title: 'Downloaded Plugins',
+      navGroup: { label: 'Bot Settings' }
     });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'bot-profiles')).toMatchObject({
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-settings')).toMatchObject({
+      apiPath: '/api/v1/operator-console/controls',
+      renderer: 'platformSettings',
+      navGroup: { label: 'Platform Settings' }
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'wa-accounts-bot-profiles')).toMatchObject({
+      title: 'WA Accounts & Bot Profiles',
       apiPath: '/api/v1/profiles',
-      renderer: 'profiles',
-      navGroup: { label: 'Runtime & Recovery' }
+      renderer: 'waAccountsBotProfiles',
+      navGroup: { label: 'Bot Settings' }
     });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-connection')).toMatchObject({
-      title: 'Bot Accounts',
-      apiPath: '/api/v1/whatsapp-connection',
-      renderer: 'whatsappConnection'
-    });
-    expect(manifest.modules.find((module) => module.id === 'whatsapp-connection')?.actions).toEqual(expect.arrayContaining([
+    expect(manifest.modules.find((module) => module.id === 'wa-accounts-bot-profiles')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
       expect.objectContaining({ id: 'whatsapp.session.unpair', dangerous: true })
     ]));
@@ -156,7 +156,7 @@ describe('operator console', () => {
     expect(response.json()).toMatchObject({
       product: { name: 'WA Bot Operator Console' },
       modules: expect.arrayContaining([
-        expect.objectContaining({ id: 'bot-profiles' })
+        expect.objectContaining({ id: 'wa-accounts-bot-profiles' })
       ])
     });
     expect(response.json().modules.map((module: { id: string }) => module.id)).not.toContain('container-runtime');
@@ -325,7 +325,7 @@ describe('operator console', () => {
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260623-whatsapp-pairing');
+    expect(html.body).toContain('/app.js?v=20260623-settings-refresh');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
@@ -620,14 +620,15 @@ describe('operator console', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
     expect(app).toContain('/api/v1/plugin-store');
-    for (const label of ['Plugin Catalog', 'Plugin Management', 'Registry Sources', 'Installed Plugins', 'Package', 'Scopes', 'Settings', 'Safety', 'Health']) {
+    for (const label of ['WABS', 'Downloaded Plugins', 'Registry Sources', 'Package', 'Scopes', 'Settings', 'Safety', 'Health']) {
       expect(app).toContain(label);
     }
     expect(app).toContain('function renderPluginCatalog');
     expect(app).toContain('function renderPluginManagement');
     expect(app).toContain('function renderPluginManagementDetail');
     expect(app).toContain('pluginManagementPageId');
-    expect(app).toContain('plugin-settings');
+    expect(app).toContain('plugin-management');
+    expect(app).not.toContain('plugin-settings');
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginAdvanced'));
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginDiscover'));
   });

@@ -182,36 +182,14 @@ async function loadPage() {
   let rendered = false;
   try {
     if (page === 'overview') await renderOverview();
-    else if (page === 'database') await renderDatabase();
-    else if (page === 'bootstrap-recovery') await renderBootstrapRecovery();
-    else if (page === 'tailscale-access') await renderTailscaleAccess();
-    else if (page === 'container-runtime') await renderContainerRuntime();
-    else if (page === 'runtime-bridge') await renderRuntimeBridge();
-    else if (page === 'bot-profiles' || page === 'profiles') await renderProfiles();
-    else if (page === 'whatsapp-connection') await renderWhatsAppConnection();
-    else if (page === 'runtime-policy') await renderRuntimePolicy();
+    else if (page === 'platform-settings') await renderPlatformSettings();
+    else if (page === 'wa-accounts-bot-profiles') await renderWaAccountsBotProfiles();
     else if (page === 'groups-scopes') await renderGroupsScopes();
     else if (page === 'access-permissions') await renderPermissions();
-    else if (page === 'audit-ops') await renderAuditOps();
     else if (page === 'plugin-catalog') await renderPluginCatalog();
     else if (page === 'plugin-management' || page.startsWith('plugin-management:')) await renderPluginManagement();
-    else if (page === 'plugin-settings' || page.startsWith('plugin-settings:')) await renderPluginSettings();
-    else if (page === 'official-plugin-settings') await renderPluginManagement();
     else if (page === 'chat-archive') await renderChatArchive();
-    else if (page === 'command-parity') await renderCommandParity();
-    else if (page === 'advanced-catalog') await renderAdvancedCatalog();
-    else if (page === 'profiles') await renderProfiles();
-    else if (page === 'remote-access') await renderRemoteAccess();
-    else if (page === 'groups') await renderGroups();
-    else if (page === 'scopes') await renderScopes();
-    else if (page === 'plugins') await renderPlugins();
-    else if (page === 'permissions') await renderPermissions();
-    else if (page === 'audit') await renderAudit();
-    else if (page === 'outbox') await renderOutbox();
-    else if (page === 'settings') await renderSettings();
     else if (page === 'language') await renderLanguage();
-    else if (page === 'commands') await renderCommands();
-    else if (page === 'chat') await renderChat();
     else await renderGenericPage(descriptor);
     rendered = true;
   } catch (error) {
@@ -241,29 +219,15 @@ async function renderGenericPage(descriptor) {
 function pageDescriptorFor(pageId) {
   const direct = allPages().find((candidate) => candidate.id === pageId);
   if (direct) return direct;
-  if (pageId === 'plugins') return pages.find((candidate) => candidate.id === 'plugin-management');
-  if (pageId === 'official-plugin-settings' || pageId === 'plugin-settings') return pages.find((candidate) => candidate.id === 'plugin-management');
   if (pageId.startsWith('plugin-management:')) {
     const base = pages.find((candidate) => candidate.id === 'plugin-management');
     const pluginId = decodePluginManagementPageId(pageId);
     return {
       ...(base || {}),
       id: pageId,
-      title: 'Plugin Management',
+      title: 'Downloaded Plugins',
       navLabel: pluginId,
-      description: base?.description || 'Manage an installed plugin.',
-      renderer: 'pluginManagement'
-    };
-  }
-  if (pageId.startsWith('plugin-settings:')) {
-    const base = pages.find((candidate) => candidate.id === 'plugin-management');
-    const pluginId = decodePluginSettingsPageId(pageId);
-    return {
-      ...(base || {}),
-      id: pageId,
-      title: 'Plugin Management',
-      navLabel: pluginId,
-      description: base?.description || 'Manage an installed plugin.',
+      description: base?.description || 'Manage a downloaded plugin.',
       renderer: 'pluginManagement'
     };
   }
@@ -306,21 +270,9 @@ function decodePluginManagementPageId(pageId) {
   return decodeURIComponent(pageId.replace(/^plugin-management:/, ''));
 }
 
-function pluginSettingsPageId(pluginId) {
-  return `plugin-settings:${encodeURIComponent(pluginId)}`;
-}
-
-function decodePluginSettingsPageId(pageId) {
-  return decodeURIComponent(pageId.replace(/^plugin-settings:/, ''));
-}
-
-function activePluginSettingsId() {
-  return state.page.startsWith('plugin-settings:') ? decodePluginSettingsPageId(state.page) : null;
-}
-
 function activePluginManagementId() {
   if (state.page.startsWith('plugin-management:')) return decodePluginManagementPageId(state.page);
-  return activePluginSettingsId();
+  return null;
 }
 
 function pluginDisplayName(plugin) {
@@ -369,6 +321,66 @@ async function renderBootstrapRecovery() {
   });
 }
 
+async function renderPlatformSettings() {
+  const [controlData, remoteData, tailscaleData] = await Promise.all([
+    api('/api/v1/operator-console/controls'),
+    api('/api/v1/remote-access').catch(() => null),
+    api('/api/v1/tailscale-access').catch((error) => ({ error: error.message }))
+  ]);
+  const rows = (controlData.controls || []).filter(isPlatformSettingsControl);
+  const operatorRows = rows.filter((row) => platformSettingsSection(row) === 'Operator Console Settings');
+  const secretRows = rows.filter((row) => platformSettingsSection(row) === 'Secret Resolution');
+  const appRows = rows.filter((row) => platformSettingsSection(row) === 'App Bootstrap');
+  const databaseRows = rows.filter((row) => platformSettingsSection(row) === 'Database Settings');
+  const restartRows = rows.concat(remoteData?.restartRequired ? [{ restartRequirement: 'PLATFORM_RESTART', descriptor: { ui: { affectedService: 'operator-console' } } }] : []);
+  nodes.content.innerHTML = `
+    ${restartBanner(restartRows)}
+    ${panel('Operator Console Settings', `
+      ${controlSection(operatorRows)}
+      ${remoteData?.restartRequired ? '<p class="warning">Saved remote access settings differ from the running operator-console container. Restart operator-console to apply bind, port, origin, or token changes.</p>' : ''}
+    `)}
+    ${panel('Remote Access', tailscaleAccessBody(tailscaleData))}
+    ${panel('Secret Resolution', controlSection(secretRows))}
+    ${panel('App Bootstrap', controlSection(appRows))}
+    ${panel('Database Settings', controlSection(databaseRows))}
+  `;
+  wireControlForms();
+  wireTailscaleAccessControls();
+}
+
+function isPlatformSettingsControl(entry) {
+  const descriptor = entry.descriptor || {};
+  const key = descriptor.storage?.key || descriptor.id || '';
+  if (descriptor.domain === 'bootstrap') {
+    return [
+      'NODE_ENV',
+      'DATABASE_URL',
+      'REDIS_URL',
+      'BOT_INTERNAL_ADMIN_TOKEN',
+      'SECRET_PROVIDER',
+      'SECRET_ENCRYPTION_KEY',
+      'VAULT_ADDR',
+      'VAULT_TOKEN',
+      'VAULT_TRANSIT_KEY',
+      'OPERATOR_CONSOLE_HOST',
+      'OPERATOR_CONSOLE_PORT',
+      'OPERATOR_CONSOLE_ADMIN_TOKEN',
+      'OPERATOR_CONSOLE_SESSION_SECRET',
+      'operatorConsole.startOnBoot'
+    ].includes(key) || descriptor.id === 'botSetting.operatorConsole.startOnBoot';
+  }
+  return descriptor.id === 'botSetting.operatorConsole.startOnBoot';
+}
+
+function platformSettingsSection(entry) {
+  const descriptor = entry.descriptor || {};
+  const key = descriptor.storage?.key || descriptor.id || '';
+  if (descriptor.id === 'botSetting.operatorConsole.startOnBoot' || key.startsWith('OPERATOR_CONSOLE_')) return 'Operator Console Settings';
+  if (key.startsWith('VAULT_') || key.startsWith('SECRET_')) return 'Secret Resolution';
+  if (key === 'DATABASE_URL' || key === 'REDIS_URL') return 'Database Settings';
+  return 'App Bootstrap';
+}
+
 async function renderWhatsAppConnection() {
   clearWhatsAppConnectionRefresh();
   const [profiles, _catalog] = await Promise.all([
@@ -403,6 +415,56 @@ async function renderWhatsAppConnection() {
   const accountName = document.getElementById('accountNameForm');
   if (accountName) accountName.addEventListener('submit', saveAccountName);
   wireWhatsAppConnectionSettingsForm(document.getElementById('whatsappSettingsForm'));
+  scheduleWhatsAppConnectionRefresh(connection);
+}
+
+async function renderWaAccountsBotProfiles() {
+  clearWhatsAppConnectionRefresh();
+  const [profiles, _catalog] = await Promise.all([
+    api('/api/v1/profiles'),
+    loadCatalog()
+  ]);
+  state.lastProfiles = profiles;
+  if (!state.activeEnvFile) {
+    state.activeEnvFile = profiles.selectedEnvFile || profiles.profiles[0]?.envFile || '.env';
+  }
+  const active = profiles.profiles.find((profile) => profile.envFile === state.activeEnvFile) || profiles.profiles[0];
+  if (active) {
+    state.activeEnvFile = active.envFile;
+  }
+  const connection = active
+    ? await api(`/api/v1/profiles/${encodeURIComponent(active.envFile)}/whatsapp-connection`).catch((error) => ({ error: error.message }))
+    : { error: 'No bot runtime config is available.' };
+  nodes.remoteMode.textContent = profiles.launcher.remoteEnabled ? 'Private remote' : 'Local only';
+  nodes.content.innerHTML = `
+    <div class="grid cols-2">
+      ${panel('WA Accounts & Bot Profiles', `<div class="instance-list">${profiles.profiles.map(accountProfileButton).join('')}</div>`)}
+      ${panel('Create Bot Profile', createProfileForm())}
+    </div>
+    ${active ? panel(`Manage ${escapeHtml(accountDisplayLabel(active))}`, `
+      ${accountNameForm(active)}
+      ${profileNameForm(active)}
+      ${instanceForm(active)}
+    `) : ''}
+    <div id="whatsappConnectionStatusHost">${whatsappConnectionStatusPanel(connection)}</div>
+    ${active ? panel('WhatsApp Connection Settings', whatsappConnectionSettingsForm(active)) : ''}
+    ${active ? panel('Logs', `<pre>${escapeHtml(active.logs || 'No logs for this session.')}</pre>`) : ''}
+  `;
+  for (const row of nodes.content.querySelectorAll('[data-account-profile-env-file]')) {
+    row.addEventListener('click', () => {
+      state.activeEnvFile = row.dataset.accountProfileEnvFile;
+      renderWaAccountsBotProfiles();
+    });
+  }
+  document.getElementById('accountNameForm')?.addEventListener('submit', saveAccountName);
+  document.getElementById('profileNameForm')?.addEventListener('submit', saveProfileName);
+  document.getElementById('settingsForm')?.addEventListener('submit', saveActiveSettings);
+  document.getElementById('startBot')?.addEventListener('click', startActiveBot);
+  document.getElementById('stopBot')?.addEventListener('click', stopActiveBot);
+  document.getElementById('createProfileForm')?.addEventListener('submit', createProfile);
+  wireWhatsAppConnectionSettingsForm(document.getElementById('whatsappSettingsForm'));
+  renderQrCanvases();
+  wireWhatsAppConnectionActions();
   scheduleWhatsAppConnectionRefresh(connection);
 }
 
@@ -451,7 +513,7 @@ function scheduleWhatsAppConnectionRefresh(connection) {
   const runtimeEnabled = Boolean(
     connection?.runtimeStatus?.whatsappEnabled || connection?.settings?.enableWhatsappRuntime
   );
-  const shouldRefresh = state.page === 'whatsapp-connection' &&
+  const shouldRefresh = state.page === 'wa-accounts-bot-profiles' &&
     connection &&
     !connection.error &&
     runtimeEnabled &&
@@ -463,7 +525,7 @@ function scheduleWhatsAppConnectionRefresh(connection) {
 }
 
 async function refreshWhatsAppConnectionStatus() {
-  if (state.page !== 'whatsapp-connection') return;
+  if (state.page !== 'wa-accounts-bot-profiles') return;
   const host = document.getElementById('whatsappConnectionStatusHost');
   if (!host) return;
   const envFile = state.activeEnvFile || state.lastProfiles?.selectedEnvFile || '.env';
@@ -491,7 +553,7 @@ async function renderRuntimePolicy() {
 }
 
 async function renderOfficialPluginSettings() {
-  await renderPluginSettings();
+  await renderPluginManagement();
 }
 
 async function renderAdvancedCatalog() {
@@ -655,7 +717,7 @@ function wireWhatsAppConnectionActions(root = nodes.content) {
     button.addEventListener('click', async () => {
       const actionId = button.dataset.whatsappAction;
       if (actionId === 'refresh') {
-        await renderWhatsAppConnection();
+        await renderAccountProfilePage();
         return;
       }
       if (actionId === 'start-pairing') {
@@ -706,13 +768,13 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
           toast('Pairing code requested.');
           await delay(1200);
         }
-        await renderWhatsAppConnection();
+        await renderAccountProfilePage();
         return;
       }
     } else {
       await delay(1200);
     }
-    await renderWhatsAppConnection();
+    await renderAccountProfilePage();
   } catch (error) {
     toast(error.message);
   } finally {
@@ -1268,9 +1330,17 @@ async function renderTailscaleAccess() {
   if (data.publicOrigin || data.url) {
     nodes.remoteMode.textContent = 'Private remote';
   }
+  nodes.content.innerHTML = tailscaleAccessBody(data);
+  wireTailscaleAccessControls();
+}
+
+function tailscaleAccessBody(data) {
+  if (data?.error) {
+    return `<p class="warning">${escapeHtml(data.error)}</p>`;
+  }
   const url = data.url || data.publicOrigin || '';
   const loginUrl = data.loginUrl || '';
-  nodes.content.innerHTML = `
+  return `
     <div class="grid cols-3">
       ${metric('Sidecar', data.running ? 'Running' : 'Stopped', data.available ? data.serviceName : 'not available')}
       ${metric('Tailscale', data.loggedIn ? 'Logged in' : 'Needs login', data.tailscaleIp || data.dnsName || 'no node')}
@@ -1304,6 +1374,9 @@ async function renderTailscaleAccess() {
     ], ['field', 'value']))}
     ${panel('Sidecar Logs', `<pre class="compact-pre">${escapeHtml(data.logs || 'No Tailscale sidecar logs yet.')}</pre>`)}
   `;
+}
+
+function wireTailscaleAccessControls() {
   document.getElementById('tailscaleConnect')?.addEventListener('click', connectTailscaleAccess);
   document.getElementById('tailscaleDisconnect')?.addEventListener('click', disconnectTailscaleAccess);
   document.getElementById('tailscaleCopyUrl')?.addEventListener('click', copyTailscaleUrl);
@@ -1358,7 +1431,7 @@ async function renderPluginCatalog() {
   const data = await api('/api/v1/plugin-store');
   await refreshPluginNavPages(data);
   nodes.content.innerHTML = `
-    ${pluginStoreHeader(data, 'Plugin Catalog')}
+    ${pluginStoreHeader(data, 'WABS')}
     ${renderPluginRegistries(data)}
     ${renderPluginDiscover(data)}
     ${renderPluginAdvanced(data)}
@@ -1378,22 +1451,13 @@ async function renderPluginManagement() {
     return;
   }
   nodes.content.innerHTML = `
-    ${pluginStoreHeader(data, 'Plugin Management')}
+    ${pluginStoreHeader(data, 'Downloaded Plugins')}
     ${renderInstalledPlugins(data)}
   `;
   wirePluginStore(data, scopes);
 }
 
 async function renderPluginSettings() {
-  if (state.page === 'plugin-settings') {
-    location.hash = 'plugin-management';
-    return;
-  }
-  const pluginId = activePluginSettingsId();
-  if (pluginId) {
-    location.hash = pluginManagementPageId(pluginId);
-    return;
-  }
   await renderPluginManagement();
 }
 
@@ -1695,8 +1759,8 @@ function compactList(label, values) {
 
 function renderInstalledPlugins(data) {
   const installed = (data.plugins || []).filter((plugin) => plugin.installed);
-  if (!installed.length) return panel('Installed Plugins', '<p class="muted">No plugin packages are installed. Use Plugin Catalog to install one.</p>');
-  return panel('Installed Plugins', `<div class="plugin-grid">${installed.map(pluginManagementCard).join('')}</div>`);
+  if (!installed.length) return panel('Downloaded Plugins', '<p class="muted">No plugin packages are installed. Use WABS to install one.</p>');
+  return panel('Downloaded Plugins', `<div class="plugin-grid">${installed.map(pluginManagementCard).join('')}</div>`);
 }
 
 function renderPluginScopes(data, scopes) {
@@ -1940,10 +2004,6 @@ async function sideloadPlugin(event) {
 async function renderCurrentPluginPage() {
   if (state.page === 'plugin-catalog') {
     await renderPluginCatalog();
-    return;
-  }
-  if (state.page === 'plugin-settings' || state.page.startsWith('plugin-settings:')) {
-    await renderPluginSettings();
     return;
   }
   if (state.page === 'plugin-management' || state.page.startsWith('plugin-management:')) {
@@ -2498,7 +2558,7 @@ async function saveAccountName(event) {
     body: { botAccountDisplayName: form.botAccountDisplayName.value }
   });
   toast('Bot account name saved.');
-  await renderWhatsAppConnection();
+  await renderAccountProfilePage();
 }
 
 async function saveProfileName(event) {
@@ -2510,7 +2570,7 @@ async function saveProfileName(event) {
     body: { botProfileDisplayName: form.botProfileDisplayName.value }
   });
   toast('Bot profile name saved.');
-  await renderProfiles();
+  await renderAccountProfilePage();
 }
 
 async function saveActiveSettings(event) {
@@ -2520,7 +2580,7 @@ async function saveActiveSettings(event) {
   const settings = readSettingsForm(form);
   await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/settings`, { method: 'POST', body: settings });
   toast('Runtime config saved.');
-  await renderProfiles();
+  await renderAccountProfilePage();
 }
 
 function wireWhatsAppConnectionSettingsForm(form) {
@@ -2575,7 +2635,7 @@ async function startActiveBot() {
   });
   await waitForProfileState(envFile, true);
   toast('Compose bot start requested.');
-  await renderProfiles();
+  await renderAccountProfilePage();
 }
 
 async function stopActiveBot() {
@@ -2584,7 +2644,7 @@ async function stopActiveBot() {
   await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/stop`, { method: 'POST', body: {} });
   await waitForProfileState(envFile, false);
   toast('Compose bot stop requested.');
-  await renderProfiles();
+  await renderAccountProfilePage();
 }
 
 async function createProfile(event) {
@@ -2611,7 +2671,11 @@ async function createProfile(event) {
   await api('/api/v1/profiles', { method: 'POST', body: input });
   state.activeEnvFile = input.envFile || `.env.${input.botProfileId}`;
   toast('Bot runtime config created.');
-  await renderProfiles();
+  await renderAccountProfilePage();
+}
+
+async function renderAccountProfilePage() {
+  await renderWaAccountsBotProfiles();
 }
 
 async function saveRemoteAccess(event) {
@@ -2629,7 +2693,7 @@ async function saveRemoteAccess(event) {
       body: readRemoteAccessForm(form)
     });
     toast('Remote access settings saved. Restart required to apply changes.');
-    await renderRemoteAccess();
+    await renderPlatformSettings();
   } catch (error) {
     setControlValidation(form, error.message);
     toast(error.message);
@@ -2659,7 +2723,7 @@ async function connectTailscaleAccess(event) {
   try {
     const result = await api('/api/v1/tailscale-access/connect', { method: 'POST', body: {} });
     toast(result.loginUrl && !result.loggedIn ? 'Tailscale login required.' : 'Tailscale access updated.');
-    await renderTailscaleAccess();
+    await renderTailscalePage();
   } catch (error) {
     toast(error.message);
     restoreButtons();
@@ -2674,7 +2738,7 @@ async function disconnectTailscaleAccess(event) {
   try {
     await api('/api/v1/tailscale-access/disconnect', { method: 'POST', body: {} });
     toast('Tailscale access stopped.');
-    await renderTailscaleAccess();
+    await renderTailscalePage();
   } catch (error) {
     toast(error.message);
     restoreButtons();
@@ -2691,12 +2755,16 @@ async function saveTailscaleStartOnBoot(event) {
       body: { enabled }
     });
     toast(enabled ? 'Tailscale will start with the operator console.' : 'Tailscale boot start disabled.');
-    await renderTailscaleAccess();
+    await renderTailscalePage();
   } catch (error) {
     checkbox.checked = !enabled;
     checkbox.disabled = false;
     toast(error.message);
   }
+}
+
+async function renderTailscalePage() {
+  await renderPlatformSettings();
 }
 
 async function copyTailscaleUrl(event) {
@@ -2768,6 +2836,17 @@ function whatsappProfileButton(instance) {
   return `
     <button class="instance-row ${instance.envFile === state.activeEnvFile ? 'active' : ''}" type="button" data-whatsapp-env-file="${escapeAttr(instance.envFile)}">
       <span><b>${escapeHtml(accountDisplayLabel(instance))}</b><span class="muted">${escapeHtml(profileDisplayLabel(instance))} - ${escapeHtml(instance.envFile)} - ${escapeHtml(instance.appBaseUrl)}</span></span>
+      ${status}
+    </button>
+  `;
+}
+
+function accountProfileButton(instance) {
+  const status = instance.bot.running ? '<span class="pill ok">Running</span>' : '<span class="pill">Stopped</span>';
+  const runtime = instance.settings.enableWhatsappRuntime ? 'WhatsApp runtime' : 'Mock runtime';
+  return `
+    <button class="instance-row ${instance.envFile === state.activeEnvFile ? 'active' : ''}" type="button" data-account-profile-env-file="${escapeAttr(instance.envFile)}">
+      <span><b>${escapeHtml(accountDisplayLabel(instance))}</b><span class="muted">${escapeHtml(profileDisplayLabel(instance))} - ${escapeHtml(instance.envFile)} - ${escapeHtml(runtime)}</span></span>
       ${status}
     </button>
   `;

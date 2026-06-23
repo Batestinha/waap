@@ -253,7 +253,7 @@ export const CHAT_ARCHIVE_CONTROL_PATHS = [
 
 export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'NODE_ENV', description: 'Node runtime mode used during container bootstrap.', order: 10, schema: { type: 'enum', enum: enumOptions(['development', 'test', 'production']) }, ui: { widget: 'segmented' }, defaultValue: 'development' }),
-  bootstrap({ key: 'DATABASE_URL', description: 'Postgres connection URL required before the DB config model can load.', order: 20, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
+  bootstrap({ key: 'DATABASE_URL', label: 'POSTGRES_URL', description: 'Postgres connection URL required before the DB config model can load.', order: 20, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'REDIS_URL', description: 'Redis connection URL for queues and job state.', order: 30, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'BOT_INTERNAL_ADMIN_TOKEN', description: 'Shared secret for internal runtime bridge actions.', order: 80, schema: { type: 'secret', format: 'token' }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'SECRET_PROVIDER', description: 'Secret resolver selected before DB-backed config is available.', order: 90, schema: { type: 'enum', enum: enumOptions(['local', 'vault']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
@@ -323,7 +323,7 @@ function bootstrapSection(key: string): string {
   if (key.startsWith('OPERATOR_CONSOLE_')) return 'Operator Console Settings';
   if (key.startsWith('VAULT_') || key.startsWith('SECRET_')) return 'Secret Resolution';
   if (key === 'DATABASE_URL' || key === 'REDIS_URL') return 'Database Settings';
-  return 'Service Runtime Bootstrap';
+  return 'App Bootstrap';
 }
 
 function bootstrapAffectedService(key: string): string {

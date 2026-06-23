@@ -74,8 +74,9 @@ const pluginScopeConfigBodySchema = pluginScopeBodySchema.extend({
 });
 
 const NAV_GROUPS = {
-  runtimeRecovery: { id: 'runtime-recovery', label: 'Runtime & Recovery', order: 20 },
-  policyGovernance: { id: 'policy-governance', label: 'Policy & Governance', order: 30 },
+  platformSettings: { id: 'platform-settings', label: 'Platform Settings', order: 20 },
+  botSettings: { id: 'bot-settings', label: 'Bot Settings', order: 30 },
+  policyGovernance: { id: 'policy-governance', label: 'Policy & Governance', order: 35 },
   plugins: { id: 'plugins', label: 'Plugins', order: 40 },
   operationsData: { id: 'operations-data', label: 'Operations & Data', order: 50 }
 } satisfies Record<string, OperatorConsoleNavGroup>;
@@ -83,10 +84,8 @@ const NAV_GROUPS = {
 export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
   return [
     overviewModule(),
-    bootstrapRecoveryModule(),
-    tailscaleAccessModule(),
-    botProfilesModule(),
-    whatsappConnectionModule(),
+    platformSettingsModule(),
+    waAccountsBotProfilesModule(),
     groupsScopesModule(),
     accessPermissionsModule(),
     pluginsModule(),
@@ -95,30 +94,19 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
   ];
 }
 
-function tailscaleAccessModule(): OperatorConsoleModule {
-  return {
-    manifest: {
-      id: 'tailscale-access',
-      title: 'Tailscale Access',
-      description: 'One-click private tailnet access to the operator console through a managed Docker Compose sidecar.',
-      navOrder: 25,
-      permissions: ['operator_console.read', 'bot.runtime.manage'],
-      pages: [{
-        id: 'tailscale-access',
-        title: 'Tailscale Access',
-        navLabel: 'Tailscale Access',
-        description: 'One-click private tailnet access to the operator console through a managed Docker Compose sidecar.',
-        path: '#tailscale-access',
-        apiPath: '/api/v1/tailscale-access',
-        renderer: 'tailscaleAccess',
-        order: 25,
-        navGroup: NAV_GROUPS.runtimeRecovery,
-        mutation: 'durable',
-        dangerous: true,
-        permission: 'bot.runtime.manage'
-      }]
-    },
-    registerRoutes(server, deps) {
+function platformSettingsModule(): OperatorConsoleModule {
+  return dataModule({
+    id: 'platform-settings',
+    title: 'Platform Settings',
+    description: 'Operator console, private remote access, secret resolution, app bootstrap, and database bootstrap settings.',
+    navOrder: 20,
+    apiPath: '/api/v1/operator-console/controls',
+    renderer: 'platformSettings',
+    navGroup: NAV_GROUPS.platformSettings,
+    permissions: ['operator_console.read', 'bot.runtime.manage'],
+    register(server, deps) {
+      server.get('/api/v1/remote-access', async () => deps.profiles.remoteAccessSettings());
+      server.post('/api/v1/remote-access', async (request) => deps.profiles.saveRemoteAccessSettings(request.body));
       server.get('/api/v1/tailscale-access', async () => deps.tailscale.state());
       server.post('/api/v1/tailscale-access/connect', async () => deps.tailscale.connect());
       server.post('/api/v1/tailscale-access/disconnect', async () => deps.tailscale.disconnect());
@@ -126,23 +114,6 @@ function tailscaleAccessModule(): OperatorConsoleModule {
         const body = tailscaleStartOnBootSchema.parse(request.body ?? {});
         return deps.tailscale.setStartOnBoot(body.enabled);
       });
-    }
-  };
-}
-
-function bootstrapRecoveryModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'bootstrap-recovery',
-    title: 'Bootstrap & Recovery',
-    description: 'Minimal Compose bootstrap, recovery console access, secrets, and env-backed startup controls.',
-    navOrder: 20,
-    apiPath: '/api/v1/operator-console/controls',
-    renderer: 'bootstrapRecovery',
-    navGroup: NAV_GROUPS.runtimeRecovery,
-    permissions: ['operator_console.read', 'bot.runtime.manage'],
-    register(server, deps) {
-      server.get('/api/v1/remote-access', async () => deps.profiles.remoteAccessSettings());
-      server.post('/api/v1/remote-access', async (request) => deps.profiles.saveRemoteAccessSettings(request.body));
     }
   });
 }
@@ -165,7 +136,7 @@ function containerRuntimeModule(): OperatorConsoleModule {
         apiPath: '/api/v1/container-runtime',
         renderer: 'containerRuntime',
         order: 30,
-        navGroup: NAV_GROUPS.runtimeRecovery,
+        navGroup: NAV_GROUPS.platformSettings,
         mutation: 'durable',
         dangerous: true,
         permission: 'bot.runtime.manage'
@@ -207,16 +178,24 @@ function containerRuntimeModule(): OperatorConsoleModule {
   };
 }
 
-function botProfilesModule(): OperatorConsoleModule {
+function waAccountsBotProfilesModule(): OperatorConsoleModule {
   return dataModule({
-    id: 'bot-profiles',
-    title: 'Bot Profiles',
-    description: 'Configure bot profiles, display names, account grouping, and per-profile runtime settings.',
+    id: 'wa-accounts-bot-profiles',
+    title: 'WA Accounts & Bot Profiles',
+    description: 'Pair WhatsApp accounts to bot accounts, manage bot profile lifecycle, and configure per-profile runtime settings.',
     navOrder: 35,
     apiPath: '/api/v1/profiles',
-    renderer: 'profiles',
-    navGroup: NAV_GROUPS.runtimeRecovery,
+    renderer: 'waAccountsBotProfiles',
+    navGroup: NAV_GROUPS.botSettings,
     permissions: ['operator_console.read', 'bot.runtime.manage'],
+    actions: [
+      ...operatorConsoleActionsForDomain('container-runtime').filter((action) =>
+        action.id === 'compose.bot.start' ||
+        action.id === 'compose.bot.stop' ||
+        action.id === 'compose.bot.restart'
+      ),
+      ...operatorConsoleActionsForDomain('whatsapp-connection')
+    ],
     register(server, deps) {
       server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
       server.post('/api/v1/profiles', async (request) => {
@@ -252,49 +231,11 @@ function botProfilesModule(): OperatorConsoleModule {
         const { envFile } = envFileParamsSchema.parse(request.params);
         return deps.profiles.saveProfileNames(decodeURIComponent(envFile), profileNamesBodySchema.parse(request.body ?? {}));
       });
-    }
-  });
-}
-
-function runtimeBridgeModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'runtime-bridge',
-    title: 'Runtime Bridge',
-    description: 'Bot health reachability, internal admin token state, and live WhatsApp action availability.',
-    navOrder: 40,
-    apiPath: '/api/v1/runtime-bridge',
-    renderer: 'runtimeBridge',
-    navGroup: NAV_GROUPS.runtimeRecovery,
-    permissions: ['operator_console.read', 'bot.runtime.manage'],
-    register(server, deps) {
       server.get('/api/v1/runtime-bridge', async () => deps.profiles.runtimeBridgeStatus());
       server.get('/api/v1/profiles/:envFile/runtime-bridge', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
         return deps.profiles.runtimeBridgeStatus(decodeURIComponent(envFile));
       });
-    }
-  });
-}
-
-function whatsappConnectionModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'whatsapp-connection',
-    title: 'Bot Accounts',
-    description: 'WhatsApp bot accounts, runtime auth, pairing, and Chromium controls for the bot service.',
-    navOrder: 50,
-    apiPath: '/api/v1/whatsapp-connection',
-    renderer: 'whatsappConnection',
-    navGroup: NAV_GROUPS.runtimeRecovery,
-    permissions: ['operator_console.read', 'bot.runtime.manage'],
-    actions: [
-      ...operatorConsoleActionsForDomain('container-runtime').filter((action) =>
-        action.id === 'compose.bot.start' ||
-        action.id === 'compose.bot.stop' ||
-        action.id === 'compose.bot.restart'
-      ),
-      ...operatorConsoleActionsForDomain('whatsapp-connection')
-    ],
-    register(server, deps) {
       server.get('/api/v1/whatsapp-connection', async () => deps.profiles.whatsappConnectionStatus());
       server.get('/api/v1/profiles/:envFile/whatsapp-connection', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
@@ -327,7 +268,7 @@ function groupsScopesModule(): OperatorConsoleModule {
     navOrder: 70,
     apiPath: '/api/v1/groups',
     renderer: 'groupsScopes',
-    navGroup: NAV_GROUPS.policyGovernance,
+    navGroup: NAV_GROUPS.botSettings,
     permissions: ['operator_console.read'],
     actions: [
       ...operatorConsoleActionsForDomain('groups'),
@@ -355,7 +296,7 @@ function accessPermissionsModule(): OperatorConsoleModule {
     navOrder: 80,
     apiPath: '/api/v1/permissions',
     renderer: 'permissions',
-    navGroup: NAV_GROUPS.policyGovernance,
+    navGroup: NAV_GROUPS.botSettings,
     permissions: ['operator_console.read', 'permission.inspect'],
     actions: operatorConsoleActionsForDomain('permissions'),
     register(server, deps) {
@@ -660,27 +601,27 @@ function pluginsModule(): OperatorConsoleModule {
       pages: [
         {
           id: 'plugin-catalog',
-          title: 'Plugin Catalog',
-          navLabel: 'Plugin Catalog',
+          title: 'WABS',
+          navLabel: 'WABS',
           description: 'Discover, inspect, install, update, and manage plugin registry sources.',
           path: '#plugin-catalog',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',
           order: 90,
-          navGroup: NAV_GROUPS.plugins,
+          navGroup: NAV_GROUPS.botSettings,
           mutation: 'durable',
           permission: 'plugin.inspect'
         },
         {
           id: 'plugin-management',
-          title: 'Plugin Management',
-          navLabel: 'Plugin Management',
+          title: 'Downloaded Plugins',
+          navLabel: 'Downloaded Plugins',
           description: 'Manage installed plugin packages, scope enablement, and per-plugin configuration.',
           path: '#plugin-management',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginManagement',
           order: 91,
-          navGroup: NAV_GROUPS.plugins,
+          navGroup: NAV_GROUPS.botSettings,
           mutation: 'durable',
           dangerous: true,
           permission: 'plugin.inspect'
