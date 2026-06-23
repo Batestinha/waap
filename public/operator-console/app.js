@@ -476,7 +476,8 @@ function whatsappConnectionStatusPanel(connection) {
         ${connection.runtimeStatusError ? `<pre class="compact-pre">${escapeHtml(connection.runtimeStatusError.message)}</pre>` : ''}
         <div class="actions">
           <button type="button" data-whatsapp-action="refresh">Refresh</button>
-          <button type="button" data-whatsapp-action="compose.bot.start" class="primary">Start bot</button>
+          <button type="button" data-whatsapp-action="start-pairing" data-bot-running="${bot.running ? 'true' : 'false'}" class="primary">Start pairing</button>
+          <button type="button" data-whatsapp-action="compose.bot.start">Start bot</button>
           <button type="button" data-whatsapp-action="compose.bot.restart">Restart bot</button>
         </div>
       </div>
@@ -506,20 +507,28 @@ function wireWhatsAppConnectionActions() {
         await renderWhatsAppConnection();
         return;
       }
+      if (actionId === 'start-pairing') {
+        const lifecycleAction = button.dataset.botRunning === 'true'
+          ? 'compose.bot.restart'
+          : 'compose.bot.start';
+        await runWhatsAppConnectionAction(button, lifecycleAction, { toastLabel: 'Start pairing' });
+        return;
+      }
       await runWhatsAppConnectionAction(button, actionId);
     });
   }
 }
 
-async function runWhatsAppConnectionAction(button, actionId) {
+async function runWhatsAppConnectionAction(button, actionId, options = {}) {
   const action = catalogCache?.actions?.find((candidate) => candidate.id === actionId);
   if (!action) return;
-  if (action.dangerous && !confirm(`Run ${action.label}?`)) return;
+  const label = options.toastLabel || action.label;
+  if (action.dangerous && !confirm(`Run ${label}?`)) return;
   button.disabled = true;
   try {
     const body = action.dangerous ? { confirm: true } : {};
     await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, { method: 'POST', body });
-    toast(`${action.label} requested.`);
+    toast(`${label} requested.`);
     await delay(1200);
     await renderWhatsAppConnection();
   } catch (error) {

@@ -324,6 +324,8 @@ describe('operator console', () => {
 
     expect(app).toContain('/api/v1/whatsapp-connection');
     expect(app).toContain('One-time pairing code');
+    expect(app).toContain('data-whatsapp-action="start-pairing"');
+    expect(app).toContain('Start pairing');
     expect(app).toContain('data-whatsapp-action="compose.bot.start"');
     expect(app).toContain('data-whatsapp-action="compose.bot.restart"');
     expect(app).toContain('function pairingCodeBlock');
