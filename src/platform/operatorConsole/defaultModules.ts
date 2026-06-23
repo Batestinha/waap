@@ -85,19 +85,13 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     overviewModule(),
     bootstrapRecoveryModule(),
     tailscaleAccessModule(),
-    containerRuntimeModule(),
     botProfilesModule(),
-    runtimeBridgeModule(),
     whatsappConnectionModule(),
-    runtimePolicyModule(),
     groupsScopesModule(),
     accessPermissionsModule(),
     pluginsModule(),
     languageModule(),
-    auditOpsModule(),
-    chatArchiveModule(),
-    commandParityModule(),
-    advancedCatalogModule()
+    chatArchiveModule()
   ];
 }
 
@@ -224,6 +218,36 @@ function botProfilesModule(): OperatorConsoleModule {
     navGroup: NAV_GROUPS.runtimeRecovery,
     permissions: ['operator_console.read', 'bot.runtime.manage'],
     register(server, deps) {
+      server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
+      server.post('/api/v1/profiles', async (request) => {
+        await deps.profiles.createProfile(request.body);
+        return deps.profiles.launcherState();
+      });
+      server.get('/api/v1/profiles/:envFile', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        return deps.profiles.profileState(decodeURIComponent(envFile));
+      });
+      server.post('/api/v1/profiles/:envFile/settings', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        await deps.profiles.saveSettings(decodeURIComponent(envFile), request.body);
+        return deps.profiles.profileState(decodeURIComponent(envFile));
+      });
+      server.post('/api/v1/profiles/:envFile/start', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        const body = profileActionBodySchema.parse(request.body ?? {});
+        await deps.profiles.startBot(decodeURIComponent(envFile), body.settings);
+        return deps.profiles.profileState(decodeURIComponent(envFile));
+      });
+      server.post('/api/v1/profiles/:envFile/stop', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        await deps.profiles.stopBot(decodeURIComponent(envFile));
+        return deps.profiles.profileState(decodeURIComponent(envFile));
+      });
+      server.get('/api/v1/profiles/:envFile/logs', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        const state = await deps.profiles.profileState(decodeURIComponent(envFile));
+        return { envFile: state.envFile, logs: state.logs, logPath: state.logPath };
+      });
       server.patch('/api/v1/profiles/:envFile/names', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
         return deps.profiles.saveProfileNames(decodeURIComponent(envFile), profileNamesBodySchema.parse(request.body ?? {}));

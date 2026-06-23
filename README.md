@@ -80,7 +80,7 @@ The operator console is started by Compose:
 docker compose up operator-console
 ```
 
-The operator console opens at `http://localhost:3100/` by default and is organized into explicit side-panel sections: Runtime & Recovery, Policy & Governance, Plugins, and Operations & Data. Plugin Catalog owns discovery, registry sources, install/update, and package acquisition. Plugin Management lists installed plugins and links to per-plugin management subpages for package operations, scope enablement, safety review, and configuration. Docker Compose lifecycle actions belong in Container Runtime. Bot-admin/domain operations belong in their domain pages or Command Parity. The generic action/catalog views are advanced fallbacks, not the primary workflow.
+The operator console opens at `http://localhost:3100/` by default and is organized into explicit side-panel sections: Runtime & Recovery, Policy & Governance, Plugins, and Operations & Data. Plugin Catalog owns discovery, registry sources, install/update, and package acquisition. Plugin Management lists installed plugins and links to per-plugin management subpages for package operations, scope enablement, safety review, and configuration. Bot profile lifecycle controls live with the bot profile and bot-account pages. Bot-admin/domain operations belong in their domain pages.
 
 `OPERATOR_CONSOLE_PORT` and `OPERATOR_CONSOLE_HOST` may be set in `.env`, the container environment, or Bootstrap & Recovery, so multiple local Compose projects can run side by side when each profile has distinct published ports and `APP_PORT`. The old `PANEL_*` names are no longer read.
 
@@ -205,7 +205,7 @@ Commands are classified by two independent concepts:
 
 Bot administration commands are private-chat oriented and require a bot-admin access plane unless explicitly marked as system onboarding. Group operation commands are group-chat oriented, require a managed group scope, and require either group-member or group-admin access depending on the action.
 
-Commands are for bot-admin and domain operations. They are not the host bootstrap or container lifecycle surface; Docker lifecycle actions belong to the operator console's Container Runtime plane.
+Commands are for bot-admin and domain operations. They are not the host bootstrap or container lifecycle surface.
 
 Interaction profiles are named clearly in code, such as `private_same_chat`, `group_same_chat`, `group_private_continuation`, and `group_ack_private_continuation`. Plugins can use these profiles for group-to-private workflows while retaining the original group scope.
 

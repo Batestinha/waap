@@ -70,13 +70,13 @@ Legacy host Node process start/stop and PID-file-centered lifecycle are not supp
 
 ## Operator Console Planes
 
-The operator console is a Docker Compose deployment cockpit, DB-backed configuration editor, runtime bridge monitor, and bot-admin/domain console:
+The operator console is a DB-backed configuration editor, bot profile control surface, and bot-admin/domain console:
 
 - Bootstrap & Recovery: `.env.docker.example` / `.env` startup values only.
-- Container Runtime: Compose services, lifecycle actions, migrations, logs, image/build status, and named volumes.
-- Runtime Bridge: `APP_BASE_URL`, bot `/health`, internal admin token state, and live WhatsApp action availability.
-- WhatsApp Connection and Runtime Policy: DB-backed `BotProfileConfig`, `RuntimeSetting`, and `BotSetting`.
-- Groups & Scopes, Access & Permissions, Plugins, Language, Audit & Ops, Chat Archive, and Command Parity: domain operations backed by database state and bot-admin commands.
+- Bot Profiles: profile env files, display names, startup policy, and bot lifecycle controls.
+- Bot Accounts: WhatsApp account connection, runtime auth, pairing, and bot service controls.
+- Chat Archive: DB-backed chat archive policy and archived message search.
+- Groups & Scopes, Access & Permissions, Plugins, and Language: domain operations backed by database state and bot-admin commands.
 
 Normal mutable configuration lives in the database. `.env.docker.example` is bootstrap/recovery only.
 

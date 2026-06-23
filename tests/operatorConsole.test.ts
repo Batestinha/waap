@@ -81,32 +81,30 @@ describe('operator console', () => {
     const manifest = registry.manifest(config);
 
     expect(manifest.remote.mode).toBe('local');
-    expect(manifest.modules.map((module) => module.id)).toContain('container-runtime');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'overview',
       'bootstrap-recovery',
       'tailscale-access',
-      'container-runtime',
       'bot-profiles',
-      'runtime-bridge',
       'whatsapp-connection',
-      'runtime-policy',
       'groups-scopes',
       'access-permissions',
       'plugin-catalog',
       'plugin-management',
       'language',
+      'chat-archive'
+    ]);
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toEqual(expect.arrayContaining([
+      'container-runtime',
+      'runtime-bridge',
+      'runtime-policy',
       'audit-ops',
-      'chat-archive',
       'command-parity',
       'advanced-catalog'
-    ]);
+    ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
       apiPath: '/api/v1/plugin-store',
       navGroup: { label: 'Plugins' }
-    });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'runtime-policy')).toMatchObject({
-      navGroup: { label: 'Policy & Governance' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'tailscale-access')).toMatchObject({
       apiPath: '/api/v1/tailscale-access',
@@ -167,9 +165,10 @@ describe('operator console', () => {
     expect(response.json()).toMatchObject({
       product: { name: 'WA Bot Operator Console' },
       modules: expect.arrayContaining([
-        expect.objectContaining({ id: 'container-runtime' })
+        expect.objectContaining({ id: 'bot-profiles' })
       ])
     });
+    expect(response.json().modules.map((module: { id: string }) => module.id)).not.toContain('container-runtime');
   });
 
   it('serves the control catalog and search API', async () => {
