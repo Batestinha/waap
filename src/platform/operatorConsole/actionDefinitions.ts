@@ -134,6 +134,18 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented'
   }),
   action({
+    id: 'whatsapp.session.unpair',
+    title: 'Unpair WhatsApp',
+    description: 'Log out the linked WhatsApp Web session and clear the bot-instance binding.',
+    domain: 'whatsapp-connection',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
     id: 'group.leave',
     title: 'Mark group left',
     description: 'Mark a group as left in persisted management state.',

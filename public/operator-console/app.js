@@ -517,7 +517,8 @@ function whatsappConnectionStatusPanel(connection) {
         ${connection.runtimeStatusError ? `<pre class="compact-pre">${escapeHtml(connection.runtimeStatusError.message)}</pre>` : ''}
         <div class="actions">
           <button type="button" data-whatsapp-action="refresh">Refresh</button>
-          <button type="button" data-whatsapp-action="start-pairing" data-bot-running="${bot.running ? 'true' : 'false'}" class="primary">Start pairing</button>
+          <button type="button" data-whatsapp-action="start-pairing" data-bot-running="${bot.running ? 'true' : 'false'}" data-runtime-state="${escapeAttr(runtime?.state || '')}" class="primary">Start pairing</button>
+          <button type="button" data-whatsapp-action="whatsapp.session.unpair" class="danger">Unpair</button>
           <button type="button" data-whatsapp-action="compose.bot.start">Start bot</button>
           <button type="button" data-whatsapp-action="compose.bot.restart">Restart bot</button>
         </div>
@@ -590,9 +591,12 @@ function wireWhatsAppConnectionActions(root = nodes.content) {
         return;
       }
       if (actionId === 'start-pairing') {
-        const lifecycleAction = button.dataset.botRunning === 'true'
-          ? 'whatsapp.pairing.request'
-          : 'compose.bot.start';
+        const runtimeState = button.dataset.runtimeState || '';
+        const lifecycleAction = button.dataset.botRunning !== 'true'
+          ? 'compose.bot.start'
+          : ['disconnected', 'failed'].includes(runtimeState)
+            ? 'compose.bot.restart'
+            : 'whatsapp.pairing.request';
         await runWhatsAppConnectionAction(button, lifecycleAction, { toastLabel: 'Start pairing' });
         return;
       }

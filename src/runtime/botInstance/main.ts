@@ -255,7 +255,17 @@ async function main(): Promise<void> {
       accounts: accountManager,
       owners: ownerManager,
       i18n,
-      transport
+      transport,
+      markWhatsappUnpaired: () => {
+        currentBotWid = undefined;
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'disconnected';
+        runtimeStatus.lastDisconnectedAt = new Date().toISOString();
+        runtimeStatus.lastError = 'Unpaired by operator';
+        delete runtimeStatus.botWid;
+        delete runtimeStatus.pairingCode;
+        delete runtimeStatus.qrCode;
+      }
     })
   });
 
@@ -824,6 +834,7 @@ function createRuntimeAdminActions(input: {
   owners: OwnerManager;
   i18n: I18nService;
   transport: TransportAdapter;
+  markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
   const whatsappRegistrationOtp = new WhatsappRegistrationOtpService();
   return {
@@ -850,6 +861,15 @@ function createRuntimeAdminActions(input: {
           }
           await input.transport.requestPairingCode();
           return { requested: true };
+        case 'whatsapp.session.unpair': {
+          if (!input.transport.unpair) {
+            throw httpError(501, 'Current transport does not support WhatsApp unpair.');
+          }
+          await input.transport.unpair();
+          const previousWid = await input.owners.clearBotBinding(OPERATOR_CONSOLE_ACTOR_WID);
+          input.markWhatsappUnpaired();
+          return { unpaired: true, previousWid };
+        }
         case 'piwigo.whatsappRegistrationOtp.start':
           return whatsappRegistrationOtp.start(
             runtimeActionSchemas.whatsappRegistrationOtpStart.parse(body),

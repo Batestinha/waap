@@ -281,6 +281,33 @@ describe('OwnerManager owner onboarding gate', () => {
       })
     ]);
   });
+
+  it('clears the bot instance binding when unpairing', async () => {
+    const fixture = createBotReadyFixture({
+      config: { ENABLE_WHATSAPP_RUNTIME: true },
+      botInstance: {
+        id: 'test-bot',
+        boundWid: '351920121402@c.us',
+        createdAt: NOW,
+        firstSeenAt: NOW,
+        lastReadyAt: NOW
+      }
+    });
+
+    await expect(fixture.manager.clearBotBinding('operator-console@system')).resolves.toBe('351920121402@c.us');
+
+    expect(fixture.botInstances[0]?.boundWid).toBeNull();
+    expect(fixture.auditRecords).toEqual([
+      expect.objectContaining({
+        action: 'owner.unbound',
+        targetJson: { previousWid: '351920121402@c.us' },
+        metadataJson: {
+          botInstanceId: 'test-bot',
+          actorWid: 'operator-console@system'
+        }
+      })
+    ]);
+  });
 });
 
 function createOwnerManagerFixture() {

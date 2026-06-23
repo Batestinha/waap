@@ -34,6 +34,7 @@ import type {
 type WhatsappClientLike = {
   initialize(): Promise<void>;
   destroy(): Promise<void>;
+  logout?(): Promise<void>;
   on(event: string, listener: (...args: any[]) => void): void;
   requestPairingCode?(phoneNumber: string, showNotification?: boolean, intervalMs?: number): Promise<string>;
   sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
@@ -329,6 +330,15 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async stop(): Promise<void> {
     await this.client?.destroy();
+    this.client = undefined;
+  }
+
+  async unpair(): Promise<void> {
+    const client = this.requireClient();
+    if (!client.logout) {
+      throw new Error('Installed whatsapp-web.js version does not expose logout.');
+    }
+    await client.logout();
     this.client = undefined;
   }
 

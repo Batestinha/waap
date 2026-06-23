@@ -144,6 +144,27 @@ export class OwnerManager {
     return instance?.boundWid ?? null;
   }
 
+  async clearBotBinding(actorWid?: string): Promise<string | null> {
+    const existing = await this.db.botInstance.findUnique({ where: { id: this.config.BOT_INSTANCE_ID } });
+    if (!existing?.boundWid) {
+      return null;
+    }
+    const previousWid = existing.boundWid;
+    await this.db.botInstance.update({
+      where: { id: existing.id },
+      data: { boundWid: null }
+    });
+    await this.audit.record({
+      action: 'owner.unbound',
+      targetJson: { previousWid },
+      metadataJson: {
+        botInstanceId: this.config.BOT_INSTANCE_ID,
+        ...(actorWid ? { actorWid } : {})
+      }
+    });
+    return previousWid;
+  }
+
   async assertBoundOwner(actor: ActorIdentityRef): Promise<void> {
     const ownerWid = await this.getOwnerWid();
     if (!ownerWid || !(await this.identityResolver.matches(actor, ownerWid))) {

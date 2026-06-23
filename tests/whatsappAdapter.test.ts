@@ -145,6 +145,16 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('logs out the WhatsApp client when unpairing', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await adapter.unpair();
+
+    expect(fake.client.logoutCalls).toBe(1);
+  });
+
   it('removes stale Chromium profile locks and retries local auth startup once', async () => {
     const authDir = await mkdtemp(join(tmpdir(), 'wa-auth-'));
     const profileDir = join(authDir, 'session-retry-bot');
@@ -560,6 +570,7 @@ class FakeWhatsappClient {
   readonly info = { wid: { _serialized: 'owner@c.us' } };
   initializeCalls = 0;
   destroyCalls = 0;
+  logoutCalls = 0;
   initializeError: Error | undefined;
   requestPairingCodeError: Error | undefined;
   requestPairingCodeResult = 'ABCD1234';
@@ -594,6 +605,10 @@ class FakeWhatsappClient {
 
   async destroy(): Promise<void> {
     this.destroyCalls += 1;
+  }
+
+  async logout(): Promise<void> {
+    this.logoutCalls += 1;
   }
 
   async requestPairingCode(phoneNumber: string, showNotification?: boolean, intervalMs?: number): Promise<string> {

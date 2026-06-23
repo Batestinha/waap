@@ -114,7 +114,8 @@ describe('operator console', () => {
       renderer: 'whatsappConnection'
     });
     expect(manifest.modules.find((module) => module.id === 'whatsapp-connection')?.actions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'whatsapp.pairing.request' })
+      expect.objectContaining({ id: 'whatsapp.pairing.request' }),
+      expect.objectContaining({ id: 'whatsapp.session.unpair', dangerous: true })
     ]));
     const groupActions = manifest.modules.find((module) => module.id === 'groups-scopes')?.actions ?? [];
     expect(groupActions).toEqual(expect.arrayContaining([
@@ -339,9 +340,13 @@ describe('operator console', () => {
     expect(app).toContain('One-time pairing code');
     expect(app).toContain('data-whatsapp-action="start-pairing"');
     expect(app).toContain('Start pairing');
+    expect(app).toContain('data-runtime-state');
     expect(app).toContain('data-whatsapp-action="compose.bot.start"');
     expect(app).toContain('data-whatsapp-action="compose.bot.restart"');
     expect(app).toContain('whatsapp.pairing.request');
+    expect(app).toContain('data-whatsapp-action="whatsapp.session.unpair"');
+    expect(app).toContain("['disconnected', 'failed'].includes(runtimeState)");
+    expect(app).toContain('Unpair');
     expect(app).toContain('runtime?.lastError');
     expect(app).toContain('function pairingCodeBlock');
     expect(app).toContain('function qrCodeBlock');
