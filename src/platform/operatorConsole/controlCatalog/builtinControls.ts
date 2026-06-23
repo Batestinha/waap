@@ -63,7 +63,7 @@ function botProfile(input: {
     description: input.description,
     plane: 'db-bot-profile-config',
     domain: input.domain ?? 'whatsapp-connection',
-    section: input.section ?? 'WhatsApp Connection',
+    section: input.section ?? 'Bot Accounts',
     order: input.order,
     storage: { kind: 'bot-profile-config', key: input.key },
     schema: input.schema,
@@ -169,11 +169,6 @@ export const BOOTSTRAP_ENV_KEYS = [
   'NODE_ENV',
   'DATABASE_URL',
   'REDIS_URL',
-  'BOT_ACCOUNT_ID',
-  'BOT_PROFILE_ID',
-  'APP_HOST',
-  'APP_PORT',
-  'APP_BASE_URL',
   'BOT_INTERNAL_ADMIN_TOKEN',
   'SECRET_PROVIDER',
   'SECRET_ENCRYPTION_KEY',
@@ -191,7 +186,6 @@ export const BOOTSTRAP_ENV_KEYS = [
   'OPERATOR_CONSOLE_ALLOW_BROAD_BIND',
   'OPERATOR_CONSOLE_OPEN_BROWSER',
   'OPERATOR_CONSOLE_BROWSER',
-  'BOT_PROFILE_LOG_PATH',
   'LOG_LEVEL'
 ] as const;
 
@@ -234,11 +228,6 @@ export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'NODE_ENV', description: 'Node runtime mode used during container bootstrap.', order: 10, schema: { type: 'enum', enum: enumOptions(['development', 'test', 'production']) }, ui: { widget: 'segmented' }, defaultValue: 'development' }),
   bootstrap({ key: 'DATABASE_URL', description: 'Postgres connection URL required before the DB config model can load.', order: 20, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'REDIS_URL', description: 'Redis connection URL for queues and job state.', order: 30, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
-  bootstrap({ key: 'BOT_ACCOUNT_ID', description: 'Selected WhatsApp bot account that owns the runtime session binding.', order: 35, schema: { type: 'string', required: true }, ui: { widget: 'text' }, defaultValue: 'docker-local' }),
-  bootstrap({ key: 'BOT_PROFILE_ID', description: 'Selected bot profile row used by the bot and operator console.', order: 40, schema: { type: 'string', required: true }, ui: { widget: 'text' }, defaultValue: 'docker-local' }),
-  bootstrap({ key: 'APP_HOST', description: 'Bind address inside the bot container; host exposure is controlled by Compose ports.', order: 50, schema: { type: 'string' }, ui: { widget: 'text' }, defaultValue: '0.0.0.0' }),
-  bootstrap({ key: 'APP_PORT', description: 'Bot HTTP port inside the container and published by Compose.', order: 60, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, ui: { widget: 'port' }, defaultValue: 3000 }),
-  bootstrap({ key: 'APP_BASE_URL', description: 'URL the operator console uses for bot health and runtime bridge actions.', order: 70, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: 'http://bot:3000' }),
   bootstrap({ key: 'BOT_INTERNAL_ADMIN_TOKEN', description: 'Shared secret for internal runtime bridge actions.', order: 80, schema: { type: 'secret', format: 'token' }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'SECRET_PROVIDER', description: 'Secret resolver selected before DB-backed config is available.', order: 90, schema: { type: 'enum', enum: enumOptions(['local', 'vault']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
   bootstrap({ key: 'SECRET_ENCRYPTION_KEY', description: 'Local secret encryption key.', order: 100, schema: { type: 'secret', min: 16 }, ui: { widget: 'secret' }, sensitive: true }),
@@ -256,7 +245,6 @@ export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'OPERATOR_CONSOLE_ALLOW_BROAD_BIND', description: 'Permit 0.0.0.0 container binding. Host published port should still remain private.', order: 220, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
   bootstrap({ key: 'OPERATOR_CONSOLE_OPEN_BROWSER', description: 'Open a browser from launcher wrappers when supported.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
   bootstrap({ key: 'OPERATOR_CONSOLE_BROWSER', description: 'Browser command used by launcher wrappers.', order: 250, schema: { type: 'string' }, ui: { widget: 'text' } }),
-  bootstrap({ key: 'BOT_PROFILE_LOG_PATH', description: 'Optional bot-profile log path override for recovery diagnostics.', order: 260, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' } }),
   bootstrap({ key: 'LOG_LEVEL', description: 'Platform log level.', order: 270, schema: { type: 'enum', enum: enumOptions(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']) }, ui: { widget: 'select' }, defaultValue: 'info' }),
 
   botProfile({ key: 'ENABLE_WHATSAPP_RUNTIME', description: 'Enable the live WhatsApp adapter in the bot container.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),

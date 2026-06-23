@@ -376,7 +376,7 @@ async function renderWhatsAppConnection() {
     ${panel('Bot Accounts', `<div class="instance-list">${profiles.profiles.map(whatsappProfileButton).join('')}</div>`)}
     ${active ? panel(`Manage ${escapeHtml(accountDisplayLabel(active))}`, accountNameForm(active)) : ''}
     <div id="whatsappConnectionStatusHost">${whatsappConnectionStatusPanel(connection)}</div>
-    ${active ? panel('WhatsApp Connection Settings', whatsappConnectionSettingsForm(active)) : ''}
+    ${active ? panel('Bot Account Connection Settings', whatsappConnectionSettingsForm(active)) : ''}
   `;
   for (const row of nodes.content.querySelectorAll('[data-whatsapp-env-file]')) {
     row.addEventListener('click', () => {
