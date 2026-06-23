@@ -594,6 +594,12 @@ async function main(): Promise<void> {
         };
         delete runtimeStatus.lastError;
       },
+      onPairingCodeError: async (message) => {
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'starting';
+        runtimeStatus.lastError = `Pairing code request failed: ${message}`;
+        delete runtimeStatus.pairingCode;
+      },
       onReady: async (botWid) => {
         currentBotWid = botWid;
         runtimeStatus.whatsappReady = true;
@@ -815,6 +821,12 @@ function createRuntimeAdminActions(input: {
           return { text: await input.groups.health(runtimeActionSchemas.groupChat.parse(body).chatId, input.transport) };
         case 'account.refreshContacts':
           return { count: await input.accounts.refreshContacts(input.transport) };
+        case 'whatsapp.pairing.request':
+          if (!input.transport.requestPairingCode) {
+            throw httpError(501, 'Current transport does not support pairing-code requests.');
+          }
+          await input.transport.requestPairingCode();
+          return { requested: true };
         case 'piwigo.whatsappRegistrationOtp.start':
           return whatsappRegistrationOtp.start(
             runtimeActionSchemas.whatsappRegistrationOtpStart.parse(body),

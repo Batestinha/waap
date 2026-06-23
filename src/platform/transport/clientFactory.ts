@@ -16,18 +16,6 @@ export function createWhatsappClient(config: AppConfig): unknown {
     puppeteer: createPuppeteerOptions(config)
   };
 
-  if (config.WA_LINK_METHOD === 'pairing_code') {
-    const phoneNumber = normalizePairingPhoneNumber(config.WA_PAIRING_PHONE_NUMBER);
-    if (!phoneNumber) {
-      throw new Error('WA_PAIRING_PHONE_NUMBER is required when WA_LINK_METHOD=pairing_code.');
-    }
-    clientOptions.pairWithPhoneNumber = {
-      phoneNumber,
-      showNotification: config.WA_PAIRING_CODE_SHOW_NOTIFICATION,
-      intervalMs: config.WA_PAIRING_CODE_INTERVAL_MS
-    };
-  }
-
   return new wwebjs.Client(clientOptions);
 }
 

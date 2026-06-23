@@ -113,6 +113,9 @@ describe('operator console', () => {
       apiPath: '/api/v1/whatsapp-connection',
       renderer: 'whatsappConnection'
     });
+    expect(manifest.modules.find((module) => module.id === 'whatsapp-connection')?.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'whatsapp.pairing.request' })
+    ]));
     const groupActions = manifest.modules.find((module) => module.id === 'groups-scopes')?.actions ?? [];
     expect(groupActions).toEqual(expect.arrayContaining([
       expect.objectContaining({
@@ -330,6 +333,8 @@ describe('operator console', () => {
     expect(app).toContain('Start pairing');
     expect(app).toContain('data-whatsapp-action="compose.bot.start"');
     expect(app).toContain('data-whatsapp-action="compose.bot.restart"');
+    expect(app).toContain('whatsapp.pairing.request');
+    expect(app).toContain('runtime?.lastError');
     expect(app).toContain('function pairingCodeBlock');
     expect(app).toContain('function waitForWhatsAppBridge');
     expect(app).toContain('Waiting for bot health');

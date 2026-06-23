@@ -461,6 +461,7 @@ function whatsappConnectionStatusPanel(connection) {
           ${statusPill(bridge.healthReachable ? 'HTTP reachable' : 'HTTP unavailable', bridge.healthReachable ? 'ok' : 'danger')}
         </div>
         ${pairingCodeBlock(runtime)}
+        ${runtime?.lastError ? `<p class="warning">${escapeHtml(runtime.lastError)}</p>` : ''}
         <dl class="detail-list">
           <div><dt>Phone</dt><dd>${escapeHtml(settings.waPairingPhoneNumber || 'not configured')}</dd></div>
           <div><dt>Received</dt><dd>${escapeHtml(formatDateTime(runtime?.pairingCode?.receivedAt))}</dd></div>
@@ -509,7 +510,7 @@ function wireWhatsAppConnectionActions() {
       }
       if (actionId === 'start-pairing') {
         const lifecycleAction = button.dataset.botRunning === 'true'
-          ? 'compose.bot.restart'
+          ? 'whatsapp.pairing.request'
           : 'compose.bot.start';
         await runWhatsAppConnectionAction(button, lifecycleAction, { toastLabel: 'Start pairing' });
         return;

@@ -186,6 +186,7 @@ export interface NormalizedParticipantChangeEvent {
 
 export interface TransportEventHandlers {
   onPairingCode?(code: string): Promise<void> | void;
+  onPairingCodeError?(message: string): Promise<void> | void;
   onReady?(botWid: string): Promise<void> | void;
   onDisconnected?(reason: string): Promise<void> | void;
   onMessage?(message: NormalizedMessage): Promise<void> | void;
@@ -196,6 +197,7 @@ export interface TransportEventHandlers {
 export interface TransportAdapter {
   start(handlers: TransportEventHandlers): Promise<void>;
   stop(): Promise<void>;
+  requestPairingCode?(): Promise<void>;
   sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult>;
   sendPoll(
     chatId: string,

@@ -11,7 +11,8 @@ const fake = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/platform/transport/clientFactory', () => ({
-  createWhatsappClient: () => fake.client
+  createWhatsappClient: () => fake.client,
+  normalizePairingPhoneNumber: (raw: string) => raw.replace(/\D/g, '')
 }));
 
 describe('WhatsappWebJsAdapter', () => {
@@ -48,6 +49,85 @@ describe('WhatsappWebJsAdapter', () => {
     await fake.client.emit('code', 'ABCD1234');
 
     expect(onPairingCode).toHaveBeenCalledWith('ABCD1234');
+  });
+
+  it('requests a configured pairing code after WhatsApp startup', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.pupPage = undefined;
+    fake.client.requestPairingCodeResult = 'ABCD1234';
+    const adapter = new WhatsappWebJsAdapter({
+      WA_LINK_METHOD: 'pairing_code',
+      WA_PAIRING_PHONE_NUMBER: '+351 912 345 678',
+      WA_PAIRING_CODE_SHOW_NOTIFICATION: false,
+      WA_PAIRING_CODE_INTERVAL_MS: 60000
+    } as AppConfig);
+    const onPairingCode = vi.fn();
+
+    await adapter.start({ onPairingCode });
+
+    expect(fake.client.requestPairingCodeCalls).toEqual([{
+      phoneNumber: '351912345678',
+      showNotification: false,
+      intervalMs: 60000
+    }]);
+    expect(onPairingCode).toHaveBeenCalledWith('ABCD1234');
+  });
+
+  it('reports pairing code request failures without rejecting startup', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.pupPage = undefined;
+    fake.client.requestPairingCodeError = new Error('pairing unavailable');
+    const adapter = new WhatsappWebJsAdapter({
+      WA_LINK_METHOD: 'pairing_code',
+      WA_PAIRING_PHONE_NUMBER: '+351 912 345 678',
+      WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
+      WA_PAIRING_CODE_INTERVAL_MS: 180000
+    } as AppConfig);
+    const onPairingCodeError = vi.fn();
+    const loggerWarn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+    try {
+      await expect(adapter.start({ onPairingCodeError })).resolves.toBeUndefined();
+
+      expect(onPairingCodeError).toHaveBeenCalledWith('pairing unavailable');
+      expect(loggerWarn).toHaveBeenCalledWith(
+        { error: expect.objectContaining({ message: 'pairing unavailable' }) },
+        'WhatsApp pairing code request failed'
+      );
+    } finally {
+      loggerWarn.mockRestore();
+    }
+  });
+
+  it('reports serialized page-side pairing rate limits', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.pupPage = {
+      evaluate: async <T>() => ({
+        ok: false,
+        error: {
+          typeText: 'rate-overlimit',
+          typeCode: 429
+        }
+      } as T)
+    };
+    const adapter = new WhatsappWebJsAdapter({
+      WA_LINK_METHOD: 'pairing_code',
+      WA_PAIRING_PHONE_NUMBER: '+351 912 345 678',
+      WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
+      WA_PAIRING_CODE_INTERVAL_MS: 180000
+    } as AppConfig);
+    const onPairingCodeError = vi.fn();
+    const loggerWarn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+    try {
+      await adapter.start({ onPairingCodeError });
+
+      expect(onPairingCodeError).toHaveBeenCalledWith(
+        'WhatsApp rejected pairing code request: rate-overlimit (429). Wait before trying again.'
+      );
+    } finally {
+      loggerWarn.mockRestore();
+    }
   });
 
   it('removes stale Chromium profile locks and retries local auth startup once', async () => {
@@ -461,10 +541,13 @@ class FakeWhatsappClient {
   readonly listeners = new Map<string, (...args: any[]) => unknown>();
   readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown> }> = [];
   readonly createGroupCalls: Array<{ title: string; participants: string[]; options?: Record<string, unknown> }> = [];
+  readonly requestPairingCodeCalls: Array<{ phoneNumber: string; showNotification: boolean | undefined; intervalMs: number | undefined }> = [];
   readonly info = { wid: { _serialized: 'owner@c.us' } };
   initializeCalls = 0;
   destroyCalls = 0;
   initializeError: Error | undefined;
+  requestPairingCodeError: Error | undefined;
+  requestPairingCodeResult = 'ABCD1234';
   createGroupResult: unknown = {
     title: 'Created Group',
     gid: { _serialized: 'created-group@g.us' },
@@ -472,7 +555,7 @@ class FakeWhatsappClient {
   };
   getContactByIdResult: unknown = { isMyContact: true };
   getChatByIdResult: unknown = { participants: [] };
-  readonly pupPage = {
+  pupPage: { evaluate<T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> } | undefined = {
     evaluate: async <T>(
       pageFunction: (...args: any[]) => T | Promise<T>,
       ...args: any[]
@@ -496,6 +579,15 @@ class FakeWhatsappClient {
 
   async destroy(): Promise<void> {
     this.destroyCalls += 1;
+  }
+
+  async requestPairingCode(phoneNumber: string, showNotification?: boolean, intervalMs?: number): Promise<string> {
+    this.requestPairingCodeCalls.push({ phoneNumber, showNotification, intervalMs });
+    if (this.requestPairingCodeError) {
+      throw this.requestPairingCodeError;
+    }
+    await this.emit('code', this.requestPairingCodeResult);
+    return this.requestPairingCodeResult;
   }
 
   async sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<unknown> {

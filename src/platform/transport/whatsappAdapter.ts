@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { cleanupStaleChromiumProfileLocks, isChromiumProfileLockError } from './chromiumProfileLock';
-import { createWhatsappClient } from './clientFactory';
+import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFactory';
 import { normalizeWhatsAppMessage } from './normalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
 import type {
@@ -33,6 +33,7 @@ type WhatsappClientLike = {
   initialize(): Promise<void>;
   destroy(): Promise<void>;
   on(event: string, listener: (...args: any[]) => void): void;
+  requestPairingCode?(phoneNumber: string, showNotification?: boolean, intervalMs?: number): Promise<string>;
   sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<any>;
   createGroup?(title: string, participants?: string[], options?: CreateGroupOptions): Promise<any>;
   getChats(): Promise<any[]>;
@@ -53,6 +54,23 @@ type WhatsappClientLike = {
 };
 
 const DEFAULT_MESSAGE_CACHE_LIMIT = 500;
+
+type PairingCodePageResult = {
+  ok: true;
+  code: string;
+} | {
+  ok: false;
+  error: SerializedPairingCodeError;
+};
+
+interface SerializedPairingCodeError {
+  name?: string | undefined;
+  message?: string | undefined;
+  string?: string | undefined;
+  typeName?: string | undefined;
+  typeText?: string | undefined;
+  typeCode?: number | string | undefined;
+}
 
 interface WhatsappWebJsAdapterOptions {
   messageCacheLimit?: number | undefined;
@@ -79,6 +97,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     this.handlers = handlers;
     this.client = this.createRegisteredClient();
     await this.initializeClientWithRetry();
+    await this.requestPairingCode();
   }
 
   private createRegisteredClient(): WhatsappClientLike {
@@ -191,6 +210,102 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       this.client = this.createRegisteredClient();
       await this.requireClient().initialize();
     }
+  }
+
+  async requestPairingCode(): Promise<void> {
+    if (this.config.WA_LINK_METHOD !== 'pairing_code') {
+      return;
+    }
+
+    const phoneNumber = normalizePairingPhoneNumber(this.config.WA_PAIRING_PHONE_NUMBER);
+    if (!phoneNumber) {
+      await this.reportPairingCodeRequestFailure(
+        new Error('WA_PAIRING_PHONE_NUMBER is required when WA_LINK_METHOD=pairing_code.')
+      );
+      return;
+    }
+
+    const client = this.requireClient();
+    if (client.pupPage?.evaluate) {
+      try {
+        const code = await this.requestPairingCodeFromPage(client, phoneNumber);
+        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated bot account linked-devices screen.');
+        await this.handlers.onPairingCode?.(code);
+        return;
+      } catch (error) {
+        await this.reportPairingCodeRequestFailure(error);
+        return;
+      }
+    }
+
+    if (!client.requestPairingCode) {
+      await this.reportPairingCodeRequestFailure(
+        new Error('Installed whatsapp-web.js version does not expose requestPairingCode.')
+      );
+      return;
+    }
+
+    try {
+      await client.requestPairingCode(
+        phoneNumber,
+        this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION,
+        this.config.WA_PAIRING_CODE_INTERVAL_MS
+      );
+    } catch (error) {
+      await this.reportPairingCodeRequestFailure(error);
+    }
+  }
+
+  private async requestPairingCodeFromPage(client: WhatsappClientLike, phoneNumber: string): Promise<string> {
+    const result = await client.pupPage!.evaluate<PairingCodePageResult>(
+      async (phoneNumber: string, showNotification: boolean) => {
+        const serializeError = (error: any): SerializedPairingCodeError => ({
+          name: typeof error?.name === 'string' ? error.name : undefined,
+          message: typeof error?.message === 'string' ? error.message : undefined,
+          string: String(error),
+          typeName: typeof error?.type?.name === 'string' ? error.type.name : undefined,
+          typeText: typeof error?.type?.value?.text === 'string' ? error.type.value.text : undefined,
+          typeCode: typeof error?.type?.value?.code === 'number' || typeof error?.type?.value?.code === 'string'
+            ? error.type.value.code
+            : undefined
+        });
+
+        try {
+          const scope = globalThis as Record<string, any>;
+          const authStore = scope.AuthStore as Record<string, any> | undefined;
+          const requireModule = typeof scope.require === 'function'
+            ? (name: string) => scope.require(name)
+            : undefined;
+          const pairing = authStore?.PairingCodeLinkUtils ?? requireModule?.('WAWebAltDeviceLinkingApi');
+          if (!pairing) {
+            throw new Error('WhatsApp pairing API is not available.');
+          }
+
+          if (scope.codeInterval) {
+            clearInterval(scope.codeInterval);
+            scope.codeInterval = undefined;
+          }
+          pairing.setPairingType('ALT_DEVICE_LINKING');
+          await pairing.initializeAltDeviceLinking();
+          const code = await pairing.startAltLinkingFlow(phoneNumber, showNotification);
+          return { ok: true, code: String(code) };
+        } catch (error) {
+          return { ok: false, error: serializeError(error) };
+        }
+      },
+      phoneNumber,
+      this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION
+    );
+
+    if (!result.ok) {
+      throw new Error(formatPairingCodePageError(result.error));
+    }
+    return result.code;
+  }
+
+  private async reportPairingCodeRequestFailure(error: unknown): Promise<void> {
+    logger.warn({ error: describeError(error) }, 'WhatsApp pairing code request failed');
+    await this.handlers.onPairingCodeError?.(errorMessage(error));
   }
 
   private shouldRetryAfterStaleProfileLock(error: unknown): boolean {
@@ -1023,4 +1138,26 @@ function describeError(error: unknown): Record<string, unknown> {
     };
   }
   return { message: String(error) };
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function formatPairingCodePageError(error: SerializedPairingCodeError): string {
+  if (error.typeText || error.typeCode) {
+    const type = error.typeText && error.typeCode
+      ? `${error.typeText} (${String(error.typeCode)})`
+      : String(error.typeText ?? error.typeCode);
+    const waitHint = String(error.typeCode) === '429' ? ' Wait before trying again.' : '';
+    return `WhatsApp rejected pairing code request: ${type}.${waitHint}`;
+  }
+  const message = [error.name, error.message].filter(Boolean).join(': ');
+  if (message) {
+    return message;
+  }
+  return error.string || 'Unknown WhatsApp pairing code request error.';
 }

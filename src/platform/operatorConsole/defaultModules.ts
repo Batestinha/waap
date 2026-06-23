@@ -233,11 +233,14 @@ function whatsappConnectionModule(): OperatorConsoleModule {
     renderer: 'whatsappConnection',
     navGroup: NAV_GROUPS.runtimeRecovery,
     permissions: ['operator_console.read', 'bot.runtime.manage'],
-    actions: operatorConsoleActionsForDomain('container-runtime').filter((action) =>
-      action.id === 'compose.bot.start' ||
-      action.id === 'compose.bot.stop' ||
-      action.id === 'compose.bot.restart'
-    ),
+    actions: [
+      ...operatorConsoleActionsForDomain('container-runtime').filter((action) =>
+        action.id === 'compose.bot.start' ||
+        action.id === 'compose.bot.stop' ||
+        action.id === 'compose.bot.restart'
+      ),
+      ...operatorConsoleActionsForDomain('whatsapp-connection')
+    ],
     register(server, deps) {
       server.get('/api/v1/whatsapp-connection', async () => deps.instances.whatsappConnectionStatus());
     }

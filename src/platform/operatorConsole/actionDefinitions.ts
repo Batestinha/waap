@@ -124,6 +124,16 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented'
   }),
   action({
+    id: 'whatsapp.pairing.request',
+    title: 'Request pairing code',
+    description: 'Request a one-time WhatsApp pairing code from the running bot runtime.',
+    domain: 'whatsapp-connection',
+    commands: [],
+    mutation: 'cache',
+    runtime: 'bot',
+    status: 'implemented'
+  }),
+  action({
     id: 'group.leave',
     title: 'Mark group left',
     description: 'Mark a group as left in persisted management state.',
