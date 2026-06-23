@@ -227,6 +227,17 @@ async function main(): Promise<void> {
     whatsappReady: !config.ENABLE_WHATSAPP_RUNTIME,
     state: config.ENABLE_WHATSAPP_RUNTIME ? 'starting' : 'mock'
   };
+  process.on('unhandledRejection', (reason) => {
+    if (isWhatsappPairingRequestError(reason)) {
+      runtimeStatus.whatsappReady = false;
+      runtimeStatus.state = 'starting';
+      runtimeStatus.lastError = `Pairing code request failed: ${runtimeErrorMessage(reason)}`;
+      logger.warn({ error: describeRuntimeError(reason) }, 'WhatsApp pairing code request failed');
+      return;
+    }
+    logger.error({ error: describeRuntimeError(reason) }, 'Unhandled runtime promise rejection');
+    process.exit(1);
+  });
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
   const server = createServer({
     config,
@@ -745,6 +756,10 @@ function describeRuntimeError(error: unknown): Record<string, unknown> {
     };
   }
   return { message: String(error) };
+}
+
+function isWhatsappPairingRequestError(error: unknown): boolean {
+  return error instanceof Error && Boolean(error.stack?.includes('Client.requestPairingCode'));
 }
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
