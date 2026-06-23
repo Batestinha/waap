@@ -14,6 +14,12 @@ import { ensureBotInstance, resolveBotInstanceId } from '../../tenancy/botInstan
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
 
+export interface ManagedGroupAccessTarget {
+  groupId: string;
+  groupWid: string;
+  displayName: string;
+}
+
 const GROUP_ADMIN_ROLES = new Set([
   'scope_admin'
 ]);
@@ -137,6 +143,66 @@ export class IdentityAccessService {
     }
 
     return [...planes];
+  }
+
+  async managedGroupTargetsForWids(wids: string[]): Promise<ManagedGroupAccessTarget[]> {
+    const uniqueWids = unique(wids);
+    if (uniqueWids.length === 0) {
+      return [];
+    }
+    const identities = await this.db.waIdentity.findMany({
+      where: {
+        OR: [
+          { wid: { in: uniqueWids } },
+          { aliases: { some: { wid: { in: uniqueWids } } } }
+        ]
+      },
+      select: { id: true }
+    });
+    const identityIds = unique(identities.map((identity) => identity.id));
+    if (identityIds.length === 0) {
+      return [];
+    }
+
+    const records = await this.db.identityAccessRecord.findMany({
+      where: {
+        botInstanceId: this.botInstanceId,
+        identityId: { in: identityIds },
+        active: true,
+        sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
+        group: {
+          is: {
+            botInstanceId: this.botInstanceId,
+            enrollmentStatus: EnrollmentStatus.ENROLLED
+          }
+        }
+      },
+      include: {
+        group: {
+          select: {
+            id: true,
+            chatId: true,
+            displayName: true
+          }
+        }
+      },
+      orderBy: { id: 'asc' }
+    });
+
+    const targets = new Map<string, ManagedGroupAccessTarget>();
+    for (const record of records) {
+      if (!record.group) {
+        continue;
+      }
+      targets.set(record.group.id, {
+        groupId: record.group.id,
+        groupWid: record.group.chatId,
+        displayName: record.group.displayName
+      });
+    }
+    return [...targets.values()].sort((left, right) =>
+      left.displayName.localeCompare(right.displayName) || left.groupWid.localeCompare(right.groupWid)
+    );
   }
 
   async rememberManagedGroupParticipant(input: {

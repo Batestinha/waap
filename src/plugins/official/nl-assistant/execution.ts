@@ -3,7 +3,7 @@ import { PollSelectionRule } from '@prisma/client';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import { parseCommand } from '../../../adminBot/router/commandParser';
 import type { MessageActor } from '../../../platform/identity/messageActor';
-import type { AssistantConfig, AssistantDecision, AssistantPlane } from '../../../platform/nlAssistant';
+import type { AssistantConfig, AssistantDecision, AssistantInteractionSource, AssistantPlane } from '../../../platform/nlAssistant';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -25,7 +25,7 @@ export interface AssistantExecutionInput {
   renderedText: string;
   config: AssistantConfig;
   plane: AssistantPlane;
-  source: 'command' | 'mention';
+  source: AssistantInteractionSource;
   message: NormalizedMessage;
   actor: MessageActor;
   scopeId: string;
@@ -43,7 +43,7 @@ export interface AssistantExecutionResolution {
 interface PendingAssistantExecution {
   id: string;
   plane: AssistantPlane;
-  source: 'command' | 'mention';
+  source: AssistantInteractionSource;
   commands: string[];
   chatId: string;
   messageContext: 'private' | 'group';

@@ -46,7 +46,7 @@ import { ContactCacheService } from '../../platform/governance/authz/contactCach
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
 import { KnownAccountService, type KnownAccountClassification } from '../../platform/governance/authz/knownAccounts';
-import { actorMatchesWid, messageWithActor, resolveMessageActor } from '../../platform/identity/messageActor';
+import { actorMatchesWid, messageWithActor, resolveMessageActor, type MessageActor } from '../../platform/identity/messageActor';
 import { IdentityResolver } from '../../platform/identity/identityResolver';
 import { MessageLedger } from '../../platform/transport/messageLedger';
 import { ChatArchiveService } from '../../platform/chatArchive';
@@ -55,6 +55,9 @@ import { prisma } from '../../platform/db/prisma';
 import { I18nService, registerLanguageCommands } from '../../platform/i18n';
 import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
 import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
+import { parseAssistantConfig } from '../../platform/nlAssistant';
+import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
+import { askAssistant } from '../../plugins/official/nl-assistant/service';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 
 async function main(): Promise<void> {
@@ -116,6 +119,8 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     outbox
   });
+  const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
+  const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_INSTANCE_ID);
   const assistantPlatformContext = async () => {
     const [
       jobCounts,
@@ -193,7 +198,7 @@ async function main(): Promise<void> {
     config,
     pluginManager,
     actionExecutor: pluginActionExecutor,
-    scopeResolver: new PluginScopeResolver(prisma, config.BOT_INSTANCE_ID),
+    scopeResolver: pluginScopeResolver,
     logger,
     audit: new PrismaAuditLogger(prisma),
     queue,
@@ -257,6 +262,197 @@ async function main(): Promise<void> {
         chatId: message.chatId
       }, 'Chat archive write failed');
     }
+  };
+
+  const assistantCatalog = {
+    listManifests: () => loadedPluginManifests,
+    enabledFor: (pluginId: string, scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
+    configFor: async (pluginId: string, scopeId: string, actorWid?: string | undefined) =>
+      (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
+  };
+
+  type PrivateAssistantTarget = {
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+    displayName: string;
+    plane: 'platform_admin' | 'managed_group';
+  };
+
+  const handlePrivateAssistantFallback = async (input: {
+    message: NormalizedMessage;
+    actor: MessageActor;
+    text: string;
+  }): Promise<boolean> => {
+    if (input.message.context !== 'private' || input.text.trim().startsWith('/')) {
+      return false;
+    }
+    const target = await resolvePrivateAssistantTarget(input.actor, input.text);
+    if (!target.kind) {
+      return false;
+    }
+    if (target.kind === 'ambiguous') {
+      await transport.sendText(input.message.chatId, target.text, { quotedMessageId: input.message.id });
+      return true;
+    }
+
+    const assistantConfig = parseAssistantConfig(
+      (await pluginManager.resolveConfig(assistantManifest.pluginId, target.target.scopeId, input.actor.wid)).config
+    );
+    if (!assistantConfig.enabled) {
+      return false;
+    }
+    if (input.text.length > assistantConfig.maxQuestionLength) {
+      await transport.sendText(input.message.chatId, `Question is too long. Limit=${assistantConfig.maxQuestionLength} characters.`, {
+        quotedMessageId: input.message.id
+      });
+      return true;
+    }
+
+    const result = await askAssistant({
+      message: input.message,
+      actor: input.actor,
+      scopeId: target.target.scopeId,
+      ...(target.target.groupId ? { groupId: target.target.groupId } : {}),
+      ...(target.target.groupWid ? { groupWid: target.target.groupWid } : {}),
+      ...(target.target.managementMode ? { managementMode: target.target.managementMode } : {}),
+      plane: target.target.plane,
+      source: 'private',
+      question: target.question,
+      config: assistantConfig,
+      runtime: {
+        config,
+        flowEngine,
+        ephemeralStore: assistantEphemeralStore,
+        executeCommand,
+        commandInventory: () => router.listCommands(),
+        catalog: assistantCatalog,
+        botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+        explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput),
+        assistantPlatformContext
+      }
+    });
+    await pluginActionExecutor.executeMany({
+      pluginId: assistantManifest.pluginId,
+      manifest: assistantManifest,
+      scopeId: target.target.scopeId,
+      ...(target.target.groupId ? { groupId: target.target.groupId } : {}),
+      ...(target.target.groupWid ? { groupWid: target.target.groupWid } : {}),
+      ...(target.target.managementMode ? { managementMode: target.target.managementMode } : {}),
+      actions: result.pluginActions
+    });
+    await transport.sendText(input.message.chatId, result.text, { quotedMessageId: input.message.id });
+    return true;
+  };
+
+  const resolvePrivateAssistantTarget = async (
+    actor: MessageActor,
+    text: string
+  ): Promise<
+    | { kind: false }
+    | { kind: 'ambiguous'; text: string }
+    | { kind: 'target'; target: PrivateAssistantTarget; question: string }
+  > => {
+    if (await anyActorWid(actor.aliases, (wid) => identityAccess.hasPlane({ wid, plane: 'bot_admin' }))) {
+      const platformTarget = await resolvePlatformAssistantTarget();
+      return platformTarget
+        ? { kind: 'target', target: platformTarget, question: text }
+        : { kind: false };
+    }
+
+    const targets = await resolveManagedPrivateAssistantTargets(actor);
+    if (targets.length === 0) {
+      return { kind: false };
+    }
+    const explicit = selectExplicitManagedAssistantTarget(text, targets);
+    if (explicit) {
+      return explicit;
+    }
+    if (targets.length === 1) {
+      return { kind: 'target', target: targets[0]!, question: text };
+    }
+    return {
+      kind: 'ambiguous',
+      text: [
+        'I can help, but you belong to multiple managed groups with the assistant enabled.',
+        'Start your message with one exact group name:',
+        ...targets.slice(0, 8).map((target) => `- ${target.displayName}`)
+      ].join('\n')
+    };
+  };
+
+  const resolvePlatformAssistantTarget = async (): Promise<PrivateAssistantTarget | undefined> => {
+    const scopes = await pluginManager.listEnabledScopes(assistantManifest.pluginId);
+    const scope = scopes.find((candidate) => candidate.kind === 'GLOBAL') ?? scopes[0];
+    return scope
+      ? {
+          scopeId: scope.scopeId,
+          displayName: scope.name,
+          plane: 'platform_admin'
+        }
+      : undefined;
+  };
+
+  const resolveManagedPrivateAssistantTargets = async (actor: MessageActor): Promise<PrivateAssistantTarget[]> => {
+    const groupTargets = await identityAccess.managedGroupTargetsForWids(actor.aliases);
+    const targets = new Map<string, PrivateAssistantTarget>();
+    for (const groupTarget of groupTargets) {
+      const scopes = await pluginScopeResolver.resolveGroupScopes(groupTarget.groupWid);
+      for (const scope of scopes) {
+        if (!(await pluginManager.isEnabled(assistantManifest.pluginId, scope.scopeId))) {
+          continue;
+        }
+        const assistantConfig = parseAssistantConfig(
+          (await pluginManager.resolveConfig(assistantManifest.pluginId, scope.scopeId, actor.wid)).config
+        );
+        if (!assistantConfig.enabled) {
+          continue;
+        }
+        targets.set(`${scope.scopeId}:${scope.groupWid}`, {
+          scopeId: scope.scopeId,
+          groupId: scope.groupId,
+          groupWid: scope.groupWid,
+          managementMode: scope.managementMode,
+          displayName: groupTarget.displayName,
+          plane: 'managed_group'
+        });
+      }
+    }
+    return [...targets.values()].sort((left, right) =>
+      left.displayName.localeCompare(right.displayName) || (left.groupWid ?? '').localeCompare(right.groupWid ?? '')
+    );
+  };
+
+  const selectExplicitManagedAssistantTarget = (
+    text: string,
+    targets: PrivateAssistantTarget[]
+  ): { kind: 'target'; target: PrivateAssistantTarget; question: string } | undefined => {
+    const trimmed = text.trim();
+    const normalized = trimmed.toLowerCase();
+    for (const target of targets) {
+      const names = [target.displayName, target.groupWid].filter((value): value is string => Boolean(value));
+      for (const name of names) {
+        const prefix = name.toLowerCase();
+        if (normalized === prefix) {
+          return { kind: 'target', target, question: trimmed };
+        }
+        if (!normalized.startsWith(prefix)) {
+          continue;
+        }
+        const remainder = trimmed.slice(name.length);
+        if (remainder && !/^[\s,:-]/.test(remainder)) {
+          continue;
+        }
+        const next = remainder.replace(/^[\s,:-]+/, '').trim();
+        return {
+          kind: 'target',
+          target,
+          question: next || trimmed
+        };
+      }
+    }
+    return undefined;
   };
 
   const dispatchFlowPromptLock = async (
@@ -421,10 +617,17 @@ async function main(): Promise<void> {
           displayName: actorMessage.senderDisplayName,
           chatId: actorMessage.chatId
         });
+        const isQuoteReplyToBot = actorMessage.quotedMsgId
+          ? await messageLedger.isKnownBotMessage({
+              waMsgId: actorMessage.quotedMsgId,
+              chatId: actorMessage.chatId
+            })
+          : false;
         await pluginEventDispatcher.dispatchMessage({
           message: actorMessage,
           actorWid: actorMessage.senderWid,
           isCommandLike: actorMessage.body.trim().startsWith('/'),
+          isQuoteReplyToBot,
           ...(currentBotWid ? { botWid: currentBotWid } : {}),
           receivedAt: new Date()
         });
@@ -438,7 +641,9 @@ async function main(): Promise<void> {
         outbox,
         queue,
         pluginActionExecutor,
-        pluginManifests: loadedPluginManifests
+        pluginManifests: loadedPluginManifests,
+        textFallback: ({ message, actor: fallbackActor, text }) =>
+          handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
       });
     },
     onPollVote: async (vote) => {

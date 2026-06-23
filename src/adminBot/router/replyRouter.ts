@@ -41,6 +41,11 @@ export async function routeReplyOrCommand(input: {
   scopeId?: string | undefined;
   pluginActionExecutor?: PluginActionExecutor | undefined;
   pluginManifests?: PluginManifest[] | undefined;
+  textFallback?: ((input: {
+    message: NormalizedMessage;
+    actor: MessageActor;
+    text: string;
+  }) => Promise<boolean>) | undefined;
 }): Promise<void> {
   const actor = await resolveMessageActor(input.message, input.transport);
   const message = messageWithActor(input.message, actor);
@@ -84,6 +89,12 @@ export async function routeReplyOrCommand(input: {
         }
         return;
       }
+    }
+    if (parsed.text.startsWith('/')) {
+      return;
+    }
+    if (await input.textFallback?.({ message, actor, text: parsed.text })) {
+      return;
     }
     return;
   }

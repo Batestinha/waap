@@ -27,6 +27,28 @@ describe('MessageLedger', () => {
       })
     });
   });
+
+  it('recognizes known bot-sent messages in the same chat', async () => {
+    const findFirst = vi.fn().mockResolvedValue({ id: 'row-1' });
+    const ledger = new MessageLedger({
+      waMessage: { findFirst }
+    } as never, 'local-dev');
+
+    await expect(ledger.isKnownBotMessage({
+      waMsgId: 'bot-message-1',
+      chatId: 'chat@g.us'
+    })).resolves.toBe(true);
+
+    expect(findFirst).toHaveBeenCalledWith({
+      where: {
+        botInstanceId: 'local-dev',
+        waMsgId: 'bot-message-1',
+        chatId: 'chat@g.us',
+        fromMe: true
+      },
+      select: { id: true }
+    });
+  });
 });
 
 function message(): NormalizedMessage {

@@ -2,19 +2,11 @@ import type { PluginAction } from '../../../platform/pluginRuntime/runtime/plugi
 import type { PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { PluginMessageEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
 import {
-  assistantInteractionAuditRecord,
-  buildAssistantContext,
-  checkAssistantQuota,
-  commandInventoryForAssistant,
-  createAssistantModelFromSettings,
   parseAssistantConfig,
-  runAssistant,
   type AssistantModel,
   type AssistantQuotaStore
 } from '../../../platform/nlAssistant';
-import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginActions } from './auditAdapter';
-import { summarizeOfficialPluginConfig } from './contextSummaries';
-import { resolveAssistantExecution } from './execution';
+import { askAssistant } from './service';
 
 const pluginId = 'official.nl-assistant';
 
@@ -31,7 +23,8 @@ export function createAssistantHooks(
   return {
     async onMessage(event) {
       const config = parseAssistantConfig(await context.configFor(event.scopeId, event.actorWid));
-      if (!config.enabled || !config.respondToMentions || event.isCommandLike || !isBotMention(event)) {
+      const addressed = isBotMention(event) || Boolean(event.isQuoteReplyToBot);
+      if (!config.enabled || !config.respondToMentions || event.isCommandLike || !addressed) {
         return;
       }
 
@@ -70,126 +63,44 @@ export function createAssistantHooks(
         }];
       }
 
-      const botCapabilities = event.groupWid && context.botCapabilitiesFor
-        ? await context.botCapabilitiesFor(event.groupWid).catch(() => undefined)
-        : undefined;
-      const commandInventory = await commandInventoryForAssistant({
-        commands: context.commandInventory?.() ?? [],
-        plane: 'managed_group',
-        actorWid: event.actorWid,
-        scopeId: event.scopeId,
-        ...(event.groupId ? { groupId: event.groupId } : {}),
-        ...(event.groupWid ? { groupWid: event.groupWid } : {}),
-        catalog: context.catalog,
-        botCapabilities,
-        explainPermission: context.explainPermission
-      });
-      const assistantContext = await buildAssistantContext({
-        plane: 'managed_group',
-        scopeId: event.scopeId,
-        ...(event.groupId ? { groupId: event.groupId } : {}),
-        ...(event.groupWid ? { groupWid: event.groupWid } : {}),
-        ...(event.managementMode ? { managementMode: event.managementMode } : {}),
-        actorWid: event.actorWid,
-        assistantConfig: config,
-        permission,
-        catalog: context.catalog,
-        botCapabilities,
-        commandInventory,
-        summarizePluginConfig: summarizeOfficialPluginConfig
-      });
-      const model = options.model ?? await createAssistantModelFromSettings(config, context.config);
-      const quota = await checkAssistantQuota({
-        quotaKey: pluginId,
-        config,
-        actorWid: event.actorWid,
-        scopeId: event.scopeId,
-        source: 'mention',
-        ...(options.quotaStore ? { store: options.quotaStore } : {}),
-        now: options.now?.() ?? event.receivedAt
-      });
-      if (quota.kind === 'blocked') {
-        if (event.managementMode === 'OBSERVE') {
-          return [{
-            type: 'audit.record',
-            action: 'assistant.reply.skipped',
-            metadataJson: {
-              reason: 'management mode OBSERVE permits audit-only plugin actions',
-              decisionKind: 'quota-blocked'
-            }
-          }, ...assistantAuditRecordsToPluginActions(quota.auditRecords)];
-        }
-        return [
-          ...assistantAuditRecordsToPluginActions(quota.auditRecords),
-          {
-            type: 'message.sendText',
-            chatId: event.message.chatId,
-            quotedMessageId: event.message.id,
-            text: quota.text
-          }
-        ];
-      }
-      const result = await runAssistant({
-        question,
-        context: assistantContext,
-        config,
-        model
-      });
-      const execution = await resolveAssistantExecution({
-        decision: result.decision,
-        renderedText: result.text,
-        config,
-        plane: 'managed_group',
-        source: 'mention',
+      const result = await askAssistant({
         message: event.message,
         actor: {
           wid: event.actorWid,
           aliases: [event.actorWid],
           fromMe: event.message.fromMe
         },
+        plane: 'managed_group',
         scopeId: event.scopeId,
         ...(event.groupId ? { groupId: event.groupId } : {}),
         ...(event.groupWid ? { groupWid: event.groupWid } : {}),
         ...(event.managementMode ? { managementMode: event.managementMode } : {}),
-        runtime: {
-          flowEngine: context.flowEngine,
-          ephemeralStore: context.ephemeralStore,
-          ...(context.executeCommand ? { executeCommand: context.executeCommand } : {})
-        }
-      });
-      const audit = assistantAuditRecordToPluginAction(assistantInteractionAuditRecord({
         source: 'mention',
-        decisionKind: result.decision.kind,
         question,
         config,
-        proposedCommandCount: result.decision.kind === 'proposal' ? result.decision.proposedCommands.length : 0
-      }));
-
-      if (event.managementMode === 'OBSERVE') {
-        return [
-          {
-            type: 'audit.record',
-            action: 'assistant.reply.skipped',
-            metadataJson: {
-              reason: 'management mode OBSERVE permits audit-only plugin actions',
-              decisionKind: result.decision.kind
-            }
-          },
-          ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
-          audit,
-          ...execution.pluginActions
-        ];
-      }
+        runtime: {
+          config: context.config,
+          ...(context.flowEngine ? { flowEngine: context.flowEngine } : {}),
+          ephemeralStore: context.ephemeralStore,
+          ...(context.executeCommand ? { executeCommand: context.executeCommand } : {}),
+          ...(context.commandInventory ? { commandInventory: context.commandInventory } : {}),
+          ...(context.catalog ? { catalog: context.catalog } : {}),
+          ...(context.botCapabilitiesFor ? { botCapabilitiesFor: context.botCapabilitiesFor } : {}),
+          ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
+          ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {})
+        },
+        model: options.model,
+        quotaStore: options.quotaStore,
+        now: options.now?.() ?? event.receivedAt
+      });
 
       const actions: PluginAction[] = [
-        ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
-        audit,
-        ...execution.pluginActions,
+        ...result.pluginActions,
         {
           type: 'message.sendText',
           chatId: event.message.chatId,
           quotedMessageId: event.message.id,
-          text: execution.text
+          text: result.text
         }
       ];
       return actions;

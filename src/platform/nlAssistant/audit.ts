@@ -6,8 +6,10 @@ export interface AssistantAuditRecord {
   metadataJson?: Record<string, unknown> | undefined;
 }
 
+export type AssistantInteractionSource = 'command' | 'mention' | 'private';
+
 export function assistantInteractionAuditRecord(input: {
-  source: 'command' | 'mention';
+  source: AssistantInteractionSource;
   decisionKind: string;
   question: string;
   config: AssistantConfig;
@@ -25,4 +27,3 @@ export function assistantInteractionAuditRecord(input: {
     }
   };
 }
-

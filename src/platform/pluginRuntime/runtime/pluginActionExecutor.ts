@@ -41,7 +41,7 @@ export class PluginActionExecutor {
     }
 
     const mode = input.managementMode ?? 'MANAGE';
-    if (!this.allowedByMode(input.action.type, mode)) {
+    if (!this.allowedByMode(input, mode)) {
       await this.audit(input, 'rejected', `Action ${input.action.type} is not allowed in ${mode} mode`);
       return;
     }
@@ -81,8 +81,12 @@ export class PluginActionExecutor {
     }
   }
 
-  private allowedByMode(actionType: PluginAction['type'], mode: ManagementMode): boolean {
+  private allowedByMode(input: ExecutePluginActionInput, mode: ManagementMode): boolean {
+    const actionType = input.action.type;
     if (mode === 'OBSERVE') {
+      if (input.pluginId === 'official.nl-assistant' && actionType === 'message.sendText') {
+        return true;
+      }
       return actionType === 'audit.record' || actionType === 'plugin.enqueueJob';
     }
     if (mode === 'ASSIST') {

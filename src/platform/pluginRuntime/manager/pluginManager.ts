@@ -105,6 +105,12 @@ export interface PluginLifecycleSummary {
   sourceKind: string;
 }
 
+export interface EnabledPluginScope {
+  scopeId: string;
+  kind: Scope['kind'];
+  name: string;
+}
+
 export type PluginRemoveResult =
   | { kind: 'not-installed'; pluginId: string }
   | { kind: 'enabled'; pluginId: string; enabledScopes: string[] }
@@ -210,6 +216,31 @@ export class PluginManager {
       orderBy: { pluginId: 'asc' }
     });
     return unique(instances.map((instance) => instance.pluginId));
+  }
+
+  async listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]> {
+    const instances = await this.db.pluginInstance.findMany({
+      where: {
+        pluginId,
+        enabled: true,
+        scope: { botInstanceId: this.botInstanceId }
+      },
+      include: {
+        scope: {
+          select: {
+            id: true,
+            kind: true,
+            name: true
+          }
+        }
+      },
+      orderBy: { scopeId: 'asc' }
+    });
+    return instances.map((instance) => ({
+      scopeId: instance.scope.id,
+      kind: instance.scope.kind,
+      name: instance.scope.name
+    }));
   }
 
   describe(pluginId: string, t?: TranslateFn | undefined): string {

@@ -22,6 +22,32 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('allows official assistant advisory text in OBSERVE mode', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      pluginId: 'official.nl-assistant',
+      managementMode: 'OBSERVE',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'assistant answer' }
+    });
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'OBSERVE',
+      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'other answer' }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'text', chatId: 'group@g.us', payload: { text: 'assistant answer' } }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.rejected',
+      metadataJson: { reason: 'Action message.sendText is not allowed in OBSERVE mode' }
+    }));
+  });
+
   it('allows text but rejects mutation in ASSIST mode', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

@@ -8,7 +8,7 @@ import type { AssistantAuditRecord } from './audit';
 
 const globalScopeKey = '__global__';
 
-export type AssistantQuotaSource = 'command' | 'mention';
+export type AssistantQuotaSource = 'command' | 'mention' | 'private';
 export type AssistantQuotaPeriodKind = 'day' | 'month';
 export type AssistantQuotaDimensionKind = 'account-day' | 'account-month' | 'scope-day';
 

@@ -107,10 +107,57 @@ describe('routeReplyOrCommand flow prompt replies', () => {
     expect(observePlainReply).not.toHaveBeenCalled();
     expect(dispatchPromptLock).toHaveBeenCalledWith(lock, transport);
   });
+
+  it('runs text fallback only after private text is not handled as a flow reply', async () => {
+    const textFallback = vi.fn().mockResolvedValue(true);
+    const commandRouter = commandRouterStub();
+
+    await routeReplyOrCommand({
+      message: message({ body: 'hello bot', context: 'private', chatId: 'owner@c.us', senderWid: 'owner@c.us' }),
+      commandRouter,
+      flowLookup: flowLookup({ observePlainReply: vi.fn().mockResolvedValue({ handled: false }) }),
+      transport: new MockTransportAdapter(),
+      textFallback
+    });
+
+    expect(textFallback).toHaveBeenCalledWith(expect.objectContaining({
+      text: 'hello bot',
+      message: expect.objectContaining({ context: 'private' }),
+      actor: expect.objectContaining({ wid: 'owner@c.us' })
+    }));
+    expect(commandRouter.route).not.toHaveBeenCalled();
+  });
+
+  it('does not run text fallback for slash commands or active flow input', async () => {
+    const textFallback = vi.fn();
+
+    await routeReplyOrCommand({
+      message: message({ body: '/help', context: 'private', chatId: 'owner@c.us', senderWid: 'owner@c.us' }),
+      commandRouter: commandRouterStub(),
+      flowLookup: flowLookup({}),
+      transport: new MockTransportAdapter(),
+      textFallback
+    });
+    await routeReplyOrCommand({
+      message: message({ body: 'yes', context: 'private', chatId: 'owner@c.us', senderWid: 'owner@c.us' }),
+      commandRouter: commandRouterStub(),
+      flowLookup: flowLookup({ hasActiveFlow: vi.fn().mockResolvedValue(true) }),
+      transport: new MockTransportAdapter(),
+      textFallback
+    });
+
+    expect(textFallback).not.toHaveBeenCalled();
+  });
 });
 
 function commandRouterStub(): CommandRouter {
-  return { route: vi.fn() } as unknown as CommandRouter;
+  return {
+    route: vi.fn().mockResolvedValue({
+      handled: true,
+      response: { kind: 'none' },
+      metadata: { conversation: 'same_chat' }
+    })
+  } as unknown as CommandRouter;
 }
 
 function flowLookup(overrides: Record<string, unknown>) {

@@ -101,6 +101,43 @@ describe('official.nl-assistant', () => {
     }));
   });
 
+  it('answers quote-replies to bot messages without requiring a mention', async () => {
+    const model = fakeModel({ kind: 'answer', text: 'quoted assistant answer' });
+    const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
+
+    const actions = await enabled.onMessage?.(messageEvent({
+      body: 'what does this mean?',
+      mentionedWids: [],
+      isQuoteReplyToBot: true
+    }));
+
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: 'quoted assistant answer'
+    }));
+    expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
+      question: 'what does this mean?'
+    }));
+  });
+
+  it('still returns advisory replies in OBSERVE mode', async () => {
+    const model = fakeModel({ kind: 'answer', text: 'observe answer' });
+    const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
+
+    const actions = await enabled.onMessage?.({
+      ...messageEvent({
+        body: '@bot can you help?',
+        mentionedWids: ['bot@mock']
+      }),
+      managementMode: 'OBSERVE'
+    });
+
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: 'observe answer'
+    }));
+  });
+
   it('answers capability questions from disabled plugin state', async () => {
     const harness = assistantHarness({
       catalogEnabled: {
@@ -784,7 +821,7 @@ function assistantRuntime(config: Record<string, unknown>) {
   };
 }
 
-function messageEvent(overrides: { body: string; mentionedWids: string[] }) {
+function messageEvent(overrides: { body: string; mentionedWids: string[]; isQuoteReplyToBot?: boolean | undefined }) {
   return {
     pluginId: assistantManifest.pluginId,
     scopeId: 'scope-1',
@@ -798,6 +835,7 @@ function messageEvent(overrides: { body: string; mentionedWids: string[] }) {
     }),
     actorWid: 'admin@c.us',
     isCommandLike: false,
+    ...(overrides.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: overrides.isQuoteReplyToBot } : {}),
     botWid: 'bot@mock'
   };
 }

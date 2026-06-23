@@ -51,4 +51,60 @@ describe('IdentityAccessService', () => {
       })
     });
   });
+
+  it('lists enrolled managed groups for actor aliases', async () => {
+    const findIdentities = vi.fn(async () => [{ id: 'identity-1' }]);
+    const findAccessRecords = vi.fn(async () => [
+      {
+        group: {
+          id: 'group-1',
+          chatId: 'team@g.us',
+          displayName: 'Team'
+        }
+      }
+    ]);
+    const db = {
+      waIdentity: {
+        findMany: findIdentities
+      },
+      identityAccessRecord: {
+        findMany: findAccessRecords
+      }
+    };
+    const service = new IdentityAccessService(db as never, 'bot-1');
+
+    await expect(service.managedGroupTargetsForWids(['user@lid', 'user@c.us'])).resolves.toEqual([
+      {
+        groupId: 'group-1',
+        groupWid: 'team@g.us',
+        displayName: 'Team'
+      }
+    ]);
+
+    expect(findIdentities).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { wid: { in: ['user@lid', 'user@c.us'] } },
+          { aliases: { some: { wid: { in: ['user@lid', 'user@c.us'] } } } }
+        ]
+      },
+      select: { id: true }
+    });
+    expect(findAccessRecords).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        botInstanceId: 'bot-1',
+        identityId: { in: ['identity-1'] },
+        active: true
+      }),
+      include: expect.objectContaining({
+        group: expect.objectContaining({
+          select: {
+            id: true,
+            chatId: true,
+            displayName: true
+          }
+        })
+      })
+    }));
+  });
 });

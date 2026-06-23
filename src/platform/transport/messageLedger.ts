@@ -45,6 +45,19 @@ export class MessageLedger {
       }
     });
   }
+
+  async isKnownBotMessage(input: { waMsgId: string; chatId: string }): Promise<boolean> {
+    const row = await this.db.waMessage.findFirst({
+      where: {
+        botInstanceId: this.botInstanceId,
+        waMsgId: input.waMsgId,
+        chatId: input.chatId,
+        fromMe: true
+      },
+      select: { id: true }
+    });
+    return Boolean(row);
+  }
 }
 
 function hashBody(body: string): string {
