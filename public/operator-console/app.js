@@ -3,6 +3,7 @@ let pages = [];
 let dynamicPluginPages = [];
 let actions = [];
 let catalogCache = null;
+const WHATSAPP_CONNECTION_REFRESH_MS = 3000;
 
 const state = {
   page: 'overview',
@@ -12,7 +13,8 @@ const state = {
   pluginTab: 'discover',
   pluginSettingsScopeId: null,
   groupsActionResult: '{}',
-  languageLastResult: null
+  languageLastResult: null,
+  whatsappConnectionRefreshTimer: null
 };
 
 const nodes = {
@@ -156,6 +158,7 @@ async function logout() {
 }
 
 async function loadPage() {
+  clearWhatsAppConnectionRefresh();
   syncNav();
   if (pages.length === 0) {
     await loadManifest();
@@ -352,6 +355,7 @@ async function renderBootstrapRecovery() {
 }
 
 async function renderWhatsAppConnection() {
+  clearWhatsAppConnectionRefresh();
   const [data, connection] = await Promise.all([
     api('/api/v1/operator-console/controls'),
     api('/api/v1/whatsapp-connection').catch((error) => ({ error: error.message })),
@@ -360,13 +364,47 @@ async function renderWhatsAppConnection() {
   const rows = data.controls.filter((entry) => entry.descriptor.domain === 'whatsapp-connection');
   const sections = unique(rows.map((row) => row.descriptor.section));
   nodes.content.innerHTML = `
-    ${whatsappConnectionStatusPanel(connection)}
+    <div id="whatsappConnectionStatusHost">${whatsappConnectionStatusPanel(connection)}</div>
     ${restartBanner(rows)}
     ${sections.map((section) => panel(section, controlSection(rows.filter((row) => row.descriptor.section === section)))).join('')}
   `;
   renderQrCanvases();
   wireWhatsAppConnectionActions();
   wireControlForms();
+  scheduleWhatsAppConnectionRefresh(connection);
+}
+
+function clearWhatsAppConnectionRefresh() {
+  if (!state.whatsappConnectionRefreshTimer) return;
+  clearTimeout(state.whatsappConnectionRefreshTimer);
+  state.whatsappConnectionRefreshTimer = null;
+}
+
+function scheduleWhatsAppConnectionRefresh(connection) {
+  clearWhatsAppConnectionRefresh();
+  const runtimeEnabled = Boolean(
+    connection?.runtimeStatus?.whatsappEnabled || connection?.settings?.enableWhatsappRuntime
+  );
+  const shouldRefresh = state.page === 'whatsapp-connection' &&
+    connection &&
+    !connection.error &&
+    runtimeEnabled &&
+    !connection.runtimeStatus?.whatsappReady;
+  if (!shouldRefresh) return;
+  state.whatsappConnectionRefreshTimer = setTimeout(() => {
+    void refreshWhatsAppConnectionStatus();
+  }, WHATSAPP_CONNECTION_REFRESH_MS);
+}
+
+async function refreshWhatsAppConnectionStatus() {
+  if (state.page !== 'whatsapp-connection') return;
+  const host = document.getElementById('whatsappConnectionStatusHost');
+  if (!host) return;
+  const connection = await api('/api/v1/whatsapp-connection').catch((error) => ({ error: error.message }));
+  host.innerHTML = whatsappConnectionStatusPanel(connection);
+  renderQrCanvases(host);
+  wireWhatsAppConnectionActions(host);
+  scheduleWhatsAppConnectionRefresh(connection);
 }
 
 async function renderRuntimePolicy() {
@@ -514,8 +552,8 @@ function qrCodeBlock(runtime) {
   </div>`;
 }
 
-function renderQrCanvases() {
-  for (const canvas of nodes.content.querySelectorAll('canvas[data-qr-matrix]')) {
+function renderQrCanvases(root = nodes.content) {
+  for (const canvas of root.querySelectorAll('canvas[data-qr-matrix]')) {
     const rows = String(canvas.dataset.qrMatrix || '').split('|').filter(Boolean);
     if (!rows.length) continue;
     const quietZone = 4;
@@ -543,8 +581,8 @@ function renderQrCanvases() {
   }
 }
 
-function wireWhatsAppConnectionActions() {
-  for (const button of nodes.content.querySelectorAll('[data-whatsapp-action]')) {
+function wireWhatsAppConnectionActions(root = nodes.content) {
+  for (const button of root.querySelectorAll('[data-whatsapp-action]')) {
     button.addEventListener('click', async () => {
       const actionId = button.dataset.whatsappAction;
       if (actionId === 'refresh') {

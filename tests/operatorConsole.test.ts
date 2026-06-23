@@ -347,6 +347,10 @@ describe('operator console', () => {
     expect(app).toContain('function qrCodeBlock');
     expect(app).toContain('function renderQrCanvases');
     expect(app).toContain('data-qr-matrix');
+    expect(app).toContain('WHATSAPP_CONNECTION_REFRESH_MS');
+    expect(app).toContain('whatsappConnectionStatusHost');
+    expect(app).toContain('function scheduleWhatsAppConnectionRefresh');
+    expect(app).toContain('function refreshWhatsAppConnectionStatus');
     expect(app).toContain('function waitForWhatsAppBridge');
     expect(app).toContain('Waiting for bot health');
   });
