@@ -25,11 +25,7 @@ The bot runtime is published on `http://localhost:3000`, and the operator consol
 
 For private tailnet access without installing Tailscale on the host, open the operator console locally and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The `tailscale-state` Docker volume preserves the sidecar identity across restarts.
 
-The mock transport is the default for dry local platform testing. To link a real WhatsApp account, enable the real runtime from the operator console WhatsApp Connection page, restart the `bot` service from Container Runtime, and read the pairing code from container logs:
-
-```bash
-docker compose logs -f bot
-```
+The mock transport is the default for dry local platform testing. To link a real WhatsApp account, enable the real runtime from the operator console WhatsApp Connection page, then use Start pairing on that page. The console displays the current one-time pairing code or QR code and avoids repeated pairing-code requests that WhatsApp may rate-limit.
 
 ## Persistent Volumes
 

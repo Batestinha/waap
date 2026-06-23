@@ -66,7 +66,7 @@ describe('WhatsappWebJsAdapter', () => {
     }));
   });
 
-  it('requests a configured pairing code after WhatsApp startup', async () => {
+  it('does not request a pairing code automatically after WhatsApp startup', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.pupPage = undefined;
     fake.client.requestPairingCodeResult = 'ABCD1234';
@@ -80,15 +80,34 @@ describe('WhatsappWebJsAdapter', () => {
 
     await adapter.start({ onPairingCode });
 
+    expect(fake.client.requestPairingCodeCalls).toEqual([]);
+    expect(onPairingCode).not.toHaveBeenCalled();
+  });
+
+  it('requests a configured pairing code explicitly through the client helper', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.pupPage = undefined;
+    fake.client.requestPairingCodeResult = 'ABCD1234';
+    const adapter = new WhatsappWebJsAdapter({
+      WA_LINK_METHOD: 'pairing_code',
+      WA_PAIRING_PHONE_NUMBER: '+351 912 345 678',
+      WA_PAIRING_CODE_SHOW_NOTIFICATION: false,
+      WA_PAIRING_CODE_INTERVAL_MS: 60000
+    } as AppConfig);
+    const onPairingCode = vi.fn();
+
+    await adapter.start({ onPairingCode });
+    await adapter.requestPairingCode();
+
     expect(fake.client.requestPairingCodeCalls).toEqual([{
       phoneNumber: '351912345678',
       showNotification: false,
-      intervalMs: 60000
+      intervalMs: 180000
     }]);
     expect(onPairingCode).toHaveBeenCalledWith('ABCD1234');
   });
 
-  it('reports pairing code request failures without rejecting startup', async () => {
+  it('reports pairing code request failures without rejecting the explicit request', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.pupPage = undefined;
     fake.client.requestPairingCodeError = new Error('pairing unavailable');
@@ -102,7 +121,8 @@ describe('WhatsappWebJsAdapter', () => {
     const loggerWarn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
 
     try {
-      await expect(adapter.start({ onPairingCodeError })).resolves.toBeUndefined();
+      await adapter.start({ onPairingCodeError });
+      await expect(adapter.requestPairingCode()).resolves.toBeUndefined();
 
       expect(onPairingCodeError).toHaveBeenCalledWith('pairing unavailable');
       expect(loggerWarn).toHaveBeenCalledWith(
@@ -116,6 +136,7 @@ describe('WhatsappWebJsAdapter', () => {
 
   it('reports serialized page-side pairing rate limits', async () => {
     fake.client = new FakeWhatsappClient();
+    (fake.client as any).requestPairingCode = undefined;
     fake.client.pupPage = {
       evaluate: async <T>() => ({
         ok: false,
@@ -136,6 +157,7 @@ describe('WhatsappWebJsAdapter', () => {
 
     try {
       await adapter.start({ onPairingCodeError });
+      await adapter.requestPairingCode();
 
       expect(onPairingCodeError).toHaveBeenCalledWith(
         'WhatsApp rejected pairing code request: rate-overlimit (429). Wait before trying again.'
@@ -143,6 +165,25 @@ describe('WhatsappWebJsAdapter', () => {
     } finally {
       loggerWarn.mockRestore();
     }
+  });
+
+  it('does not make repeated pairing code requests inside the WhatsApp cooldown window', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.pupPage = undefined;
+    const adapter = new WhatsappWebJsAdapter({
+      WA_LINK_METHOD: 'pairing_code',
+      WA_PAIRING_PHONE_NUMBER: '+351 912 345 678',
+      WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
+      WA_PAIRING_CODE_INTERVAL_MS: 180000
+    } as AppConfig);
+    const onPairingCodeError = vi.fn();
+
+    await adapter.start({ onPairingCodeError });
+    await adapter.requestPairingCode();
+    await adapter.requestPairingCode();
+
+    expect(fake.client.requestPairingCodeCalls).toHaveLength(1);
+    expect(onPairingCodeError).toHaveBeenCalledWith(expect.stringContaining('Wait'));
   });
 
   it('logs out the WhatsApp client when unpairing', async () => {

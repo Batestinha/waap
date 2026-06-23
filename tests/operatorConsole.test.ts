@@ -341,9 +341,13 @@ describe('operator console', () => {
     expect(app).toContain('data-whatsapp-action="start-pairing"');
     expect(app).toContain('Start pairing');
     expect(app).toContain('data-runtime-state');
+    expect(app).toContain('Pairing code active');
+    expect(app).toContain('function hasActivePairingCode');
     expect(app).toContain('data-whatsapp-action="compose.bot.start"');
     expect(app).toContain('data-whatsapp-action="compose.bot.restart"');
     expect(app).toContain('whatsapp.pairing.request');
+    expect(app).toContain('requestPairingAfterBridge');
+    expect(app).toContain('Pairing code requested.');
     expect(app).toContain('data-whatsapp-action="whatsapp.session.unpair"');
     expect(app).toContain("['disconnected', 'failed'].includes(runtimeState)");
     expect(app).toContain('Unpair');

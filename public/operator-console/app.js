@@ -485,6 +485,7 @@ function whatsappConnectionStatusPanel(connection) {
   const whatsappState = runtime?.whatsappReady
     ? 'Ready'
     : runtime?.state ? titleCase(runtime.state) : 'Unknown';
+  const activePairingCode = hasActivePairingCode(runtime);
   return panel('Connection Status', `
     <div class="grid cols-3">
       ${metric('Bot service', botState, connection.envFile || 'selected config')}
@@ -517,7 +518,7 @@ function whatsappConnectionStatusPanel(connection) {
         ${connection.runtimeStatusError ? `<pre class="compact-pre">${escapeHtml(connection.runtimeStatusError.message)}</pre>` : ''}
         <div class="actions">
           <button type="button" data-whatsapp-action="refresh">Refresh</button>
-          <button type="button" data-whatsapp-action="start-pairing" data-bot-running="${bot.running ? 'true' : 'false'}" data-runtime-state="${escapeAttr(runtime?.state || '')}" class="primary">Start pairing</button>
+          <button type="button" data-whatsapp-action="start-pairing" data-bot-running="${bot.running ? 'true' : 'false'}" data-runtime-state="${escapeAttr(runtime?.state || '')}" class="primary" ${activePairingCode ? 'disabled' : ''}>${activePairingCode ? 'Pairing code active' : 'Start pairing'}</button>
           <button type="button" data-whatsapp-action="whatsapp.session.unpair" class="danger">Unpair</button>
           <button type="button" data-whatsapp-action="compose.bot.start">Start bot</button>
           <button type="button" data-whatsapp-action="compose.bot.restart">Restart bot</button>
@@ -597,7 +598,10 @@ function wireWhatsAppConnectionActions(root = nodes.content) {
           : ['disconnected', 'failed'].includes(runtimeState)
             ? 'compose.bot.restart'
             : 'whatsapp.pairing.request';
-        await runWhatsAppConnectionAction(button, lifecycleAction, { toastLabel: 'Start pairing' });
+        await runWhatsAppConnectionAction(button, lifecycleAction, {
+          toastLabel: 'Start pairing',
+          requestPairingAfterBridge: lifecycleAction !== 'whatsapp.pairing.request'
+        });
         return;
       }
       await runWhatsAppConnectionAction(button, actionId);
@@ -619,6 +623,15 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
       toast(`${label} requested. Waiting for bot health...`);
       const status = await waitForWhatsAppBridge();
       if (status?.bridge?.healthReachable) {
+        if (
+          options.requestPairingAfterBridge &&
+          status.settings?.waLinkMethod === 'pairing_code' &&
+          !hasActivePairingCode(status.runtimeStatus)
+        ) {
+          await api('/api/v1/operator-console/actions/whatsapp.pairing.request', { method: 'POST', body: {} });
+          toast('Pairing code requested.');
+          await delay(1200);
+        }
         await renderWhatsAppConnection();
         return;
       }
@@ -635,6 +648,12 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
 
 function formatPairingCode(code) {
   return String(code).replace(/\s+/g, '').replace(/(.{4})/g, '$1 ').trim();
+}
+
+function hasActivePairingCode(runtime) {
+  if (!runtime?.pairingCode?.code) return false;
+  if (!runtime.pairingCode.expiresAt) return true;
+  return Date.parse(runtime.pairingCode.expiresAt) > Date.now();
 }
 
 function formatDateTime(value) {

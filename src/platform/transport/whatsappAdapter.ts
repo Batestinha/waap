@@ -87,6 +87,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private pollCharacterLimits: PollCharacterLimits | undefined;
   private readonly messageCacheLimit: number;
   private readonly createClient: (config: AppConfig) => WhatsappClientLike;
+  private pairingCodeRequest: Promise<void> | undefined;
+  private lastPairingCodeRequestAt = 0;
 
   constructor(
     private readonly config: AppConfig,
@@ -100,7 +102,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     this.handlers = handlers;
     this.client = this.createRegisteredClient();
     await this.initializeClientWithRetry();
-    await this.requestPairingCode();
   }
 
   private createRegisteredClient(): WhatsappClientLike {
@@ -223,6 +224,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return;
     }
 
+    if (this.pairingCodeRequest) {
+      return this.pairingCodeRequest;
+    }
+
     const phoneNumber = normalizePairingPhoneNumber(this.config.WA_PAIRING_PHONE_NUMBER);
     if (!phoneNumber) {
       await this.reportPairingCodeRequestFailure(
@@ -231,31 +236,45 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return;
     }
 
-    const client = this.requireClient();
-    if (client.pupPage?.evaluate) {
-      try {
-        const code = await this.requestPairingCodeFromPage(client, phoneNumber);
-        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated bot account linked-devices screen.');
-        await this.handlers.onPairingCode?.(code);
-        return;
-      } catch (error) {
-        await this.reportPairingCodeRequestFailure(error);
-        return;
-      }
-    }
-
-    if (!client.requestPairingCode) {
+    const cooldownMs = pairingCodeCooldownMs(this.config.WA_PAIRING_CODE_INTERVAL_MS);
+    const nextAllowedAt = this.lastPairingCodeRequestAt + cooldownMs;
+    const now = Date.now();
+    if (this.lastPairingCodeRequestAt > 0 && now < nextAllowedAt) {
       await this.reportPairingCodeRequestFailure(
-        new Error('Installed whatsapp-web.js version does not expose requestPairingCode.')
+        new Error(`A WhatsApp pairing code was already requested. Wait ${Math.ceil((nextAllowedAt - now) / 1000)} seconds before requesting another code.`)
       );
       return;
     }
 
+    this.lastPairingCodeRequestAt = now;
+    this.pairingCodeRequest = this.requestPairingCodeOnce(phoneNumber, cooldownMs)
+      .finally(() => {
+        this.pairingCodeRequest = undefined;
+      });
+    return this.pairingCodeRequest;
+  }
+
+  private async requestPairingCodeOnce(phoneNumber: string, intervalMs: number): Promise<void> {
+    const client = this.requireClient();
     try {
-      await client.requestPairingCode(
-        phoneNumber,
-        this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION,
-        this.config.WA_PAIRING_CODE_INTERVAL_MS
+      if (client.requestPairingCode) {
+        await client.requestPairingCode(
+          phoneNumber,
+          this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION,
+          intervalMs
+        );
+        return;
+      }
+
+      if (client.pupPage?.evaluate) {
+        const code = await this.requestPairingCodeFromPage(client, phoneNumber);
+        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated bot account linked-devices screen.');
+        await this.handlers.onPairingCode?.(code);
+        return;
+      }
+
+      await this.reportPairingCodeRequestFailure(
+        new Error('Installed whatsapp-web.js version does not expose requestPairingCode.')
       );
     } catch (error) {
       await this.reportPairingCodeRequestFailure(error);
@@ -278,12 +297,20 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
         try {
           const scope = globalThis as Record<string, any>;
-          const authStore = scope.AuthStore as Record<string, any> | undefined;
           const requireModule = typeof scope.require === 'function'
             ? (name: string) => scope.require(name)
             : undefined;
-          const pairing = authStore?.PairingCodeLinkUtils ?? requireModule?.('WAWebAltDeviceLinkingApi');
-          if (!pairing) {
+          const resolvePairing = () => {
+            const authStore = scope.AuthStore as Record<string, any> | undefined;
+            return authStore?.PairingCodeLinkUtils ?? requireModule?.('WAWebAltDeviceLinkingApi');
+          };
+          let readyPairing = resolvePairing();
+          const startedAt = Date.now();
+          while (!readyPairing && Date.now() - startedAt < 15000) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            readyPairing = resolvePairing();
+          }
+          if (!readyPairing) {
             throw new Error('WhatsApp pairing API is not available.');
           }
 
@@ -291,9 +318,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
             clearInterval(scope.codeInterval);
             scope.codeInterval = undefined;
           }
-          pairing.setPairingType('ALT_DEVICE_LINKING');
-          await pairing.initializeAltDeviceLinking();
-          const code = await pairing.startAltLinkingFlow(phoneNumber, showNotification);
+          readyPairing.setPairingType('ALT_DEVICE_LINKING');
+          await readyPairing.initializeAltDeviceLinking();
+          const code = await readyPairing.startAltLinkingFlow(phoneNumber, showNotification);
           return { ok: true, code: String(code) };
         } catch (error) {
           return { ok: false, error: serializeError(error) };
@@ -1142,6 +1169,11 @@ function normalizeMessageCacheLimit(value: number | undefined): number {
     return DEFAULT_MESSAGE_CACHE_LIMIT;
   }
   return Math.floor(requested);
+}
+
+function pairingCodeCooldownMs(value: number | undefined): number {
+  const requested = Number(value ?? 180000);
+  return Math.max(Number.isFinite(requested) ? Math.floor(requested) : 180000, 180000);
 }
 
 function transportQrCode(value: string): TransportQrCode {

@@ -68,7 +68,7 @@ docker compose run --rm bot npm run config:import-env
 
 Required bootstrap values are documented in `.env.docker.example`; Docker Compose also provides local defaults for Postgres, Redis, ports, and development-only placeholder secrets. Normal mutable config is DB-backed through `BotInstanceConfig`, `RuntimeSetting`, `BotSetting`, plugin scope config, and domain tables.
 
-Mock transport is the default. Enable the real WhatsApp runtime from the operator console's WhatsApp Connection page, then restart the `bot` Compose service. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting the pairing code. Enter the logged code from the dedicated bot account's linked-devices screen. To use QR linking instead, select QR login in WhatsApp Connection; the app will print a WhatsApp Web QR code. The first successful real WhatsApp ready event binds `BotInstance.boundWid`; mock transport startup does not claim the durable owner binding. Future real sessions must match unless development rebinding is enabled in bot-instance config.
+Mock transport is the default. Enable the real WhatsApp runtime from the operator console's WhatsApp Connection page, then use Start pairing on that page. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting one code at a time. Enter the displayed code from the dedicated bot account's linked-devices screen. To use QR linking instead, select QR login in WhatsApp Connection and scan the displayed QR code. The first successful real WhatsApp ready event binds `BotInstance.boundWid`; mock transport startup does not claim the durable owner binding. Future real sessions must match unless development rebinding is enabled in bot-instance config.
 
 For deployments that need `whatsapp-web.js` RemoteAuth, set `WA_AUTH_STRATEGY=remote` and provide `WA_REMOTE_AUTH_STORE_MODULE` as a CommonJS module path that exports a RemoteAuth-compatible store, either as `module.exports`, `exports.store`, or `exports.default`. The platform loads the store inside the WhatsApp adapter boundary and passes it to `RemoteAuth` with `WA_REMOTE_AUTH_BACKUP_INTERVAL_MS`.
 
@@ -399,7 +399,7 @@ Tests use mock transports and do not require a live WhatsApp session.
 
 - Config validation fails: compare `.env` with `.env.docker.example`.
 - Prisma engine cache fails in restricted environments: scripts set `XDG_CACHE_HOME=.cache`.
-- WhatsApp pairing code never appears: confirm the instance has real WhatsApp runtime enabled, pairing-code login selected, an international phone number, browser dependencies, and a valid LocalAuth path. For QR linking, select QR login in the instance settings.
+- WhatsApp pairing code never appears: confirm the instance has real WhatsApp runtime enabled, pairing-code login selected, an international phone number, browser dependencies, and a valid LocalAuth path. Use Start pairing on the WhatsApp Connection page and avoid repeated pairing-code requests; WhatsApp rate-limits them. For QR linking, select QR login in the instance settings.
 - Owner mismatch on startup: use the originally bound bot account, or set `ALLOW_WA_REBIND_IN_DEV=true` only in development. Development databases previously bound to `bot@mock` are automatically rebound on the first real WhatsApp startup.
 
 ## Reproducibility
