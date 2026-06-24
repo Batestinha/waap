@@ -853,6 +853,8 @@ const WHATSAPP_REGISTRATION_OTP_EXPIRY_MS = 10 * 60 * 1000;
 const WHATSAPP_REGISTRATION_OTP_MAX_ATTEMPTS = 5;
 const WHATSAPP_REGISTRATION_OTP_MESSAGE = (otp: string) =>
   `Codigo Piwigo: ${otp}\n\nIntroduz este codigo na pagina de registo Piwigo. Expira em 10 minutos.`;
+const WHATSAPP_LINK_REQUEST_MESSAGE = (username: string, token: string, expiresInMinutes: number) =>
+  `Pedido para ligar este WhatsApp a conta Piwigo "${username}".\n\nPara aceitar, responde:\n/confirm gallery ${token}\n\nPara recusar, responde:\n/deny gallery ${token}\n\nExpira em ${expiresInMinutes} minutos.`;
 
 const runtimeActionSchemas = {
   groupChat: z.object({
@@ -868,6 +870,13 @@ const runtimeActionSchemas = {
   }),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
+  }),
+  whatsappLinkRequestStart: z.object({
+    requestId: z.string().trim().min(1),
+    requestToken: z.string().trim().min(1),
+    phone: z.string().trim().min(1),
+    username: z.string().trim().min(1).max(100),
+    expiresInMinutes: z.number().int().min(1).max(60).default(10)
   }),
   whatsappRegistrationOtpStart: z.object({
     phone: z.string().trim().min(1),
@@ -942,6 +951,11 @@ function createRuntimeAdminActions(input: {
           input.markWhatsappUnpaired();
           return { unpaired: true, previousWid };
         }
+        case 'piwigo.whatsappLinkRequest.start':
+          return startPiwigoWhatsappLinkRequest(
+            runtimeActionSchemas.whatsappLinkRequestStart.parse(body),
+            input.transport
+          );
         case 'piwigo.whatsappRegistrationOtp.start':
           return whatsappRegistrationOtp.start(
             runtimeActionSchemas.whatsappRegistrationOtpStart.parse(body),
@@ -983,6 +997,19 @@ function createRuntimeAdminActions(input: {
   };
 }
 
+
+async function startPiwigoWhatsappLinkRequest(
+  input: z.infer<typeof runtimeActionSchemas.whatsappLinkRequestStart>,
+  transport: TransportAdapter
+): Promise<{ requestId: string; whatsappJid: string; expiresInMinutes: number }> {
+  const wid = await resolveKnownWhatsAppRegistrationWid(input.phone, transport);
+  await transport.sendText(wid, WHATSAPP_LINK_REQUEST_MESSAGE(input.username, input.requestToken, input.expiresInMinutes));
+  return {
+    requestId: input.requestId,
+    whatsappJid: wid,
+    expiresInMinutes: input.expiresInMinutes
+  };
+}
 
 class WhatsappRegistrationOtpService {
   private readonly requests = new Map<string, WhatsappRegistrationOtpRequest>();

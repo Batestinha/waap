@@ -149,7 +149,8 @@ Commands:
 - `/send gallery`
 - `/upload`
 - `/cancel`
-- `/connect gallery CODE`
+- `/confirm gallery TOKEN`
+- `/deny gallery TOKEN`
 - `/login gallery CODE`
 - `/register gallery Your Name`
 
