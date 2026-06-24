@@ -58,6 +58,7 @@ import { assertContainerRuntime } from '../../platform/runtime/containerRuntime'
 import { parseAssistantConfig } from '../../platform/nlAssistant';
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
 import { askAssistant } from '../../plugins/official/nl-assistant/service';
+import { assertPiwigoGalleryEligibleWid } from '../../plugins/official/piwigo-gallery/eligibility';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 
 async function main(): Promise<void> {
@@ -1003,6 +1004,11 @@ async function startPiwigoWhatsappLinkRequest(
   transport: TransportAdapter
 ): Promise<{ requestId: string; whatsappJid: string; expiresInMinutes: number }> {
   const wid = await resolveKnownWhatsAppRegistrationWid(input.phone, transport);
+  try {
+    await assertPiwigoGalleryEligibleWid(wid);
+  } catch (error) {
+    throw httpError(403, runtimeErrorMessage(error));
+  }
   await transport.sendText(wid, WHATSAPP_LINK_REQUEST_MESSAGE(input.username, input.requestToken, input.expiresInMinutes));
   return {
     requestId: input.requestId,

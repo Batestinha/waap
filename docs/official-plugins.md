@@ -154,7 +154,7 @@ Commands:
 - `/login gallery CODE`
 - `/register gallery Your Name`
 
-Notes: the plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. Gallery URL and secret are scoped operator-console controls and command config fields; the secret is redacted in operator-console responses.
+Notes: the plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. Gallery URL and secret are scoped operator-console controls and command config fields; the secret is redacted in operator-console responses. Existing-account link confirmations and WhatsApp-originated registration requests are accepted only from WhatsApp identities that belong to an enrolled managed group where this plugin is enabled on the group scope or an ancestor scope.
 
 ## `official.insights`
 
