@@ -242,11 +242,6 @@ export const BOT_PROFILE_CONFIG_CONTROL_KEYS = [
 
 export const CHAT_ARCHIVE_CONTROL_PATHS = [
   'scopeIds',
-  'includePrivateChats',
-  'includeBotMessages',
-  'includeCommands',
-  'requireManagedGroup',
-  'requireScope',
   'retentionDays'
 ] as const;
 
@@ -292,11 +287,6 @@ export const builtinControls: ControlDescriptor[] = [
   botProfile({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this bot profile when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
 
   runtimeSetting({ path: 'scopeIds', label: 'Included scopes', description: 'Limit archive capture to selected scopes.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),
-  runtimeSetting({ path: 'includePrivateChats', label: 'Include private chats', description: 'Capture private chat messages. This has privacy impact.', order: 30, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, dangerous: true }),
-  runtimeSetting({ path: 'includeBotMessages', label: 'Include bot messages', description: 'Capture messages sent by the bot.', order: 40, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, dangerous: true }),
-  runtimeSetting({ path: 'includeCommands', label: 'Include commands', description: 'Capture command text in the archive. This may include operational data.', order: 50, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, dangerous: true }),
-  runtimeSetting({ path: 'requireManagedGroup', label: 'Require managed group', description: 'Capture only messages from managed groups.', order: 60, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
-  runtimeSetting({ path: 'requireScope', label: 'Require scope', description: 'Capture only groups attached to a scope.', order: 70, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
   runtimeSetting({ path: 'retentionDays', label: 'Retention', description: 'Retain archived chat documents for this many days.', order: 80, schema: { type: 'number', unit: 'days', min: 1, max: 3650 }, ui: { widget: 'number' }, defaultValue: 90 }),
 
   botSetting({ key: 'openai.apiKey', label: 'OpenAI API key', description: 'Encrypted OpenAI API key used by DB-backed OpenAI integrations.', order: 10, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'integrations', section: 'OpenAI' }),
@@ -310,11 +300,7 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 940, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
   internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
   internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
-  internalAppConfig('CHAT_ARCHIVE_ENABLED', 'Legacy compatibility key only. Chat archive capture is always enabled and limited by scope policy.', 1000),
-  internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1010),
-  internalAppConfig('CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1020),
-  internalAppConfig('CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1030),
-  internalAppConfig('CHAT_ARCHIVE_INCLUDE_COMMANDS', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1040)
+  internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Bootstrap default for chatArchive.policy retention; normal edits use RuntimeSetting.', 1010)
 ];
 
 function bootstrapSection(key: string): string {

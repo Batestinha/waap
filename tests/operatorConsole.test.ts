@@ -744,6 +744,11 @@ describe('operator console', () => {
     expect(app).toContain('Always enabled');
     expect(app).toContain('Archive this scope');
     expect(app).toContain('Include commands');
+    expect(app).toContain('scopePolicies');
+    expect(app).not.toContain('Require managed groups');
+    expect(app).not.toContain('Require scoped groups');
+    expect(app).not.toContain('data-policy-key="requireManagedGroup"');
+    expect(app).not.toContain('data-policy-key="requireScope"');
     expect(app).toContain("operatorAction('group.newScope'");
     expect(app).toContain("'group.detach' : 'group.attach'");
     expect(app).toContain("operatorAction('plugin.config'");

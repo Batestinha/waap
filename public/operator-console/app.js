@@ -2730,12 +2730,12 @@ async function saveScopeArchiveToggle(input) {
   const scopeIds = new Set(Array.isArray(policy.scopeIds) ? policy.scopeIds : []);
   if (input.checked) scopeIds.add(scopeId);
   else scopeIds.delete(scopeId);
-  const nextPolicy = { ...policy, enabled: true, scopeIds: [...scopeIds] };
+  const nextPolicy = cleanArchivePolicyRequest({ ...policy, scopeIds: [...scopeIds] });
   setControlValidation(form, '');
   setControlStatus(form, 'Saving...');
   try {
     const result = await api('/api/v1/chat/archive-policy', { method: 'POST', body: nextPolicy });
-    state.lastChatArchivePolicy = { ...normalizeRecord(result.policy), enabled: true };
+    state.lastChatArchivePolicy = normalizeRecord(result.policy);
     syncScopeArchiveForms();
     setControlStatus(form, 'Saved');
     toast('Chat Archive scope policy saved.');
@@ -2752,7 +2752,8 @@ async function saveScopeArchivePolicyInput(input) {
   if (!form) return;
   const key = input.dataset.policyKey;
   const kind = input.dataset.policyKind;
-  if (!key) return;
+  const scopeId = form.dataset.scopeId;
+  if (!key || !scopeId) return;
   const serialized = archivePolicyInputSerializedValue(input);
   if (serialized === input.dataset.lastValue) return;
   if (input.dataset.dangerous === 'true' && !confirm('This changes what chat content is captured into the archive. Continue?')) {
@@ -2768,16 +2769,24 @@ async function saveScopeArchivePolicyInput(input) {
     restoreArchivePolicyInput(input);
     return;
   }
-  const nextPolicy = {
-    ...normalizeRecord(state.lastChatArchivePolicy),
-    enabled: true,
-    [key]: value
-  };
+  const currentPolicy = normalizeRecord(state.lastChatArchivePolicy);
+  const nextPolicy = isScopeArchiveIncludeKey(key)
+    ? cleanArchivePolicyRequest({
+        ...currentPolicy,
+        scopePolicies: {
+          ...normalizeRecord(currentPolicy.scopePolicies),
+          [scopeId]: {
+            ...scopeArchivePolicy(currentPolicy, scopeId),
+            [key]: value
+          }
+        }
+      })
+    : cleanArchivePolicyRequest({ ...currentPolicy, [key]: value });
   setControlValidation(form, '');
   setControlStatus(form, 'Saving...');
   try {
     const result = await api('/api/v1/chat/archive-policy', { method: 'POST', body: nextPolicy });
-    state.lastChatArchivePolicy = { ...normalizeRecord(result.policy), enabled: true };
+    state.lastChatArchivePolicy = normalizeRecord(result.policy);
     syncScopeArchiveForms();
     setControlStatus(form, 'Saved');
     toast('Chat Archive policy saved.');
@@ -2819,21 +2828,50 @@ function archivePolicyLabel(input) {
   return input.closest('label')?.textContent?.trim() || input.dataset.policyKey || 'Archive policy value';
 }
 
+function isScopeArchiveIncludeKey(key) {
+  return ['includeCommands', 'includeBotMessages', 'includePrivateChats'].includes(key);
+}
+
+function scopeArchivePolicy(policy, scopeId) {
+  return normalizeRecord(normalizeRecord(policy.scopePolicies)[scopeId]);
+}
+
+function cleanArchivePolicyRequest(policy) {
+  const cleaned = {};
+  const scopeIds = Array.isArray(policy.scopeIds) ? policy.scopeIds.map((scopeId) => String(scopeId).trim()).filter(Boolean) : [];
+  cleaned.scopeIds = unique(scopeIds);
+  const scopePolicies = {};
+  for (const [scopeId, scopePolicy] of Object.entries(normalizeRecord(policy.scopePolicies))) {
+    const normalizedScopeId = scopeId.trim();
+    if (!normalizedScopeId) continue;
+    const normalizedScopePolicy = normalizeRecord(scopePolicy);
+    scopePolicies[normalizedScopeId] = {
+      includeCommands: normalizedScopePolicy.includeCommands === true,
+      includeBotMessages: normalizedScopePolicy.includeBotMessages === true,
+      includePrivateChats: normalizedScopePolicy.includePrivateChats === true
+    };
+  }
+  cleaned.scopePolicies = scopePolicies;
+  if (Number.isInteger(policy.retentionDays) && policy.retentionDays > 0) {
+    cleaned.retentionDays = policy.retentionDays;
+  }
+  return cleaned;
+}
+
 function syncScopeArchiveForms() {
-  const policy = { ...normalizeRecord(state.lastChatArchivePolicy), enabled: true };
+  const policy = normalizeRecord(state.lastChatArchivePolicy);
   const scopeIds = Array.isArray(policy.scopeIds) ? policy.scopeIds : [];
   const retentionDays = String(policy.retentionDays || 90);
   for (const form of nodes.content.querySelectorAll('[data-scope-archive-form]')) {
     const scopeId = form.dataset.scopeId;
     const included = Boolean(scopeId && scopeIds.includes(scopeId));
+    const scopePolicy = scopeArchivePolicy(policy, scopeId);
     const toggle = form.querySelector('[data-scope-archive-toggle]');
     if (toggle) toggle.checked = included;
     for (const input of form.querySelectorAll('[data-scope-archive-policy-input]')) {
       const key = input.dataset.policyKey;
       if (!key) continue;
-      const value = key === 'requireManagedGroup' || key === 'requireScope'
-        ? policy[key] !== false
-        : policy[key];
+      const value = isScopeArchiveIncludeKey(key) ? scopePolicy[key] : policy[key];
       if (input.dataset.policyKind === 'boolean') {
         input.checked = Boolean(value);
         input.dataset.lastValue = String(Boolean(value));
@@ -3976,7 +4014,8 @@ function renderScopeChatArchive(scope, archivePolicy) {
   if (!archivePolicy) return '<p class="muted">Chat Archive policy is unavailable.</p>';
   const scopeIds = Array.isArray(archivePolicy.scopeIds) ? archivePolicy.scopeIds : [];
   const included = scopeIds.includes(scope.id);
-  const policy = { ...normalizeRecord(archivePolicy), enabled: true };
+  const policy = normalizeRecord(archivePolicy);
+  const scopePolicy = scopeArchivePolicy(policy, scope.id);
   const retentionDays = policy.retentionDays || 90;
   return `
     <form class="scope-archive-form" data-scope-archive-form data-scope-id="${escapeAttr(scope.id)}">
@@ -3984,11 +4023,9 @@ function renderScopeChatArchive(scope, archivePolicy) {
       <label>Retention days
         <input type="number" min="1" max="3650" value="${escapeAttr(retentionDays)}" data-scope-archive-policy-input data-policy-key="retentionDays" data-policy-kind="number" data-last-value="${escapeAttr(String(retentionDays))}">
       </label>
-      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includeCommands" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(policy.includeCommands)))}" ${policy.includeCommands ? 'checked' : ''}>Include commands</label>
-      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includeBotMessages" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(policy.includeBotMessages)))}" ${policy.includeBotMessages ? 'checked' : ''}>Include bot messages</label>
-      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includePrivateChats" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(policy.includePrivateChats)))}" ${policy.includePrivateChats ? 'checked' : ''}>Include private chats</label>
-      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="requireManagedGroup" data-policy-kind="boolean" data-last-value="${escapeAttr(String(policy.requireManagedGroup !== false))}" ${policy.requireManagedGroup !== false ? 'checked' : ''}>Require managed groups</label>
-      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="requireScope" data-policy-kind="boolean" data-last-value="${escapeAttr(String(policy.requireScope !== false))}" ${policy.requireScope !== false ? 'checked' : ''}>Require scoped groups</label>
+      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includeCommands" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(scopePolicy.includeCommands)))}" ${scopePolicy.includeCommands ? 'checked' : ''}>Include commands</label>
+      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includeBotMessages" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(scopePolicy.includeBotMessages)))}" ${scopePolicy.includeBotMessages ? 'checked' : ''}>Include bot messages</label>
+      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includePrivateChats" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(scopePolicy.includePrivateChats)))}" ${scopePolicy.includePrivateChats ? 'checked' : ''}>Include private chats</label>
       <div class="scope-inline-meta">
         <span class="pill ok" data-scope-archive-enabled>Always enabled</span>
         <span class="pill ${included ? 'ok' : ''}" data-scope-archive-included>${included ? 'Scope archived' : 'Scope not archived'}</span>

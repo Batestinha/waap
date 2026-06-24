@@ -443,7 +443,7 @@ describe('official.nl-assistant', () => {
         summaries: [
           'queue waiting=1 active=0 delayed=2 failed=0 completed=10 paused=0',
           'outbox pending=3 failed=1',
-          'chatArchive enabled=true documents=42 includeCommands=false retentionDays=90'
+          'chatArchive enabled=true documents=42 scopes=1 scopePolicies=1 retentionDays=90'
         ]
       })
     });

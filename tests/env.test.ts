@@ -50,7 +50,7 @@ describe('runtime env loading', () => {
     expect(config.APP_BASE_URL).toBe('http://localhost:3210');
   });
 
-  it('ignores chat archive runtime flags in env and keeps invariant defaults', () => {
+  it('keeps chat archive retention defaults out of runtime env overrides', () => {
     const dir = makeTempDir();
     writeFileSync(
       path.join(dir, '.env'),
@@ -59,18 +59,12 @@ describe('runtime env loading', () => {
         'REDIS_URL=redis://localhost:6379/2',
         'BOT_PROFILE_ID=bot-a',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
-        'CHAT_ARCHIVE_ENABLED=false',
-        'CHAT_ARCHIVE_RETENTION_DAYS=30',
-        'CHAT_ARCHIVE_INCLUDE_COMMANDS=true'
+        'CHAT_ARCHIVE_RETENTION_DAYS=30'
       ].join('\n')
     );
 
     const enabledConfig = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
-    expect(enabledConfig.CHAT_ARCHIVE_ENABLED).toBe(true);
     expect(enabledConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
-    expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_COMMANDS).toBe(false);
-    expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS).toBe(false);
-    expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES).toBe(false);
 
     resetConfigForTests();
     const defaultDir = makeTempDir();
@@ -83,7 +77,6 @@ describe('runtime env loading', () => {
       ].join('\n')
     );
     const defaultConfig = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, defaultDir).env);
-    expect(defaultConfig.CHAT_ARCHIVE_ENABLED).toBe(true);
     expect(defaultConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
   });
 
@@ -144,11 +137,14 @@ describe('runtime env loading', () => {
       runtimeSetting: {
         findUnique: vi.fn(async () => ({
           valueJson: {
-            enabled: true,
             scopeIds: ['scope-global'],
-            includePrivateChats: true,
-            includeBotMessages: false,
-            includeCommands: true,
+            scopePolicies: {
+              'scope-global': {
+                includePrivateChats: true,
+                includeBotMessages: false,
+                includeCommands: true
+              }
+            },
             retentionDays: 14
           }
         })),
@@ -163,10 +159,38 @@ describe('runtime env loading', () => {
     expect(config.ENABLE_WHATSAPP_RUNTIME).toBe(true);
     expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
     expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(true);
-    expect(config.CHAT_ARCHIVE_ENABLED).toBe(true);
-    expect(config.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS).toBe(true);
-    expect(config.CHAT_ARCHIVE_INCLUDE_COMMANDS).toBe(true);
     expect(config.CHAT_ARCHIVE_RETENTION_DAYS).toBe(14);
+  });
+
+  it('loads chat archive include policy from scopePolicies only', async () => {
+    const service = new RuntimeConfigService({
+      runtimeSetting: {
+        findUnique: vi.fn(async () => ({
+          valueJson: {
+            scopeIds: ['scope-global'],
+            scopePolicies: {
+              'scope-global': {
+                includePrivateChats: true,
+                includeBotMessages: false,
+                includeCommands: true
+              }
+            }
+          }
+        })),
+        findFirst: vi.fn()
+      }
+    } as never, 'bot-a');
+
+    await expect(service.chatArchivePolicy(loadConfig(baseEnv()))).resolves.toMatchObject({
+      scopeIds: ['scope-global'],
+      scopePolicies: {
+        'scope-global': {
+          includePrivateChats: true,
+          includeBotMessages: false,
+          includeCommands: true
+        }
+      }
+    });
   });
 
   it('keeps Puppeteer env defaults when bot-profile config does not override them', async () => {
@@ -197,19 +221,41 @@ describe('runtime env loading', () => {
 
   it('stores chat archive policy as a no-restart runtime setting', async () => {
     const runtimeSetting = {
-      upsert: vi.fn(async () => ({}))
+      upsert: vi.fn(async (_input: unknown) => ({}))
     };
     const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a');
 
     await service.setChatArchivePolicy({
-      enabled: true,
       scopeIds: ['scope-global'],
-      includePrivateChats: false,
-      includeBotMessages: true,
-      includeCommands: false,
+      scopePolicies: {
+        'scope-global': {
+          includePrivateChats: false,
+          includeBotMessages: true,
+          includeCommands: false
+        }
+      },
       retentionDays: 30
     });
 
+    const upsertInput = runtimeSetting.upsert.mock.calls[0]?.[0] as {
+      create: { valueJson: Record<string, unknown> };
+      update: { valueJson: Record<string, unknown> };
+    } | undefined;
+    expect(upsertInput?.create.valueJson).toMatchObject({
+      scopeIds: ['scope-global'],
+      scopePolicies: {
+        'scope-global': {
+          includePrivateChats: false,
+          includeBotMessages: true,
+          includeCommands: false
+        }
+      },
+      retentionDays: 30
+    });
+    expect(upsertInput?.create.valueJson).not.toHaveProperty('enabled');
+    expect(upsertInput?.create.valueJson).not.toHaveProperty('includeCommands');
+    expect(upsertInput?.create.valueJson).not.toHaveProperty('requireScope');
+    expect(upsertInput?.update.valueJson).toEqual(upsertInput?.create.valueJson);
     expect(runtimeSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         botProfileId_key: {

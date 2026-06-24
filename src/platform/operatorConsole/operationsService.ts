@@ -1206,16 +1206,16 @@ export class OperatorConsoleOperationsService {
   }
 
   async setChatArchivePolicy(input: unknown) {
-    const policy = z.object({
-      enabled: z.boolean().optional(),
-      scopeIds: z.array(z.string().trim().min(1)).optional(),
+    const scopePolicySchema = z.object({
       includePrivateChats: z.boolean().optional(),
       includeBotMessages: z.boolean().optional(),
-      includeCommands: z.boolean().optional(),
-      requireManagedGroup: z.boolean().optional(),
-      requireScope: z.boolean().optional(),
+      includeCommands: z.boolean().optional()
+    }).strict();
+    const policy = z.object({
+      scopeIds: z.array(z.string().trim().min(1)).optional(),
+      scopePolicies: z.record(z.string().trim().min(1), scopePolicySchema).optional(),
       retentionDays: z.number().int().positive().optional()
-    }).parse(input);
+    }).strict().parse(input);
     return {
       restartRequirement: 'no restart',
       policy: await this.runtimeConfig.setChatArchivePolicy(policy)

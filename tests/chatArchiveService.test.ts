@@ -7,21 +7,45 @@ describe('ChatArchiveService', () => {
   it('skips plaintext archive for private, bot, command, and unmanaged group messages by default', async () => {
     const service = new ChatArchiveService({
       groupRegistry: {
-        findUnique: vi.fn(async () => null)
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      scope: {
+        findMany: vi.fn(async () => [{ id: 'global-scope' }])
       }
     } as never);
 
-    await expect(service.archiveMessageIfEligible(message({ context: 'private', chatId: 'user@c.us', body: 'hello' })))
+    await expect(service.archiveMessageIfEligible(
+      message({ context: 'private', chatId: 'user@c.us', body: 'hello' }),
+      { scopeIds: ['global-scope'], scopePolicies: { 'global-scope': {} } }
+    ))
       .resolves.toMatchObject({ archived: false, reason: 'private-chat' });
-    await expect(service.archiveMessageIfEligible(message({ fromMe: true, body: 'hello' })))
+    await expect(service.archiveMessageIfEligible(
+      message({ fromMe: true, body: 'hello' }),
+      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
+    ))
       .resolves.toMatchObject({ archived: false, reason: 'bot-message' });
-    await expect(service.archiveMessageIfEligible(message({ body: '/help' })))
+    await expect(service.archiveMessageIfEligible(
+      message({ body: '/help' }),
+      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
+    ))
       .resolves.toMatchObject({ archived: false, reason: 'command-message' });
-    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { scopeIds: ['scope-1'] }))
+
+    const unmanagedService = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => null)
+      }
+    } as never);
+    await expect(unmanagedService.archiveMessageIfEligible(message({ body: 'hello' }), { scopeIds: ['scope-1'] }))
       .resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
   });
 
-  it('requires chat archive policy to be bound to a matching scope even when a caller passes enabled=false', async () => {
+  it('requires chat archive policy to be bound to a matching scope', async () => {
     const service = new ChatArchiveService({
       groupRegistry: {
         findUnique: vi.fn(async () => ({
@@ -37,10 +61,44 @@ describe('ChatArchiveService', () => {
       }
     } as never);
 
-    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { enabled: false }))
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' })))
       .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
-    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { enabled: false, scopeIds: ['scope-2'] }))
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { scopeIds: ['scope-2'] }))
       .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
+  });
+
+  it('requires enrolled managed groups and scopes as invariants', async () => {
+    const unmanagedService = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.DISCOVERED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      }
+    } as never);
+
+    await expect(unmanagedService.archiveMessageIfEligible(message({ body: 'hello' }), {
+      scopeIds: ['scope-1']
+    })).resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
+
+    const unscopedService = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: []
+        }))
+      }
+    } as never);
+
+    await expect(unscopedService.archiveMessageIfEligible(message({ body: 'hello' }), {
+      scopeIds: ['scope-1']
+    })).resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
   });
 
   it('archives eligible group messages with searchable text, retention, and mentions', async () => {
@@ -105,6 +163,36 @@ describe('ChatArchiveService', () => {
       ],
       skipDuplicates: true
     });
+  });
+
+  it('applies include flags only from the matched scope policy', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+
+    await expect(service.archiveMessageIfEligible(message({ body: '/deploy' }), {
+      scopeIds: ['scope-1'],
+      scopePolicies: {
+        'scope-2': { includeCommands: true }
+      }
+    })).resolves.toMatchObject({ archived: false, reason: 'command-message' });
+
+    await expect(service.archiveMessageIfEligible(message({ body: '/deploy' }), {
+      scopeIds: ['scope-1'],
+      scopePolicies: {
+        'scope-1': { includeCommands: true }
+      }
+    })).resolves.toMatchObject({ archived: true, scopeIds: ['scope-1'] });
   });
 
   it('archives group messages when policy is bound to an inherited parent scope', async () => {

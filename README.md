@@ -332,13 +332,10 @@ The status and retry scripts are local-only, redacted by default, and bounded. `
 
 Inbound WhatsApp messages are recorded in `WaMessage` with a body hash and processed timestamp before command routing. This gives the platform a durable message ledger without storing full message text.
 
-The optional chat archive stores searchable plaintext for future query tooling. Archive capture is always enabled in runtime policy, but plaintext archival only happens for scope IDs included in the live `chatArchive.policy` runtime setting. Manage scope inclusion from the Groups & Scopes scope cards. Bind the global scope for global archiving, or only specific scopes when plaintext archival should be limited. For included scopes, it only archives non-command, non-bot messages from enrolled scoped groups unless the private-chat, bot-message, or command flags are explicitly enabled:
+The optional chat archive stores searchable plaintext for future query tooling. Archive capture is always enabled in runtime policy, but plaintext archival only happens for scope IDs included in the live `chatArchive.policy` runtime setting. Manage scope inclusion and per-scope include flags from the Groups & Scopes scope cards. Bind the global scope for global archiving, or only specific scopes when plaintext archival should be limited. For included scopes, it only archives non-command, non-bot messages from enrolled scoped groups unless that scope's bot-message or command flags are explicitly enabled. Private-chat archival is only effective through an included global scope.
 
 ```env
 CHAT_ARCHIVE_RETENTION_DAYS=90
-CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS=false
-CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES=false
-CHAT_ARCHIVE_INCLUDE_COMMANDS=false
 ```
 
 ## Backups And Dependency Updates

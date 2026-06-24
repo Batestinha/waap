@@ -14,14 +14,15 @@ export type ChatArchiveSkipReason =
   | 'unmanaged-group'
   | 'unbound-scope';
 
-export interface ChatArchivePolicy {
-  enabled?: boolean | undefined;
-  scopeIds?: string[] | undefined;
+export interface ChatArchiveScopePolicy {
   includePrivateChats?: boolean | undefined;
   includeBotMessages?: boolean | undefined;
   includeCommands?: boolean | undefined;
-  requireManagedGroup?: boolean | undefined;
-  requireScope?: boolean | undefined;
+}
+
+export interface ChatArchivePolicy {
+  scopeIds?: string[] | undefined;
+  scopePolicies?: Record<string, ChatArchiveScopePolicy> | undefined;
   retentionDays?: number | undefined;
 }
 
@@ -104,16 +105,6 @@ export class ChatArchiveService {
     message: NormalizedMessage,
     policy: ChatArchivePolicy = {}
   ): Promise<ChatArchiveEligibleWriteResult> {
-    if (message.context === 'private' && !policy.includePrivateChats) {
-      return skipped(message, 'private-chat');
-    }
-    if (message.fromMe && !policy.includeBotMessages) {
-      return skipped(message, 'bot-message');
-    }
-    if (!policy.includeCommands && isCommandBody(message.body)) {
-      return skipped(message, 'command-message');
-    }
-
     const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
     if (boundScopeIds.length === 0) {
       return skipped(message, 'unbound-scope');
@@ -125,18 +116,33 @@ export class ChatArchiveService {
     }
 
     let groupContext: EligibleGroupContext | null = null;
+    let matchedScopeIds: string[] = [];
     if (message.context === 'group') {
       const groupResolution = await this.resolveEligibleGroup(message.chatId, {
-        requireManagedGroup: policy.requireManagedGroup !== false,
-        requireScope: policy.requireScope !== false,
+        requireManagedGroup: true,
+        requireScope: true,
         boundScopeIds
       });
       if (!groupResolution.eligible) {
         return skipped(message, groupResolution.reason);
       }
       groupContext = groupResolution;
-    } else if (!(await this.privateChatMatchesBoundScope(boundScopeIds))) {
-      return skipped(message, 'unbound-scope');
+      matchedScopeIds = groupResolution.matchedScopeIds;
+    } else {
+      matchedScopeIds = await this.privateChatMatchedScopeIds(boundScopeIds);
+      if (matchedScopeIds.length === 0) {
+        return skipped(message, 'unbound-scope');
+      }
+      if (!scopePolicyAllows(policy, matchedScopeIds, 'includePrivateChats')) {
+        return skipped(message, 'private-chat');
+      }
+    }
+
+    if (message.fromMe && !scopePolicyAllows(policy, matchedScopeIds, 'includeBotMessages')) {
+      return skipped(message, 'bot-message');
+    }
+    if (!scopePolicyAllows(policy, matchedScopeIds, 'includeCommands') && isCommandBody(message.body)) {
+      return skipped(message, 'command-message');
     }
 
     const result = await this.archiveMessage(message, {
@@ -439,26 +445,30 @@ export class ChatArchiveService {
     if (options.requireScope && groupScopeIds.length === 0) {
       return { eligible: false, reason: 'unmanaged-group' };
     }
-    if (intersects(groupScopeIds, options.boundScopeIds)) {
+    const directlyMatchedScopeIds = orderedIntersection(groupScopeIds, options.boundScopeIds);
+    if (directlyMatchedScopeIds.length > 0) {
       return {
         eligible: true,
         groupId: group.id,
-        scopeIds: groupScopeIds
+        scopeIds: groupScopeIds,
+        matchedScopeIds: directlyMatchedScopeIds
       };
     }
     const effectiveScopeIds = await this.resolveEffectiveScopeIds(groupScopeIds);
-    if (!intersects(effectiveScopeIds, options.boundScopeIds)) {
+    const matchedScopeIds = orderedIntersection(effectiveScopeIds, options.boundScopeIds);
+    if (matchedScopeIds.length === 0) {
       return { eligible: false, reason: 'unbound-scope' };
     }
     return {
       eligible: true,
       groupId: group.id,
-      scopeIds: effectiveScopeIds
+      scopeIds: effectiveScopeIds,
+      matchedScopeIds
     };
   }
 
-  private async privateChatMatchesBoundScope(boundScopeIds: string[]): Promise<boolean> {
-    const globalScope = await this.db.scope.findFirst({
+  private async privateChatMatchedScopeIds(boundScopeIds: string[]): Promise<string[]> {
+    const globalScopes = await this.db.scope.findMany({
       where: {
         id: { in: boundScopeIds },
         botProfileId: this.botProfileId,
@@ -466,7 +476,7 @@ export class ChatArchiveService {
       },
       select: { id: true }
     });
-    return Boolean(globalScope);
+    return orderedIntersection(globalScopes.map((scope) => scope.id), boundScopeIds);
   }
 
   private async resolveCommunityInheritanceScopeForGroup(
@@ -589,6 +599,7 @@ interface EligibleGroupContext {
   eligible: true;
   groupId: string;
   scopeIds: string[];
+  matchedScopeIds: string[];
 }
 
 type EligibleGroupResolution =
@@ -710,9 +721,18 @@ function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
-function intersects(left: string[], right: string[]): boolean {
-  const rightValues = new Set(right);
-  return left.some((value) => rightValues.has(value));
+function orderedIntersection(values: string[], selectedValues: string[]): string[] {
+  const selected = new Set(selectedValues);
+  return uniqueStrings(values.filter((value) => selected.has(value)));
+}
+
+function scopePolicyAllows(
+  policy: ChatArchivePolicy,
+  scopeIds: string[],
+  key: keyof ChatArchiveScopePolicy
+): boolean {
+  const scopePolicies = policy.scopePolicies ?? {};
+  return scopeIds.some((scopeId) => scopePolicies[scopeId]?.[key] === true);
 }
 
 function hashBody(body: string): string {

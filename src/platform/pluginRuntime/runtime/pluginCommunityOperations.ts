@@ -60,10 +60,9 @@ export function createPluginCommunityOperations(
       const scopeIds = uniqueStrings([...(current.scopeIds ?? []), scopeId]);
       const next: ChatArchivePolicy = {
         ...current,
-        enabled: true,
         scopeIds
       };
-      return current.enabled === true && sameStringSet(current.scopeIds ?? [], scopeIds)
+      return sameStringSet(current.scopeIds ?? [], scopeIds)
         ? current
         : deps.runtimeConfig.setChatArchivePolicy(next);
     },

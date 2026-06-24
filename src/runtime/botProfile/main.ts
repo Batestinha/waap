@@ -147,7 +147,7 @@ async function main(): Promise<void> {
       summaries: [
         `queue waiting=${Number(jobCounts.waiting ?? 0)} active=${Number(jobCounts.active ?? 0)} delayed=${Number(jobCounts.delayed ?? 0)} failed=${Number(jobCounts.failed ?? 0)} completed=${Number(jobCounts.completed ?? 0)} paused=${Number(jobCounts.paused ?? 0)}`,
         `outbox ${outboxSummary}`,
-        `chatArchive enabled=${Boolean(chatArchivePolicy.enabled)} documents=${archivedMessages} includeCommands=${Boolean(chatArchivePolicy.includeCommands)} retentionDays=${chatArchivePolicy.retentionDays ?? 'default'}`,
+        `chatArchive enabled=true documents=${archivedMessages} scopes=${chatArchivePolicy.scopeIds?.length ?? 0} scopePolicies=${Object.keys(chatArchivePolicy.scopePolicies ?? {}).length} retentionDays=${chatArchivePolicy.retentionDays ?? 'default'}`,
         `scopes total=${scopeCount} managedGroups=${managedGroupCount}`,
         `plugins enabledInstances=${enabledPluginInstances}`
       ]

@@ -273,7 +273,7 @@ describe('official.community-publisher', () => {
       ]),
       botCapabilitiesFor: vi.fn(async () => capabilities()),
       communityGroupWidForScope: vi.fn(async () => 'community@g.us'),
-      ensureChatArchivePolicyForScope: vi.fn(async () => ({ enabled: true, scopeIds: ['scope-1'] })),
+      ensureChatArchivePolicyForScope: vi.fn(async () => ({ scopeIds: ['scope-1'], scopePolicies: {} })),
       createGroup,
       registerManagedGroup
     });
@@ -348,7 +348,7 @@ describe('official.community-publisher', () => {
         manifest: communityPublisherManifest,
         dataStore
       }),
-      ensureChatArchivePolicyForScope: vi.fn(async () => ({ enabled: true, scopeIds: ['scope-1'] })),
+      ensureChatArchivePolicyForScope: vi.fn(async () => ({ scopeIds: ['scope-1'], scopePolicies: {} })),
       removeParticipant,
       leaveGroup,
       detachManagedGroup

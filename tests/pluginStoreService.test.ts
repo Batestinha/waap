@@ -389,11 +389,7 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     PLUGIN_ALLOW_UNVERIFIED_LOAD: false,
     PLUGIN_MAX_PACKAGE_BYTES: 52428800,
     PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: '[]',
-    CHAT_ARCHIVE_ENABLED: false,
     CHAT_ARCHIVE_RETENTION_DAYS: 90,
-    CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS: false,
-    CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES: false,
-    CHAT_ARCHIVE_INCLUDE_COMMANDS: false,
     LOG_LEVEL: 'silent',
     ...overrides
   };

@@ -45,16 +45,19 @@ export const PLATFORM_BOOTSTRAP_KEYS = [
   'VAULT_TRANSIT_KEY'
 ] as const satisfies readonly (keyof AppConfig)[];
 
-const chatArchivePolicySchema = z.object({
-  enabled: z.boolean().optional(),
-  scopeIds: z.array(z.string().trim().min(1)).optional(),
+const chatArchiveScopePolicySchema = z.object({
   includePrivateChats: z.boolean().optional(),
   includeBotMessages: z.boolean().optional(),
-  includeCommands: z.boolean().optional(),
-  requireManagedGroup: z.boolean().optional(),
-  requireScope: z.boolean().optional(),
+  includeCommands: z.boolean().optional()
+}).strict();
+
+const chatArchivePolicySchema = z.object({
+  scopeIds: z.array(z.string().trim().min(1)).optional(),
+  scopePolicies: z.record(z.string().trim().min(1), chatArchiveScopePolicySchema).optional(),
   retentionDays: z.number().int().positive().optional()
 });
+
+const chatArchivePolicyInputSchema = chatArchivePolicySchema.strict();
 
 export async function loadConfigWithDbOverrides(
   env: NodeJS.ProcessEnv = process.env,
@@ -79,10 +82,6 @@ export async function loadConfigWithDbOverrides(
 
     const runtimeConfig = new RuntimeConfigService(db, base.BOT_PROFILE_ID);
     const chatArchivePolicy = await runtimeConfig.chatArchivePolicy(base);
-    configInput.CHAT_ARCHIVE_ENABLED = true;
-    configInput.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS = Boolean(chatArchivePolicy.includePrivateChats);
-    configInput.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES = Boolean(chatArchivePolicy.includeBotMessages);
-    configInput.CHAT_ARCHIVE_INCLUDE_COMMANDS = Boolean(chatArchivePolicy.includeCommands);
     configInput.CHAT_ARCHIVE_RETENTION_DAYS = chatArchivePolicy.retentionDays ?? base.CHAT_ARCHIVE_RETENTION_DAYS;
   } catch (error) {
     if (!isMissingConfigTableError(error)) {
@@ -101,30 +100,20 @@ export class RuntimeConfigService {
 
   async chatArchivePolicy(fallback: Pick<
     AppConfig,
-    | 'CHAT_ARCHIVE_ENABLED'
-    | 'CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS'
-    | 'CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES'
-    | 'CHAT_ARCHIVE_INCLUDE_COMMANDS'
     | 'CHAT_ARCHIVE_RETENTION_DAYS'
   >): Promise<ChatArchivePolicy> {
     const setting = await this.findSetting(CHAT_ARCHIVE_POLICY_SETTING_KEY);
     const configured = setting && isRecord(setting.valueJson)
       ? chatArchivePolicySchema.parse(setting.valueJson)
       : {};
-    return {
-      enabled: true,
-      scopeIds: configured.scopeIds ?? [],
-      includePrivateChats: configured.includePrivateChats ?? fallback.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS,
-      includeBotMessages: configured.includeBotMessages ?? fallback.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES,
-      includeCommands: configured.includeCommands ?? fallback.CHAT_ARCHIVE_INCLUDE_COMMANDS,
-      requireManagedGroup: configured.requireManagedGroup,
-      requireScope: configured.requireScope,
+    return normalizeChatArchivePolicy({
+      ...configured,
       retentionDays: configured.retentionDays ?? fallback.CHAT_ARCHIVE_RETENTION_DAYS
-    };
+    });
   }
 
   async setChatArchivePolicy(policy: ChatArchivePolicy): Promise<ChatArchivePolicy> {
-    const parsed = normalizeChatArchivePolicy(chatArchivePolicySchema.parse(policy));
+    const parsed = normalizeChatArchivePolicy(chatArchivePolicyInputSchema.parse(policy));
     await this.upsertSetting({
       key: CHAT_ARCHIVE_POLICY_SETTING_KEY,
       valueJson: parsed,
@@ -222,20 +211,38 @@ export function botProfileBootstrapConfigFromAppConfig(config: AppConfig): Recor
 
 export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePolicy {
   return {
-    enabled: true,
     scopeIds: [],
-    includePrivateChats: config.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS,
-    includeBotMessages: config.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES,
-    includeCommands: config.CHAT_ARCHIVE_INCLUDE_COMMANDS,
+    scopePolicies: {},
     retentionDays: config.CHAT_ARCHIVE_RETENTION_DAYS
   };
 }
 
 function normalizeChatArchivePolicy(policy: ChatArchivePolicy): ChatArchivePolicy {
   return {
-    ...policy,
-    enabled: true
+    scopeIds: uniqueStrings(policy.scopeIds ?? []),
+    scopePolicies: normalizeChatArchiveScopePolicies(policy.scopePolicies),
+    ...(policy.retentionDays !== undefined ? { retentionDays: policy.retentionDays } : {})
   };
+}
+
+function normalizeChatArchiveScopePolicies(
+  scopePolicies: ChatArchivePolicy['scopePolicies']
+): NonNullable<ChatArchivePolicy['scopePolicies']> {
+  const normalized: NonNullable<ChatArchivePolicy['scopePolicies']> = {};
+  for (const [scopeId, policy] of Object.entries(scopePolicies ?? {})) {
+    const normalizedScopeId = scopeId.trim();
+    if (!normalizedScopeId) continue;
+    normalized[normalizedScopeId] = {
+      includePrivateChats: policy.includePrivateChats === true,
+      includeBotMessages: policy.includeBotMessages === true,
+      includeCommands: policy.includeCommands === true
+    };
+  }
+  return normalized;
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
