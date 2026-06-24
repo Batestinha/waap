@@ -75,8 +75,8 @@ The operator console is a DB-backed configuration editor, bot profile control su
 - Bootstrap & Recovery: `.env.docker.example` / `.env` startup values only.
 - Bot Profiles: profile env files, display names, startup policy, and bot lifecycle controls.
 - Bot Accounts: WhatsApp account connection, runtime auth, pairing, and bot service controls.
-- Chat Archive: DB-backed chat archive policy and archived message search.
-- Groups & Scopes, Access & Permissions, Plugins, and Language: domain operations backed by database state and bot-admin commands.
+- Groups & Scopes: managed group inventory, scope hierarchy, and scope-card chat archive controls.
+- Access & Permissions, Plugins, and Language: domain operations backed by database state and bot-admin commands.
 
 Normal mutable configuration lives in the database. `.env.docker.example` is bootstrap/recovery only.
 

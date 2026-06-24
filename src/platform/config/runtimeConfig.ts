@@ -80,7 +80,7 @@ export const appConfigSchema = z.object({
   PLUGIN_ALLOW_UNVERIFIED_LOAD: booleanValue(false),
   PLUGIN_MAX_PACKAGE_BYTES: z.coerce.number().int().positive().default(52428800),
   PLUGIN_TRUSTED_PUBLIC_KEYS_JSON: z.string().optional().default('[]'),
-  CHAT_ARCHIVE_ENABLED: booleanValue(false),
+  CHAT_ARCHIVE_ENABLED: booleanValue(true),
   CHAT_ARCHIVE_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
   CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS: booleanValue(false),
   CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES: booleanValue(false),

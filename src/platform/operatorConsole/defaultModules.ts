@@ -94,8 +94,7 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     groupsScopesModule(),
     accessPermissionsModule(),
     pluginsModule(),
-    languageModule(),
-    chatArchiveModule()
+    languageModule()
   ];
 }
 
@@ -316,6 +315,8 @@ function groupsScopesModule(): OperatorConsoleModule {
         const query = request.query as { rootScopeId?: string | undefined };
         return deps.operations.scopeTree(query.rootScopeId);
       });
+      server.get('/api/v1/chat/archive-policy', async () => deps.operations.chatArchivePolicy());
+      server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
     }
   });
 }
@@ -371,37 +372,6 @@ function auditOpsModule(): OperatorConsoleModule {
           limit: parseOptionalInt(query.limit)
         });
       });
-    }
-  });
-}
-
-function chatArchiveModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'chat-archive',
-    title: 'Chat Archive',
-    description: 'DB-backed chat archive policy and archived message search.',
-    navOrder: 130,
-    apiPath: '/api/v1/chat/search',
-    renderer: 'chatArchive',
-    navGroup: NAV_GROUPS.operationsData,
-    permissions: ['operator_console.read', 'chat.archive.search'],
-    register(server, deps) {
-      server.get('/api/v1/chat/search', async (request) => {
-        const query = request.query as {
-          q?: string | undefined;
-          chatId?: string | undefined;
-          authorWid?: string | undefined;
-          limit?: string | undefined;
-        };
-        return deps.operations.chatSearch({
-          query: query.q,
-          chatId: query.chatId,
-          authorWid: query.authorWid,
-          limit: parseOptionalInt(query.limit)
-        });
-      });
-      server.get('/api/v1/chat/archive-policy', async () => deps.operations.chatArchivePolicy());
-      server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
     }
   });
 }
@@ -740,36 +710,6 @@ function commandsModule(): OperatorConsoleModule {
     ],
     register(server, deps) {
       server.get('/api/v1/commands', async () => deps.operations.commandInventory());
-    }
-  });
-}
-
-function chatModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'chat',
-    title: 'Chat Archive',
-    description: 'Backend alias for archived message search and policy.',
-    navOrder: 120,
-    apiPath: '/api/v1/chat/search',
-    renderer: 'chat',
-    permissions: ['operator_console.read', 'chat.archive.search'],
-    register(server, deps) {
-      server.get('/api/v1/chat/search', async (request) => {
-        const query = request.query as {
-          q?: string | undefined;
-          chatId?: string | undefined;
-          authorWid?: string | undefined;
-          limit?: string | undefined;
-        };
-        return deps.operations.chatSearch({
-          query: query.q,
-          chatId: query.chatId,
-          authorWid: query.authorWid,
-          limit: parseOptionalInt(query.limit)
-        });
-      });
-      server.get('/api/v1/chat/archive-policy', async () => deps.operations.chatArchivePolicy());
-      server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
     }
   });
 }

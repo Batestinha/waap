@@ -84,8 +84,7 @@ describe('operator console', () => {
       'access-permissions',
       'plugin-catalog',
       'plugin-management',
-      'language',
-      'chat-archive'
+      'language'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toEqual(expect.arrayContaining([
       'container-runtime',
@@ -741,6 +740,10 @@ describe('operator console', () => {
     expect(app).toContain('data-scope-plugin-config-input');
     expect(app).toContain('data-scope-role-select');
     expect(app).toContain('data-scope-archive-toggle');
+    expect(app).toContain('data-scope-archive-policy-input');
+    expect(app).toContain('Always enabled');
+    expect(app).toContain('Archive this scope');
+    expect(app).toContain('Include commands');
     expect(app).toContain("operatorAction('group.newScope'");
     expect(app).toContain("'group.detach' : 'group.attach'");
     expect(app).toContain("operatorAction('plugin.config'");

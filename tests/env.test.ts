@@ -50,7 +50,7 @@ describe('runtime env loading', () => {
     expect(config.APP_BASE_URL).toBe('http://localhost:3210');
   });
 
-  it('ignores chat archive runtime flags in env and keeps safe defaults', () => {
+  it('ignores chat archive runtime flags in env and keeps invariant defaults', () => {
     const dir = makeTempDir();
     writeFileSync(
       path.join(dir, '.env'),
@@ -59,14 +59,14 @@ describe('runtime env loading', () => {
         'REDIS_URL=redis://localhost:6379/2',
         'BOT_PROFILE_ID=bot-a',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
-        'CHAT_ARCHIVE_ENABLED=true',
+        'CHAT_ARCHIVE_ENABLED=false',
         'CHAT_ARCHIVE_RETENTION_DAYS=30',
         'CHAT_ARCHIVE_INCLUDE_COMMANDS=true'
       ].join('\n')
     );
 
     const enabledConfig = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
-    expect(enabledConfig.CHAT_ARCHIVE_ENABLED).toBe(false);
+    expect(enabledConfig.CHAT_ARCHIVE_ENABLED).toBe(true);
     expect(enabledConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
     expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_COMMANDS).toBe(false);
     expect(enabledConfig.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS).toBe(false);
@@ -83,7 +83,7 @@ describe('runtime env loading', () => {
       ].join('\n')
     );
     const defaultConfig = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, defaultDir).env);
-    expect(defaultConfig.CHAT_ARCHIVE_ENABLED).toBe(false);
+    expect(defaultConfig.CHAT_ARCHIVE_ENABLED).toBe(true);
     expect(defaultConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
   });
 

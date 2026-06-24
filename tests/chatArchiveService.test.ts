@@ -21,7 +21,7 @@ describe('ChatArchiveService', () => {
       .resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
   });
 
-  it('requires chat archive policy to be bound to a matching scope', async () => {
+  it('requires chat archive policy to be bound to a matching scope even when a caller passes enabled=false', async () => {
     const service = new ChatArchiveService({
       groupRegistry: {
         findUnique: vi.fn(async () => ({
@@ -37,9 +37,9 @@ describe('ChatArchiveService', () => {
       }
     } as never);
 
-    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { enabled: true }))
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { enabled: false }))
       .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
-    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { enabled: true, scopeIds: ['scope-2'] }))
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { enabled: false, scopeIds: ['scope-2'] }))
       .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
   });
 

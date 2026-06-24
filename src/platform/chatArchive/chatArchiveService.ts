@@ -7,7 +7,6 @@ import { ensureBotProfile, resolveBotProfileId } from '../tenancy/botProfileTena
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
 
 export type ChatArchiveSkipReason =
-  | 'disabled'
   | 'empty-body'
   | 'private-chat'
   | 'bot-message'
@@ -105,9 +104,6 @@ export class ChatArchiveService {
     message: NormalizedMessage,
     policy: ChatArchivePolicy = {}
   ): Promise<ChatArchiveEligibleWriteResult> {
-    if (policy.enabled === false) {
-      return skipped(message, 'disabled');
-    }
     if (message.context === 'private' && !policy.includePrivateChats) {
       return skipped(message, 'private-chat');
     }

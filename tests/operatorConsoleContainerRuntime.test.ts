@@ -100,11 +100,11 @@ describe('operator console container runtime catalog', () => {
     const db = fakeDb();
     const { service } = fixture({ db });
 
-    await service.patchControl('runtime.chatArchive.enabled', { value: true });
+    await service.patchControl('runtime.chatArchive.scopeIds', { value: ['scope-1'] });
     await service.patchControl('runtime.chatArchive.retentionDays', { value: 45 });
 
     expect(db.state.runtimeSetting?.valueJson).toMatchObject({
-      enabled: true,
+      scopeIds: ['scope-1'],
       retentionDays: 45
     });
   });

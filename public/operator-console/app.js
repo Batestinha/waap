@@ -192,7 +192,6 @@ async function loadPage() {
     else if (page === 'access-permissions') await renderPermissions();
     else if (page === 'plugin-catalog') await renderPluginCatalog();
     else if (page === 'plugin-management' || page.startsWith('plugin-management:')) await renderPluginManagement();
-    else if (page === 'chat-archive') await renderChatArchive();
     else if (page === 'language') await renderLanguage();
     else await renderGenericPage(descriptor);
     rendered = true;
@@ -497,19 +496,11 @@ async function refreshWhatsAppConnectionStatus() {
 }
 
 async function renderRuntimePolicy() {
-  const [settings, controls] = await Promise.all([
-    api('/api/v1/settings'),
-    api('/api/v1/operator-console/controls'),
-    loadCatalog()
-  ]);
-  const runtimeControls = controls.controls.filter((entry) => entry.descriptor.domain === 'chat-archive');
+  const settings = await api('/api/v1/settings');
   nodes.content.innerHTML = `
-    ${restartBanner(runtimeControls)}
-    ${panel('RuntimeSetting Controls', controlSection(runtimeControls))}
     ${panel('BotSetting Rows', simpleTable(settings, ['key', 'valueJson', 'description', 'updatedAt']))}
     ${panel('Advanced DB Setting View', '<p class="muted">Raw DB values are shown for inspection only. Use catalog controls for supported edits.</p>' + simpleTable(settings, ['key', 'valueJson']))}
   `;
-  wireControlForms();
 }
 
 async function renderOfficialPluginSettings() {
@@ -2542,44 +2533,6 @@ function statusPill(label, kind = '') {
   return `<span class="pill ${escapeAttr(kind)}">${escapeHtml(label)}</span>`;
 }
 
-async function renderChat() {
-  const policyState = await api('/api/v1/chat/archive-policy');
-  const policy = policyState.policy || {};
-  nodes.content.innerHTML = `
-  ${panel('Archive Policy', `
-    <form id="chatArchivePolicyForm" class="form-grid">
-      <label class="check"><input name="enabled" type="checkbox" ${policy.enabled ? 'checked' : ''}>Archive chats</label>
-      <label class="check"><input name="includePrivateChats" type="checkbox" ${policy.includePrivateChats ? 'checked' : ''}>Include private chats</label>
-      <label class="check"><input name="includeBotMessages" type="checkbox" ${policy.includeBotMessages ? 'checked' : ''}>Include bot messages</label>
-      <label class="check"><input name="includeCommands" type="checkbox" ${policy.includeCommands ? 'checked' : ''}>Include commands</label>
-      <label>Retention days<input name="retentionDays" type="number" min="1" value="${escapeAttr(policy.retentionDays || 90)}"></label>
-      <div>${statusPill(policyState.restartRequirement || 'no restart', 'ok')}</div>
-      <div class="actions span-2"><button type="submit" class="primary">Save Policy</button></div>
-    </form>
-  `)}
-  ${panel('Chat Search', `
-    <form id="chatSearchForm" class="form-grid">
-      <label class="span-2">Search text<input id="chatQuery" name="q" placeholder="Search archived messages"></label>
-      <label>Chat ID<input id="chatId" name="chatId" placeholder="optional"></label>
-      <label>Author WID<input id="authorWid" name="authorWid" placeholder="optional"></label>
-      <div class="actions span-2"><button type="submit" class="primary">Search</button></div>
-    </form>
-    <div id="chatResults"></div>
-  `)}
-  `;
-  document.getElementById('chatArchivePolicyForm').addEventListener('submit', saveChatArchivePolicy);
-  document.getElementById('chatSearchForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const params = new URLSearchParams(new FormData(event.currentTarget));
-    const results = await api(`/api/v1/chat/search?${params.toString()}`);
-    document.getElementById('chatResults').innerHTML = simpleTable(results, ['timestamp', 'chatDisplayName', 'chatId', 'authorWid', 'bodyText']);
-  });
-}
-
-async function renderChatArchive() {
-  await renderChat();
-}
-
 function scopeDeleteForm(scopes) {
   if (!scopes?.length) return '<p class="muted">No scopes found.</p>';
   return `
@@ -2654,6 +2607,10 @@ function wireScopeCardControls() {
   }
   for (const input of nodes.content.querySelectorAll('[data-scope-archive-toggle]')) {
     input.addEventListener('change', () => saveScopeArchiveToggle(input));
+  }
+  for (const input of nodes.content.querySelectorAll('[data-scope-archive-policy-input]')) {
+    const eventName = input.type === 'checkbox' ? 'change' : 'blur';
+    input.addEventListener(eventName, () => saveScopeArchivePolicyInput(input));
   }
 }
 
@@ -2773,12 +2730,13 @@ async function saveScopeArchiveToggle(input) {
   const scopeIds = new Set(Array.isArray(policy.scopeIds) ? policy.scopeIds : []);
   if (input.checked) scopeIds.add(scopeId);
   else scopeIds.delete(scopeId);
-  const nextPolicy = { ...policy, scopeIds: [...scopeIds] };
+  const nextPolicy = { ...policy, enabled: true, scopeIds: [...scopeIds] };
   setControlValidation(form, '');
   setControlStatus(form, 'Saving...');
   try {
     const result = await api('/api/v1/chat/archive-policy', { method: 'POST', body: nextPolicy });
-    state.lastChatArchivePolicy = result.policy;
+    state.lastChatArchivePolicy = { ...normalizeRecord(result.policy), enabled: true };
+    syncScopeArchiveForms();
     setControlStatus(form, 'Saved');
     toast('Chat Archive scope policy saved.');
   } catch (error) {
@@ -2786,6 +2744,114 @@ async function saveScopeArchiveToggle(input) {
     setControlValidation(form, error.message);
     setControlStatus(form, error.message, 'danger');
     toast(error.message);
+  }
+}
+
+async function saveScopeArchivePolicyInput(input) {
+  const form = input.closest('[data-scope-archive-form]');
+  if (!form) return;
+  const key = input.dataset.policyKey;
+  const kind = input.dataset.policyKind;
+  if (!key) return;
+  const serialized = archivePolicyInputSerializedValue(input);
+  if (serialized === input.dataset.lastValue) return;
+  if (input.dataset.dangerous === 'true' && !confirm('This changes what chat content is captured into the archive. Continue?')) {
+    restoreArchivePolicyInput(input);
+    return;
+  }
+  let value;
+  try {
+    value = readArchivePolicyInputValue(input, kind);
+  } catch (error) {
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    restoreArchivePolicyInput(input);
+    return;
+  }
+  const nextPolicy = {
+    ...normalizeRecord(state.lastChatArchivePolicy),
+    enabled: true,
+    [key]: value
+  };
+  setControlValidation(form, '');
+  setControlStatus(form, 'Saving...');
+  try {
+    const result = await api('/api/v1/chat/archive-policy', { method: 'POST', body: nextPolicy });
+    state.lastChatArchivePolicy = { ...normalizeRecord(result.policy), enabled: true };
+    syncScopeArchiveForms();
+    setControlStatus(form, 'Saved');
+    toast('Chat Archive policy saved.');
+  } catch (error) {
+    restoreArchivePolicyInput(input);
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
+}
+
+function readArchivePolicyInputValue(input, kind) {
+  if (kind === 'boolean') return Boolean(input.checked);
+  if (kind === 'number') {
+    const value = Number(input.value);
+    if (!Number.isInteger(value) || value <= 0) {
+      throw new Error(`${archivePolicyLabel(input)} must be a positive integer.`);
+    }
+    return value;
+  }
+  return input.value;
+}
+
+function archivePolicyInputSerializedValue(input) {
+  if (input.dataset.policyKind === 'boolean') return String(Boolean(input.checked));
+  return String(input.value ?? '');
+}
+
+function restoreArchivePolicyInput(input) {
+  const lastValue = input.dataset.lastValue ?? '';
+  if (input.dataset.policyKind === 'boolean') {
+    input.checked = lastValue === 'true';
+    return;
+  }
+  input.value = lastValue;
+}
+
+function archivePolicyLabel(input) {
+  return input.closest('label')?.textContent?.trim() || input.dataset.policyKey || 'Archive policy value';
+}
+
+function syncScopeArchiveForms() {
+  const policy = { ...normalizeRecord(state.lastChatArchivePolicy), enabled: true };
+  const scopeIds = Array.isArray(policy.scopeIds) ? policy.scopeIds : [];
+  const retentionDays = String(policy.retentionDays || 90);
+  for (const form of nodes.content.querySelectorAll('[data-scope-archive-form]')) {
+    const scopeId = form.dataset.scopeId;
+    const included = Boolean(scopeId && scopeIds.includes(scopeId));
+    const toggle = form.querySelector('[data-scope-archive-toggle]');
+    if (toggle) toggle.checked = included;
+    for (const input of form.querySelectorAll('[data-scope-archive-policy-input]')) {
+      const key = input.dataset.policyKey;
+      if (!key) continue;
+      const value = key === 'requireManagedGroup' || key === 'requireScope'
+        ? policy[key] !== false
+        : policy[key];
+      if (input.dataset.policyKind === 'boolean') {
+        input.checked = Boolean(value);
+        input.dataset.lastValue = String(Boolean(value));
+      } else if (key === 'retentionDays') {
+        input.value = retentionDays;
+        input.dataset.lastValue = retentionDays;
+      } else {
+        input.value = value ?? '';
+        input.dataset.lastValue = String(value ?? '');
+      }
+    }
+    const includedPill = form.querySelector('[data-scope-archive-included]');
+    if (includedPill) {
+      includedPill.textContent = included ? 'Scope archived' : 'Scope not archived';
+      includedPill.classList.toggle('ok', included);
+    }
+    const retentionPill = form.querySelector('[data-scope-archive-retention]');
+    if (retentionPill) retentionPill.textContent = `${retentionDays} retention days`;
   }
 }
 
@@ -2815,24 +2881,6 @@ async function deleteScope(event) {
     document.getElementById('scopeDeleteResult').textContent = JSON.stringify({ error: error.message }, null, 2);
     toast(error.message);
   }
-}
-
-async function saveChatArchivePolicy(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const retentionDays = Number(new FormData(form).get('retentionDays') || 90);
-  await api('/api/v1/chat/archive-policy', {
-    method: 'POST',
-    body: {
-      enabled: form.enabled.checked,
-      includePrivateChats: form.includePrivateChats.checked,
-      includeBotMessages: form.includeBotMessages.checked,
-      includeCommands: form.includeCommands.checked,
-      retentionDays
-    }
-  });
-  toast('Archive policy saved.');
-  await renderChat();
 }
 
 async function saveAccountName(event) {
@@ -3928,13 +3976,23 @@ function renderScopeChatArchive(scope, archivePolicy) {
   if (!archivePolicy) return '<p class="muted">Chat Archive policy is unavailable.</p>';
   const scopeIds = Array.isArray(archivePolicy.scopeIds) ? archivePolicy.scopeIds : [];
   const included = scopeIds.includes(scope.id);
+  const policy = { ...normalizeRecord(archivePolicy), enabled: true };
+  const retentionDays = policy.retentionDays || 90;
   return `
     <form class="scope-archive-form" data-scope-archive-form data-scope-id="${escapeAttr(scope.id)}">
-      <label class="check"><input type="checkbox" data-scope-archive-toggle ${included ? 'checked' : ''}>Included in archive policy</label>
+      <label class="check"><input type="checkbox" data-scope-archive-toggle ${included ? 'checked' : ''}>Archive this scope</label>
+      <label>Retention days
+        <input type="number" min="1" max="3650" value="${escapeAttr(retentionDays)}" data-scope-archive-policy-input data-policy-key="retentionDays" data-policy-kind="number" data-last-value="${escapeAttr(String(retentionDays))}">
+      </label>
+      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includeCommands" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(policy.includeCommands)))}" ${policy.includeCommands ? 'checked' : ''}>Include commands</label>
+      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includeBotMessages" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(policy.includeBotMessages)))}" ${policy.includeBotMessages ? 'checked' : ''}>Include bot messages</label>
+      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includePrivateChats" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(policy.includePrivateChats)))}" ${policy.includePrivateChats ? 'checked' : ''}>Include private chats</label>
+      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="requireManagedGroup" data-policy-kind="boolean" data-last-value="${escapeAttr(String(policy.requireManagedGroup !== false))}" ${policy.requireManagedGroup !== false ? 'checked' : ''}>Require managed groups</label>
+      <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="requireScope" data-policy-kind="boolean" data-last-value="${escapeAttr(String(policy.requireScope !== false))}" ${policy.requireScope !== false ? 'checked' : ''}>Require scoped groups</label>
       <div class="scope-inline-meta">
-        ${statusPill(archivePolicy.enabled ? 'Archive enabled' : 'Archive disabled', archivePolicy.enabled ? 'ok' : '')}
-        ${statusPill(archivePolicy.requireScope === false ? 'Scope optional' : 'Scope required')}
-        ${statusPill(`${escapeHtml(archivePolicy.retentionDays || 'default')} retention days`)}
+        <span class="pill ok" data-scope-archive-enabled>Always enabled</span>
+        <span class="pill ${included ? 'ok' : ''}" data-scope-archive-included>${included ? 'Scope archived' : 'Scope not archived'}</span>
+        <span class="pill" data-scope-archive-retention>${escapeHtml(retentionDays)} retention days</span>
       </div>
       <div class="control-validation danger-text span-all" aria-live="polite"></div>
       <span class="control-save-status muted span-all" aria-live="polite"></span>

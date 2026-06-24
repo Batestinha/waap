@@ -48,7 +48,7 @@ Operator-console controls should auto-save by default, including non-dangerous s
 Normal mutable config lives in the database:
 
 - `BotProfileConfig`: WhatsApp runtime/auth, Puppeteer, media/plugin runtime paths, and plugin loading policy.
-- `RuntimeSetting`: live runtime policy such as `chatArchive.policy`.
+- `RuntimeSetting`: live runtime policy such as scope-bound `chatArchive.policy`.
 - `BotSetting`: durable bot-wide settings.
 - `PluginInstance.configJson`: plugin scope config.
 - Domain tables: groups, scopes, permissions, language, audit, outbox, archive, and plugin store state.

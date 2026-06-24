@@ -79,7 +79,7 @@ export async function loadConfigWithDbOverrides(
 
     const runtimeConfig = new RuntimeConfigService(db, base.BOT_PROFILE_ID);
     const chatArchivePolicy = await runtimeConfig.chatArchivePolicy(base);
-    configInput.CHAT_ARCHIVE_ENABLED = Boolean(chatArchivePolicy.enabled);
+    configInput.CHAT_ARCHIVE_ENABLED = true;
     configInput.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS = Boolean(chatArchivePolicy.includePrivateChats);
     configInput.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES = Boolean(chatArchivePolicy.includeBotMessages);
     configInput.CHAT_ARCHIVE_INCLUDE_COMMANDS = Boolean(chatArchivePolicy.includeCommands);
@@ -112,7 +112,7 @@ export class RuntimeConfigService {
       ? chatArchivePolicySchema.parse(setting.valueJson)
       : {};
     return {
-      enabled: configured.enabled ?? fallback.CHAT_ARCHIVE_ENABLED,
+      enabled: true,
       scopeIds: configured.scopeIds ?? [],
       includePrivateChats: configured.includePrivateChats ?? fallback.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS,
       includeBotMessages: configured.includeBotMessages ?? fallback.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES,
@@ -124,7 +124,7 @@ export class RuntimeConfigService {
   }
 
   async setChatArchivePolicy(policy: ChatArchivePolicy): Promise<ChatArchivePolicy> {
-    const parsed = chatArchivePolicySchema.parse(policy);
+    const parsed = normalizeChatArchivePolicy(chatArchivePolicySchema.parse(policy));
     await this.upsertSetting({
       key: CHAT_ARCHIVE_POLICY_SETTING_KEY,
       valueJson: parsed,
@@ -222,12 +222,19 @@ export function botProfileBootstrapConfigFromAppConfig(config: AppConfig): Recor
 
 export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePolicy {
   return {
-    enabled: config.CHAT_ARCHIVE_ENABLED,
+    enabled: true,
     scopeIds: [],
     includePrivateChats: config.CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS,
     includeBotMessages: config.CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES,
     includeCommands: config.CHAT_ARCHIVE_INCLUDE_COMMANDS,
     retentionDays: config.CHAT_ARCHIVE_RETENTION_DAYS
+  };
+}
+
+function normalizeChatArchivePolicy(policy: ChatArchivePolicy): ChatArchivePolicy {
+  return {
+    ...policy,
+    enabled: true
   };
 }
 

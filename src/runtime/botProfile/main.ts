@@ -288,9 +288,6 @@ async function main(): Promise<void> {
 
   const archiveIncomingMessage = async (message: NormalizedMessage): Promise<void> => {
     const chatArchivePolicy = await runtimeConfig.chatArchivePolicy(config);
-    if (!chatArchivePolicy.enabled) {
-      return;
-    }
     try {
       await chatArchive.archiveMessageIfEligible(message, chatArchivePolicy);
     } catch (error) {

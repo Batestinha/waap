@@ -241,7 +241,6 @@ export const BOT_PROFILE_CONFIG_CONTROL_KEYS = [
 ] as const;
 
 export const CHAT_ARCHIVE_CONTROL_PATHS = [
-  'enabled',
   'scopeIds',
   'includePrivateChats',
   'includeBotMessages',
@@ -292,7 +291,6 @@ export const builtinControls: ControlDescriptor[] = [
   botProfile({ key: 'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON', description: 'Trusted plugin-signing public keys as JSON.', order: 220, schema: { type: 'secret', format: 'json' }, ui: { widget: 'secret' }, defaultValue: '[]', sensitive: true, domain: 'plugins', section: 'Plugin Runtime' }),
   botProfile({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this bot profile when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
 
-  runtimeSetting({ path: 'enabled', label: 'Archive chats', description: 'Enable durable chat archive capture.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
   runtimeSetting({ path: 'scopeIds', label: 'Included scopes', description: 'Limit archive capture to selected scopes.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),
   runtimeSetting({ path: 'includePrivateChats', label: 'Include private chats', description: 'Capture private chat messages. This has privacy impact.', order: 30, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, dangerous: true }),
   runtimeSetting({ path: 'includeBotMessages', label: 'Include bot messages', description: 'Capture messages sent by the bot.', order: 40, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, dangerous: true }),
@@ -312,7 +310,7 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 940, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
   internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
   internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
-  internalAppConfig('CHAT_ARCHIVE_ENABLED', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1000),
+  internalAppConfig('CHAT_ARCHIVE_ENABLED', 'Legacy compatibility key only. Chat archive capture is always enabled and limited by scope policy.', 1000),
   internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1010),
   internalAppConfig('CHAT_ARCHIVE_INCLUDE_PRIVATE_CHATS', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1020),
   internalAppConfig('CHAT_ARCHIVE_INCLUDE_BOT_MESSAGES', 'Legacy env import source for chatArchive.policy; normal edits use RuntimeSetting.', 1030),
