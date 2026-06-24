@@ -106,15 +106,16 @@ function platformSettingsModule(): OperatorConsoleModule {
       order: 20
     },
     {
-      id: 'platform-language',
-      title: 'Language',
-      description: 'Platform language pack installation, generation, and default locale.',
-      order: 21
-    },
-    {
       id: 'platform-remote-access',
       title: 'Remote Access',
       description: 'Remote operator-console access and private Tailscale exposure.',
+      order: 21,
+      navParentId: 'operator-console-settings'
+    },
+    {
+      id: 'platform-language',
+      title: 'Language',
+      description: 'Platform language pack installation, generation, and default locale.',
       order: 22
     },
     {
@@ -154,6 +155,7 @@ function platformSettingsModule(): OperatorConsoleModule {
         renderer: 'platformSettings',
         order: page.order,
         navGroup: NAV_GROUPS.platformSettings,
+        ...(page.navParentId ? { navParentId: page.navParentId } : {}),
         mutation: 'none'
       }))
     },

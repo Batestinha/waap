@@ -254,11 +254,14 @@ function pluginDisplayName(plugin) {
 }
 
 function syncNav() {
-  for (const button of nodes.nav.querySelectorAll('button')) {
+  const buttons = Array.from(nodes.nav.querySelectorAll('button'));
+  for (const button of buttons) {
     const active = button.dataset.page === state.page;
     const parentActive = Boolean(button.dataset.page && state.page.startsWith(`${button.dataset.page}:`));
+    const childActive = buttons.some((candidate) =>
+      candidate.dataset.parentPage === button.dataset.page && candidate.dataset.page === state.page);
     button.classList.toggle('active', active);
-    button.classList.toggle('active-parent', !active && parentActive);
+    button.classList.toggle('active-parent', !active && (parentActive || childActive));
   }
 }
 

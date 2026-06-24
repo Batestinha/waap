@@ -83,8 +83,8 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'overview',
       'operator-console-settings',
-      'platform-language',
       'platform-remote-access',
+      'platform-language',
       'secret-resolution',
       'app-bootstrap',
       'database-settings',
@@ -119,10 +119,15 @@ describe('operator console', () => {
       renderer: 'platformSettings',
       navGroup: { label: 'Platform Settings' }
     });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toMatchObject({
+      title: 'Remote Access',
+      navParentId: 'operator-console-settings',
+      navGroup: { label: 'Platform Settings' }
+    });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform Settings').map((page) => page.title)).toEqual([
       'Operator Console Settings',
-      'Language',
       'Remote Access',
+      'Language',
       'Secret Resolution',
       'App Bootstrap',
       'Database Settings'
@@ -395,13 +400,13 @@ describe('operator console', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260624-groups-scope-inventory' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260624-remote-access-child' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260624-groups-scope-inventory');
+    expect(html.body).toContain('/app.js?v=20260624-remote-access-child');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
