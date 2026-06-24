@@ -19,6 +19,7 @@ const state = {
   lastProfiles: null,
   lastScopes: [],
   lastGroups: [],
+  currentScopeId: null,
   lastChatArchivePolicy: null,
   pluginTab: 'discover',
   pluginSettingsScopeId: null,
@@ -1372,20 +1373,6 @@ function wireTailscaleAccessControls() {
   document.getElementById('tailscaleStartOnBoot')?.addEventListener('change', saveTailscaleStartOnBoot);
 }
 
-async function renderGroups() {
-  const data = await api('/api/v1/groups');
-  nodes.content.innerHTML = panel('Groups', `
-    <div class="actions group-actions">
-      <button id="discoverGroupsButton" type="button" class="primary" data-group-action="group.discover">Discover Groups</button>
-      <button id="refreshContactsButton" type="button" data-group-action="account.refreshContacts">Refresh Contacts</button>
-    </div>
-    <pre id="groupsActionResult" class="compact-pre">${escapeHtml(state.groupsActionResult)}</pre>
-    ${data.ok ? groupTable(data.groups) : `<p>${escapeHtml(data.filter)} is not a known filter.</p>`}
-  `);
-  document.getElementById('discoverGroupsButton').addEventListener('click', () => runGroupsAction('group.discover'));
-  document.getElementById('refreshContactsButton').addEventListener('click', () => runGroupsAction('account.refreshContacts'));
-}
-
 async function renderGroupsScopes() {
   const [groups, scopes, tree, permissions, archivePolicyState, pluginStore] = await Promise.all([
     api('/api/v1/groups'),
@@ -1398,13 +1385,15 @@ async function renderGroupsScopes() {
   state.lastScopes = scopes || [];
   state.lastGroups = groups.groups || [];
   state.lastChatArchivePolicy = archivePolicyState.policy || null;
+  const currentScopeId = selectCurrentGroupsScope(scopes || []);
   nodes.content.innerHTML = `
-    ${panel('Groups', `${groups.ok ? groupTable(groups.groups) : `<p>${escapeHtml(groups.filter)} is not a known filter.</p>`}`)}
+    ${panel('Groups', renderCurrentScopeGroupInventory(groups, scopes || [], currentScopeId))}
     ${panel('Scope Inventory', scopeInventory(scopes))}
     ${panel('Scope Lifecycle', `${scopeCreateForm()}${scopeDeleteForm(scopes)}`)}
-    ${panel('Scope Cards', renderScopeCards(scopes, groups.groups || [], permissions.roles || [], state.lastChatArchivePolicy, pluginStore))}
+    ${panel('Scope Cards', renderScopeCards(scopes, permissions.roles || [], state.lastChatArchivePolicy, pluginStore))}
     ${panel('Scope Tree', renderScopeTree(tree?.roots || []))}
   `;
+  wireCurrentScopeGroupInventory();
   document.getElementById('scopeCreateForm')?.addEventListener('submit', createScope);
   document.getElementById('scopeDeleteForm')?.addEventListener('submit', deleteScope);
   wireScopeCardControls();
@@ -2480,7 +2469,7 @@ async function runGroupsAction(actionId) {
   const buttons = [...document.querySelectorAll('[data-group-action]')];
   const runningResult = JSON.stringify({ actionId, status: 'running' }, null, 2);
   state.groupsActionResult = runningResult;
-  resultNode.textContent = runningResult;
+  if (resultNode) resultNode.textContent = runningResult;
   buttons.forEach((button) => {
     button.disabled = true;
   });
@@ -2492,10 +2481,10 @@ async function runGroupsAction(actionId) {
     });
     state.groupsActionResult = JSON.stringify(result, null, 2);
     toast(groupsActionToast(actionId, result));
-    await renderGroups();
+    await renderGroupsScopes();
   } catch (error) {
     state.groupsActionResult = JSON.stringify({ ok: false, actionId, error: error.message }, null, 2);
-    resultNode.textContent = state.groupsActionResult;
+    if (resultNode) resultNode.textContent = state.groupsActionResult;
     toast(error.message);
   } finally {
     document.querySelectorAll('[data-group-action]').forEach((button) => {
@@ -2507,9 +2496,6 @@ async function runGroupsAction(actionId) {
 function groupsActionToast(actionId, result) {
   if (actionId === 'group.discover' && Array.isArray(result?.result)) {
     return `Discovered ${result.result.length} groups.`;
-  }
-  if (actionId === 'account.refreshContacts' && Number.isFinite(result?.result?.count)) {
-    return `Refreshed ${result.result.count} contacts.`;
   }
   return 'Groups action completed.';
 }
@@ -2653,12 +2639,6 @@ async function createScope(event) {
 }
 
 function wireScopeCardControls() {
-  for (const form of nodes.content.querySelectorAll('[data-scope-attach-form]')) {
-    form.addEventListener('submit', attachGroupToScope);
-  }
-  for (const button of nodes.content.querySelectorAll('[data-scope-detach-group]')) {
-    button.addEventListener('click', () => detachGroupFromScope(button));
-  }
   for (const button of nodes.content.querySelectorAll('[data-scope-plugin-action]')) {
     button.addEventListener('click', () => toggleScopePlugin(button));
   }
@@ -2674,42 +2654,6 @@ function wireScopeCardControls() {
   }
   for (const input of nodes.content.querySelectorAll('[data-scope-archive-toggle]')) {
     input.addEventListener('change', () => saveScopeArchiveToggle(input));
-  }
-}
-
-async function attachGroupToScope(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const scopeId = form.dataset.scopeId;
-  const chatId = new FormData(form).get('chatId');
-  if (!scopeId || !chatId) {
-    setControlValidation(form, 'Choose a group to attach.');
-    return;
-  }
-  if (!confirm(`Attach ${chatId} to scope ${scopeId}?`)) return;
-  setControlValidation(form, '');
-  setControlStatus(form, 'Saving...');
-  try {
-    await operatorAction('group.attach', { scopeId, chatId, confirm: true });
-    toast('Group attached.');
-    await renderGroupsScopes();
-  } catch (error) {
-    setControlValidation(form, error.message);
-    setControlStatus(form, error.message, 'danger');
-    toast(error.message);
-  }
-}
-
-async function detachGroupFromScope(button) {
-  const { scopeId, chatId } = button.dataset;
-  if (!scopeId || !chatId) return;
-  if (!confirm(`Detach ${chatId} from scope ${scopeId}?`)) return;
-  try {
-    await operatorAction('group.detach', { scopeId, chatId, confirm: true });
-    toast('Group detached.');
-    await renderGroupsScopes();
-  } catch (error) {
-    toast(error.message);
   }
 }
 
@@ -3643,6 +3587,95 @@ function groupTable(groups) {
   return simpleTable(groups, ['displayName', 'chatId', 'enrollmentStatus', 'managementMode', 'scopes', 'latestCapability', 'updatedAt']);
 }
 
+function selectCurrentGroupsScope(scopes) {
+  if (!scopes?.length) {
+    state.currentScopeId = null;
+    return '';
+  }
+  if (state.currentScopeId && scopes.some((scope) => scope.id === state.currentScopeId)) {
+    return state.currentScopeId;
+  }
+  const preferred = scopes.find((scope) => scope.kind !== 'GLOBAL') || scopes[0];
+  state.currentScopeId = preferred.id;
+  return state.currentScopeId;
+}
+
+function renderCurrentScopeGroupInventory(groupsResult, scopes, currentScopeId) {
+  if (!groupsResult?.ok) {
+    return `<p>${escapeHtml(groupsResult?.filter || 'filter')} is not a known filter.</p>`;
+  }
+  const selectedScope = scopes.find((scope) => scope.id === currentScopeId) || null;
+  const groups = groupsResult.groups || [];
+  return `
+    <div class="group-scope-toolbar">
+      <label>Current scope<select id="currentScopeSelect" ${scopes.length ? '' : 'disabled'}>
+        ${scopes.map((scope) => `<option value="${escapeAttr(scope.id)}" ${scope.id === currentScopeId ? 'selected' : ''}>${escapeHtml(scope.name)} (${escapeHtml(scope.kind)})</option>`).join('')}
+      </select></label>
+      <button id="refreshGroupsButton" type="button" class="primary" data-group-action="group.discover">Refresh List</button>
+    </div>
+    ${selectedScope ? `<p class="muted">Current scope: ${escapeHtml(selectedScope.name)} (${escapeHtml(selectedScope.id)}).</p>` : '<p class="warning">Create a scope before adding groups.</p>'}
+    <pre id="groupsActionResult" class="compact-pre">${escapeHtml(state.groupsActionResult)}</pre>
+    ${groups.length ? `<div class="scope-group-inventory">${groups.map((group) => currentScopeGroupRow(group, currentScopeId)).join('')}</div>` : '<p class="muted">No groups are in the registry. Refresh the list after the bot runtime is running.</p>'}
+  `;
+}
+
+function currentScopeGroupRow(group, currentScopeId) {
+  const attached = Boolean(currentScopeId && (group.scopes || []).some((scope) => scope.id === currentScopeId));
+  const scopeNames = (group.scopes || []).map((scope) => scope.name || scope.id).join(', ') || 'none';
+  const canChange = Boolean(currentScopeId);
+  return `
+    <div class="scope-group-inventory-row">
+      <div class="scope-group-main">
+        <b>${escapeHtml(group.displayName || group.chatId)}</b>
+        <span class="muted">${escapeHtml(group.chatId)}</span>
+        <span class="muted">Scopes: ${escapeHtml(scopeNames)}</span>
+      </div>
+      <div class="scope-group-status">
+        ${statusPill(group.enrollmentStatus || 'unknown', group.enrollmentStatus === 'ENROLLED' ? 'ok' : '')}
+        ${statusPill(group.managementMode || 'unknown')}
+        ${group.latestCapability?.botIsMember === false ? statusPill('bot not member', 'warn') : ''}
+      </div>
+      <button
+        type="button"
+        data-current-scope-group-action="${attached ? 'remove' : 'add'}"
+        data-scope-id="${escapeAttr(currentScopeId || '')}"
+        data-chat-id="${escapeAttr(group.chatId)}"
+        class="${attached ? 'danger' : ''}"
+        ${canChange ? '' : 'disabled'}>
+        ${attached ? 'Remove' : 'Add'}
+      </button>
+    </div>
+  `;
+}
+
+function wireCurrentScopeGroupInventory() {
+  document.getElementById('currentScopeSelect')?.addEventListener('change', (event) => {
+    state.currentScopeId = event.currentTarget.value;
+    void renderGroupsScopes();
+  });
+  document.getElementById('refreshGroupsButton')?.addEventListener('click', () => runGroupsAction('group.discover'));
+  for (const button of nodes.content.querySelectorAll('[data-current-scope-group-action]')) {
+    button.addEventListener('click', () => changeCurrentScopeGroupMembership(button));
+  }
+}
+
+async function changeCurrentScopeGroupMembership(button) {
+  const { currentScopeGroupAction, scopeId, chatId } = button.dataset;
+  if (!scopeId || !chatId || !currentScopeGroupAction) return;
+  const actionId = currentScopeGroupAction === 'remove' ? 'group.detach' : 'group.attach';
+  if (!confirm(`${currentScopeGroupAction === 'remove' ? 'Remove' : 'Add'} ${chatId} ${currentScopeGroupAction === 'remove' ? 'from' : 'to'} scope ${scopeId}?`)) return;
+  button.disabled = true;
+  try {
+    await operatorAction(actionId, { scopeId, chatId, confirm: true });
+    toast(currentScopeGroupAction === 'remove' ? 'Group removed from current scope.' : 'Group added to current scope.');
+    await renderGroupsScopes();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function scopeInventory(scopes) {
   return simpleTable((scopes || []).map((scope) => ({
     kind: scope.kind,
@@ -3658,12 +3691,12 @@ function scopeInventory(scopes) {
   })), ['kind', 'name', 'id', 'parent', 'groups', 'plugins', 'permissions', 'language', 'audit', 'createdAt']);
 }
 
-function renderScopeCards(scopes, allGroups, roles, archivePolicy, pluginStore) {
+function renderScopeCards(scopes, roles, archivePolicy, pluginStore) {
   if (!scopes?.length) return '<p class="muted">No scopes found.</p>';
-  return `<div class="scope-card-grid">${scopes.map((scope) => scopeCard(scope, allGroups, roles, archivePolicy, pluginStore)).join('')}</div>`;
+  return `<div class="scope-card-grid">${scopes.map((scope) => scopeCard(scope, roles, archivePolicy, pluginStore)).join('')}</div>`;
 }
 
-function scopeCard(scope, allGroups, roles, archivePolicy, pluginStore) {
+function scopeCard(scope, roles, archivePolicy, pluginStore) {
   const permissionCount = (scope.roleAssignments || []).length + (scope.permissionOverrides || []).length;
   return `
     <article class="scope-card" data-scope-card="${escapeAttr(scope.id)}">
@@ -3678,10 +3711,7 @@ function scopeCard(scope, allGroups, roles, archivePolicy, pluginStore) {
           ${statusPill(`${permissionCount} permissions`)}
         </div>
       </div>
-      ${scopeCardSection('Attached Groups', `
-        ${renderScopeAttachedGroups(scope)}
-        ${scopeAttachGroupForm(scope, allGroups)}
-      `)}
+      ${scopeCardSection('Attached Groups', renderScopeAttachedGroups(scope))}
       ${scopeCardSection('Plugins', renderScopePlugins(scope, pluginStore))}
       ${scopeCardSection('Roles', renderScopeRoles(scope, roles))}
       ${scopeCardSection('Language', renderScopeLanguage(scope))}
@@ -3709,7 +3739,6 @@ function renderScopeAttachedGroups(scope) {
             <b>${escapeHtml(group.displayName || group.chatId)}</b>
             <small>${escapeHtml(group.chatId)}${group.communityMetadata?.linkedParentChatId ? ` parent ${escapeHtml(group.communityMetadata.linkedParentChatId)}` : ''}</small>
           </span>
-          <button type="button" class="danger" data-scope-detach-group data-scope-id="${escapeAttr(scope.id)}" data-chat-id="${escapeAttr(group.chatId)}">Detach</button>
         </div>
       `).join('')}
     </div>
@@ -3745,24 +3774,6 @@ function orderedScopeGroups(scope) {
 
 function compareGroupNames(left, right) {
   return String(left.displayName || left.chatId).localeCompare(String(right.displayName || right.chatId));
-}
-
-function scopeAttachGroupForm(scope, allGroups) {
-  const attached = new Set((scope.groups || []).map((group) => group.chatId));
-  const choices = (allGroups || [])
-    .filter((group) => group.chatId && !attached.has(group.chatId))
-    .sort(compareGroupNames);
-  if (!choices.length) return '<p class="muted">No unattached groups available.</p>';
-  return `
-    <form class="scope-inline-form" data-scope-attach-form data-scope-id="${escapeAttr(scope.id)}">
-      <label>Attach group<select name="chatId">
-        ${choices.map((group) => `<option value="${escapeAttr(group.chatId)}">${escapeHtml(group.displayName || group.chatId)} (${escapeHtml(group.chatId)})</option>`).join('')}
-      </select></label>
-      <button type="submit">Attach</button>
-      <div class="control-validation danger-text span-all" aria-live="polite"></div>
-      <span class="control-save-status muted span-all" aria-live="polite"></span>
-    </form>
-  `;
 }
 
 function renderScopePlugins(scope, pluginStore) {

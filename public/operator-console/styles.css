@@ -810,6 +810,58 @@ input[type="checkbox"] {
   gap: 14px;
 }
 
+.group-scope-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 10px;
+}
+
+.group-scope-toolbar label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.scope-group-inventory {
+  display: grid;
+  gap: 8px;
+}
+
+.scope-group-inventory-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  padding: 10px;
+}
+
+.scope-group-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.scope-group-main b,
+.scope-group-main span {
+  overflow-wrap: anywhere;
+}
+
+.scope-group-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .scope-card {
   display: grid;
   gap: 14px;
@@ -1095,8 +1147,14 @@ pre {
 
   .inline-name-form,
   .compact-form,
-  .wa-profile-row-head {
+  .wa-profile-row-head,
+  .group-scope-toolbar,
+  .scope-group-inventory-row {
     grid-template-columns: 1fr;
+  }
+
+  .scope-group-status {
+    justify-content: flex-start;
   }
 
   .grid.cols-2, .grid.cols-3, .form-grid, .plugin-grid, .scope-card-grid {

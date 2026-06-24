@@ -338,13 +338,13 @@ describe('operator console', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260624-wa-accounts-overhaul' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260624-groups-scope-inventory' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260624-wa-accounts-overhaul');
+    expect(html.body).toContain('/app.js?v=20260624-groups-scope-inventory');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
@@ -730,17 +730,23 @@ describe('operator console', () => {
     expect(app).toContain('function renderScopeCards');
     expect(app).toContain('Scope Lifecycle');
     expect(app).toContain('Scope Cards');
-    expect(app).toContain('data-scope-attach-form');
-    expect(app).toContain('data-scope-detach-group');
+    expect(app).toContain('function renderCurrentScopeGroupInventory');
+    expect(app).toContain('function selectCurrentGroupsScope');
+    expect(app).toContain('function changeCurrentScopeGroupMembership');
+    expect(app).toContain('currentScopeSelect');
+    expect(app).toContain('refreshGroupsButton');
+    expect(app).toContain('data-current-scope-group-action');
+    expect(app).toContain('Current scope');
     expect(app).toContain('data-scope-plugin-action');
     expect(app).toContain('data-scope-plugin-config-input');
     expect(app).toContain('data-scope-role-select');
     expect(app).toContain('data-scope-archive-toggle');
     expect(app).toContain("operatorAction('group.newScope'");
-    expect(app).toContain("operatorAction('group.attach'");
-    expect(app).toContain("operatorAction('group.detach'");
+    expect(app).toContain("'group.detach' : 'group.attach'");
     expect(app).toContain("operatorAction('plugin.config'");
     expect(app).toContain("operatorAction('permission.grant'");
+    expect(app).not.toContain('data-scope-attach-form');
+    expect(app).not.toContain('data-scope-detach-group');
     expect(app).toContain('Plugin Instances');
     expect(app).toContain('Plugin Quotas');
     expect(app).toContain('Chat Archive');
@@ -751,6 +757,8 @@ describe('operator console', () => {
     expect(app).toContain('Permission Overrides');
     expect(app).toContain('Recent Audit');
     expect(css).toContain('.scope-archive-form');
+    expect(css).toContain('.group-scope-toolbar');
+    expect(css).toContain('.scope-group-inventory-row');
     expect(css).toContain('grid-template-columns: 1fr;');
   });
 
@@ -805,10 +813,10 @@ describe('operator console', () => {
     expect(app).toContain('data-compose-action');
     expect(app).toContain('waitForBotLifecycleAction');
     expect(app).toContain("actionId === 'compose.bot.stop'");
-    expect(app).toContain('discoverGroupsButton');
-    expect(app).toContain('refreshContactsButton');
+    expect(app).toContain('refreshGroupsButton');
     expect(app).toContain("runGroupsAction('group.discover')");
-    expect(app).toContain("runGroupsAction('account.refreshContacts')");
+    expect(app).not.toContain('refreshContactsButton');
+    expect(app).not.toContain("runGroupsAction('account.refreshContacts')");
   });
 
   it('auto-saves ordinary catalog controls without reloading the page', () => {
