@@ -81,7 +81,12 @@ describe('operator console', () => {
     expect(manifest.remote.mode).toBe('private');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'overview',
-      'platform-settings',
+      'operator-console-settings',
+      'platform-language',
+      'platform-remote-access',
+      'secret-resolution',
+      'app-bootstrap',
+      'database-settings',
       'wa-accounts-bot-profiles',
       'groups-scopes',
       'access-permissions',
@@ -97,20 +102,30 @@ describe('operator console', () => {
       'advanced-catalog',
       'language'
     ]));
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('platform-settings');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
       title: 'WABS',
       apiPath: '/api/v1/plugin-store',
-      navGroup: { label: 'Bot Settings' }
+      navGroup: { label: 'Plugins' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-management')).toMatchObject({
       title: 'Downloaded Plugins',
-      navGroup: { label: 'Bot Settings' }
+      navGroup: { label: 'Plugins' }
     });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-settings')).toMatchObject({
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-console-settings')).toMatchObject({
+      title: 'Operator Console Settings',
       apiPath: '/api/v1/operator-console/controls',
       renderer: 'platformSettings',
       navGroup: { label: 'Platform Settings' }
     });
+    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform Settings').map((page) => page.title)).toEqual([
+      'Operator Console Settings',
+      'Language',
+      'Remote Access',
+      'Secret Resolution',
+      'App Bootstrap',
+      'Database Settings'
+    ]);
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'wa-accounts-bot-profiles')).toMatchObject({
       title: 'WA Accounts & Bot Profiles',
       apiPath: '/api/v1/profiles',
@@ -982,6 +997,15 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/platform-settings/tailscale-access/connect');
     expect(app).toContain('/api/v1/platform-settings/tailscale-access/start-on-boot');
     expect(app).toContain('/api/v1/language-packs/control-panel');
+    expect(app).toContain('PLATFORM_SETTINGS_PAGE_IDS');
+    expect(app).toContain('operator-console-settings');
+    expect(app).toContain('platform-language');
+    expect(app).toContain('platform-remote-access');
+    expect(app).toContain('secret-resolution');
+    expect(app).toContain('app-bootstrap');
+    expect(app).toContain('database-settings');
+    expect(app).toContain('isPlatformSettingsPage(page)');
+    expect(app).toContain('platformRemoteAccessBody');
     expect(app).toContain('tailscaleStartOnBoot');
     expect(app).toContain('data-platform-language-form');
     expect(app).toContain('data-scope-language-select');
@@ -991,6 +1015,7 @@ describe('operator console', () => {
     expect(app).toContain("operatorAction('language.install'");
     expect(app).toContain('name="scopeKind" value="GLOBAL"');
     expect(app).toContain('Install Platform');
+    expect(app).not.toContain("page === 'platform-settings'");
     expect(app).not.toContain("page === 'language'");
     expect(app).not.toContain('Install scope');
     expect(app).not.toContain('Install Global');

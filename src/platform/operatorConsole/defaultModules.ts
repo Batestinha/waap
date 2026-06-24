@@ -98,17 +98,66 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
 }
 
 function platformSettingsModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'platform-settings',
-    title: 'Platform Settings',
-    description: 'Operator console, private remote access, secret resolution, app bootstrap, and database bootstrap settings.',
-    navOrder: 20,
-    apiPath: '/api/v1/operator-console/controls',
-    renderer: 'platformSettings',
-    navGroup: NAV_GROUPS.platformSettings,
-    permissions: ['operator_console.read', 'bot.runtime.manage'],
-    actions: operatorConsoleActionsForDomain('language'),
-    register(server, deps) {
+  const pages = [
+    {
+      id: 'operator-console-settings',
+      title: 'Operator Console Settings',
+      description: 'Operator-console host, port, auth, origin, and boot settings.',
+      order: 20
+    },
+    {
+      id: 'platform-language',
+      title: 'Language',
+      description: 'Platform language pack installation, generation, and default locale.',
+      order: 21
+    },
+    {
+      id: 'platform-remote-access',
+      title: 'Remote Access',
+      description: 'Remote operator-console access and private Tailscale exposure.',
+      order: 22
+    },
+    {
+      id: 'secret-resolution',
+      title: 'Secret Resolution',
+      description: 'Secret provider and encryption bootstrap settings.',
+      order: 23
+    },
+    {
+      id: 'app-bootstrap',
+      title: 'App Bootstrap',
+      description: 'Application bootstrap environment settings.',
+      order: 24
+    },
+    {
+      id: 'database-settings',
+      title: 'Database Settings',
+      description: 'Database and Redis bootstrap settings.',
+      order: 25
+    }
+  ];
+  return {
+    manifest: {
+      id: 'platform-settings',
+      title: 'Platform Settings',
+      description: 'Operator console, private remote access, secret resolution, app bootstrap, and database bootstrap settings.',
+      navOrder: 20,
+      permissions: ['operator_console.read', 'bot.runtime.manage'],
+      actions: operatorConsoleActionsForDomain('language'),
+      pages: pages.map((page) => ({
+        id: page.id,
+        title: page.title,
+        navLabel: page.title,
+        description: page.description,
+        path: `#${page.id}`,
+        apiPath: '/api/v1/operator-console/controls',
+        renderer: 'platformSettings',
+        order: page.order,
+        navGroup: NAV_GROUPS.platformSettings,
+        mutation: 'none'
+      }))
+    },
+    registerRoutes(server, deps) {
       server.get('/api/v1/platform-settings/remote-access', async () => deps.profiles.remoteAccessSettings());
       server.post('/api/v1/platform-settings/remote-access', async (request) => deps.profiles.saveRemoteAccessSettings(request.body));
       server.get('/api/v1/platform-settings/tailscale-access', async () => deps.tailscale.state());
@@ -122,7 +171,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       server.get('/api/v1/language-packs/sources', async () => deps.operations.languagePackSources());
       server.get('/api/v1/language-packs', async () => deps.operations.languagePacks());
     }
-  });
+  };
 }
 
 function containerRuntimeModule(): OperatorConsoleModule {
@@ -532,7 +581,7 @@ function pluginsModule(): OperatorConsoleModule {
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',
           order: 90,
-          navGroup: NAV_GROUPS.botSettings,
+          navGroup: NAV_GROUPS.plugins,
           mutation: 'durable',
           permission: 'plugin.inspect'
         },
@@ -545,7 +594,7 @@ function pluginsModule(): OperatorConsoleModule {
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginManagement',
           order: 91,
-          navGroup: NAV_GROUPS.botSettings,
+          navGroup: NAV_GROUPS.plugins,
           mutation: 'durable',
           dangerous: true,
           permission: 'plugin.inspect'

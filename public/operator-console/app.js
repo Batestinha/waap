@@ -11,6 +11,14 @@ const PAGE_REFRESH_INTERVALS_MS = {
   'runtime-bridge': 5000,
   'audit-ops': 20000
 };
+const PLATFORM_SETTINGS_PAGE_IDS = [
+  'operator-console-settings',
+  'platform-language',
+  'platform-remote-access',
+  'secret-resolution',
+  'app-bootstrap',
+  'database-settings'
+];
 
 const state = {
   page: 'overview',
@@ -186,7 +194,7 @@ async function loadPage() {
   let rendered = false;
   try {
     if (page === 'overview') await renderOverview();
-    else if (page === 'platform-settings') await renderPlatformSettings();
+    else if (isPlatformSettingsPage(page)) await renderPlatformSettings(page);
     else if (page === 'wa-accounts-bot-profiles') await renderWaAccountsBotProfiles();
     else if (page === 'groups-scopes') await renderGroupsScopes();
     else if (page === 'access-permissions') await renderPermissions();
@@ -323,7 +331,11 @@ async function renderBootstrapRecovery() {
   });
 }
 
-async function renderPlatformSettings() {
+function isPlatformSettingsPage(page) {
+  return PLATFORM_SETTINGS_PAGE_IDS.includes(page);
+}
+
+async function renderPlatformSettings(page = state.page) {
   const [controlData, remoteData, tailscaleData, languageData] = await Promise.all([
     api('/api/v1/operator-console/controls'),
     api('/api/v1/platform-settings/remote-access').catch(() => null),
@@ -335,22 +347,58 @@ async function renderPlatformSettings() {
   const secretRows = rows.filter((row) => platformSettingsSection(row) === 'Secret Resolution');
   const appRows = rows.filter((row) => platformSettingsSection(row) === 'App Bootstrap');
   const databaseRows = rows.filter((row) => platformSettingsSection(row) === 'Database Settings');
-  const restartRows = rows.concat(remoteData?.restartRequired ? [{ restartRequirement: 'PLATFORM_RESTART', descriptor: { ui: { affectedService: 'operator-console' } } }] : []);
+  if (page === 'platform-language') {
+    nodes.content.innerHTML = panel('Language', platformLanguageBody(languageData));
+    wirePlatformLanguageControls();
+    return;
+  }
+  if (page === 'platform-remote-access') {
+    nodes.content.innerHTML = platformRemoteAccessBody(remoteData, tailscaleData);
+    document.getElementById('remoteAccessForm')?.addEventListener('submit', saveRemoteAccess);
+    wireTailscaleAccessControls();
+    return;
+  }
+  if (page === 'secret-resolution') {
+    nodes.content.innerHTML = platformControlPageBody('Secret Resolution', secretRows);
+    wireControlForms();
+    return;
+  }
+  if (page === 'app-bootstrap') {
+    nodes.content.innerHTML = platformControlPageBody('App Bootstrap', appRows);
+    wireControlForms();
+    return;
+  }
+  if (page === 'database-settings') {
+    nodes.content.innerHTML = platformControlPageBody('Database Settings', databaseRows);
+    wireControlForms();
+    return;
+  }
   nodes.content.innerHTML = `
-    ${restartBanner(restartRows)}
+    ${restartBanner(operatorRows.concat(remoteData?.restartRequired ? [{ restartRequirement: 'PLATFORM_RESTART', descriptor: { ui: { affectedService: 'operator-console' } } }] : []))}
     ${panel('Operator Console Settings', `
       ${controlSection(operatorRows)}
       ${remoteData?.restartRequired ? '<p class="warning">Saved remote access settings differ from the running operator-console container. Restart operator-console to apply bind, port, origin, or token changes.</p>' : ''}
     `)}
-    ${panel('Platform Language', platformLanguageBody(languageData))}
-    ${panel('Remote Access', tailscaleAccessBody(tailscaleData))}
-    ${panel('Secret Resolution', controlSection(secretRows))}
-    ${panel('App Bootstrap', controlSection(appRows))}
-    ${panel('Database Settings', controlSection(databaseRows))}
   `;
   wireControlForms();
-  wirePlatformLanguageControls();
-  wireTailscaleAccessControls();
+}
+
+function platformControlPageBody(title, rows) {
+  return `${restartBanner(rows)}${panel(title, controlSection(rows))}`;
+}
+
+function platformRemoteAccessBody(remoteData, tailscaleData) {
+  const remote = remoteData && !remoteData.error
+    ? `
+      ${remoteData.restartRequired ? panel('Restart Required', '<p class="muted">Saved remote access settings differ from the running operator-console container. Restart the operator-console service to apply host, port, origin, or auth changes.</p>') : ''}
+      <div class="grid cols-2">
+        ${panel('Running Access', remoteAccessSummary(remoteData.effective))}
+        ${panel('Bootstrap', remoteAccessForm(remoteData.saved))}
+      </div>
+      ${panel('Effective Allowed Origins', simpleTable((remoteData.saved.effectiveAllowedOrigins || []).map((origin) => ({ origin })), ['origin']))}
+    `
+    : actionErrorBlock(remoteData || { error: 'Remote access settings are unavailable.' });
+  return `${remote}${tailscaleAccessBody(tailscaleData)}`;
 }
 
 function isPlatformSettingsControl(entry) {
