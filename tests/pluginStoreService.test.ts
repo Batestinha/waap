@@ -108,7 +108,7 @@ describe('PluginStoreService', () => {
     });
   });
 
-  it('marks no-longer-bundled official plugins as catalog offers during definition sync', async () => {
+  it('preserves installed plugins that are no longer bundled during definition sync', async () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
     store.pluginInstallations.push(installedPlugin('official.piwigo-gallery', {
@@ -124,9 +124,9 @@ describe('PluginStoreService', () => {
     const response = await service.getStore();
 
     expect(store.pluginInstallations.find((row) => row.pluginId === 'official.piwigo-gallery'))
-      .toMatchObject({ status: 'REMOVED', sourceKind: 'BUNDLED' });
+      .toMatchObject({ status: 'INSTALLED', sourceKind: 'BUNDLED', removedAt: null });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
-      .toMatchObject({ installed: false, sourceSummary: 'registry', latestCompatibleVersion: '0.1.0' });
+      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.1.0' });
   });
 
   it('loads configured official registry as a managed catalog source', async () => {

@@ -183,7 +183,6 @@ export class PluginManager {
       );
       await this.syncBundledInstallation(manifest);
     }
-    await this.removeStaleBundledInstallations();
     await this.syncInstalledDefinitions();
   }
 
@@ -1244,10 +1243,9 @@ export class PluginManager {
     }
     const packageManifest = packageManifestFromRuntime(manifest);
     const existing = await this.activeInstallation(manifest.pluginId);
-    if (existing?.version === manifest.version && existing.sourceKind === 'BUNDLED') {
+    if (existing) {
       return;
     }
-    await this.markPreviousInstallationsRemoved(manifest.pluginId);
     await this.db.pluginInstallation.create({
       data: {
         pluginId: manifest.pluginId,
@@ -1266,23 +1264,6 @@ export class PluginManager {
         compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: manifest.coreApiRange, compatible: true }),
         dependencyJson: toJsonInput(manifest.dependencies ?? []),
         dataVersion: manifest.dataVersion ?? null
-      }
-    });
-  }
-
-  private async removeStaleBundledInstallations(): Promise<void> {
-    if (!this.hasInstallationModel()) {
-      return;
-    }
-    await this.db.pluginInstallation.updateMany({
-      where: {
-        status: PluginInstallationStatus.INSTALLED,
-        sourceKind: 'BUNDLED',
-        pluginId: { notIn: this.manifests.map((manifest) => manifest.pluginId) }
-      },
-      data: {
-        status: PluginInstallationStatus.REMOVED,
-        removedAt: new Date()
       }
     });
   }

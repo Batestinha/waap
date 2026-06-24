@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
+import { createPluginDb } from './pluginLifecycleTestUtils';
 
 const TEST_PLUGIN_MANIFESTS = [
   validatePluginManifest({
@@ -55,6 +56,46 @@ describe('PluginManager', () => {
         description: 'Allows example.plugin.publish for example.plugin.'
       },
       update: {}
+    });
+  });
+
+  it('preserves existing active installations during definition sync', async () => {
+    const store = createPluginDb();
+    const manifest = TEST_PLUGIN_MANIFESTS[0]!;
+    store.pluginInstallations.push({
+      id: 'installation-directory',
+      pluginId: manifest.pluginId,
+      version: manifest.version,
+      status: 'INSTALLED',
+      sourceKind: 'DIRECTORY',
+      sourceUri: 'file:///plugins/example',
+      installedPath: '/plugins/example',
+      packageName: null,
+      checksumSha256: null,
+      signatureJson: null,
+      signerKeyId: null,
+      trustLevel: 'VERIFIED',
+      manifestJson: {},
+      packageManifestJson: {},
+      compatibilityJson: {},
+      dependencyJson: [],
+      dataVersion: null,
+      installedAt: new Date('2026-06-24T00:00:00.000Z'),
+      updatedAt: new Date('2026-06-24T00:00:00.000Z'),
+      removedAt: null,
+      lastVerifiedAt: null,
+      lastError: null
+    });
+    const manager = new PluginManager(store.db, [manifest]);
+
+    await manager.syncDefinitions();
+
+    expect(store.pluginInstallations).toHaveLength(1);
+    expect(store.pluginInstallations[0]).toMatchObject({
+      pluginId: manifest.pluginId,
+      status: 'INSTALLED',
+      sourceKind: 'DIRECTORY',
+      removedAt: null
     });
   });
 
