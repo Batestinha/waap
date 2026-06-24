@@ -66,6 +66,7 @@ describe('operator console', () => {
     const url = new URL(auth.loginUrl());
     const token = url.searchParams.get('token');
 
+    expect(url.pathname).toBe('/login.html');
     expect(token).toBeTruthy();
     expect(token).not.toBe('configured-secret');
     expect(() => auth.createSession(token ?? '')).not.toThrow();
@@ -208,6 +209,33 @@ describe('operator console', () => {
       ])
     });
     expect(response.json().modules.map((module: { id: string }) => module.id)).not.toContain('container-runtime');
+  });
+
+  it('serves a standalone login page outside the console shell', async () => {
+    const repoRoot = path.resolve('.');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      profiles: { launcherState: vi.fn() } as never,
+      operations: {} as never
+    });
+
+    const loginResponse = await server.inject({ method: 'GET', url: '/login.html' });
+    const shellResponse = await server.inject({ method: 'GET', url: '/' });
+    await server.close();
+
+    expect(loginResponse.statusCode).toBe(200);
+    expect(loginResponse.body).toContain('id="loginForm"');
+    expect(loginResponse.body).toContain('/login.js');
+    expect(shellResponse.statusCode).toBe(200);
+    expect(shellResponse.body).not.toContain('id="loginForm"');
+    expect(shellResponse.body).not.toContain('id="loginPanel"');
   });
 
   it('serves the control catalog and search API', async () => {
@@ -1050,6 +1078,20 @@ describe('operator console', () => {
     expect(app).toContain("descriptor?.dangerous");
     expect(app).not.toContain("descriptor?.sensitivity?.sensitive || descriptor?.ui?.widget === 'secret'");
     expect(wireControlForms).not.toContain('await loadPage()');
+  });
+
+  it('uses the standalone login page for entry auth and an overlay for action reauth', () => {
+    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+    const login = readFileSync(path.resolve('public/operator-console/login.js'), 'utf8');
+
+    expect(app).toContain("location.replace('/login.html?next='");
+    expect(app).toContain('function openReauthDialog');
+    expect(app).toContain("overlay.className = 'dialog-overlay'");
+    expect(app).toContain('function operatorActionApi');
+    expect(login).toContain("fetch('/api/v1/auth/session'");
+    expect(app).not.toContain('loginPanel');
+    expect(app).not.toContain('loginForm');
+    expect(app).not.toContain('loginWithToken');
   });
 
   it('does not keep the legacy read-only plugins API route', async () => {

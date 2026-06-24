@@ -302,6 +302,7 @@ export interface OperatorConsoleActionDescriptor {
   permission?: string | undefined;
   runtime: 'operator-console' | 'bot' | 'docker-compose';
   status: 'implemented' | 'runtime_bridge_required';
+  requiresReauth?: boolean | undefined;
   confirmation?: {
     required: boolean;
     phrase?: string | undefined;

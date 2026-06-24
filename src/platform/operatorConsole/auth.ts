@@ -18,7 +18,7 @@ export class OperatorConsoleAuth {
   constructor(private readonly config: OperatorConsoleConfig) {}
 
   loginUrl(): string {
-    const url = new URL(this.config.publicOrigin);
+    const url = new URL('/login.html', this.config.publicOrigin);
     if (this.config.requireAuth) {
       url.searchParams.set('token', this.launchToken);
     }

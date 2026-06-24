@@ -44,9 +44,6 @@ const nodes = {
   subtitle: document.getElementById('pageSubtitle'),
   refresh: document.getElementById('refreshButton'),
   logout: document.getElementById('logoutButton'),
-  loginPanel: document.getElementById('loginPanel'),
-  loginForm: document.getElementById('loginForm'),
-  loginToken: document.getElementById('loginToken'),
   remoteMode: document.getElementById('remoteMode'),
   toast: document.getElementById('toast')
 };
@@ -56,18 +53,10 @@ init();
 async function init() {
   nodes.refresh.addEventListener('click', () => loadPage());
   nodes.logout.addEventListener('click', logout);
-  nodes.loginForm.addEventListener('submit', login);
   window.addEventListener('hashchange', () => {
     state.page = location.hash.replace(/^#/, '') || 'overview';
     loadPage();
   });
-
-  const token = new URL(location.href).searchParams.get('token');
-  if (token) {
-    nodes.loginToken.value = token;
-    history.replaceState({}, '', location.pathname + location.hash);
-    await loginWithToken(token);
-  }
   await loadManifest();
   renderNav();
   state.page = location.hash.replace(/^#/, '') || 'overview';
@@ -147,34 +136,10 @@ async function loadAuthStatus() {
   }
 }
 
-async function login(event) {
-  event.preventDefault();
-  await loginWithToken(nodes.loginToken.value);
-}
-
-async function loginWithToken(token) {
-  try {
-    await api('/api/v1/auth/session', {
-      method: 'POST',
-      body: { token },
-      authOptional: true
-    });
-    state.authenticated = true;
-    nodes.loginPanel.classList.add('hidden');
-    await refreshPluginNavPages();
-    toast('Signed in.');
-  } catch (error) {
-    state.authenticated = false;
-    nodes.loginPanel.classList.remove('hidden');
-    toast(error.message);
-  }
-}
-
 async function logout() {
   await api('/api/v1/auth/session', { method: 'DELETE', authOptional: true }).catch(() => {});
   state.authenticated = false;
-  nodes.loginPanel.classList.remove('hidden');
-  nodes.content.innerHTML = '';
+  location.replace('/login.html');
 }
 
 async function loadPage() {
@@ -204,8 +169,7 @@ async function loadPage() {
     rendered = true;
   } catch (error) {
     if (error.status === 401) {
-      nodes.loginPanel.classList.remove('hidden');
-      nodes.content.innerHTML = '';
+      redirectToLogin();
       return;
     }
     nodes.content.innerHTML = panel('Error', `<p class="muted">${escapeHtml(error.message)}</p>`);
@@ -762,12 +726,13 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
   if ((action.dangerous || options.confirmDangerous) && !confirm(`Run ${label}?`)) return;
   button.disabled = true;
   try {
+    await ensureActionReauthentication(action);
     const envFile = button.dataset.envFile || state.activeEnvFile || state.lastProfiles?.selectedEnvFile;
     const body = {
       ...(action.dangerous ? { confirm: true } : {}),
       ...(envFile ? { envFile } : {})
     };
-    await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, { method: 'POST', body });
+    await operatorActionApi(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, { method: 'POST', body });
     toast(`${label} requested.`);
     if (actionId === 'compose.bot.start' || actionId === 'compose.bot.restart') {
       toast(`${label} requested. Waiting for bot health...`);
@@ -778,7 +743,7 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
           status.settings?.waLinkMethod === 'pairing_code' &&
           !hasActivePairingCode(status.runtimeStatus)
         ) {
-          await api('/api/v1/operator-console/actions/whatsapp.pairing.request', {
+          await operatorActionApi('/api/v1/operator-console/actions/whatsapp.pairing.request', {
             method: 'POST',
             body: envFile ? { envFile } : {}
           });
@@ -786,7 +751,7 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
           await delay(1200);
         }
         if (options.unpairAfterBridge) {
-          await api('/api/v1/operator-console/actions/whatsapp.session.unpair', {
+          await operatorActionApi('/api/v1/operator-console/actions/whatsapp.session.unpair', {
             method: 'POST',
             body: {
               ...(envFile ? { envFile } : {}),
@@ -1226,8 +1191,9 @@ function volumeCards(volumes) {
 
 async function runComposeAction(actionId, action) {
   if (action?.dangerous && !confirm(`Run ${action.label}?`)) return;
+  await ensureActionReauthentication(action);
   const body = action?.dangerous ? { confirm: true } : {};
-  const result = await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, { method: 'POST', body });
+  const result = await operatorActionApi(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, { method: 'POST', body });
   const finalResult = await waitForBotLifecycleAction(actionId, result);
   if (finalResult) {
     await renderContainerRuntime();
@@ -2428,7 +2394,8 @@ async function changeSelectedSubowners(options) {
 }
 
 async function operatorAction(actionId, body = {}) {
-  return api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
+  await ensureActionReauthentication(actions.find((candidate) => candidate.id === actionId));
+  return operatorActionApi(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
     method: 'POST',
     body
   });
@@ -2729,7 +2696,7 @@ async function submitLanguageGenerate(event, check, refresh = renderPlatformSett
     scope: { kind: scopeKind, subjectId: scopeKind === 'GLOBAL' ? 'global' : scopeId }
   });
   try {
-    const response = await api('/api/v1/operator-console/actions/language.generate', {
+    const response = await operatorActionApi('/api/v1/operator-console/actions/language.generate', {
       method: 'POST',
       body: { ...body, confirm: true }
     });
@@ -2743,7 +2710,7 @@ async function submitLanguageGenerate(event, check, refresh = renderPlatformSett
 
 async function runLanguageAction(actionId, body, message, refresh = renderPlatformSettings) {
   try {
-    const response = await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
+    const response = await operatorActionApi(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
       method: 'POST',
       body: { ...body, confirm: true }
     });
@@ -2844,7 +2811,8 @@ async function runOperatorConsoleAction(event) {
     body.confirm = true;
     if (!confirm(`Run ${action.title}?`)) return;
   }
-  const result = await api(action.apiPath, { method: action.method || 'POST', body });
+  await ensureActionReauthentication(action);
+  const result = await operatorActionApi(action.apiPath, { method: action.method || 'POST', body });
   document.getElementById('operatorConsoleActionResult').textContent = JSON.stringify(result, null, 2);
   toast('Operator-console action completed.');
 }
@@ -2860,7 +2828,7 @@ async function runGroupsAction(actionId) {
   });
 
   try {
-    const result = await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
+    const result = await operatorActionApi(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
       method: 'POST',
       body: {}
     });
@@ -3349,7 +3317,7 @@ async function deleteScope(event) {
   };
   if (body.confirm && !confirm(`Delete scope ${body.scopeId}?`)) return;
   try {
-    const result = await api('/api/v1/operator-console/actions/scope.delete', { method: 'POST', body });
+    const result = await operatorActionApi('/api/v1/operator-console/actions/scope.delete', { method: 'POST', body });
     document.getElementById('scopeDeleteResult').textContent = JSON.stringify(result, null, 2);
     toast(result.deleted ? 'Scope deleted.' : 'Scope deletion blocked.');
     if (result.deleted) {
@@ -4881,9 +4849,86 @@ async function api(path, options = {}) {
   if (!response.ok) {
     const error = new Error(payload?.error || response.statusText);
     error.status = response.status;
+    error.reauthRequired = Boolean(payload?.reauthRequired);
+    if (error.reauthRequired && options.reauthOnDemand) {
+      await reauthenticateForAction(payload?.reason || error.message);
+      return api(path, { ...options, reauthOnDemand: false });
+    }
+    if (response.status === 401 && !options.authOptional && !error.reauthRequired) {
+      redirectToLogin();
+    }
     throw error;
   }
   return payload;
+}
+
+function redirectToLogin() {
+  const next = location.pathname + location.search + location.hash;
+  location.replace('/login.html?next=' + encodeURIComponent(next));
+}
+
+async function reauthenticateForAction(reason) {
+  const token = await openReauthDialog(reason || 'Reauthentication is required for this operator action.');
+  await api('/api/v1/auth/session', {
+    method: 'POST',
+    body: { token },
+    authOptional: true
+  });
+}
+
+function openReauthDialog(reason) {
+  return new Promise((resolve, reject) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'dialog-overlay';
+    overlay.innerHTML = '<section class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="reauthTitle">' +
+      '<h2 id="reauthTitle">Reauthenticate</h2>' +
+      '<p class="muted">' + escapeHtml(reason) + '</p>' +
+      '<form id="reauthForm">' +
+      '<input id="reauthToken" type="password" autocomplete="current-password" placeholder="Operator-console token" required>' +
+      '<p id="reauthError" class="danger-text hidden" role="alert"></p>' +
+      '<div class="actions">' +
+      '<button type="button" id="reauthCancel">Cancel</button>' +
+      '<button type="submit" class="primary">Continue</button>' +
+      '</div>' +
+      '</form>' +
+      '</section>';
+    document.body.append(overlay);
+    const form = overlay.querySelector('#reauthForm');
+    const input = overlay.querySelector('#reauthToken');
+    const cancel = overlay.querySelector('#reauthCancel');
+    const error = overlay.querySelector('#reauthError');
+    const close = () => overlay.remove();
+    cancel.addEventListener('click', () => {
+      close();
+      reject(new Error('Reauthentication cancelled.'));
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const value = input.value.trim();
+      if (!value) {
+        error.textContent = 'Enter the operator-console token.';
+        error.classList.remove('hidden');
+        return;
+      }
+      close();
+      resolve(value);
+    });
+    input.focus();
+  });
+}
+
+function actionRequiresReauthentication(action) {
+  return Boolean(action?.requiresReauth || action?.reauthRequired || action?.authentication?.reauthRequired);
+}
+
+async function ensureActionReauthentication(action) {
+  if (actionRequiresReauthentication(action)) {
+    await reauthenticateForAction((action.label || action.title || action.id) + ' requires reauthentication.');
+  }
+}
+
+function operatorActionApi(path, options = {}) {
+  return api(path, { ...options, reauthOnDemand: true });
 }
 
 function subtitleFor(page) {

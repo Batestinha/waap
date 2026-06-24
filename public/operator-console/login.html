@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WA Bot Operator Console Sign In</title>
+  <link rel="stylesheet" href="/styles.css?v=20260624-standalone-login">
+</head>
+<body class="login-body">
+  <main class="login-screen">
+    <section class="login-panel" aria-labelledby="loginTitle">
+      <div class="brand login-brand">
+        <span class="brand-mark">WA</span>
+        <div>
+          <strong>Operator Console</strong>
+          <span>Private access</span>
+        </div>
+      </div>
+      <h1 id="loginTitle">Operator Access</h1>
+      <p class="muted">Enter the operator-console token from the launcher output or environment.</p>
+      <form id="loginForm">
+        <input id="loginToken" name="token" type="password" autocomplete="current-password" placeholder="Operator-console token" autofocus required>
+        <button class="primary" type="submit">Continue</button>
+      </form>
+      <p id="loginError" class="danger-text hidden" role="alert"></p>
+    </section>
+  </main>
+  <script src="/login.js?v=20260624-standalone-login"></script>
+</body>
+</html>

@@ -118,6 +118,7 @@ export interface ActionDescriptor {
   auditExemptReason?: string | undefined;
   relatedCommandIds: string[];
   runtimeBridgeRequired: boolean;
+  requiresReauth?: boolean | undefined;
   composeCommand?: string[] | undefined;
 }
 
