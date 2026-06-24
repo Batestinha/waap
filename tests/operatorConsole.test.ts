@@ -819,10 +819,15 @@ describe('operator console', () => {
     expect(app).toContain('tailscaleStartOnBoot');
     expect(app).toContain('data-platform-language-form');
     expect(app).toContain('data-scope-language-select');
+    expect(app).toContain('data-scope-language-source-path');
+    expect(app).toContain('scopeLanguageLocaleChoices');
     expect(app).toContain('changeScopeLanguage');
+    expect(app).toContain("operatorAction('language.install'");
     expect(app).toContain('name="scopeKind" value="GLOBAL"');
+    expect(app).toContain('Install Platform');
     expect(app).not.toContain("page === 'language'");
     expect(app).not.toContain('Install scope');
+    expect(app).not.toContain('Install Global');
     expect(app).toContain('Starting Tailscale sidecar...');
     expect(app).toContain('Connecting...');
     expect(app).toContain('const restoreButtons = setTailscaleActionPending');

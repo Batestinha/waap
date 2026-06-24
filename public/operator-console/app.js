@@ -2170,19 +2170,20 @@ function platformLanguageBody(data) {
   if (data?.error) {
     return `<p class="muted">${escapeHtml(data.error)}</p>`;
   }
+  const platformData = platformLanguageData(data);
   const globalPreference = languagePreference(data, 'GLOBAL', 'global');
-  const currentLocale = globalPreference?.locale || data?.defaultLocale || '';
+  const currentLocale = globalPreference?.locale || platformData?.defaultLocale || '';
   return `
     <p class="meta-row">
-      ${statusPill(`default ${data?.defaultLocale || 'unknown'}`)}
-      ${statusPill(`${(data?.installedPacks || []).length} packs`)}
+      ${statusPill(`default ${platformData?.defaultLocale || 'unknown'}`)}
+      ${statusPill(`${(platformData?.installedPacks || []).length} platform packs`)}
       ${statusPill(`${(data?.sourcePacks || []).length} source packs`)}
       ${globalPreference ? statusPill(`platform ${globalPreference.locale}`, 'ok') : statusPill('platform default')}
     </p>
     <form class="form-grid" data-platform-language-form>
       <label>Platform language
         <select id="platformLanguageLocale" data-current-locale="${escapeAttr(currentLocale)}">
-          ${languageLocaleOptions(data, currentLocale)}
+          ${languageLocaleOptions(platformData, currentLocale)}
         </select>
       </label>
       <div class="control-validation danger-text span-all" aria-live="polite"></div>
@@ -2193,12 +2194,28 @@ function platformLanguageBody(data) {
     <h3>Source Packs</h3>
     ${languageSourcePackCards(data?.sourcePacks || [])}
     <h3>Installed Packs</h3>
-    ${languageInstalledPackCards(data?.installedPacks || [])}
+    ${languageInstalledPackCards(platformData?.installedPacks || [])}
     <details>
       <summary>Locale Preferences</summary>
       ${simpleTable(data?.preferences || [], ['subjectKind', 'subjectId', 'locale', 'updatedAt'])}
     </details>
   `;
+}
+
+function platformLanguageData(data) {
+  const installedPacks = (data?.installedPacks || []).filter(isGlobalLanguagePack);
+  return {
+    ...data,
+    installedPacks,
+    installedLocales: unique([
+      data?.defaultLocale,
+      ...installedPacks.filter((pack) => pack.enabled).map((pack) => pack.locale)
+    ].filter(Boolean))
+  };
+}
+
+function isGlobalLanguagePack(pack) {
+  return pack?.scopeKind === 'GLOBAL' && pack?.scopeId === 'global';
 }
 
 function languagePreference(data, subjectKind, subjectId) {
@@ -2320,7 +2337,7 @@ function languageSourcePackCards(packs) {
       <p class="muted">${escapeHtml(pack.relativePath || pack.sourcePath)}</p>
       ${pack.error ? `<p class="danger-text">${escapeHtml(pack.error)}</p>` : ''}
       <div class="actions">
-        <button type="button" class="primary" data-language-source-install="${escapeAttr(pack.sourcePath)}" ${pack.valid ? '' : 'disabled'}>Install Global</button>
+        <button type="button" class="primary" data-language-source-install="${escapeAttr(pack.sourcePath)}" ${pack.valid ? '' : 'disabled'}>Install Platform</button>
       </div>
     </div>
   `).join('')}</div>`;
@@ -2813,14 +2830,27 @@ async function changeScopeLanguage(select) {
   const scopeId = select.dataset.scopeId;
   const oldLocale = select.dataset.currentLocale || '';
   const locale = select.value;
+  const option = select.selectedOptions?.[0];
+  const sourcePath = option?.dataset.scopeLanguageSourcePath || '';
   if (!form || !scopeId || !locale || locale === oldLocale) return;
-  if (!confirm(`Set ${scopeId} language to ${locale}?`)) {
+  const actionDescription = sourcePath
+    ? `Install ${locale} in ${scopeId} and set it as the scope language?`
+    : `Set ${scopeId} language to ${locale}?`;
+  if (!confirm(actionDescription)) {
     select.value = oldLocale;
     return;
   }
   setControlValidation(form, '');
-  setControlStatus(form, 'Saving...');
+  setControlStatus(form, sourcePath ? 'Installing...' : 'Saving...');
   try {
+    if (sourcePath) {
+      await operatorAction('language.install', {
+        sourcePath,
+        scope: { kind: 'SCOPE', subjectId: scopeId },
+        confirm: true
+      });
+      setControlStatus(form, 'Saving...');
+    }
     await operatorAction('language.set', {
       subjectKind: 'SCOPE',
       subjectId: scopeId,
@@ -2829,7 +2859,7 @@ async function changeScopeLanguage(select) {
     });
     select.dataset.currentLocale = locale;
     setControlStatus(form, 'Saved');
-    toast('Scope language updated.');
+    toast(sourcePath ? 'Scope language pack installed and language updated.' : 'Scope language updated.');
     await renderGroupsScopes();
   } catch (error) {
     select.value = oldLocale;
@@ -4133,7 +4163,7 @@ function renderScopeLanguage(scope, languageData) {
     <form class="scope-language-form" data-scope-language-form data-scope-id="${escapeAttr(scope.id)}">
       <label>Scope language
         <select data-scope-language-select data-scope-id="${escapeAttr(scope.id)}" data-current-locale="${escapeAttr(currentLocale)}">
-          ${languageLocaleOptions(languageData, currentLocale)}
+          ${scopeLanguageLocaleOptions(scope, languageData, currentLocale)}
         </select>
       </label>
       <p class="meta-row">
@@ -4144,6 +4174,75 @@ function renderScopeLanguage(scope, languageData) {
     </form>
     ${rows.length ? `<ul class="scope-compact-list">${rows.map((row) => `<li>${escapeHtml(row)}</li>`).join('')}</ul>` : '<p class="muted">No language rows.</p>'}
   `;
+}
+
+function scopeLanguageLocaleOptions(scope, languageData, selectedLocale) {
+  return scopeLanguageLocaleChoices(scope, languageData, selectedLocale).map((choice) => `
+    <option
+      value="${escapeAttr(choice.locale)}"
+      ${choice.locale === selectedLocale ? 'selected' : ''}
+      ${choice.sourcePath ? `data-scope-language-source-path="${escapeAttr(choice.sourcePath)}"` : ''}
+    >${escapeHtml(choice.label)}</option>
+  `).join('');
+}
+
+function scopeLanguageLocaleChoices(scope, languageData, selectedLocale = '') {
+  const defaultLocale = languageData?.defaultLocale || '';
+  const choicesByLocale = new Map();
+  if (defaultLocale) {
+    choicesByLocale.set(defaultLocale, {
+      locale: defaultLocale,
+      label: `${defaultLocale} - built-in`
+    });
+  }
+  for (const pack of (scope.languagePacks || []).filter((candidate) => candidate.enabled)) {
+    choicesByLocale.set(pack.locale, {
+      locale: pack.locale,
+      label: languageChoiceLabel(pack.locale, pack.displayName || pack.packId)
+    });
+  }
+  for (const sourcePack of scopeInstallableSourcePacks(scope, languageData)) {
+    const existing = choicesByLocale.get(sourcePack.locale);
+    if (existing) continue;
+    choicesByLocale.set(sourcePack.locale, {
+      locale: sourcePack.locale,
+      label: languageChoiceLabel(sourcePack.locale, sourcePack.displayName || sourcePack.packId || sourcePack.directoryName, 'install'),
+      sourcePath: sourcePack.sourcePath
+    });
+  }
+  if (selectedLocale && !choicesByLocale.has(selectedLocale)) {
+    choicesByLocale.set(selectedLocale, {
+      locale: selectedLocale,
+      label: `${selectedLocale} - saved preference`
+    });
+  }
+  return [...choicesByLocale.values()].sort((left, right) => {
+    if (left.locale === defaultLocale) return -1;
+    if (right.locale === defaultLocale) return 1;
+    return left.locale.localeCompare(right.locale);
+  });
+}
+
+function scopeInstallableSourcePacks(scope, languageData) {
+  const enabledScopeLocales = new Set((scope.languagePacks || [])
+    .filter((pack) => pack.enabled)
+    .map((pack) => pack.locale));
+  return (languageData?.sourcePacks || [])
+    .filter((pack) => pack.valid && pack.locale && pack.sourcePath)
+    .filter((pack) => !enabledScopeLocales.has(pack.locale))
+    .filter((pack) => !sourcePackInstalledInScope(pack, scope.id));
+}
+
+function sourcePackInstalledInScope(pack, scopeId) {
+  return (pack.installedScopes || []).some((scope) =>
+    scope.kind === 'SCOPE' &&
+    scope.subjectId === scopeId &&
+    scope.enabled
+  );
+}
+
+function languageChoiceLabel(locale, label, suffix = '') {
+  return `${locale}${label ? ` - ${label}` : ''}${suffix ? ` (${suffix})` : ''}`;
 }
 
 function renderScopeChatArchive(scope, archivePolicy) {
