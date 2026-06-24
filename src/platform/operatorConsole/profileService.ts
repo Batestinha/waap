@@ -8,6 +8,7 @@ import type {
   BotProfileState,
   BotRuntimeState,
   BotRuntimeConnectionStatus,
+  BotProfileAccountAssignmentInput,
   BotProfileNamesInput,
   OperatorConsoleConfig,
   CreateBotProfileInput,
@@ -438,6 +439,46 @@ export class OperatorConsoleProfileService {
       });
     }
     this.appendProfileLog(envFile, 'Saved bot account/profile names.');
+    return this.profileState(envFile);
+  }
+
+  async assignProfileToAccount(envFile: string, rawInput: BotProfileAccountAssignmentInput): Promise<BotProfileState> {
+    this.assertKnownEnvFile(envFile);
+    const targetBotAccountId = String(rawInput.botAccountId || '').trim();
+    if (!targetBotAccountId) {
+      throw new Error('Bot account ID is required.');
+    }
+    const state = await this.profileState(envFile);
+    const runtime = this.ensureRuntime(envFile);
+    if (state.bot.running || runtime.process) {
+      throw new Error('Stop the bot profile before moving it to another bot account.');
+    }
+    const botAccountDisplayName = optionalDisplayName(rawInput.botAccountDisplayName);
+    await this.db.botAccount.upsert({
+      where: { id: targetBotAccountId },
+      create: { id: targetBotAccountId, displayName: botAccountDisplayName ?? null },
+      update: botAccountDisplayName !== undefined ? { displayName: botAccountDisplayName } : {}
+    });
+    await this.db.botProfile.upsert({
+      where: { id: state.botProfileId },
+      create: {
+        id: state.botProfileId,
+        botAccountId: targetBotAccountId,
+        displayName: state.botProfileDisplayName ?? null
+      },
+      update: { botAccountId: targetBotAccountId }
+    });
+    await this.upsertBotProfileConfig(state.botProfileId, targetBotAccountId, {
+      BOT_ACCOUNT_ID: targetBotAccountId,
+      BOT_PROFILE_ID: state.botProfileId
+    });
+    writeEnvFile(
+      this.envPathForFile(envFile),
+      this.readEnvText(envFile),
+      { BOT_ACCOUNT_ID: targetBotAccountId },
+      EDITABLE_ENV_KEYS
+    );
+    this.appendProfileLog(envFile, `Moved bot profile ${state.botProfileId} to bot account ${targetBotAccountId}.`);
     return this.profileState(envFile);
   }
 

@@ -338,13 +338,13 @@ describe('operator console', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260624-unpair-bridge' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260624-wa-accounts-overhaul' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260624-unpair-bridge');
+    expect(html.body).toContain('/app.js?v=20260624-wa-accounts-overhaul');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
@@ -356,24 +356,32 @@ describe('operator console', () => {
   it('renders WhatsApp pairing flow controls on the connection tab', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
-    expect(app).toContain('/api/v1/profiles/${encodeURIComponent(active.envFile)}/wa-account-connection');
+    expect(app).toContain('/api/v1/profiles/${encodeURIComponent(profile.envFile)}/wa-account-connection');
     expect(app).toContain('/wa-account-connection`).catch');
     expect(app).toContain('async function renderWaAccountsBotProfiles');
-    expect(app).toContain('Pair WA Account');
-    expect(app).toContain('Bot Account Lifecycle');
-    expect(app).toContain('Bot account name');
-    expect(app).toContain('Use WA displayName');
+    expect(app).toContain('WhatsApp Accounts');
+    expect(app).toContain('Bot Profiles');
+    expect(app).toContain('Create Bot Profile');
+    expect(app).toContain('renderWhatsAppAccountCards');
+    expect(app).toContain('renderBotProfileManager');
+    expect(app).toContain('data-account-name-form');
+    expect(app).toContain('data-profile-name-form');
+    expect(app).toContain('data-profile-account-form');
+    expect(app).toContain('data-account-add-profile-form');
+    expect(app).toContain('data-remove-profile-account');
+    expect(app).toContain('/api/v1/profiles/${encodeURIComponent(envFile)}/account');
+    expect(app).toContain('Remove from account');
     expect(app).toContain('data-default-placeholder');
     expect(app).toContain('data-profile-action="restart"');
     expect(app).toContain('data-profile-action="delete"');
     expect(app).toContain("profile.envFile === '.env'");
     expect(app).toContain('Base profile');
-    expect(app).toContain('data-profile-runtime-toggle');
-    expect(app).toContain('data-profile-boot-toggle');
-    expect(app).toContain('whatsappSettingsForm');
+    expect(app).toContain('data-whatsapp-profile-settings-form');
     expect(app).toContain("cache: 'no-store'");
     expect(app).toContain('One-time pairing code');
     expect(app).toContain('data-whatsapp-action="start-pairing"');
+    expect(app).toContain('data-pair-label="Pair"');
+    expect(app).toContain('data-link-method');
     expect(app).toContain('Request pairing code');
     expect(app).toContain('data-runtime-state');
     expect(app).toContain('Pairing code active');
@@ -403,12 +411,15 @@ describe('operator console', () => {
     expect(app).toContain('WHATSAPP_CONNECTION_REFRESH_MS');
     expect(app).toContain('whatsappConnectionStatusHost');
     expect(app).toContain('function scheduleWhatsAppConnectionRefresh');
+    expect(app).toContain('function shouldDeferWaAccountRefresh');
     expect(app).toContain('function refreshWhatsAppConnectionStatus');
     expect(app).toContain('function waitForWhatsAppBridge');
     expect(app).toContain('Waiting for bot health');
     expect(app).toContain('type="tel" inputmode="tel" autocomplete="tel"');
-    expect(app).toContain('function accountLifecycleCards');
     expect(app).toContain('function wireProfileLifecycleControls');
+    expect(app).not.toContain('Pair WA Account');
+    expect(app).not.toContain('Bot Account Lifecycle');
+    expect(app).not.toContain('Use WA displayName');
     expect(app).not.toContain('Start with operator console');
   });
 
@@ -921,6 +932,11 @@ describe('operator console', () => {
       restartBot: vi.fn(async () => undefined),
       stopBot: vi.fn(async () => undefined),
       deleteProfile: vi.fn(async (envFile: string) => ({ envFile, botProfileId: 'bot-a', deleted: true })),
+      assignProfileToAccount: vi.fn(async (envFile: string, input: { botAccountId: string }) => ({
+        envFile,
+        botAccountId: input.botAccountId,
+        botProfileId: 'bot-a'
+      })),
       profileState: vi.fn(async (envFile: string) => ({
         envFile,
         bot: { running: false, managed: false }
@@ -954,6 +970,12 @@ describe('operator console', () => {
       url: '/api/v1/profiles/.env.bot-a',
       headers: await authenticatedHeaders(server)
     });
+    const assignResponse = await server.inject({
+      method: 'PATCH',
+      url: '/api/v1/profiles/.env.bot-a/account',
+      headers: await authenticatedHeaders(server),
+      payload: { botAccountId: 'account-b', botAccountDisplayName: 'Support WA' }
+    });
     await server.close();
 
     expect(response.statusCode).toBe(200);
@@ -968,6 +990,12 @@ describe('operator console', () => {
     expect(deleteResponse.statusCode).toBe(200);
     expect(deleteResponse.json()).toEqual({ envFile: '.env.bot-a', botProfileId: 'bot-a', deleted: true });
     expect(profiles.deleteProfile).toHaveBeenCalledWith('.env.bot-a');
+    expect(assignResponse.statusCode).toBe(200);
+    expect(assignResponse.json()).toMatchObject({ envFile: '.env.bot-a', botAccountId: 'account-b' });
+    expect(profiles.assignProfileToAccount).toHaveBeenCalledWith('.env.bot-a', {
+      botAccountId: 'account-b',
+      botAccountDisplayName: 'Support WA'
+    });
     expect(operations.executeOperatorConsoleAction).not.toHaveBeenCalled();
   });
 

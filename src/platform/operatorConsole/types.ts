@@ -94,6 +94,11 @@ export interface BotProfileNamesInput {
   botProfileDisplayName?: string | null | undefined;
 }
 
+export interface BotProfileAccountAssignmentInput {
+  botAccountId: string;
+  botAccountDisplayName?: string | null | undefined;
+}
+
 export interface LauncherState {
   selectedEnvFile: string;
   selectedProfile?: BotProfileState | undefined;

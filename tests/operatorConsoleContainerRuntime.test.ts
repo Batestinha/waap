@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -260,6 +260,36 @@ describe('operator console container runtime catalog', () => {
     });
 
     await expect(profiles.deleteProfile('.env')).rejects.toThrow('default .env bot profile cannot be deleted');
+  });
+
+  it('moves stopped bot profiles between bot accounts', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), 'BOT_ACCOUNT_ID=docker-local\nBOT_PROFILE_ID=docker-local\nAPP_PORT=3000\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_ACCOUNT_ID=account-a\nBOT_PROFILE_ID=bot-a\nAPP_PORT=3210\n', 'utf8');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
+    });
+    const db = fakeDb();
+    const profiles = new OperatorConsoleProfileService(config, {
+      db: db as never,
+      healthResponding: async () => false
+    });
+
+    await expect(profiles.assignProfileToAccount('.env.bot-a', {
+      botAccountId: 'account-b',
+      botAccountDisplayName: 'Support WA'
+    })).resolves.toMatchObject({
+      envFile: '.env.bot-a',
+      botAccountId: 'account-b',
+      botProfileId: 'bot-a'
+    });
+
+    expect(readFileSync(path.join(repoRoot, '.env.bot-a'), 'utf8')).toContain('BOT_ACCOUNT_ID=account-b');
+    expect(db.state.botProfileConfig?.configJson).toMatchObject({
+      BOT_ACCOUNT_ID: 'account-b',
+      BOT_PROFILE_ID: 'bot-a'
+    });
   });
 
   it('rejects duplicate instance ports, base URLs, auth paths, and Compose projects', async () => {

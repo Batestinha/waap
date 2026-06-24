@@ -509,6 +509,72 @@ nav {
   text-transform: uppercase;
 }
 
+.wa-account-grid,
+.bot-profile-manager-list {
+  display: grid;
+  gap: 12px;
+}
+
+.wa-account-card {
+  display: grid;
+  gap: 12px;
+}
+
+.inline-name-form,
+.compact-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.inline-name-form label,
+.compact-form label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.wa-profile-list {
+  display: grid;
+  gap: 10px;
+}
+
+.wa-account-profile-row,
+.bot-profile-manager-row {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--panel-2);
+}
+
+.wa-profile-row-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+}
+
+.wa-profile-row-head b,
+.bot-profile-manager-row h3 {
+  overflow-wrap: anywhere;
+}
+
+.wa-pairing-surface {
+  display: grid;
+  gap: 8px;
+}
+
+.wa-pairing-surface:empty {
+  display: none;
+}
+
 .profile-lifecycle-row {
   display: grid;
   gap: 8px;
@@ -1025,6 +1091,12 @@ pre {
 
   .topbar {
     flex-direction: column;
+  }
+
+  .inline-name-form,
+  .compact-form,
+  .wa-profile-row-head {
+    grid-template-columns: 1fr;
   }
 
   .grid.cols-2, .grid.cols-3, .form-grid, .plugin-grid, .scope-card-grid {

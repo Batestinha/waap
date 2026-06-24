@@ -17,6 +17,11 @@ const profileNamesBodySchema = z.object({
   botProfileDisplayName: z.string().trim().nullable().optional()
 });
 
+const profileAccountAssignmentBodySchema = z.object({
+  botAccountId: z.string().trim().min(1),
+  botAccountDisplayName: z.string().trim().nullable().optional()
+});
+
 const tailscaleStartOnBootSchema = z.object({
   enabled: z.boolean()
 });
@@ -248,6 +253,13 @@ function waAccountsBotProfilesModule(): OperatorConsoleModule {
       server.patch('/api/v1/profiles/:envFile/names', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
         return deps.profiles.saveProfileNames(decodeURIComponent(envFile), profileNamesBodySchema.parse(request.body ?? {}));
+      });
+      server.patch('/api/v1/profiles/:envFile/account', async (request) => {
+        const { envFile } = envFileParamsSchema.parse(request.params);
+        return deps.profiles.assignProfileToAccount(
+          decodeURIComponent(envFile),
+          profileAccountAssignmentBodySchema.parse(request.body ?? {})
+        );
       });
       server.get('/api/v1/runtime-bridge', async () => deps.profiles.runtimeBridgeStatus());
       server.get('/api/v1/profiles/:envFile/runtime-bridge', async (request) => {
