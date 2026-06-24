@@ -279,6 +279,7 @@ export class IdentityAccessService {
       return 0;
     }
 
+    const now = new Date();
     const scopeId = group.scopes[0]?.scopeId;
     const currentIdentityIds: string[] = [];
     for (const participant of participants) {
@@ -301,7 +302,7 @@ export class IdentityAccessService {
           sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_MEMBER : KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
           active: true
         },
-        data: { active: false, lastSeenAt: new Date() }
+        data: { active: false, lastSeenAt: now }
       });
     }
 
@@ -313,7 +314,16 @@ export class IdentityAccessService {
         active: true,
         identityId: { notIn: currentIdentityIds }
       },
-      data: { active: false, lastSeenAt: new Date() }
+      data: { active: false, lastSeenAt: now }
+    });
+
+    await this.db.groupRegistry.update({
+      where: { id: group.id },
+      data: {
+        participantsSyncedAt: now,
+        participantSyncStatus: 'success',
+        participantSyncError: null
+      }
     });
 
     return participants.length;

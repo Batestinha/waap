@@ -511,6 +511,7 @@ describe('operator console', () => {
       knownTypes: ['bot_admin', 'bot_group', 'bot_contact'],
       accessPlanes: ['none', 'bot_admin', 'group_admin', 'group_member'],
       roles: ['member', 'scope_admin'],
+      groupParticipantSync: [],
       rows: [{
         identityId: 'identity-1',
         displayName: 'Diogo Batista',

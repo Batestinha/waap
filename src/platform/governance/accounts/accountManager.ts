@@ -67,10 +67,21 @@ export interface KnownAccountInventoryRow {
   botContact: boolean;
 }
 
+export interface GroupParticipantSyncSummary {
+  groupId: string;
+  groupWid: string;
+  groupDisplayName: string;
+  enrollmentStatus: string;
+  participantsSyncedAt?: Date | undefined;
+  participantSyncStatus?: string | undefined;
+  participantSyncError?: string | undefined;
+}
+
 export interface KnownAccountInventory {
   knownTypes: KnownAccountType[];
   accessPlanes: EditableAccessPlane[];
   roles: string[];
+  groupParticipantSync: GroupParticipantSyncSummary[];
   rows: KnownAccountInventoryRow[];
 }
 
@@ -307,6 +318,7 @@ export class AccountManager {
       select: { name: true },
       orderBy: { name: 'asc' }
     });
+    const groupParticipantSync = await this.groupParticipantSyncSummary();
     const rows: KnownAccountInventoryRow[] = [];
     const seen = new Set<string>();
 
@@ -343,6 +355,7 @@ export class AccountManager {
       knownTypes: [...KNOWN_TYPES],
       accessPlanes: [...EDITABLE_ACCESS_PLANES],
       roles: roles.map((role) => role.name),
+      groupParticipantSync,
       rows: rows.sort(compareInventoryRows)
     };
   }
@@ -385,12 +398,60 @@ export class AccountManager {
   }
 
   async refreshGroup(chatId: string, transport: TransportAdapter): Promise<number> {
-    const participants = await transport.getGroupParticipants(chatId);
-    return this.access.syncManagedGroupParticipants(chatId, participants);
+    try {
+      const participants = await transport.getGroupParticipants(chatId);
+      return await this.access.syncManagedGroupParticipants(chatId, participants);
+    } catch (error) {
+      await this.markParticipantSyncFailed(chatId, error);
+      throw error;
+    }
   }
 
   async refreshContacts(transport: TransportAdapter): Promise<number> {
     return this.contacts.refresh(transport);
+  }
+
+  private async groupParticipantSyncSummary(): Promise<GroupParticipantSyncSummary[]> {
+    const groups = await this.db.groupRegistry.findMany({
+      where: {
+        botProfileId: this.botProfileId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      select: {
+        id: true,
+        chatId: true,
+        displayName: true,
+        enrollmentStatus: true,
+        participantsSyncedAt: true,
+        participantSyncStatus: true,
+        participantSyncError: true
+      },
+      orderBy: { displayName: 'asc' }
+    });
+    return groups.map((group) => ({
+      groupId: group.id,
+      groupWid: group.chatId,
+      groupDisplayName: group.displayName,
+      enrollmentStatus: group.enrollmentStatus,
+      participantsSyncedAt: group.participantsSyncedAt ?? undefined,
+      participantSyncStatus: group.participantSyncStatus ?? undefined,
+      participantSyncError: group.participantSyncError ?? undefined
+    }));
+  }
+
+  private async markParticipantSyncFailed(chatId: string, error: unknown): Promise<void> {
+    const message = error instanceof Error ? error.message : String(error);
+    await this.db.groupRegistry.updateMany({
+      where: {
+        botProfileId: this.botProfileId,
+        chatId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      data: {
+        participantSyncStatus: 'failed',
+        participantSyncError: message.slice(0, 500)
+      }
+    });
   }
 
   private async knownTypeCandidates(type: KnownTypeFilter, transport: TransportAdapter): Promise<Array<{ wid: string }>> {

@@ -2167,8 +2167,9 @@ function knownAccountsPanel(response, permissionRoles = []) {
   const rows = inventory.rows || [];
   return `
     <div class="account-table-toolbar">
-      <button id="knownAccountsRefreshButton" type="button" class="primary">Refresh</button>
+      <button id="knownAccountsRefreshButton" type="button" class="primary">Refresh contacts &amp; group members</button>
       <span class="muted">${escapeHtml(rows.length)} accounts</span>
+      ${knownAccountsParticipantSyncSummary(inventory.groupParticipantSync || [])}
     </div>
     ${rows.length ? `
       <div class="table-wrap account-table-wrap">
@@ -2188,6 +2189,32 @@ function knownAccountsPanel(response, permissionRoles = []) {
       </div>
     ` : '<p class="muted">No known accounts.</p>'}
   `;
+}
+
+function knownAccountsParticipantSyncSummary(groups) {
+  if (!groups.length) return '<span class="muted">No enrolled groups</span>';
+  const staleGroups = groups.filter((group) => participantSyncState(group).status !== 'fresh');
+  const label = staleGroups.length
+    ? `${staleGroups.length}/${groups.length} group participant caches need refresh`
+    : `${groups.length} group participant cache${groups.length === 1 ? '' : 's'} fresh`;
+  return `<span class="muted" title="${escapeAttr(groups.map(participantSyncTitle).join('\n'))}">${escapeHtml(label)}</span>`;
+}
+
+function participantSyncTitle(group) {
+  const state = participantSyncState(group);
+  const synced = group.participantsSyncedAt ? formatDateTime(group.participantsSyncedAt) : 'never synced';
+  const error = group.participantSyncError ? ` error=${group.participantSyncError}` : '';
+  return `${group.groupDisplayName || group.groupWid}: ${state.label}; last sync=${synced}${error}`;
+}
+
+function participantSyncState(group) {
+  if (group.participantSyncStatus === 'failed') return { status: 'failed', label: 'failed' };
+  if (!group.participantsSyncedAt) return { status: 'never', label: 'never synced' };
+  const syncedAt = Date.parse(group.participantsSyncedAt);
+  if (Number.isNaN(syncedAt)) return { status: 'unknown', label: 'unknown freshness' };
+  const ageMinutes = (Date.now() - syncedAt) / 60000;
+  if (ageMinutes > 15) return { status: 'stale', label: `${Math.floor(ageMinutes)}m old` };
+  return { status: 'fresh', label: 'fresh' };
 }
 
 function knownAccountRow(row, inventory, roles) {
@@ -2273,7 +2300,7 @@ async function refreshKnownAccounts() {
   try {
     const response = await operatorAction('account.refreshKnownAccounts');
     const result = actionResult(response) || {};
-    toast(`Refreshed ${result.contactCount ?? 0} contacts and ${result.participantCount ?? 0} participants.`);
+    toast(`Refreshed ${result.contactCount ?? 0} contacts and ${result.participantCount ?? 0} group participants across ${result.groupCount ?? 0} groups.`);
     await renderPermissions();
   } catch (error) {
     toast(error.message);

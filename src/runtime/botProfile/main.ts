@@ -249,6 +249,8 @@ async function main(): Promise<void> {
     process.exit(1);
   });
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
+  let participantRefreshTimer: ReturnType<typeof setInterval> | undefined;
+  let participantRefreshInFlight = false;
   const server = createServer({
     config,
     runtimeStatus: () => runtimeStatus,
@@ -267,6 +269,7 @@ async function main(): Promise<void> {
         delete runtimeStatus.botWid;
         delete runtimeStatus.pairingCode;
         delete runtimeStatus.qrCode;
+        stopParticipantRefreshTimer();
       }
     })
   });
@@ -284,6 +287,49 @@ async function main(): Promise<void> {
       pluginEvents: pluginEventDispatcher
     });
     logger.info('Embedded job worker started');
+  };
+
+  const refreshEnrolledGroupParticipants = async (reason: string): Promise<void> => {
+    if (participantRefreshInFlight) {
+      logger.debug({ reason }, 'Skipping enrolled group participant refresh already in flight');
+      return;
+    }
+    participantRefreshInFlight = true;
+    try {
+      const groups = await groupManager.listGroups('ENROLLED');
+      if (!groups.ok) {
+        logger.warn({ reason, filter: groups.filter }, 'Unable to list enrolled groups for participant refresh');
+        return;
+      }
+
+      let participantCount = 0;
+      for (const group of groups.groups) {
+        participantCount += await groupManager.syncCurrentGroupMembers(group.chatId, transport);
+      }
+      logger.info({ reason, groupCount: groups.groups.length, participantCount }, 'Refreshed enrolled group participants');
+    } catch (error) {
+      logger.warn({ reason, error }, 'Enrolled group participant refresh failed');
+    } finally {
+      participantRefreshInFlight = false;
+    }
+  };
+
+  const startParticipantRefreshTimer = (): void => {
+    if (participantRefreshTimer) {
+      return;
+    }
+    void refreshEnrolledGroupParticipants('ready');
+    participantRefreshTimer = setInterval(() => {
+      void refreshEnrolledGroupParticipants('interval');
+    }, 15 * 60 * 1000);
+  };
+
+  const stopParticipantRefreshTimer = (): void => {
+    if (!participantRefreshTimer) {
+      return;
+    }
+    clearInterval(participantRefreshTimer);
+    participantRefreshTimer = undefined;
   };
 
   const archiveIncomingMessage = async (message: NormalizedMessage): Promise<void> => {
@@ -637,6 +683,7 @@ async function main(): Promise<void> {
         await pluginManager.syncDefinitions();
         await scheduleContactRefresh(queue);
         startEmbeddedWorker();
+        startParticipantRefreshTimer();
       },
       onDisconnected: async (reason) => {
         currentBotWid = undefined;
@@ -645,6 +692,7 @@ async function main(): Promise<void> {
         runtimeStatus.lastDisconnectedAt = new Date().toISOString();
         runtimeStatus.lastError = reason;
         delete runtimeStatus.botWid;
+        stopParticipantRefreshTimer();
       },
       onMessage: async (message) => {
         await messageLedger.remember(message);

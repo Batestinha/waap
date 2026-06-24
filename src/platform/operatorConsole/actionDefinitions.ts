@@ -302,8 +302,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'account.refreshKnownAccounts',
-    title: 'Refresh known accounts',
-    description: 'Refresh contacts and sync enrolled managed-group participants from the live WhatsApp runtime.',
+    title: 'Refresh contacts and group members',
+    description: 'Refresh contacts and sync participant records for every enrolled managed group from the live WhatsApp runtime.',
     domain: 'accounts',
     commands: [],
     mutation: 'cache',

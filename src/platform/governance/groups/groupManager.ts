@@ -95,6 +95,9 @@ export interface GroupInspectionSummary {
   displayName: string;
   enrollmentStatus: EnrollmentStatus;
   managementMode: ManagementMode;
+  participantsSyncedAt?: Date | undefined;
+  participantSyncStatus?: string | undefined;
+  participantSyncError?: string | undefined;
   scopes: GroupScopeSummary[];
   createdAt: Date;
   updatedAt: Date;
@@ -593,8 +596,28 @@ export class GroupManager {
   }
 
   async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter): Promise<number> {
-    const participants = await transport.getGroupParticipants(chatId);
-    return this.access.syncManagedGroupParticipants(chatId, participants);
+    try {
+      const participants = await transport.getGroupParticipants(chatId);
+      return await this.access.syncManagedGroupParticipants(chatId, participants);
+    } catch (error) {
+      await this.markParticipantSyncFailed(chatId, error);
+      throw error;
+    }
+  }
+
+  private async markParticipantSyncFailed(chatId: string, error: unknown): Promise<void> {
+    const message = error instanceof Error ? error.message : String(error);
+    await this.db.groupRegistry.updateMany({
+      where: {
+        botProfileId: this.botProfileId,
+        chatId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      data: {
+        participantSyncStatus: 'failed',
+        participantSyncError: message.slice(0, 500)
+      }
+    });
   }
 
   private async syncGroupCommunityMetadataByGroupId(
@@ -839,6 +862,9 @@ function toGroupInspectionSummary(group: GroupInspectionRecord): GroupInspection
     displayName: group.displayName,
     enrollmentStatus: group.enrollmentStatus,
     managementMode: group.managementMode,
+    participantsSyncedAt: group.participantsSyncedAt ?? undefined,
+    participantSyncStatus: group.participantSyncStatus ?? undefined,
+    participantSyncError: group.participantSyncError ?? undefined,
     scopes: group.scopes.map((link) => ({
       id: link.scope.id,
       name: link.scope.name,
