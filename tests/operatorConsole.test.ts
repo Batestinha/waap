@@ -1070,18 +1070,26 @@ describe('operator console', () => {
       statusCode: 409
     });
 
-    const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
-      String(url).includes('/internal/runtime/status')
+    const fetchMock = vi.fn(async (url: URL) => {
+      const urlText = String(url);
+      const payload = urlText.includes('/internal/runtime/status')
         ? { ok: true, botProfileId: 'docker-local' }
-        : {
-            ok: true,
-            actionId: 'group.discover',
-            result: [{ chatId: '123@g.us', displayName: 'Group' }]
-          }
-    ), {
-      status: 200,
-      headers: { 'content-type': 'application/json' }
-    }));
+        : urlText.includes('/internal/admin/actions/group.attach')
+          ? {
+              ok: true,
+              actionId: 'group.attach',
+              result: { scopeId: 'scope-1', chatId: '120363427548927966@g.us', attached: true, participantCount: 2 }
+            }
+          : {
+              ok: true,
+              actionId: 'group.discover',
+              result: [{ chatId: '123@g.us', displayName: 'Group' }]
+            };
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      });
+    });
     vi.stubGlobal('fetch', fetchMock);
     const db = {
       waIdentity: {
@@ -1101,6 +1109,14 @@ describe('operator console', () => {
       ok: true,
       result: [{ chatId: '123@g.us' }]
     });
+    await expect(runtimeOperations.executeOperatorConsoleAction('group.attach', {
+      scopeId: 'scope-1',
+      chatId: '120363427548927966@g.us',
+      confirm: true
+    })).resolves.toMatchObject({
+      ok: true,
+      result: { attached: true, participantCount: 2 }
+    });
     expect(fetchMock).toHaveBeenNthCalledWith(1, new URL('http://localhost:3000/internal/runtime/status'), expect.objectContaining({
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bridge-token'
@@ -1108,6 +1124,17 @@ describe('operator console', () => {
     }));
     expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://localhost:3000/internal/admin/actions/group.discover'), expect.objectContaining({
       method: 'POST',
+      headers: expect.objectContaining({
+        'x-wa-bot-admin-token': 'bridge-token'
+      })
+    }));
+    expect(fetchMock).toHaveBeenNthCalledWith(4, new URL('http://localhost:3000/internal/admin/actions/group.attach'), expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        scopeId: 'scope-1',
+        chatId: '120363427548927966@g.us',
+        confirm: true
+      }),
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bridge-token'
       })

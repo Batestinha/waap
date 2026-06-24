@@ -151,7 +151,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       usage: '/gm attach scopeId [chatId]',
       descriptionKey: 'core.help.description.groupAttach'
     }
-  }, async ({ command, message, scopeId, t }) => {
+  }, async ({ command, message, scopeId, transport, t }) => {
     const targetScopeId = command.args[0] ?? scopeId;
     const target = resolveTargetGroupChatId(command.args[1], message.context, message.chatId);
     if (!targetScopeId) {
@@ -164,6 +164,8 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       };
     }
     await groups.attach(targetScopeId, target.chatId);
+    await groups.syncGroupCommunityMetadata(target.chatId, transport);
+    await groups.syncCurrentGroupMembers(target.chatId, transport);
     return { handled: true, text: t('core.group.attached', { chatId: target.chatId, scopeId: targetScopeId }) };
   });
 

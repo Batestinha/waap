@@ -814,6 +814,10 @@ const runtimeActionSchemas = {
     chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase()),
     displayName: z.string().trim().min(1).optional()
   }),
+  groupScopeLink: z.object({
+    scopeId: z.string().trim().min(1),
+    chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase())
+  }),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
   }),
@@ -849,6 +853,15 @@ function createRuntimeAdminActions(input: {
             input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport)
           ]);
           return { scopeId, chatId: parsed.chatId, communityMetadata, participantCount };
+        }
+        case 'group.attach': {
+          const parsed = runtimeActionSchemas.groupScopeLink.parse(body);
+          await input.groups.attach(parsed.scopeId, parsed.chatId);
+          const [communityMetadata, participantCount] = await Promise.all([
+            input.groups.syncGroupCommunityMetadata(parsed.chatId, input.transport),
+            input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport)
+          ]);
+          return { scopeId: parsed.scopeId, chatId: parsed.chatId, attached: true, communityMetadata, participantCount };
         }
         case 'group.health':
           return { text: await input.groups.health(runtimeActionSchemas.groupChat.parse(body).chatId, input.transport) };

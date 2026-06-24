@@ -122,6 +122,24 @@ describe('group management commands', () => {
     expect(attach).not.toHaveBeenCalled();
   });
 
+  it('attaches and syncs an explicit group chat id from private chat', async () => {
+    const { router, attach, syncGroupCommunityMetadata, syncCurrentGroupMembers } = createHarness();
+    const transport = new MockTransportAdapter();
+
+    await expect(route(router, `/gm attach scope-1 ${TARGET_GROUP_ID}`, privateMessage(), transport))
+      .resolves.toMatchObject({
+        handled: true,
+        response: {
+          kind: 'text',
+          text: `Attached ${TARGET_GROUP_ID} to scope-1.`
+        }
+      });
+
+    expect(attach).toHaveBeenCalledWith('scope-1', TARGET_GROUP_ID);
+    expect(syncGroupCommunityMetadata).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
+    expect(syncCurrentGroupMembers).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
+  });
+
   it('sets management mode for an explicit group chat id from private chat', async () => {
     const { router, setMode } = createHarness();
 

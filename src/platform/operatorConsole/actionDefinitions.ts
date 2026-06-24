@@ -80,12 +80,12 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'group.attach',
     title: 'Attach group to scope',
-    description: 'Attach a group to an existing scope.',
+    description: 'Attach a group to an existing scope and sync live metadata and participants.',
     domain: 'groups',
     commands: ['/gm attach'],
     mutation: 'durable',
     dangerous: true,
-    runtime: 'operator-console',
+    runtime: 'bot',
     status: 'implemented',
     confirmation: { required: true }
   }),
