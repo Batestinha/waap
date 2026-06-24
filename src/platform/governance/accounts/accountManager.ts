@@ -1,4 +1,5 @@
 import {
+  EnrollmentStatus,
   KnownAccessPlane,
   KnownAccessSourceKind,
   PermissionEffect,
@@ -11,14 +12,17 @@ import type { TransportAdapter } from '../../transport/transportTypes';
 import { UserLabelService, formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { ContactCacheService } from '../authz/contactCache';
-import { resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { IdentityRepository } from '../owners/identityRepository';
+import { ensureBotProfile, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
 export const ACCESS_PLANES = ['bot_admin', 'group_admin', 'group_member'] as const;
+export const EDITABLE_ACCESS_PLANES = ['none', ...ACCESS_PLANES] as const;
 export const ACCESS_INVENTORY_HEADER = 'displayname|lid|knowntype|access-plane';
 
 export type KnownTypeFilter = (typeof KNOWN_TYPES)[number];
 export type AccessPlaneFilter = (typeof ACCESS_PLANES)[number];
+export type EditableAccessPlane = (typeof EDITABLE_ACCESS_PLANES)[number];
 
 const GROUP_ACCESS_PLANES = [KnownAccessPlane.GROUP_ADMIN, KnownAccessPlane.GROUP_MEMBER];
 const MANAGED_GROUP_SOURCES = [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER];
@@ -42,11 +46,40 @@ export interface AccessProfile {
   isBotContact: boolean;
 }
 
+export interface KnownAccountScopeRole {
+  scopeId: string;
+  scopeName: string;
+  groupId: string;
+  groupWid: string;
+  groupDisplayName: string;
+  roleName?: string | undefined;
+}
+
+export interface KnownAccountInventoryRow {
+  identityId?: string | undefined;
+  displayName: string;
+  wid: string;
+  lid: string;
+  knownType: KnownAccountType;
+  accessPlane: EditableAccessPlane;
+  accessPlanes: AccessPlane[];
+  scopesAndRoles: KnownAccountScopeRole[];
+  botContact: boolean;
+}
+
+export interface KnownAccountInventory {
+  knownTypes: KnownAccountType[];
+  accessPlanes: EditableAccessPlane[];
+  roles: string[];
+  rows: KnownAccountInventoryRow[];
+}
+
 export class AccountManager {
   private readonly access: IdentityAccessService;
   private readonly knownAccounts: KnownAccountService;
   private readonly userLabels: UserLabelService;
   private readonly identityResolver: IdentityResolver;
+  private readonly identities: IdentityRepository;
   private readonly contacts: ContactCacheService;
 
   constructor(
@@ -58,6 +91,7 @@ export class AccountManager {
     this.knownAccounts = new KnownAccountService(db, this.access, this.contacts);
     this.userLabels = new UserLabelService(db);
     this.identityResolver = new IdentityResolver(db);
+    this.identities = new IdentityRepository(db);
   }
 
   async profile(input: AccessProfileInput): Promise<AccessProfile> {
@@ -255,6 +289,93 @@ export class AccountManager {
     return rows.sort();
   }
 
+  async listKnownAccountInventory(transport: TransportAdapter): Promise<KnownAccountInventory> {
+    await this.contacts.refresh(transport);
+    const contacts = await this.contacts.activeContacts(transport);
+    const contactNames = new Map(contacts.map((contact) => [contact.wid, contact.displayName]));
+    const contactWids = new Set(contacts.map((contact) => contact.wid));
+    const cachedContactTransport = {
+      getKnownContacts: async () => contacts,
+      isKnownContact: async (wid: string) => contactWids.has(wid)
+    } as TransportAdapter;
+    const candidates = [
+      ...(await this.knownTypeCandidates('bot_admin', cachedContactTransport)),
+      ...(await this.knownTypeCandidates('bot_group', cachedContactTransport)),
+      ...contacts.map((contact) => ({ wid: contact.wid }))
+    ];
+    const roles = await this.db.role.findMany({
+      select: { name: true },
+      orderBy: { name: 'asc' }
+    });
+    const rows: KnownAccountInventoryRow[] = [];
+    const seen = new Set<string>();
+
+    for (const candidate of candidates) {
+      const profile = await this.profile({ wid: candidate.wid, transport: cachedContactTransport });
+      if (!profile.known || !profile.strongestKnownType) {
+        continue;
+      }
+
+      const identity = await this.identityResolver.findWithAliases(profile.wid);
+      const identityKey = identity?.id ?? profile.wid;
+      if (seen.has(identityKey)) {
+        continue;
+      }
+      seen.add(identityKey);
+
+      const allWids = [identity?.wid, ...(identity?.aliases.map((alias) => alias.wid) ?? []), profile.wid].filter(
+        (wid): wid is string => Boolean(wid)
+      );
+      rows.push({
+        identityId: identity?.id,
+        displayName: profile.displayName ?? firstDisplayName(allWids, contactNames) ?? '',
+        wid: preferredWid(allWids, 'c.us') ?? profile.wid,
+        lid: preferredWid(allWids, 'lid') ?? '',
+        knownType: profile.strongestKnownType,
+        accessPlane: strongestAccessPlane(profile.accessPlanes),
+        accessPlanes: profile.accessPlanes,
+        scopesAndRoles: identity ? await this.scopesAndRoles(identity.id) : [],
+        botContact: profile.isBotContact
+      });
+    }
+
+    return {
+      knownTypes: [...KNOWN_TYPES],
+      accessPlanes: [...EDITABLE_ACCESS_PLANES],
+      roles: roles.map((role) => role.name),
+      rows: rows.sort(compareInventoryRows)
+    };
+  }
+
+  async setKnownType(input: { wid: string; knownType: KnownTypeFilter }): Promise<AccessProfile> {
+    const identity = await this.identities.ensureIdentity(input.wid);
+    switch (input.knownType) {
+      case 'bot_contact':
+        await this.clearGovernanceForIdentity(identity.id);
+        await this.contacts.rememberContact({ wid: input.wid, displayName: identity.displayName ?? undefined });
+        break;
+      case 'bot_group':
+        await this.replaceManualAccess(identity.id, KnownAccessPlane.GROUP_MEMBER);
+        break;
+      case 'bot_admin':
+        await this.replaceManualAccess(identity.id, KnownAccessPlane.BOT_ADMIN);
+        break;
+    }
+    return this.profile({ wid: input.wid });
+  }
+
+  async setAccessPlane(input: { wid: string; accessPlane: EditableAccessPlane }): Promise<AccessProfile> {
+    const identity = await this.identities.ensureIdentity(input.wid);
+    if (input.accessPlane === 'none') {
+      await this.clearGovernanceForIdentity(identity.id);
+      await this.contacts.rememberContact({ wid: input.wid, displayName: identity.displayName ?? undefined });
+      return this.profile({ wid: input.wid });
+    }
+
+    await this.replaceManualAccess(identity.id, toDbPlane(input.accessPlane));
+    return this.profile({ wid: input.wid });
+  }
+
   async listAccessPlane(plane: AccessPlaneFilter, scopeId?: string | undefined): Promise<string[]> {
     const identities = await this.accessPlaneIdentities(plane, scopeId);
     const rows = identities.map((identity) => {
@@ -411,6 +532,116 @@ export class AccountManager {
       })
     );
   }
+
+  private async scopesAndRoles(identityId: string): Promise<KnownAccountScopeRole[]> {
+    const [records, assignments] = await Promise.all([
+      this.db.identityAccessRecord.findMany({
+        where: {
+          identityId,
+          botProfileId: this.botProfileId,
+          active: true,
+          sourceKind: { in: MANAGED_GROUP_SOURCES },
+          group: { is: { botProfileId: this.botProfileId, enrollmentStatus: EnrollmentStatus.ENROLLED } }
+        },
+        include: {
+          group: {
+            include: {
+              scopes: {
+                include: {
+                  scope: { select: { id: true, name: true } }
+                }
+              }
+            }
+          }
+        },
+        orderBy: { lastSeenAt: 'desc' }
+      }),
+      this.db.roleAssignment.findMany({
+        where: {
+          identityId,
+          revokedAt: null,
+          scope: { botProfileId: this.botProfileId },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+        },
+        include: {
+          role: { select: { name: true } },
+          scope: { select: { id: true, name: true } }
+        },
+        orderBy: { createdAt: 'desc' }
+      })
+    ]);
+    const roleByScope = new Map<string, string>();
+    for (const assignment of assignments) {
+      if (!roleByScope.has(assignment.scopeId)) {
+        roleByScope.set(assignment.scopeId, assignment.role.name);
+      }
+    }
+
+    const rows = new Map<string, KnownAccountScopeRole>();
+    for (const record of records) {
+      if (!record.group) {
+        continue;
+      }
+      for (const link of record.group.scopes) {
+        rows.set(link.scope.id, {
+          scopeId: link.scope.id,
+          scopeName: link.scope.name,
+          groupId: record.group.id,
+          groupWid: record.group.chatId,
+          groupDisplayName: record.group.displayName,
+          roleName: roleByScope.get(link.scope.id)
+        });
+      }
+    }
+    return [...rows.values()].sort((left, right) =>
+      left.scopeName.localeCompare(right.scopeName) ||
+      left.groupDisplayName.localeCompare(right.groupDisplayName) ||
+      left.scopeId.localeCompare(right.scopeId)
+    );
+  }
+
+  private async replaceManualAccess(identityId: string, plane: KnownAccessPlane): Promise<void> {
+    await this.clearGovernanceForIdentity(identityId);
+    await ensureBotProfile(this.db, this.botProfileId);
+    await this.db.identityAccessRecord.create({
+      data: {
+        identityId,
+        botProfileId: this.botProfileId,
+        plane,
+        sourceKind: KnownAccessSourceKind.MANUAL,
+        active: true,
+        lastSeenAt: new Date()
+      }
+    });
+  }
+
+  private async clearGovernanceForIdentity(identityId: string): Promise<void> {
+    const now = new Date();
+    await Promise.all([
+      this.db.identityAccessRecord.updateMany({
+        where: {
+          identityId,
+          botProfileId: this.botProfileId,
+          active: true
+        },
+        data: { active: false, lastSeenAt: now }
+      }),
+      this.db.roleAssignment.updateMany({
+        where: {
+          identityId,
+          revokedAt: null,
+          scope: { botProfileId: this.botProfileId }
+        },
+        data: { revokedAt: now }
+      }),
+      this.db.permissionOverride.deleteMany({
+        where: {
+          identityId,
+          scope: { botProfileId: this.botProfileId }
+        }
+      })
+    ]);
+  }
 }
 
 export function normalizeKnownType(value: string | undefined): KnownTypeFilter | null {
@@ -464,6 +695,29 @@ function firstDisplayName(wids: string[], contactNames: Map<string, string | und
     }
   }
   return undefined;
+}
+
+function preferredWid(wids: string[], suffix: string): string | undefined {
+  return wids.find((wid) => wid.toLowerCase().endsWith(`@${suffix}`));
+}
+
+function strongestAccessPlane(accessPlanes: AccessPlane[]): EditableAccessPlane {
+  if (accessPlanes.includes('bot_admin')) {
+    return 'bot_admin';
+  }
+  if (accessPlanes.includes('group_admin')) {
+    return 'group_admin';
+  }
+  if (accessPlanes.includes('group_member')) {
+    return 'group_member';
+  }
+  return 'none';
+}
+
+function compareInventoryRows(left: KnownAccountInventoryRow, right: KnownAccountInventoryRow): number {
+  return left.displayName.localeCompare(right.displayName) ||
+    left.wid.localeCompare(right.wid) ||
+    left.lid.localeCompare(right.lid);
 }
 
 function normalizeToken(value: string | undefined): string {

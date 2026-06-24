@@ -126,6 +126,19 @@ const actionSchemas = {
     value: z.string().trim().min(1).optional(),
     scopeId: z.string().trim().min(1).optional()
   }),
+  accountKnownType: z.object({
+    wid: z.string().trim().min(1),
+    knownType: z.enum(['bot_admin', 'bot_group', 'bot_contact'])
+  }),
+  accountAccessPlane: z.object({
+    wid: z.string().trim().min(1),
+    accessPlane: z.enum(['none', 'bot_admin', 'group_admin', 'group_member'])
+  }),
+  accountScopedRole: z.object({
+    wid: z.string().trim().min(1),
+    scopeId: z.string().trim().min(1),
+    roleName: z.string().trim().optional()
+  }),
   permissionRole: z.object({
     targetWid: z.string().trim().min(1),
     roleName: z.string().trim().min(1),
@@ -660,7 +673,7 @@ export class OperatorConsoleOperationsService {
       case 'account.list': {
         const input = actionSchemas.accountList.parse(body);
         if (!input.mode) {
-          return this.accountManager.listKnownAccounts(this.cachedContactTransport());
+          return this.accountManager.listKnownAccountInventory(this.cachedContactTransport());
         }
         if (input.mode === 'known-type') {
           const value = parseKnownType(input.value);
@@ -675,6 +688,16 @@ export class OperatorConsoleOperationsService {
         }
         return this.accountManager.listAccessPlane(accessPlane, input.scopeId);
       }
+      case 'account.setKnownType': {
+        const input = actionSchemas.accountKnownType.parse(body);
+        return this.accountManager.setKnownType(input);
+      }
+      case 'account.setAccessPlane': {
+        const input = actionSchemas.accountAccessPlane.parse(body);
+        return this.accountManager.setAccessPlane(input);
+      }
+      case 'account.setScopedRole':
+        return this.setAccountScopedRole(actionSchemas.accountScopedRole.parse(body));
 
       case 'scope.list':
         return this.scopesList();
@@ -1022,6 +1045,35 @@ export class OperatorConsoleOperationsService {
       this.permissions.listOverrides(parsedFilter)
     ]);
     return { roles, assignments, overrides };
+  }
+
+  private async setAccountScopedRole(input: { wid: string; scopeId: string; roleName?: string | undefined }) {
+    const assignments = (await this.permissions.listAssignments({ kind: 'identity', value: input.wid }))
+      .filter((assignment) => assignment.scopeId === input.scopeId);
+    for (const assignment of assignments) {
+      await this.permissions.revokeRole({
+        actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+        targetWid: input.wid,
+        roleName: assignment.roleName,
+        scopeId: input.scopeId
+      });
+    }
+    const nextRoleName = input.roleName?.trim();
+    if (nextRoleName && nextRoleName !== 'none') {
+      await this.permissions.grantRole({
+        actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+        targetWid: input.wid,
+        roleName: nextRoleName,
+        scopeId: input.scopeId
+      });
+    }
+    return {
+      ok: true,
+      targetWid: input.wid,
+      scopeId: input.scopeId,
+      roleName: nextRoleName && nextRoleName !== 'none' ? nextRoleName : undefined,
+      revoked: assignments.length
+    };
   }
 
   async auditRecent(input: { action?: string | undefined; limit?: number | undefined }) {

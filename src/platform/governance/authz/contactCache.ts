@@ -69,6 +69,10 @@ export class ContactCacheService {
     return live;
   }
 
+  async rememberContact(contact: Pick<KnownContact, 'wid' | 'displayName'>): Promise<void> {
+    await this.upsertActiveContact(contact, new Date());
+  }
+
   async activeContacts(transport?: Pick<TransportAdapter, 'getKnownContacts'> | undefined): Promise<KnownContact[]> {
     const model = this.model();
     if (!model) {

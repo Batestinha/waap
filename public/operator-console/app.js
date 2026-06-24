@@ -2038,14 +2038,12 @@ async function renderPermissions() {
     operatorAction('account.list').catch((error) => ({ error: error.message }))
   ]);
   nodes.content.innerHTML = `
-    ${panel('Roles', simpleTable(data.roles || [], ['name', 'description', 'builtIn']))}
     ${panel('Subowners', subownersPanel(ownerState, subowners, subownerAudit))}
-    ${panel('Known Accounts', knownAccountsPanel(knownAccounts))}
-    ${panel('Assignments', simpleTable(data.assignments || [], ['principalWid', 'principalDisplayName', 'roleName', 'scopeName', 'createdAt']))}
-    ${panel('Overrides', simpleTable(data.overrides || [], ['principalWid', 'permissionAction', 'effect', 'scopeName', 'createdAt']))}
+    ${panel('Known Accounts', knownAccountsPanel(knownAccounts, data.roles || []))}
   `;
   document.getElementById('subownerAcceptForm')?.addEventListener('submit', acceptSubownerSession);
   document.getElementById('subownerRevokeForm')?.addEventListener('submit', revokeSubowner);
+  wireKnownAccountsPanel();
 }
 
 function subownersPanel(ownerStateResponse, subownersResponse, auditResponse) {
@@ -2078,15 +2076,173 @@ function subownersPanel(ownerStateResponse, subownersResponse, auditResponse) {
   `;
 }
 
-function knownAccountsPanel(response) {
-  const rows = actionResult(response);
-  if (!Array.isArray(rows)) return actionErrorBlock(response);
-  return simpleTable(rows.map(parseKnownAccountInventoryRow), ['displayName', 'wid', 'knownType', 'accessPlanes']);
+function knownAccountsPanel(response, permissionRoles = []) {
+  const inventory = actionResult(response);
+  if (!inventory || !Array.isArray(inventory.rows)) return actionErrorBlock(response);
+  const roles = inventory.roles?.length ? inventory.roles : permissionRoles.map((role) => role.name).filter(Boolean);
+  const rows = inventory.rows || [];
+  return `
+    <div class="account-table-toolbar">
+      <button id="knownAccountsRefreshButton" type="button" class="primary">Refresh</button>
+      <span class="muted">${escapeHtml(rows.length)} accounts</span>
+    </div>
+    ${rows.length ? `
+      <div class="table-wrap account-table-wrap">
+        <table class="known-accounts-table">
+          <thead>
+            <tr>
+              <th>displayName</th>
+              <th>WID</th>
+              <th>LID</th>
+              <th>knowntype</th>
+              <th>accessplane</th>
+              <th>scopes &amp; roles</th>
+            </tr>
+          </thead>
+          <tbody>${rows.map((row) => knownAccountRow(row, inventory, roles)).join('')}</tbody>
+        </table>
+      </div>
+    ` : '<p class="muted">No known accounts.</p>'}
+  `;
 }
 
-function parseKnownAccountInventoryRow(row) {
-  const [displayName = '', wid = '', knownType = '', accessPlanes = ''] = String(row).split('|');
-  return { displayName, wid, knownType, accessPlanes };
+function knownAccountRow(row, inventory, roles) {
+  const targetWid = row.wid || row.lid;
+  return `
+    <tr>
+      <td>${escapeHtml(row.displayName || '')}</td>
+      <td><code>${escapeHtml(row.wid || '')}</code></td>
+      <td><code>${escapeHtml(row.lid || '')}</code></td>
+      <td>${knownAccountSelect({
+        kind: 'known-type',
+        value: row.knownType,
+        options: inventory.knownTypes || [],
+        targetWid
+      })}</td>
+      <td>${knownAccountSelect({
+        kind: 'access-plane',
+        value: row.accessPlane || 'none',
+        options: inventory.accessPlanes || [],
+        targetWid
+      })}</td>
+      <td>${knownAccountScopeRoles(row, roles, targetWid)}</td>
+    </tr>
+  `;
+}
+
+function knownAccountSelect({ kind, value, options, targetWid }) {
+  return `
+    <select
+      data-account-${escapeAttr(kind)}
+      data-target-wid="${escapeAttr(targetWid)}"
+      data-current-value="${escapeAttr(value || '')}"
+      ${targetWid ? '' : 'disabled'}
+    >
+      ${(options || []).map((option) => `<option value="${escapeAttr(option)}" ${option === value ? 'selected' : ''}>${escapeHtml(option)}</option>`).join('')}
+    </select>
+  `;
+}
+
+function knownAccountScopeRoles(row, roles, targetWid) {
+  const scopes = row.scopesAndRoles || [];
+  if (!scopes.length) return '<span class="muted">none</span>';
+  return `
+    <div class="account-scope-roles">
+      ${scopes.map((scope) => `
+        <div class="account-scope-role">
+          <span>
+            <b>${escapeHtml(scope.scopeName || scope.scopeId)}</b>
+            <small>${escapeHtml(scope.groupDisplayName || scope.groupWid || '')}</small>
+          </span>
+          <select
+            data-account-scope-role
+            data-target-wid="${escapeAttr(targetWid)}"
+            data-scope-id="${escapeAttr(scope.scopeId)}"
+            data-current-value="${escapeAttr(scope.roleName || 'none')}"
+            ${targetWid ? '' : 'disabled'}
+          >
+            <option value="none" ${scope.roleName ? '' : 'selected'}>none</option>
+            ${(roles || []).map((role) => `<option value="${escapeAttr(role)}" ${role === scope.roleName ? 'selected' : ''}>${escapeHtml(role)}</option>`).join('')}
+          </select>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function wireKnownAccountsPanel() {
+  document.getElementById('knownAccountsRefreshButton')?.addEventListener('click', refreshKnownAccounts);
+  for (const select of nodes.content.querySelectorAll('[data-account-known-type]')) {
+    select.addEventListener('change', () => changeKnownAccountKnownType(select));
+  }
+  for (const select of nodes.content.querySelectorAll('[data-account-access-plane]')) {
+    select.addEventListener('change', () => changeKnownAccountAccessPlane(select));
+  }
+  for (const select of nodes.content.querySelectorAll('[data-account-scope-role]')) {
+    select.addEventListener('change', () => changeKnownAccountScopedRole(select));
+  }
+}
+
+async function refreshKnownAccounts() {
+  const button = document.getElementById('knownAccountsRefreshButton');
+  if (button) button.disabled = true;
+  try {
+    const response = await operatorAction('account.refreshKnownAccounts');
+    const result = actionResult(response) || {};
+    toast(`Refreshed ${result.contactCount ?? 0} contacts and ${result.participantCount ?? 0} participants.`);
+    await renderPermissions();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function changeKnownAccountKnownType(select) {
+  await changeKnownAccountSelect(select, {
+    actionId: 'account.setKnownType',
+    body: (targetWid, value) => ({ wid: targetWid, knownType: value, confirm: true }),
+    label: 'known type'
+  });
+}
+
+async function changeKnownAccountAccessPlane(select) {
+  await changeKnownAccountSelect(select, {
+    actionId: 'account.setAccessPlane',
+    body: (targetWid, value) => ({ wid: targetWid, accessPlane: value, confirm: true }),
+    label: 'access plane'
+  });
+}
+
+async function changeKnownAccountScopedRole(select) {
+  const scopeId = select.dataset.scopeId;
+  await changeKnownAccountSelect(select, {
+    actionId: 'account.setScopedRole',
+    body: (targetWid, value) => ({ wid: targetWid, scopeId, roleName: value, confirm: true }),
+    label: 'scoped role'
+  });
+}
+
+async function changeKnownAccountSelect(select, options) {
+  const targetWid = select.dataset.targetWid;
+  const previousValue = select.dataset.currentValue || '';
+  const nextValue = select.value;
+  if (!targetWid || !nextValue || nextValue === previousValue) return;
+  if (!confirm(`Change ${options.label} for ${targetWid} from ${previousValue || 'none'} to ${nextValue}?`)) {
+    select.value = previousValue;
+    return;
+  }
+  select.disabled = true;
+  try {
+    await operatorAction(options.actionId, options.body(targetWid, nextValue));
+    toast('Known account updated.');
+    await renderPermissions();
+  } catch (error) {
+    select.value = previousValue;
+    toast(error.message);
+  } finally {
+    select.disabled = false;
+  }
 }
 
 function actionResult(response) {

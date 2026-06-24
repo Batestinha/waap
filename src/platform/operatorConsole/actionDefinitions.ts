@@ -339,6 +339,56 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     runtime: 'bot',
     status: 'implemented'
   }),
+  action({
+    id: 'account.refreshKnownAccounts',
+    title: 'Refresh known accounts',
+    description: 'Refresh contacts and sync enrolled managed-group participants from the live WhatsApp runtime.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'cache',
+    permission: 'permission.inspect',
+    runtime: 'bot',
+    status: 'implemented'
+  }),
+  action({
+    id: 'account.setKnownType',
+    title: 'Set known account type',
+    description: 'Replace an identity known-type source for operator-managed access.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'account.setAccessPlane',
+    title: 'Set access plane',
+    description: 'Replace an identity access-plane source for operator-managed access.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'account.setScopedRole',
+    title: 'Set scoped role',
+    description: 'Replace an identity role assignment within an attributed scope.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
 
   action({
     id: 'scope.list',

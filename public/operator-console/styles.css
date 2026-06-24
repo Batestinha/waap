@@ -361,6 +361,68 @@ nav {
   min-height: 36px;
 }
 
+.account-table-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.account-table-wrap {
+  max-height: 70vh;
+}
+
+.known-accounts-table {
+  table-layout: fixed;
+}
+
+.known-accounts-table th:nth-child(1),
+.known-accounts-table td:nth-child(1) {
+  width: 18%;
+}
+
+.known-accounts-table th:nth-child(2),
+.known-accounts-table td:nth-child(2),
+.known-accounts-table th:nth-child(3),
+.known-accounts-table td:nth-child(3) {
+  width: 17%;
+}
+
+.known-accounts-table th:nth-child(4),
+.known-accounts-table td:nth-child(4),
+.known-accounts-table th:nth-child(5),
+.known-accounts-table td:nth-child(5) {
+  width: 13%;
+}
+
+.known-accounts-table code {
+  overflow-wrap: anywhere;
+}
+
+.account-scope-roles {
+  display: grid;
+  gap: 8px;
+  min-width: 220px;
+}
+
+.account-scope-role {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, .8fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.account-scope-role span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.account-scope-role small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .control-validation {
   min-height: 18px;
 }

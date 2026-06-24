@@ -12,6 +12,8 @@ import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/p
 import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 import { loadProfileSettings, normalizeCreateProfileInput } from '../src/platform/operatorConsole/envFile';
+import { AccountManager } from '../src/platform/governance/accounts/accountManager';
+import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 
 const tempDirs: string[] = [];
 
@@ -124,7 +126,11 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'subowner.list' }),
       expect.objectContaining({ id: 'subowner.revoke', dangerous: true }),
       expect.objectContaining({ id: 'subowner.audit' }),
-      expect.objectContaining({ id: 'account.list' })
+      expect.objectContaining({ id: 'account.list' }),
+      expect.objectContaining({ id: 'account.refreshKnownAccounts', runtime: 'bot' }),
+      expect.objectContaining({ id: 'account.setKnownType', dangerous: true }),
+      expect.objectContaining({ id: 'account.setAccessPlane', dangerous: true }),
+      expect.objectContaining({ id: 'account.setScopedRole', dangerous: true })
     ]));
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'language.install' }),
@@ -452,15 +458,102 @@ describe('operator console', () => {
     expect(app).toContain("operatorAction('subowner.list')");
     expect(app).toContain("operatorAction('subowner.audit'");
     expect(app).toContain("operatorAction('account.list')");
+    expect(app).toContain("operatorAction('account.refreshKnownAccounts')");
+    expect(app).toContain("actionId: 'account.setKnownType'");
+    expect(app).toContain("actionId: 'account.setAccessPlane'");
+    expect(app).toContain("actionId: 'account.setScopedRole'");
     expect(app).toContain('Known Accounts');
     expect(app).toContain('function knownAccountsPanel');
+    expect(app).toContain('<th>LID</th>');
+    expect(app).toContain('data-account-scope-role');
+    expect(app).toContain('knownAccountsRefreshButton');
     expect(app).toContain('knownType');
+    expect(app).not.toContain("panel('Assignments'");
+    expect(app).not.toContain("panel('Overrides'");
     expect(app).toContain('id="subownerAcceptForm"');
     expect(app).toContain('Accept subowner');
     expect(app).toContain('id="subownerRevokeForm"');
     expect(app).toContain('Revoke subowner');
     expect(app).toContain("operatorAction('owner.accept'");
     expect(app).toContain("operatorAction('subowner.revoke'");
+  });
+
+  it('serves structured known accounts and replaces scoped roles through account actions', async () => {
+    const accountList = vi.spyOn(AccountManager.prototype, 'listKnownAccountInventory').mockResolvedValue({
+      knownTypes: ['bot_admin', 'bot_group', 'bot_contact'],
+      accessPlanes: ['none', 'bot_admin', 'group_admin', 'group_member'],
+      roles: ['member', 'scope_admin'],
+      rows: [{
+        identityId: 'identity-1',
+        displayName: 'Diogo Batista',
+        wid: '351928338869@c.us',
+        lid: '118000720031768@lid',
+        knownType: 'bot_group',
+        accessPlane: 'group_member',
+        accessPlanes: ['group_member'],
+        scopesAndRoles: [{
+          scopeId: 'scope-1',
+          scopeName: 'Vamos testar o Magnelson',
+          groupId: 'group-1',
+          groupWid: '120363425818396328@g.us',
+          groupDisplayName: 'Vamos testar o Magnelson',
+          roleName: 'member'
+        }],
+        botContact: true
+      }]
+    });
+    const listAssignments = vi.spyOn(PermissionManager.prototype, 'listAssignments').mockResolvedValue([{
+      id: 'assignment-1',
+      principalWid: '351928338869@c.us',
+      principalDisplayName: 'Diogo Batista',
+      roleName: 'member',
+      scopeId: 'scope-1',
+      scopeName: 'Vamos testar o Magnelson',
+      createdAt: new Date('2026-06-24T00:00:00.000Z')
+    }]);
+    const revokeRole = vi.spyOn(PermissionManager.prototype, 'revokeRole').mockResolvedValue(1);
+    const grantRole = vi.spyOn(PermissionManager.prototype, 'grantRole').mockResolvedValue();
+    const db = {
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const operations = new OperatorConsoleOperationsService(db as never, {} as never);
+
+    await expect(operations.executeOperatorConsoleAction('account.list', {})).resolves.toMatchObject({
+      ok: true,
+      result: {
+        rows: [{
+          displayName: 'Diogo Batista',
+          wid: '351928338869@c.us',
+          lid: '118000720031768@lid'
+        }]
+      }
+    });
+    await expect(operations.executeOperatorConsoleAction('account.setScopedRole', {
+      wid: '351928338869@c.us',
+      scopeId: 'scope-1',
+      roleName: 'scope_admin',
+      confirm: true
+    })).resolves.toMatchObject({
+      ok: true,
+      result: { ok: true, targetWid: '351928338869@c.us', scopeId: 'scope-1', roleName: 'scope_admin', revoked: 1 }
+    });
+    expect(accountList).toHaveBeenCalledOnce();
+    expect(listAssignments).toHaveBeenCalledWith({ kind: 'identity', value: '351928338869@c.us' });
+    expect(revokeRole).toHaveBeenCalledWith(expect.objectContaining({
+      targetWid: '351928338869@c.us',
+      roleName: 'member',
+      scopeId: 'scope-1'
+    }));
+    expect(grantRole).toHaveBeenCalledWith(expect.objectContaining({
+      targetWid: '351928338869@c.us',
+      roleName: 'scope_admin',
+      scopeId: 'scope-1'
+    }));
   });
 
   it('saves remote access settings without echoing the admin token', async () => {

@@ -867,6 +867,18 @@ function createRuntimeAdminActions(input: {
           return { text: await input.groups.health(runtimeActionSchemas.groupChat.parse(body).chatId, input.transport) };
         case 'account.refreshContacts':
           return { count: await input.accounts.refreshContacts(input.transport) };
+        case 'account.refreshKnownAccounts': {
+          const contactCount = await input.accounts.refreshContacts(input.transport);
+          const groups = await input.groups.listGroups('ENROLLED');
+          if (!groups.ok) {
+            return { contactCount, groupCount: 0, participantCount: 0 };
+          }
+          let participantCount = 0;
+          for (const group of groups.groups) {
+            participantCount += await input.groups.syncCurrentGroupMembers(group.chatId, input.transport);
+          }
+          return { contactCount, groupCount: groups.groups.length, participantCount };
+        }
         case 'whatsapp.pairing.request':
           if (!input.transport.requestPairingCode) {
             throw httpError(501, 'Current transport does not support pairing-code requests.');
