@@ -154,7 +154,7 @@ Commands:
 - `/login gallery CODE`
 - `/register gallery Your Name`
 
-Notes: the plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. Gallery URL and secret are scoped operator-console controls and command config fields; the secret is redacted in operator-console responses. Existing-account link confirmations and WhatsApp-originated registration requests are accepted only from WhatsApp identities that belong to an enrolled managed group where this plugin is enabled on the group scope or an ancestor scope.
+Notes: the plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. Gallery URL and secret are scoped operator-console controls and command config fields; the secret is redacted in operator-console responses. There is no bot-profile-global gallery fallback: every upload, link, and registration path resolves through a Piwigo-enabled scope. Existing-account link confirmations and WhatsApp-originated registration requests are accepted only from WhatsApp identities that belong to an enrolled managed group where this plugin is enabled and `enabled=true` on the group scope or an ancestor scope. The matching Piwigo-side plugin is `piwigo-wabp-integration`, exposed to the bot at `http://piwigo-gallery` in the local Docker deployment and serving the `wabp.piwigo.*` webservice namespace.
 
 ## `official.insights`
 

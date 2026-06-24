@@ -79,6 +79,11 @@ services:
   bot:
     <<: *wa-bot-app
     command: ["node", "dist/src/runtime/botProfile/main.js"]
+    networks:
+      default:
+      wabp-integration:
+        aliases:
+          - wabp-bot
     ports:
       - "${APP_PORT:-3000}:${APP_PORT:-3000}"
     healthcheck:
@@ -170,3 +175,8 @@ volumes:
   app-tmp:
   backups:
   tailscale-state:
+
+networks:
+  wabp-integration:
+    name: wabp-integration
+    external: true
