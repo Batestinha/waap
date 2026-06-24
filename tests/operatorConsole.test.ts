@@ -83,8 +83,7 @@ describe('operator console', () => {
       'groups-scopes',
       'access-permissions',
       'plugin-catalog',
-      'plugin-management',
-      'language'
+      'plugin-management'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toEqual(expect.arrayContaining([
       'container-runtime',
@@ -92,7 +91,8 @@ describe('operator console', () => {
       'runtime-policy',
       'audit-ops',
       'command-parity',
-      'advanced-catalog'
+      'advanced-catalog',
+      'language'
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
       title: 'WABS',
@@ -125,6 +125,11 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'subowner.revoke', dangerous: true }),
       expect.objectContaining({ id: 'subowner.audit' }),
       expect.objectContaining({ id: 'account.list' })
+    ]));
+    expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'language.install' }),
+      expect.objectContaining({ id: 'language.set' }),
+      expect.objectContaining({ id: 'language.generate' })
     ]));
     const groupActions = manifest.modules.find((module) => module.id === 'groups-scopes')?.actions ?? [];
     expect(groupActions).toEqual(expect.arrayContaining([
@@ -810,7 +815,14 @@ describe('operator console', () => {
     expect(app).toContain('renderTailscaleAccess');
     expect(app).toContain('/api/v1/platform-settings/tailscale-access/connect');
     expect(app).toContain('/api/v1/platform-settings/tailscale-access/start-on-boot');
+    expect(app).toContain('/api/v1/language-packs/control-panel');
     expect(app).toContain('tailscaleStartOnBoot');
+    expect(app).toContain('data-platform-language-form');
+    expect(app).toContain('data-scope-language-select');
+    expect(app).toContain('changeScopeLanguage');
+    expect(app).toContain('name="scopeKind" value="GLOBAL"');
+    expect(app).not.toContain("page === 'language'");
+    expect(app).not.toContain('Install scope');
     expect(app).toContain('Starting Tailscale sidecar...');
     expect(app).toContain('Connecting...');
     expect(app).toContain('const restoreButtons = setTailscaleActionPending');

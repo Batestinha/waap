@@ -93,8 +93,7 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     waAccountsBotProfilesModule(),
     groupsScopesModule(),
     accessPermissionsModule(),
-    pluginsModule(),
-    languageModule()
+    pluginsModule()
   ];
 }
 
@@ -108,6 +107,7 @@ function platformSettingsModule(): OperatorConsoleModule {
     renderer: 'platformSettings',
     navGroup: NAV_GROUPS.platformSettings,
     permissions: ['operator_console.read', 'bot.runtime.manage'],
+    actions: operatorConsoleActionsForDomain('language'),
     register(server, deps) {
       server.get('/api/v1/platform-settings/remote-access', async () => deps.profiles.remoteAccessSettings());
       server.post('/api/v1/platform-settings/remote-access', async (request) => deps.profiles.saveRemoteAccessSettings(request.body));
@@ -118,6 +118,9 @@ function platformSettingsModule(): OperatorConsoleModule {
         const body = tailscaleStartOnBootSchema.parse(request.body ?? {});
         return deps.tailscale.setStartOnBoot(body.enabled);
       });
+      server.get('/api/v1/language-packs/control-panel', async () => deps.operations.languagePackControlPanel());
+      server.get('/api/v1/language-packs/sources', async () => deps.operations.languagePackSources());
+      server.get('/api/v1/language-packs', async () => deps.operations.languagePacks());
     }
   });
 }
@@ -673,24 +676,6 @@ function settingsModule(): OperatorConsoleModule {
     renderer: 'settings',
     register(server, deps) {
       server.get('/api/v1/settings', async () => deps.operations.botSettings());
-    }
-  });
-}
-
-function languageModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'language',
-    title: 'Language',
-    description: 'Installed language packs and locale scopes.',
-    navOrder: 110,
-    apiPath: '/api/v1/language-packs',
-    renderer: 'language',
-    navGroup: NAV_GROUPS.policyGovernance,
-    actions: operatorConsoleActionsForDomain('language'),
-    register(server, deps) {
-      server.get('/api/v1/language-packs/control-panel', async () => deps.operations.languagePackControlPanel());
-      server.get('/api/v1/language-packs/sources', async () => deps.operations.languagePackSources());
-      server.get('/api/v1/language-packs', async () => deps.operations.languagePacks());
     }
   });
 }

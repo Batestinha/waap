@@ -192,7 +192,6 @@ async function loadPage() {
     else if (page === 'access-permissions') await renderPermissions();
     else if (page === 'plugin-catalog') await renderPluginCatalog();
     else if (page === 'plugin-management' || page.startsWith('plugin-management:')) await renderPluginManagement();
-    else if (page === 'language') await renderLanguage();
     else await renderGenericPage(descriptor);
     rendered = true;
   } catch (error) {
@@ -325,10 +324,11 @@ async function renderBootstrapRecovery() {
 }
 
 async function renderPlatformSettings() {
-  const [controlData, remoteData, tailscaleData] = await Promise.all([
+  const [controlData, remoteData, tailscaleData, languageData] = await Promise.all([
     api('/api/v1/operator-console/controls'),
     api('/api/v1/platform-settings/remote-access').catch(() => null),
-    api('/api/v1/platform-settings/tailscale-access').catch((error) => ({ error: error.message }))
+    api('/api/v1/platform-settings/tailscale-access').catch((error) => ({ error: error.message })),
+    api('/api/v1/language-packs/control-panel').catch((error) => ({ error: error.message }))
   ]);
   const rows = (controlData.controls || []).filter(isPlatformSettingsControl);
   const operatorRows = rows.filter((row) => platformSettingsSection(row) === 'Operator Console Settings');
@@ -342,12 +342,14 @@ async function renderPlatformSettings() {
       ${controlSection(operatorRows)}
       ${remoteData?.restartRequired ? '<p class="warning">Saved remote access settings differ from the running operator-console container. Restart operator-console to apply bind, port, origin, or token changes.</p>' : ''}
     `)}
+    ${panel('Platform Language', platformLanguageBody(languageData))}
     ${panel('Remote Access', tailscaleAccessBody(tailscaleData))}
     ${panel('Secret Resolution', controlSection(secretRows))}
     ${panel('App Bootstrap', controlSection(appRows))}
     ${panel('Database Settings', controlSection(databaseRows))}
   `;
   wireControlForms();
+  wirePlatformLanguageControls();
   wireTailscaleAccessControls();
 }
 
@@ -1365,13 +1367,14 @@ function wireTailscaleAccessControls() {
 }
 
 async function renderGroupsScopes() {
-  const [groups, scopes, tree, permissions, archivePolicyState, pluginStore] = await Promise.all([
+  const [groups, scopes, tree, permissions, archivePolicyState, pluginStore, languageData] = await Promise.all([
     api('/api/v1/groups'),
     api('/api/v1/scopes'),
     api('/api/v1/scopes/tree'),
     api('/api/v1/permissions').catch(() => ({ roles: [] })),
     api('/api/v1/chat/archive-policy').catch(() => ({ policy: null })),
-    api('/api/v1/plugin-store').catch(() => ({ plugins: [] }))
+    api('/api/v1/plugin-store').catch(() => ({ plugins: [] })),
+    api('/api/v1/language-packs/control-panel').catch((error) => ({ error: error.message }))
   ]);
   state.lastScopes = scopes || [];
   state.lastGroups = groups.groups || [];
@@ -1381,7 +1384,7 @@ async function renderGroupsScopes() {
     ${panel('Groups', renderCurrentScopeGroupInventory(groups, scopes || [], currentScopeId))}
     ${panel('Scope Inventory', scopeInventory(scopes))}
     ${panel('Scope Lifecycle', `${scopeCreateForm()}${scopeDeleteForm(scopes)}`)}
-    ${panel('Scope Cards', renderScopeCards(scopes, permissions.roles || [], state.lastChatArchivePolicy, pluginStore))}
+    ${panel('Scope Cards', renderScopeCards(scopes, permissions.roles || [], state.lastChatArchivePolicy, pluginStore, languageData))}
     ${panel('Scope Tree', renderScopeTree(tree?.roots || []))}
   `;
   wireCurrentScopeGroupInventory();
@@ -2163,20 +2166,106 @@ async function renderSettings() {
   nodes.content.innerHTML = panel('Durable Bot Settings', simpleTable(data, ['key', 'valueJson', 'description', 'updatedAt']));
 }
 
-async function renderLanguage() {
-  const data = await api('/api/v1/language-packs/control-panel');
-  nodes.content.innerHTML = `
-    <div class="grid cols-3">
-      ${metric('Default Locale', data.defaultLocale, 'built-in')}
-      ${metric('Installed Packs', (data.installedPacks || []).length, `${(data.installedLocales || []).join(', ') || 'none'}`)}
-      ${metric('Source Packs', (data.sourcePacks || []).length, 'language-packs/')}
-    </div>
-    ${panel('Generate Pack', languageGenerateForm())}
-    ${panel('Source Packs', languageSourcePackCards(data.sourcePacks || []))}
-    ${panel('Installed Packs', languageInstalledPackCards(data.installedPacks || []))}
-    ${panel('Locale Preferences', simpleTable(data.preferences || [], ['subjectKind', 'subjectId', 'locale', 'updatedAt']))}
+function platformLanguageBody(data) {
+  if (data?.error) {
+    return `<p class="muted">${escapeHtml(data.error)}</p>`;
+  }
+  const globalPreference = languagePreference(data, 'GLOBAL', 'global');
+  const currentLocale = globalPreference?.locale || data?.defaultLocale || '';
+  return `
+    <p class="meta-row">
+      ${statusPill(`default ${data?.defaultLocale || 'unknown'}`)}
+      ${statusPill(`${(data?.installedPacks || []).length} packs`)}
+      ${statusPill(`${(data?.sourcePacks || []).length} source packs`)}
+      ${globalPreference ? statusPill(`platform ${globalPreference.locale}`, 'ok') : statusPill('platform default')}
+    </p>
+    <form class="form-grid" data-platform-language-form>
+      <label>Platform language
+        <select id="platformLanguageLocale" data-current-locale="${escapeAttr(currentLocale)}">
+          ${languageLocaleOptions(data, currentLocale)}
+        </select>
+      </label>
+      <div class="control-validation danger-text span-all" aria-live="polite"></div>
+      <span class="control-save-status muted span-all" aria-live="polite">Auto-save on change</span>
+    </form>
+    <h3>Generate Pack</h3>
+    ${languageGenerateForm()}
+    <h3>Source Packs</h3>
+    ${languageSourcePackCards(data?.sourcePacks || [])}
+    <h3>Installed Packs</h3>
+    ${languageInstalledPackCards(data?.installedPacks || [])}
+    <details>
+      <summary>Locale Preferences</summary>
+      ${simpleTable(data?.preferences || [], ['subjectKind', 'subjectId', 'locale', 'updatedAt'])}
+    </details>
   `;
-  bindLanguagePanel();
+}
+
+function languagePreference(data, subjectKind, subjectId) {
+  return (data?.preferences || []).find((preference) =>
+    preference.subjectKind === subjectKind &&
+    preference.subjectId === subjectId
+  ) || null;
+}
+
+function languageLocaleOptions(data, selectedLocale) {
+  const packNames = new Map((data?.installedPacks || []).map((pack) => [pack.locale, pack.displayName || pack.packId || pack.locale]));
+  return languageLocaleChoices(data, selectedLocale).map((locale) => {
+    const label = packNames.has(locale) ? `${locale} - ${packNames.get(locale)}` : locale;
+    return `<option value="${escapeAttr(locale)}" ${locale === selectedLocale ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+  }).join('');
+}
+
+function languageLocaleChoices(data, selectedLocale = '') {
+  const defaultLocale = data?.defaultLocale || '';
+  const locales = unique([
+    defaultLocale,
+    selectedLocale,
+    ...(data?.installedLocales || []),
+    ...(data?.installedPacks || []).map((pack) => pack.locale),
+    ...(data?.preferences || []).map((preference) => preference.locale)
+  ].filter(Boolean));
+  return locales.sort((left, right) => {
+    if (left === defaultLocale) return -1;
+    if (right === defaultLocale) return 1;
+    return left.localeCompare(right);
+  });
+}
+
+function wirePlatformLanguageControls() {
+  bindLanguagePanel(renderPlatformSettings);
+  const select = document.getElementById('platformLanguageLocale');
+  select?.addEventListener('change', () => changePlatformLanguage(select));
+}
+
+async function changePlatformLanguage(select) {
+  const form = select.closest('[data-platform-language-form]');
+  const oldLocale = select.dataset.currentLocale || '';
+  const locale = select.value;
+  if (!form || !locale || locale === oldLocale) return;
+  if (!confirm(`Set platform language to ${locale}?`)) {
+    select.value = oldLocale;
+    return;
+  }
+  setControlValidation(form, '');
+  setControlStatus(form, 'Saving...');
+  try {
+    await operatorAction('language.set', {
+      subjectKind: 'GLOBAL',
+      subjectId: 'global',
+      locale,
+      confirm: true
+    });
+    select.dataset.currentLocale = locale;
+    setControlStatus(form, 'Saved');
+    toast('Platform language updated.');
+    await renderPlatformSettings();
+  } catch (error) {
+    select.value = oldLocale;
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
 }
 
 function languageGenerateForm() {
@@ -2202,15 +2291,8 @@ function languageGenerateForm() {
           <option value="prune">Prune</option>
         </select>
       </label>
-      <label>Install scope
-        <select name="scopeKind">
-          <option value="GLOBAL">Global</option>
-          <option value="SCOPE">Scope</option>
-          <option value="GROUP">Group</option>
-          <option value="IDENTITY">Identity</option>
-        </select>
-      </label>
-      <label>Scope ID<input name="scopeId" value="global"></label>
+      <input type="hidden" name="scopeKind" value="GLOBAL">
+      <input type="hidden" name="scopeId" value="global">
       <label class="check"><input name="install" type="checkbox" checked> Install after generate</label>
       <label class="check"><input name="translate" type="checkbox"> Machine translate</label>
       <div class="actions span-2">
@@ -2267,15 +2349,15 @@ function languageInstalledPackCards(packs) {
   `).join('')}</div>`;
 }
 
-function bindLanguagePanel() {
+function bindLanguagePanel(refresh = renderPlatformSettings) {
   const form = document.getElementById('languageGenerateForm');
-  form?.addEventListener('submit', (event) => submitLanguageGenerate(event, false));
-  document.getElementById('languageCheckButton')?.addEventListener('click', (event) => submitLanguageGenerate(event, true));
+  form?.addEventListener('submit', (event) => submitLanguageGenerate(event, false, refresh));
+  document.getElementById('languageCheckButton')?.addEventListener('click', (event) => submitLanguageGenerate(event, true, refresh));
   for (const button of nodes.content.querySelectorAll('[data-language-source-install]')) {
     button.addEventListener('click', () => runLanguageAction('language.install', {
       sourcePath: button.dataset.languageSourceInstall,
       scope: { kind: 'GLOBAL', subjectId: 'global' }
-    }, 'Language pack installed.'));
+    }, 'Language pack installed.', refresh));
   }
   for (const button of nodes.content.querySelectorAll('[data-language-toggle]')) {
     button.addEventListener('click', () => runLanguageAction(
@@ -2284,7 +2366,8 @@ function bindLanguagePanel() {
         locale: button.dataset.languageToggle,
         scope: { kind: button.dataset.languageScopeKind, subjectId: button.dataset.languageScopeId }
       },
-      button.dataset.languageEnabled === 'true' ? 'Language pack disabled.' : 'Language pack enabled.'
+      button.dataset.languageEnabled === 'true' ? 'Language pack disabled.' : 'Language pack enabled.',
+      refresh
     ));
   }
   for (const button of nodes.content.querySelectorAll('[data-language-set-global]')) {
@@ -2292,7 +2375,7 @@ function bindLanguagePanel() {
       subjectKind: 'GLOBAL',
       subjectId: 'global',
       locale: button.dataset.languageSetGlobal
-    }, 'Global locale updated.'));
+    }, 'Platform language updated.', refresh));
   }
   for (const button of nodes.content.querySelectorAll('[data-language-delete]')) {
     button.addEventListener('click', () => {
@@ -2300,12 +2383,12 @@ function bindLanguagePanel() {
       runLanguageAction('language.uninstall', {
         locale: button.dataset.languageDelete,
         scope: { kind: button.dataset.languageScopeKind, subjectId: button.dataset.languageScopeId }
-      }, 'Language pack deleted.');
+      }, 'Language pack deleted.', refresh);
     });
   }
 }
 
-async function submitLanguageGenerate(event, check) {
+async function submitLanguageGenerate(event, check, refresh = renderPlatformSettings) {
   event.preventDefault();
   const form = document.getElementById('languageGenerateForm');
   const data = Object.fromEntries(new FormData(form));
@@ -2341,13 +2424,13 @@ async function submitLanguageGenerate(event, check) {
     });
     state.languageLastResult = response.result;
     toast(check ? 'Language pack checked.' : 'Language pack generated.');
-    await renderLanguage();
+    await refresh();
   } catch (error) {
     toast(error.message);
   }
 }
 
-async function runLanguageAction(actionId, body, message) {
+async function runLanguageAction(actionId, body, message, refresh = renderPlatformSettings) {
   try {
     const response = await api(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
       method: 'POST',
@@ -2355,7 +2438,7 @@ async function runLanguageAction(actionId, body, message) {
     });
     state.languageLastResult = response.result;
     toast(message);
-    await renderLanguage();
+    await refresh();
   } catch (error) {
     toast(error.message);
   }
@@ -2605,6 +2688,9 @@ function wireScopeCardControls() {
   for (const select of nodes.content.querySelectorAll('[data-scope-role-select]')) {
     select.addEventListener('change', () => changeScopeRole(select));
   }
+  for (const select of nodes.content.querySelectorAll('[data-scope-language-select]')) {
+    select.addEventListener('change', () => changeScopeLanguage(select));
+  }
   for (const input of nodes.content.querySelectorAll('[data-scope-archive-toggle]')) {
     input.addEventListener('change', () => saveScopeArchiveToggle(input));
   }
@@ -2716,6 +2802,37 @@ async function changeScopeRole(select) {
     await renderGroupsScopes();
   } catch (error) {
     select.value = oldRole;
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
+}
+
+async function changeScopeLanguage(select) {
+  const form = select.closest('[data-scope-language-form]');
+  const scopeId = select.dataset.scopeId;
+  const oldLocale = select.dataset.currentLocale || '';
+  const locale = select.value;
+  if (!form || !scopeId || !locale || locale === oldLocale) return;
+  if (!confirm(`Set ${scopeId} language to ${locale}?`)) {
+    select.value = oldLocale;
+    return;
+  }
+  setControlValidation(form, '');
+  setControlStatus(form, 'Saving...');
+  try {
+    await operatorAction('language.set', {
+      subjectKind: 'SCOPE',
+      subjectId: scopeId,
+      locale,
+      confirm: true
+    });
+    select.dataset.currentLocale = locale;
+    setControlStatus(form, 'Saved');
+    toast('Scope language updated.');
+    await renderGroupsScopes();
+  } catch (error) {
+    select.value = oldLocale;
     setControlValidation(form, error.message);
     setControlStatus(form, error.message, 'danger');
     toast(error.message);
@@ -3777,12 +3894,12 @@ function scopeInventory(scopes) {
   })), ['kind', 'name', 'id', 'parent', 'groups', 'plugins', 'permissions', 'language', 'audit', 'createdAt']);
 }
 
-function renderScopeCards(scopes, roles, archivePolicy, pluginStore) {
+function renderScopeCards(scopes, roles, archivePolicy, pluginStore, languageData) {
   if (!scopes?.length) return '<p class="muted">No scopes found.</p>';
-  return `<div class="scope-card-grid">${scopes.map((scope) => scopeCard(scope, roles, archivePolicy, pluginStore)).join('')}</div>`;
+  return `<div class="scope-card-grid">${scopes.map((scope) => scopeCard(scope, roles, archivePolicy, pluginStore, languageData)).join('')}</div>`;
 }
 
-function scopeCard(scope, roles, archivePolicy, pluginStore) {
+function scopeCard(scope, roles, archivePolicy, pluginStore, languageData) {
   const permissionCount = (scope.roleAssignments || []).length + (scope.permissionOverrides || []).length;
   return `
     <article class="scope-card" data-scope-card="${escapeAttr(scope.id)}">
@@ -3800,7 +3917,7 @@ function scopeCard(scope, roles, archivePolicy, pluginStore) {
       ${scopeCardSection('Attached Groups', renderScopeAttachedGroups(scope))}
       ${scopeCardSection('Plugins', renderScopePlugins(scope, pluginStore))}
       ${scopeCardSection('Roles', renderScopeRoles(scope, roles))}
-      ${scopeCardSection('Language', renderScopeLanguage(scope))}
+      ${scopeCardSection('Language', renderScopeLanguage(scope, languageData))}
       ${scopeCardSection('Chat Archive', renderScopeChatArchive(scope, archivePolicy))}
       ${scopeCardSection('FlowSession', renderScopeFlowSessions(scope))}
       ${scopeCardSection('PermissionOverride', renderScopePermissionOverrides(scope))}
@@ -4002,12 +4119,31 @@ function roleNames(roles, assignments) {
   ]).sort((left, right) => left.localeCompare(right));
 }
 
-function renderScopeLanguage(scope) {
+function renderScopeLanguage(scope, languageData) {
+  if (languageData?.error) {
+    return `<p class="muted">${escapeHtml(languageData.error)}</p>`;
+  }
+  const currentPreference = (scope.localePreferences || [])[0] || languagePreference(languageData, 'SCOPE', scope.id);
+  const currentLocale = currentPreference?.locale || languageData?.defaultLocale || scope.languagePacks?.[0]?.locale || '';
   const packRows = (scope.languagePacks || []).map((pack) => `${pack.locale}: ${pack.displayName || pack.packId}@${pack.version}`);
   const preferenceRows = (scope.localePreferences || []).map((preference) => `Preference ${preference.locale}`);
   const rows = [...packRows, ...preferenceRows];
-  if (!rows.length) return '<p class="muted">No language rows.</p>';
-  return `<ul class="scope-compact-list">${rows.map((row) => `<li>${escapeHtml(row)}</li>`).join('')}</ul>`;
+  if (!currentLocale) return '<p class="muted">No language locales available.</p>';
+  return `
+    <form class="scope-language-form" data-scope-language-form data-scope-id="${escapeAttr(scope.id)}">
+      <label>Scope language
+        <select data-scope-language-select data-scope-id="${escapeAttr(scope.id)}" data-current-locale="${escapeAttr(currentLocale)}">
+          ${languageLocaleOptions(languageData, currentLocale)}
+        </select>
+      </label>
+      <p class="meta-row">
+        ${currentPreference ? statusPill(`scope ${currentPreference.locale}`, 'ok') : statusPill(`platform/default ${currentLocale}`)}
+      </p>
+      <div class="control-validation danger-text span-all" aria-live="polite"></div>
+      <span class="control-save-status muted span-all" aria-live="polite">Auto-save on change</span>
+    </form>
+    ${rows.length ? `<ul class="scope-compact-list">${rows.map((row) => `<li>${escapeHtml(row)}</li>`).join('')}</ul>` : '<p class="muted">No language rows.</p>'}
+  `;
 }
 
 function renderScopeChatArchive(scope, archivePolicy) {
@@ -4369,7 +4505,6 @@ function subtitleFor(page) {
     audit: 'Recent administrative and dangerous action audit trail.',
     outbox: 'Queued, sent, retrying, and failed outbound messages.',
     settings: 'Backend alias for DB-backed runtime policy and bot settings.',
-    language: 'Installed language packs and locale scopes.',
     commands: 'Runtime command metadata generated from the bot router.',
     chat: 'Search archived message text when chat archive is enabled.'
   };
