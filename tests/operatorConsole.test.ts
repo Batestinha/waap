@@ -383,6 +383,7 @@ describe('operator console', () => {
   });
 
   it('serves non-empty static operator-console assets', async () => {
+    const appAsset = '/app.js?v=20260625-mobile-console';
     const repoRoot = process.cwd();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -400,13 +401,13 @@ describe('operator console', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260624-remote-access-child' })
+      server.inject({ method: 'GET', url: appAsset })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260624-remote-access-child');
+    expect(html.body).toContain(appAsset);
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');

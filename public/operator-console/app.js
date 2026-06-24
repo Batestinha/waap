@@ -19,6 +19,10 @@ const PLATFORM_SETTINGS_PAGE_IDS = [
   'app-bootstrap',
   'database-settings'
 ];
+const MOBILE_DEVICE_QUERY = '(max-width: 760px)';
+const COARSE_POINTER_QUERY = '(pointer: coarse)';
+const mobileDeviceMedia = window.matchMedia(MOBILE_DEVICE_QUERY);
+const coarsePointerMedia = window.matchMedia(COARSE_POINTER_QUERY);
 
 const state = {
   page: 'overview',
@@ -33,17 +37,22 @@ const state = {
   pluginSettingsScopeId: null,
   groupsActionResult: '{}',
   languageLastResult: null,
+  deviceMode: 'desktop',
+  navOpen: false,
   whatsappConnectionRefreshTimer: null,
   pageRefreshTimer: null
 };
 
 const nodes = {
+  sidebar: document.getElementById('sidebar'),
   nav: document.getElementById('nav'),
   content: document.getElementById('content'),
   title: document.getElementById('pageTitle'),
   subtitle: document.getElementById('pageSubtitle'),
   refresh: document.getElementById('refreshButton'),
   logout: document.getElementById('logoutButton'),
+  mobileNavButton: document.getElementById('mobileNavButton'),
+  mobileNavBackdrop: document.getElementById('mobileNavBackdrop'),
   remoteMode: document.getElementById('remoteMode'),
   toast: document.getElementById('toast')
 };
@@ -51,10 +60,17 @@ const nodes = {
 init();
 
 async function init() {
+  setupDeviceMode();
+  nodes.mobileNavButton?.addEventListener('click', () => setMobileNavOpen(!state.navOpen));
+  nodes.mobileNavBackdrop?.addEventListener('click', () => setMobileNavOpen(false));
   nodes.refresh.addEventListener('click', () => loadPage());
   nodes.logout.addEventListener('click', logout);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') setMobileNavOpen(false);
+  });
   window.addEventListener('hashchange', () => {
     state.page = location.hash.replace(/^#/, '') || 'overview';
+    setMobileNavOpen(false);
     loadPage();
   });
   await loadManifest();
@@ -63,6 +79,54 @@ async function init() {
   await loadAuthStatus();
   await refreshPluginNavPages();
   await loadPage();
+}
+
+function setupDeviceMode() {
+  applyDeviceMode();
+  addMediaChangeListener(mobileDeviceMedia, applyDeviceMode);
+  addMediaChangeListener(coarsePointerMedia, applyDeviceMode);
+}
+
+function addMediaChangeListener(mediaQuery, listener) {
+  if (typeof mediaQuery.addEventListener === 'function') {
+    mediaQuery.addEventListener('change', listener);
+  } else if (typeof mediaQuery.addListener === 'function') {
+    mediaQuery.addListener(listener);
+  }
+}
+
+function applyDeviceMode() {
+  const mode = detectDeviceMode();
+  state.deviceMode = mode;
+  document.documentElement.dataset.device = mode;
+  document.body.classList.toggle('is-mobile', mode === 'mobile');
+  if (mode !== 'mobile') {
+    setMobileNavOpen(false);
+  } else {
+    syncMobileNavControls();
+  }
+}
+
+function detectDeviceMode() {
+  const userAgentMobile = navigator.userAgentData?.mobile === true ||
+    /Android|iPhone|iPad|iPod|IEMobile|Mobile|Opera Mini/i.test(navigator.userAgent);
+  return mobileDeviceMedia.matches || (coarsePointerMedia.matches && userAgentMobile) ? 'mobile' : 'desktop';
+}
+
+function setMobileNavOpen(open) {
+  state.navOpen = Boolean(open && state.deviceMode === 'mobile');
+  document.body.classList.toggle('nav-open', state.navOpen);
+  syncMobileNavControls();
+}
+
+function syncMobileNavControls() {
+  if (nodes.mobileNavButton) {
+    nodes.mobileNavButton.setAttribute('aria-expanded', state.navOpen ? 'true' : 'false');
+    nodes.mobileNavButton.setAttribute('aria-label', state.navOpen ? 'Close navigation' : 'Open navigation');
+  }
+  if (nodes.mobileNavBackdrop) {
+    nodes.mobileNavBackdrop.hidden = !state.navOpen;
+  }
 }
 
 async function loadManifest() {
@@ -105,15 +169,16 @@ function renderNav() {
 }
 
 function navButton(page) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = `nav-button${page.navParentId ? ' nav-child' : ''}`;
-    button.textContent = page.navLabel;
-    button.dataset.page = page.id;
-    if (page.navParentId) button.dataset.parentPage = page.navParentId;
-    button.addEventListener('click', () => {
-      location.hash = page.id;
-    });
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `nav-button${page.navParentId ? ' nav-child' : ''}`;
+  button.textContent = page.navLabel;
+  button.dataset.page = page.id;
+  if (page.navParentId) button.dataset.parentPage = page.navParentId;
+  button.addEventListener('click', () => {
+    if (state.page === page.id) setMobileNavOpen(false);
+    location.hash = page.id;
+  });
   return button;
 }
 
@@ -4819,7 +4884,7 @@ function simpleTable(rows, columns) {
     <div class="table-wrap">
       <table>
         <thead><tr>${columns.map((column) => `<th>${escapeHtml(column)}</th>`).join('')}</tr></thead>
-        <tbody>${rows.map((row) => `<tr>${columns.map((column) => `<td>${formatCell(row[column])}</td>`).join('')}</tr>`).join('')}</tbody>
+        <tbody>${rows.map((row) => `<tr>${columns.map((column) => `<td data-label="${escapeHtml(column)}">${formatCell(row[column])}</td>`).join('')}</tr>`).join('')}</tbody>
       </table>
     </div>
   `;

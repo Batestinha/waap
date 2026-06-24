@@ -216,6 +216,10 @@ nav {
   margin-bottom: 18px;
 }
 
+.topbar-heading {
+  min-width: 0;
+}
+
 .topbar h1 {
   margin: 0;
   font-size: 24px;
@@ -230,6 +234,42 @@ nav {
 .topbar-actions {
   display: flex;
   gap: 8px;
+}
+
+.mobile-nav-toggle {
+  display: none;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  place-items: center;
+  align-content: center;
+  gap: 4px;
+}
+
+.mobile-nav-toggle span {
+  display: block;
+  width: 20px;
+  height: 2px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.nav-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: rgb(17 20 24 / 48%);
+  padding: 0;
+  z-index: 25;
+}
+
+.nav-backdrop[hidden] {
+  display: none !important;
 }
 
 .content {
@@ -1372,5 +1412,211 @@ pre {
 
   .span-2 {
     grid-column: auto;
+  }
+}
+
+@media (max-width: 760px) {
+  body.nav-open {
+    overflow: hidden;
+  }
+
+  #app {
+    display: block;
+  }
+
+  button,
+  input,
+  select,
+  textarea,
+  .button-link {
+    min-height: 44px;
+  }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(88vw, 320px);
+    height: 100dvh;
+    border-right: 1px solid var(--line);
+    border-bottom: 0;
+    box-shadow: var(--shadow);
+    transform: translateX(-100%);
+    transition: transform 160ms ease;
+    z-index: 30;
+  }
+
+  body.nav-open .sidebar {
+    transform: translateX(0);
+  }
+
+  .nav-backdrop:not([hidden]) {
+    display: block;
+  }
+
+  .workspace {
+    padding: 12px;
+  }
+
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+    margin: -12px -12px 12px;
+    border-bottom: 1px solid var(--line);
+    background: color-mix(in srgb, var(--bg), var(--panel) 18%);
+    padding: 10px 12px;
+  }
+
+  .mobile-nav-toggle {
+    display: grid;
+  }
+
+  .topbar-heading {
+    flex: 1 1 calc(100% - 54px);
+  }
+
+  .topbar h1 {
+    font-size: 20px;
+  }
+
+  .topbar p {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  .topbar-actions {
+    width: calc(100% - 54px);
+    margin-left: 54px;
+    flex-wrap: wrap;
+  }
+
+  .topbar-actions button {
+    flex: 1 1 120px;
+  }
+
+  .content {
+    gap: 12px;
+  }
+
+  .panel {
+    border-radius: 6px;
+    padding: 12px;
+  }
+
+  .panel-header {
+    align-items: flex-start;
+  }
+
+  .control-field {
+    grid-template-columns: 1fr;
+  }
+
+  .account-table-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .subowner-account-option {
+    grid-template-columns: 22px minmax(0, 1fr);
+  }
+
+  .subowner-account-meta {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+
+  .account-scope-roles,
+  .account-scope-role {
+    min-width: 0;
+    grid-template-columns: 1fr;
+  }
+
+  .detail-list div {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+
+  .pairing-code strong {
+    font-size: 26px;
+    overflow-wrap: anywhere;
+  }
+
+  .qr-code canvas {
+    width: min(100%, 240px);
+  }
+
+  .action-grid button {
+    flex: 1 1 132px;
+  }
+
+  .table-wrap {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+  }
+
+  table {
+    min-width: 0;
+  }
+
+  table,
+  thead,
+  tbody,
+  tr,
+  th,
+  td {
+    display: block;
+  }
+
+  thead {
+    display: none;
+  }
+
+  tbody {
+    display: grid;
+    gap: 10px;
+  }
+
+  tr {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel-2);
+    padding: 8px 10px;
+  }
+
+  td {
+    max-width: none;
+    border-bottom: 1px solid var(--line);
+    padding: 7px 0;
+  }
+
+  td:last-child {
+    border-bottom: 0;
+  }
+
+  td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: uppercase;
+  }
+
+  pre {
+    min-height: 160px;
+    max-height: 360px;
+  }
+
+  .toast {
+    right: 12px;
+    bottom: 12px;
+    max-width: calc(100vw - 24px);
   }
 }
