@@ -228,57 +228,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
 
-  ...([
-    ['owner.accept', '/om accept', 'Accept a pending owner onboarding session.'],
-    ['owner.refuse', '/om refuse', 'Refuse a pending owner onboarding session.'],
-    ['owner.block', '/om block', 'Block a pending owner onboarding requester.']
-  ] as const).map(([id, command, description]) => action({
-    id,
-    title: command.replace('/om ', ''),
-    description,
-    domain: 'owners',
-    commands: [command],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'bot',
-    status: 'implemented',
-    confirmation: { required: true }
-  })),
-  action({
-    id: 'owner.unblock',
-    title: 'Unblock requester',
-    description: 'Unblock an owner onboarding requester.',
-    domain: 'owners',
-    commands: ['/om unblock'],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'owner.list',
-    title: 'Owner state',
-    description: 'Read owner, subowner, onboarding session, and block state.',
-    domain: 'owners',
-    commands: ['/om list'],
-    mutation: 'none',
-    runtime: 'operator-console',
-    status: 'implemented'
-  }),
-  action({
-    id: 'owner.revoke',
-    title: 'Revoke subowner as owner',
-    description: 'Revoke an active subowner using bound-owner authority.',
-    domain: 'owners',
-    commands: ['/om revoke'],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-
   action({
     id: 'subowner.list',
     title: 'List subowners',
@@ -290,9 +239,21 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented'
   }),
   action({
+    id: 'subowner.grant',
+    title: 'Grant subowner',
+    description: 'Directly grant subowner access to one or more known accounts.',
+    domain: 'subowners',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
     id: 'subowner.revoke',
     title: 'Revoke subowner',
-    description: 'Revoke an active subowner.',
+    description: 'Revoke subowner access from one or more accounts.',
     domain: 'subowners',
     commands: ['/so revoke'],
     mutation: 'durable',

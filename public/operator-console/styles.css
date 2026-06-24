@@ -368,6 +368,84 @@ nav {
   margin-bottom: 12px;
 }
 
+.subowner-picker {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.subowner-account-picker {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+
+.subowner-account-option {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.subowner-account-option:last-child {
+  border-bottom: 0;
+}
+
+.subowner-account-option[hidden] {
+  display: none;
+}
+
+.subowner-account-option input[type="checkbox"] {
+  width: 18px;
+  min-height: 18px;
+  padding: 0;
+}
+
+.subowner-account-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.subowner-account-main strong,
+.subowner-account-ids code {
+  overflow-wrap: anywhere;
+}
+
+.subowner-account-ids,
+.subowner-account-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.subowner-account-meta {
+  justify-content: flex-end;
+}
+
+.subowner-account-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  color: var(--muted);
+  background: var(--panel);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.subowner-account-chip.active {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok), var(--line) 45%);
+}
+
 .account-table-wrap {
   max-height: 70vh;
 }

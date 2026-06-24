@@ -14,6 +14,7 @@ import { ControlCatalogService } from '../src/platform/operatorConsole/controlCa
 import { loadProfileSettings, normalizeCreateProfileInput } from '../src/platform/operatorConsole/envFile';
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
+import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
 
 const tempDirs: string[] = [];
 
@@ -121,9 +122,8 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'whatsapp.session.unpair', dangerous: true })
     ]));
     expect(manifest.modules.find((module) => module.id === 'access-permissions')?.actions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'owner.list' }),
-      expect.objectContaining({ id: 'owner.accept', dangerous: true }),
       expect.objectContaining({ id: 'subowner.list' }),
+      expect.objectContaining({ id: 'subowner.grant', dangerous: true }),
       expect.objectContaining({ id: 'subowner.revoke', dangerous: true }),
       expect.objectContaining({ id: 'subowner.audit' }),
       expect.objectContaining({ id: 'account.list' }),
@@ -132,6 +132,10 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'account.setAccessPlane', dangerous: true }),
       expect.objectContaining({ id: 'account.setScopedRole', dangerous: true })
     ]));
+    const accessActionIds = (manifest.modules.find((module) => module.id === 'access-permissions')?.actions ?? []).map((action) => action.id);
+    expect(accessActionIds).not.toContain('owner.list');
+    expect(accessActionIds).not.toContain('owner.accept');
+    expect(accessActionIds).not.toContain('owner.revoke');
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'language.install' }),
       expect.objectContaining({ id: 'language.set' }),
@@ -454,7 +458,6 @@ describe('operator console', () => {
   it('renders subowner management controls on access permissions', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
 
-    expect(app).toContain("operatorAction('owner.list')");
     expect(app).toContain("operatorAction('subowner.list')");
     expect(app).toContain("operatorAction('subowner.audit'");
     expect(app).toContain("operatorAction('account.list')");
@@ -470,12 +473,22 @@ describe('operator console', () => {
     expect(app).toContain('knownType');
     expect(app).not.toContain("panel('Assignments'");
     expect(app).not.toContain("panel('Overrides'");
-    expect(app).toContain('id="subownerAcceptForm"');
-    expect(app).toContain('Accept subowner');
-    expect(app).toContain('id="subownerRevokeForm"');
+    expect(app).toContain('id="subownerAccountFilter"');
+    expect(app).toContain('data-subowner-account-option');
+    expect(app).toContain('data-subowner-account-checkbox');
+    expect(app).toContain('id="subownerGrantButton"');
+    expect(app).toContain('Make subowner');
+    expect(app).toContain('id="subownerRevokeButton"');
     expect(app).toContain('Revoke subowner');
-    expect(app).toContain("operatorAction('owner.accept'");
-    expect(app).toContain("operatorAction('subowner.revoke'");
+    expect(app).toContain('function filterSubownerAccounts');
+    expect(app).toContain('function selectedSubownerTargets');
+    expect(app).toContain("actionId: 'subowner.grant'");
+    expect(app).toContain("actionId: 'subowner.revoke'");
+    expect(app).not.toContain("operatorAction('owner.list'");
+    expect(app).not.toContain("operatorAction('owner.accept'");
+    expect(app).not.toContain('subownerAcceptForm');
+    expect(app).not.toContain('Pending session ID');
+    expect(app).not.toContain('Subowner WID');
   });
 
   it('serves structured known accounts and replaces scoped roles through account actions', async () => {
@@ -554,6 +567,66 @@ describe('operator console', () => {
       roleName: 'scope_admin',
       scopeId: 'scope-1'
     }));
+  });
+
+  it('grants and revokes selected subowners without legacy owner action paths', async () => {
+    const getOwnerWid = vi.spyOn(OwnerManager.prototype, 'getOwnerWid').mockResolvedValue('owner@c.us');
+    const grantSubowner = vi.spyOn(OwnerManager.prototype, 'grantSubownerByOwner').mockResolvedValue(true);
+    const revokeSubowner = vi.spyOn(OwnerManager.prototype, 'revokeSubownerByOwner')
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const db = {
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const operations = new OperatorConsoleOperationsService(db as never, {} as never);
+
+    await expect(operations.executeOperatorConsoleAction('subowner.grant', {
+      targetWids: ['b@c.us', 'a@c.us', 'a@c.us'],
+      confirm: true
+    })).resolves.toMatchObject({
+      ok: true,
+      result: {
+        results: [
+          { targetWid: 'a@c.us', granted: true },
+          { targetWid: 'b@c.us', granted: true }
+        ]
+      }
+    });
+    await expect(operations.executeOperatorConsoleAction('subowner.revoke', {
+      targetWids: ['c@c.us', 'd@c.us'],
+      confirm: true
+    })).resolves.toMatchObject({
+      ok: true,
+      result: {
+        results: [
+          { targetWid: 'c@c.us', revoked: true },
+          { targetWid: 'd@c.us', revoked: false }
+        ]
+      }
+    });
+    await expect(operations.executeOperatorConsoleAction('subowner.revoke', {
+      targetWid: 'c@c.us',
+      confirm: true
+    })).rejects.toThrow();
+    await expect(operations.executeOperatorConsoleAction('owner.accept', {
+      sessionId: 'session-1',
+      confirm: true
+    })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(operations.executeOperatorConsoleAction('owner.revoke', {
+      targetWid: 'c@c.us',
+      confirm: true
+    })).rejects.toMatchObject({ statusCode: 404 });
+
+    expect(getOwnerWid).toHaveBeenCalledTimes(2);
+    expect(grantSubowner).toHaveBeenNthCalledWith(1, 'owner@c.us', 'a@c.us');
+    expect(grantSubowner).toHaveBeenNthCalledWith(2, 'owner@c.us', 'b@c.us');
+    expect(revokeSubowner).toHaveBeenNthCalledWith(1, 'owner@c.us', 'c@c.us');
+    expect(revokeSubowner).toHaveBeenNthCalledWith(2, 'owner@c.us', 'd@c.us');
   });
 
   it('saves remote access settings without echoing the admin token', async () => {
@@ -1146,12 +1219,12 @@ describe('operator console', () => {
       operatorConsoleActionIds: ['language.install']
     });
     expect(byCommand.get('/om revoke')).toMatchObject({
-      operatorConsoleStatus: 'implemented',
-      operatorConsoleActionIds: ['owner.revoke']
+      operatorConsoleStatus: 'missing',
+      operatorConsoleActionIds: []
     });
     expect(byCommand.get('/om accept')).toMatchObject({
-      operatorConsoleStatus: 'implemented',
-      operatorConsoleActionIds: ['owner.accept']
+      operatorConsoleStatus: 'missing',
+      operatorConsoleActionIds: []
     });
     expect(byCommand.get('/so revoke')).toMatchObject({
       operatorConsoleStatus: 'implemented',
@@ -1168,6 +1241,7 @@ describe('operator console', () => {
     expect(
       inventory.filter((command) =>
         command.plane === 'bot_admin' &&
+        !command.command.startsWith('/om ') &&
         command.operatorConsoleStatus !== 'implemented'
       )
     ).toEqual([]);

@@ -2030,26 +2030,24 @@ function wirePluginSettingsJsonForm() {
 }
 
 async function renderPermissions() {
-  const [data, ownerState, subowners, subownerAudit, knownAccounts] = await Promise.all([
+  const [data, subowners, subownerAudit, knownAccounts] = await Promise.all([
     api('/api/v1/permissions'),
-    operatorAction('owner.list').catch((error) => ({ error: error.message })),
     operatorAction('subowner.list').catch((error) => ({ error: error.message })),
     operatorAction('subowner.audit', { limit: 20 }).catch((error) => ({ error: error.message })),
     operatorAction('account.list').catch((error) => ({ error: error.message }))
   ]);
   nodes.content.innerHTML = `
-    ${panel('Subowners', subownersPanel(ownerState, subowners, subownerAudit))}
+    ${panel('Subowners', subownersPanel(subowners, subownerAudit, knownAccounts))}
     ${panel('Known Accounts', knownAccountsPanel(knownAccounts, data.roles || []))}
   `;
-  document.getElementById('subownerAcceptForm')?.addEventListener('submit', acceptSubownerSession);
-  document.getElementById('subownerRevokeForm')?.addEventListener('submit', revokeSubowner);
+  wireSubownerPicker();
   wireKnownAccountsPanel();
 }
 
-function subownersPanel(ownerStateResponse, subownersResponse, auditResponse) {
-  const ownerState = actionResult(ownerStateResponse);
+function subownersPanel(subownersResponse, auditResponse, knownAccountsResponse) {
   const subowners = actionResult(subownersResponse);
   const audit = actionResult(auditResponse);
+  const activeSubownerWids = new Set(Array.isArray(subowners) ? subowners.map((row) => row.wid).filter(Boolean) : []);
   return `
     <div class="grid cols-2">
       <div>
@@ -2057,22 +2055,60 @@ function subownersPanel(ownerStateResponse, subownersResponse, auditResponse) {
         ${Array.isArray(subowners) ? simpleTable(subowners, ['wid', 'displayName', 'createdAt']) : actionErrorBlock(subownersResponse)}
       </div>
       <div>
-        <h3>Owner State</h3>
-        ${Array.isArray(ownerState) ? simpleTable(ownerState.map((line) => ({ state: line })), ['state']) : actionErrorBlock(ownerStateResponse)}
+        <h3>Recent Subowner Audit</h3>
+        ${Array.isArray(audit) ? simpleTable(audit, ['createdAt', 'action', 'actorWid']) : actionErrorBlock(auditResponse)}
       </div>
     </div>
-    <div class="grid cols-2">
-      <form id="subownerAcceptForm" class="form-grid">
-        <label class="span-2">Pending session ID<input name="sessionId" placeholder="owner onboarding session id"></label>
-        <div class="actions span-2"><button type="submit" class="primary">Accept subowner</button></div>
-      </form>
-      <form id="subownerRevokeForm" class="form-grid">
-        <label class="span-2">Subowner WID<input name="targetWid" placeholder="15551234567@c.us"></label>
-        <div class="actions span-2"><button type="submit" class="danger">Revoke subowner</button></div>
-      </form>
+    <div class="subowner-picker">
+      <label>Accounts<input id="subownerAccountFilter" autocomplete="off" placeholder="Display name, WID, or LID"></label>
+      ${subownerAccountPicker(knownAccountsResponse, activeSubownerWids)}
+      <div class="actions">
+        <button id="subownerGrantButton" type="button" class="primary">Make subowner</button>
+        <button id="subownerRevokeButton" type="button" class="danger">Revoke subowner</button>
+      </div>
     </div>
-    <h3>Recent Subowner Audit</h3>
-    ${Array.isArray(audit) ? simpleTable(audit, ['createdAt', 'action', 'actorWid']) : actionErrorBlock(auditResponse)}
+  `;
+}
+
+function subownerAccountPicker(response, activeSubownerWids) {
+  const inventory = actionResult(response);
+  if (!inventory || !Array.isArray(inventory.rows)) return actionErrorBlock(response);
+  const rows = inventory.rows || [];
+  if (!rows.length) return '<p class="muted">No known accounts.</p>';
+  return `
+    <div class="subowner-account-picker">
+      ${rows.map((row) => subownerAccountOption(row, activeSubownerWids)).join('')}
+      <p id="subownerAccountEmpty" class="muted" hidden>No matching accounts.</p>
+    </div>
+  `;
+}
+
+function subownerAccountOption(row, activeSubownerWids) {
+  const targetWid = row.wid || row.lid;
+  const search = [
+    row.displayName,
+    row.wid,
+    row.lid,
+    row.knownType,
+    row.accessPlane
+  ].filter(Boolean).join(' ').toLowerCase();
+  const active = activeSubownerWids.has(row.wid) || activeSubownerWids.has(row.lid);
+  return `
+    <label class="subowner-account-option" data-subowner-account-option data-search="${escapeAttr(search)}">
+      <input type="checkbox" data-subowner-account-checkbox value="${escapeAttr(targetWid)}" ${targetWid ? '' : 'disabled'}>
+      <span class="subowner-account-main">
+        <strong>${escapeHtml(row.displayName || targetWid || 'Unknown account')}</strong>
+        <span class="subowner-account-ids">
+          ${row.wid ? `<code>${escapeHtml(row.wid)}</code>` : ''}
+          ${row.lid ? `<code>${escapeHtml(row.lid)}</code>` : ''}
+        </span>
+      </span>
+      <span class="subowner-account-meta">
+        ${row.knownType ? `<span class="subowner-account-chip">${escapeHtml(row.knownType)}</span>` : ''}
+        ${row.accessPlane ? `<span class="subowner-account-chip">${escapeHtml(row.accessPlane)}</span>` : ''}
+        ${active ? '<span class="subowner-account-chip active">subowner</span>' : ''}
+      </span>
+    </label>
   `;
 }
 
@@ -2253,39 +2289,66 @@ function actionErrorBlock(response) {
   return `<p class="warning">${escapeHtml(response?.error || 'Unavailable')}</p>`;
 }
 
-async function acceptSubownerSession(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const sessionId = String(new FormData(form).get('sessionId') || '').trim();
-  if (!sessionId) {
-    toast('Pending session ID is required.');
-    return;
-  }
-  if (!confirm(`Accept pending subowner session ${sessionId}?`)) return;
-  try {
-    await operatorAction('owner.accept', { sessionId, confirm: true });
-    toast('Subowner session accepted.');
-    await renderPermissions();
-  } catch (error) {
-    toast(error.message);
-  }
+function wireSubownerPicker() {
+  document.getElementById('subownerAccountFilter')?.addEventListener('input', filterSubownerAccounts);
+  document.getElementById('subownerGrantButton')?.addEventListener('click', () =>
+    changeSelectedSubowners({
+      actionId: 'subowner.grant',
+      label: 'make subowner',
+      confirmVerb: 'Make',
+      resultKey: 'granted'
+    }));
+  document.getElementById('subownerRevokeButton')?.addEventListener('click', () =>
+    changeSelectedSubowners({
+      actionId: 'subowner.revoke',
+      label: 'revoke subowner',
+      confirmVerb: 'Revoke',
+      resultKey: 'revoked'
+    }));
+  filterSubownerAccounts();
 }
 
-async function revokeSubowner(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const targetWid = String(new FormData(form).get('targetWid') || '').trim();
-  if (!targetWid) {
-    toast('Subowner WID is required.');
+function filterSubownerAccounts() {
+  const filter = String(document.getElementById('subownerAccountFilter')?.value || '').trim().toLowerCase();
+  let visibleCount = 0;
+  for (const option of nodes.content.querySelectorAll('[data-subowner-account-option]')) {
+    const visible = !filter || option.dataset.search?.includes(filter);
+    option.hidden = !visible;
+    if (visible) visibleCount += 1;
+  }
+  const empty = document.getElementById('subownerAccountEmpty');
+  if (empty) empty.hidden = visibleCount > 0;
+}
+
+function selectedSubownerTargets() {
+  return unique(Array.from(nodes.content.querySelectorAll('[data-subowner-account-checkbox]:checked'))
+    .map((checkbox) => checkbox.value)
+    .filter(Boolean));
+}
+
+async function changeSelectedSubowners(options) {
+  const targetWids = selectedSubownerTargets();
+  if (!targetWids.length) {
+    toast('Select at least one account.');
     return;
   }
-  if (!confirm(`Revoke subowner ${targetWid}?`)) return;
+  const noun = targetWids.length === 1 ? 'account' : 'accounts';
+  if (!confirm(`${options.confirmVerb} ${targetWids.length} selected ${noun}?`)) return;
+  const buttons = [
+    document.getElementById('subownerGrantButton'),
+    document.getElementById('subownerRevokeButton')
+  ].filter(Boolean);
+  for (const button of buttons) button.disabled = true;
   try {
-    await operatorAction('subowner.revoke', { targetWid, confirm: true });
-    toast('Subowner revoked.');
+    const response = await operatorAction(options.actionId, { targetWids, confirm: true });
+    const results = actionResult(response)?.results || [];
+    const changed = results.filter((row) => row?.[options.resultKey]).length;
+    toast(`${options.label}: ${changed} of ${targetWids.length} selected ${noun}.`);
     await renderPermissions();
   } catch (error) {
     toast(error.message);
+  } finally {
+    for (const button of buttons) button.disabled = false;
   }
 }
 

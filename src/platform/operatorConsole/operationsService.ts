@@ -113,8 +113,11 @@ const actionSchemas = {
   groupChat: z.object({ chatId: groupChatIdSchema }),
   groupCommunityInherit: z.object({ chatId: groupChatIdSchema, enabled: z.boolean() }),
   groupCommunityMap: z.object({ chatId: groupChatIdSchema, scopeId: z.string().min(1) }),
-  ownerSession: z.object({ sessionId: z.string().trim().min(1) }),
-  ownerTarget: z.object({ targetWid: z.string().trim().min(1) }),
+  subownerTargets: z.object({
+    targetWids: z.array(z.string().trim().min(1)).min(1)
+  }).transform((input) => ({
+    targetWids: uniqueStrings(input.targetWids)
+  })),
   subownerAudit: z.object({ limit: z.number().int().positive().optional() }),
   accountTarget: z.object({
     wid: z.string().trim().min(1),
@@ -628,21 +631,25 @@ export class OperatorConsoleOperationsService {
         return this.groups.mapCommunityInheritanceScope(input.chatId, input.scopeId, OPERATOR_CONSOLE_ACTOR_WID);
       }
 
-      case 'owner.unblock': {
-        const input = actionSchemas.ownerTarget.parse(body);
-        return { unblocked: await this.ownerManager.unblockNewOwnerRequester(await this.boundOwnerWid(), input.targetWid) };
-      }
-      case 'owner.list':
-        return this.ownerManager.listOwnerState();
-      case 'owner.revoke': {
-        const input = actionSchemas.ownerTarget.parse(body);
-        return { revoked: await this.ownerManager.revokeSubownerByOwner(await this.boundOwnerWid(), input.targetWid) };
-      }
       case 'subowner.list':
         return this.subownerManager.listSubowners();
+      case 'subowner.grant': {
+        const input = actionSchemas.subownerTargets.parse(body);
+        const results = [];
+        const ownerWid = await this.boundOwnerWid();
+        for (const targetWid of input.targetWids) {
+          results.push({ targetWid, granted: await this.ownerManager.grantSubownerByOwner(ownerWid, targetWid) });
+        }
+        return { results };
+      }
       case 'subowner.revoke': {
-        const input = actionSchemas.ownerTarget.parse(body);
-        return { revoked: await this.ownerManager.revokeSubownerByOwner(await this.boundOwnerWid(), input.targetWid) };
+        const input = actionSchemas.subownerTargets.parse(body);
+        const results = [];
+        const ownerWid = await this.boundOwnerWid();
+        for (const targetWid of input.targetWids) {
+          results.push({ targetWid, revoked: await this.ownerManager.revokeSubownerByOwner(ownerWid, targetWid) });
+        }
+        return { results };
       }
       case 'subowner.audit':
         return this.subownerManager.recentAudit(boundedLimit(actionSchemas.subownerAudit.parse(body).limit, 10, 100));

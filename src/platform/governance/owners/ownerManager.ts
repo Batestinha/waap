@@ -559,6 +559,49 @@ export class OwnerManager {
     return true;
   }
 
+  async grantSubownerByOwner(ownerActor: ActorIdentityRef, targetWid: string): Promise<boolean> {
+    await this.assertBoundOwner(ownerActor);
+    const ownerWid = await this.getOwnerWid();
+    if (!ownerWid) {
+      throw new Error('No bound owner account is available.');
+    }
+    const [owner, target] = await Promise.all([
+      this.identities.ensureIdentity(ownerWid),
+      this.identities.ensureIdentity(targetWid)
+    ]);
+    const subowner = await this.db.subowner.upsert({
+      where: {
+        botProfileId_identityId: {
+          botProfileId: this.config.BOT_PROFILE_ID,
+          identityId: target.id
+        }
+      },
+      create: {
+        botProfileId: this.config.BOT_PROFILE_ID,
+        identityId: target.id,
+        grantedByIdentityId: owner.id,
+        status: 'ACTIVE'
+      },
+      update: {
+        grantedByIdentityId: owner.id,
+        status: 'ACTIVE',
+        revokedAt: null
+      }
+    });
+    await this.access.rememberBotAdmin({
+      wid: targetWid,
+      sourceKind: KnownAccessSourceKind.SUBOWNER,
+      sourceId: subowner.id
+    });
+    await this.audit.record({
+      actorIdentityId: owner.id,
+      action: 'owner.subowner.granted',
+      targetJson: { targetWid },
+      metadataJson: { botProfileId: this.config.BOT_PROFILE_ID, directGrant: true }
+    });
+    return true;
+  }
+
   private async activeRequestedSession(sessionId: string) {
     const session = await this.db.ownerOtpSession.findFirst({
       where: { id: sessionId, botProfileId: this.config.BOT_PROFILE_ID },
