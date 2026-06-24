@@ -963,7 +963,11 @@ export class OperatorConsoleOperationsService {
         body: JSON.stringify(body ?? {})
       });
     } catch (error) {
-      throw httpError(502, `Unable to reach bot runtime bridge: ${error instanceof Error ? error.message : String(error)}`);
+      const detail = error instanceof Error ? error.message : String(error);
+      throw httpError(
+        502,
+        `Unable to reach bot runtime bridge at ${target.appBaseUrl}: ${detail}. Start or restart the selected bot profile and try again.`
+      );
     }
 
     const payload = await response.json().catch(() => null) as {
@@ -988,7 +992,11 @@ export class OperatorConsoleOperationsService {
     try {
       response = await fetch(url, { headers });
     } catch (error) {
-      throw httpError(502, `Unable to verify bot runtime bridge: ${error instanceof Error ? error.message : String(error)}`);
+      const detail = error instanceof Error ? error.message : String(error);
+      throw httpError(
+        502,
+        `Bot runtime bridge is not reachable at ${target.appBaseUrl}: ${detail}. Start or restart the selected bot profile and try again.`
+      );
     }
     const payload = await response.json().catch(() => null) as { botProfileId?: unknown; error?: string } | null;
     if (!response.ok) {

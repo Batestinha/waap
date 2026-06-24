@@ -651,7 +651,7 @@ function whatsappConnectionStatusPanel(connection) {
         <div class="actions">
           <button type="button" data-whatsapp-action="refresh">Refresh</button>
           <button type="button" data-whatsapp-action="start-pairing" data-env-file="${escapeAttr(connection.envFile || '')}" data-bot-running="${bot.running ? 'true' : 'false'}" data-runtime-state="${escapeAttr(runtime?.state || '')}" class="primary" ${activePairingCode ? 'disabled' : ''}>${activePairingCode ? 'Pairing code active' : 'Request pairing code'}</button>
-          <button type="button" data-whatsapp-action="whatsapp.session.unpair" data-env-file="${escapeAttr(connection.envFile || '')}" class="danger">Unpair</button>
+          <button type="button" data-whatsapp-action="whatsapp.session.unpair" data-env-file="${escapeAttr(connection.envFile || '')}" data-bot-running="${bot.running ? 'true' : 'false'}" data-bridge-reachable="${bridge.healthReachable ? 'true' : 'false'}" class="danger">Unpair</button>
           <button type="button" data-whatsapp-action="compose.bot.start" data-env-file="${escapeAttr(connection.envFile || '')}">Start bot</button>
           <button type="button" data-whatsapp-action="compose.bot.restart" data-env-file="${escapeAttr(connection.envFile || '')}">Restart bot</button>
         </div>
@@ -736,6 +736,19 @@ function wireWhatsAppConnectionActions(root = nodes.content) {
         });
         return;
       }
+      const bridgeReachable = button.dataset.bridgeReachable;
+      const shouldPrepareRuntimeBridge =
+        actionId === 'whatsapp.session.unpair' &&
+        (bridgeReachable === 'false' || (bridgeReachable === undefined && button.dataset.botRunning !== 'true'));
+      if (shouldPrepareRuntimeBridge) {
+        const lifecycleAction = button.dataset.botRunning === 'true' ? 'compose.bot.restart' : 'compose.bot.start';
+        await runWhatsAppConnectionAction(button, lifecycleAction, {
+          toastLabel: 'Unpair WhatsApp',
+          confirmDangerous: true,
+          unpairAfterBridge: true
+        });
+        return;
+      }
       await runWhatsAppConnectionAction(button, actionId);
     });
   }
@@ -745,7 +758,7 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
   const action = catalogCache?.actions?.find((candidate) => candidate.id === actionId);
   if (!action) return;
   const label = options.toastLabel || action.label;
-  if (action.dangerous && !confirm(`Run ${label}?`)) return;
+  if ((action.dangerous || options.confirmDangerous) && !confirm(`Run ${label}?`)) return;
   button.disabled = true;
   try {
     const envFile = button.dataset.envFile || state.activeEnvFile || state.lastProfiles?.selectedEnvFile;
@@ -757,7 +770,7 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
     toast(`${label} requested.`);
     if (actionId === 'compose.bot.start' || actionId === 'compose.bot.restart') {
       toast(`${label} requested. Waiting for bot health...`);
-      const status = await waitForWhatsAppBridge();
+      const status = await waitForWhatsAppBridge(envFile);
       if (status?.bridge?.healthReachable) {
         if (
           options.requestPairingAfterBridge &&
@@ -771,8 +784,22 @@ async function runWhatsAppConnectionAction(button, actionId, options = {}) {
           toast('Pairing code requested.');
           await delay(1200);
         }
+        if (options.unpairAfterBridge) {
+          await api('/api/v1/operator-console/actions/whatsapp.session.unpair', {
+            method: 'POST',
+            body: {
+              ...(envFile ? { envFile } : {}),
+              confirm: true
+            }
+          });
+          toast('Unpair requested.');
+          await delay(1200);
+        }
         await renderAccountProfilePage();
         return;
+      }
+      if (options.unpairAfterBridge) {
+        throw new Error(status?.bridge?.lastBridgeError?.message || status?.error || 'Bot runtime bridge did not become reachable. Start or restart the bot profile and try again.');
       }
     } else {
       await delay(1200);
@@ -1228,8 +1255,8 @@ async function waitForProfileState(envFile, expectedRunning) {
   return latest;
 }
 
-async function waitForWhatsAppBridge() {
-  const envFile = state.activeEnvFile || state.lastProfiles?.selectedEnvFile || '.env';
+async function waitForWhatsAppBridge(envFileOverride) {
+  const envFile = envFileOverride || state.activeEnvFile || state.lastProfiles?.selectedEnvFile || '.env';
   let latest = null;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     await delay(1000);
@@ -3562,7 +3589,7 @@ function profileLifecycleRow(profile) {
         <button type="button" data-profile-action="start" data-env-file="${escapeAttr(profile.envFile)}">Start</button>
         <button type="button" data-profile-action="stop" data-env-file="${escapeAttr(profile.envFile)}" class="danger">Stop</button>
         <button type="button" data-profile-action="restart" data-env-file="${escapeAttr(profile.envFile)}">Restart</button>
-        <button type="button" data-whatsapp-action="whatsapp.session.unpair" data-env-file="${escapeAttr(profile.envFile)}" class="danger">Unpair</button>
+        <button type="button" data-whatsapp-action="whatsapp.session.unpair" data-env-file="${escapeAttr(profile.envFile)}" data-bot-running="${profile.bot.running ? 'true' : 'false'}" class="danger">Unpair</button>
         <button type="button" data-profile-runtime-toggle="${runtimeEnabled ? 'false' : 'true'}" data-env-file="${escapeAttr(profile.envFile)}">${runtimeEnabled ? 'Disable' : 'Enable'}</button>
         ${deleteControl}
         <label class="check profile-boot-toggle"><input type="checkbox" data-profile-boot-toggle data-env-file="${escapeAttr(profile.envFile)}" ${profile.settings.startOnOperatorConsoleBoot ? 'checked' : ''}>Start when operator console starts</label>

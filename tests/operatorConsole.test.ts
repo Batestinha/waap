@@ -338,13 +338,13 @@ describe('operator console', () => {
     const [html, js, cacheBustedJs] = await Promise.all([
       server.inject({ method: 'GET', url: '/' }),
       server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: '/app.js?v=20260624-profile-delete' })
+      server.inject({ method: 'GET', url: '/app.js?v=20260624-unpair-bridge' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
     expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain('/app.js?v=20260624-profile-delete');
+    expect(html.body).toContain('/app.js?v=20260624-unpair-bridge');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain('async function init()');
@@ -385,6 +385,14 @@ describe('operator console', () => {
     expect(app).toContain('envFile }');
     expect(app).toContain('Pairing code requested.');
     expect(app).toContain('data-whatsapp-action="whatsapp.session.unpair"');
+    expect(app).toContain('data-bridge-reachable');
+    expect(app).toContain('shouldPrepareRuntimeBridge');
+    expect(app).toContain("bridgeReachable === 'false'");
+    expect(app).toContain('waitForWhatsAppBridge(envFile)');
+    expect(app).toContain('unpairAfterBridge');
+    expect(app).toContain('confirmDangerous');
+    expect(app).toContain('Unpair requested.');
+    expect(app).toContain('Bot runtime bridge did not become reachable.');
     expect(app).toContain("['disconnected', 'failed'].includes(runtimeState)");
     expect(app).toContain('Unpair');
     expect(app).toContain('runtime?.lastError');
@@ -1105,6 +1113,28 @@ describe('operator console', () => {
     expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/whatsapp.pairing.request'), expect.objectContaining({
       body: JSON.stringify({ envFile: '.env.bot-a' })
     }));
+  });
+
+  it('reports actionable runtime bridge fetch failures', async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new Error('fetch failed');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const runtimeOperations = new OperatorConsoleOperationsService({} as never, {
+      BOT_PROFILE_ID: 'docker-local',
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
+    } as never);
+
+    await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.session.unpair', { confirm: true }))
+      .rejects.toMatchObject({
+        statusCode: 502,
+        message: expect.stringContaining('Start or restart the selected bot profile')
+      });
+    await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.session.unpair', { confirm: true }))
+      .rejects.toMatchObject({
+        message: expect.stringContaining('http://localhost:3000')
+      });
   });
 });
 
