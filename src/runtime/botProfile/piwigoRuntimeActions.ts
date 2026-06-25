@@ -50,12 +50,53 @@ const schemas = {
     requestId: z.string().trim().min(1),
     otp: z.string().trim().regex(/^\d{6}$/)
   }),
+  authCodeSend: z.object({
+    whatsappJid: z.string().trim().regex(/^[^\s@]+@(c\.us|lid)$/i),
+    purpose: z.enum(['password_reset', 'login_otp', 'trusted_device']),
+    code: z.string().trim().regex(/^\d{6}$/),
+    username: z.string().trim().min(1).max(100).optional(),
+    expiresInMinutes: z.number().int().min(1).max(60).default(10),
+    piwigoBaseUrl: z.string().trim().url().optional(),
+    ip: z.string().trim().max(80).optional(),
+    location: z.string().trim().max(120).optional(),
+    deviceName: z.string().trim().max(120).optional()
+  }),
   eligibleScopesResolve: z.object({
     whatsappJid: z.string().trim().optional(),
     phone: z.string().trim().optional(),
     piwigoBaseUrl: z.string().trim().url().optional()
   }).refine((value) => Boolean(value.whatsappJid || value.phone), 'whatsappJid or phone is required')
 };
+
+const PIWIGO_AUTH_CODE_PURPOSE_LABELS: Record<z.infer<typeof schemas.authCodeSend>['purpose'], string> = {
+  password_reset: 'redefinir a palavra-passe',
+  login_otp: 'entrar no Piwigo',
+  trusted_device: 'confiar neste dispositivo'
+};
+
+function formatPiwigoAuthCodeMessage(input: z.infer<typeof schemas.authCodeSend>): string {
+  const lines = [
+    `Codigo Piwigo: ${input.code}`,
+    '',
+    `Usa este codigo para ${PIWIGO_AUTH_CODE_PURPOSE_LABELS[input.purpose]}.`
+  ];
+
+  if (input.username) {
+    lines.push(`Conta: ${input.username}`);
+  }
+  if (input.deviceName) {
+    lines.push(`Dispositivo: ${input.deviceName}`);
+  }
+  if (input.ip || input.location) {
+    lines.push(`Pedido: ${input.ip ?? 'IP desconhecido'} / ${input.location ?? 'local desconhecido'}`);
+  }
+  if (input.piwigoBaseUrl) {
+    lines.push(`Galeria: ${input.piwigoBaseUrl}`);
+  }
+
+  lines.push('', `Expira em ${input.expiresInMinutes} minutos.`, 'Se nao foste tu, ignora esta mensagem.');
+  return lines.join('\n');
+}
 
 export class PiwigoRuntimeActions {
   private readonly dataStore: PluginDataStore;
@@ -76,6 +117,7 @@ export class PiwigoRuntimeActions {
       'piwigo.whatsappLinkRequest.start',
       'piwigo.whatsappRegistrationOtp.start',
       'piwigo.whatsappRegistrationOtp.verify',
+      'piwigo.authCode.send',
       'piwigo.eligibleScopes.resolve'
     ].includes(actionId);
   }
@@ -88,6 +130,8 @@ export class PiwigoRuntimeActions {
         return this.startRegistrationOtp(schemas.whatsappRegistrationOtpStart.parse(body));
       case 'piwigo.whatsappRegistrationOtp.verify':
         return this.verifyRegistrationOtp(schemas.whatsappRegistrationOtpVerify.parse(body));
+      case 'piwigo.authCode.send':
+        return this.sendAuthCode(schemas.authCodeSend.parse(body));
       case 'piwigo.eligibleScopes.resolve':
         return this.resolveEligibleScopes(schemas.eligibleScopesResolve.parse(body));
       default:
@@ -183,6 +227,18 @@ export class PiwigoRuntimeActions {
     return {
       whatsappJid: request.wid,
       ...(request.displayName ? { displayName: request.displayName } : {})
+    };
+  }
+
+  private async sendAuthCode(
+    input: z.infer<typeof schemas.authCodeSend>
+  ): Promise<{ sent: true; whatsappJid: string; purpose: z.infer<typeof schemas.authCodeSend>['purpose'] }> {
+    const whatsappJid = input.whatsappJid.toLowerCase();
+    await this.input.transport.sendText(whatsappJid, formatPiwigoAuthCodeMessage({ ...input, whatsappJid }));
+    return {
+      sent: true,
+      whatsappJid,
+      purpose: input.purpose
     };
   }
 
