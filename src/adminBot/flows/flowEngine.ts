@@ -173,7 +173,7 @@ export class FlowEngine {
     const session = await this.db.flowSession.create({ data });
 
     await this.replaceMenuOptions(session.id, step);
-    await this.sendStep(session, input.definition, step);
+    await this.sendStep(session, input.definition, step, state);
     return session.id;
   }
 
@@ -238,7 +238,10 @@ export class FlowEngine {
         return;
       }
 
-      await this.transport.sendText(message.chatId, renderStepPrompt(step));
+      await this.transport.sendText(message.chatId, renderStepPrompt({
+        ...step,
+        prompt: step.promptForState?.(state) ?? step.prompt
+      }));
       return;
     }
 
@@ -346,7 +349,7 @@ export class FlowEngine {
         }
       });
       await this.replaceMenuOptions(session.id, resolution.nextStep);
-      await this.sendStep(session, definition, resolution.nextStep);
+      await this.sendStep(session, definition, resolution.nextStep, resolution.state);
       return;
     }
 
@@ -368,8 +371,10 @@ export class FlowEngine {
   private async sendStep(
     session: { id: string; chatId: string; identityId: string; expiresAt: Date },
     definition: FlowDefinition,
-    step: FlowStep
+    step: FlowStep,
+    state: FlowState
   ): Promise<void> {
+    const prompt = step.promptForState?.(state) ?? step.prompt;
     if (step.kind === 'choice') {
       await this.promptChoice({
         purpose: flowStepPromptPurpose(definition.flowType, step.id),
@@ -377,7 +382,7 @@ export class FlowEngine {
         stepId: step.id,
         subjectType: 'FlowSession',
         subjectId: session.id,
-        question: step.prompt,
+        question: prompt,
         options: (step.options ?? []).map((option, index) => ({
           id: `option-${index + 1}`,
           label: option.label
@@ -393,7 +398,7 @@ export class FlowEngine {
       return;
     }
 
-    await this.transport.sendText(session.chatId, renderStepPrompt(step));
+    await this.transport.sendText(session.chatId, renderStepPrompt({ ...step, prompt }));
   }
 }
 
@@ -462,6 +467,18 @@ export function resolveFlowStepInput(
       return { status: 'error', state, reply: 'Type CONFIRM to continue, or cancel.' };
     }
     return recordStepAndAdvance(definition, state, step, true);
+  }
+
+  const stepResolution = step.resolveInput?.({ definition, state, step, input: normalized, message });
+  if (stepResolution?.status === 'error') {
+    return {
+      status: 'error',
+      state: stepResolution.state ?? state,
+      reply: stepResolution.reply
+    };
+  }
+  if (stepResolution?.status === 'use-value') {
+    return recordStepAndAdvance(definition, state, step, stepResolution.value);
   }
 
   return recordStepAndAdvance(definition, state, step, normalized);

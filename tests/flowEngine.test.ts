@@ -72,4 +72,44 @@ describe('flow step resolution', () => {
       expect(result.state.data.menu).toEqual(['b']);
     }
   });
+
+  it('lets text steps normalize input before advancing', () => {
+    const result = resolveFlowStepInput({
+      ...definition,
+      initialStepId: 'text',
+      steps: {
+        text: {
+          id: 'text',
+          kind: 'text',
+          prompt: 'Text',
+          nextStepId: 'confirm',
+          resolveInput: ({ input }) => input === 'bad'
+            ? { status: 'error', reply: 'Try again.' }
+            : { status: 'use-value', value: input.toUpperCase() }
+        },
+        confirm: definition.steps.confirm!
+      }
+    }, { currentStepId: 'text', history: [], data: {} }, 'ok');
+
+    expect(result.status).toBe('continue');
+    if (result.status === 'continue') {
+      expect(result.state.currentStepId).toBe('confirm');
+      expect(result.state.data.text).toBe('OK');
+    }
+    expect(resolveFlowStepInput({
+      ...definition,
+      initialStepId: 'text',
+      steps: {
+        text: {
+          id: 'text',
+          kind: 'text',
+          prompt: 'Text',
+          resolveInput: () => ({ status: 'error', reply: 'Try again.' })
+        }
+      }
+    }, { currentStepId: 'text', history: [], data: {} }, 'bad')).toMatchObject({
+      status: 'error',
+      reply: 'Try again.'
+    });
+  });
 });

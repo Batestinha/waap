@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import { I18nService } from '../../../../src/platform/i18n';
 import { logger } from '../../../../src/platform/logging/logger';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
@@ -12,7 +13,8 @@ import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/m
 import { parseEventsConfig } from '../../../../src/plugins/official/events/config';
 import { createEventsHooks } from '../../../../src/plugins/official/events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/events/manifest';
-import { createEventFlowDefinition, eventInitialFlowData, parseEventDateTime, renderEventTemplate } from '../../../../src/plugins/official/events/flow';
+import { createEventFlowDefinition, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/events/flow';
+import { parseEventDateTime } from '../../../../src/plugins/official/events/datetime';
 import { eventJsonLogPath } from '../../../../src/plugins/official/events/log';
 import {
   eventsDatabase,
@@ -26,7 +28,11 @@ describe('official.events', () => {
     expect(() => validatePluginManifest(eventsManifest)).not.toThrow();
     const config = parseEventsConfig({});
     const profile = config.eventProfiles[0]!;
-    const startsAt = parseEventDateTime('2026-07-11 09:30', 'Europe/Lisbon');
+    const startsAt = parseEventDateTime('2026-07-11 09:30', {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now: new Date('2026-06-27T00:00:00.000Z')
+    });
     expect(startsAt?.toISOString()).toBe('2026-07-11T08:30:00.000Z');
 
     expect(renderEventTemplate({
@@ -44,6 +50,9 @@ describe('official.events', () => {
     expect(createEventFlowDefinition({
       t: (key) => key,
       profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now: () => new Date('2026-06-27T00:00:00.000Z'),
       prefill: {
         profileId: 'climbing',
         answers: {
@@ -60,6 +69,65 @@ describe('official.events', () => {
       profile: 'climbing',
       'q-climbing-place': 'Sintra'
     });
+  });
+
+  it('asks for a time when a natural datetime answer only resolves a date', () => {
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    const now = new Date('2026-06-27T21:20:00.000Z');
+    const initialData = eventInitialFlowData([profile], {
+      profileId: 'climbing',
+      answers: {
+        place: 'Sintra',
+        style: 'Bouldering'
+      }
+    }, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now
+    });
+    const definition = createEventFlowDefinition({
+      t: (key, params) => {
+        if (key === 'official.events.flow.datetimePrompt') return `${params?.prompt}`;
+        if (key === 'official.events.flow.timePrompt') return `What time on ${params?.date}?`;
+        if (key === 'official.events.flow.confirmSummary') return `${params?.profile}\nWhen: ${params?.startsAt}`;
+        if (key === 'official.events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
+        return key;
+      },
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now: () => now,
+      initialData
+    });
+    expect(definition.initialStepId).toBe('q-climbing-startsAt');
+
+    const dateOnly = resolveFlowStepInput(definition, {
+      currentStepId: definition.initialStepId,
+      history: [],
+      data: initialData
+    }, '3 days from now');
+    expect(dateOnly).toMatchObject({
+      status: 'error',
+      reply: 'What time on Tuesday, 30-06-26?'
+    });
+    if (dateOnly.status !== 'error') return;
+    expect(dateOnly.state.data['q-climbing-startsAt']).toMatchObject({
+      kind: 'event-date-draft',
+      year: 2026,
+      month: 6,
+      day: 30
+    });
+
+    const withTime = resolveFlowStepInput(definition, dateOnly.state, '18:30');
+    expect(withTime.status).toBe('continue');
+    if (withTime.status !== 'continue') return;
+    expect(withTime.state.currentStepId).toBe('confirm-climbing');
+    expect(withTime.state.data['q-climbing-startsAt']).toMatchObject({
+      kind: 'event-datetime',
+      iso: '2026-06-30T17:30:00.000Z'
+    });
+    expect(definition.steps['confirm-climbing']?.promptForState?.(withTime.state))
+      .toContain('When: Tuesday, 30-06-26 18:30 Europe/Lisbon');
   });
 
   it('closes events from poll votes, creates subgroups, exports calendars, and cleans up', async () => {

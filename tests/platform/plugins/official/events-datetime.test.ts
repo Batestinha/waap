@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import {
+  combineEventDateDraftWithTime,
+  eventDateDraft,
+  formatEventDateTime,
+  parseEventDateTimeInput
+} from '../../../../src/plugins/official/events/datetime';
+
+const now = new Date('2026-06-27T21:20:00.000Z');
+const base = {
+  timezone: 'Europe/Lisbon',
+  locale: 'en',
+  now
+};
+
+describe('official.events datetime parsing', () => {
+  it('parses strict local and ISO date/times in the scope timezone', () => {
+    expect(parseEventDateTimeInput('2026-07-11 09:30', base)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-07-11T08:30:00.000Z')
+    });
+    expect(parseEventDateTimeInput('2026-07-11T09:30:00+02:00', base)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-07-11T07:30:00.000Z')
+    });
+  });
+
+  it('parses English natural dates and rejects implicit day-level times', () => {
+    expect(parseEventDateTimeInput('tomorrow at 19:00', base)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-06-28T18:00:00.000Z')
+    });
+    expect(parseEventDateTimeInput('3 days from now at 18:30', base)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-06-30T17:30:00.000Z')
+    });
+    expect(parseEventDateTimeInput('next friday 20:00', base)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-07-03T19:00:00.000Z')
+    });
+    expect(parseEventDateTimeInput('3 days from now', base)).toMatchObject({
+      status: 'missing_time',
+      promptDate: 'Tuesday, 30-06-26'
+    });
+  });
+
+  it('combines a missing-time draft with a later time reply', () => {
+    const parsed = parseEventDateTimeInput('3 days from now', base);
+    expect(parsed.status).toBe('missing_time');
+    if (parsed.status !== 'missing_time') return;
+
+    expect(combineEventDateDraftWithTime(eventDateDraft(parsed), '18:30', base)).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-06-30T17:30:00.000Z')
+    });
+  });
+
+  it('uses Portuguese parsing for Portuguese scopes', () => {
+    expect(parseEventDateTimeInput('amanha as 19:00', { ...base, locale: 'pt-PT' })).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-06-28T18:00:00.000Z')
+    });
+    expect(parseEventDateTimeInput('daqui a 3 dias as 18:30', { ...base, locale: 'pt-PT' })).toMatchObject({
+      status: 'ok',
+      date: new Date('2026-06-30T17:30:00.000Z')
+    });
+    expect(parseEventDateTimeInput('daqui a 3 dias', { ...base, locale: 'pt-PT' })).toMatchObject({
+      status: 'missing_time',
+      promptDate: 'Tuesday, 30-06-26'
+    });
+  });
+
+  it('rejects past and more-than-two-year future event times', () => {
+    expect(parseEventDateTimeInput('yesterday at 19:00', base)).toMatchObject({
+      status: 'invalid',
+      reason: 'past'
+    });
+    expect(parseEventDateTimeInput('in 3 years at 19:00', base)).toMatchObject({
+      status: 'invalid',
+      reason: 'too_far'
+    });
+  });
+
+  it('formats normalized confirmation datetimes', () => {
+    expect(formatEventDateTime(new Date('2026-06-30T17:30:00.000Z'), 'Europe/Lisbon'))
+      .toBe('Tuesday, 30-06-26 18:30 Europe/Lisbon');
+  });
+});

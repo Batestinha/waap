@@ -1,8 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import type { FlowDefinition } from '../../../adminBot/flows/flowTypes';
+import type { FlowDefinition, FlowState, FlowStep } from '../../../adminBot/flows/flowTypes';
 import type { FlowSessionSnapshot } from '../../../adminBot/flows/flowEngine';
 import type { TranslateFn } from '../../../platform/i18n';
-import type { EventProfile, EventQuestion } from './config';
+import { EVENT_DATETIME_QUESTION_TYPE, type EventProfile, type EventQuestion } from './config';
+import {
+  combineEventDateDraftWithTime,
+  eventDateDraft,
+  eventDateTemplateTokens,
+  eventDateTimeAnswer,
+  formatEventDateTime,
+  isEventDateDraft,
+  isEventDateTimeAnswer,
+  parseEventDateTimeInput
+} from './datetime';
 
 export const EVENT_PROFILE_STEP_ID = 'profile';
 
@@ -21,9 +31,23 @@ export function createEventFlowDefinition(input: {
   t: TranslateFn;
   profiles: EventProfile[];
   prefill?: EventFlowPrefill | undefined;
+  timezone?: string | undefined;
+  locale?: string | undefined;
+  initialData?: Record<string, unknown> | undefined;
+  now?: (() => Date) | undefined;
 }): FlowDefinition {
-  const initialProfile = input.prefill?.profileId
-    ? input.profiles.find((profile) => profile.id === input.prefill?.profileId)
+  const timezone = input.timezone ?? 'UTC';
+  const locale = input.locale ?? 'en';
+  const initialData = input.initialData ?? eventInitialFlowData(input.profiles, input.prefill, {
+    timezone,
+    locale,
+    now: input.now?.()
+  });
+  const initialProfileId = typeof initialData[EVENT_PROFILE_STEP_ID] === 'string'
+    ? String(initialData[EVENT_PROFILE_STEP_ID])
+    : undefined;
+  const initialProfile = initialProfileId
+    ? input.profiles.find((profile) => profile.id === initialProfileId)
     : undefined;
   const steps: FlowDefinition['steps'] = {
     [EVENT_PROFILE_STEP_ID]: {
@@ -42,25 +66,38 @@ export function createEventFlowDefinition(input: {
   };
 
   for (const profile of input.profiles) {
-    const prefilledKeys = initialProfile?.id === profile.id
-      ? new Set(Object.keys(input.prefill?.answers ?? {}))
-      : new Set<string>();
-    const visibleQuestions = profile.questions.filter((question) => !prefilledKeys.has(question.key));
+    const visibleQuestions = initialProfile?.id === profile.id
+      ? profile.questions.filter((question) => !questionComplete(profile, question, initialData))
+      : profile.questions;
     for (const [index, question] of visibleQuestions.entries()) {
       const nextQuestion = visibleQuestions[index + 1];
       steps[questionStepId(profile, question)] = {
         id: questionStepId(profile, question),
         kind: 'text',
-        prompt: question.type === 'datetime'
-          ? `${question.prompt} (YYYY-MM-DD HH:mm or ISO date/time)`
+        prompt: question.type === EVENT_DATETIME_QUESTION_TYPE
+          ? input.t('official.events.flow.datetimePrompt', { prompt: question.prompt })
           : question.prompt,
-        nextStepId: nextQuestion ? questionStepId(profile, nextQuestion) : confirmStepId(profile)
+        nextStepId: nextQuestion ? questionStepId(profile, nextQuestion) : confirmStepId(profile),
+        ...(question.type === EVENT_DATETIME_QUESTION_TYPE
+          ? {
+              resolveInput: (resolutionInput) => resolveDateTimeQuestionInput({
+                t: input.t,
+                timezone,
+                locale,
+                now: input.now,
+                input: resolutionInput
+              })
+            }
+          : {})
       };
     }
     steps[confirmStepId(profile)] = {
       id: confirmStepId(profile),
       kind: 'choice',
       prompt: input.t('official.events.flow.confirm', { summary: profile.label }),
+      promptForState: (state) => input.t('official.events.flow.confirm', {
+        summary: eventConfirmationSummary(state, profile, timezone, input.t)
+      }),
       options: [
         { label: 'Yes', value: 'yes' },
         { label: 'No', value: 'no' }
@@ -74,7 +111,7 @@ export function createEventFlowDefinition(input: {
   return {
     flowType: `official.events.create.${randomUUID()}`,
     initialStepId: initialProfile
-      ? firstMissingQuestionStepId(initialProfile, input.prefill?.answers ?? {}) ?? confirmStepId(initialProfile)
+      ? firstMissingQuestionStepId(initialProfile, initialData) ?? confirmStepId(initialProfile)
       : EVENT_PROFILE_STEP_ID,
     context: 'either',
     timeoutMinutes: 30,
@@ -83,7 +120,15 @@ export function createEventFlowDefinition(input: {
   };
 }
 
-export function eventInitialFlowData(profiles: EventProfile[], prefill: EventFlowPrefill | undefined): Record<string, unknown> {
+export function eventInitialFlowData(
+  profiles: EventProfile[],
+  prefill: EventFlowPrefill | undefined,
+  options?: {
+    timezone: string;
+    locale: string;
+    now?: Date | undefined;
+  } | undefined
+): Record<string, unknown> {
   if (!prefill?.profileId) {
     return {};
   }
@@ -97,7 +142,9 @@ export function eventInitialFlowData(profiles: EventProfile[], prefill: EventFlo
   for (const question of profile.questions) {
     const value = prefill.answers[question.key]?.trim();
     if (value) {
-      data[questionStepId(profile, question)] = value;
+      data[questionStepId(profile, question)] = question.type === EVENT_DATETIME_QUESTION_TYPE && options
+        ? initialDateTimeValue(value, options)
+        : value;
     }
   }
   return data;
@@ -123,35 +170,9 @@ export function eventFlowSelectedProfileId(snapshot: FlowSessionSnapshot): strin
 export function eventFlowAnswers(
   snapshot: FlowSessionSnapshot,
   profile: EventProfile,
-  timezone: string
+  _timezone: string
 ): EventFlowAnswers | undefined {
-  const answers: Record<string, string> = {};
-  let startsAt: Date | undefined;
-  for (const question of profile.questions) {
-    const raw = snapshot.state.data[questionStepId(profile, question)];
-    const value = typeof raw === 'string' ? raw.trim() : '';
-    if (question.required && !value) {
-      return undefined;
-    }
-    if (value) {
-      answers[question.key] = value;
-    }
-    if (question.key === profile.startsAtQuestionKey) {
-      startsAt = parseEventDateTime(value, timezone);
-      if (!startsAt) {
-        return undefined;
-      }
-      answers[question.key] = startsAt.toISOString();
-    }
-  }
-  if (!startsAt) {
-    return undefined;
-  }
-  return {
-    profileId: profile.id,
-    answers,
-    startsAt
-  };
+  return eventFlowAnswersFromData(snapshot.state.data, profile);
 }
 
 export function renderEventTemplate(input: {
@@ -162,7 +183,7 @@ export function renderEventTemplate(input: {
   timezone: string;
   creatorDisplayName: string;
 }): string {
-  const dateTokens = dateTemplateTokens(input.startsAt, input.timezone);
+  const dateTokens = eventDateTemplateTokens(input.startsAt, input.timezone);
   const tokens: Record<string, string> = {
     ...input.answers,
     ...dateTokens,
@@ -193,12 +214,45 @@ export function calendarDescription(profile: EventProfile, answers: Record<strin
     : undefined;
 }
 
+function eventFlowAnswersFromData(
+  data: Record<string, unknown>,
+  profile: EventProfile
+): EventFlowAnswers | undefined {
+  const answers: Record<string, string> = {};
+  let startsAt: Date | undefined;
+  for (const question of profile.questions) {
+    const raw = data[questionStepId(profile, question)];
+    const value = eventAnswerValue(raw, question);
+    if (question.required && !value) {
+      return undefined;
+    }
+    if (value) {
+      answers[question.key] = value;
+    }
+    if (question.key === profile.startsAtQuestionKey) {
+      startsAt = isEventDateTimeAnswer(raw) ? new Date(raw.iso) : undefined;
+      if (!startsAt || !Number.isFinite(startsAt.getTime())) {
+        return undefined;
+      }
+      answers[question.key] = startsAt.toISOString();
+    }
+  }
+  if (!startsAt) {
+    return undefined;
+  }
+  return {
+    profileId: profile.id,
+    answers,
+    startsAt
+  };
+}
+
 function firstQuestionStepId(profile: EventProfile): string {
   return questionStepId(profile, profile.questions[0]!);
 }
 
-function firstMissingQuestionStepId(profile: EventProfile, answers: Record<string, string>): string | undefined {
-  const question = profile.questions.find((candidate) => !answers[candidate.key]?.trim());
+function firstMissingQuestionStepId(profile: EventProfile, data: Record<string, unknown>): string | undefined {
+  const question = profile.questions.find((candidate) => !questionComplete(profile, candidate, data));
   return question ? questionStepId(profile, question) : undefined;
 }
 
@@ -210,108 +264,98 @@ function confirmStepId(profile: EventProfile): string {
   return `confirm-${profile.id}`;
 }
 
-export function parseEventDateTime(input: string, timezone: string): Date | undefined {
-  const trimmed = input.trim();
-  if (!trimmed) {
-    return undefined;
+function resolveDateTimeQuestionInput(input: {
+  t: TranslateFn;
+  timezone: string;
+  locale: string;
+  now?: (() => Date) | undefined;
+  input: {
+    definition: FlowDefinition;
+    state: FlowState;
+    step: FlowStep;
+    input: string;
+  };
+}): ReturnType<NonNullable<FlowStep['resolveInput']>> {
+  const existing = input.input.state.data[input.input.step.id];
+  const options = {
+    timezone: input.timezone,
+    locale: input.locale,
+    now: input.now?.()
+  };
+  const parsed = isEventDateDraft(existing)
+    ? combineEventDateDraftWithTime(existing, input.input.input, options)
+    : parseEventDateTimeInput(input.input.input, options);
+  if (parsed.status === 'ok') {
+    return {
+      status: 'use-value',
+      value: eventDateTimeAnswer(parsed)
+    };
   }
-  if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(trimmed)) {
-    return validDate(new Date(trimmed));
+  if (parsed.status === 'missing_time') {
+    return {
+      status: 'error',
+      state: {
+        ...input.input.state,
+        data: {
+          ...input.input.state.data,
+          [input.input.step.id]: eventDateDraft(parsed)
+        }
+      },
+      reply: input.t('official.events.flow.timePrompt', { date: parsed.promptDate })
+    };
   }
-  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/);
-  if (!match) {
-    return validDate(new Date(trimmed));
+  return {
+    status: 'error',
+    reply: dateTimeErrorMessage(input.t, parsed.reason)
+  };
+}
+
+function initialDateTimeValue(input: string, options: { timezone: string; locale: string; now?: Date | undefined }): unknown {
+  const result = parseEventDateTimeInput(input, options);
+  if (result.status === 'ok') {
+    return eventDateTimeAnswer(result);
   }
-  const [, year, month, day, hour, minute] = match;
-  return zonedDateTimeToUtc({
-    year: Number(year),
-    month: Number(month),
-    day: Number(day),
-    hour: Number(hour),
-    minute: Number(minute),
-    timezone
+  if (result.status === 'missing_time') {
+    return eventDateDraft(result);
+  }
+  return undefined;
+}
+
+function questionComplete(profile: EventProfile, question: EventQuestion, data: Record<string, unknown>): boolean {
+  const raw = data[questionStepId(profile, question)];
+  if (question.type === EVENT_DATETIME_QUESTION_TYPE) {
+    return isEventDateTimeAnswer(raw);
+  }
+  return typeof raw === 'string' && raw.trim().length > 0;
+}
+
+function eventAnswerValue(raw: unknown, question: EventQuestion): string {
+  if (question.type === EVENT_DATETIME_QUESTION_TYPE) {
+    return isEventDateTimeAnswer(raw) ? raw.iso : '';
+  }
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function eventConfirmationSummary(state: FlowState, profile: EventProfile, timezone: string, t: TranslateFn): string {
+  const answers = eventFlowAnswersFromData(state.data, profile);
+  if (!answers) {
+    return profile.label;
+  }
+  return t('official.events.flow.confirmSummary', {
+    profile: profile.label,
+    startsAt: formatEventDateTime(answers.startsAt, timezone)
   });
 }
 
-function zonedDateTimeToUtc(input: {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  timezone: string;
-}): Date | undefined {
-  if (
-    !Number.isSafeInteger(input.year) ||
-    input.month < 1 || input.month > 12 ||
-    input.day < 1 || input.day > 31 ||
-    input.hour < 0 || input.hour > 23 ||
-    input.minute < 0 || input.minute > 59
-  ) {
-    return undefined;
+function dateTimeErrorMessage(t: TranslateFn, reason: string): string {
+  if (reason === 'past') {
+    return t('official.events.flow.datetimePast');
   }
-  let utcMs = Date.UTC(input.year, input.month - 1, input.day, input.hour, input.minute, 0, 0);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const offset = timeZoneOffsetMs(new Date(utcMs), input.timezone);
-    if (offset === undefined) {
-      return undefined;
-    }
-    utcMs = Date.UTC(input.year, input.month - 1, input.day, input.hour, input.minute, 0, 0) - offset;
+  if (reason === 'too_far') {
+    return t('official.events.flow.datetimeTooFar');
   }
-  return validDate(new Date(utcMs));
-}
-
-function timeZoneOffsetMs(date: Date, timezone: string): number | undefined {
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
-      hour12: false,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    }).formatToParts(date);
-    const value = (type: string) => parts.find((part) => part.type === type)?.value;
-    const asUtc = Date.UTC(
-      Number(value('year')),
-      Number(value('month')) - 1,
-      Number(value('day')),
-      Number(value('hour')),
-      Number(value('minute')),
-      Number(value('second'))
-    );
-    return asUtc - date.getTime();
-  } catch {
-    return undefined;
+  if (reason === 'unsupported_locale') {
+    return t('official.events.flow.datetimeUnsupportedLocale');
   }
-}
-
-function validDate(date: Date): Date | undefined {
-  return Number.isFinite(date.getTime()) ? date : undefined;
-}
-
-function dateTemplateTokens(date: Date, timezone: string): Record<string, string> {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    weekday: 'long',
-    year: '2-digit',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  }).formatToParts(date);
-  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
-  const yyyy = new Intl.DateTimeFormat('en-US', { timeZone: timezone, year: 'numeric' }).format(date);
-  return {
-    weekday: value('weekday'),
-    dd: value('day'),
-    mm: value('month'),
-    yy: value('year'),
-    yyyy,
-    hour: value('hour'),
-    minute: value('minute')
-  };
+  return t('official.events.flow.datetimeInvalid');
 }

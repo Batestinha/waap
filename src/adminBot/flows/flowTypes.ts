@@ -21,6 +21,8 @@ export interface FlowStep {
   id: string;
   kind: FlowStepKind;
   prompt: string;
+  promptForState?: ((state: FlowState) => string) | undefined;
+  resolveInput?: ((input: FlowStepInputResolutionInput) => FlowStepInputHandlerResult | undefined) | undefined;
   options?: FlowOption[] | undefined;
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
@@ -30,6 +32,18 @@ export interface FlowStep {
   privateOnly?: boolean | undefined;
   groupOnly?: boolean | undefined;
 }
+
+export interface FlowStepInputResolutionInput {
+  definition: FlowDefinition;
+  state: FlowState;
+  step: FlowStep;
+  input: string;
+  message?: NormalizedMessage | undefined;
+}
+
+export type FlowStepInputHandlerResult =
+  | { status: 'use-value'; value: unknown }
+  | { status: 'error'; state?: FlowState | undefined; reply: string };
 
 export interface FlowDefinition {
   flowType: string;

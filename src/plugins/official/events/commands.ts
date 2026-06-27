@@ -101,7 +101,20 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
   }
 
   const prefill = parseEventPrefillArgs(ctx.remainingArgs ?? ctx.command.args, config.eventProfiles);
-  const definition = createEventFlowDefinition({ t: ctx.t, profiles: config.eventProfiles, prefill });
+  const startedAt = new Date();
+  const initialData = eventInitialFlowData(config.eventProfiles, prefill, {
+    timezone: config.timezone,
+    locale: ctx.locale,
+    now: startedAt
+  });
+  const definition = createEventFlowDefinition({
+    t: ctx.t,
+    profiles: config.eventProfiles,
+    prefill,
+    timezone: config.timezone,
+    locale: ctx.locale,
+    initialData
+  });
   registerEventFlowCompletionHandlers(context, definition.flowType, config.eventProfiles, ctx.t);
   const conversationChatId = ctx.message.context === 'group'
     ? ctx.actor?.wid ?? ctx.message.senderWid
@@ -112,7 +125,7 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     scopeId,
     conversationChatId,
     conversationContext: 'private',
-    initialData: eventInitialFlowData(config.eventProfiles, prefill)
+    initialData
   });
   const draft: EventDraft = {
     flowSessionId,
@@ -339,10 +352,10 @@ function eventCommand(input: {
         '--profile <profileId>',
         '--answer <questionKey=value>',
         '--<questionKey> <value>',
-        'Example: /event --profile climbing --place "Sintra" --startsAt "2026-07-11 09:30" --style "Bouldering"'
+        'Example: /event --profile climbing --place "Sintra" --startsAt "tomorrow at 09:30" --style "Bouldering"'
       ],
       examples: [
-        '/event --profile climbing --place "Sintra" --startsAt "2026-07-11 09:30" --style "Bouldering"'
+        '/event --profile climbing --place "Sintra" --startsAt "tomorrow at 09:30" --style "Bouldering"'
       ],
       executable: true,
       requiresConfirmation: true
