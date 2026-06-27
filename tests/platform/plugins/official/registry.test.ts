@@ -15,6 +15,7 @@ const officialPluginIds = [
   'official.moderation-basic',
   'official.onboarding-rules',
   'official.scheduler-announcements',
+  'official.doas',
   'official.community-publisher',
   'official.piwigo-gallery',
   'official.climbing-guide',
@@ -26,6 +27,7 @@ const bundledOfficialPluginIds = [
   'official.moderation-basic',
   'official.onboarding-rules',
   'official.scheduler-announcements',
+  'official.doas',
   'official.insights',
   'official.nl-assistant'
 ];

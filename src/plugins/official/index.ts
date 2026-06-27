@@ -4,6 +4,8 @@ import { climbingGuideControls } from './climbing-guide/controls';
 import { climbingGuidePlugin } from './climbing-guide';
 import { communityPublisherControls } from './community-publisher/controls';
 import { communityPublisherPlugin } from './community-publisher';
+import { doasControls } from './doas/controls';
+import { doasPlugin } from './doas';
 import { insightsControls } from './insights/controls';
 import { insightsPlugin } from './insights';
 import { moderationBasicControls } from './moderation-basic/controls';
@@ -21,6 +23,7 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = [
   moderationBasicPlugin,
   onboardingRulesPlugin,
   schedulerAnnouncementsPlugin,
+  doasPlugin,
   communityPublisherPlugin,
   piwigoGalleryPlugin,
   climbingGuidePlugin,
@@ -42,6 +45,7 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...moderationBasicControls,
   ...onboardingRulesControls,
   ...schedulerAnnouncementsControls,
+  ...doasControls,
   ...communityPublisherControls,
   ...piwigoGalleryControls,
   ...climbingGuideControls,
@@ -66,6 +70,8 @@ export {
   climbingGuidePlugin,
   communityPublisherControls,
   communityPublisherPlugin,
+  doasControls,
+  doasPlugin,
   insightsControls,
   insightsPlugin,
   moderationBasicControls,
