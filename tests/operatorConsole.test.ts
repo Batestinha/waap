@@ -1036,10 +1036,17 @@ describe('operator console', () => {
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginDiscover'));
     expect(app).toContain('function renderOfficialEventsSettings');
     expect(app).toContain('data-events-settings');
+    expect(app).toContain('data-events-template-builder');
+    expect(app).toContain('data-events-template-token-source');
+    expect(app).toContain('creatorDisplayName');
+    expect(app).not.toContain('Start time key<input');
+    expect(app).not.toContain('Calendar location key<input');
     expect(app).toContain('/api/v1/plugins/official.events/calendar/');
     expect(app).toContain('plugin.official.events.eventProfiles');
     expect(css).toContain('.events-settings-surface');
     expect(css).toContain('.events-profile-grid');
+    expect(css).toContain('.events-template-builder');
+    expect(css).toContain('.events-question-card');
   });
 
   it('renders expanded scope dump data in the operator-console scopes page', () => {

@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 export const EVENT_DATETIME_QUESTION_TYPE = 'datetime';
+export const EVENT_DATE_TEMPLATE_TOKENS = ['weekday', 'dd', 'mm', 'yy', 'yyyy', 'hour', 'minute'] as const;
+export const EVENT_PROFILE_TEMPLATE_TOKENS = ['profileId', 'profileLabel', 'creatorDisplayName'] as const;
 
 export const eventQuestionSchema = z.object({
   key: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
@@ -38,6 +40,16 @@ export const eventProfileSchema = z.object({
   }).strict().default({})
 }).strict().superRefine((profile, ctx) => {
   const questionKeys = new Set(profile.questions.map((question) => question.key));
+  for (const question of profile.questions) {
+    if (profile.questions.filter((candidate) => candidate.key === question.key).length > 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `question keys must be unique`,
+        path: ['questions']
+      });
+      break;
+    }
+  }
   if (!questionKeys.has(profile.startsAtQuestionKey)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -59,6 +71,16 @@ export const eventProfileSchema = z.object({
       message: `calendar.locationQuestionKey must reference a question key`,
       path: ['calendar', 'locationQuestionKey']
     });
+  }
+  const templateTokens = new Set([
+    ...questionKeys,
+    ...EVENT_DATE_TEMPLATE_TOKENS,
+    ...EVENT_PROFILE_TEMPLATE_TOKENS
+  ]);
+  validateEventTemplate(profile.poll.titleTemplate, templateTokens, ['poll', 'titleTemplate'], ctx);
+  validateEventTemplate(profile.group.titleTemplate, templateTokens, ['group', 'titleTemplate'], ctx);
+  if (profile.calendar.descriptionTemplate) {
+    validateEventTemplate(profile.calendar.descriptionTemplate, templateTokens, ['calendar', 'descriptionTemplate'], ctx);
   }
 });
 
@@ -119,4 +141,22 @@ export function parseEventsConfig(input: unknown): EventsConfig {
 
 export function eventProfilePermission(profile: EventProfile): string {
   return profile.permission?.trim() || `events.create.${profile.id}`;
+}
+
+function validateEventTemplate(
+  template: string,
+  allowedTokens: Set<string>,
+  path: Array<string | number>,
+  ctx: z.RefinementCtx
+): void {
+  for (const match of template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+    const token = match[1] ?? '';
+    if (!allowedTokens.has(token)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `unknown template variable {${token}}`,
+        path
+      });
+    }
+  }
 }

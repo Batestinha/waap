@@ -71,6 +71,39 @@ describe('official.events', () => {
     });
   });
 
+  it('rejects event profile templates that reference undeclared variables', () => {
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    expect(parseEventsConfig({
+      eventProfiles: [{
+        ...profile,
+        poll: {
+          ...profile.poll,
+          titleTemplate: '{creatorDisplayName} {weekday} {style}'
+        }
+      }]
+    }).eventProfiles[0]?.poll.titleTemplate).toBe('{creatorDisplayName} {weekday} {style}');
+
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...profile,
+        poll: {
+          ...profile.poll,
+          titleTemplate: '{style} {missingPlace}'
+        }
+      }]
+    })).toThrow(/unknown template variable \{missingPlace\}/);
+
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...profile,
+        questions: [
+          ...profile.questions,
+          { key: 'style', prompt: 'Duplicate style', type: 'text', required: true }
+        ]
+      }]
+    })).toThrow(/question keys must be unique/);
+  });
+
   it('asks for a time when a natural datetime answer only resolves a date', () => {
     const profile = parseEventsConfig({}).eventProfiles[0]!;
     const now = new Date('2026-06-27T21:20:00.000Z');

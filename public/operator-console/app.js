@@ -1947,15 +1947,15 @@ function renderEventsProfile(profile, index) {
         <label>ID<input data-events-profile-field="id" value="${escapeAttr(normalized.id)}"></label>
         <label>Label<input data-events-profile-field="label" value="${escapeAttr(normalized.label)}"></label>
         <label>Permission<input data-events-profile-field="permission" value="${escapeAttr(normalized.permission || '')}" placeholder="events.create.profile"></label>
-        <label>Start time key<input data-events-profile-field="startsAtQuestionKey" value="${escapeAttr(normalized.startsAtQuestionKey)}"></label>
-        <label class="span-2">Poll title template<input data-events-profile-field="poll.titleTemplate" value="${escapeAttr(normalized.poll.titleTemplate)}"></label>
+        ${renderEventsQuestionSelect(normalized, 'startsAtQuestionKey', 'Start time question', normalized.startsAtQuestionKey, { type: 'datetime' })}
+        ${renderEventsTemplateBuilder(normalized, 'poll.titleTemplate', 'Poll title template', normalized.poll.titleTemplate)}
         <label class="check"><input type="checkbox" data-events-profile-field="poll.allowMultipleAnswers" ${normalized.poll.allowMultipleAnswers ? 'checked' : ''}>Multiple answers</label>
         <label>Close hours before<input type="number" min="0" data-events-profile-field="poll.closeOffsetHoursBeforeStart" value="${escapeAttr(normalized.poll.closeOffsetHoursBeforeStart)}"></label>
-        <label class="span-2">Group title template<input data-events-profile-field="group.titleTemplate" value="${escapeAttr(normalized.group.titleTemplate)}"></label>
+        ${renderEventsTemplateBuilder(normalized, 'group.titleTemplate', 'Group title template', normalized.group.titleTemplate)}
         <label>Cleanup hours after<input type="number" min="0" data-events-profile-field="group.cleanupOffsetHoursAfterStart" value="${escapeAttr(normalized.group.cleanupOffsetHoursAfterStart)}"></label>
         <label>Calendar duration minutes<input type="number" min="1" data-events-profile-field="calendar.durationMinutes" value="${escapeAttr(normalized.calendar.durationMinutes)}"></label>
-        <label>Calendar location key<input data-events-profile-field="calendar.locationQuestionKey" value="${escapeAttr(normalized.calendar.locationQuestionKey || '')}"></label>
-        <label class="span-2">Calendar description template<input data-events-profile-field="calendar.descriptionTemplate" value="${escapeAttr(normalized.calendar.descriptionTemplate || '')}"></label>
+        ${renderEventsQuestionSelect(normalized, 'calendar.locationQuestionKey', 'Calendar location question', normalized.calendar.locationQuestionKey, { allowEmpty: true, emptyLabel: 'No calendar location' })}
+        ${renderEventsTemplateBuilder(normalized, 'calendar.descriptionTemplate', 'Calendar description template', normalized.calendar.descriptionTemplate || '', { optional: true })}
       </div>
       <div class="events-subtable" data-events-questions>
         <div class="events-subtable-head">
@@ -1976,9 +1976,15 @@ function renderEventsProfile(profile, index) {
 }
 
 function renderEventsQuestion(question, index) {
+  const key = eventVariableKey(question.key || `question${index + 1}`);
+  const prompt = question.prompt || key;
   return `
-    <div class="events-subrow" data-events-question data-question-index="${index}">
-      <label>Key<input data-events-question-field="key" value="${escapeAttr(question.key || '')}"></label>
+    <div class="events-subrow events-question-card" data-events-question data-question-index="${index}">
+      <div class="events-question-variable">
+        <span class="muted">Variable</span>
+        ${renderEventsVariableBadge({ token: key, label: prompt }, 'events-question-token')}
+        <input type="hidden" data-events-question-field="key" data-events-question-key value="${escapeAttr(key)}">
+      </div>
       <label>Prompt<input data-events-question-field="prompt" value="${escapeAttr(question.prompt || '')}"></label>
       <label>Type<select data-events-question-field="type">
         <option value="text" ${question.type !== 'datetime' ? 'selected' : ''}>Text</option>
@@ -1988,6 +1994,125 @@ function renderEventsQuestion(question, index) {
       <button type="button" class="danger" data-events-question-remove>Remove</button>
     </div>
   `;
+}
+
+const EVENTS_TEMPLATE_PROFILE_VARIABLES = [
+  { token: 'profileId', label: 'Profile ID' },
+  { token: 'profileLabel', label: 'Profile label' },
+  { token: 'creatorDisplayName', label: 'Creator display name' }
+];
+
+const EVENTS_TEMPLATE_DATE_VARIABLES = [
+  { token: 'weekday', label: 'Weekday' },
+  { token: 'dd', label: 'Day' },
+  { token: 'mm', label: 'Month' },
+  { token: 'yy', label: '2-digit year' },
+  { token: 'yyyy', label: '4-digit year' },
+  { token: 'hour', label: 'Hour' },
+  { token: 'minute', label: 'Minute' }
+];
+
+function renderEventsQuestionSelect(profile, path, label, selected, options = {}) {
+  const questions = profile.questions.filter((question) => !options.type || question.type === options.type);
+  const selectedValue = questions.some((question) => question.key === selected) ? selected : (options.allowEmpty ? '' : questions[0]?.key || '');
+  return `
+    <label>${escapeHtml(label)}<select data-events-profile-field="${escapeAttr(path)}" data-events-question-select="${escapeAttr(path)}" data-events-question-select-type="${escapeAttr(options.type || '')}" data-events-question-select-empty="${options.allowEmpty ? 'true' : 'false'}" data-events-question-select-empty-label="${escapeAttr(options.emptyLabel || 'None')}">
+      ${options.allowEmpty ? `<option value="" ${selectedValue ? '' : 'selected'}>${escapeHtml(options.emptyLabel || 'None')}</option>` : ''}
+      ${questions.length
+        ? questions.map((question) => `<option value="${escapeAttr(question.key)}" ${question.key === selectedValue ? 'selected' : ''}>${escapeHtml(question.prompt || question.key)} (${escapeHtml(question.key)})</option>`).join('')
+        : `<option value="" selected>${options.type === 'datetime' ? 'Add a date/time question' : 'No questions available'}</option>`}
+    </select></label>
+  `;
+}
+
+function renderEventsTemplateBuilder(profile, path, label, template, options = {}) {
+  const variableMap = eventsTemplateVariableMap(profile);
+  const segments = parseEventsTemplateSegments(template);
+  return `
+    <div class="events-template-builder span-2" data-events-template-builder data-events-template-field="${escapeAttr(path)}" data-events-template-optional="${options.optional ? 'true' : 'false'}">
+      <div class="events-template-head">
+        <b>${escapeHtml(label)}</b>
+        <button type="button" data-events-template-text-add>Add Text</button>
+      </div>
+      <div class="events-template-palette" data-events-template-palette>
+        ${renderEventsTemplatePalette(profile)}
+      </div>
+      <div class="events-template-segments" data-events-template-segments>
+        ${segments.length ? segments.map((segment) => renderEventsTemplateSegment(segment, variableMap)).join('') : '<span class="muted" data-events-template-empty>No template parts.</span>'}
+      </div>
+      <input type="hidden" data-events-profile-field="${escapeAttr(path)}" value="${escapeAttr(template)}">
+    </div>
+  `;
+}
+
+function renderEventsTemplatePalette(profile) {
+  const variables = eventsTemplateVariables(profile);
+  return variables.map((variable) => renderEventsVariableBadge(variable)).join('');
+}
+
+function renderEventsTemplateSegment(segment, variableMap) {
+  if (segment.type === 'token') {
+    const variable = variableMap.get(segment.token);
+    return `
+      <div class="events-template-segment token ${variable ? '' : 'invalid'}" draggable="true" data-events-template-segment data-segment-type="token" data-events-template-token="${escapeAttr(segment.token)}">
+        <span class="events-template-token">${escapeHtml(`{${segment.token}}`)}</span>
+        <span class="muted">${escapeHtml(variable?.label || 'Unknown variable')}</span>
+        <button type="button" class="danger" data-events-template-segment-remove>Remove</button>
+      </div>
+    `;
+  }
+  return `
+    <div class="events-template-segment text" draggable="true" data-events-template-segment data-segment-type="text">
+      <input data-events-template-text aria-label="Template text" value="${escapeAttr(sanitizeEventsTemplateText(segment.text))}">
+      <button type="button" class="danger" data-events-template-segment-remove>Remove</button>
+    </div>
+  `;
+}
+
+function renderEventsVariableBadge(variable, extraClass = '') {
+  return `
+    <button type="button" class="events-template-token-source ${escapeAttr(extraClass)}" draggable="true" data-events-template-token-source data-events-template-token="${escapeAttr(variable.token)}" title="${escapeAttr(variable.label)}">
+      <span>${escapeHtml(`{${variable.token}}`)}</span>
+      <small>${escapeHtml(variable.label)}</small>
+    </button>
+  `;
+}
+
+function eventsTemplateVariables(profile) {
+  const questionVariables = profile.questions
+    .filter((question) => question.key)
+    .map((question) => ({ token: question.key, label: question.prompt || question.key }));
+  return [
+    ...questionVariables,
+    ...EVENTS_TEMPLATE_PROFILE_VARIABLES,
+    ...EVENTS_TEMPLATE_DATE_VARIABLES
+  ];
+}
+
+function eventsTemplateVariableMap(profile) {
+  return new Map(eventsTemplateVariables(profile).map((variable) => [variable.token, variable]));
+}
+
+function parseEventsTemplateSegments(template) {
+  const value = String(template || '');
+  const segments = [];
+  const pattern = /\{([A-Za-z][A-Za-z0-9_-]*)\}/g;
+  let cursor = 0;
+  for (const match of value.matchAll(pattern)) {
+    if (match.index > cursor) {
+      segments.push({ type: 'text', text: value.slice(cursor, match.index) });
+    }
+    segments.push({ type: 'token', token: match[1] });
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < value.length) {
+    segments.push({ type: 'text', text: value.slice(cursor) });
+  }
+  return segments.filter((segment) => segment.type === 'token' || segment.text.length > 0);
+}
+
+function sanitizeEventsTemplateText(value) {
+  return String(value || '').replace(/[{}]/g, '');
 }
 
 function renderEventsOption(option, index) {
@@ -2006,17 +2131,21 @@ function normalizeEventsProfile(profile) {
   const poll = normalizeRecord(value.poll);
   const group = normalizeRecord(value.group);
   const calendar = normalizeRecord(value.calendar);
+  const questions = Array.isArray(value.questions) && value.questions.length
+    ? normalizeEventsQuestions(value.questions)
+    : [defaultEventsQuestion()];
+  const configuredStartsAt = eventVariableKey(value.startsAtQuestionKey || 'startsAt');
+  const startsAtQuestionKey = questions.some((question) => question.key === configuredStartsAt && question.type === 'datetime')
+    ? configuredStartsAt
+    : questions.find((question) => question.type === 'datetime')?.key || configuredStartsAt;
+  const configuredLocationKey = calendar.locationQuestionKey ? eventVariableKey(calendar.locationQuestionKey) : '';
+  const locationQuestionKey = questions.some((question) => question.key === configuredLocationKey) ? configuredLocationKey : '';
   return {
     id: String(value.id || ''),
     label: String(value.label || ''),
     permission: value.permission ? String(value.permission) : '',
-    startsAtQuestionKey: String(value.startsAtQuestionKey || 'startsAt'),
-    questions: Array.isArray(value.questions) && value.questions.length ? value.questions.map((question) => ({
-      key: String(normalizeRecord(question).key || ''),
-      prompt: String(normalizeRecord(question).prompt || ''),
-      type: normalizeRecord(question).type === 'datetime' ? 'datetime' : 'text',
-      required: normalizeRecord(question).required !== false
-    })) : [defaultEventsQuestion()],
+    startsAtQuestionKey,
+    questions,
     poll: {
       titleTemplate: String(poll.titleTemplate || ''),
       allowMultipleAnswers: Boolean(poll.allowMultipleAnswers),
@@ -2033,10 +2162,46 @@ function normalizeEventsProfile(profile) {
     },
     calendar: {
       durationMinutes: Number.isFinite(Number(calendar.durationMinutes)) ? Number(calendar.durationMinutes) : 240,
-      locationQuestionKey: calendar.locationQuestionKey ? String(calendar.locationQuestionKey) : '',
+      locationQuestionKey,
       descriptionTemplate: calendar.descriptionTemplate ? String(calendar.descriptionTemplate) : ''
     }
   };
+}
+
+function normalizeEventsQuestions(questions) {
+  const used = new Set();
+  return questions.map((question, index) => {
+    const record = normalizeRecord(question);
+    const key = uniqueEventVariableKey(eventVariableKey(record.key || record.prompt || `question${index + 1}`), used);
+    return {
+      key,
+      prompt: String(record.prompt || ''),
+      type: record.type === 'datetime' ? 'datetime' : 'text',
+      required: record.required !== false
+    };
+  });
+}
+
+function eventVariableKey(value) {
+  const normalized = String(value || '')
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, '-')
+    .replace(/^[^A-Za-z]+/, '')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+  if (!normalized) return 'question';
+  return /^[A-Za-z]/.test(normalized) ? normalized : `q${normalized}`;
+}
+
+function uniqueEventVariableKey(base, used) {
+  let candidate = base || 'question';
+  let suffix = 2;
+  while (used.has(candidate)) {
+    candidate = `${base}${suffix}`;
+    suffix += 1;
+  }
+  used.add(candidate);
+  return candidate;
 }
 
 function wireOfficialEventsSettings() {
@@ -2057,14 +2222,35 @@ function wireOfficialEventsSettings() {
       await saveOfficialEventsProfiles(root);
       return;
     }
-    if (button.matches('[data-events-profile-remove], [data-events-question-remove], [data-events-option-remove]')) {
+    if (button.matches('[data-events-template-text-add]')) {
+      const builder = button.closest('[data-events-template-builder]');
+      builder?.querySelector('[data-events-template-segments]')?.insertAdjacentHTML('beforeend', renderEventsTemplateSegment({ type: 'text', text: '' }, new Map()));
+      refreshEventsTemplateBuilder(builder);
+      return;
+    }
+    if (button.matches('[data-events-template-segment-remove]')) {
+      const builder = button.closest('[data-events-template-builder]');
+      button.closest('[data-events-template-segment]')?.remove();
+      refreshEventsTemplateBuilder(builder);
+      await saveOfficialEventsProfiles(root);
+      return;
+    }
+    if (button.matches('[data-events-profile-remove], [data-events-option-remove]')) {
       button.closest('[data-events-profile], [data-events-question], [data-events-option]')?.remove();
+      await saveOfficialEventsProfiles(root);
+      return;
+    }
+    if (button.matches('[data-events-question-remove]')) {
+      const profile = button.closest('[data-events-profile]');
+      button.closest('[data-events-question]')?.remove();
+      refreshEventsProfileReferences(profile);
       await saveOfficialEventsProfiles(root);
       return;
     }
     if (button.matches('[data-events-question-add]')) {
       const profile = button.closest('[data-events-profile]');
-      profile?.querySelector('[data-events-questions]')?.insertAdjacentHTML('beforeend', renderEventsQuestion(defaultEventsQuestion(), profile.querySelectorAll('[data-events-question]').length));
+      profile?.querySelector('[data-events-questions]')?.insertAdjacentHTML('beforeend', renderEventsQuestion(defaultEventsQuestion(profile), profile.querySelectorAll('[data-events-question]').length));
+      refreshEventsProfileReferences(profile);
       await saveOfficialEventsProfiles(root);
       return;
     }
@@ -2074,13 +2260,86 @@ function wireOfficialEventsSettings() {
       await saveOfficialEventsProfiles(root);
     }
   });
+  root.addEventListener('input', (event) => {
+    if (event.target.matches('[data-events-template-text]')) {
+      const sanitized = sanitizeEventsTemplateText(event.target.value);
+      if (sanitized !== event.target.value) {
+        event.target.value = sanitized;
+      }
+      refreshEventsTemplateBuilder(event.target.closest('[data-events-template-builder]'));
+    }
+  });
   root.addEventListener('change', (event) => {
     if (event.target.closest('[data-events-profile]') && event.target.matches('input[type="checkbox"], select')) {
+      if (event.target.matches('[data-events-question-field="type"]')) {
+        refreshEventsProfileReferences(event.target.closest('[data-events-profile]'));
+      }
       void saveOfficialEventsProfiles(root);
     }
   });
   root.addEventListener('focusout', (event) => {
     if (event.target.closest('[data-events-profile]') && event.target.matches('input:not([type="checkbox"])')) {
+      if (event.target.matches('[data-events-question-field="prompt"]')) {
+        refreshEventsProfileReferences(event.target.closest('[data-events-profile]'));
+      }
+      if (event.target.matches('[data-events-template-text]')) {
+        refreshEventsTemplateBuilder(event.target.closest('[data-events-template-builder]'));
+      }
+      void saveOfficialEventsProfiles(root);
+    }
+  });
+  root.addEventListener('dragstart', (event) => {
+    const sourceToken = event.target.closest('[data-events-template-token-source]');
+    if (sourceToken) {
+      if (!event.dataTransfer) return;
+      event.dataTransfer.effectAllowed = 'copy';
+      event.dataTransfer.setData('application/x-events-token', sourceToken.dataset.eventsTemplateToken || '');
+      return;
+    }
+    const segment = event.target.closest('[data-events-template-segment]');
+    if (segment) {
+      if (!event.dataTransfer) return;
+      root._eventsDraggedTemplateSegment = segment;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-events-segment', 'move');
+    }
+  });
+  root.addEventListener('dragend', () => {
+    delete root._eventsDraggedTemplateSegment;
+    root.querySelectorAll('.drag-over').forEach((node) => node.classList.remove('drag-over'));
+  });
+  root.addEventListener('dragover', (event) => {
+    const builder = event.target.closest('[data-events-template-builder]');
+    if (!builder) return;
+    const types = Array.from(event.dataTransfer?.types || []);
+    if (!types.includes('application/x-events-token') && !types.includes('application/x-events-segment')) return;
+    event.preventDefault();
+    const target = event.target.closest('[data-events-template-segment], [data-events-template-segments]');
+    root.querySelectorAll('.drag-over').forEach((node) => node.classList.remove('drag-over'));
+    target?.classList.add('drag-over');
+  });
+  root.addEventListener('drop', (event) => {
+    const builder = event.target.closest('[data-events-template-builder]');
+    if (!builder) return;
+    const segments = builder.querySelector('[data-events-template-segments]');
+    if (!segments) return;
+    event.preventDefault();
+    const targetSegment = event.target.closest('[data-events-template-segment]');
+    const token = event.dataTransfer?.getData('application/x-events-token') || '';
+    if (token) {
+      const profile = builder.closest('[data-events-profile]');
+      const variableMap = eventsTemplateVariableMap(readOfficialEventsProfile(profile));
+      if (!variableMap.has(token)) return;
+      const html = renderEventsTemplateSegment({ type: 'token', token }, variableMap);
+      targetSegment ? targetSegment.insertAdjacentHTML('beforebegin', html) : segments.insertAdjacentHTML('beforeend', html);
+      refreshEventsTemplateBuilder(builder);
+      void saveOfficialEventsProfiles(root);
+      return;
+    }
+    const dragged = root._eventsDraggedTemplateSegment;
+    if (dragged && dragged.closest('[data-events-template-builder]') === builder && dragged !== targetSegment) {
+      targetSegment ? segments.insertBefore(dragged, targetSegment) : segments.append(dragged);
+      refreshEventsTemplateBuilder(builder);
       void saveOfficialEventsProfiles(root);
     }
   });
@@ -2126,45 +2385,123 @@ async function saveOfficialEventsProfiles(root) {
 }
 
 function readOfficialEventsProfiles(root) {
-  return [...root.querySelectorAll('[data-events-profile]')].map((profile) => {
-    const field = (name) => profile.querySelector(`[data-events-profile-field="${name}"]`);
-    const text = (name) => field(name)?.value?.trim() || '';
-    const number = (name, fallback) => {
-      const value = Number(field(name)?.value);
-      return Number.isFinite(value) ? value : fallback;
-    };
-    return stripEmpty({
-      id: text('id'),
-      label: text('label'),
-      permission: text('permission'),
-      startsAtQuestionKey: text('startsAtQuestionKey') || 'startsAt',
-      questions: [...profile.querySelectorAll('[data-events-question]')].map((row) => ({
-        key: row.querySelector('[data-events-question-field="key"]')?.value?.trim() || '',
-        prompt: row.querySelector('[data-events-question-field="prompt"]')?.value?.trim() || '',
-        type: row.querySelector('[data-events-question-field="type"]')?.value || 'text',
-        required: Boolean(row.querySelector('[data-events-question-field="required"]')?.checked)
+  root.querySelectorAll('[data-events-template-builder]').forEach((builder) => refreshEventsTemplateBuilder(builder));
+  return [...root.querySelectorAll('[data-events-profile]')].map((profile) => readOfficialEventsProfile(profile));
+}
+
+function readOfficialEventsProfile(profile) {
+  if (!profile) return defaultEventsProfile();
+  profile.querySelectorAll('[data-events-template-builder]').forEach((builder) => refreshEventsTemplateBuilder(builder));
+  const field = (name) => profile.querySelector(`[data-events-profile-field="${name}"]`);
+  const text = (name) => field(name)?.value?.trim() || '';
+  const number = (name, fallback) => {
+    const value = Number(field(name)?.value);
+    return Number.isFinite(value) ? value : fallback;
+  };
+  return stripEmpty({
+    id: text('id'),
+    label: text('label'),
+    permission: text('permission'),
+    startsAtQuestionKey: text('startsAtQuestionKey') || 'startsAt',
+    questions: [...profile.querySelectorAll('[data-events-question]')].map((row) => ({
+      key: row.querySelector('[data-events-question-field="key"]')?.value?.trim() || '',
+      prompt: row.querySelector('[data-events-question-field="prompt"]')?.value?.trim() || '',
+      type: row.querySelector('[data-events-question-field="type"]')?.value || 'text',
+      required: Boolean(row.querySelector('[data-events-question-field="required"]')?.checked)
+    })),
+    poll: {
+      titleTemplate: text('poll.titleTemplate'),
+      options: [...profile.querySelectorAll('[data-events-option]')].map((row) => ({
+        id: row.querySelector('[data-events-option-field="id"]')?.value?.trim() || '',
+        label: row.querySelector('[data-events-option-field="label"]')?.value?.trim() || '',
+        countsAsAttendee: Boolean(row.querySelector('[data-events-option-field="countsAsAttendee"]')?.checked)
       })),
-      poll: {
-        titleTemplate: text('poll.titleTemplate'),
-        options: [...profile.querySelectorAll('[data-events-option]')].map((row) => ({
-          id: row.querySelector('[data-events-option-field="id"]')?.value?.trim() || '',
-          label: row.querySelector('[data-events-option-field="label"]')?.value?.trim() || '',
-          countsAsAttendee: Boolean(row.querySelector('[data-events-option-field="countsAsAttendee"]')?.checked)
-        })),
-        allowMultipleAnswers: Boolean(field('poll.allowMultipleAnswers')?.checked),
-        closeOffsetHoursBeforeStart: number('poll.closeOffsetHoursBeforeStart', 8)
-      },
-      group: {
-        titleTemplate: text('group.titleTemplate'),
-        cleanupOffsetHoursAfterStart: number('group.cleanupOffsetHoursAfterStart', 48)
-      },
-      calendar: stripEmpty({
-        durationMinutes: number('calendar.durationMinutes', 240),
-        locationQuestionKey: text('calendar.locationQuestionKey'),
-        descriptionTemplate: text('calendar.descriptionTemplate')
-      })
-    });
+      allowMultipleAnswers: Boolean(field('poll.allowMultipleAnswers')?.checked),
+      closeOffsetHoursBeforeStart: number('poll.closeOffsetHoursBeforeStart', 8)
+    },
+    group: {
+      titleTemplate: text('group.titleTemplate'),
+      cleanupOffsetHoursAfterStart: number('group.cleanupOffsetHoursAfterStart', 48)
+    },
+    calendar: stripEmpty({
+      durationMinutes: number('calendar.durationMinutes', 240),
+      locationQuestionKey: text('calendar.locationQuestionKey'),
+      descriptionTemplate: text('calendar.descriptionTemplate')
+    })
   });
+}
+
+function refreshEventsProfileReferences(profile) {
+  if (!profile) return;
+  const normalized = normalizeEventsProfile(readOfficialEventsProfile(profile));
+  const rows = [...profile.querySelectorAll('[data-events-question]')];
+  rows.forEach((row, index) => {
+    const question = normalized.questions[index];
+    if (!question) return;
+    const holder = row.querySelector('.events-question-variable');
+    if (holder) {
+      holder.innerHTML = `
+        <span class="muted">Variable</span>
+        ${renderEventsVariableBadge({ token: question.key, label: question.prompt || question.key }, 'events-question-token')}
+        <input type="hidden" data-events-question-field="key" data-events-question-key value="${escapeAttr(question.key)}">
+      `;
+    }
+  });
+  [...profile.querySelectorAll('[data-events-question-select]')].forEach((select) => {
+    const path = select.dataset.eventsQuestionSelect || '';
+    const label = select.closest('label');
+    if (!label) return;
+    if (path === 'startsAtQuestionKey') {
+      label.outerHTML = renderEventsQuestionSelect(normalized, path, 'Start time question', normalized.startsAtQuestionKey, { type: 'datetime' });
+    }
+    if (path === 'calendar.locationQuestionKey') {
+      label.outerHTML = renderEventsQuestionSelect(normalized, path, 'Calendar location question', normalized.calendar.locationQuestionKey, { allowEmpty: true, emptyLabel: 'No calendar location' });
+    }
+  });
+  const variableMap = eventsTemplateVariableMap(normalized);
+  profile.querySelectorAll('[data-events-template-builder]').forEach((builder) => {
+    const palette = builder.querySelector('[data-events-template-palette]');
+    if (palette) palette.innerHTML = renderEventsTemplatePalette(normalized);
+    builder.querySelectorAll('[data-events-template-segment][data-segment-type="token"]').forEach((segment) => {
+      const token = segment.dataset.eventsTemplateToken || '';
+      const variable = variableMap.get(token);
+      if (!variable) {
+        segment.remove();
+        return;
+      }
+      segment.classList.remove('invalid');
+      const label = segment.querySelector('.muted');
+      if (label) label.textContent = variable.label;
+    });
+    refreshEventsTemplateBuilder(builder);
+  });
+}
+
+function refreshEventsTemplateBuilder(builder) {
+  if (!builder) return;
+  const segments = builder.querySelector('[data-events-template-segments]');
+  const empty = segments?.querySelector('[data-events-template-empty]');
+  if (empty && segments.querySelector('[data-events-template-segment]')) {
+    empty.remove();
+  }
+  if (segments && !segments.querySelector('[data-events-template-segment]') && !segments.querySelector('[data-events-template-empty]')) {
+    segments.innerHTML = '<span class="muted" data-events-template-empty>No template parts.</span>';
+  }
+  const field = builder.dataset.eventsTemplateField;
+  const input = field ? builder.querySelector(`[data-events-profile-field="${field}"]`) : null;
+  if (input) {
+    input.value = serializeEventsTemplateBuilder(builder);
+  }
+}
+
+function serializeEventsTemplateBuilder(builder) {
+  return [...builder.querySelectorAll('[data-events-template-segment]')].map((segment) => {
+    if (segment.dataset.segmentType === 'token') {
+      const token = segment.dataset.eventsTemplateToken || '';
+      return token ? `{${token}}` : '';
+    }
+    return sanitizeEventsTemplateText(segment.querySelector('[data-events-template-text]')?.value || '');
+  }).join('').trim();
 }
 
 function setOfficialEventsStatus(root, message, kind = '') {
@@ -2204,12 +2541,22 @@ function defaultEventsProfile() {
   };
 }
 
-function defaultEventsQuestion() {
+function defaultEventsQuestion(profile) {
+  if (profile) {
+    return { key: nextEventsQuestionKey(profile), prompt: 'Question', type: 'text', required: true };
+  }
   return { key: 'startsAt', prompt: 'When', type: 'datetime', required: true };
 }
 
 function defaultEventsOption() {
   return { id: 'going', label: "I'm going", countsAsAttendee: true };
+}
+
+function nextEventsQuestionKey(profile) {
+  const used = new Set([...profile.querySelectorAll('[data-events-question-field="key"]')]
+    .map((input) => input.value?.trim())
+    .filter(Boolean));
+  return uniqueEventVariableKey(`question${used.size + 1}`, used);
 }
 
 function stripEmpty(value) {
