@@ -5,6 +5,10 @@ import {
   formatEventDateTime,
   parseEventDateTimeInput
 } from '../../../../src/plugins/official/events/datetime';
+import {
+  isNaturalDateParserReadyForLocale,
+  readyNaturalDateParserForLocale
+} from '../../../../src/platform/naturalDate/chronoLocale';
 
 const now = new Date('2026-06-27T21:20:00.000Z');
 const base = {
@@ -67,6 +71,19 @@ describe('official.events datetime parsing', () => {
     expect(parseEventDateTimeInput('daqui a 3 dias', { ...base, locale: 'pt-PT' })).toMatchObject({
       status: 'missing_time',
       promptDate: 'Tuesday, 30-06-26'
+    });
+  });
+
+  it('can ready the natural-date parser for a locale before parsing user input', () => {
+    expect(readyNaturalDateParserForLocale('pt-PT')).toMatchObject({
+      ready: true,
+      locale: 'pt-PT',
+      language: 'pt'
+    });
+    expect(isNaturalDateParserReadyForLocale('pt-PT')).toBe(true);
+    expect(readyNaturalDateParserForLocale('ko')).toMatchObject({
+      ready: false,
+      reason: 'unsupported_locale'
     });
   });
 

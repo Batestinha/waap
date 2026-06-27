@@ -1,5 +1,5 @@
-import * as chrono from 'chrono-node';
 import type { ParsedResult } from 'chrono-node';
+import { chronoParserForLocale } from '../../../platform/naturalDate/chronoLocale';
 
 const MAX_FUTURE_YEARS = 2;
 const STRICT_LOCAL_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/;
@@ -57,8 +57,6 @@ export interface EventDateDraft {
   day: number;
   promptDate: string;
 }
-
-type ChronoParser = typeof chrono.en.casual;
 
 export function parseEventDateTime(input: string, options: EventDateTimeParseOptions): Date | undefined {
   const result = parseEventDateTimeInput(input, options);
@@ -424,46 +422,6 @@ function missingTimeResult(raw: string, date: EventDateParts, timezone: string):
 function dateOnlyLabel(date: Date, timezone: string): string {
   const tokens = eventDateTemplateTokens(date, timezone);
   return `${tokens.weekday}, ${tokens.dd}-${tokens.mm}-${tokens.yy}`;
-}
-
-function chronoParserForLocale(locale: string): ChronoParser | undefined {
-  const language = localeLanguage(locale);
-  const normalized = locale.toLowerCase();
-  switch (language) {
-    case 'de':
-      return chrono.de.casual;
-    case 'en':
-      return normalized === 'en-gb' ? chrono.en.GB : chrono.en.casual;
-    case 'es':
-      return chrono.es.casual;
-    case 'fi':
-      return chrono.fi.casual;
-    case 'fr':
-      return chrono.fr.casual;
-    case 'it':
-      return chrono.it.casual;
-    case 'ja':
-      return chrono.ja.casual;
-    case 'nl':
-      return chrono.nl.casual;
-    case 'pt':
-      return chrono.pt.casual;
-    case 'ru':
-      return chrono.ru.casual;
-    case 'sv':
-      return chrono.sv.casual;
-    case 'uk':
-      return chrono.uk.casual;
-    case 'vi':
-      return chrono.vi.casual;
-    case 'zh':
-      if (normalized.includes('hant') || normalized.includes('tw') || normalized.includes('hk')) {
-        return chrono.zh.hant.casual;
-      }
-      return chrono.zh.hans.casual;
-    default:
-      return undefined;
-  }
 }
 
 function normalizeNaturalInputForLocale(input: string, locale: string): string {

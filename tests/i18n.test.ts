@@ -5,6 +5,7 @@ import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { I18nService } from '../src/platform/i18n';
 import type { LocalePreferenceSubjectKind } from '../src/platform/i18n';
+import { isNaturalDateParserReadyForLocale } from '../src/platform/naturalDate/chronoLocale';
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('I18nService', () => {
@@ -94,6 +95,18 @@ describe('I18nService', () => {
     });
     expect(i18n.translate(resolved.locale, 'core.router.unknownCommand', {}, resolved.languagePackScopes))
       .toBe('Comando desconhecido.');
+  });
+
+  it('readies the natural-date parser after a scope locale preference changes', async () => {
+    const db = createI18nDb();
+    const i18n = new I18nService({ db });
+    i18n.registerCatalog('de', 'core', {
+      'router.unknownCommand': 'Unbekannter Befehl.'
+    });
+
+    await i18n.setLocalePreference('SCOPE', 'scope-1', 'de');
+
+    expect(isNaturalDateParserReadyForLocale('de')).toBe(true);
   });
 
   it('ignores identity language packs and preferences in groups', async () => {

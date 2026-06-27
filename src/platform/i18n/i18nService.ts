@@ -5,6 +5,7 @@ import { IdentityRepository } from '../governance/owners/identityRepository';
 import { CORE_EN_MESSAGES, CORE_MESSAGE_NAMESPACE } from './defaultCatalog';
 import { localeFallbacks, normalizeLocale } from './locale';
 import { readLanguagePackDirectory } from './languagePackLoader';
+import { readyNaturalDateParserForLocale } from '../naturalDate/chronoLocale';
 import {
   languagePackCatalogsSchema,
   languagePackManifestSchema
@@ -477,33 +478,34 @@ export class I18nService {
         locale: normalizedLocale
       }
     });
+    readyNaturalDateParserForLocale(normalizedLocale);
   }
 
   async resolveLocale(input: LocaleResolutionContext): Promise<ResolvedLocale> {
     const languagePackScopes = this.languagePackScopesForContext(input);
     if (!this.options.db) {
-      return { locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes };
+      return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
     }
 
     const candidates = await this.preferenceCandidates(input);
     for (const candidate of candidates) {
       if (this.hasLocale(candidate.locale, languagePackScopes)) {
-        return {
+        return this.readyResolvedLocale({
           locale: candidate.locale,
           source: candidate.subjectKind,
           subjectId: candidate.subjectId,
           languagePackScopes
-        };
+        });
       }
     }
 
-    return { locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes };
+    return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
   }
 
   async resolveIdentityLocale(wid: string): Promise<ResolvedLocale> {
     const languagePackScopes = this.scopeCandidatesForSubject('IDENTITY', wid);
     if (!this.options.db) {
-      return { locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes };
+      return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
     }
 
     const identityPreference = await this.options.db.localePreference.findUnique({
@@ -516,12 +518,12 @@ export class I18nService {
       }
     });
     if (identityPreference && this.hasLocale(identityPreference.locale, languagePackScopes)) {
-      return {
+      return this.readyResolvedLocale({
         locale: normalizeLocale(identityPreference.locale),
         source: 'IDENTITY',
         subjectId: wid,
         languagePackScopes
-      };
+      });
     }
 
     const globalPreference = await this.options.db.localePreference.findUnique({
@@ -534,15 +536,15 @@ export class I18nService {
       }
     });
     if (globalPreference && this.hasLocale(globalPreference.locale, languagePackScopes)) {
-      return {
+      return this.readyResolvedLocale({
         locale: normalizeLocale(globalPreference.locale),
         source: 'GLOBAL',
         subjectId: 'global',
         languagePackScopes
-      };
+      });
     }
 
-    return { locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes };
+    return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
   }
 
   async translatorForIdentity(wid: string): Promise<TranslateFn> {
@@ -687,6 +689,11 @@ export class I18nService {
       }
     });
     return installed.length > 0;
+  }
+
+  private readyResolvedLocale(locale: ResolvedLocale): ResolvedLocale {
+    readyNaturalDateParserForLocale(locale.locale);
+    return locale;
   }
 
   private async recordLifecycleAudit(input: {
