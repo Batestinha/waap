@@ -398,6 +398,7 @@ describe('PluginManager', () => {
       [
         'example.plugin@0.1.0',
         'enabled=true',
+        'databases=none',
         'directConfig={}',
         'effectiveConfig={"defaultCloseMinutes":45}',
         'inheritance=global -> group'

@@ -1,4 +1,8 @@
 import {
+  rm,
+  stat
+} from 'node:fs/promises';
+import {
   PluginInstallationStatus,
   PluginMigrationStatus,
   type PluginInstallation,
@@ -44,13 +48,19 @@ import {
   type PreparedPluginPackage
 } from './pluginPackageSource';
 import { PrismaPluginDataStore } from './pluginDataStore';
-import { createPluginDatabaseRegistry, migratePluginDatabases } from '../runtime/pluginDatabase';
+import {
+  createPluginDatabaseRegistry,
+  migratePluginDatabases,
+  pluginDatabaseFilePath,
+  pluginDatabaseFilePaths
+} from '../runtime/pluginDatabase';
 import {
   isTrustLevelLoadable,
   parseTrustedPublicKeys,
   type PluginLoadPolicy
 } from './pluginTrust';
 import { resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import type { PluginDatabaseManifest } from '../manifest';
 
 type ScopeConfigEntry = {
   scopeId: string;
@@ -117,7 +127,19 @@ export type PluginRemoveResult =
   | { kind: 'not-installed'; pluginId: string }
   | { kind: 'enabled'; pluginId: string; enabledScopes: string[] }
   | { kind: 'required-by'; pluginId: string; dependents: string[] }
-  | { kind: 'removed'; pluginId: string; disabledPlugins: string[] };
+  | { kind: 'removed'; pluginId: string; disabledPlugins: string[]; purgedDatabaseFiles: number; purgedDatabaseBytes: number };
+
+export interface PluginDatabaseFileSummary {
+  name: string;
+  engine: 'sqlite';
+  scope: 'botProfile';
+  migrations: string;
+  path: string;
+  exists: boolean;
+  sizeBytes: number;
+  sidecarBytes: number;
+  totalBytes: number;
+}
 
 export type PluginVerifyResult =
   | { kind: 'not-installed'; pluginId: string }
@@ -318,7 +340,11 @@ export class PluginManager {
     return this.installFromRegistry(pluginId, version, actorWid, []);
   }
 
-  async remove(pluginId: string, input: { force?: boolean | undefined; actorWid?: string | undefined } = {}): Promise<PluginRemoveResult> {
+  async remove(pluginId: string, input: {
+    force?: boolean | undefined;
+    purgeData?: boolean | undefined;
+    actorWid?: string | undefined;
+  } = {}): Promise<PluginRemoveResult> {
     const installation = await this.activeInstallation(pluginId);
     if (!installation) {
       return { kind: 'not-installed', pluginId };
@@ -345,12 +371,29 @@ export class PluginManager {
         removedAt: new Date()
       }
     });
+    const purge = input.purgeData
+      ? await this.purgeDatabaseFiles(pluginId, this.databaseDeclarationsFor(pluginId, installation))
+      : { filesRemoved: 0, bytesRemoved: 0 };
     await this.recordLifecycleAudit({
       actorWid: input.actorWid,
       action: 'plugin.removed',
-      targetJson: { pluginId, version: installation.version, force: input.force ?? false, disabledPlugins }
+      targetJson: {
+        pluginId,
+        version: installation.version,
+        force: input.force ?? false,
+        purgeData: input.purgeData ?? false,
+        disabledPlugins,
+        purgedDatabaseFiles: purge.filesRemoved,
+        purgedDatabaseBytes: purge.bytesRemoved
+      }
     });
-    return { kind: 'removed', pluginId, disabledPlugins: input.force ? disabledPlugins : [] };
+    return {
+      kind: 'removed',
+      pluginId,
+      disabledPlugins: input.force ? disabledPlugins : [],
+      purgedDatabaseFiles: purge.filesRemoved,
+      purgedDatabaseBytes: purge.bytesRemoved
+    };
   }
 
   async verify(pluginId: string, actorWid?: string | undefined): Promise<PluginVerifyResult> {
@@ -407,6 +450,33 @@ export class PluginManager {
       orderBy: [{ pluginId: 'asc' }]
     });
     return { pluginIds: installed.map((installation) => installation.pluginId) };
+  }
+
+  async pluginDatabaseSummaries(pluginId: string): Promise<PluginDatabaseFileSummary[]> {
+    const installation = await this.activeInstallation(pluginId);
+    const declarations = this.databaseDeclarationsFor(pluginId, installation);
+    const summaries: PluginDatabaseFileSummary[] = [];
+    for (const declaration of declarations) {
+      const filePath = pluginDatabaseFilePath(this.pluginDatabaseDir, this.botProfileId, pluginId, declaration);
+      const fileStats = await Promise.all(
+        pluginDatabaseFilePaths(this.pluginDatabaseDir, this.botProfileId, pluginId, declaration).map(fileSummary)
+      );
+      const [main, ...sidecars] = fileStats;
+      const sidecarBytes = sidecars.reduce((sum, entry) => sum + entry.sizeBytes, 0);
+      const totalBytes = fileStats.reduce((sum, entry) => sum + entry.sizeBytes, 0);
+      summaries.push({
+        name: declaration.name,
+        engine: declaration.engine,
+        scope: declaration.scope,
+        migrations: declaration.migrations,
+        path: filePath,
+        exists: Boolean(main?.exists || sidecars.some((entry) => entry.exists)),
+        sizeBytes: main?.sizeBytes ?? 0,
+        sidecarBytes,
+        totalBytes
+      });
+    }
+    return summaries;
   }
 
   async setEnabled(pluginId: string, scopeId: string, enabled: boolean): Promise<void> {
@@ -718,11 +788,12 @@ export class PluginManager {
     if (!manifest && !installation) {
       return `Unknown plugin: ${pluginId}`;
     }
-    const [instance, enabled] = await Promise.all([
+    const [instance, enabled, databaseSummaries] = await Promise.all([
       this.db.pluginInstance.findUnique({
         where: { pluginId_scopeId: { pluginId, scopeId } }
       }),
-      this.isEnabled(pluginId, scopeId)
+      this.isEnabled(pluginId, scopeId),
+      this.pluginDatabaseSummaries(pluginId)
     ]);
     const effective = manifest
       ? await this.resolveConfig(pluginId, scopeId)
@@ -741,6 +812,7 @@ export class PluginManager {
           ]
         : []),
       `enabled=${enabled}`,
+      `databases=${formatDatabaseSummaries(databaseSummaries)}`,
       `directConfig=${JSON.stringify(redactSensitiveConfig(asConfigRecord(instance?.configJson)))}`,
       `effectiveConfig=${JSON.stringify(redactSensitiveConfig(effective.config))}`,
       `inheritance=${effective.sources.map((source) => source.scopeId).join(' -> ') || 'none'}`
@@ -1131,6 +1203,40 @@ export class PluginManager {
       }
     }
     return byId;
+  }
+
+  private databaseDeclarationsFor(pluginId: string, installation?: PluginInstallation | undefined): PluginDatabaseManifest[] {
+    const manifest = this.getManifest(pluginId);
+    if (manifest) {
+      return manifest.databases ?? [];
+    }
+    if (installation) {
+      const packageManifest = pluginPackageManifestSchema.safeParse(installation.packageManifestJson);
+      if (packageManifest.success) {
+        return packageManifest.data.databases;
+      }
+    }
+    return [];
+  }
+
+  private async purgeDatabaseFiles(
+    pluginId: string,
+    declarations: readonly PluginDatabaseManifest[]
+  ): Promise<{ filesRemoved: number; bytesRemoved: number }> {
+    let filesRemoved = 0;
+    let bytesRemoved = 0;
+    for (const declaration of declarations) {
+      for (const filePath of pluginDatabaseFilePaths(this.pluginDatabaseDir, this.botProfileId, pluginId, declaration)) {
+        const details = await fileSummary(filePath);
+        if (!details.exists) {
+          continue;
+        }
+        await rm(filePath, { force: true });
+        filesRemoved += 1;
+        bytesRemoved += details.sizeBytes;
+      }
+    }
+    return { filesRemoved, bytesRemoved };
   }
 
   private async activeInstallation(pluginId: string): Promise<PluginInstallation | undefined> {
@@ -1610,6 +1716,34 @@ function asConfigRecord(value: unknown): Record<string, unknown> {
     return {};
   }
   return value as Record<string, unknown>;
+}
+
+async function fileSummary(filePath: string): Promise<{ exists: boolean; sizeBytes: number }> {
+  try {
+    const details = await stat(filePath);
+    return { exists: true, sizeBytes: details.size };
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      return { exists: false, sizeBytes: 0 };
+    }
+    throw error;
+  }
+}
+
+function formatDatabaseSummaries(summaries: PluginDatabaseFileSummary[]): string {
+  if (summaries.length === 0) {
+    return 'none';
+  }
+  return summaries.map((summary) => [
+    `${summary.name}:${summary.engine}`,
+    `exists=${summary.exists}`,
+    `bytes=${summary.totalBytes}`,
+    `path=${summary.path}`
+  ].join(':')).join(',');
+}
+
+function isMissingFileError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
 }
 
 function parseInstallSource(sourceKind: string, sourceUri: string): PluginInstallSource {

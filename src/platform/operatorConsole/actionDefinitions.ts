@@ -581,7 +581,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     ['plugin.install', '/plugin install', 'Install a plugin package.', 'plugin.install'],
     ['plugin.installSource', '/plugin install-source', 'Install a plugin from an explicit source.', 'plugin.install'],
     ['plugin.update', '/plugin update', 'Update a plugin package.', 'plugin.update'],
-    ['plugin.remove', '/plugin remove', 'Remove a plugin package.', 'plugin.remove'],
+    ['plugin.remove', '/plugin remove', 'Remove a plugin package; purge plugin data only when explicitly requested.', 'plugin.remove'],
     ['plugin.enable', '/plugin enable', 'Enable a plugin for a scope.', 'plugin.enable'],
     ['plugin.disable', '/plugin disable', 'Disable a plugin for a scope.', 'plugin.enable'],
     ['plugin.config', '/plugin config', 'Configure a plugin for a scope.', 'plugin.configure'],

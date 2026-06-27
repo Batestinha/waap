@@ -39,7 +39,10 @@ describe('plugin lifecycle commands', () => {
       response: { kind: 'text', text: 'Updated vendor.plugin@1.0.0 from ARCHIVE with trust VERIFIED. Existing scope config was preserved.' }
     });
     await expect(route(router, '/plugin remove vendor.plugin')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Removed plugin vendor.plugin. Disabled plugins: none. Scope config was preserved.' }
+      response: { kind: 'text', text: 'Removed plugin vendor.plugin. Disabled plugins: none. Scope config was preserved. Purged database files: 0 (0 bytes).' }
+    });
+    await expect(route(router, '/plugin remove vendor.plugin force purge-data')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'Removed plugin vendor.plugin. Disabled plugins: none. Scope config was preserved. Purged database files: 0 (0 bytes).' }
     });
     await expect(route(router, '/plugin verify vendor.plugin')).resolves.toMatchObject({
       response: { kind: 'text', text: 'Verified vendor.plugin. checksum=abc trust=VERIFIED.' }
@@ -57,7 +60,8 @@ describe('plugin lifecycle commands', () => {
     expect(plugins.install).toHaveBeenCalledWith('vendor.plugin', '1.0.0', 'admin@c.us');
     expect(plugins.installSource).toHaveBeenCalledWith('directory', '/tmp/vendor', 'LOCAL_DEV', 'admin@c.us');
     expect(plugins.update).toHaveBeenCalledWith('vendor.plugin', undefined, 'admin@c.us');
-    expect(plugins.remove).toHaveBeenCalledWith('vendor.plugin', { force: false, actorWid: 'admin@c.us' });
+    expect(plugins.remove).toHaveBeenCalledWith('vendor.plugin', { force: false, purgeData: false, actorWid: 'admin@c.us' });
+    expect(plugins.remove).toHaveBeenCalledWith('vendor.plugin', { force: true, purgeData: true, actorWid: 'admin@c.us' });
     expect(plugins.verify).toHaveBeenCalledWith('vendor.plugin', 'admin@c.us');
     expect(plugins.trust).toHaveBeenCalledWith('vendor.plugin', 'UNSAFE', 'admin@c.us');
     expect(plugins.reload).toHaveBeenCalledWith(undefined);
@@ -71,7 +75,13 @@ function lifecyclePlugins(overrides: Record<string, unknown> = {}) {
     install: vi.fn(async () => summary('ARCHIVE', 'VERIFIED')),
     installSource: vi.fn(async () => summary('DIRECTORY', 'LOCAL_DEV')),
     update: vi.fn(async () => summary('ARCHIVE', 'VERIFIED')),
-    remove: vi.fn(async () => ({ kind: 'removed', pluginId: 'vendor.plugin', disabledPlugins: [] })),
+    remove: vi.fn(async () => ({
+      kind: 'removed',
+      pluginId: 'vendor.plugin',
+      disabledPlugins: [],
+      purgedDatabaseFiles: 0,
+      purgedDatabaseBytes: 0
+    })),
     verify: vi.fn(async () => ({ kind: 'verified', pluginId: 'vendor.plugin', checksumSha256: 'abc', trustLevel: 'VERIFIED' })),
     trust: vi.fn(async () => ({ kind: 'updated', pluginId: 'vendor.plugin', trustLevel: 'UNSAFE' })),
     reload: vi.fn(async () => ({ pluginIds: ['vendor.plugin'] })),

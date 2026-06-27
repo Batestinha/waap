@@ -62,6 +62,7 @@ type RawStatementSync = {
 type DatabaseSyncConstructor = new (location: string) => RawDatabaseSync;
 
 const MIGRATION_TABLE = '_plugin_database_migrations';
+let cachedSqliteConstructor: DatabaseSyncConstructor | undefined;
 
 export function createPluginDatabaseRegistry(options: PluginDatabaseRegistryOptions): PluginDatabaseRegistry {
   return new SqlitePluginDatabaseRegistry(options);
@@ -76,6 +77,33 @@ export async function migratePluginDatabases(options: PluginDatabaseMigrationOpt
   } finally {
     registry.closeAll();
   }
+}
+
+export function pluginDatabaseDirectory(rootDir: string, botProfileId: string, pluginId: string): string {
+  return path.join(
+    path.resolve(rootDir),
+    sanitizePathSegment(botProfileId),
+    sanitizePathSegment(pluginId)
+  );
+}
+
+export function pluginDatabaseFilePath(
+  rootDir: string,
+  botProfileId: string,
+  pluginId: string,
+  declaration: PluginDatabaseManifest
+): string {
+  return path.join(pluginDatabaseDirectory(rootDir, botProfileId, pluginId), `${sanitizePathSegment(declaration.name)}.sqlite`);
+}
+
+export function pluginDatabaseFilePaths(
+  rootDir: string,
+  botProfileId: string,
+  pluginId: string,
+  declaration: PluginDatabaseManifest
+): string[] {
+  const filePath = pluginDatabaseFilePath(rootDir, botProfileId, pluginId, declaration);
+  return [filePath, `${filePath}-wal`, `${filePath}-shm`];
 }
 
 class SqlitePluginDatabaseRegistry implements PluginDatabaseRegistry {
@@ -95,7 +123,7 @@ class SqlitePluginDatabaseRegistry implements PluginDatabaseRegistry {
     if (existing) {
       return existing;
     }
-    const filePath = databaseFilePath(this.options.rootDir, this.options.botProfileId, this.options.pluginId, declaration);
+    const filePath = ensureDatabaseFilePath(this.options.rootDir, this.options.botProfileId, this.options.pluginId, declaration);
     const database = new NodeSqlitePluginDatabase(name, filePath);
     this.opened.set(name, database);
     return database;
@@ -116,8 +144,7 @@ class NodeSqlitePluginDatabase implements PluginDatabase {
     readonly name: string,
     readonly filePath: string
   ) {
-    const { DatabaseSync } = require('node:sqlite') as { DatabaseSync: DatabaseSyncConstructor };
-    this.raw = new DatabaseSync(filePath);
+    this.raw = new (loadDatabaseSync())(filePath);
     this.exec('PRAGMA foreign_keys = ON;');
     this.exec('PRAGMA busy_timeout = 5000;');
     this.exec('PRAGMA journal_mode = WAL;');
@@ -171,6 +198,23 @@ class NodeSqlitePluginDatabase implements PluginDatabase {
   }
 }
 
+function loadDatabaseSync(): DatabaseSyncConstructor {
+  if (cachedSqliteConstructor) {
+    return cachedSqliteConstructor;
+  }
+  try {
+    const moduleValue = require('node:sqlite') as { DatabaseSync?: DatabaseSyncConstructor | undefined };
+    if (!moduleValue.DatabaseSync) {
+      throw new Error('DatabaseSync export is missing.');
+    }
+    cachedSqliteConstructor = moduleValue.DatabaseSync;
+    return cachedSqliteConstructor;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Plugin SQLite databases require Node's node:sqlite DatabaseSync API. ${reason}`);
+  }
+}
+
 async function migrateDatabase(
   database: PluginDatabase,
   declaration: PluginDatabaseManifest,
@@ -206,16 +250,15 @@ async function migrateDatabase(
   }
 }
 
-function databaseFilePath(
+function ensureDatabaseFilePath(
   rootDir: string,
   botProfileId: string,
   pluginId: string,
   declaration: PluginDatabaseManifest
 ): string {
-  const root = path.resolve(rootDir);
-  const databaseDir = path.join(root, sanitizePathSegment(botProfileId), sanitizePathSegment(pluginId));
+  const databaseDir = pluginDatabaseDirectory(rootDir, botProfileId, pluginId);
   mkdirSync(databaseDir, { recursive: true });
-  return path.join(databaseDir, `${sanitizePathSegment(declaration.name)}.sqlite`);
+  return pluginDatabaseFilePath(rootDir, botProfileId, pluginId, declaration);
 }
 
 function safePackagePath(packageDir: string, relativePath: string): string {

@@ -228,7 +228,8 @@ const actionSchemas = {
   }),
   pluginRemove: z.object({
     pluginId: z.string().trim().min(1),
-    force: z.boolean().optional()
+    force: z.boolean().optional(),
+    purgeData: z.boolean().optional()
   }),
   pluginSource: z.object({
     sourceKind: z.string().trim().min(1),
@@ -524,8 +525,8 @@ export class OperatorConsoleOperationsService {
     return this.pluginStore.update(input.pluginId, input.version);
   }
 
-  async removePlugin(input: { pluginId: string; force?: boolean | undefined }) {
-    return this.pluginStore.remove(input.pluginId, input.force);
+  async removePlugin(input: { pluginId: string; force?: boolean | undefined; purgeData?: boolean | undefined }) {
+    return this.pluginStore.remove(input.pluginId, input.force, input.purgeData);
   }
 
   async verifyPlugin(input: { pluginId: string }) {

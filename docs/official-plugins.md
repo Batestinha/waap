@@ -177,14 +177,19 @@ Commands:
 - `/crag status`
 - `/crag search <name-or-area>`
 - `/crag info <name>`
+- `/crag near <lat>,<lon> [km]`
 - `/crag import <climbing-guide-json>`
+- `/crag import-doc`
 - `/crag import-url <https-url>`
+- `/crag alias add crag|sector|route <existing> | <alias>`
 - `/crag source`
+- `/sector list <crag>`
+- `/sector info <sector-or-crag/sector>`
 - `/route search <name-grade-or-area>`
 - `/route info <name>`
 - `/approach <crag-sector-or-route>`
 
-Notes: local imports accept a climbing-guide JSON document with `source` metadata and nested `crags -> sectors -> lines`. Online imports accept the same JSON shape from HTTPS URLs only when `allowOnlineImports=true`. The plugin does not scrape guidebook sites; operators are responsible for importing only data they have rights to store.
+Notes: local imports accept a climbing-guide JSON document with `source` metadata and nested `crags -> sectors -> lines`, either pasted into `/crag import` or attached as a replied `.json` document with `/crag import-doc`. Search uses SQLite FTS when the database has migration `002_fts.sql`, with LIKE fallback for older databases. Online imports accept the same JSON shape from HTTPS URLs only when `allowOnlineImports=true`. The plugin does not scrape guidebook sites; operators are responsible for importing only data they have rights to store.
 
 ## `official.insights`
 

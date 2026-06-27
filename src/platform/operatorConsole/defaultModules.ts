@@ -55,7 +55,8 @@ const pluginRegistryUpdateSchema = z.object({
 
 const pluginRemoveBodySchema = z.object({
   pluginId: z.string().min(1),
-  force: z.boolean().optional().default(false)
+  force: z.boolean().optional().default(false),
+  purgeData: z.boolean().optional().default(false)
 });
 
 const pluginTrustBodySchema = z.object({

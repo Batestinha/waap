@@ -311,7 +311,7 @@
       ],
       "versions": [
         {
-          "version": "0.1.0",
+          "version": "0.2.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",
@@ -321,9 +321,14 @@
             "/crag status",
             "/crag search",
             "/crag info",
+            "/crag near",
             "/crag import",
+            "/crag import-doc",
             "/crag import-url",
+            "/crag alias",
             "/crag source",
+            "/sector list",
+            "/sector info",
             "/route search",
             "/route info",
             "/approach"

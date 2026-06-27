@@ -6,6 +6,8 @@ The bot owner opens their own private operator console, reviews plugin metadata 
 
 Plugin Catalog is the acquisition surface: official and custom registry sources, discovery, install/update, and optional sideloading. Plugin Management is the installed-plugin workspace: downloaded packages appear as cards, and each card opens a per-plugin management page for package operations, scope enablement, safety review, and configuration.
 
+Per-plugin management detail also reports declared plugin-owned SQLite database files when a package declares `databases`. Removing a plugin preserves those files by default; operators must explicitly request data purge with the remove action's `purgeData` option or `/plugin remove plugin.id purge-data`.
+
 ## Architecture
 
 - Local operator console: owns install, update, remove, trust, config, and scope enablement.

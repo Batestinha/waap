@@ -165,7 +165,7 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 32,
-      usage: '/plugin remove plugin.id [force]',
+      usage: '/plugin remove plugin.id [force] [purge-data]',
       descriptionKey: 'core.help.description.pluginRemove'
     }
   }, async ({ command, message, t }) => {
@@ -173,8 +173,10 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     if (!pluginId) {
       return { handled: true, text: t('core.plugin.usageRemove') };
     }
-    const force = command.args[1]?.toLowerCase() === 'force';
-    return { handled: true, text: formatRemoveResult(await plugins.remove(pluginId, { force, actorWid: message.senderWid }), t) };
+    const flags = new Set(command.args.slice(1).map((arg) => arg.toLowerCase()));
+    const force = flags.has('force');
+    const purgeData = flags.has('purge-data') || flags.has('--purge-data');
+    return { handled: true, text: formatRemoveResult(await plugins.remove(pluginId, { force, purgeData, actorWid: message.senderWid }), t) };
   });
 
   router.register('plugin', 'enable', {
@@ -503,7 +505,9 @@ function formatRemoveResult(result: PluginRemoveResult, t: TranslateFn): string 
     case 'removed':
       return t('core.plugin.removed', {
         pluginId: result.pluginId,
-        disabledPlugins: result.disabledPlugins.join(', ') || 'none'
+        disabledPlugins: result.disabledPlugins.join(', ') || 'none',
+        purgedDatabaseFiles: String(result.purgedDatabaseFiles),
+        purgedDatabaseBytes: String(result.purgedDatabaseBytes)
       });
   }
 }

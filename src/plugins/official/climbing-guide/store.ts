@@ -41,6 +41,20 @@ export interface CragSummary {
   attribution?: string | undefined;
 }
 
+export interface NearbyCragSummary extends CragSummary {
+  distanceKm: number;
+}
+
+export interface SectorSummary {
+  id: string;
+  name: string;
+  cragName: string;
+  approach?: string | undefined;
+  notes?: string | undefined;
+  sourceName?: string | undefined;
+  attribution?: string | undefined;
+}
+
 export interface LineSummary {
   id: string;
   name: string;
@@ -53,6 +67,13 @@ export interface LineSummary {
   sourceName?: string | undefined;
   attribution?: string | undefined;
 }
+
+export type CatalogAliasKind = 'crag' | 'sector' | 'line';
+
+export type AddAliasResult =
+  | { kind: 'created'; entityKind: CatalogAliasKind; entityName: string; alias: string }
+  | { kind: 'already-exists'; entityKind: CatalogAliasKind; entityName: string; alias: string }
+  | { kind: 'not-found'; entityKind: CatalogAliasKind; query: string };
 
 export function importCatalog(db: PluginDatabase, document: ClimbingImportDocument, origin: string): ImportCatalogResult {
   const now = new Date().toISOString();
@@ -110,11 +131,27 @@ export function listSources(db: PluginDatabase): SourceSummary[] {
 }
 
 export function searchCrags(db: PluginDatabase, query: string, limit: number): CragSummary[] {
+  const fts = ftsQuery(query);
+  if (fts && tableExists(db, 'crags_fts')) {
+    const matches = db.all<CragRow>(
+      `SELECT c.id, c.name, c.country, c.region, c.latitude, c.longitude, c.approach,
+              c.access_notes AS accessNotes, s.name AS sourceName, s.attribution AS attribution
+         FROM crags_fts
+         JOIN crags c ON c.id = crags_fts.entity_id
+         LEFT JOIN sources s ON s.id = c.source_id
+        WHERE crags_fts MATCH ?
+        ORDER BY bm25(crags_fts), c.name ASC
+        LIMIT ?`,
+      fts,
+      limit
+    ).map(cleanCrag);
+    return mergeById(matches, searchAliasCrags(db, query, limit), limit);
+  }
   const predicate = searchPredicate(query);
   if (!predicate) {
-    return [];
+    return searchAliasCrags(db, query, limit);
   }
-  return db.all<CragRow>(
+  const matches = db.all<CragRow>(
     `SELECT c.id, c.name, c.country, c.region, c.latitude, c.longitude, c.approach,
             c.access_notes AS accessNotes, s.name AS sourceName, s.attribution AS attribution
        FROM crags c
@@ -125,6 +162,7 @@ export function searchCrags(db: PluginDatabase, query: string, limit: number): C
     ...predicate.params,
     limit
   ).map(cleanCrag);
+  return mergeById(matches, searchAliasCrags(db, query, limit), limit);
 }
 
 export function findCrag(db: PluginDatabase, query: string): CragSummary | undefined {
@@ -141,15 +179,162 @@ export function findCrag(db: PluginDatabase, query: string): CragSummary | undef
   if (exact) {
     return cleanCrag(exact);
   }
+  const aliasId = findAliasEntityId(db, 'crag', query);
+  if (aliasId) {
+    const alias = cragById(db, aliasId);
+    if (alias) {
+      return alias;
+    }
+  }
   return searchCrags(db, query, 1)[0];
 }
 
-export function searchLines(db: PluginDatabase, query: string, limit: number): LineSummary[] {
+export function nearbyCrags(db: PluginDatabase, latitude: number, longitude: number, radiusKm: number, limit: number): NearbyCragSummary[] {
+  return db.all<CragRow>(
+    `SELECT c.id, c.name, c.country, c.region, c.latitude, c.longitude, c.approach,
+            c.access_notes AS accessNotes, s.name AS sourceName, s.attribution AS attribution
+       FROM crags c
+       LEFT JOIN sources s ON s.id = c.source_id
+      WHERE c.latitude IS NOT NULL AND c.longitude IS NOT NULL`
+  )
+    .map(cleanCrag)
+    .map((crag) => ({
+      ...crag,
+      distanceKm: distanceKm(latitude, longitude, crag.latitude ?? 0, crag.longitude ?? 0)
+    }))
+    .filter((crag) => crag.distanceKm <= radiusKm)
+    .sort((left, right) => left.distanceKm - right.distanceKm || left.name.localeCompare(right.name))
+    .slice(0, limit);
+}
+
+export function searchSectors(db: PluginDatabase, query: string, limit: number): SectorSummary[] {
+  const fts = ftsQuery(query);
+  if (fts && tableExists(db, 'sectors_fts')) {
+    const matches = db.all<SectorRow>(
+      `SELECT se.id, se.name, se.approach, se.notes, c.name AS cragName,
+              src.name AS sourceName, src.attribution AS attribution
+         FROM sectors_fts
+         JOIN sectors se ON se.id = sectors_fts.entity_id
+         JOIN crags c ON c.id = se.crag_id
+         LEFT JOIN sources src ON src.id = c.source_id
+        WHERE sectors_fts MATCH ?
+        ORDER BY bm25(sectors_fts), c.name ASC, se.sort_order ASC, se.name ASC
+        LIMIT ?`,
+      fts,
+      limit
+    ).map(cleanSector);
+    return mergeById(matches, searchAliasSectors(db, query, limit), limit);
+  }
   const predicate = searchPredicate(query);
   if (!predicate) {
+    return searchAliasSectors(db, query, limit);
+  }
+  const matches = db.all<SectorRow>(
+    `SELECT se.id, se.name, se.approach, se.notes, c.name AS cragName,
+            src.name AS sourceName, src.attribution AS attribution
+       FROM sectors se
+       JOIN crags c ON c.id = se.crag_id
+       LEFT JOIN sources src ON src.id = c.source_id
+      WHERE ${predicate.where.replaceAll('search_text', 'se.search_text')}
+      ORDER BY c.name ASC, se.sort_order ASC, se.name ASC
+      LIMIT ?`,
+    ...predicate.params,
+    limit
+  ).map(cleanSector);
+  return mergeById(matches, searchAliasSectors(db, query, limit), limit);
+}
+
+export function listSectors(db: PluginDatabase, cragQuery: string, limit: number): SectorSummary[] {
+  const crag = findCrag(db, cragQuery);
+  if (!crag) {
     return [];
   }
-  return db.all<LineRow>(
+  return db.all<SectorRow>(
+    `SELECT se.id, se.name, se.approach, se.notes, c.name AS cragName,
+            src.name AS sourceName, src.attribution AS attribution
+       FROM sectors se
+       JOIN crags c ON c.id = se.crag_id
+       LEFT JOIN sources src ON src.id = c.source_id
+      WHERE se.crag_id = ?
+      ORDER BY se.sort_order ASC, se.name ASC
+      LIMIT ?`,
+    crag.id,
+    limit
+  ).map(cleanSector);
+}
+
+export function findSector(db: PluginDatabase, query: string): SectorSummary | undefined {
+  const scoped = parseScopedSectorQuery(query);
+  if (scoped) {
+    const crag = findCrag(db, scoped.crag);
+    if (crag) {
+      const row = db.get<SectorRow>(
+        `SELECT se.id, se.name, se.approach, se.notes, c.name AS cragName,
+                src.name AS sourceName, src.attribution AS attribution
+           FROM sectors se
+           JOIN crags c ON c.id = se.crag_id
+           LEFT JOIN sources src ON src.id = c.source_id
+          WHERE se.crag_id = ? AND se.slug = ?
+          LIMIT 1`,
+        crag.id,
+        slugify(scoped.sector)
+      );
+      if (row) {
+        return cleanSector(row);
+      }
+    }
+  }
+
+  const slug = slugify(query);
+  const exact = db.get<SectorRow>(
+    `SELECT se.id, se.name, se.approach, se.notes, c.name AS cragName,
+            src.name AS sourceName, src.attribution AS attribution
+       FROM sectors se
+       JOIN crags c ON c.id = se.crag_id
+       LEFT JOIN sources src ON src.id = c.source_id
+      WHERE se.slug = ?
+      ORDER BY c.name ASC
+      LIMIT 1`,
+    slug
+  );
+  if (exact) {
+    return cleanSector(exact);
+  }
+  const aliasId = findAliasEntityId(db, 'sector', query);
+  if (aliasId) {
+    const alias = sectorById(db, aliasId);
+    if (alias) {
+      return alias;
+    }
+  }
+  return searchSectors(db, query, 1)[0];
+}
+
+export function searchLines(db: PluginDatabase, query: string, limit: number): LineSummary[] {
+  const fts = ftsQuery(query);
+  if (fts && tableExists(db, 'lines_fts')) {
+    const matches = db.all<LineRow>(
+      `SELECT l.id, l.name, l.kind, l.grade, l.description, l.approach,
+              se.name AS sectorName, c.name AS cragName,
+              src.name AS sourceName, src.attribution AS attribution
+         FROM lines_fts
+         JOIN lines l ON l.id = lines_fts.entity_id
+         JOIN sectors se ON se.id = l.sector_id
+         JOIN crags c ON c.id = se.crag_id
+         LEFT JOIN sources src ON src.id = l.source_id
+        WHERE lines_fts MATCH ?
+        ORDER BY bm25(lines_fts), c.name ASC, se.sort_order ASC, se.name ASC, l.name ASC
+        LIMIT ?`,
+      fts,
+      limit
+    ).map(cleanLine);
+    return mergeById(matches, searchAliasLines(db, query, limit), limit);
+  }
+  const predicate = searchPredicate(query);
+  if (!predicate) {
+    return searchAliasLines(db, query, limit);
+  }
+  const matches = db.all<LineRow>(
     `SELECT l.id, l.name, l.kind, l.grade, l.description, l.approach,
             se.name AS sectorName, c.name AS cragName,
             src.name AS sourceName, src.attribution AS attribution
@@ -163,6 +348,7 @@ export function searchLines(db: PluginDatabase, query: string, limit: number): L
     ...predicate.params,
     limit
   ).map(cleanLine);
+  return mergeById(matches, searchAliasLines(db, query, limit), limit);
 }
 
 export function findLine(db: PluginDatabase, query: string): LineSummary | undefined {
@@ -183,7 +369,56 @@ export function findLine(db: PluginDatabase, query: string): LineSummary | undef
   if (exact) {
     return cleanLine(exact);
   }
+  const aliasId = findAliasEntityId(db, 'line', query);
+  if (aliasId) {
+    const alias = lineById(db, aliasId);
+    if (alias) {
+      return alias;
+    }
+  }
   return searchLines(db, query, 1)[0];
+}
+
+export function addAlias(db: PluginDatabase, entityKind: CatalogAliasKind, query: string, alias: string): AddAliasResult {
+  const target = resolveAliasTarget(db, entityKind, query);
+  if (!target) {
+    return { kind: 'not-found', entityKind, query };
+  }
+  const cleanAlias = alias.trim();
+  const searchText = searchable([cleanAlias]);
+  const existing = db.get<{ id: string }>(
+    'SELECT id FROM aliases WHERE entity_kind = ? AND entity_id = ? AND search_text = ? LIMIT 1',
+    entityKind,
+    target.id,
+    searchText
+  );
+  if (existing) {
+    return {
+      kind: 'already-exists',
+      entityKind,
+      entityName: target.name,
+      alias: cleanAlias
+    };
+  }
+
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  db.run(
+    'INSERT INTO aliases (id, entity_kind, entity_id, alias, search_text, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    id,
+    entityKind,
+    target.id,
+    cleanAlias,
+    searchText,
+    now
+  );
+  syncAliasFts(db, entityKind, target.id, cleanAlias, searchText);
+  return {
+    kind: 'created',
+    entityKind,
+    entityName: target.name,
+    alias: cleanAlias
+  };
 }
 
 export function findApproach(db: PluginDatabase, query: string): { title: string; text: string; attribution?: string | undefined } | undefined {
@@ -191,9 +426,13 @@ export function findApproach(db: PluginDatabase, query: string): { title: string
   if (crag?.approach) {
     return { title: crag.name, text: crag.approach, ...(crag.attribution ? { attribution: crag.attribution } : {}) };
   }
-  const sector = findSectorApproach(db, query);
-  if (sector) {
-    return sector;
+  const sector = findSector(db, query);
+  if (sector?.approach) {
+    return {
+      title: `${sector.name} (${sector.cragName})`,
+      text: sector.approach,
+      ...(sector.attribution ? { attribution: sector.attribution } : {})
+    };
   }
   const line = findLine(db, query);
   if (line?.approach) {
@@ -255,6 +494,7 @@ function upsertCrag(db: PluginDatabase, crag: ClimbingImportCrag, sourceId: stri
       now,
       id
     );
+    syncFts(db, 'crags_fts', id, crag.name, searchText);
     return id;
   }
   db.run(
@@ -276,6 +516,7 @@ function upsertCrag(db: PluginDatabase, crag: ClimbingImportCrag, sourceId: stri
     now,
     now
   );
+  syncFts(db, 'crags_fts', id, crag.name, searchText);
   return id;
 }
 
@@ -295,6 +536,7 @@ function upsertSector(db: PluginDatabase, sector: ClimbingImportSector, cragId: 
       now,
       id
     );
+    syncFts(db, 'sectors_fts', id, sector.name, searchText);
     return id;
   }
   db.run(
@@ -310,6 +552,7 @@ function upsertSector(db: PluginDatabase, sector: ClimbingImportSector, cragId: 
     now,
     now
   );
+  syncFts(db, 'sectors_fts', id, sector.name, searchText);
   return id;
 }
 
@@ -358,6 +601,7 @@ function upsertLine(
       now,
       id
     );
+    syncFts(db, 'lines_fts', id, line.name, searchText);
     return id;
   }
   db.run(
@@ -383,33 +627,266 @@ function upsertLine(
     now,
     now
   );
+  syncFts(db, 'lines_fts', id, line.name, searchText);
   return id;
 }
 
-function findSectorApproach(db: PluginDatabase, query: string): { title: string; text: string; attribution?: string | undefined } | undefined {
-  const slug = slugify(query);
-  const row = db.get<{ sectorName: string; cragName: string; approach?: string | undefined; attribution?: string | undefined }>(
-    `SELECT se.name AS sectorName, c.name AS cragName, se.approach AS approach, src.attribution AS attribution
+function cragById(db: PluginDatabase, id: string): CragSummary | undefined {
+  const row = db.get<CragRow>(
+    `SELECT c.id, c.name, c.country, c.region, c.latitude, c.longitude, c.approach,
+            c.access_notes AS accessNotes, s.name AS sourceName, s.attribution AS attribution
+       FROM crags c
+       LEFT JOIN sources s ON s.id = c.source_id
+      WHERE c.id = ?
+      LIMIT 1`,
+    id
+  );
+  return row ? cleanCrag(row) : undefined;
+}
+
+function sectorById(db: PluginDatabase, id: string): SectorSummary | undefined {
+  const row = db.get<SectorRow>(
+    `SELECT se.id, se.name, se.approach, se.notes, c.name AS cragName,
+            src.name AS sourceName, src.attribution AS attribution
        FROM sectors se
        JOIN crags c ON c.id = se.crag_id
        LEFT JOIN sources src ON src.id = c.source_id
-      WHERE se.slug = ? AND se.approach IS NOT NULL
+      WHERE se.id = ?
       LIMIT 1`,
-    slug
+    id
   );
-  if (!row?.approach) {
+  return row ? cleanSector(row) : undefined;
+}
+
+function lineById(db: PluginDatabase, id: string): LineSummary | undefined {
+  const row = db.get<LineRow>(
+    `SELECT l.id, l.name, l.kind, l.grade, l.description, l.approach,
+            se.name AS sectorName, c.name AS cragName,
+            src.name AS sourceName, src.attribution AS attribution
+       FROM lines l
+       JOIN sectors se ON se.id = l.sector_id
+       JOIN crags c ON c.id = se.crag_id
+       LEFT JOIN sources src ON src.id = l.source_id
+      WHERE l.id = ?
+      LIMIT 1`,
+    id
+  );
+  return row ? cleanLine(row) : undefined;
+}
+
+function searchAliasCrags(db: PluginDatabase, query: string, limit: number): CragSummary[] {
+  const fts = ftsQuery(query);
+  if (fts && tableExists(db, 'aliases_fts')) {
+    return db.all<CragRow>(
+      `SELECT c.id, c.name, c.country, c.region, c.latitude, c.longitude, c.approach,
+              c.access_notes AS accessNotes, s.name AS sourceName, s.attribution AS attribution
+         FROM aliases_fts
+         JOIN crags c ON c.id = aliases_fts.entity_id
+         LEFT JOIN sources s ON s.id = c.source_id
+        WHERE aliases_fts.entity_kind = 'crag' AND aliases_fts MATCH ?
+        ORDER BY bm25(aliases_fts), c.name ASC
+        LIMIT ?`,
+      fts,
+      limit
+    ).map(cleanCrag);
+  }
+  const predicate = searchPredicate(query);
+  if (!predicate) {
+    return [];
+  }
+  return db.all<CragRow>(
+    `SELECT c.id, c.name, c.country, c.region, c.latitude, c.longitude, c.approach,
+            c.access_notes AS accessNotes, s.name AS sourceName, s.attribution AS attribution
+       FROM aliases a
+       JOIN crags c ON c.id = a.entity_id
+       LEFT JOIN sources s ON s.id = c.source_id
+      WHERE a.entity_kind = 'crag' AND ${predicate.where.replaceAll('search_text', 'a.search_text')}
+      ORDER BY c.name ASC
+      LIMIT ?`,
+    ...predicate.params,
+    limit
+  ).map(cleanCrag);
+}
+
+function searchAliasSectors(db: PluginDatabase, query: string, limit: number): SectorSummary[] {
+  const fts = ftsQuery(query);
+  if (fts && tableExists(db, 'aliases_fts')) {
+    return db.all<SectorRow>(
+      `SELECT se.id, se.name, se.approach, se.notes, c.name AS cragName,
+              src.name AS sourceName, src.attribution AS attribution
+         FROM aliases_fts
+         JOIN sectors se ON se.id = aliases_fts.entity_id
+         JOIN crags c ON c.id = se.crag_id
+         LEFT JOIN sources src ON src.id = c.source_id
+        WHERE aliases_fts.entity_kind = 'sector' AND aliases_fts MATCH ?
+        ORDER BY bm25(aliases_fts), c.name ASC, se.sort_order ASC, se.name ASC
+        LIMIT ?`,
+      fts,
+      limit
+    ).map(cleanSector);
+  }
+  const predicate = searchPredicate(query);
+  if (!predicate) {
+    return [];
+  }
+  return db.all<SectorRow>(
+    `SELECT se.id, se.name, se.approach, se.notes, c.name AS cragName,
+            src.name AS sourceName, src.attribution AS attribution
+       FROM aliases a
+       JOIN sectors se ON se.id = a.entity_id
+       JOIN crags c ON c.id = se.crag_id
+       LEFT JOIN sources src ON src.id = c.source_id
+      WHERE a.entity_kind = 'sector' AND ${predicate.where.replaceAll('search_text', 'a.search_text')}
+      ORDER BY c.name ASC, se.sort_order ASC, se.name ASC
+      LIMIT ?`,
+    ...predicate.params,
+    limit
+  ).map(cleanSector);
+}
+
+function searchAliasLines(db: PluginDatabase, query: string, limit: number): LineSummary[] {
+  const fts = ftsQuery(query);
+  if (fts && tableExists(db, 'aliases_fts')) {
+    return db.all<LineRow>(
+      `SELECT l.id, l.name, l.kind, l.grade, l.description, l.approach,
+              se.name AS sectorName, c.name AS cragName,
+              src.name AS sourceName, src.attribution AS attribution
+         FROM aliases_fts
+         JOIN lines l ON l.id = aliases_fts.entity_id
+         JOIN sectors se ON se.id = l.sector_id
+         JOIN crags c ON c.id = se.crag_id
+         LEFT JOIN sources src ON src.id = l.source_id
+        WHERE aliases_fts.entity_kind = 'line' AND aliases_fts MATCH ?
+        ORDER BY bm25(aliases_fts), c.name ASC, se.sort_order ASC, se.name ASC, l.name ASC
+        LIMIT ?`,
+      fts,
+      limit
+    ).map(cleanLine);
+  }
+  const predicate = searchPredicate(query);
+  if (!predicate) {
+    return [];
+  }
+  return db.all<LineRow>(
+    `SELECT l.id, l.name, l.kind, l.grade, l.description, l.approach,
+            se.name AS sectorName, c.name AS cragName,
+            src.name AS sourceName, src.attribution AS attribution
+       FROM aliases a
+       JOIN lines l ON l.id = a.entity_id
+       JOIN sectors se ON se.id = l.sector_id
+       JOIN crags c ON c.id = se.crag_id
+       LEFT JOIN sources src ON src.id = l.source_id
+      WHERE a.entity_kind = 'line' AND ${predicate.where.replaceAll('search_text', 'a.search_text')}
+      ORDER BY c.name ASC, se.sort_order ASC, se.name ASC, l.name ASC
+      LIMIT ?`,
+    ...predicate.params,
+    limit
+  ).map(cleanLine);
+}
+
+function findAliasEntityId(db: PluginDatabase, entityKind: CatalogAliasKind, query: string): string | undefined {
+  const searchText = searchable([query]);
+  if (!searchText) {
     return undefined;
   }
-  return {
-    title: `${row.sectorName} (${row.cragName})`,
-    text: row.approach,
-    ...(row.attribution ? { attribution: row.attribution } : {})
-  };
+  const row = db.get<{ entityId: string }>(
+    'SELECT entity_id AS entityId FROM aliases WHERE entity_kind = ? AND search_text = ? ORDER BY alias ASC LIMIT 1',
+    entityKind,
+    searchText
+  );
+  return row?.entityId;
+}
+
+function resolveAliasTarget(db: PluginDatabase, entityKind: CatalogAliasKind, query: string): { id: string; name: string } | undefined {
+  if (entityKind === 'crag') {
+    const crag = findCrag(db, query);
+    return crag ? { id: crag.id, name: crag.name } : undefined;
+  }
+  if (entityKind === 'sector') {
+    const sector = findSector(db, query);
+    return sector ? { id: sector.id, name: `${sector.name} (${sector.cragName})` } : undefined;
+  }
+  const line = findLine(db, query);
+  return line ? { id: line.id, name: `${line.name} (${line.cragName} / ${line.sectorName})` } : undefined;
+}
+
+function parseScopedSectorQuery(query: string): { crag: string; sector: string } | undefined {
+  const separator = query.includes('/') ? '/' : query.includes('>') ? '>' : undefined;
+  if (!separator) {
+    return undefined;
+  }
+  const [crag, sector] = query.split(separator, 2).map((part) => part.trim());
+  return crag && sector ? { crag, sector } : undefined;
+}
+
+function mergeById<T extends { id: string }>(primary: T[], secondary: T[], limit: number): T[] {
+  const seen = new Set<string>();
+  const merged: T[] = [];
+  for (const entry of [...primary, ...secondary]) {
+    if (seen.has(entry.id)) {
+      continue;
+    }
+    seen.add(entry.id);
+    merged.push(entry);
+    if (merged.length >= limit) {
+      break;
+    }
+  }
+  return merged;
+}
+
+function distanceKm(fromLatitude: number, fromLongitude: number, toLatitude: number, toLongitude: number): number {
+  const earthRadiusKm = 6371;
+  const lat1 = toRadians(fromLatitude);
+  const lat2 = toRadians(toLatitude);
+  const deltaLat = toRadians(toLatitude - fromLatitude);
+  const deltaLon = toRadians(toLongitude - fromLongitude);
+  const a = Math.sin(deltaLat / 2) ** 2
+    + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLon / 2) ** 2;
+  return earthRadiusKm * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function toRadians(value: number): number {
+  return value * Math.PI / 180;
 }
 
 function count(db: PluginDatabase, table: string): number {
   const row = db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`);
   return Number(row?.count ?? 0);
+}
+
+function tableExists(db: PluginDatabase, table: string): boolean {
+  return Boolean(db.get('SELECT name FROM sqlite_master WHERE type = ? AND name = ?', 'table', table));
+}
+
+function syncFts(db: PluginDatabase, table: 'crags_fts' | 'sectors_fts' | 'lines_fts', entityId: string, name: string, searchText: string): void {
+  if (!tableExists(db, table)) {
+    return;
+  }
+  db.run(`DELETE FROM ${table} WHERE entity_id = ?`, entityId);
+  db.run(`INSERT INTO ${table} (entity_id, name, search_text) VALUES (?, ?, ?)`, entityId, name, searchText);
+}
+
+function syncAliasFts(db: PluginDatabase, entityKind: CatalogAliasKind, entityId: string, alias: string, searchText: string): void {
+  if (!tableExists(db, 'aliases_fts')) {
+    return;
+  }
+  db.run(
+    'INSERT INTO aliases_fts (entity_kind, entity_id, alias, search_text) VALUES (?, ?, ?, ?)',
+    entityKind,
+    entityId,
+    alias,
+    searchText
+  );
+}
+
+function ftsQuery(query: string): string | undefined {
+  const tokens = searchable([query])
+    .split(' ')
+    .map((token) => token.replace(/[^a-z0-9_-]+/g, ''))
+    .filter(Boolean)
+    .slice(0, 8);
+  return tokens.length > 0 ? tokens.map((token) => `"${token}"*`).join(' ') : undefined;
 }
 
 function searchPredicate(query: string): { where: string; params: string[] } | undefined {
@@ -434,7 +911,7 @@ function cleanSource(row: SourceRow): SourceSummary {
   };
 }
 
-type CragRow = Omit<CragSummary, 'accessNotes'> & {
+type CragRow = PluginDatabaseRow & Omit<CragSummary, 'accessNotes'> & {
   latitude?: number | null | undefined;
   longitude?: number | null | undefined;
   accessNotes?: string | null | undefined;
@@ -450,6 +927,20 @@ function cleanCrag(row: CragRow): CragSummary {
     ...(row.longitude !== null && row.longitude !== undefined ? { longitude: Number(row.longitude) } : {}),
     ...(row.approach ? { approach: row.approach } : {}),
     ...(row.accessNotes ? { accessNotes: row.accessNotes } : {}),
+    ...(row.sourceName ? { sourceName: row.sourceName } : {}),
+    ...(row.attribution ? { attribution: row.attribution } : {})
+  };
+}
+
+type SectorRow = PluginDatabaseRow & SectorSummary;
+
+function cleanSector(row: SectorRow): SectorSummary {
+  return {
+    id: row.id,
+    name: row.name,
+    cragName: row.cragName,
+    ...(row.approach ? { approach: row.approach } : {}),
+    ...(row.notes ? { notes: row.notes } : {}),
     ...(row.sourceName ? { sourceName: row.sourceName } : {}),
     ...(row.attribution ? { attribution: row.attribution } : {})
   };

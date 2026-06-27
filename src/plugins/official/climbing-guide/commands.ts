@@ -10,16 +10,25 @@ import {
 import { parseClimbingGuideConfig, type ClimbingGuideConfig } from './config';
 import { parseClimbingImportDocument } from './importSchema';
 import {
+  addAlias,
   catalogStats,
   findApproach,
   findCrag,
   findLine,
+  findSector,
   importCatalog,
+  listSectors,
+  nearbyCrags,
   listSources,
   searchCrags,
   searchLines,
+  searchSectors,
+  type AddAliasResult,
+  type CatalogAliasKind,
   type CragSummary,
-  type LineSummary
+  type LineSummary,
+  type NearbyCragSummary,
+  type SectorSummary
 } from './store';
 import {
   CLIMBING_GUIDE_DATABASE,
@@ -89,6 +98,23 @@ export function registerClimbingGuideCommands(context: PluginCommandContext): vo
     return text(crag ? formatCragDetail(crag, config) : ctx.t('official.climbing-guide.noResults'));
   }));
 
+  router.register('crag', 'near', groupPluginCommand(CLIMBING_GUIDE_PLUGIN_ID, {
+    permission: CLIMBING_GUIDE_PERMISSIONS.read,
+    mutation: 'none',
+    help: {
+      familyKey: 'official.climbing-guide.help.family',
+      descriptionKey: 'official.climbing-guide.help.crag',
+      usage: '/crag near <lat>,<lon> [km]'
+    }
+  }), async (ctx) => withReadRuntime(ctx, runtime, async (db, config) => {
+    const input = parseNearArgs(commandText(ctx));
+    if (!input) {
+      return text(ctx.t('official.climbing-guide.usageNear'));
+    }
+    const results = nearbyCrags(db, input.latitude, input.longitude, input.radiusKm, config.maxResults);
+    return text(results.length ? results.map((crag) => formatNearbyCragSummary(crag, config)).join('\n') : ctx.t('official.climbing-guide.noResults'));
+  }));
+
   router.register('crag', 'source', groupPluginCommand(CLIMBING_GUIDE_PLUGIN_ID, {
     permission: CLIMBING_GUIDE_PERMISSIONS.read,
     mutation: 'none',
@@ -123,6 +149,48 @@ export function registerClimbingGuideCommands(context: PluginCommandContext): vo
     return importJson(ctx, db, rawJson, 'local-json');
   });
 
+  router.register('crag', 'import-doc', groupPluginCommand(CLIMBING_GUIDE_PLUGIN_ID, {
+    permission: CLIMBING_GUIDE_PERMISSIONS.import,
+    help: {
+      familyKey: 'official.climbing-guide.help.family',
+      descriptionKey: 'official.climbing-guide.help.crag',
+      usage: '/crag import-doc'
+    }
+  }), async (ctx) => {
+    const config = parseClimbingGuideConfig(await runtime.configFor(requireScopeId(ctx)));
+    const db = catalogDatabase(runtime);
+    if (!db) {
+      return text(ctx.t('official.climbing-guide.missingDatabase'));
+    }
+    if (!runtime.mediaStore) {
+      return text(ctx.t('official.climbing-guide.mediaRuntimeUnavailable'));
+    }
+    const quotedMessageId = ctx.message.quotedMsgId;
+    if (!quotedMessageId) {
+      return text(ctx.t('official.climbing-guide.missingDocument'));
+    }
+    const staged = await runtime.mediaStore.stageMessage(quotedMessageId, {
+      fallbackFilename: 'climbing-guide-import.json',
+      allowedExtensions: ['json'],
+      maxBytes: config.maxImportBytes
+    });
+    if (!staged.ok) {
+      if (staged.reason === 'too-large') {
+        return text(ctx.t('official.climbing-guide.importTooLarge'));
+      }
+      return text(ctx.t('official.climbing-guide.documentRejected'));
+    }
+    try {
+      const stored = await runtime.mediaStore.read(staged.media.id);
+      if (!stored) {
+        return text(ctx.t('official.climbing-guide.missingDocument'));
+      }
+      return importJson(ctx, db, stored.buffer.toString('utf8'), `document:${stored.media.filename}`);
+    } finally {
+      await runtime.mediaStore.delete(staged.media.id);
+    }
+  });
+
   router.register('crag', 'import-url', groupPluginCommand(CLIMBING_GUIDE_PLUGIN_ID, {
     permission: CLIMBING_GUIDE_PERMISSIONS.import,
     dangerous: true,
@@ -155,6 +223,59 @@ export function registerClimbingGuideCommands(context: PluginCommandContext): vo
     }
     return importJson(ctx, db, body, `url:${url}`);
   });
+
+  router.register('crag', 'alias', groupPluginCommand(CLIMBING_GUIDE_PLUGIN_ID, {
+    permission: CLIMBING_GUIDE_PERMISSIONS.import,
+    help: {
+      familyKey: 'official.climbing-guide.help.family',
+      descriptionKey: 'official.climbing-guide.help.crag',
+      usage: '/crag alias add crag|sector|route <existing> | <alias>'
+    }
+  }), async (ctx) => {
+    const db = catalogDatabase(runtime);
+    if (!db) {
+      return text(ctx.t('official.climbing-guide.missingDatabase'));
+    }
+    const input = parseAliasArgs(rawAfterSubcommand(ctx));
+    if (!input) {
+      return text(ctx.t('official.climbing-guide.usageAlias'));
+    }
+    return text(formatAliasResult(addAlias(db, input.kind, input.query, input.alias), ctx));
+  });
+
+  router.register('sector', 'list', groupPluginCommand(CLIMBING_GUIDE_PLUGIN_ID, {
+    permission: CLIMBING_GUIDE_PERMISSIONS.read,
+    mutation: 'none',
+    help: {
+      familyKey: 'official.climbing-guide.help.family',
+      descriptionKey: 'official.climbing-guide.help.sector',
+      usage: '/sector list <crag>'
+    }
+  }), async (ctx) => withReadRuntime(ctx, runtime, async (db, config) => {
+    const query = commandText(ctx);
+    if (!query) {
+      return text(ctx.t('official.climbing-guide.usageSectorList'));
+    }
+    const results = listSectors(db, query, config.maxResults);
+    return text(results.length ? results.map(formatSectorSummary).join('\n') : ctx.t('official.climbing-guide.noResults'));
+  }));
+
+  router.register('sector', 'info', groupPluginCommand(CLIMBING_GUIDE_PLUGIN_ID, {
+    permission: CLIMBING_GUIDE_PERMISSIONS.read,
+    mutation: 'none',
+    help: {
+      familyKey: 'official.climbing-guide.help.family',
+      descriptionKey: 'official.climbing-guide.help.sector',
+      usage: '/sector info <sector-or-crag/sector>'
+    }
+  }), async (ctx) => withReadRuntime(ctx, runtime, async (db, config) => {
+    const query = commandText(ctx);
+    if (!query) {
+      return text(ctx.t('official.climbing-guide.usageSectorInfo'));
+    }
+    const sector = findSector(db, query) ?? searchSectors(db, query, 1)[0];
+    return text(sector ? formatSectorDetail(sector, config) : ctx.t('official.climbing-guide.noResults'));
+  }));
 
   router.register('route', 'search', groupPluginCommand(CLIMBING_GUIDE_PLUGIN_ID, {
     permission: CLIMBING_GUIDE_PERMISSIONS.read,
@@ -261,12 +382,84 @@ function rawAfterSubcommand(ctx: CommandContext): string {
   return raw.slice(subcommand.length).trim();
 }
 
+function parseNearArgs(input: string): { latitude: number; longitude: number; radiusKm: number } | undefined {
+  const match = input.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?\s*$/);
+  if (!match?.[1] || !match[2]) {
+    return undefined;
+  }
+  const latitude = Number(match[1]);
+  const longitude = Number(match[2]);
+  const radiusKm = match[3] ? Number(match[3]) : 25;
+  if (
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    !Number.isFinite(radiusKm) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180 ||
+    radiusKm <= 0 ||
+    radiusKm > 500
+  ) {
+    return undefined;
+  }
+  return { latitude, longitude, radiusKm };
+}
+
+function parseAliasArgs(input: string): { kind: CatalogAliasKind; query: string; alias: string } | undefined {
+  const match = input.match(/^add\s+(crag|sector|route|line|boulder)\s+(.+?)\s*\|\s*(.+)$/i);
+  if (!match?.[1] || !match[2] || !match[3]) {
+    return undefined;
+  }
+  const kind = aliasKind(match[1]);
+  const query = match[2].trim();
+  const alias = match[3].trim();
+  return kind && query && alias ? { kind, query, alias } : undefined;
+}
+
+function aliasKind(input: string): CatalogAliasKind | undefined {
+  const normalized = input.toLowerCase();
+  if (normalized === 'crag' || normalized === 'sector') {
+    return normalized;
+  }
+  if (normalized === 'route' || normalized === 'line' || normalized === 'boulder') {
+    return 'line';
+  }
+  return undefined;
+}
+
+function formatAliasResult(result: AddAliasResult, ctx: CommandContext): string {
+  switch (result.kind) {
+    case 'created':
+      return ctx.t('official.climbing-guide.aliasAdded', {
+        alias: result.alias,
+        kind: result.entityKind,
+        target: result.entityName
+      });
+    case 'already-exists':
+      return ctx.t('official.climbing-guide.aliasExists', {
+        alias: result.alias,
+        kind: result.entityKind,
+        target: result.entityName
+      });
+    case 'not-found':
+      return ctx.t('official.climbing-guide.aliasTargetNotFound', {
+        kind: result.entityKind,
+        query: result.query
+      });
+  }
+}
+
 function formatCragSummary(crag: CragSummary, config: ClimbingGuideConfig): string {
   const place = [crag.region, crag.country].filter(Boolean).join(', ');
   const coordinates = config.showCoordinates && crag.latitude !== undefined && crag.longitude !== undefined
     ? ` ${crag.latitude.toFixed(5)},${crag.longitude.toFixed(5)}`
     : '';
   return `- ${crag.name}${place ? ` (${place})` : ''}${coordinates}`;
+}
+
+function formatNearbyCragSummary(crag: NearbyCragSummary, config: ClimbingGuideConfig): string {
+  return `${formatCragSummary(crag, config)} ${crag.distanceKm.toFixed(1)} km`;
 }
 
 function formatCragDetail(crag: CragSummary, config: ClimbingGuideConfig): string {
@@ -280,6 +473,19 @@ function formatCragDetail(crag: CragSummary, config: ClimbingGuideConfig): strin
     crag.accessNotes ? `Access: ${crag.accessNotes}` : ''
   ].filter(Boolean);
   return withAttribution(lines.join('\n'), crag.attribution, config);
+}
+
+function formatSectorSummary(sector: SectorSummary): string {
+  return `- ${sector.name} (${sector.cragName})`;
+}
+
+function formatSectorDetail(sector: SectorSummary, config: ClimbingGuideConfig): string {
+  const lines = [
+    `${sector.name} (${sector.cragName})`,
+    sector.approach ? `Approach: ${sector.approach}` : '',
+    sector.notes ? `Notes: ${sector.notes}` : ''
+  ].filter(Boolean);
+  return withAttribution(lines.join('\n'), sector.attribution, config);
 }
 
 function formatLineSummary(line: LineSummary): string {

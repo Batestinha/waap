@@ -21,7 +21,7 @@ export const climbingGuideDatabases = [{
 export const climbingGuideManifest: PluginManifest = {
   pluginId: CLIMBING_GUIDE_PLUGIN_ID,
   kind: 'managed_group',
-  version: '0.1.0',
+  version: '0.2.0',
   coreApiRange: '>=0.2.0',
   messageNamespace: 'official.climbing-guide',
   descriptionKey: 'official.climbing-guide.description',
@@ -30,9 +30,14 @@ export const climbingGuideManifest: PluginManifest = {
     '/crag status',
     '/crag search',
     '/crag info',
+    '/crag near',
     '/crag import',
+    '/crag import-doc',
     '/crag import-url',
+    '/crag alias',
     '/crag source',
+    '/sector list',
+    '/sector info',
     '/route search',
     '/route info',
     '/approach'
@@ -49,13 +54,13 @@ export const climbingGuideManifest: PluginManifest = {
   backgroundJobs: [],
   dependencies: [],
   databases: climbingGuideDatabases,
-  dataVersion: '1',
+  dataVersion: '2',
   assistant: {
     summary: 'Local and online-imported climbing catalog for crags, sectors, routes, boulders, locations, and approaches.',
     useCases: [
-      'Search for crags, sectors, boulders, and routes from the bot-owned catalog.',
+      'Search for crags, sectors, boulders, and routes from the bot-owned catalog, including locally curated aliases.',
       'Return approach notes, access notes, grades, and coordinates when configured.',
-      'Import catalog data from local JSON or an explicitly allowed online JSON source.'
+      'Import catalog data from pasted JSON, replied JSON documents, or an explicitly allowed online JSON source.'
     ],
     prerequisites: [
       'enabled=true in the target scope.',
@@ -70,7 +75,12 @@ export const climbingGuideManifest: PluginManifest = {
       {
         intent: 'crag_search',
         description: 'Search crags or show crag details.',
-        commands: ['/crag search', '/crag info']
+        commands: ['/crag search', '/crag info', '/crag near']
+      },
+      {
+        intent: 'sector_lookup',
+        description: 'List sectors at a crag or show sector details.',
+        commands: ['/sector list', '/sector info']
       },
       {
         intent: 'route_search',
@@ -84,8 +94,13 @@ export const climbingGuideManifest: PluginManifest = {
       },
       {
         intent: 'catalog_import',
-        description: 'Import climbing-guide JSON from a pasted local document or an allowed URL.',
-        commands: ['/crag import', '/crag import-url']
+        description: 'Import climbing-guide JSON from pasted text, a replied document, or an allowed URL.',
+        commands: ['/crag import', '/crag import-doc', '/crag import-url']
+      },
+      {
+        intent: 'catalog_alias',
+        description: 'Add local aliases for crags, sectors, routes, boulders, and lines.',
+        commands: ['/crag alias']
       }
     ]
   }

@@ -123,6 +123,19 @@ describe('plugin install lifecycle', () => {
     } finally {
       registry.closeAll();
     }
+
+    const beforePurge = await manager.pluginDatabaseSummaries('vendor.catalog');
+    expect(beforePurge).toHaveLength(1);
+    expect(beforePurge[0]?.exists).toBe(true);
+    expect(beforePurge[0]?.totalBytes).toBeGreaterThan(0);
+
+    await expect(manager.remove('vendor.catalog', { purgeData: true })).resolves.toMatchObject({
+      kind: 'removed',
+      purgedDatabaseFiles: expect.any(Number),
+      purgedDatabaseBytes: expect.any(Number)
+    });
+    const afterPurge = await manager.pluginDatabaseSummaries('vendor.catalog');
+    expect(afterPurge[0]?.exists).toBe(false);
   });
 
   it('rejects trusted runtime plugins when operator-console metadata omits config paths', async () => {

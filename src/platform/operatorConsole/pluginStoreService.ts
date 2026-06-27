@@ -158,6 +158,7 @@ export class PluginStoreService {
 
   async getPlugin(pluginId: string) {
     const store = await this.getStore();
+    const manager = await this.createPluginManager();
     const row = store.plugins.find((candidate) => candidate.pluginId === pluginId);
     const registryLoads = await this.loadRegistryIndexes();
     const versions = registryVersions(
@@ -190,6 +191,7 @@ export class PluginStoreService {
       runtimeConfigDefaults: runtimeManifest ? safeConfigDefaults(runtimeManifest) : null,
       enabledScopes,
       dependencyStatus: dependencyStatus(packageManifest?.dependencies ?? row?.dependencies ?? [], store.installations, store.instances),
+      databases: await manager.pluginDatabaseSummaries(pluginId),
       safetyReview: safetyReview(row, installation, packageManifest),
       skippedRuntimePlugins: runtime.skipped.filter((entry) => entry.pluginId === pluginId)
     };
@@ -293,11 +295,11 @@ export class PluginStoreService {
     return result;
   }
 
-  async remove(pluginId: string, force?: boolean | undefined) {
+  async remove(pluginId: string, force?: boolean | undefined, purgeData?: boolean | undefined) {
     const manager = await this.createPluginManager();
-    const result = await manager.remove(pluginId, { force });
+    const result = await manager.remove(pluginId, { force, purgeData });
     if (result.kind === 'removed') {
-      await this.auditOperatorConsole('plugin.removed', { pluginId, force: force ?? false, result });
+      await this.auditOperatorConsole('plugin.removed', { pluginId, force: force ?? false, purgeData: purgeData ?? false, result });
     }
     return result;
   }

@@ -295,6 +295,7 @@ describe('plugin config reset commands', () => {
     await expect(manager.status('example.plugin', 'scope-global')).resolves.toBe([
       'example.plugin@0.1.0',
       'enabled=true',
+      'databases=none',
       'directConfig={}',
       'effectiveConfig={"baseUrl":"https://default.example.test/"}',
       'inheritance=scope-global'
