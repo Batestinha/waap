@@ -1,0 +1,34 @@
+import { defineControl } from '../../../platform/operatorConsole/controlCatalog/define';
+import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../platform/operatorConsole/controlCatalog/types';
+
+function control(path: string, label: string, description: string, order: number, schema: ControlSchemaMetadata, ui: ControlUiHint): ControlDescriptor {
+  return defineControl({
+    id: `plugin.official.events.${path}`,
+    label,
+    description,
+    plane: 'plugin-scope-config',
+    domain: 'official-plugin-settings',
+    section: 'Events',
+    order,
+    visibility: 'bot_admin',
+    configurable: true,
+    storage: { kind: 'plugin-scope-config', pluginId: 'official.events', path },
+    schema,
+    ui,
+    restartRequirement: 'NO_RESTART',
+    dangerous: false,
+    sensitivity: { sensitive: false, redact: 'none' },
+    auditAction: 'operator_console.plugin_config.update',
+    relatedCommandIds: ['/event'],
+    relatedActionIds: []
+  });
+}
+
+export const eventsControls: ControlDescriptor[] = [
+  control('enabled', 'Enabled', 'Enable guided event creation in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
+  control('timezone', 'Timezone', 'IANA timezone used when users enter event date and time without an offset.', 20, { type: 'string' }, { widget: 'text' }),
+  control('announcementGroupWid', 'Announcement group override', 'Optional WhatsApp group id that receives event polls instead of the default community announcement group.', 30, { type: 'string' }, { widget: 'entity-picker', label: 'Group' }),
+  control('calendar.enabled', 'Calendar export', 'Write a scoped .ics export for closed events.', 40, { type: 'boolean' }, { widget: 'toggle' }),
+  control('calendar.directory', 'Calendar directory', 'Relative export directory under the events plugin data directory.', 50, { type: 'string', format: 'path' }, { widget: 'path' }),
+  control('eventProfiles', 'Event profiles', 'JSON list of event profiles, questions, poll options, attendee options, and lifecycle offsets.', 60, { type: 'array', items: { type: 'object' }, format: 'json' }, { widget: 'json' })
+];

@@ -1,0 +1,306 @@
+import type { CommandMetadata, CommandTargetSpec } from '../../../adminBot/router/commandMetadata';
+import type { CommandContext } from '../../../adminBot/router/commandRouter';
+import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
+import { requireOfficialCommandRuntime, requireScopeId } from '../shared';
+import { eventProfilePermission, parseEventsConfig, type EventProfile, type EventsConfig } from './config';
+import {
+  attendeeOptionIds,
+  calendarDescription,
+  calendarLocation,
+  createEventFlowDefinition,
+  eventConfirmPurpose,
+  eventFlowAnswers,
+  eventFlowConfirmed,
+  eventFlowSelectedProfileId,
+  renderEventTemplate,
+  selectedOptionLabels
+} from './flow';
+import { EVENTS_JOBS, EVENTS_PLUGIN_ID } from './manifest';
+import { eventsDatabase, insertEvent, newEventId, type StoredEventPollOption } from './store';
+
+const CHAT_TARGET: CommandTargetSpec = {
+  kind: 'group',
+  name: 'chat',
+  flag: 'chat',
+  position: 0
+};
+
+const SCOPE_TARGET: CommandTargetSpec = {
+  kind: 'scope',
+  flag: ['scope', 'scope-id'],
+  fallback: 'current_scope'
+};
+
+interface EventDraft {
+  flowSessionId: string;
+  flowType: string;
+  scopeId: string;
+  groupId?: string | undefined;
+  groupWid?: string | undefined;
+  chatId: string;
+  actorWid: string;
+  actorLabel: string;
+  announcementGroupWid: string;
+  timezone: string;
+  profiles: EventProfile[];
+  calendar: EventsConfig['calendar'];
+  createdAt: string;
+}
+
+export function registerEventsCommands(context: PluginCommandContext): void {
+  const runtime = requireOfficialCommandRuntime(context);
+  const router = context.router;
+
+  router.register('event', 'status', eventCommand({
+    mutation: 'none',
+    auditAction: 'events.status',
+    permission: 'events.configure',
+    usage: '/event status'
+  }), async (ctx) => {
+    const config = parseEventsConfig(await runtime.configFor(requireScopeId(ctx), ctx.message.senderWid));
+    return {
+      handled: true,
+      text: `events enabled=${config.enabled} profiles=${config.eventProfiles.map((profile) => profile.id).join(',') || 'none'} timezone=${config.timezone}`
+    };
+  });
+
+  router.register('event', 'cancel', eventCommand({
+    auditAction: 'events.cancel',
+    permission: 'events.manage',
+    usage: '/event cancel'
+  }), async () => ({
+    handled: true,
+    text: 'Reply "cancel" in the active event setup flow.'
+  }));
+
+  router.register('event', '*', eventCommand({
+    auditAction: 'events.create',
+    usage: '/event [groupName|--chat groupName]'
+  }), async (ctx) => startEventFlow(context, ctx));
+}
+
+async function startEventFlow(context: PluginCommandContext, ctx: CommandContext) {
+  const runtime = requireOfficialCommandRuntime(context);
+  const scopeId = requireScopeId(ctx);
+  const config = parseEventsConfig(await runtime.configFor(scopeId, ctx.message.senderWid));
+  if (!config.enabled) {
+    return { handled: true, text: ctx.t('official.events.disabled') };
+  }
+  if (config.eventProfiles.length === 0) {
+    return { handled: true, text: ctx.t('official.events.notConfigured') };
+  }
+  const announcementGroupWid = config.announcementGroupWid ||
+    await context.communityAnnouncementGroupWidForScope?.(scopeId) ||
+    ctx.groupWid;
+  if (!announcementGroupWid) {
+    return { handled: true, text: ctx.t('official.events.notConfigured') };
+  }
+
+  const definition = createEventFlowDefinition({ t: ctx.t, profiles: config.eventProfiles });
+  registerEventFlowCompletionHandlers(context, definition.flowType, config.eventProfiles, ctx.t);
+  const conversationChatId = ctx.message.context === 'group'
+    ? ctx.actor?.wid ?? ctx.message.senderWid
+    : ctx.message.chatId;
+  const flowSessionId = await context.flowEngine.startFlow({
+    definition,
+    message: ctx.message,
+    scopeId,
+    conversationChatId,
+    conversationContext: 'private'
+  });
+  const draft: EventDraft = {
+    flowSessionId,
+    flowType: definition.flowType,
+    scopeId,
+    ...(ctx.groupId ? { groupId: ctx.groupId } : {}),
+    ...(ctx.groupWid ? { groupWid: ctx.groupWid } : {}),
+    chatId: conversationChatId,
+    actorWid: ctx.message.senderWid,
+    actorLabel: ctx.message.senderDisplayName ?? ctx.message.senderWid,
+    announcementGroupWid,
+    timezone: config.timezone,
+    profiles: config.eventProfiles,
+    calendar: config.calendar,
+    createdAt: new Date().toISOString()
+  };
+  await runtime.dataStore.set(eventDraftKey(scopeId, flowSessionId), draft);
+  return {
+    handled: true,
+    text: ctx.message.context === 'group'
+      ? ctx.t('official.events.startedPrivate')
+      : ctx.t('official.events.started')
+  };
+}
+
+function registerEventFlowCompletionHandlers(
+  context: PluginCommandContext,
+  flowType: string,
+  profiles: EventProfile[],
+  t: CommandContext['t']
+): void {
+  const runtime = requireOfficialCommandRuntime(context);
+  for (const profile of profiles) {
+    context.flowEngine.registerPromptHandler(eventConfirmPurpose(flowType, profile), async (lock, activeTransport) => {
+      if (!lock.flowSessionId) {
+        return false;
+      }
+      const snapshot = await context.flowEngine.getSessionSnapshot(lock.flowSessionId);
+      if (!snapshot || snapshot.flowType !== flowType || !snapshot.scopeId) {
+        return false;
+      }
+      const draft = await runtime.dataStore.get<EventDraft>(eventDraftKey(snapshot.scopeId, lock.flowSessionId));
+      if (!draft) {
+        return false;
+      }
+      const selectedProfileId = eventFlowSelectedProfileId(snapshot);
+      if (selectedProfileId !== profile.id) {
+        return false;
+      }
+      await runtime.dataStore.delete(eventDraftKey(snapshot.scopeId, lock.flowSessionId));
+      if (!eventFlowConfirmed(snapshot, profile)) {
+        await activeTransport.sendText(draft.chatId, t('official.events.cancelled'));
+        return true;
+      }
+
+      const answers = eventFlowAnswers(snapshot, profile, draft.timezone);
+      if (!answers) {
+        await activeTransport.sendText(draft.chatId, t('official.events.invalid'));
+        return true;
+      }
+      const permission = eventProfilePermission(profile);
+      const permissionDecision = await context.explainPermission?.({
+        actorWid: draft.actorWid,
+        action: permission,
+        scopeId: draft.scopeId,
+        pluginId: EVENTS_PLUGIN_ID,
+        ...(draft.groupId ? { groupId: draft.groupId } : {})
+      });
+      if (!permissionDecision?.allowed) {
+        await activeTransport.sendText(draft.chatId, t('official.events.permissionDenied'));
+        return true;
+      }
+      try {
+        const db = eventsDatabase(runtime.databases);
+        const eventId = newEventId();
+        const pollQuestion = renderEventTemplate({
+          template: profile.poll.titleTemplate,
+          profile,
+          answers: answers.answers,
+          startsAt: answers.startsAt,
+          timezone: draft.timezone,
+          creatorDisplayName: draft.actorLabel || draft.actorWid
+        });
+        const groupTitle = renderEventTemplate({
+          template: profile.group.titleTemplate,
+          profile,
+          answers: answers.answers,
+          startsAt: answers.startsAt,
+          timezone: draft.timezone,
+          creatorDisplayName: draft.actorLabel || draft.actorWid
+        });
+        const sent = await context.doasPublishPoll?.({
+          actorWid: draft.actorWid,
+          scopeId: draft.scopeId,
+          ...(draft.groupId ? { groupId: draft.groupId } : {}),
+          groupWid: draft.announcementGroupWid,
+          question: pollQuestion,
+          options: selectedOptionLabels(profile),
+          allowMultipleAnswers: profile.poll.allowMultipleAnswers,
+          reason: `event ${profile.id}`,
+          sourcePluginId: EVENTS_PLUGIN_ID
+        });
+        if (!sent?.messageId) {
+          throw new Error('doas poll publisher did not return a message id');
+        }
+        const now = new Date();
+        const closeAt = new Date(answers.startsAt.getTime() - profile.poll.closeOffsetHoursBeforeStart * 3_600_000);
+        const cleanupAt = new Date(answers.startsAt.getTime() + profile.group.cleanupOffsetHoursAfterStart * 3_600_000);
+        const pollOptions: StoredEventPollOption[] = profile.poll.options.map((option) => ({
+          id: option.id,
+          label: option.label,
+          countsAsAttendee: option.countsAsAttendee
+        }));
+        insertEvent(db, {
+          id: eventId,
+          scopeId: draft.scopeId,
+          ...(draft.groupId ? { groupId: draft.groupId } : {}),
+          ...(draft.groupWid ? { groupWid: draft.groupWid } : {}),
+          profileId: profile.id,
+          profileLabel: profile.label,
+          status: 'scheduled',
+          actorWid: draft.actorWid,
+          actorLabel: draft.actorLabel,
+          announcementGroupWid: draft.announcementGroupWid,
+          pollWaMsgId: sent.messageId,
+          pollQuestion,
+          pollOptions,
+          attendeeOptionIds: attendeeOptionIds(profile),
+          answers: answers.answers,
+          startsAt: answers.startsAt.toISOString(),
+          timezone: draft.timezone,
+          closeAt: closeAt.toISOString(),
+          cleanupAt: cleanupAt.toISOString(),
+          groupTitle,
+          calendarDurationMinutes: profile.calendar.durationMinutes,
+          ...(calendarLocation(profile, answers.answers) ? { calendarLocation: calendarLocation(profile, answers.answers) } : {}),
+          ...(calendarDescription(profile, answers.answers, answers.startsAt, draft.timezone) ? { calendarDescription: calendarDescription(profile, answers.answers, answers.startsAt, draft.timezone) } : {}),
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString()
+        });
+        await runtime.enqueuePluginJob({
+          jobName: EVENTS_JOBS.close,
+          scopeId: draft.scopeId,
+          ...(draft.groupId ? { groupId: draft.groupId } : {}),
+          ...(draft.groupWid ? { groupWid: draft.groupWid } : {}),
+          runAt: closeAt,
+          payload: { eventId },
+          dedupeKey: `${EVENTS_JOBS.close}:${eventId}`
+        });
+        await activeTransport.sendText(draft.chatId, t('official.events.pollPublished'));
+      } catch (error) {
+        await activeTransport.sendText(draft.chatId, t('official.events.publishFailed', {
+          reason: error instanceof Error ? error.message : String(error)
+        }));
+      }
+      return true;
+    });
+  }
+}
+
+function eventCommand(input: {
+  mutation?: CommandMetadata['mutation'] | undefined;
+  auditAction: string;
+  permission?: string | undefined;
+  usage: string;
+}): CommandMetadata {
+  return {
+    plane: 'group_operation',
+    interaction: 'either_same_chat',
+    pluginId: EVENTS_PLUGIN_ID,
+    ...(input.permission ? { permission: input.permission } : {}),
+    requiresManagedGroup: true,
+    privateManagedTarget: {
+      mode: 'infer_group_or_community',
+      explicitTargetName: 'chat',
+      explicitArgPosition: 0,
+      collapseCommunities: true
+    },
+    targets: [CHAT_TARGET, SCOPE_TARGET],
+    mutation: input.mutation ?? 'durable',
+    auditAction: input.auditAction,
+    assistant: {
+      intentTags: ['event'],
+      executable: true,
+      requiresConfirmation: true
+    },
+    help: {
+      familyKey: 'official.events.help.family',
+      descriptionKey: 'official.events.help.command',
+      usage: input.usage
+    }
+  };
+}
+
+function eventDraftKey(scopeId: string, flowSessionId: string): string {
+  return `event-draft:${scopeId}:${flowSessionId}`;
+}

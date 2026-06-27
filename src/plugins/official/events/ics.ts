@@ -1,0 +1,95 @@
+import { mkdir, rename, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { AppConfig } from '../../../platform/config/runtimeConfig';
+import type { EventsConfig } from './config';
+import type { StoredEventRecord } from './store';
+
+export async function writeScopeCalendar(input: {
+  appConfig: AppConfig;
+  config: EventsConfig;
+  scopeId: string;
+  events: StoredEventRecord[];
+}): Promise<string | undefined> {
+  if (!input.config.calendar.enabled) {
+    return undefined;
+  }
+  const filePath = scopeCalendarPath(input.appConfig, input.config, input.scopeId);
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.tmp`;
+  await writeFile(tempPath, renderIcs(input.events), 'utf8');
+  await rename(tempPath, filePath);
+  return filePath;
+}
+
+export function scopeCalendarPath(appConfig: AppConfig, config: EventsConfig, scopeId: string): string {
+  const root = path.resolve(
+    appConfig.PLUGIN_DATABASE_DIR,
+    sanitizePathSegment(appConfig.BOT_PROFILE_ID),
+    'official.events',
+    'exports'
+  );
+  const directory = safeRelativeDirectory(config.calendar.directory);
+  const resolved = path.resolve(root, directory, `${sanitizePathSegment(scopeId)}.ics`);
+  if (!resolved.startsWith(`${root}${path.sep}`) && resolved !== root) {
+    throw new Error('Calendar export path escapes the events plugin data directory.');
+  }
+  return resolved;
+}
+
+export function renderIcs(events: StoredEventRecord[], now = new Date()): string {
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//whatsapp-bot-platform//official.events//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    ...events.flatMap((event) => renderEvent(event, now)),
+    'END:VCALENDAR'
+  ];
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+function renderEvent(event: StoredEventRecord, now: Date): string[] {
+  const startsAt = new Date(event.startsAt);
+  const endsAt = new Date(startsAt.getTime() + event.calendarDurationMinutes * 60_000);
+  return [
+    'BEGIN:VEVENT',
+    `UID:${escapeText(`${event.id}@official.events.whatsapp-bot-platform`)}`,
+    `DTSTAMP:${formatUtc(now)}`,
+    `DTSTART:${formatUtc(startsAt)}`,
+    `DTEND:${formatUtc(endsAt)}`,
+    `SUMMARY:${escapeText(event.groupTitle)}`,
+    ...(event.calendarLocation ? [`LOCATION:${escapeText(event.calendarLocation)}`] : []),
+    ...(event.calendarDescription ? [`DESCRIPTION:${escapeText(event.calendarDescription)}`] : []),
+    'END:VEVENT'
+  ];
+}
+
+function formatUtc(date: Date): string {
+  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+function escapeText(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
+}
+
+function safeRelativeDirectory(input: string): string {
+  const normalized = input.trim() || 'calendar';
+  if (path.isAbsolute(normalized)) {
+    throw new Error('Calendar directory must be relative.');
+  }
+  const parts = normalized.split(/[\\/]+/).filter(Boolean);
+  if (parts.some((part) => part === '..' || part === '.')) {
+    throw new Error('Calendar directory cannot contain relative path segments.');
+  }
+  return parts.map(sanitizePathSegment).join(path.sep) || 'calendar';
+}
+
+function sanitizePathSegment(input: string): string {
+  const sanitized = input.trim().replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^\.+/, '');
+  return sanitized || 'scope';
+}

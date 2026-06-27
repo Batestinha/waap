@@ -71,6 +71,7 @@ export interface PluginEventDispatcherDeps {
     title: string;
     participantWids: string[];
     parentGroupWid?: string | undefined;
+    autoSendInviteV4?: boolean | undefined;
   }) => Promise<CreatedGroup>) | undefined;
   registerManagedGroup?: ((input: {
     scopeId: string;

@@ -23,6 +23,7 @@ export interface PluginCommunityOperations {
     title: string;
     participantWids: string[];
     parentGroupWid?: string | undefined;
+    autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup(input: {
     scopeId: string;
@@ -109,6 +110,7 @@ export function createPluginCommunityOperations(
     createGroup(input) {
       return deps.transport.createGroup(input.title, input.participantWids, {
         ...(input.parentGroupWid ? { parentGroupId: input.parentGroupWid } : {}),
+        ...(input.autoSendInviteV4 !== undefined ? { autoSendInviteV4: input.autoSendInviteV4 } : {}),
         isRestrict: true
       });
     },

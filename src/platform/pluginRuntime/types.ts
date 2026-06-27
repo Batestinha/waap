@@ -62,6 +62,7 @@ export interface PluginCommandContext {
     title: string;
     participantWids: string[];
     parentGroupWid?: string | undefined;
+    autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup?(input: {
     scopeId: string;

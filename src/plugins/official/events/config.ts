@@ -1,0 +1,116 @@
+import { z } from 'zod';
+
+export const EVENT_DATETIME_QUESTION_TYPE = 'datetime';
+
+export const eventQuestionSchema = z.object({
+  key: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+  prompt: z.string().trim().min(1),
+  type: z.enum(['text', EVENT_DATETIME_QUESTION_TYPE]).default('text'),
+  required: z.boolean().default(true)
+}).strict();
+
+export const eventPollOptionSchema = z.object({
+  id: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+  label: z.string().trim().min(1),
+  countsAsAttendee: z.boolean().default(false)
+}).strict();
+
+export const eventProfileSchema = z.object({
+  id: z.string().trim().regex(/^[a-z][a-z0-9-]*$/),
+  label: z.string().trim().min(1),
+  permission: z.string().trim().min(1).optional(),
+  startsAtQuestionKey: z.string().trim().min(1).default('startsAt'),
+  questions: z.array(eventQuestionSchema).min(1),
+  poll: z.object({
+    titleTemplate: z.string().trim().min(1),
+    options: z.array(eventPollOptionSchema).min(1).max(12),
+    allowMultipleAnswers: z.boolean().default(false),
+    closeOffsetHoursBeforeStart: z.number().int().min(0).max(24 * 30).default(8)
+  }).strict(),
+  group: z.object({
+    titleTemplate: z.string().trim().min(1),
+    cleanupOffsetHoursAfterStart: z.number().int().min(0).max(24 * 365).default(48)
+  }).strict(),
+  calendar: z.object({
+    durationMinutes: z.number().int().positive().max(24 * 60 * 7).default(240),
+    locationQuestionKey: z.string().trim().min(1).optional(),
+    descriptionTemplate: z.string().trim().optional()
+  }).strict().default({})
+}).strict().superRefine((profile, ctx) => {
+  const questionKeys = new Set(profile.questions.map((question) => question.key));
+  if (!questionKeys.has(profile.startsAtQuestionKey)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `startsAtQuestionKey must reference a question key`,
+      path: ['startsAtQuestionKey']
+    });
+  }
+  const startsAt = profile.questions.find((question) => question.key === profile.startsAtQuestionKey);
+  if (startsAt?.type !== EVENT_DATETIME_QUESTION_TYPE) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `startsAtQuestionKey must reference a datetime question`,
+      path: ['startsAtQuestionKey']
+    });
+  }
+  if (profile.calendar.locationQuestionKey && !questionKeys.has(profile.calendar.locationQuestionKey)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `calendar.locationQuestionKey must reference a question key`,
+      path: ['calendar', 'locationQuestionKey']
+    });
+  }
+});
+
+export const defaultClimbingEventProfile: EventProfile = {
+  id: 'climbing',
+  label: 'Climbing',
+  permission: 'events.create.climbing',
+  startsAtQuestionKey: 'startsAt',
+  questions: [
+    { key: 'place', prompt: 'Where', type: 'text', required: true },
+    { key: 'startsAt', prompt: 'When', type: 'datetime', required: true },
+    { key: 'style', prompt: 'Climbing style', type: 'text', required: true }
+  ],
+  poll: {
+    titleTemplate: '{style} in {place}: {weekday}, {dd}-{mm}-{yy} By: {creatorDisplayName}',
+    options: [
+      { id: 'going', label: "I'm going ✅", countsAsAttendee: true },
+      { id: 'ride', label: "I want to go, but I'll need a ride 🚗", countsAsAttendee: true }
+    ],
+    allowMultipleAnswers: false,
+    closeOffsetHoursBeforeStart: 8
+  },
+  group: {
+    titleTemplate: '{style} in {place}: {weekday}, {dd}-{mm}-{yy}',
+    cleanupOffsetHoursAfterStart: 48
+  },
+  calendar: {
+    durationMinutes: 240,
+    locationQuestionKey: 'place'
+  }
+};
+
+export const eventsConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  timezone: z.string().trim().min(1).default('UTC'),
+  announcementGroupWid: z.string().trim().optional().default(''),
+  calendar: z.object({
+    enabled: z.boolean().default(true),
+    directory: z.string().trim().min(1).default('calendar')
+  }).strict().default({}),
+  eventProfiles: z.array(eventProfileSchema).min(1).default([defaultClimbingEventProfile])
+}).strict();
+
+export type EventQuestion = z.infer<typeof eventQuestionSchema>;
+export type EventPollOption = z.infer<typeof eventPollOptionSchema>;
+export type EventProfile = z.infer<typeof eventProfileSchema>;
+export type EventsConfig = z.infer<typeof eventsConfigSchema>;
+
+export function parseEventsConfig(input: unknown): EventsConfig {
+  return eventsConfigSchema.parse(input);
+}
+
+export function eventProfilePermission(profile: EventProfile): string {
+  return profile.permission?.trim() || `events.create.${profile.id}`;
+}
