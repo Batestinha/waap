@@ -279,6 +279,7 @@ Plugin-owned durable data belongs in `PluginDataRecord`, a namespaced key/value 
 Plugin package env controls:
 
 - `PLUGIN_INSTALL_DIR`: local package installation directory.
+- `PLUGIN_DATABASE_DIR`: plugin-owned SQLite database directory. Defaults to `/app/data/plugin-databases` in Docker.
 - `PLUGIN_OFFICIAL_REGISTRY_URL`: default official plugin registry index URL. Defaults to `file:///app/src/plugins/official-catalog/index.json` in Docker.
 - `PLUGIN_DISABLE_OFFICIAL_REGISTRY`: disables the default official registry when set to true.
 - `PLUGIN_REGISTRY_INDEX_PATHS`: comma-separated local paths or HTTPS registry index URLs.
@@ -287,6 +288,8 @@ Plugin package env controls:
 - `PLUGIN_TRUSTED_PUBLIC_KEYS_JSON`: trusted public keys for signed bundles.
 
 The official-catalog `official.community-publisher` plugin supports bot-mediated least-privilege publishing into a configured announcement group after installation from Plugin Catalog. The bot account keeps the WhatsApp admin/send capability, while humans receive scoped platform permissions such as `community-publisher.publish.poll`, `community-publisher.publish.event`, or `community-publisher.publish.text`. Enable the plugin in a community-like or group scope, set `announcementGroupWid` with `/pub config enabled=on announcementGroup=<chatId>`, then delegate with `/pub allow @user poll|event|text|all`. Delegated users can start a guided poll draft with `/poll`, publish events with `/publish event "Title" starts=2026-07-01T18:00:00+01:00 timezone=Europe/Lisbon`, or publish text with `/publish text Message...`. When `allowMentions=true`, group mentions such as `@bot text Message...` or `@bot event "Title" starts=2026-07-01T18:00:00+01:00` use the same scoped permission checks. Private-message publishing can infer the managed community when the caller belongs to one eligible community; otherwise pass the community/group selector as the first command argument.
+
+The official-catalog `official.climbing-guide` plugin installs a plugin-owned SQLite catalog database for crags, sectors, routes, boulders, source metadata, and import runs. Enable it in a managed scope, then use `/crag import {"source":{...},"crags":[...]}` for local JSON imports, `/crag search <area>`, `/crag info <name>`, `/route search <name-or-grade>`, `/route info <name>`, and `/approach <crag-sector-or-route>`. Online HTTPS JSON imports are disabled by default; enable `allowOnlineImports` only for trusted sources. The plugin does not scrape guidebook sites, and imported data should only be stored when the operator has rights to use it.
 
 The bundled `official.nl-assistant` plugin is disabled by default and command execution is off by default. Enable it explicitly for a managed scope, then use `/assistant on` to allow scoped mention replies. Managed-group assistant context is limited to the current scope/group and filters proposed commands to the caller's scoped permissions. Bot administrators can enable the plugin on the global scope and use `/assistant platform <question>` in private chat for curated platform operations context such as queue counts, outbox status counts, chat archive policy/status, scope/group counts, and plugin enablement counts. It can use the deterministic local model or the OpenAI Responses API when `model.provider=openai` and the DB-backed `openai.apiKey` setting are configured. The deterministic provider is unmetered; non-deterministic providers default to enforced request quotas of 20 daily and 500 monthly requests per account, plus 200 daily requests per account per scope. Use `/assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true` or `/assistant quota @user clear` for narrow per-account overrides. When `allowCommandExecution=false`, it only proposes commands. When `allowCommandExecution=true`, eligible proposed commands route through the existing command, confirmation, permission, capability, management-mode, rate-limit, response dispatch, plugin-action, and audit checks; confirmation remains enabled by default, and assistant self-escalation, owner/subowner, permission, plugin lifecycle, trust, and plugin config mutations are not assistant-executable.
 
@@ -357,7 +360,7 @@ BACKUP_DIR=/app/backups
 BACKUP_INTERVAL_MINUTES=1440
 BACKUP_RUN_ON_START=true
 BACKUP_RETENTION_COUNT=14
-BACKUP_INCLUDE_PATHS=/app/data/wwebjs_auth,/app/data/media-storage
+BACKUP_INCLUDE_PATHS=/app/data/wwebjs_auth,/app/data/media-storage,/app/data/plugin-databases
 ```
 
 `npm run backup` must be run inside a container and requires PostgreSQL client tools, including `pg_dump`, installed in that container. Use a `pg_dump` major version compatible with the PostgreSQL server major version; mismatched newer clients can generate dumps that older servers cannot restore. Because backups include runtime auth and media paths by default, treat every backup archive as secret material: store it encrypted, restrict access, and do not attach it to issues or logs.

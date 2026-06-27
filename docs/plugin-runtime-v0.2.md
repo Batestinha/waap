@@ -15,6 +15,8 @@ Use `eventSubscriptions` to opt into runtime hooks:
 
 Third-party package manifests must include safe operator-console config metadata under `operatorConsole` when the plugin has config defaults. `configPaths` lists every leaf config path, `controls` lists plugin-scope config controls the console may render, and `internalConfigPaths` classifies paths that intentionally have no console control. Package parsing rejects uncovered or unknown paths without importing plugin code; trusted runtime loading also verifies that declared paths match `manifest.configSchema.parse({})`.
 
+Plugins that need relational local state declare SQLite databases in `manifest.databases` and package `databases`. Each declaration names a database, uses `engine: "sqlite"`, uses `scope: "botProfile"`, and points `migrations` at a package-local directory of ordered `.sql` files. Install/update applies those migrations into `PLUGIN_DATABASE_DIR/<botProfileId>/<pluginId>/<name>.sqlite`; command and hook contexts expose only declared databases through `context.databases.open(name)`. Plugins should use this API for serious plugin-owned state instead of overloading `PluginDataRecord`.
+
 ## Hooks
 
 `registerHooks(context)` returns hook handlers. The context exposes logger, audit, scoped config lookup, persistent plugin data, ephemeral plugin data, queue, and i18n. It does not expose raw WhatsApp transport.
@@ -30,7 +32,7 @@ Hooks return `PluginAction[] | void`. They cannot consume messages or cancel com
 
 ## Commands
 
-Plugin command handlers may continue returning ordinary command text. The command context also exposes plugin-scoped config/data/ephemeral-store helpers and `enqueuePluginJob` for bundled and installed runtime plugins that need stateful commands.
+Plugin command handlers may continue returning ordinary command text. The command context also exposes plugin-scoped config/data/ephemeral-store helpers, declared plugin databases, and `enqueuePluginJob` for bundled and installed runtime plugins that need stateful commands.
 
 When a plugin command returns `pluginActions`, the reply router passes those actions through `PluginActionExecutor` with the resolved scope, group, and management mode. Command handlers should not call transport directly.
 

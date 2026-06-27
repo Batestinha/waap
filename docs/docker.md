@@ -36,6 +36,7 @@ Compose creates named volumes for runtime state:
 - `whatsapp-auth`: WhatsApp LocalAuth session files.
 - `media-storage`: downloaded/generated media storage.
 - `plugin-installations`: installed plugin packages.
+- `plugin-databases`: plugin-owned SQLite databases.
 - `app-logs`: bot/operator logs.
 - `app-tmp`: temporary runtime files.
 - `backups`: local backup output.

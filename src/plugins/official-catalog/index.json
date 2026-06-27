@@ -295,6 +295,137 @@
           }
         }
       ]
+    },
+    {
+      "pluginId": "official.climbing-guide",
+      "name": "Climbing Guide",
+      "description": "Searchable climbing crag, sector, route, boulder, location, and approach catalog.",
+      "trust": "official",
+      "category": "outdoors",
+      "tags": ["climbing", "crags", "routes", "bouldering"],
+      "dataStored": [
+        "Plugin-owned SQLite catalog of imported crags, sectors, lines, aliases, source metadata, and import runs."
+      ],
+      "networkAccess": [
+        "Optional HTTPS JSON import URLs when allowOnlineImports is enabled."
+      ],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "coreApiRange": ">=0.2.0",
+          "source": {
+            "kind": "directory",
+            "uri": "file:///app/src/plugins/official-catalog/climbing-guide"
+          },
+          "commands": [
+            "/crag status",
+            "/crag search",
+            "/crag info",
+            "/crag import",
+            "/crag import-url",
+            "/crag source",
+            "/route search",
+            "/route info",
+            "/approach"
+          ],
+          "eventSubscriptions": [],
+          "requiredPermissions": [
+            "climbing-guide.read",
+            "climbing-guide.import",
+            "climbing-guide.configure"
+          ],
+          "requiredBotCapabilities": [],
+          "dangerousActions": [],
+          "backgroundJobs": [],
+          "dependencies": [],
+          "databases": [
+            {
+              "name": "catalog",
+              "engine": "sqlite",
+              "scope": "botProfile",
+              "migrations": "migrations/catalog"
+            }
+          ],
+          "operatorConsole": {
+            "configPaths": [
+              "enabled",
+              "maxResults",
+              "showCoordinates",
+              "attributionFooter",
+              "allowOnlineImports",
+              "maxImportBytes"
+            ],
+            "controls": [
+              {
+                "id": "plugin.official.climbing-guide.enabled",
+                "path": "enabled",
+                "label": "Enabled",
+                "description": "Enable climbing guide catalog commands in this scope.",
+                "section": "Climbing Guide",
+                "order": 10,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.climbing-guide.maxResults",
+                "path": "maxResults",
+                "label": "Max results",
+                "description": "Maximum search results returned in chat.",
+                "section": "Climbing Guide",
+                "order": 20,
+                "schema": { "type": "number", "min": 1, "max": 20 },
+                "ui": { "widget": "number" }
+              },
+              {
+                "id": "plugin.official.climbing-guide.showCoordinates",
+                "path": "showCoordinates",
+                "label": "Show coordinates",
+                "description": "Include coordinates in crag detail responses.",
+                "section": "Climbing Guide",
+                "order": 30,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.climbing-guide.attributionFooter",
+                "path": "attributionFooter",
+                "label": "Attribution footer",
+                "description": "Append source attribution when imported data has attribution.",
+                "section": "Climbing Guide",
+                "order": 40,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.climbing-guide.allowOnlineImports",
+                "path": "allowOnlineImports",
+                "label": "Online imports",
+                "description": "Allow importing climbing-guide JSON documents from HTTPS URLs.",
+                "section": "Climbing Guide",
+                "order": 50,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" },
+                "dangerous": true,
+                "confirmation": {
+                  "required": true,
+                  "message": "This changes climbing catalog import behavior."
+                }
+              },
+              {
+                "id": "plugin.official.climbing-guide.maxImportBytes",
+                "path": "maxImportBytes",
+                "label": "Max import size",
+                "description": "Maximum JSON import document size.",
+                "section": "Climbing Guide",
+                "order": 60,
+                "schema": { "type": "number", "unit": "bytes", "min": 1024, "max": 5242880 },
+                "ui": { "widget": "number" }
+              }
+            ],
+            "internalConfigPaths": []
+          }
+        }
+      ]
     }
   ]
 }

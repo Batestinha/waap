@@ -156,6 +156,36 @@ Commands:
 
 Notes: the plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. Gallery URL and secret are scoped operator-console controls and command config fields; the secret is redacted in operator-console responses. There is no bot-profile-global gallery fallback: every upload, link, and registration path resolves through a Piwigo-enabled scope. Existing-account link confirmations and WhatsApp-originated registration requests are accepted only from WhatsApp identities that belong to an enrolled managed group where this plugin is enabled and `enabled=true` on the group scope or an ancestor scope. The matching Piwigo-side plugin is `piwigo-wabp-integration`, exposed to the bot at `http://piwigo-gallery` in the local Docker deployment and serving the `wabp.piwigo.*` webservice namespace.
 
+## `official.climbing-guide`
+
+Distribution: official catalog, not bundled.
+
+Purpose: searchable bot-owned catalog of climbing crags, sectors, routes, boulders, grades, locations, approaches, source metadata, aliases, and import runs.
+
+Events: none
+
+Dangerous actions: none
+
+Jobs: none
+
+Storage: plugin-owned SQLite database `catalog`, migrated from the package `migrations/catalog` directory.
+
+Safety defaults: `enabled=false`, coordinates shown when configured data exists, online HTTPS imports disabled, JSON import size limited to 512 KiB.
+
+Commands:
+
+- `/crag status`
+- `/crag search <name-or-area>`
+- `/crag info <name>`
+- `/crag import <climbing-guide-json>`
+- `/crag import-url <https-url>`
+- `/crag source`
+- `/route search <name-grade-or-area>`
+- `/route info <name>`
+- `/approach <crag-sector-or-route>`
+
+Notes: local imports accept a climbing-guide JSON document with `source` metadata and nested `crags -> sectors -> lines`. Online imports accept the same JSON shape from HTTPS URLs only when `allowOnlineImports=true`. The plugin does not scrape guidebook sites; operators are responsible for importing only data they have rights to store.
+
 ## `official.insights`
 
 Purpose: lightweight text analytics for message counts, command-like counts, link/media/forwarded counters, participant lifecycle counts, and weekly reports.

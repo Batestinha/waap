@@ -17,6 +17,7 @@ const officialPluginIds = [
   'official.scheduler-announcements',
   'official.community-publisher',
   'official.piwigo-gallery',
+  'official.climbing-guide',
   'official.insights',
   'official.nl-assistant'
 ];
@@ -47,6 +48,7 @@ describe('official plugin registry', () => {
     }
     expect(getPluginManifest('official.community-publisher')).toBeUndefined();
     expect(getPluginManifest('official.piwigo-gallery')).toBeUndefined();
+    expect(getPluginManifest('official.climbing-guide')).toBeUndefined();
   });
 
   it('declares only known dangerous action types', () => {

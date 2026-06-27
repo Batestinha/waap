@@ -1,5 +1,7 @@
 import type { BotPlugin } from '../../platform/pluginRuntime/types';
 import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
+import { climbingGuideControls } from './climbing-guide/controls';
+import { climbingGuidePlugin } from './climbing-guide';
 import { communityPublisherControls } from './community-publisher/controls';
 import { communityPublisherPlugin } from './community-publisher';
 import { insightsControls } from './insights/controls';
@@ -21,13 +23,15 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = [
   schedulerAnnouncementsPlugin,
   communityPublisherPlugin,
   piwigoGalleryPlugin,
+  climbingGuidePlugin,
   insightsPlugin,
   nlAssistantPlugin
 ];
 
 export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
   communityPublisherPlugin,
-  piwigoGalleryPlugin
+  piwigoGalleryPlugin,
+  climbingGuidePlugin
 ];
 
 export const BUNDLED_OFFICIAL_PLUGINS: BotPlugin[] = OFFICIAL_PLUGINS.filter((plugin) =>
@@ -40,6 +44,7 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...schedulerAnnouncementsControls,
   ...communityPublisherControls,
   ...piwigoGalleryControls,
+  ...climbingGuideControls,
   ...insightsControls,
   ...nlAssistantControls
 ];
@@ -56,6 +61,8 @@ export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = OFFICIAL_PLUGIN_CONTROLS.filter(
 export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [];
 
 export {
+  climbingGuideControls,
+  climbingGuidePlugin,
   communityPublisherControls,
   communityPublisherPlugin,
   insightsControls,

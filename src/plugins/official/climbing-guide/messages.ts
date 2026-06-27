@@ -1,0 +1,21 @@
+export const climbingGuideMessages = {
+  'official.climbing-guide.description': 'Searchable climbing crag, sector, and route catalog.',
+  'official.climbing-guide.help.family': 'Climbing Guide',
+  'official.climbing-guide.help.crag': 'Search, inspect, and import climbing crags.',
+  'official.climbing-guide.help.route': 'Search and inspect climbing routes, boulders, and lines.',
+  'official.climbing-guide.help.approach': 'Show approach notes for a crag, sector, or line.',
+  'official.climbing-guide.notEnabled': 'Climbing guide is disabled in this scope.',
+  'official.climbing-guide.missingDatabase': 'Climbing guide database is unavailable. Reinstall or update the plugin.',
+  'official.climbing-guide.noResults': 'No climbing catalog matches found.',
+  'official.climbing-guide.onlineImportsDisabled': 'Online imports are disabled for this scope.',
+  'official.climbing-guide.importTooLarge': 'Import document exceeds the configured size limit.',
+  'official.climbing-guide.imported': 'Climbing catalog import completed.',
+  'official.climbing-guide.invalidJson': 'Import document must be valid climbing-guide JSON.',
+  'official.climbing-guide.invalidUrl': 'Usage: /crag import-url <https-url>',
+  'official.climbing-guide.usageImport': 'Usage: /crag import {"source":{...},"crags":[...]}',
+  'official.climbing-guide.usageSearch': 'Usage: /crag search <name-or-area>',
+  'official.climbing-guide.usageRouteSearch': 'Usage: /route search <name-grade-or-area>',
+  'official.climbing-guide.usageInfo': 'Usage: /crag info <name>',
+  'official.climbing-guide.usageRouteInfo': 'Usage: /route info <name>',
+  'official.climbing-guide.usageApproach': 'Usage: /approach <crag-sector-or-route>'
+};
