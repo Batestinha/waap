@@ -135,6 +135,28 @@ async function main(): Promise<void> {
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID);
+  const identityAccess = new IdentityAccessService(prisma, config.BOT_PROFILE_ID);
+  const actorInScope = async (input: {
+    actorWid: string;
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+  }): Promise<boolean> => {
+    const targets = await identityAccess.managedGroupTargetsForWids([input.actorWid]);
+    for (const target of targets) {
+      if (input.groupId && target.groupId !== input.groupId) {
+        continue;
+      }
+      if (input.groupWid && target.groupWid !== input.groupWid) {
+        continue;
+      }
+      const scopes = await pluginScopeResolver.resolveGroupScopes(target.groupWid);
+      if (scopes.some((scope) => scope.scopeId === input.scopeId && (!input.groupId || scope.groupId === input.groupId))) {
+        return true;
+      }
+    }
+    return false;
+  };
   const databaseRegistryFor = (plugin: (typeof loadedPlugins)[number]) => (plugin.manifest.databases ?? []).length > 0
     ? createPluginDatabaseRegistry({
         rootDir: config.PLUGIN_DATABASE_DIR,
@@ -237,9 +259,9 @@ async function main(): Promise<void> {
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     doasPublishPoll,
     ...pluginCommunityOperations,
+    actorInScope,
     explainPermission: (input) => pluginPolicy.explain(input)
   });
-  const identityAccess = new IdentityAccessService(prisma, config.BOT_PROFILE_ID);
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
   const messageLedger = new MessageLedger(prisma, config.BOT_PROFILE_ID);
@@ -656,6 +678,7 @@ async function main(): Promise<void> {
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       doasPublishPoll,
+      actorInScope,
       explainPermission: (input) => pluginPolicy.explain(input),
       executeCommand,
       commandInventory: () => router.listCommands(),

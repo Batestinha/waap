@@ -175,6 +175,17 @@ export function createPluginCommunityOperations(
         }
       }
 
+      if (failedRemovals.length > 0) {
+        return {
+          chatId: input.chatId,
+          removedWids,
+          failedRemovals,
+          archiveReplay,
+          left: false,
+          detached: false
+        };
+      }
+
       await deps.transport.leaveGroup(input.chatId);
       const detached = (await deps.groups.detach(input.scopeId, input.chatId)) > 0;
       await deps.groups.markLeft(input.chatId);

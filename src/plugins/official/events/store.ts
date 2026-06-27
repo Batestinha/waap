@@ -3,7 +3,7 @@ import type { CreatedGroupParticipantResult, PollVoteUpdate } from '../../../pla
 import type { PluginDatabase, PluginDatabaseRow, PluginDatabaseRegistry } from '../../../platform/pluginRuntime/runtime/pluginDatabase';
 import { EVENTS_DATABASE } from './manifest';
 
-export type EventStatus = 'scheduled' | 'closed' | 'cleaned' | 'cancelled' | 'failed';
+export type EventStatus = 'scheduled' | 'closed' | 'cleanup_failed' | 'cleaned' | 'cancelled' | 'failed';
 
 export interface StoredEventPollOption {
   id: string;
@@ -197,6 +197,15 @@ export function markEventCleaned(db: PluginDatabase, eventId: string, cleanedAt:
   );
 }
 
+export function markEventCleanupFailed(db: PluginDatabase, eventId: string, reason: string, failedAt: string): void {
+  db.run(
+    `UPDATE event_records SET status = 'cleanup_failed', error = ?, updated_at = ? WHERE id = ?`,
+    reason,
+    failedAt,
+    eventId
+  );
+}
+
 export function markEventFailed(db: PluginDatabase, eventId: string, reason: string, failedAt: string): void {
   db.run(
     `UPDATE event_records SET status = 'failed', error = ?, updated_at = ? WHERE id = ?`,
@@ -285,7 +294,7 @@ export function appendEventLog(db: PluginDatabase, input: {
 export function listCalendarEvents(db: PluginDatabase, scopeId: string): StoredEventRecord[] {
   return db.all<EventRow>(
     `SELECT * FROM event_records
-      WHERE scope_id = ? AND status IN ('closed', 'cleaned')
+      WHERE scope_id = ? AND status IN ('closed', 'cleanup_failed', 'cleaned')
       ORDER BY starts_at ASC, id ASC`,
     scopeId
   ).map(eventFromRow);

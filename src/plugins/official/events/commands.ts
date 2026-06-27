@@ -11,10 +11,13 @@ import {
   eventConfirmPurpose,
   eventFlowAnswers,
   eventFlowConfirmed,
+  eventInitialFlowData,
   eventFlowSelectedProfileId,
   renderEventTemplate,
-  selectedOptionLabels
+  selectedOptionLabels,
+  type EventFlowPrefill
 } from './flow';
+import { appendScopeEventJsonLog } from './log';
 import { EVENTS_JOBS, EVENTS_PLUGIN_ID } from './manifest';
 import { eventsDatabase, insertEvent, newEventId, type StoredEventPollOption } from './store';
 
@@ -44,6 +47,7 @@ interface EventDraft {
   timezone: string;
   profiles: EventProfile[];
   calendar: EventsConfig['calendar'];
+  prefill: EventFlowPrefill;
   createdAt: string;
 }
 
@@ -96,7 +100,8 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     return { handled: true, text: ctx.t('official.events.notConfigured') };
   }
 
-  const definition = createEventFlowDefinition({ t: ctx.t, profiles: config.eventProfiles });
+  const prefill = parseEventPrefillArgs(ctx.remainingArgs ?? ctx.command.args, config.eventProfiles);
+  const definition = createEventFlowDefinition({ t: ctx.t, profiles: config.eventProfiles, prefill });
   registerEventFlowCompletionHandlers(context, definition.flowType, config.eventProfiles, ctx.t);
   const conversationChatId = ctx.message.context === 'group'
     ? ctx.actor?.wid ?? ctx.message.senderWid
@@ -106,7 +111,8 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     message: ctx.message,
     scopeId,
     conversationChatId,
-    conversationContext: 'private'
+    conversationContext: 'private',
+    initialData: eventInitialFlowData(config.eventProfiles, prefill)
   });
   const draft: EventDraft = {
     flowSessionId,
@@ -121,6 +127,7 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     timezone: config.timezone,
     profiles: config.eventProfiles,
     calendar: config.calendar,
+    prefill,
     createdAt: new Date().toISOString()
   };
   await runtime.dataStore.set(eventDraftKey(scopeId, flowSessionId), draft);
@@ -177,6 +184,16 @@ function registerEventFlowCompletionHandlers(
       });
       if (!permissionDecision?.allowed) {
         await activeTransport.sendText(draft.chatId, t('official.events.permissionDenied'));
+        return true;
+      }
+      const actorStillInScope = await context.actorInScope?.({
+        actorWid: draft.actorWid,
+        scopeId: draft.scopeId,
+        ...(draft.groupId ? { groupId: draft.groupId } : {}),
+        ...(draft.groupWid ? { groupWid: draft.groupWid } : {})
+      });
+      if (actorStillInScope === false) {
+        await activeTransport.sendText(draft.chatId, t('official.events.scopeUnavailable'));
         return true;
       }
       try {
@@ -247,6 +264,25 @@ function registerEventFlowCompletionHandlers(
           createdAt: now.toISOString(),
           updatedAt: now.toISOString()
         });
+        await appendEventJsonLog(context, {
+          action: 'event.created',
+          scopeId: draft.scopeId,
+          eventId,
+          actorWid: draft.actorWid,
+          profileId: profile.id,
+          pollWaMsgId: sent.messageId,
+          metadata: {
+            announcementGroupWid: draft.announcementGroupWid,
+            pollQuestion,
+            pollOptions,
+            attendeeOptionIds: attendeeOptionIds(profile),
+            answers: answers.answers,
+            startsAt: answers.startsAt.toISOString(),
+            closeAt: closeAt.toISOString(),
+            cleanupAt: cleanupAt.toISOString(),
+            prefill: draft.prefill
+          }
+        });
         await runtime.enqueuePluginJob({
           jobName: EVENTS_JOBS.close,
           scopeId: draft.scopeId,
@@ -258,6 +294,15 @@ function registerEventFlowCompletionHandlers(
         });
         await activeTransport.sendText(draft.chatId, t('official.events.pollPublished'));
       } catch (error) {
+        await appendEventJsonLog(context, {
+          action: 'event.publish_failed',
+          scopeId: draft.scopeId,
+          actorWid: draft.actorWid,
+          profileId: profile.id,
+          metadata: {
+            reason: error instanceof Error ? error.message : String(error)
+          }
+        });
         await activeTransport.sendText(draft.chatId, t('official.events.publishFailed', {
           reason: error instanceof Error ? error.message : String(error)
         }));
@@ -290,6 +335,15 @@ function eventCommand(input: {
     auditAction: input.auditAction,
     assistant: {
       intentTags: ['event'],
+      argumentHints: [
+        '--profile <profileId>',
+        '--answer <questionKey=value>',
+        '--<questionKey> <value>',
+        'Example: /event --profile climbing --place "Sintra" --startsAt "2026-07-11 09:30" --style "Bouldering"'
+      ],
+      examples: [
+        '/event --profile climbing --place "Sintra" --startsAt "2026-07-11 09:30" --style "Bouldering"'
+      ],
       executable: true,
       requiresConfirmation: true
     },
@@ -299,6 +353,92 @@ function eventCommand(input: {
       usage: input.usage
     }
   };
+}
+
+function parseEventPrefillArgs(args: string[], profiles: EventProfile[]): EventFlowPrefill {
+  const answers: Record<string, string> = {};
+  let profileId: string | undefined;
+  const questionKeys = new Map<string, string>();
+  for (const profile of profiles) {
+    for (const question of profile.questions) {
+      questionKeys.set(question.key.toLowerCase(), question.key);
+    }
+  }
+
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? '';
+    if (!arg.startsWith('--') || arg === '--') {
+      continue;
+    }
+    const [rawFlag, inlineValue] = splitFlag(arg);
+    const flag = rawFlag.toLowerCase();
+    const next = inlineValue ?? args[index + 1];
+    const consumedNext = inlineValue === undefined && next !== undefined && !next.startsWith('--');
+
+    if (flag === 'profile') {
+      if (next && !next.startsWith('--')) {
+        profileId = next.trim();
+        if (consumedNext) index += 1;
+      }
+      continue;
+    }
+
+    if (flag === 'answer') {
+      const parsed = next && !next.startsWith('--') ? splitAnswer(next) : undefined;
+      if (parsed) {
+        const key = questionKeys.get(parsed.key.toLowerCase()) ?? parsed.key;
+        answers[key] = parsed.value;
+        if (consumedNext) index += 1;
+      }
+      continue;
+    }
+
+    const questionKey = questionKeys.get(flag);
+    if (questionKey && next && !next.startsWith('--')) {
+      answers[questionKey] = next.trim();
+      if (consumedNext) index += 1;
+    }
+  }
+
+  if (!profileId && profiles.length === 1 && Object.keys(answers).length > 0) {
+    profileId = profiles[0]?.id;
+  }
+  const validProfileId = profileId && profiles.some((profile) => profile.id === profileId)
+    ? profileId
+    : undefined;
+  return {
+    ...(validProfileId ? { profileId: validProfileId } : {}),
+    answers
+  };
+}
+
+function splitFlag(arg: string): [string, string | undefined] {
+  const body = arg.replace(/^--/, '');
+  const equals = body.indexOf('=');
+  return equals >= 0
+    ? [body.slice(0, equals), body.slice(equals + 1)]
+    : [body, undefined];
+}
+
+function splitAnswer(value: string): { key: string; value: string } | undefined {
+  const equals = value.indexOf('=');
+  if (equals <= 0) {
+    return undefined;
+  }
+  const key = value.slice(0, equals).trim();
+  const answer = value.slice(equals + 1).trim();
+  return key && answer ? { key, value: answer } : undefined;
+}
+
+async function appendEventJsonLog(
+  context: PluginCommandContext,
+  entry: Parameters<typeof appendScopeEventJsonLog>[0]['entry']
+): Promise<void> {
+  try {
+    await appendScopeEventJsonLog({ appConfig: context.config, entry });
+  } catch {
+    // Do not fail event creation just because the append-only operator log is unavailable.
+  }
 }
 
 function eventDraftKey(scopeId: string, flowSessionId: string): string {

@@ -12,7 +12,8 @@ import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/m
 import { parseEventsConfig } from '../../../../src/plugins/official/events/config';
 import { createEventsHooks } from '../../../../src/plugins/official/events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/events/manifest';
-import { parseEventDateTime, renderEventTemplate } from '../../../../src/plugins/official/events/flow';
+import { createEventFlowDefinition, eventInitialFlowData, parseEventDateTime, renderEventTemplate } from '../../../../src/plugins/official/events/flow';
+import { eventJsonLogPath } from '../../../../src/plugins/official/events/log';
 import {
   eventsDatabase,
   getEvent,
@@ -40,6 +41,25 @@ describe('official.events', () => {
       timezone: 'Europe/Lisbon',
       creatorDisplayName: 'Alice'
     })).toBe('Bouldering in Sintra: Saturday, 11-07-26 By: Alice');
+    expect(createEventFlowDefinition({
+      t: (key) => key,
+      profiles: [profile],
+      prefill: {
+        profileId: 'climbing',
+        answers: {
+          place: 'Sintra',
+          startsAt: '2026-07-11 09:30',
+          style: 'Bouldering'
+        }
+      }
+    }).initialStepId).toBe('confirm-climbing');
+    expect(eventInitialFlowData([profile], {
+      profileId: 'climbing',
+      answers: { place: 'Sintra' }
+    })).toMatchObject({
+      profile: 'climbing',
+      'q-climbing-place': 'Sintra'
+    });
   });
 
   it('closes events from poll votes, creates subgroups, exports calendars, and cleans up', async () => {
@@ -220,10 +240,17 @@ describe('official.events', () => {
         expect(getEvent(registry.open(EVENTS_DATABASE), eventId)?.status).toBe('cleaned');
         expect(setConfig).toHaveBeenCalledWith('scope-1', {
           cleanup: {
+            retryDelaysMinutes: [15, 60, 360, 1440],
             lastFailureMessage: '',
             lastFailureAt: ''
           }
         });
+        const jsonLog = readFileSync(eventJsonLogPath({
+          BOT_PROFILE_ID: 'profile-1',
+          PLUGIN_DATABASE_DIR: rootDir
+        } as never, 'scope-1'), 'utf8');
+        expect(jsonLog).toContain('"action":"event.closed"');
+        expect(jsonLog).toContain('"action":"event.cleaned"');
       } finally {
         registry.closeAll();
       }
@@ -307,7 +334,7 @@ describe('official.events', () => {
         };
         const hooks = createEventsHooks(context);
 
-        await hooks.onPluginJob?.({
+        const cleanupActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
           scopeId: 'scope-1',
           groupId: 'group-1',
@@ -324,12 +351,18 @@ describe('official.events', () => {
           reason: 'event cleanup'
         });
         expect(getEvent(db, eventId)).toMatchObject({
-          status: 'failed',
+          status: 'cleanup_failed',
           subgroupChatId: 'event-group@g.us',
           error: 'archive unavailable'
         });
+        expect(cleanupActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId, attempt: 1 }
+        }));
         expect(setConfig).toHaveBeenCalledWith('scope-1', {
           cleanup: {
+            retryDelaysMinutes: [15, 60, 360, 1440],
             lastFailureMessage: expect.stringContaining('archive unavailable'),
             lastFailureAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
           }

@@ -100,6 +100,7 @@ export const eventsConfigSchema = z.object({
     directory: z.string().trim().min(1).default('calendar')
   }).strict().default({}),
   cleanup: z.object({
+    retryDelaysMinutes: z.array(z.number().int().positive().max(24 * 60 * 30)).max(12).default([15, 60, 360, 1440]),
     lastFailureMessage: z.string().trim().default(''),
     lastFailureAt: z.string().trim().default('')
   }).strict().default({}),

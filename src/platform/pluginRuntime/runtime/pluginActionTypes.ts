@@ -104,6 +104,7 @@ export type PluginAction =
       scopeId?: string | undefined;
       runAt: Date;
       payload: unknown;
+      dedupeKey?: string | undefined;
     }
   | {
       type: 'audit.record';

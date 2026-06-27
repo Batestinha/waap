@@ -260,7 +260,8 @@ export class PluginActionExecutor {
           groupId: input.groupId,
           groupWid: input.groupWid,
           runAt: action.runAt,
-          payload: action.payload
+          payload: action.payload,
+          ...(action.dedupeKey ? { dedupeKey: action.dedupeKey } : {})
         });
         return;
       case 'audit.record':

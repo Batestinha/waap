@@ -143,13 +143,15 @@ export class FlowEngine {
     scopeId?: string | undefined;
     conversationChatId?: string | undefined;
     conversationContext?: 'private' | 'group' | undefined;
+    initialData?: Record<string, unknown> | undefined;
+    initialHistory?: string[] | undefined;
   }): Promise<string> {
     assertContext(input.definition, input.message);
     this.register(input.definition);
     const state: FlowState = {
       currentStepId: input.definition.initialStepId,
-      history: [],
-      data: {}
+      history: input.initialHistory ?? [],
+      data: input.initialData ?? {}
     };
     const step = input.definition.steps[input.definition.initialStepId];
     if (!step) {

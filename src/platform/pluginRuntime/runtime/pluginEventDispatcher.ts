@@ -85,6 +85,7 @@ export interface PluginEventDispatcherDeps {
   removeParticipant?: ((chatId: string, participantWid: string) => Promise<void>) | undefined;
   leaveGroup?: ((chatId: string) => Promise<void>) | undefined;
   deleteGroupForAllMembers?: NonNullable<PluginRuntimeContext['deleteGroupForAllMembers']> | undefined;
+  actorInScope?: NonNullable<PluginRuntimeContext['actorInScope']> | undefined;
   explainPermission?: ((input: {
     actorWid: string;
     action: string;
@@ -371,6 +372,7 @@ export class PluginEventDispatcher {
       ...(this.deps.removeParticipant ? { removeParticipant: this.deps.removeParticipant } : {}),
       ...(this.deps.leaveGroup ? { leaveGroup: this.deps.leaveGroup } : {}),
       ...(this.deps.deleteGroupForAllMembers ? { deleteGroupForAllMembers: this.deps.deleteGroupForAllMembers } : {}),
+      ...(this.deps.actorInScope ? { actorInScope: this.deps.actorInScope } : {}),
       ...(this.deps.explainPermission ? { explainPermission: this.deps.explainPermission } : {})
     };
   }

@@ -105,6 +105,12 @@ export interface PluginRuntimeContext {
     chatId: string;
     reason?: string | undefined;
   }): Promise<PluginGroupDeletionResult>;
+  actorInScope?(input: {
+    actorWid: string;
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+  }): Promise<boolean>;
   explainPermission?(input: {
     actorWid: string;
     action: string;

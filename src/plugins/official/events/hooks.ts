@@ -1,9 +1,10 @@
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginJobEvent, PluginPollVotePluginEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
 import type { PollVoteUpdate } from '../../../platform/transport/transportTypes';
-import type { PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { PluginGroupDeletionResult, PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { parseEventsConfig } from './config';
 import { writeScopeCalendar } from './ics';
+import { appendScopeEventJsonLog } from './log';
 import { EVENTS_JOBS, EVENTS_PLUGIN_ID } from './manifest';
 import {
   appendEventLog,
@@ -12,6 +13,7 @@ import {
   getEventByPoll,
   listCalendarEvents,
   listVotes,
+  markEventCleanupFailed,
   markEventCleaned,
   markEventClosed,
   markEventFailed,
@@ -20,6 +22,8 @@ import {
   type StoredEventRecord,
   type StoredEventVote
 } from './store';
+
+type PluginEnqueueJobAction = Extract<PluginAction, { type: 'plugin.enqueueJob' }>;
 
 export function createEventsHooks(context: PluginRuntimeContext): PluginRuntimeHooks {
   return {
@@ -39,6 +43,19 @@ async function handlePollVote(context: PluginRuntimeContext, event: PluginPollVo
     return;
   }
   upsertVote(db, record.id, event.vote);
+  await appendJsonLog(context, {
+    action: 'poll.vote',
+    scopeId: record.scopeId,
+    eventId: record.id,
+    actorWid: event.vote.voterWid,
+    profileId: record.profileId,
+    pollWaMsgId: record.pollWaMsgId,
+    metadata: {
+      selectedOptionIds: event.vote.selectedOptionIds,
+      selectedOptionNames: event.vote.selectedOptionNames,
+      selectedOptionNumbers: event.vote.selectedOptionNumbers
+    }
+  });
 }
 
 async function handleEventJob(context: PluginRuntimeContext, event: PluginJobEvent): Promise<PluginAction[]> {
@@ -66,6 +83,19 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
     const liveVotes = context.pollVotesFor ? await context.pollVotesFor(record.pollWaMsgId) : [];
     for (const vote of liveVotes) {
       upsertVote(db, record.id, vote);
+      await appendJsonLog(context, {
+        action: 'poll.vote.snapshot',
+        scopeId: record.scopeId,
+        eventId: record.id,
+        actorWid: vote.voterWid,
+        profileId: record.profileId,
+        pollWaMsgId: record.pollWaMsgId,
+        metadata: {
+          selectedOptionIds: vote.selectedOptionIds,
+          selectedOptionNames: vote.selectedOptionNames,
+          selectedOptionNumbers: vote.selectedOptionNumbers
+        }
+      });
     }
     const votes = liveVotes.length > 0 ? liveVotes : votesFromStore(listVotes(db, record.id), record);
     const attendeeWids = attendeeWidsFromVotes(record, votes);
@@ -87,6 +117,19 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
       subgroupChatId = created.chatId;
       subgroupTitle = created.title;
       saveCreatedGroupParticipants(db, record.id, created.participants);
+      await appendJsonLog(context, {
+        action: 'subgroup.created',
+        scopeId: record.scopeId,
+        eventId: record.id,
+        profileId: record.profileId,
+        pollWaMsgId: record.pollWaMsgId,
+        subgroupChatId: created.chatId,
+        metadata: {
+          title: created.title,
+          attendeeWids,
+          participants: created.participants
+        }
+      });
       await context.registerManagedGroup?.({
         scopeId: record.scopeId,
         chatId: created.chatId,
@@ -106,12 +149,29 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
       action: 'events.closed',
       metadata: { attendeeCount: attendeeWids.length, subgroupChatId }
     });
+    await appendJsonLog(context, {
+      action: 'event.closed',
+      scopeId: record.scopeId,
+      eventId: record.id,
+      profileId: record.profileId,
+      pollWaMsgId: record.pollWaMsgId,
+      ...(subgroupChatId ? { subgroupChatId } : {}),
+      metadata: { attendeeCount: attendeeWids.length, subgroupTitle }
+    });
     const config = parseEventsConfig(await context.configFor(record.scopeId));
     await writeScopeCalendar({
       appConfig: context.config,
       config,
       scopeId: record.scopeId,
       events: listCalendarEvents(db, record.scopeId)
+    });
+    await appendJsonLog(context, {
+      action: 'calendar.exported',
+      scopeId: record.scopeId,
+      eventId: record.id,
+      profileId: record.profileId,
+      pollWaMsgId: record.pollWaMsgId,
+      metadata: { calendarEnabled: config.calendar.enabled }
     });
     return [
       {
@@ -120,7 +180,7 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
         jobName: EVENTS_JOBS.cleanup,
         scopeId: record.scopeId,
         runAt: new Date(record.cleanupAt),
-        payload: { eventId: record.id }
+        payload: { eventId: record.id, attempt: 0 }
       },
       audit('events.closed', { eventId: record.id, attendeeCount: attendeeWids.length, subgroupChatId })
     ];
@@ -128,6 +188,14 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
     const reason = error instanceof Error ? error.message : String(error);
     markEventFailed(db, record.id, reason, new Date().toISOString());
     appendEventLog(db, { eventId: record.id, action: 'events.close.failed', metadata: { reason } });
+    await appendJsonLog(context, {
+      action: 'event.close_failed',
+      scopeId: record.scopeId,
+      eventId: record.id,
+      profileId: record.profileId,
+      pollWaMsgId: record.pollWaMsgId,
+      metadata: { reason }
+    });
     return [audit('events.close.failed', { eventId: record.id, reason })];
   }
 }
@@ -142,9 +210,15 @@ async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent):
   if (!record || record.status === 'cleaned') {
     return [audit('events.job.skipped', { jobName: job.jobName, eventId, reason: 'event missing or already cleaned' })];
   }
+  if (record.status !== 'closed' && record.status !== 'cleanup_failed') {
+    return [audit('events.job.skipped', { jobName: job.jobName, eventId, reason: `event status is ${record.status}` })];
+  }
+
+  const config = parseEventsConfig(await context.configFor(record.scopeId));
+  const attempt = cleanupAttempt(job.payload);
 
   try {
-    let deletionResult: unknown;
+    let deletionResult: PluginGroupDeletionResult | undefined;
     if (record.subgroupChatId) {
       if (!context.deleteGroupForAllMembers) {
         throw new Error('Plugin runtime does not expose deleteGroupForAllMembers.');
@@ -154,6 +228,12 @@ async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent):
         chatId: record.subgroupChatId,
         reason: 'event cleanup'
       });
+      if (deletionResult.failedRemovals.length > 0) {
+        return cleanupFailed(context, db, record, config, attempt, partialCleanupReason(deletionResult), {
+          deletionResult,
+          retryable: true
+        });
+      }
     }
     const cleanedAt = new Date().toISOString();
     markEventCleaned(db, record.id, cleanedAt);
@@ -163,19 +243,96 @@ async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent):
       action: 'events.cleaned',
       metadata: { deletionResult }
     });
+    await appendJsonLog(context, {
+      action: 'event.cleaned',
+      scopeId: record.scopeId,
+      eventId: record.id,
+      profileId: record.profileId,
+      pollWaMsgId: record.pollWaMsgId,
+      ...(record.subgroupChatId ? { subgroupChatId: record.subgroupChatId } : {}),
+      metadata: { deletionResult }
+    });
     return [audit('events.cleaned', { eventId: record.id, deletionResult })];
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    markEventFailed(db, record.id, reason, new Date().toISOString());
-    await setCleanupFailureStatus(context, record.scopeId, {
-      message: record.subgroupChatId
-        ? `Event subgroup ${record.subgroupChatId} cleanup failed before group deletion: ${reason}`
-        : `Event cleanup failed: ${reason}`,
-      at: new Date().toISOString()
-    });
-    appendEventLog(db, { eventId: record.id, action: 'events.cleanup.failed', metadata: { reason } });
-    return [audit('events.cleanup.failed', { eventId: record.id, reason })];
+    return cleanupFailed(context, db, record, config, attempt, reason, { retryable: true });
   }
+}
+
+async function cleanupFailed(
+  context: PluginRuntimeContext,
+  db: ReturnType<typeof eventsDatabase>,
+  record: StoredEventRecord,
+  config: ReturnType<typeof parseEventsConfig>,
+  attempt: number,
+  reason: string,
+  metadata: Record<string, unknown> = {}
+): Promise<PluginAction[]> {
+  const failedAt = new Date().toISOString();
+  markEventCleanupFailed(db, record.id, reason, failedAt);
+  const retryAction = cleanupRetryAction(record, config, attempt);
+  await setCleanupFailureStatus(context, record.scopeId, {
+    message: record.subgroupChatId
+      ? `Event subgroup ${record.subgroupChatId} transcript cleanup or deletion failed: ${reason}`
+      : `Event cleanup failed: ${reason}`,
+    at: failedAt
+  });
+  appendEventLog(db, {
+    eventId: record.id,
+    action: 'events.cleanup.failed',
+    metadata: {
+      reason,
+      attempt,
+      nextRetryAt: retryAction?.runAt.toISOString(),
+      ...metadata
+    }
+  });
+  await appendJsonLog(context, {
+    action: 'event.cleanup_failed',
+    scopeId: record.scopeId,
+    eventId: record.id,
+    profileId: record.profileId,
+    pollWaMsgId: record.pollWaMsgId,
+    ...(record.subgroupChatId ? { subgroupChatId: record.subgroupChatId } : {}),
+    metadata: {
+      reason,
+      attempt,
+      nextRetryAt: retryAction?.runAt.toISOString(),
+      ...metadata
+    }
+  });
+  return [
+    ...(retryAction ? [retryAction] : []),
+    audit('events.cleanup.failed', {
+      eventId: record.id,
+      reason,
+      attempt,
+      nextRetryAt: retryAction?.runAt.toISOString()
+    })
+  ];
+}
+
+function cleanupRetryAction(
+  record: StoredEventRecord,
+  config: ReturnType<typeof parseEventsConfig>,
+  attempt: number
+): PluginEnqueueJobAction | undefined {
+  const delayMinutes = config.cleanup.retryDelaysMinutes[attempt];
+  if (!delayMinutes) {
+    return undefined;
+  }
+  const nextAttempt = attempt + 1;
+  return {
+    type: 'plugin.enqueueJob',
+    pluginId: EVENTS_PLUGIN_ID,
+    jobName: EVENTS_JOBS.cleanup,
+    scopeId: record.scopeId,
+    ...(record.groupId ? { groupId: record.groupId } : {}),
+    ...(record.groupWid ? { groupWid: record.groupWid } : {}),
+    runAt: new Date(Date.now() + delayMinutes * 60_000),
+    payload: { eventId: record.id, attempt: nextAttempt },
+    dedupeKey: `${EVENTS_JOBS.cleanup}:${record.id}:retry:${nextAttempt}`
+  };
 }
 
 async function setCleanupFailureStatus(
@@ -260,6 +417,32 @@ function jobPayloadEventId(payload: unknown): string | undefined {
   return payload && typeof payload === 'object' && typeof (payload as { eventId?: unknown }).eventId === 'string'
     ? (payload as { eventId: string }).eventId
     : undefined;
+}
+
+function cleanupAttempt(payload: unknown): number {
+  const value = payload && typeof payload === 'object'
+    ? (payload as { attempt?: unknown }).attempt
+    : undefined;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : 0;
+}
+
+function partialCleanupReason(result: PluginGroupDeletionResult): string {
+  return `failed to remove ${result.failedRemovals.length} subgroup participant${result.failedRemovals.length === 1 ? '' : 's'}: ${
+    result.failedRemovals.map((failure) => `${failure.wid} (${failure.reason})`).join(', ')
+  }`;
+}
+
+async function appendJsonLog(
+  context: PluginRuntimeContext,
+  entry: Parameters<typeof appendScopeEventJsonLog>[0]['entry']
+): Promise<void> {
+  try {
+    await appendScopeEventJsonLog({ appConfig: context.config, entry });
+  } catch (error) {
+    context.logger.warn({ error, action: entry.action, scopeId: entry.scopeId }, 'Unable to append official.events JSONL log');
+  }
 }
 
 function audit(action: string, metadataJson: unknown): PluginAction {

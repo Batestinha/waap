@@ -12,10 +12,19 @@ export interface EventFlowAnswers {
   startsAt: Date;
 }
 
+export interface EventFlowPrefill {
+  profileId?: string | undefined;
+  answers: Record<string, string>;
+}
+
 export function createEventFlowDefinition(input: {
   t: TranslateFn;
   profiles: EventProfile[];
+  prefill?: EventFlowPrefill | undefined;
 }): FlowDefinition {
+  const initialProfile = input.prefill?.profileId
+    ? input.profiles.find((profile) => profile.id === input.prefill?.profileId)
+    : undefined;
   const steps: FlowDefinition['steps'] = {
     [EVENT_PROFILE_STEP_ID]: {
       id: EVENT_PROFILE_STEP_ID,
@@ -33,8 +42,12 @@ export function createEventFlowDefinition(input: {
   };
 
   for (const profile of input.profiles) {
-    for (const [index, question] of profile.questions.entries()) {
-      const nextQuestion = profile.questions[index + 1];
+    const prefilledKeys = initialProfile?.id === profile.id
+      ? new Set(Object.keys(input.prefill?.answers ?? {}))
+      : new Set<string>();
+    const visibleQuestions = profile.questions.filter((question) => !prefilledKeys.has(question.key));
+    for (const [index, question] of visibleQuestions.entries()) {
+      const nextQuestion = visibleQuestions[index + 1];
       steps[questionStepId(profile, question)] = {
         id: questionStepId(profile, question),
         kind: 'text',
@@ -60,12 +73,34 @@ export function createEventFlowDefinition(input: {
 
   return {
     flowType: `official.events.create.${randomUUID()}`,
-    initialStepId: EVENT_PROFILE_STEP_ID,
+    initialStepId: initialProfile
+      ? firstMissingQuestionStepId(initialProfile, input.prefill?.answers ?? {}) ?? confirmStepId(initialProfile)
+      : EVENT_PROFILE_STEP_ID,
     context: 'either',
     timeoutMinutes: 30,
     completionReply: input.t('official.events.flow.complete'),
     steps
   };
+}
+
+export function eventInitialFlowData(profiles: EventProfile[], prefill: EventFlowPrefill | undefined): Record<string, unknown> {
+  if (!prefill?.profileId) {
+    return {};
+  }
+  const profile = profiles.find((candidate) => candidate.id === prefill.profileId);
+  if (!profile) {
+    return {};
+  }
+  const data: Record<string, unknown> = {
+    [EVENT_PROFILE_STEP_ID]: profile.id
+  };
+  for (const question of profile.questions) {
+    const value = prefill.answers[question.key]?.trim();
+    if (value) {
+      data[questionStepId(profile, question)] = value;
+    }
+  }
+  return data;
 }
 
 export function eventConfirmPurpose(flowType: string, profile: EventProfile): string {
@@ -160,6 +195,11 @@ export function calendarDescription(profile: EventProfile, answers: Record<strin
 
 function firstQuestionStepId(profile: EventProfile): string {
   return questionStepId(profile, profile.questions[0]!);
+}
+
+function firstMissingQuestionStepId(profile: EventProfile, answers: Record<string, string>): string | undefined {
+  const question = profile.questions.find((candidate) => !answers[candidate.key]?.trim());
+  return question ? questionStepId(profile, question) : undefined;
 }
 
 function questionStepId(profile: EventProfile, question: EventQuestion): string {
