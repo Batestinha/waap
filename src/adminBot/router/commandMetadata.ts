@@ -68,6 +68,7 @@ export interface CommandAssistantMetadata {
 
 export interface PrivateManagedTargetSpec {
   mode: 'infer_group_or_community';
+  explicitTargetName?: string | undefined;
   explicitArgPosition?: number | undefined;
   collapseCommunities?: boolean | undefined;
 }

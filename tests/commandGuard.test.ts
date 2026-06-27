@@ -322,6 +322,60 @@ describe('CommandGuard private plugin managed target authorization', () => {
       });
   });
 
+  it('resolves a named private managed target from a target flag', async () => {
+    const db = privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({ id: 'access-alpha', groupId: 'group-alpha', scopeId: 'scope-alpha' }),
+        managedAccessRecord({ id: 'access-beta', groupId: 'group-beta', scopeId: 'scope-beta' })
+      ],
+      groups: [
+        managedGroup({ id: 'group-alpha', chatId: 'alpha@g.us', displayName: 'Alpha Group', scopeId: 'scope-alpha' }),
+        managedGroup({ id: 'group-beta', chatId: 'beta@g.us', displayName: 'Beta Group', scopeId: 'scope-beta' })
+      ],
+      enabledScopes: ['scope-alpha', 'scope-beta']
+    });
+    const guard = new CommandGuard(db as never, 'test-bot');
+
+    await expect(guard.authorize(
+      privatePluginContext(['--chat', 'Beta Group', 'payload']),
+      privatePluginNamedTargetMetadata()
+    )).resolves.toMatchObject({
+      allowed: true,
+      scopeId: 'scope-beta',
+      groupId: 'group-beta',
+      groupWid: 'beta@g.us',
+      targets: {
+        chat: { id: 'Beta Group', source: 'flag' },
+        scope: { id: 'scope-beta', source: 'current_scope' }
+      },
+      remainingArgs: ['payload']
+    });
+  });
+
+  it('rejects an unmatched named private managed target instead of inferring another group', async () => {
+    const db = privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({ id: 'access-alpha', groupId: 'group-alpha', scopeId: 'scope-alpha' }),
+        managedAccessRecord({ id: 'access-beta', groupId: 'group-beta', scopeId: 'scope-beta' })
+      ],
+      groups: [
+        managedGroup({ id: 'group-alpha', chatId: 'alpha@g.us', displayName: 'Alpha Group', scopeId: 'scope-alpha' }),
+        managedGroup({ id: 'group-beta', chatId: 'beta@g.us', displayName: 'Beta Group', scopeId: 'scope-beta' })
+      ],
+      enabledScopes: ['scope-alpha', 'scope-beta']
+    });
+    const guard = new CommandGuard(db as never, 'test-bot');
+
+    await expect(guard.authorize(
+      privatePluginContext(['--chat', 'Missing Group', 'payload']),
+      privatePluginNamedTargetMetadata()
+    )).resolves.toMatchObject({
+      allowed: false,
+      reason: 'core.guard.privateManagedTargetUnavailable',
+      remainingArgs: ['payload']
+    });
+  });
+
   it('denies candidates that fail the required group_member access plane', async () => {
     const db = privateManagedDb({
       accessRecords: [
@@ -481,6 +535,27 @@ function privatePluginMetadata() {
       explicitArgPosition: 0,
       collapseCommunities: true
     },
+    mutation: 'durable'
+  });
+}
+
+function privatePluginNamedTargetMetadata() {
+  return resolveCommandMetadata({
+    plane: 'group_operation',
+    invocation: 'private_only',
+    conversation: 'same_chat',
+    pluginId: 'official.relay',
+    requiresManagedGroup: true,
+    requiredAccessPlane: 'group_member',
+    privateManagedTarget: {
+      mode: 'infer_group_or_community',
+      explicitTargetName: 'chat',
+      collapseCommunities: true
+    },
+    targets: [
+      { kind: 'group', name: 'chat', flag: 'chat' },
+      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope' }
+    ],
     mutation: 'durable'
   });
 }

@@ -124,7 +124,8 @@ export class CommandGuard {
         context,
         metadata.pluginId,
         metadata.privateManagedTarget,
-        remainingArgs
+        remainingArgs,
+        targets
       );
       if (!privateTarget.ok) {
         return {
@@ -399,7 +400,8 @@ export class CommandGuard {
     context: CommandContext,
     pluginId: string,
     spec: NonNullable<ResolvedCommandMetadata['privateManagedTarget']>,
-    remainingArgs: string[]
+    remainingArgs: string[],
+    targets: ResolvedCommandTargets
   ): Promise<PrivateManagedTargetDecision> {
     switch (spec.mode) {
       case 'infer_group_or_community': {
@@ -415,6 +417,20 @@ export class CommandGuard {
           Boolean(spec.collapseCommunities)
         );
         if (logicalTargets.length === 0) {
+          return { ok: false, reason: context.t('core.guard.privateManagedTargetUnavailable') };
+        }
+
+        const explicitTarget = spec.explicitTargetName
+          ? targets[spec.explicitTargetName]
+          : undefined;
+        if (explicitTarget?.id) {
+          const exactMatches = matchingPrivateManagedTargets(logicalTargets, explicitTarget.id);
+          if (exactMatches.length === 1) {
+            return { ok: true, target: toPrivateManagedTargetResolution(exactMatches[0]!, 0) };
+          }
+          if (exactMatches.length > 1) {
+            return { ok: false, reason: context.t('core.guard.privateManagedTargetAmbiguous') };
+          }
           return { ok: false, reason: context.t('core.guard.privateManagedTargetUnavailable') };
         }
 
