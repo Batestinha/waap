@@ -389,6 +389,36 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
+  "core.help.description.archiveChats": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "1d7a9087fa8f3ad046eda1083aa79fe723ede1c598bfed4eb7012a876884e2ca",
+    "provider": "openai",
+    "translatedAt": "2026-06-27T21:12:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.archiveExport": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "c79bf9a9b5a09ddda284e1685f92b250253d7d3d1c0a957e63de45693961111b",
+    "provider": "openai",
+    "translatedAt": "2026-06-27T21:12:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.archiveSearch": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "01204b3e25c1cebe99153d7e9d43752944df8bd633090a86cdcbd359aba088a2",
+    "provider": "openai",
+    "translatedAt": "2026-06-27T21:12:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
   "core.help.description.accessExplain": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
@@ -985,6 +1015,16 @@
     "sourceHash": "ec5ba0abb717da87aab2655bd4b4a40f93f2a591a0ade63611c42925c49c17e9",
     "provider": "openai",
     "translatedAt": "2026-06-10T23:10:56.635Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.family.chatArchive": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8f21edbcd4bd2e8ac4e32ad8287e11b3b5579ceb171d3f24593222479a816a4b",
+    "provider": "openai",
+    "translatedAt": "2026-06-27T21:12:00.000Z",
     "status": "machine",
     "warnings": [],
     "model": "gpt-5.5"

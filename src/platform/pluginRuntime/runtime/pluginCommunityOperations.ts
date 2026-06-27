@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { EnrollmentStatus } from '@prisma/client';
-import type { ChatArchivePolicy } from '../../chatArchive';
+import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { GroupManager } from '../../governance/groups/groupManager';
@@ -13,6 +13,7 @@ export interface PluginCommunityOperationsDeps {
   runtimeConfig: RuntimeConfigService;
   groups: GroupManager;
   transport: TransportAdapter;
+  chatArchive: ChatArchiveService;
 }
 
 export interface PluginCommunityOperations {
@@ -44,10 +45,14 @@ export interface PluginCommunityOperations {
     chatId: string;
     removedWids: string[];
     failedRemovals: Array<{ wid: string; reason: string }>;
+    archiveReplay: ChatArchiveReplayResult;
     left: boolean;
     detached: boolean;
   }>;
 }
+
+const DELETION_ARCHIVE_REPLAY_LIMIT = 500;
+const DELETION_ARCHIVE_REPLAY_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 export function createPluginCommunityOperations(
   deps: PluginCommunityOperationsDeps
@@ -66,6 +71,18 @@ export function createPluginCommunityOperations(
       select: { chatId: true }
     });
     return group?.chatId;
+  };
+
+  const ensureChatArchivePolicyForScope = async (scopeId: string): Promise<ChatArchivePolicy> => {
+    const current = await deps.runtimeConfig.chatArchivePolicy(deps.config);
+    const scopeIds = uniqueStrings([...(current.scopeIds ?? []), scopeId]);
+    const next: ChatArchivePolicy = {
+      ...current,
+      scopeIds
+    };
+    return sameStringSet(current.scopeIds ?? [], scopeIds)
+      ? current
+      : deps.runtimeConfig.setChatArchivePolicy(next);
   };
 
   return {
@@ -95,16 +112,8 @@ export function createPluginCommunityOperations(
       return announcementGroup?.chatId ?? communityGroupWid;
     },
 
-    async ensureChatArchivePolicyForScope(scopeId) {
-      const current = await deps.runtimeConfig.chatArchivePolicy(deps.config);
-      const scopeIds = uniqueStrings([...(current.scopeIds ?? []), scopeId]);
-      const next: ChatArchivePolicy = {
-        ...current,
-        scopeIds
-      };
-      return sameStringSet(current.scopeIds ?? [], scopeIds)
-        ? current
-        : deps.runtimeConfig.setChatArchivePolicy(next);
+    ensureChatArchivePolicyForScope(scopeId) {
+      return ensureChatArchivePolicyForScope(scopeId);
     },
 
     createGroup(input) {
@@ -134,6 +143,18 @@ export function createPluginCommunityOperations(
     },
 
     async deleteGroupForAllMembers(input) {
+      const archivePolicy = await ensureChatArchivePolicyForScope(input.scopeId);
+      const now = new Date();
+      const archiveReplay = await deps.chatArchive.replayChatHistoryIfEligible(
+        deps.transport,
+        input.chatId,
+        archivePolicy,
+        {
+          since: new Date(now.getTime() - DELETION_ARCHIVE_REPLAY_LOOKBACK_MS),
+          until: now,
+          limit: DELETION_ARCHIVE_REPLAY_LIMIT
+        }
+      );
       const botWid = await deps.transport.getCurrentBotWid();
       const participants = await deps.transport.getGroupParticipants(input.chatId);
       const removedWids: string[] = [];
@@ -161,6 +182,7 @@ export function createPluginCommunityOperations(
         chatId: input.chatId,
         removedWids,
         failedRemovals,
+        archiveReplay,
         left: true,
         detached
       };

@@ -120,6 +120,13 @@ function platformSettingsModule(): OperatorConsoleModule {
       order: 22
     },
     {
+      id: 'chat-archive',
+      title: 'Chat Archive',
+      description: 'Browse archived chats, export transcripts, and configure archive capture and access policy.',
+      order: 22.5,
+      renderer: 'chatArchive' as const
+    },
+    {
       id: 'secret-resolution',
       title: 'Secret Resolution',
       description: 'Secret provider and encryption bootstrap settings.',
@@ -152,8 +159,8 @@ function platformSettingsModule(): OperatorConsoleModule {
         navLabel: page.title,
         description: page.description,
         path: `#${page.id}`,
-        apiPath: '/api/v1/operator-console/controls',
-        renderer: 'platformSettings',
+        apiPath: page.id === 'chat-archive' ? '/api/v1/chat/archive' : '/api/v1/operator-console/controls',
+        renderer: page.renderer ?? 'platformSettings',
         order: page.order,
         navGroup: NAV_GROUPS.platformSettings,
         ...(page.navParentId ? { navParentId: page.navParentId } : {}),
@@ -173,6 +180,13 @@ function platformSettingsModule(): OperatorConsoleModule {
       server.get('/api/v1/language-packs/control-panel', async () => deps.operations.languagePackControlPanel());
       server.get('/api/v1/language-packs/sources', async () => deps.operations.languagePackSources());
       server.get('/api/v1/language-packs', async () => deps.operations.languagePacks());
+      server.get('/api/v1/chat/archive', async (request) => deps.operations.chatArchiveBrowse(request.query as Record<string, unknown>));
+      server.get('/api/v1/chat/archive-export', async (request, reply) => {
+        const document = await deps.operations.chatArchiveExport(request.query as Record<string, string | undefined>);
+        reply.header('Content-Disposition', `attachment; filename="${document.filename}"`);
+        reply.type(document.mimeType);
+        return reply.send(document.buffer);
+      });
     }
   };
 }

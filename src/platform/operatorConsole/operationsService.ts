@@ -35,6 +35,7 @@ import { OpsService, registerOpsCommands } from '../operations';
 import { OutboxService } from '../outbox/outboxService';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { registerPluginCommands } from '../../adminBot/commands/pluginCommands';
+import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchiveCommands';
 import { pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { BUNDLED_PLUGINS } from '../pluginRuntime/registry';
 import { OFFICIAL_PLUGINS } from '../../plugins/official';
@@ -59,7 +60,7 @@ import type {
   ObsoleteKeyStrategy
 } from '../i18n';
 import { BotSettingsService, OPENAI_API_KEY_SETTING_KEY } from '../settings';
-import { ChatArchiveService } from '../chatArchive';
+import { ChatArchiveAccessService, ChatArchiveExportService, ChatArchiveService, type ChatArchiveExportFormat } from '../chatArchive';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { RuntimeConfigService } from '../config/configModel';
 import type { OperatorConsoleCommandSummary, OperatorConsoleCommandSurfaceStatus, OperatorConsoleDatabaseStatus, OperatorConsoleOverview } from './types';
@@ -104,6 +105,34 @@ const languageObsoleteKeyStrategySchema = z.enum(['keep', 'prune', 'file']);
 const optionalScopeIdSchema = z.object({
   scopeId: z.string().min(1).optional()
 });
+
+const optionalArchiveQueryParam = z.preprocess(
+  firstQueryValue,
+  z.string().trim().optional()
+).transform((value) => value || undefined);
+const requiredArchiveQueryParam = z.preprocess(firstQueryValue, z.string().trim().min(1));
+const optionalArchiveLimitParam = z.preprocess((value) => {
+  const first = firstQueryValue(value);
+  return first === '' ? undefined : first;
+}, z.coerce.number().int().positive().optional());
+
+const chatArchiveBrowseInputSchema = z.object({
+  query: optionalArchiveQueryParam,
+  chatId: optionalArchiveQueryParam,
+  authorWid: optionalArchiveQueryParam,
+  since: optionalArchiveQueryParam,
+  until: optionalArchiveQueryParam,
+  limit: optionalArchiveLimitParam
+}).strict();
+const chatArchiveExportInputSchema = z.object({
+  chatId: requiredArchiveQueryParam,
+  format: optionalArchiveQueryParam,
+  since: optionalArchiveQueryParam,
+  until: optionalArchiveQueryParam
+}).strict();
+
+type ChatArchiveBrowseInput = z.infer<typeof chatArchiveBrowseInputSchema>;
+type ChatArchiveExportInput = z.infer<typeof chatArchiveExportInputSchema>;
 
 const actionSchemas = {
   groupStatus: z.object({ chatId: groupChatIdSchema }),
@@ -291,6 +320,8 @@ export class OperatorConsoleOperationsService {
   private readonly pluginStore: PluginStoreService;
   private readonly settings: BotSettingsService;
   private readonly chatArchive: ChatArchiveService;
+  private readonly chatArchiveAccess: ChatArchiveAccessService;
+  private readonly chatArchiveExporter: ChatArchiveExportService;
   private readonly runtimeConfig: RuntimeConfigService;
 
   constructor(
@@ -313,6 +344,8 @@ export class OperatorConsoleOperationsService {
     this.pluginStore = new PluginStoreService(db, config);
     this.settings = new BotSettingsService(db);
     this.chatArchive = new ChatArchiveService(db, config.BOT_PROFILE_ID);
+    this.chatArchiveAccess = new ChatArchiveAccessService(db, config.BOT_PROFILE_ID);
+    this.chatArchiveExporter = new ChatArchiveExportService(this.chatArchive, this.chatArchiveAccess);
     this.runtimeConfig = new RuntimeConfigService(db, config.BOT_PROFILE_ID);
   }
 
@@ -1237,12 +1270,7 @@ export class OperatorConsoleOperationsService {
     return languageGenerationResponse(result, outDir, input.check === true, installed);
   }
 
-  async chatSearch(input: {
-    query?: string | undefined;
-    chatId?: string | undefined;
-    authorWid?: string | undefined;
-    limit?: number | undefined;
-  }) {
+  async chatSearch(input: ChatArchiveBrowseInput) {
     const database = await this.databaseStatus();
     if (!database.ok) {
       return [];
@@ -1254,7 +1282,36 @@ export class OperatorConsoleOperationsService {
       query: input.query,
       ...(input.chatId ? { chatIds: [input.chatId] } : {}),
       ...(input.authorWid ? { authorWid: input.authorWid } : {}),
+      ...(input.since ? { since: parseIsoDate(input.since, 'since') } : {}),
+      ...(input.until ? { until: parseIsoDate(input.until, 'until') } : {}),
       limit: boundedLimit(input.limit, 20, 100)
+    });
+  }
+
+  async chatArchiveBrowse(input: unknown = {}) {
+    const parsed = chatArchiveBrowseInputSchema.parse(input ?? {});
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return { policy: null, chats: [], results: [], database };
+    }
+    const policy = await this.runtimeConfig.chatArchivePolicy(this.config);
+    const chats = await this.chatArchive.listChats();
+    const results = parsed.query?.trim()
+      ? await this.chatSearch(parsed)
+      : [];
+    return { policy, chats, results, database };
+  }
+
+  async chatArchiveExport(input: unknown) {
+    const parsed: ChatArchiveExportInput = chatArchiveExportInputSchema.parse(input ?? {});
+    const format = parseArchiveFormat(parsed.format);
+    return this.chatArchiveExporter.exportChat({
+      actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+      chatId: parsed.chatId,
+      format,
+      ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
+      ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {}),
+      skipAuthorization: true
     });
   }
 
@@ -1272,6 +1329,8 @@ export class OperatorConsoleOperationsService {
       includeCommands: z.boolean().optional()
     }).strict();
     const policy = z.object({
+      archiveAllManagedGroups: z.boolean().optional(),
+      communityMemberAccess: z.boolean().optional(),
       scopeIds: z.array(z.string().trim().min(1)).optional(),
       scopePolicies: z.record(z.string().trim().min(1), scopePolicySchema).optional(),
       retentionDays: z.number().int().positive().optional()
@@ -1304,6 +1363,13 @@ export class OperatorConsoleOperationsService {
     registerScopeCommands(router, new ScopeManager(this.db, this.config.BOT_PROFILE_ID));
     registerAuditCommands(router, new AuditService(this.db));
     registerOpsCommands(router, new OpsService(this.db, this.config.BOT_PROFILE_ID), new OutboxService(this.db));
+    registerChatArchiveCommands(router, {
+      archive: this.chatArchive,
+      access: this.chatArchiveAccess,
+      exporter: this.chatArchiveExporter,
+      runtimeConfig: this.runtimeConfig,
+      config: this.config
+    });
     registerPluginCommands(router, pluginManager, permissionManager);
     registerLanguageCommands(router, i18n);
 
@@ -1511,4 +1577,26 @@ function boundedLimit(value: number | undefined, fallback: number, max: number):
     return fallback;
   }
   return Math.min(value, max);
+}
+
+function firstQueryValue(value: unknown): unknown {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function parseIsoDate(value: string, label: string): Date {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`Invalid ${label} date: ${value}`);
+  }
+  if (label === 'until' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(date.getTime() + 24 * 60 * 60 * 1000);
+  }
+  return date;
+}
+
+function parseArchiveFormat(value: string | undefined): ChatArchiveExportFormat {
+  if (value === 'txt' || value === 'json' || value === 'html' || value === undefined || value === '') {
+    return value || 'html';
+  }
+  throw new Error(`Unsupported archive export format: ${value}`);
 }

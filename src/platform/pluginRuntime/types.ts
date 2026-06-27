@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type { Logger } from 'pino';
-import type { ChatArchivePolicy } from '../chatArchive';
+import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../chatArchive';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { I18nService } from '../i18n';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
@@ -118,6 +118,7 @@ export interface PluginGroupDeletionResult {
   chatId: string;
   removedWids: string[];
   failedRemovals: Array<{ wid: string; reason: string }>;
+  archiveReplay: ChatArchiveReplayResult;
   left: boolean;
   detached: boolean;
 }

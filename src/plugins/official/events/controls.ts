@@ -1,7 +1,15 @@
 import { defineControl } from '../../../platform/operatorConsole/controlCatalog/define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../platform/operatorConsole/controlCatalog/types';
 
-function control(path: string, label: string, description: string, order: number, schema: ControlSchemaMetadata, ui: ControlUiHint): ControlDescriptor {
+function control(
+  path: string,
+  label: string,
+  description: string,
+  order: number,
+  schema: ControlSchemaMetadata,
+  ui: ControlUiHint,
+  configurable = true
+): ControlDescriptor {
   return defineControl({
     id: `plugin.official.events.${path}`,
     label,
@@ -11,7 +19,7 @@ function control(path: string, label: string, description: string, order: number
     section: 'Events',
     order,
     visibility: 'bot_admin',
-    configurable: true,
+    configurable,
     storage: { kind: 'plugin-scope-config', pluginId: 'official.events', path },
     schema,
     ui,
@@ -30,5 +38,7 @@ export const eventsControls: ControlDescriptor[] = [
   control('announcementGroupWid', 'Announcement group override', 'Optional WhatsApp group id that receives event polls instead of the default community announcement group.', 30, { type: 'string' }, { widget: 'entity-picker', label: 'Group' }),
   control('calendar.enabled', 'Calendar export', 'Write a scoped .ics export for closed events.', 40, { type: 'boolean' }, { widget: 'toggle' }),
   control('calendar.directory', 'Calendar directory', 'Relative export directory under the events plugin data directory.', 50, { type: 'string', format: 'path' }, { widget: 'path' }),
-  control('eventProfiles', 'Event profiles', 'JSON list of event profiles, questions, poll options, attendee options, and lifecycle offsets.', 60, { type: 'array', items: { type: 'object' }, format: 'json' }, { widget: 'json' })
+  control('eventProfiles', 'Event profiles', 'JSON list of event profiles, questions, poll options, attendee options, and lifecycle offsets.', 60, { type: 'array', items: { type: 'object' }, format: 'json' }, { widget: 'json' }),
+  control('cleanup.lastFailureMessage', 'Cleanup failure', 'Most recent cleanup failure message for an event subgroup.', 70, { type: 'string' }, { widget: 'text' }, false),
+  control('cleanup.lastFailureAt', 'Cleanup failure time', 'ISO timestamp for the most recent event subgroup cleanup failure.', 80, { type: 'string' }, { widget: 'text' }, false)
 ];

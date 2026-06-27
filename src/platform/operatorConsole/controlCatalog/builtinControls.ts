@@ -242,6 +242,8 @@ export const BOT_PROFILE_CONFIG_CONTROL_KEYS = [
 ] as const;
 
 export const CHAT_ARCHIVE_CONTROL_PATHS = [
+  'archiveAllManagedGroups',
+  'communityMemberAccess',
   'scopeIds',
   'retentionDays'
 ] as const;
@@ -288,7 +290,9 @@ export const builtinControls: ControlDescriptor[] = [
   botProfile({ key: 'PLUGIN_TRUSTED_PUBLIC_KEYS_JSON', description: 'Trusted plugin-signing public keys as JSON.', order: 220, schema: { type: 'secret', format: 'json' }, ui: { widget: 'secret' }, defaultValue: '[]', sensitive: true, domain: 'plugins', section: 'Plugin Runtime' }),
   botProfile({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this bot profile when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
 
-  runtimeSetting({ path: 'scopeIds', label: 'Included scopes', description: 'Limit archive capture to selected scopes.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),
+  runtimeSetting({ path: 'archiveAllManagedGroups', label: 'Archive all managed groups', description: 'Automatically archive every enrolled managed group. Turn off to use the manual included-scope list.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeSetting({ path: 'communityMemberAccess', label: 'Community member access', description: 'Allow current members of a community to view and export archives for child groups in that community.', order: 15, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
+  runtimeSetting({ path: 'scopeIds', label: 'Included scopes', description: 'Manual archive capture scope list used when automatic managed-group capture is off.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Scopes' }, defaultValue: [] }),
   runtimeSetting({ path: 'retentionDays', label: 'Retention', description: 'Retain archived chat documents for this many days.', order: 80, schema: { type: 'number', unit: 'days', min: 1, max: 3650 }, ui: { widget: 'number' }, defaultValue: 90 }),
 
   botSetting({ key: 'openai.apiKey', label: 'OpenAI API key', description: 'Encrypted OpenAI API key used by DB-backed OpenAI integrations.', order: 10, schema: { type: 'secret', min: 1 }, ui: { widget: 'secret' }, sensitive: true, domain: 'integrations', section: 'OpenAI' }),

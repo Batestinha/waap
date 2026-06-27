@@ -110,9 +110,19 @@ describe('official.events', () => {
           chatId: 'event-group@g.us',
           removedWids: ['bob@c.us'],
           failedRemovals: [],
+          archiveReplay: {
+            chatId: 'event-group@g.us',
+            fetched: 1,
+            considered: 1,
+            archived: 1,
+            skipped: 0,
+            skippedReasons: {}
+          },
           left: true,
           detached: true
         }));
+        const ensureChatArchivePolicyForScope = vi.fn(async () => ({ scopeIds: ['scope-1'] }));
+        const setConfig = vi.fn(async () => undefined);
         const context: PluginRuntimeContext = {
           pluginId: EVENTS_PLUGIN_ID,
           manifest: eventsManifest,
@@ -150,8 +160,10 @@ describe('official.events', () => {
             }
           ]),
           communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+          ensureChatArchivePolicyForScope,
           createGroup,
           registerManagedGroup,
+          setConfig,
           deleteGroupForAllMembers
         };
         const hooks = createEventsHooks(context);
@@ -172,6 +184,7 @@ describe('official.events', () => {
           parentGroupWid: 'community@g.us',
           autoSendInviteV4: true
         }));
+        expect(ensureChatArchivePolicyForScope).toHaveBeenCalledWith('scope-1');
         expect(registerManagedGroup).toHaveBeenCalledWith({
           scopeId: 'scope-1',
           chatId: 'event-group@g.us',
@@ -205,6 +218,122 @@ describe('official.events', () => {
           reason: 'event cleanup'
         });
         expect(getEvent(registry.open(EVENTS_DATABASE), eventId)?.status).toBe('cleaned');
+        expect(setConfig).toHaveBeenCalledWith('scope-1', {
+          cleanup: {
+            lastFailureMessage: '',
+            lastFailureAt: ''
+          }
+        });
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('records cleanup failures for the operator console without deleting the subgroup', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = newEventId();
+        insertEvent(db, {
+          id: eventId,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          profileId: 'climbing',
+          profileLabel: 'Climbing',
+          status: 'closed',
+          actorWid: 'alice@c.us',
+          actorLabel: 'Alice',
+          announcementGroupWid: 'announce@g.us',
+          pollWaMsgId: 'poll-1',
+          pollQuestion: 'Bouldering in Sintra',
+          pollOptions: [
+            { id: 'going', label: "I'm going ✅", countsAsAttendee: true }
+          ],
+          attendeeOptionIds: ['going'],
+          answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
+          startsAt: '2026-07-11T08:30:00.000Z',
+          timezone: 'Europe/Lisbon',
+          closeAt: '2026-07-11T00:30:00.000Z',
+          cleanupAt: '2026-07-13T08:30:00.000Z',
+          groupTitle: 'Bouldering in Sintra',
+          calendarDurationMinutes: 180,
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          createdAt: '2026-07-01T00:00:00.000Z',
+          updatedAt: '2026-07-11T00:30:00.000Z',
+          closedAt: '2026-07-11T00:30:00.000Z'
+        });
+
+        const deleteGroupForAllMembers = vi.fn(async () => {
+          throw new Error('archive unavailable');
+        });
+        const setConfig = vi.fn(async () => undefined);
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
+          enabledFor: vi.fn().mockResolvedValue(true),
+          setConfig,
+          deleteGroupForAllMembers
+        };
+        const hooks = createEventsHooks(context);
+
+        await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId },
+          runAt: new Date('2026-07-13T08:30:00.000Z')
+        });
+
+        expect(deleteGroupForAllMembers).toHaveBeenCalledWith({
+          scopeId: 'scope-1',
+          chatId: 'event-group@g.us',
+          reason: 'event cleanup'
+        });
+        expect(getEvent(db, eventId)).toMatchObject({
+          status: 'failed',
+          subgroupChatId: 'event-group@g.us',
+          error: 'archive unavailable'
+        });
+        expect(setConfig).toHaveBeenCalledWith('scope-1', {
+          cleanup: {
+            lastFailureMessage: expect.stringContaining('archive unavailable'),
+            lastFailureAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+          }
+        });
       } finally {
         registry.closeAll();
       }

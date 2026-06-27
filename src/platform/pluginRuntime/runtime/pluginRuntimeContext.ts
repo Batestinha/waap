@@ -1,6 +1,6 @@
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
-import type { ChatArchivePolicy } from '../../chatArchive';
+import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../../chatArchive';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { I18nService } from '../../i18n';
 import type { BotJobQueue } from '../../jobs/queue';
@@ -75,6 +75,7 @@ export interface PluginRuntimeContext {
 
   configFor(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor(scopeId: string): Promise<boolean>;
+  setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
   pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
@@ -132,6 +133,7 @@ export interface PluginGroupDeletionResult {
   chatId: string;
   removedWids: string[];
   failedRemovals: Array<{ wid: string; reason: string }>;
+  archiveReplay: ChatArchiveReplayResult;
   left: boolean;
   detached: boolean;
 }

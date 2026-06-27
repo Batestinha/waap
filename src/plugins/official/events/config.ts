@@ -99,6 +99,10 @@ export const eventsConfigSchema = z.object({
     enabled: z.boolean().default(true),
     directory: z.string().trim().min(1).default('calendar')
   }).strict().default({}),
+  cleanup: z.object({
+    lastFailureMessage: z.string().trim().default(''),
+    lastFailureAt: z.string().trim().default('')
+  }).strict().default({}),
   eventProfiles: z.array(eventProfileSchema).min(1).default([defaultClimbingEventProfile])
 }).strict();
 

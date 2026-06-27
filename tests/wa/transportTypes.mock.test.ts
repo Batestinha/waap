@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MockTransportAdapter, type NormalizedParticipantChangeEvent } from '../../src/platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage, type NormalizedParticipantChangeEvent } from '../../src/platform/transport/transportTypes';
 
 describe('MockTransportAdapter plugin runtime support', () => {
   it('records new group and message operations', async () => {
@@ -65,4 +65,40 @@ describe('MockTransportAdapter plugin runtime support', () => {
 
     expect(onParticipantChange).toHaveBeenCalledWith(event);
   });
+
+  it('seeds and fetches recent chat messages', async () => {
+    const transport = new MockTransportAdapter();
+    transport.seedChatMessages('group@g.us', [
+      message({ id: 'msg-1', timestamp: new Date('2026-06-12T09:00:00.000Z') }),
+      message({ id: 'msg-2', fromMe: true, timestamp: new Date('2026-06-12T09:10:00.000Z') }),
+      message({ id: 'msg-3', timestamp: new Date('2026-06-12T09:20:00.000Z') })
+    ]);
+
+    await expect(transport.getChatMessages('group@g.us', { limit: 2 })).resolves.toMatchObject([
+      { id: 'msg-2' },
+      { id: 'msg-3' }
+    ]);
+    await expect(transport.getChatMessages('group@g.us', { fromMe: false })).resolves.toMatchObject([
+      { id: 'msg-1' },
+      { id: 'msg-3' }
+    ]);
+  });
 });
+
+function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
+  return {
+    id: 'msg',
+    chatId: 'group@g.us',
+    authorWid: 'alice@c.us',
+    senderWid: 'alice@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-06-12T09:00:00.000Z'),
+    type: 'chat',
+    body: 'hello',
+    hasMedia: false,
+    links: [],
+    mentionedWids: [],
+    context: 'group',
+    ...overrides
+  };
+}

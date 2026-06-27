@@ -1,0 +1,101 @@
+import { EnrollmentStatus } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { ChatArchiveAccessService } from '../src/platform/chatArchive';
+
+describe('ChatArchiveAccessService', () => {
+  it('allows bot admins to read every archived chat', async () => {
+    const db = accessDbHarness();
+    const service = new ChatArchiveAccessService(db as never, 'bot-a');
+
+    await expect(service.readableChatsForActor('admin@c.us')).resolves.toEqual({
+      kind: 'all',
+      reason: 'bot-admin'
+    });
+  });
+
+  it('allows current community members to read child group archives by default', async () => {
+    const db = accessDbHarness({
+      memberships: [membership('community@g.us')],
+      communityChildren: [{ chatId: 'child@g.us' }, { chatId: 'retired-child@g.us' }]
+    });
+    const service = new ChatArchiveAccessService(db as never, 'bot-a');
+
+    await expect(service.readableChatsForActor('member@c.us')).resolves.toEqual({
+      kind: 'some',
+      chatIds: ['child@g.us', 'community@g.us', 'retired-child@g.us']
+    });
+    expect(db.groupRegistry.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        enrollmentStatus: { in: [EnrollmentStatus.ENROLLED, EnrollmentStatus.LEFT] }
+      })
+    }));
+  });
+
+  it('can disable community child archive access without removing direct access', async () => {
+    const db = accessDbHarness({
+      memberships: [membership('community@g.us')],
+      communityChildren: [{ chatId: 'child@g.us' }]
+    });
+    const service = new ChatArchiveAccessService(db as never, 'bot-a');
+
+    await expect(service.readableChatsForActor('member@c.us', { communityMemberAccess: false })).resolves.toEqual({
+      kind: 'some',
+      chatIds: ['community@g.us']
+    });
+    expect(db.groupRegistry.findMany).not.toHaveBeenCalled();
+  });
+});
+
+function accessDbHarness(input: {
+  memberships?: unknown[] | undefined;
+  communityChildren?: Array<{ chatId: string }> | undefined;
+} = {}) {
+  const identities = new Map([
+    ['admin@c.us', { id: 'identity-admin', wid: 'admin@c.us' }],
+    ['member@c.us', { id: 'identity-member', wid: 'member@c.us' }]
+  ]);
+  return {
+    waIdentity: {
+      findUnique: vi.fn(async ({ where }: { where: { wid?: string; id?: string } }) => {
+        if (where.wid) return identities.get(where.wid) ?? null;
+        const identity = [...identities.values()].find((candidate) => candidate.id === where.id);
+        if (!identity) return null;
+        return {
+          ...identity,
+          aliases: [],
+          subowners: identity.id === 'identity-admin' ? [{ status: 'ACTIVE' }] : []
+        };
+      })
+    },
+    waIdentityAlias: {
+      findUnique: vi.fn(async () => null)
+    },
+    botAccount: {
+      findFirst: vi.fn(async () => null)
+    },
+    roleAssignment: {
+      findMany: vi.fn(async () => [])
+    },
+    permissionOverride: {
+      findFirst: vi.fn(async () => null)
+    },
+    identityAccessRecord: {
+      findMany: vi.fn(async (args: { include?: unknown }) => args.include ? input.memberships ?? [] : [])
+    },
+    groupRegistry: {
+      findMany: vi.fn(async () => input.communityChildren ?? [])
+    }
+  };
+}
+
+function membership(chatId: string) {
+  return {
+    id: `access-${chatId}`,
+    group: {
+      id: `group-${chatId}`,
+      chatId,
+      botProfileId: 'bot-a',
+      communityMetadata: null
+    }
+  };
+}

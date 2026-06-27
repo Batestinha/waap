@@ -61,10 +61,30 @@ describe('ChatArchiveService', () => {
       }
     } as never);
 
-    await expect(service.archiveMessageIfEligible(message({ body: 'hello' })))
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { archiveAllManagedGroups: false }))
       .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
-    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { scopeIds: ['scope-2'] }))
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { archiveAllManagedGroups: false, scopeIds: ['scope-2'] }))
       .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
+  });
+
+  it('archives enrolled managed group messages by default without manual scope bindings', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: []
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello automatic archive' })))
+      .resolves.toMatchObject({ archived: true, groupId: 'group-1', scopeIds: [] });
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
   });
 
   it('requires enrolled managed groups and scopes as invariants', async () => {
@@ -97,6 +117,7 @@ describe('ChatArchiveService', () => {
     } as never);
 
     await expect(unscopedService.archiveMessageIfEligible(message({ body: 'hello' }), {
+      archiveAllManagedGroups: false,
       scopeIds: ['scope-1']
     })).resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
   });
@@ -228,6 +249,48 @@ describe('ChatArchiveService', () => {
       groupId: 'group-1',
       scopeIds: ['scope-global', 'scope-child']
     });
+  });
+
+  it('replays recent eligible chat history from the transport archive window', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const getChatMessages = vi.fn(async () => [
+      message({ id: 'old-msg', body: 'old', timestamp: new Date('2026-06-11T09:00:00.000Z') }),
+      message({ id: 'recent-msg', body: 'recent archive', timestamp: new Date('2026-06-12T09:30:00.000Z') }),
+      message({ id: 'command-msg', body: '/skip', timestamp: new Date('2026-06-12T09:45:00.000Z') }),
+      message({ id: 'other-chat-msg', chatId: 'other@g.us', body: 'other', timestamp: new Date('2026-06-12T09:50:00.000Z') })
+    ]);
+
+    await expect(service.replayChatHistoryIfEligible(
+      { getChatMessages } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      {
+        since: new Date('2026-06-12T09:15:00.000Z'),
+        until: new Date('2026-06-12T10:00:00.000Z'),
+        limit: 25
+      }
+    )).resolves.toMatchObject({
+      chatId: 'group@g.us',
+      fetched: 4,
+      considered: 2,
+      archived: 1,
+      skipped: 1,
+      skippedReasons: { 'command-message': 1 }
+    });
+    expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
   });
 
   it('searches within scope group chat ids and maps archive rows', async () => {

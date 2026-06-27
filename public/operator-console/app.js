@@ -17,7 +17,8 @@ const PLATFORM_SETTINGS_PAGE_IDS = [
   'platform-remote-access',
   'secret-resolution',
   'app-bootstrap',
-  'database-settings'
+  'database-settings',
+  'chat-archive'
 ];
 const MOBILE_DEVICE_QUERY = '(max-width: 760px)';
 const COARSE_POINTER_QUERY = '(pointer: coarse)';
@@ -33,9 +34,11 @@ const state = {
   lastGroups: [],
   currentScopeId: null,
   lastChatArchivePolicy: null,
+  lastChatArchiveChats: [],
   pluginTab: 'discover',
   pluginSettingsScopeId: null,
   groupsActionResult: '{}',
+  chatArchiveFilters: {},
   languageLastResult: null,
   deviceMode: 'desktop',
   navOpen: false,
@@ -368,6 +371,10 @@ function isPlatformSettingsPage(page) {
 }
 
 async function renderPlatformSettings(page = state.page) {
+  if (page === 'chat-archive') {
+    await renderChatArchive();
+    return;
+  }
   const [controlData, remoteData, tailscaleData, languageData] = await Promise.all([
     api('/api/v1/operator-console/controls'),
     api('/api/v1/platform-settings/remote-access').catch(() => null),
@@ -413,6 +420,302 @@ async function renderPlatformSettings(page = state.page) {
     `)}
   `;
   wireControlForms();
+}
+
+async function renderChatArchive() {
+  const params = chatArchiveQueryParams(state.chatArchiveFilters);
+  const data = await api(`/api/v1/chat/archive${params.toString() ? `?${params.toString()}` : ''}`);
+  const chats = data.chats || [];
+  const results = data.results || [];
+  state.lastChatArchivePolicy = data.policy || null;
+  state.lastChatArchiveChats = chats;
+
+  const totalMessages = chats.reduce((sum, chat) => sum + Number(chat.archivedMessageCount || 0), 0);
+  const retiredChats = chats.filter((chat) => chat.retired).length;
+  nodes.content.innerHTML = `
+    ${data.database && !data.database.ok ? panel('Database Attention', databaseStatusCard(data.database)) : ''}
+    <div class="grid cols-3">
+      ${metric('Archived Chats', chats.length, `${retiredChats} retired`)}
+      ${metric('Archived Messages', totalMessages, 'retained rows')}
+      ${metric('Search Results', results.length, state.chatArchiveFilters.query ? 'current query' : 'no active query')}
+    </div>
+    <div class="grid cols-2">
+      ${panel('Settings', chatArchivePolicyBody(state.lastChatArchivePolicy))}
+      ${panel('Export', chatArchiveExportBody(chats))}
+    </div>
+    ${panel('Archived Chats', chatArchiveChatList(chats))}
+    ${panel('Search', chatArchiveSearchBody(chats, results, state.chatArchiveFilters))}
+  `;
+  wireChatArchiveControls();
+}
+
+function chatArchiveQueryParams(filters = {}) {
+  const params = new URLSearchParams();
+  for (const key of ['query', 'chatId', 'authorWid', 'since', 'until']) {
+    const value = String(filters[key] || '').trim();
+    if (value) params.set(key, value);
+  }
+  return params;
+}
+
+function chatArchivePolicyBody(policy) {
+  if (!policy) return '<p class="muted">Chat Archive policy is unavailable.</p>';
+  const automatic = policy.archiveAllManagedGroups !== false;
+  const communityAccess = policy.communityMemberAccess !== false;
+  const retentionDays = policy.retentionDays || 90;
+  const scopeIds = Array.isArray(policy.scopeIds) ? policy.scopeIds.join('\n') : '';
+  return `
+    <form id="chatArchivePolicyForm" class="chat-archive-policy-form">
+      <label class="check"><input type="checkbox" name="archiveAllManagedGroups" data-chat-archive-automatic ${automatic ? 'checked' : ''}>Archive all managed groups</label>
+      <label class="check"><input type="checkbox" name="communityMemberAccess" ${communityAccess ? 'checked' : ''}>Community member access</label>
+      <label>Retention days
+        <input type="number" name="retentionDays" min="1" max="3650" value="${escapeAttr(retentionDays)}">
+      </label>
+      <label data-chat-archive-manual-scopes>Manual scope IDs
+        <textarea name="scopeIds" rows="5" ${automatic ? 'disabled' : ''}>${escapeHtml(scopeIds)}</textarea>
+      </label>
+      <div class="scope-inline-meta">
+        <span class="pill ${automatic ? 'ok' : ''}" data-chat-archive-mode>${automatic ? 'Automatic capture' : 'Manual scopes'}</span>
+        <span class="pill ${communityAccess ? 'ok' : ''}">${communityAccess ? 'Community access on' : 'Community access off'}</span>
+      </div>
+      <div class="control-validation danger-text span-all" aria-live="polite"></div>
+      <div class="actions">
+        <button type="submit" class="primary">Save Settings</button>
+        <span class="control-save-status muted" aria-live="polite"></span>
+      </div>
+    </form>
+  `;
+}
+
+function chatArchiveExportBody(chats) {
+  if (!chats.length) return '<p class="muted">No archived chats are available for export.</p>';
+  return `
+    <form id="chatArchiveExportForm" class="chat-archive-export-form">
+      <label>Chat
+        <select name="chatId" required>
+          ${chats.map((chat) => `<option value="${escapeAttr(chat.chatId)}">${escapeHtml(chatArchiveTitle(chat))}</option>`).join('')}
+        </select>
+      </label>
+      <label>Format
+        <select name="format">
+          <option value="html">HTML</option>
+          <option value="txt">Text</option>
+          <option value="json">JSON</option>
+        </select>
+      </label>
+      <label>Since
+        <input type="date" name="since">
+      </label>
+      <label>Until
+        <input type="date" name="until">
+      </label>
+      <div class="actions span-all">
+        <button type="submit" class="primary">Download</button>
+      </div>
+    </form>
+  `;
+}
+
+function chatArchiveChatList(chats) {
+  if (!chats.length) return '<p class="muted">No archived chats yet.</p>';
+  const groups = new Map();
+  for (const chat of chats) {
+    const key = chat.communityDisplayName || chat.communityChatId || 'No community';
+    groups.set(key, [...(groups.get(key) || []), chat]);
+  }
+  return `
+    <div class="archive-community-list">
+      ${[...groups.entries()].map(([community, communityChats]) => `
+        <section class="archive-community">
+          <h3>${escapeHtml(community)}</h3>
+          <div class="archive-chat-list">
+            ${communityChats.map(archiveChatRow).join('')}
+          </div>
+        </section>
+      `).join('')}
+    </div>
+  `;
+}
+
+function archiveChatRow(chat) {
+  const title = chatArchiveTitle(chat);
+  return `
+    <article class="archive-chat-row">
+      <div>
+        <strong>${escapeHtml(title)}</strong>
+        <div class="muted archive-chat-meta">
+          <span>${escapeHtml(chat.chatId)}</span>
+          <span>${escapeHtml(chat.archivedMessageCount)} messages</span>
+          <span>${escapeHtml(formatDateTime(chat.lastMessageAt))}</span>
+          ${chat.retired ? '<span>retired</span>' : ''}
+        </div>
+      </div>
+      <div class="archive-chat-actions">
+        <button type="button" data-chat-archive-chat-select="${escapeAttr(chat.chatId)}">Search</button>
+        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'html' }))}">HTML</a>
+        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'txt' }))}">TXT</a>
+      </div>
+    </article>
+  `;
+}
+
+function chatArchiveSearchBody(chats, results, filters = {}) {
+  return `
+    <form id="chatArchiveSearchForm" class="chat-archive-search-form">
+      <label>Query
+        <input type="search" name="query" value="${escapeAttr(filters.query || '')}" placeholder="Search text">
+      </label>
+      <label>Chat
+        <select name="chatId">
+          <option value="">All readable chats</option>
+          ${chats.map((chat) => `<option value="${escapeAttr(chat.chatId)}" ${filters.chatId === chat.chatId ? 'selected' : ''}>${escapeHtml(chatArchiveTitle(chat))}</option>`).join('')}
+        </select>
+      </label>
+      <label>Author WID
+        <input type="text" name="authorWid" value="${escapeAttr(filters.authorWid || '')}" placeholder="user@c.us">
+      </label>
+      <label>Since
+        <input type="date" name="since" value="${escapeAttr(filters.since || '')}">
+      </label>
+      <label>Until
+        <input type="date" name="until" value="${escapeAttr(filters.until || '')}">
+      </label>
+      <div class="actions span-all">
+        <button type="submit" class="primary">Search</button>
+        <button type="button" id="chatArchiveClearSearch">Clear</button>
+      </div>
+    </form>
+    ${chatArchiveResultsList(results, Boolean(filters.query))}
+  `;
+}
+
+function chatArchiveResultsList(results, searched) {
+  if (!searched) return '<p class="muted">No search query active.</p>';
+  if (!results.length) return '<p class="muted">No archived messages matched that search.</p>';
+  return `
+    <div class="archive-result-list">
+      ${results.map((result) => `
+        <article class="archive-result-row">
+          <div class="archive-result-head">
+            <strong>${escapeHtml(result.chatDisplayName || result.chatId)}</strong>
+            <span class="muted">${escapeHtml(formatDateTime(result.timestamp))}</span>
+            <span class="muted">${escapeHtml(result.authorWid || (result.fromMe ? 'bot' : 'unknown'))}</span>
+          </div>
+          <p>${escapeHtml(result.bodyText)}</p>
+        </article>
+      `).join('')}
+    </div>
+  `;
+}
+
+function wireChatArchiveControls() {
+  const policyForm = document.getElementById('chatArchivePolicyForm');
+  policyForm?.addEventListener('submit', saveChatArchivePolicy);
+  policyForm?.querySelector('[data-chat-archive-automatic]')?.addEventListener('change', () => syncChatArchivePolicyMode(policyForm));
+  syncChatArchivePolicyMode(policyForm);
+
+  document.getElementById('chatArchiveSearchForm')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    state.chatArchiveFilters = readChatArchiveFilters(event.currentTarget);
+    renderChatArchive();
+  });
+  document.getElementById('chatArchiveClearSearch')?.addEventListener('click', () => {
+    state.chatArchiveFilters = {};
+    renderChatArchive();
+  });
+  document.getElementById('chatArchiveExportForm')?.addEventListener('submit', submitChatArchiveExport);
+  for (const button of nodes.content.querySelectorAll('[data-chat-archive-chat-select]')) {
+    button.addEventListener('click', () => {
+      state.chatArchiveFilters = { ...state.chatArchiveFilters, chatId: button.dataset.chatArchiveChatSelect || '' };
+      renderChatArchive();
+    });
+  }
+}
+
+async function saveChatArchivePolicy(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const body = chatArchivePolicyRequestFromForm(form);
+  setControlValidation(form, '');
+  setControlStatus(form, 'Saving...');
+  try {
+    const result = await api('/api/v1/chat/archive-policy', { method: 'POST', body });
+    state.lastChatArchivePolicy = normalizeRecord(result.policy);
+    setControlStatus(form, 'Saved');
+    toast('Chat Archive settings saved.');
+    await renderChatArchive();
+  } catch (error) {
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  }
+}
+
+function chatArchivePolicyRequestFromForm(form) {
+  const data = new FormData(form);
+  const currentPolicy = normalizeRecord(state.lastChatArchivePolicy);
+  const scopeIds = data.has('scopeIds')
+    ? String(data.get('scopeIds') || '').split(/[\s,]+/).map((scopeId) => scopeId.trim()).filter(Boolean)
+    : (Array.isArray(currentPolicy.scopeIds) ? currentPolicy.scopeIds : []);
+  return cleanArchivePolicyRequest({
+    ...currentPolicy,
+    archiveAllManagedGroups: data.get('archiveAllManagedGroups') === 'on',
+    communityMemberAccess: data.get('communityMemberAccess') === 'on',
+    retentionDays: Number(data.get('retentionDays')),
+    scopeIds
+  });
+}
+
+function syncChatArchivePolicyMode(form) {
+  if (!form) return;
+  const automatic = Boolean(form.querySelector('[data-chat-archive-automatic]')?.checked);
+  const textarea = form.querySelector('textarea[name="scopeIds"]');
+  if (textarea) textarea.disabled = automatic;
+  const mode = form.querySelector('[data-chat-archive-mode]');
+  if (mode) {
+    mode.textContent = automatic ? 'Automatic capture' : 'Manual scopes';
+    mode.classList.toggle('ok', automatic);
+  }
+}
+
+function readChatArchiveFilters(form) {
+  const data = new FormData(form);
+  return compactObject({
+    query: String(data.get('query') || '').trim(),
+    chatId: String(data.get('chatId') || '').trim(),
+    authorWid: String(data.get('authorWid') || '').trim(),
+    since: String(data.get('since') || '').trim(),
+    until: String(data.get('until') || '').trim()
+  });
+}
+
+function submitChatArchiveExport(event) {
+  event.preventDefault();
+  const data = new FormData(event.currentTarget);
+  const chatId = String(data.get('chatId') || '').trim();
+  if (!chatId) {
+    toast('Choose a chat to export.');
+    return;
+  }
+  window.location.assign(chatArchiveExportUrl({
+    chatId,
+    format: String(data.get('format') || 'html'),
+    since: String(data.get('since') || '').trim(),
+    until: String(data.get('until') || '').trim()
+  }));
+}
+
+function chatArchiveExportUrl(input) {
+  const params = new URLSearchParams();
+  params.set('chatId', input.chatId);
+  params.set('format', input.format || 'html');
+  if (input.since) params.set('since', input.since);
+  if (input.until) params.set('until', input.until);
+  return `/api/v1/chat/archive-export?${params.toString()}`;
+}
+
+function chatArchiveTitle(chat) {
+  return chat.chatDisplayName || chat.groupDisplayName || chat.chatId;
 }
 
 function platformControlPageBody(title, rows) {
@@ -3315,6 +3618,8 @@ function scopeArchivePolicy(policy, scopeId) {
 
 function cleanArchivePolicyRequest(policy) {
   const cleaned = {};
+  cleaned.archiveAllManagedGroups = policy.archiveAllManagedGroups !== false;
+  cleaned.communityMemberAccess = policy.communityMemberAccess !== false;
   const scopeIds = Array.isArray(policy.scopeIds) ? policy.scopeIds.map((scopeId) => String(scopeId).trim()).filter(Boolean) : [];
   cleaned.scopeIds = unique(scopeIds);
   const scopePolicies = {};
@@ -3337,6 +3642,7 @@ function cleanArchivePolicyRequest(policy) {
 
 function syncScopeArchiveForms() {
   const policy = normalizeRecord(state.lastChatArchivePolicy);
+  const automatic = policy.archiveAllManagedGroups !== false;
   const scopeIds = Array.isArray(policy.scopeIds) ? policy.scopeIds : [];
   const retentionDays = String(policy.retentionDays || 90);
   for (const form of nodes.content.querySelectorAll('[data-scope-archive-form]')) {
@@ -3344,7 +3650,10 @@ function syncScopeArchiveForms() {
     const included = Boolean(scopeId && scopeIds.includes(scopeId));
     const scopePolicy = scopeArchivePolicy(policy, scopeId);
     const toggle = form.querySelector('[data-scope-archive-toggle]');
-    if (toggle) toggle.checked = included;
+    if (toggle) {
+      toggle.checked = automatic || included;
+      toggle.disabled = automatic;
+    }
     for (const input of form.querySelectorAll('[data-scope-archive-policy-input]')) {
       const key = input.dataset.policyKey;
       if (!key) continue;
@@ -3362,8 +3671,8 @@ function syncScopeArchiveForms() {
     }
     const includedPill = form.querySelector('[data-scope-archive-included]');
     if (includedPill) {
-      includedPill.textContent = included ? 'Scope archived' : 'Scope not archived';
-      includedPill.classList.toggle('ok', included);
+      includedPill.textContent = automatic ? 'Automatic capture' : included ? 'Scope archived' : 'Scope not archived';
+      includedPill.classList.toggle('ok', automatic || included);
     }
     const retentionPill = form.querySelector('[data-scope-archive-retention]');
     if (retentionPill) retentionPill.textContent = `${retentionDays} retention days`;
@@ -4577,14 +4886,15 @@ function languageChoiceLabel(locale, label, suffix = '') {
 
 function renderScopeChatArchive(scope, archivePolicy) {
   if (!archivePolicy) return '<p class="muted">Chat Archive policy is unavailable.</p>';
+  const policy = normalizeRecord(archivePolicy);
+  const automatic = policy.archiveAllManagedGroups !== false;
   const scopeIds = Array.isArray(archivePolicy.scopeIds) ? archivePolicy.scopeIds : [];
   const included = scopeIds.includes(scope.id);
-  const policy = normalizeRecord(archivePolicy);
   const scopePolicy = scopeArchivePolicy(policy, scope.id);
   const retentionDays = policy.retentionDays || 90;
   return `
     <form class="scope-archive-form" data-scope-archive-form data-scope-id="${escapeAttr(scope.id)}">
-      <label class="check"><input type="checkbox" data-scope-archive-toggle ${included ? 'checked' : ''}>Archive this scope</label>
+      <label class="check"><input type="checkbox" data-scope-archive-toggle ${automatic || included ? 'checked' : ''} ${automatic ? 'disabled' : ''}>Archive this scope</label>
       <label>Retention days
         <input type="number" min="1" max="3650" value="${escapeAttr(retentionDays)}" data-scope-archive-policy-input data-policy-key="retentionDays" data-policy-kind="number" data-last-value="${escapeAttr(String(retentionDays))}">
       </label>
@@ -4592,8 +4902,8 @@ function renderScopeChatArchive(scope, archivePolicy) {
       <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includeBotMessages" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(scopePolicy.includeBotMessages)))}" ${scopePolicy.includeBotMessages ? 'checked' : ''}>Include bot messages</label>
       <label class="check"><input type="checkbox" data-scope-archive-policy-input data-policy-key="includePrivateChats" data-policy-kind="boolean" data-dangerous="true" data-last-value="${escapeAttr(String(Boolean(scopePolicy.includePrivateChats)))}" ${scopePolicy.includePrivateChats ? 'checked' : ''}>Include private chats</label>
       <div class="scope-inline-meta">
-        <span class="pill ok" data-scope-archive-enabled>Always enabled</span>
-        <span class="pill ${included ? 'ok' : ''}" data-scope-archive-included>${included ? 'Scope archived' : 'Scope not archived'}</span>
+        <span class="pill ${automatic ? 'ok' : ''}" data-scope-archive-enabled>${automatic ? 'Automatic capture' : 'Manual capture'}</span>
+        <span class="pill ${automatic || included ? 'ok' : ''}" data-scope-archive-included>${automatic ? 'Automatic capture' : included ? 'Scope archived' : 'Scope not archived'}</span>
         <span class="pill" data-scope-archive-retention>${escapeHtml(retentionDays)} retention days</span>
       </div>
       <div class="control-validation danger-text span-all" aria-live="polite"></div>

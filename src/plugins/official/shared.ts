@@ -20,6 +20,7 @@ export interface OfficialPluginCommandRuntime {
   configureIdentity?: NonNullable<PluginCommandContext['configureIdentity']> | undefined;
   unsetIdentityConfig?: NonNullable<PluginCommandContext['unsetIdentityConfig']> | undefined;
   communityGroupWidForScope?: NonNullable<PluginCommandContext['communityGroupWidForScope']> | undefined;
+  ensureChatArchivePolicyForScope?: NonNullable<PluginCommandContext['ensureChatArchivePolicyForScope']> | undefined;
   enqueuePluginJob: NonNullable<PluginCommandContext['enqueuePluginJob']>;
 }
 
@@ -47,6 +48,7 @@ export function requireOfficialCommandRuntime(context: PluginCommandContext): Of
     ...(context.configureIdentity ? { configureIdentity: context.configureIdentity } : {}),
     ...(context.unsetIdentityConfig ? { unsetIdentityConfig: context.unsetIdentityConfig } : {}),
     ...(context.communityGroupWidForScope ? { communityGroupWidForScope: context.communityGroupWidForScope } : {}),
+    ...(context.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: context.ensureChatArchivePolicyForScope } : {}),
     enqueuePluginJob: context.enqueuePluginJob
   };
 }

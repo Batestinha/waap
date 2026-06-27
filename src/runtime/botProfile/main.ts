@@ -30,6 +30,7 @@ import { AuditService, registerAuditCommands } from '../../platform/audit';
 import { OpsService, registerOpsCommands } from '../../platform/operations';
 import { PluginManager } from '../../platform/pluginRuntime/manager/pluginManager';
 import { registerPluginCommands } from '../../adminBot/commands/pluginCommands';
+import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchiveCommands';
 import { BUNDLED_PLUGINS } from '../../platform/pluginRuntime/registry';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../platform/pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
@@ -49,7 +50,7 @@ import { KnownAccountService, type KnownAccountClassification } from '../../plat
 import { actorMatchesWid, messageWithActor, resolveMessageActor, type MessageActor } from '../../platform/identity/messageActor';
 import { IdentityResolver } from '../../platform/identity/identityResolver';
 import { MessageLedger } from '../../platform/transport/messageLedger';
-import { ChatArchiveService } from '../../platform/chatArchive';
+import { ChatArchiveAccessService, ChatArchiveExportService, ChatArchiveService } from '../../platform/chatArchive';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import { prisma } from '../../platform/db/prisma';
 import { I18nService, registerLanguageCommands } from '../../platform/i18n';
@@ -80,6 +81,9 @@ async function main(): Promise<void> {
   const outbox = new OutboxService();
   const i18n = new I18nService({ db: prisma, botProfileId: config.BOT_PROFILE_ID });
   const runtimeConfig = new RuntimeConfigService(prisma, config.BOT_PROFILE_ID);
+  const chatArchive = new ChatArchiveService(prisma, config.BOT_PROFILE_ID);
+  const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.BOT_PROFILE_ID);
+  const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
   await i18n.loadInstalledLanguagePacks();
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
@@ -103,7 +107,8 @@ async function main(): Promise<void> {
     config,
     runtimeConfig,
     groups: groupManager,
-    transport
+    transport,
+    chatArchive
   });
   const scopeManager = new ScopeManager(prisma, config.BOT_PROFILE_ID);
   const auditService = new AuditService();
@@ -238,7 +243,6 @@ async function main(): Promise<void> {
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService();
   const messageLedger = new MessageLedger(prisma, config.BOT_PROFILE_ID);
-  const chatArchive = new ChatArchiveService(prisma, config.BOT_PROFILE_ID);
   const pluginPolicy = new PolicyEngine(prisma, config.BOT_PROFILE_ID);
   let currentBotWid: string | undefined;
   const runtimeStatus: RuntimeStatus = {
@@ -613,6 +617,13 @@ async function main(): Promise<void> {
   registerScopeCommands(router, scopeManager);
   registerAuditCommands(router, auditService);
   registerOpsCommands(router, opsService, outbox);
+  registerChatArchiveCommands(router, {
+    archive: chatArchive,
+    access: chatArchiveAccess,
+    exporter: chatArchiveExporter,
+    runtimeConfig,
+    config
+  });
   registerPluginCommands(router, pluginManager, permissionManager);
   registerLanguageCommands(router, i18n);
   for (const plugin of loadedPlugins) {
@@ -643,6 +654,7 @@ async function main(): Promise<void> {
       botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
       communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+      ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       doasPublishPoll,
       explainPermission: (input) => pluginPolicy.explain(input),
       executeCommand,

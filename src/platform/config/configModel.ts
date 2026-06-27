@@ -53,6 +53,8 @@ const chatArchiveScopePolicySchema = z.object({
 }).strict();
 
 const chatArchivePolicySchema = z.object({
+  archiveAllManagedGroups: z.boolean().optional(),
+  communityMemberAccess: z.boolean().optional(),
   scopeIds: z.array(z.string().trim().min(1)).optional(),
   scopePolicies: z.record(z.string().trim().min(1), chatArchiveScopePolicySchema).optional(),
   retentionDays: z.number().int().positive().optional()
@@ -212,6 +214,8 @@ export function botProfileBootstrapConfigFromAppConfig(config: AppConfig): Recor
 
 export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePolicy {
   return {
+    archiveAllManagedGroups: true,
+    communityMemberAccess: true,
     scopeIds: [],
     scopePolicies: {},
     retentionDays: config.CHAT_ARCHIVE_RETENTION_DAYS
@@ -220,6 +224,8 @@ export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePo
 
 function normalizeChatArchivePolicy(policy: ChatArchivePolicy): ChatArchivePolicy {
   return {
+    archiveAllManagedGroups: policy.archiveAllManagedGroups !== false,
+    communityMemberAccess: policy.communityMemberAccess !== false,
     scopeIds: uniqueStrings(policy.scopeIds ?? []),
     scopePolicies: normalizeChatArchiveScopePolicies(policy.scopePolicies),
     ...(policy.retentionDays !== undefined ? { retentionDays: policy.retentionDays } : {})

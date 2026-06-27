@@ -85,6 +85,7 @@ describe('operator console', () => {
       'operator-console-settings',
       'platform-remote-access',
       'platform-language',
+      'chat-archive',
       'secret-resolution',
       'app-bootstrap',
       'database-settings',
@@ -128,6 +129,7 @@ describe('operator console', () => {
       'Operator Console Settings',
       'Remote Access',
       'Language',
+      'Chat Archive',
       'Secret Resolution',
       'App Bootstrap',
       'Database Settings'
@@ -962,7 +964,7 @@ describe('operator console', () => {
     expect(app).toContain('data-scope-role-select');
     expect(app).toContain('data-scope-archive-toggle');
     expect(app).toContain('data-scope-archive-policy-input');
-    expect(app).toContain('Always enabled');
+    expect(app).toContain('Automatic capture');
     expect(app).toContain('Archive this scope');
     expect(app).toContain('Include commands');
     expect(app).toContain('scopePolicies');

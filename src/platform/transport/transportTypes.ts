@@ -8,6 +8,11 @@ export interface SendTextOptions {
   quotedMessageId?: string | undefined;
 }
 
+export interface ChatMessageFetchOptions {
+  limit?: number | undefined;
+  fromMe?: boolean | undefined;
+}
+
 export interface SendPollConfig {
   allowMultipleAnswers?: boolean;
   messageSecret?: Uint8Array;
@@ -215,6 +220,7 @@ export interface TransportAdapter {
   ): Promise<OutboundSendResult>;
   validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
   getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
+  getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;
   sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
   deleteMessage(messageId: string): Promise<void>;
@@ -246,6 +252,7 @@ export class MockTransportAdapter implements TransportAdapter {
   private handlers: TransportEventHandlers = {};
   private sent: Array<{ chatId: string; kind: string; payload: unknown }> = [];
   private pollVotes = new Map<string, PollVoteUpdate[]>();
+  private chatMessages = new Map<string, NormalizedMessage[]>();
   private createdGroupCounter = 0;
 
   constructor(
@@ -308,6 +315,22 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
     return this.pollVotes.get(pollWaMsgId) ?? [];
+  }
+
+  seedChatMessages(chatId: string, messages: NormalizedMessage[]): void {
+    this.chatMessages.set(chatId, [...messages].sort(compareMessagesByTimestamp));
+  }
+
+  async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
+    let messages = [...(this.chatMessages.get(chatId) ?? [])].sort(compareMessagesByTimestamp);
+    if (options.fromMe !== undefined) {
+      messages = messages.filter((message) => message.fromMe === options.fromMe);
+    }
+    if (options.limit !== undefined) {
+      const limit = Math.max(0, Math.floor(options.limit));
+      messages = messages.slice(Math.max(0, messages.length - limit));
+    }
+    return messages.map((message) => ({ ...message, timestamp: new Date(message.timestamp) }));
   }
 
   async sendDocument(chatId: string, file: TransportFile): Promise<OutboundSendResult> {
@@ -436,6 +459,10 @@ export class MockTransportAdapter implements TransportAdapter {
 
 function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
   return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
+}
+
+function compareMessagesByTimestamp(left: NormalizedMessage, right: NormalizedMessage): number {
+  return left.timestamp.getTime() - right.timestamp.getTime();
 }
 
 function defaultMockGroupCapabilities(): GroupCapabilities {

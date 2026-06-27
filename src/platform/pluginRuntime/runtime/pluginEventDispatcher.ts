@@ -348,6 +348,10 @@ export class PluginEventDispatcher {
       configFor: async (scopeId: string, actorWid?: string | undefined) =>
         (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
       enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),
+      setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
+        const current = (await this.deps.pluginManager.resolveConfig(pluginId, scopeId)).config;
+        await this.deps.pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
+      },
       catalog: {
         listManifests: () => this.deps.plugins.map((candidate) => candidate.manifest),
         enabledFor: (candidatePluginId: string, scopeId: string) =>

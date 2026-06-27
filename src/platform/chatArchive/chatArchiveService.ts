@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import type { ChatContext, NormalizedMessage } from '../transport/transportTypes';
+import type { ChatContext, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
 import { ensureBotProfile, resolveBotProfileId } from '../tenancy/botProfileTenant';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
@@ -21,6 +21,8 @@ export interface ChatArchiveScopePolicy {
 }
 
 export interface ChatArchivePolicy {
+  archiveAllManagedGroups?: boolean | undefined;
+  communityMemberAccess?: boolean | undefined;
   scopeIds?: string[] | undefined;
   scopePolicies?: Record<string, ChatArchiveScopePolicy> | undefined;
   retentionDays?: number | undefined;
@@ -70,6 +72,34 @@ export interface ChatArchiveSearchInput {
   now?: Date | undefined;
 }
 
+export interface ChatArchiveListMessagesInput {
+  chatId?: string | undefined;
+  chatIds?: string[] | undefined;
+  authorWid?: string | undefined;
+  mentionedWid?: string | undefined;
+  since?: Date | undefined;
+  until?: Date | undefined;
+  includeExpired?: boolean | undefined;
+  limit?: number | undefined;
+  order?: 'asc' | 'desc' | undefined;
+  now?: Date | undefined;
+}
+
+export interface ChatArchiveChatSummary {
+  chatId: string;
+  chatDisplayName?: string | null | undefined;
+  context: ChatContext;
+  groupId?: string | null | undefined;
+  groupDisplayName?: string | null | undefined;
+  enrollmentStatus?: string | null | undefined;
+  communityChatId?: string | null | undefined;
+  communityDisplayName?: string | null | undefined;
+  archivedMessageCount: number;
+  firstMessageAt?: Date | null | undefined;
+  lastMessageAt?: Date | null | undefined;
+  retired: boolean;
+}
+
 export interface ChatArchiveSearchResult {
   searchDocumentId: string;
   waMessageId: string;
@@ -92,8 +122,29 @@ export interface ChatArchiveRedactResult {
   waMsgId: string;
 }
 
+export interface ChatArchiveReplayOptions {
+  since?: Date | undefined;
+  until?: Date | undefined;
+  limit?: number | undefined;
+  fromMe?: boolean | undefined;
+}
+
+export interface ChatArchiveReplayResult {
+  chatId: string;
+  fetched: number;
+  considered: number;
+  archived: number;
+  skipped: number;
+  skippedReasons: Partial<Record<ChatArchiveSkipReason, number>>;
+  since?: Date | undefined;
+  until?: Date | undefined;
+}
+
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 100;
+const DEFAULT_REPLAY_LIMIT = 500;
+const MAX_REPLAY_LIMIT = 5_000;
+const MAX_MESSAGE_LIST_LIMIT = 25_000;
 
 export class ChatArchiveService {
   constructor(
@@ -105,8 +156,9 @@ export class ChatArchiveService {
     message: NormalizedMessage,
     policy: ChatArchivePolicy = {}
   ): Promise<ChatArchiveEligibleWriteResult> {
+    const archiveAllManagedGroups = policy.archiveAllManagedGroups !== false;
     const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
-    if (boundScopeIds.length === 0) {
+    if (boundScopeIds.length === 0 && !archiveAllManagedGroups) {
       return skipped(message, 'unbound-scope');
     }
 
@@ -120,8 +172,9 @@ export class ChatArchiveService {
     if (message.context === 'group') {
       const groupResolution = await this.resolveEligibleGroup(message.chatId, {
         requireManagedGroup: true,
-        requireScope: true,
-        boundScopeIds
+        requireScope: !archiveAllManagedGroups,
+        boundScopeIds,
+        archiveAllManagedGroups
       });
       if (!groupResolution.eligible) {
         return skipped(message, groupResolution.reason);
@@ -129,6 +182,9 @@ export class ChatArchiveService {
       groupContext = groupResolution;
       matchedScopeIds = groupResolution.matchedScopeIds;
     } else {
+      if (boundScopeIds.length === 0) {
+        return skipped(message, 'unbound-scope');
+      }
       matchedScopeIds = await this.privateChatMatchedScopeIds(boundScopeIds);
       if (matchedScopeIds.length === 0) {
         return skipped(message, 'unbound-scope');
@@ -156,6 +212,51 @@ export class ChatArchiveService {
           scopeIds: groupContext?.scopeIds ?? []
         }
       : result;
+  }
+
+  async replayChatHistoryIfEligible(
+    transport: TransportAdapter,
+    chatId: string,
+    policy: ChatArchivePolicy = {},
+    options: ChatArchiveReplayOptions = {}
+  ): Promise<ChatArchiveReplayResult> {
+    const messages = await transport.getChatMessages(chatId, {
+      limit: normalizeReplayLimit(options.limit),
+      ...(options.fromMe !== undefined ? { fromMe: options.fromMe } : {})
+    });
+    let considered = 0;
+    let archived = 0;
+    const skippedReasons: Partial<Record<ChatArchiveSkipReason, number>> = {};
+
+    for (const message of messages) {
+      if (message.chatId !== chatId) {
+        continue;
+      }
+      if (options.since && message.timestamp < options.since) {
+        continue;
+      }
+      if (options.until && message.timestamp > options.until) {
+        continue;
+      }
+      considered += 1;
+      const result = await this.archiveMessageIfEligible(message, policy);
+      if (result.archived) {
+        archived += 1;
+      } else {
+        skippedReasons[result.reason] = (skippedReasons[result.reason] ?? 0) + 1;
+      }
+    }
+
+    return {
+      chatId,
+      fetched: messages.length,
+      considered,
+      archived,
+      skipped: considered - archived,
+      skippedReasons,
+      ...(options.since ? { since: options.since } : {}),
+      ...(options.until ? { until: options.until } : {})
+    };
   }
 
   async archiveMessage(
@@ -299,51 +400,125 @@ export class ChatArchiveService {
 
     const rows = await this.db.waMessageSearchDocument.findMany({
       where,
-      include: {
-        chat: {
-          select: {
-            displayName: true,
-            groupId: true
-          }
-        },
-        message: {
-          select: {
-            waMsgId: true,
-            quotedMsgId: true,
-            hasMedia: true
-          }
-        },
-        mentions: {
-          select: {
-            mentionedWid: true
-          },
-          orderBy: {
-            mentionedWid: 'asc'
-          }
-        }
-      },
+      include: archiveRowInclude(),
       orderBy: {
         timestamp: 'desc'
       },
       take: clampLimit(input.limit)
     });
 
-    return rows.map((row) => ({
-      searchDocumentId: row.id,
-      waMessageId: row.waMessageId,
-      waMsgId: row.message.waMsgId,
-      chatId: row.chatId,
-      chatDisplayName: row.chat.displayName,
-      groupId: row.chat.groupId,
-      authorWid: row.authorWid,
-      fromMe: row.fromMe,
-      timestamp: row.timestamp,
-      messageType: row.messageType,
-      bodyText: row.bodyText,
-      mentionedWids: row.mentions.map((mention) => mention.mentionedWid),
-      quotedMsgId: row.message.quotedMsgId,
-      hasMedia: row.message.hasMedia
-    }));
+    return rows.map(toSearchResult);
+  }
+
+  async listMessages(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveSearchResult[]> {
+    const chatIdFilter = await this.resolveSearchChatIds({
+      query: '*',
+      ...(input.chatId ? { chatId: input.chatId } : {}),
+      ...(input.chatIds ? { chatIds: input.chatIds } : {})
+    });
+    if (chatIdFilter.kind === 'none') {
+      return [];
+    }
+
+    const where: Prisma.WaMessageSearchDocumentWhereInput = {
+      botProfileId: this.botProfileId,
+      redactedAt: null,
+      AND: [
+        expirationPredicate(input),
+        ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
+        ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
+        ...(input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
+        ...(input.since ? [{ timestamp: { gte: input.since } }] : []),
+        ...(input.until ? [{ timestamp: { lt: input.until } }] : [])
+      ]
+    };
+
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where,
+      include: archiveRowInclude(),
+      orderBy: {
+        timestamp: input.order ?? 'asc'
+      },
+      ...(input.limit !== undefined ? { take: clampMessageListLimit(input.limit) } : {})
+    });
+
+    return rows.map(toSearchResult);
+  }
+
+  async listChats(input: {
+    chatIds?: string[] | undefined;
+    includeExpired?: boolean | undefined;
+    now?: Date | undefined;
+  } = {}): Promise<ChatArchiveChatSummary[]> {
+    const requestedChatIds = uniqueStrings(input.chatIds ?? []);
+    const where: Prisma.WaMessageSearchDocumentWhereInput = {
+      botProfileId: this.botProfileId,
+      redactedAt: null,
+      AND: [
+        expirationPredicate(input),
+        ...(requestedChatIds.length > 0 ? [{ chatId: { in: requestedChatIds } }] : [])
+      ]
+    };
+    const grouped = await this.db.waMessageSearchDocument.groupBy({
+      by: ['chatId'],
+      where,
+      _count: { _all: true },
+      _min: { timestamp: true },
+      _max: { timestamp: true }
+    });
+    const counts = new Map(grouped.map((row) => [row.chatId, row]));
+    const chatIds = grouped.map((row) => row.chatId);
+    if (chatIds.length === 0) {
+      return [];
+    }
+    const chats = await this.db.waChat.findMany({
+      where: {
+        botProfileId: this.botProfileId,
+        chatId: { in: chatIds }
+      },
+      include: {
+        group: {
+          include: {
+            communityMetadata: true
+          }
+        }
+      }
+    });
+    const communityChatIds = uniqueStrings(chats
+      .map((chat) => chat.group?.communityMetadata?.linkedParentChatId ?? '')
+      .filter(Boolean));
+    const communities = communityChatIds.length > 0
+      ? await this.db.groupRegistry.findMany({
+        where: {
+          botProfileId: this.botProfileId,
+          chatId: { in: communityChatIds }
+        },
+        select: { chatId: true, displayName: true }
+      })
+      : [];
+    const communitiesByChatId = new Map(communities.map((group) => [group.chatId, group.displayName]));
+    return chats.map((chat) => {
+      const count = counts.get(chat.chatId);
+      const communityChatId = chat.group?.communityMetadata?.linkedParentChatId ?? null;
+      return {
+        chatId: chat.chatId,
+        chatDisplayName: chat.displayName,
+        context: (chat.context === PrismaChatContext.GROUP ? 'group' : 'private') as ChatContext,
+        groupId: chat.groupId,
+        groupDisplayName: chat.group?.displayName ?? null,
+        enrollmentStatus: chat.group?.enrollmentStatus ?? null,
+        communityChatId,
+        communityDisplayName: communityChatId ? communitiesByChatId.get(communityChatId) ?? null : null,
+        archivedMessageCount: count?._count._all ?? 0,
+        firstMessageAt: count?._min.timestamp ?? null,
+        lastMessageAt: count?._max.timestamp ?? null,
+        retired: chat.group?.enrollmentStatus === EnrollmentStatus.LEFT
+      };
+    }).sort((left, right) =>
+      (left.communityDisplayName ?? '').localeCompare(right.communityDisplayName ?? '') ||
+      (left.chatDisplayName ?? left.groupDisplayName ?? left.chatId).localeCompare(right.chatDisplayName ?? right.groupDisplayName ?? right.chatId) ||
+      left.chatId.localeCompare(right.chatId)
+    );
   }
 
   async redactMessageByWaMsgId(waMsgId: string, redactedAt: Date = new Date()): Promise<ChatArchiveRedactResult> {
@@ -408,6 +583,7 @@ export class ChatArchiveService {
       requireManagedGroup: boolean;
       requireScope: boolean;
       boundScopeIds: string[];
+      archiveAllManagedGroups?: boolean | undefined;
     }
   ): Promise<EligibleGroupResolution> {
     const group = await this.db.groupRegistry.findUnique({
@@ -454,9 +630,17 @@ export class ChatArchiveService {
         matchedScopeIds: directlyMatchedScopeIds
       };
     }
-    const effectiveScopeIds = await this.resolveEffectiveScopeIds(groupScopeIds);
+    const effectiveScopeIds = groupScopeIds.length > 0 ? await this.resolveEffectiveScopeIds(groupScopeIds) : [];
     const matchedScopeIds = orderedIntersection(effectiveScopeIds, options.boundScopeIds);
     if (matchedScopeIds.length === 0) {
+      if (options.archiveAllManagedGroups) {
+        return {
+          eligible: true,
+          groupId: group.id,
+          scopeIds: effectiveScopeIds,
+          matchedScopeIds: effectiveScopeIds
+        };
+      }
       return { eligible: false, reason: 'unbound-scope' };
     }
     return {
@@ -614,6 +798,10 @@ type SearchChatIdFilter =
   | { kind: 'some'; chatIds: string[] }
   | { kind: 'none' };
 
+type ArchiveRow = Prisma.WaMessageSearchDocumentGetPayload<{
+  include: ReturnType<typeof archiveRowInclude>;
+}>;
+
 async function rememberChat(
   tx: Prisma.TransactionClient,
   input: {
@@ -670,7 +858,52 @@ function searchPredicate(query: string, mode: ChatArchiveSearchMode): Prisma.WaM
   };
 }
 
-function expirationPredicate(input: ChatArchiveSearchInput): Prisma.WaMessageSearchDocumentWhereInput {
+function archiveRowInclude() {
+  return {
+    chat: {
+      select: {
+        displayName: true,
+        groupId: true
+      }
+    },
+    message: {
+      select: {
+        waMsgId: true,
+        quotedMsgId: true,
+        hasMedia: true
+      }
+    },
+    mentions: {
+      select: {
+        mentionedWid: true
+      },
+      orderBy: {
+        mentionedWid: 'asc'
+      }
+    }
+  } satisfies Prisma.WaMessageSearchDocumentInclude;
+}
+
+function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
+  return {
+    searchDocumentId: row.id,
+    waMessageId: row.waMessageId,
+    waMsgId: row.message.waMsgId,
+    chatId: row.chatId,
+    chatDisplayName: row.chat.displayName,
+    groupId: row.chat.groupId,
+    authorWid: row.authorWid,
+    fromMe: row.fromMe,
+    timestamp: row.timestamp,
+    messageType: row.messageType,
+    bodyText: row.bodyText,
+    mentionedWids: row.mentions.map((mention) => mention.mentionedWid),
+    quotedMsgId: row.message.quotedMsgId,
+    hasMedia: row.message.hasMedia
+  };
+}
+
+function expirationPredicate(input: { includeExpired?: boolean | undefined; now?: Date | undefined }): Prisma.WaMessageSearchDocumentWhereInput {
   if (input.includeExpired) {
     return {};
   }
@@ -709,6 +942,14 @@ function toPrismaChatContext(context: ChatContext): PrismaChatContext {
 
 function clampLimit(limit: number | undefined): number {
   return clampPositiveInt(limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
+}
+
+function clampMessageListLimit(limit: number | undefined): number {
+  return clampPositiveInt(limit, MAX_MESSAGE_LIST_LIMIT, MAX_MESSAGE_LIST_LIMIT);
+}
+
+function normalizeReplayLimit(limit: number | undefined): number {
+  return clampPositiveInt(limit, DEFAULT_REPLAY_LIMIT, MAX_REPLAY_LIMIT);
 }
 
 function clampPositiveInt(value: number | undefined, fallback: number, max: number): number {

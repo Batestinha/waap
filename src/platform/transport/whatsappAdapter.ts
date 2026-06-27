@@ -7,6 +7,7 @@ import { normalizeWhatsAppMessage } from './normalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import type {
+  ChatMessageFetchOptions,
   CreateGroupOptions,
   CreatedGroup,
   CreatedGroupParticipantResult,
@@ -17,6 +18,7 @@ import type {
   JsonValue,
   KnownContact,
   KnownGroup,
+  NormalizedMessage,
   NormalizedParticipantChangeEvent,
   OutboundSendResult,
   PollCharacterLimits,
@@ -564,6 +566,23 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       metadataKeys: [],
       source: 'not-found'
     };
+  }
+
+  async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
+    const chat = await this.requireClient().getChatById(chatId);
+    if (typeof chat?.fetchMessages !== 'function') {
+      throw new Error('Transport method not supported by current whatsapp-web.js Chat: fetchMessages');
+    }
+    const fetchOptions: { limit?: number; fromMe?: boolean } = {};
+    if (options.limit !== undefined) {
+      fetchOptions.limit = Math.max(0, Math.floor(options.limit));
+    }
+    if (options.fromMe !== undefined) {
+      fetchOptions.fromMe = options.fromMe;
+    }
+    const messages = await chat.fetchMessages(fetchOptions);
+    const normalized = await Promise.all((Array.isArray(messages) ? messages : []).map((message) => this.normalizeMessage(message)));
+    return normalized.sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime());
   }
 
   async getGroupParticipants(chatId: string): Promise<GroupParticipant[]> {

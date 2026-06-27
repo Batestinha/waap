@@ -76,6 +76,7 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
       if (!context.createGroup) {
         throw new Error('Plugin runtime does not expose createGroup.');
       }
+      await context.ensureChatArchivePolicyForScope?.(record.scopeId);
       const parentGroupWid = await context.communityGroupWidForScope?.(record.scopeId);
       const created = await context.createGroup({
         title: record.groupTitle,
@@ -156,6 +157,7 @@ async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent):
     }
     const cleanedAt = new Date().toISOString();
     markEventCleaned(db, record.id, cleanedAt);
+    await setCleanupFailureStatus(context, record.scopeId, null);
     appendEventLog(db, {
       eventId: record.id,
       action: 'events.cleaned',
@@ -165,8 +167,36 @@ async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent):
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     markEventFailed(db, record.id, reason, new Date().toISOString());
+    await setCleanupFailureStatus(context, record.scopeId, {
+      message: record.subgroupChatId
+        ? `Event subgroup ${record.subgroupChatId} cleanup failed before group deletion: ${reason}`
+        : `Event cleanup failed: ${reason}`,
+      at: new Date().toISOString()
+    });
     appendEventLog(db, { eventId: record.id, action: 'events.cleanup.failed', metadata: { reason } });
     return [audit('events.cleanup.failed', { eventId: record.id, reason })];
+  }
+}
+
+async function setCleanupFailureStatus(
+  context: PluginRuntimeContext,
+  scopeId: string,
+  failure: { message: string; at: string } | null
+): Promise<void> {
+  if (!context.setConfig) {
+    return;
+  }
+  try {
+    const config = parseEventsConfig(await context.configFor(scopeId));
+    await context.setConfig(scopeId, {
+      cleanup: {
+        ...config.cleanup,
+        lastFailureMessage: failure?.message ?? '',
+        lastFailureAt: failure?.at ?? ''
+      }
+    });
+  } catch (error) {
+    context.logger.warn({ error, scopeId }, 'Unable to persist official.events cleanup failure status');
   }
 }
 
