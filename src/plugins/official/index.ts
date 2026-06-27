@@ -51,7 +51,8 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
 
 export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
   ...communityPublisherControls,
-  ...piwigoGalleryControls
+  ...piwigoGalleryControls,
+  ...climbingGuideControls
 ];
 
 export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = OFFICIAL_PLUGIN_CONTROLS.filter((control) =>
