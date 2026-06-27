@@ -16,7 +16,6 @@ const officialPluginIds = [
   'official.onboarding-rules',
   'official.scheduler-announcements',
   'official.doas',
-  'official.community-publisher',
   'official.piwigo-gallery',
   'official.climbing-guide',
   'official.insights',
@@ -48,7 +47,6 @@ describe('official plugin registry', () => {
     for (const pluginId of bundledOfficialPluginIds) {
       expect(getPluginManifest(pluginId)?.pluginId).toBe(pluginId);
     }
-    expect(getPluginManifest('official.community-publisher')).toBeUndefined();
     expect(getPluginManifest('official.piwigo-gallery')).toBeUndefined();
     expect(getPluginManifest('official.climbing-guide')).toBeUndefined();
   });

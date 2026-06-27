@@ -44,20 +44,17 @@ describe('PluginStoreService', () => {
 
     expect(response.plugins.map((plugin) => plugin.pluginId)).toEqual(expect.arrayContaining([
       'official.moderation-basic',
-      'official.community-publisher',
       'official.climbing-guide',
       'official.piwigo-gallery',
       'vendor.installed',
       'vendor.registry'
     ]));
-    expect(response.plugins.find((plugin) => plugin.pluginId === 'official.community-publisher'))
-      .toMatchObject({ installed: false, sourceSummary: 'registry', trust: 'OFFICIAL' });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
       .toMatchObject({ installed: false, sourceSummary: 'registry', trust: 'OFFICIAL' });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.registry')?.operatorConsole)
       .toMatchObject({ configPaths: ['enabled'] });
     expect(response.registries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'official', name: 'Official Plugin Registry', ok: true, pluginCount: 3 }),
+      expect.objectContaining({ type: 'official', name: 'Official Plugin Registry', ok: true, pluginCount: 2 }),
       expect.objectContaining({ type: 'bootstrap', name: 'Bootstrap registry 1', ok: true, pluginCount: 1 }),
       expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
     ]));

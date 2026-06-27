@@ -2,8 +2,6 @@ import type { BotPlugin } from '../../platform/pluginRuntime/types';
 import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
 import { climbingGuideControls } from './climbing-guide/controls';
 import { climbingGuidePlugin } from './climbing-guide';
-import { communityPublisherControls } from './community-publisher/controls';
-import { communityPublisherPlugin } from './community-publisher';
 import { doasControls } from './doas/controls';
 import { doasPlugin } from './doas';
 import { insightsControls } from './insights/controls';
@@ -24,7 +22,6 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = [
   onboardingRulesPlugin,
   schedulerAnnouncementsPlugin,
   doasPlugin,
-  communityPublisherPlugin,
   piwigoGalleryPlugin,
   climbingGuidePlugin,
   insightsPlugin,
@@ -32,7 +29,6 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = [
 ];
 
 export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
-  communityPublisherPlugin,
   piwigoGalleryPlugin,
   climbingGuidePlugin
 ];
@@ -46,7 +42,6 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...onboardingRulesControls,
   ...schedulerAnnouncementsControls,
   ...doasControls,
-  ...communityPublisherControls,
   ...piwigoGalleryControls,
   ...climbingGuideControls,
   ...insightsControls,
@@ -54,7 +49,6 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
 ];
 
 export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
-  ...communityPublisherControls,
   ...piwigoGalleryControls,
   ...climbingGuideControls
 ];
@@ -68,8 +62,6 @@ export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] =
 export {
   climbingGuideControls,
   climbingGuidePlugin,
-  communityPublisherControls,
-  communityPublisherPlugin,
   doasControls,
   doasPlugin,
   insightsControls,

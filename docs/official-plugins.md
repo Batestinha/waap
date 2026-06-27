@@ -101,33 +101,6 @@ Commands:
 
 Notes: ISO 8601 is preferred for one-off times. Local date-time values use the server timezone.
 
-## `official.community-publisher`
-
-Distribution: official catalog, not bundled.
-
-Purpose: bot-mediated least-privilege publishing into a configured announcement group. The bot keeps the WhatsApp send/admin capability, while humans receive scoped platform permissions for text, poll, or event publication.
-
-Events: `message`, `plugin.job`
-
-Dangerous actions: none
-
-Jobs: `community-publisher.poll.close`, `community-publisher.outing.cleanup`
-
-Safety defaults: `enabled=false`, mention publishing enabled only after the plugin and config are enabled for a scope, no announcement target configured.
-
-Commands:
-
-- `/pub status`
-- `/pub config enabled=on announcementGroup=<chatId>`
-- `/pub allow @user poll|event|text|all`
-- `/pub revoke @user poll|event|text|all`
-- `/pub list`
-- `/publish poll "Question?" "Option A" "Option B"`
-- `/publish event "Title" starts=2026-07-01T18:00:00+01:00 timezone=Europe/Lisbon [location=...] [description=...]`
-- `/publish text <message>`
-
-Notes: delegated access is stored through the normal permission override layer using `community-publisher.publish.poll`, `community-publisher.publish.event`, and `community-publisher.publish.text`. Mention publishing accepts forms such as `@bot poll Question? | Yes | No` and uses the same scoped permission checks. Private-message publishing can infer a single eligible managed community for the caller; when there are multiple candidates, provide the group or community selector as the first command argument.
-
 ## `official.piwigo-gallery`
 
 Distribution: official catalog, not bundled.
