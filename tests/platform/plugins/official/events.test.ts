@@ -1,0 +1,215 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { I18nService } from '../../../../src/platform/i18n';
+import { logger } from '../../../../src/platform/logging/logger';
+import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+import { MemoryPluginDataStore } from './testUtils';
+import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
+import { parseEventsConfig } from '../../../../src/plugins/official/events/config';
+import { createEventsHooks } from '../../../../src/plugins/official/events/hooks';
+import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/events/manifest';
+import { parseEventDateTime, renderEventTemplate } from '../../../../src/plugins/official/events/flow';
+import {
+  eventsDatabase,
+  getEvent,
+  insertEvent,
+  newEventId
+} from '../../../../src/plugins/official/events/store';
+
+describe('official.events', () => {
+  it('validates its manifest and renders the default climbing profile', () => {
+    expect(() => validatePluginManifest(eventsManifest)).not.toThrow();
+    const config = parseEventsConfig({});
+    const profile = config.eventProfiles[0]!;
+    const startsAt = parseEventDateTime('2026-07-11 09:30', 'Europe/Lisbon');
+    expect(startsAt?.toISOString()).toBe('2026-07-11T08:30:00.000Z');
+
+    expect(renderEventTemplate({
+      template: profile.poll.titleTemplate,
+      profile,
+      answers: {
+        place: 'Sintra',
+        style: 'Bouldering',
+        startsAt: startsAt!.toISOString()
+      },
+      startsAt: startsAt!,
+      timezone: 'Europe/Lisbon',
+      creatorDisplayName: 'Alice'
+    })).toBe('Bouldering in Sintra: Saturday, 11-07-26 By: Alice');
+  });
+
+  it('closes events from poll votes, creates subgroups, exports calendars, and cleans up', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = newEventId();
+        insertEvent(db, {
+          id: eventId,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          profileId: 'climbing',
+          profileLabel: 'Climbing',
+          status: 'scheduled',
+          actorWid: 'alice@c.us',
+          actorLabel: 'Alice',
+          announcementGroupWid: 'announce@g.us',
+          pollWaMsgId: 'poll-1',
+          pollQuestion: 'Bouldering in Sintra: Saturday, 11-07-26 By: Alice',
+          pollOptions: [
+            { id: 'going', label: "I'm going ✅", countsAsAttendee: true },
+            { id: 'ride', label: "I want to go, but I'll need a ride 🚗", countsAsAttendee: true },
+            { id: 'no', label: "I can't go", countsAsAttendee: false }
+          ],
+          attendeeOptionIds: ['going', 'ride'],
+          answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
+          startsAt: '2026-07-11T08:30:00.000Z',
+          timezone: 'Europe/Lisbon',
+          closeAt: '2026-07-11T00:30:00.000Z',
+          cleanupAt: '2026-07-13T08:30:00.000Z',
+          groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+          calendarDurationMinutes: 180,
+          calendarLocation: 'Sintra',
+          createdAt: '2026-07-01T00:00:00.000Z',
+          updatedAt: '2026-07-01T00:00:00.000Z'
+        });
+
+        const createGroup = vi.fn(async (input: { title: string; participantWids: string[]; autoSendInviteV4?: boolean }) => ({
+          chatId: 'event-group@g.us',
+          title: input.title,
+          participants: Object.fromEntries(input.participantWids.map((wid) => [
+            wid,
+            {
+              statusCode: 200,
+              message: 'added',
+              isGroupCreator: false,
+              isInviteV4Sent: wid === 'bob@c.us'
+            }
+          ]))
+        }));
+        const registerManagedGroup = vi.fn(async () => undefined);
+        const deleteGroupForAllMembers = vi.fn(async () => ({
+          chatId: 'event-group@g.us',
+          removedWids: ['bob@c.us'],
+          failedRemovals: [],
+          left: true,
+          detached: true
+        }));
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
+          enabledFor: vi.fn().mockResolvedValue(true),
+          pollVotesFor: vi.fn().mockResolvedValue([
+            {
+              pollWaMsgId: 'poll-1',
+              pollChatId: 'announce@g.us',
+              voterWid: 'bob@c.us',
+              selectedOptions: [],
+              selectedOptionIds: [],
+              selectedOptionNames: ["I'm going ✅"],
+              selectedOptionNumbers: [1]
+            },
+            {
+              pollWaMsgId: 'poll-1',
+              pollChatId: 'announce@g.us',
+              voterWid: 'carol@c.us',
+              selectedOptions: [],
+              selectedOptionIds: [],
+              selectedOptionNames: ["I can't go"],
+              selectedOptionNumbers: [3]
+            }
+          ]),
+          communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+          createGroup,
+          registerManagedGroup,
+          deleteGroupForAllMembers
+        };
+        const hooks = createEventsHooks(context);
+        const closeActions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId },
+          runAt: new Date('2026-07-11T00:30:00.000Z')
+        });
+
+        expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
+          title: 'Bouldering in Sintra: Saturday, 11-07-26',
+          participantWids: ['bob@c.us'],
+          parentGroupWid: 'community@g.us',
+          autoSendInviteV4: true
+        }));
+        expect(registerManagedGroup).toHaveBeenCalledWith({
+          scopeId: 'scope-1',
+          chatId: 'event-group@g.us',
+          displayName: 'Bouldering in Sintra: Saturday, 11-07-26'
+        });
+        expect(getEvent(db, eventId)).toMatchObject({
+          status: 'closed',
+          subgroupChatId: 'event-group@g.us'
+        });
+        expect(closeActions).toContainEqual(expect.objectContaining({
+          type: 'plugin.enqueueJob',
+          jobName: EVENTS_JOBS.cleanup
+        }));
+        const calendarPath = path.join(rootDir, 'profile-1', 'official.events', 'exports', 'calendar', 'scope-1.ics');
+        expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra: Saturday\\, 11-07-26');
+
+        await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId },
+          runAt: new Date('2026-07-13T08:30:00.000Z')
+        });
+
+        expect(deleteGroupForAllMembers).toHaveBeenCalledWith({
+          scopeId: 'scope-1',
+          chatId: 'event-group@g.us',
+          reason: 'event cleanup'
+        });
+        expect(getEvent(registry.open(EVENTS_DATABASE), eventId)?.status).toBe('cleaned');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+});

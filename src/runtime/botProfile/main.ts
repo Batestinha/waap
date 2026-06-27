@@ -117,7 +117,7 @@ async function main(): Promise<void> {
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
   const doasPublishPoll = (input: Parameters<typeof publishDoasPoll>[1]) =>
     publishDoasPoll({
-      transport,
+      sender: transport,
       audit: new PrismaAuditLogger(prisma),
       enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
       configFor: async (pluginId, scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config

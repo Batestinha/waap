@@ -4,8 +4,10 @@ import { planDoasActions } from '../../../../src/plugins/official/doas/actionPla
 import { parseDoasConfig } from '../../../../src/plugins/official/doas/config';
 import { doasPlugin } from '../../../../src/plugins/official/doas';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
+import { publishDoasPoll } from '../../../../src/plugins/official/doas/service';
 import { resolveDoasFanoutTargets } from '../../../../src/plugins/official/doas/targetResolver';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
+import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
 import { commandHarness } from './testUtils';
 
 describe('official.doas', () => {
@@ -86,6 +88,41 @@ describe('official.doas', () => {
       fanout: false,
       userWid: 'user@c.us'
     })).toEqual({ ok: false, reason: 'confirm-required' });
+  });
+
+  it('publishes polls through the doas service and returns the message id', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+
+    await expect(publishDoasPoll({
+      sender: transport,
+      audit,
+      enabledFor: vi.fn().mockResolvedValue(true),
+      configFor: vi.fn().mockResolvedValue({ enabled: true })
+    }, {
+      actorWid: 'admin@c.us',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      question: 'Climbing?',
+      options: ['Yes', 'No'],
+      sourcePluginId: 'official.events'
+    })).resolves.toEqual({ messageId: 'mock-poll-1' });
+
+    expect(transport.sentMessages).toContainEqual({
+      chatId: 'group@g.us',
+      kind: 'poll',
+      payload: {
+        question: 'Climbing?',
+        options: ['Yes', 'No'],
+        config: { allowMultipleAnswers: false }
+      }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'doas.poll.published',
+      scopeId: 'scope-1',
+      groupId: 'group-1'
+    }));
   });
 
   it('resolves enrolled community child groups for fan-out', async () => {

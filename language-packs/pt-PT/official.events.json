@@ -1,0 +1,18 @@
+{
+  "official.events.description": "Sondagens guiadas para eventos, ciclo de vida de subgrupos e exportacao de calendario por ambito para comunidades geridas.",
+  "official.events.disabled": "Os eventos estao desativados neste ambito.",
+  "official.events.notConfigured": "Os eventos nao estao configurados neste ambito.",
+  "official.events.startedPrivate": "Enviei-te uma mensagem privada para terminar a criacao do evento.",
+  "official.events.started": "Configuracao do evento iniciada.",
+  "official.events.cancelled": "Configuracao do evento cancelada.",
+  "official.events.invalid": "A configuracao do evento ja nao e valida. Comeca de novo.",
+  "official.events.permissionDenied": "Nao tens permissao para criar este tipo de evento.",
+  "official.events.pollPublished": "Sondagem do evento publicada.",
+  "official.events.publishFailed": "Nao foi possivel publicar a sondagem do evento: {reason}",
+  "official.events.flow.profile": "Que tipo de evento?",
+  "official.events.flow.confirm": "Criar esta sondagem de evento?\n\n{summary}",
+  "official.events.flow.complete": "A criar a sondagem do evento.",
+  "official.events.help.family": "Eventos",
+  "official.events.help.command": "Criar uma sondagem de evento guiada e gerir o seu ciclo de vida.",
+  "official.events.help.status": "Mostrar o estado do plugin de eventos neste ambito."
+}

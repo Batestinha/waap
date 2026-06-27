@@ -16,6 +16,7 @@ const officialPluginIds = [
   'official.onboarding-rules',
   'official.scheduler-announcements',
   'official.doas',
+  'official.events',
   'official.piwigo-gallery',
   'official.climbing-guide',
   'official.insights',
@@ -27,6 +28,7 @@ const bundledOfficialPluginIds = [
   'official.onboarding-rules',
   'official.scheduler-announcements',
   'official.doas',
+  'official.events',
   'official.insights',
   'official.nl-assistant'
 ];

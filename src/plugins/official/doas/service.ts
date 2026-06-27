@@ -1,5 +1,5 @@
 import type { AuditLogger } from '../../../platform/audit/auditLog';
-import type { OutboundSendResult, TransportAdapter } from '../../../platform/transport/transportTypes';
+import type { GroupCapabilities, OutboundSendResult, PollContentValidation, SendPollConfig } from '../../../platform/transport/transportTypes';
 import { parseDoasConfig } from './config';
 import { DOAS_PLUGIN_ID } from './manifest';
 
@@ -16,7 +16,11 @@ export interface DoasPollPublishInput {
 }
 
 export interface DoasPollPublisherDeps {
-  transport: TransportAdapter;
+  sender: {
+    getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
+    validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
+    sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult>;
+  };
   audit: AuditLogger;
   enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
   configFor(pluginId: string, scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
@@ -34,7 +38,7 @@ export async function publishDoasPoll(
     throw new Error('official.doas is disabled for this scope.');
   }
 
-  const capabilities = await deps.transport.getGroupCapabilities(input.groupWid);
+  const capabilities = await deps.sender.getGroupCapabilities(input.groupWid);
   if (!capabilities.botIsAdmin) {
     throw new Error('Bot is not a group admin for doas poll publishing.');
   }
@@ -42,12 +46,12 @@ export async function publishDoasPoll(
     throw new Error('Bot cannot send messages to the target group.');
   }
 
-  const validation = await deps.transport.validatePollContent(input.question, input.options);
+  const validation = await deps.sender.validatePollContent(input.question, input.options);
   if (!validation.titleFits || !validation.optionsFit) {
     throw new Error('Poll content exceeds WhatsApp poll limits.');
   }
 
-  const sent = await deps.transport.sendPoll(input.groupWid, input.question, input.options, {
+  const sent = await deps.sender.sendPoll(input.groupWid, input.question, input.options, {
     allowMultipleAnswers: input.allowMultipleAnswers ?? false
   });
 
