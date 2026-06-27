@@ -99,6 +99,59 @@ describe('PluginManager', () => {
     });
   });
 
+  it('refreshes existing bundled installation metadata during definition sync', async () => {
+    const store = createPluginDb();
+    const manifest = validatePluginManifest({
+      ...TEST_PLUGIN_MANIFESTS[0]!,
+      version: '0.2.0',
+      assistant: {
+        summary: 'Updated bundled assistant metadata.'
+      }
+    });
+    store.pluginInstallations.push({
+      id: 'installation-bundled',
+      pluginId: manifest.pluginId,
+      version: '0.1.0',
+      status: 'INSTALLED',
+      sourceKind: 'BUNDLED',
+      sourceUri: null,
+      installedPath: null,
+      packageName: null,
+      checksumSha256: null,
+      signatureJson: null,
+      signerKeyId: null,
+      trustLevel: 'OFFICIAL',
+      manifestJson: { assistant: { summary: 'Old metadata.' } },
+      packageManifestJson: { assistant: { summary: 'Old metadata.' } },
+      compatibilityJson: {},
+      dependencyJson: [],
+      dataVersion: null,
+      installedAt: new Date('2026-06-24T00:00:00.000Z'),
+      updatedAt: new Date('2026-06-24T00:00:00.000Z'),
+      removedAt: null,
+      lastVerifiedAt: null,
+      lastError: null
+    });
+    const manager = new PluginManager(store.db, [manifest]);
+
+    await manager.syncDefinitions();
+
+    expect(store.pluginInstallations).toHaveLength(1);
+    expect(store.pluginInstallations[0]).toMatchObject({
+      pluginId: manifest.pluginId,
+      version: '0.2.0',
+      status: 'INSTALLED',
+      sourceKind: 'BUNDLED',
+      removedAt: null,
+      manifestJson: expect.objectContaining({
+        assistant: expect.objectContaining({ summary: 'Updated bundled assistant metadata.' })
+      }),
+      packageManifestJson: expect.objectContaining({
+        assistant: expect.objectContaining({ summary: 'Updated bundled assistant metadata.' })
+      })
+    });
+  });
+
   it('resolves plugin config from parent scopes to child scopes', async () => {
     const db = createDb({
       scopes: {

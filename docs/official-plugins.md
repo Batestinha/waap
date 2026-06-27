@@ -101,6 +101,38 @@ Commands:
 
 Notes: ISO 8601 is preferred for one-off times. Local date-time values use the server timezone.
 
+## `official.doas`
+
+Purpose: scoped WhatsApp group and community administration through bot-mediated admin actions, including locks, invite revocation, membership request decisions, participant add/remove/promote/demote, and group profile updates.
+
+Events: none
+
+Dangerous actions: `message.delete`, `group.addParticipant`, `group.removeParticipant`, `group.promoteParticipant`, `group.demoteParticipant`, `group.lockMessages`, `group.unlockMessages`, `group.lockInfo`, `group.unlockInfo`, `group.revokeInvite`, `group.setSubject`, `group.setDescription`, `group.approveMembershipRequest`, `group.rejectMembershipRequest`
+
+Jobs: none
+
+Safety defaults: `enabled=false`, high-risk command confirmation required, community fan-out disabled unless explicitly configured.
+
+Commands:
+
+- `/doas status`
+- `/doas lock`
+- `/doas unlock`
+- `/doas delete`
+- `/doas approve`
+- `/doas reject`
+- `/doas add`
+- `/doas remove`
+- `/doas promote`
+- `/doas demote`
+- `/doas subject`
+- `/doas description`
+- `/doas info-lock`
+- `/doas info-unlock`
+- `/doas revoke-invite`
+
+Notes: NL assistant tools can list participants, preview exact participant targets with admin/member filters, exclude the bot/requester/protected owners/super-admins, and execute exact approved targets through the same plugin-action executor used by commands. Elevated assistant DoAS tools require explicit confirmation. Destructive participant actions against the bot account, including reject, demote, and remove, are refused before any plugin action is emitted.
+
 ## `official.piwigo-gallery`
 
 Distribution: official catalog, not bundled.

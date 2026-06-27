@@ -34,6 +34,7 @@ import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchive
 import { BUNDLED_PLUGINS } from '../../platform/pluginRuntime/registry';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../platform/pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
+import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
@@ -660,6 +661,18 @@ async function main(): Promise<void> {
           (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
       },
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
+      getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
+      protectedWidsForActions: async () => {
+        const [ownerWid, subowners] = await Promise.all([
+          ownerManager.getOwnerWid(),
+          subownerManager.listSubowners()
+        ]);
+        return [...new Set([
+          ...(ownerWid ? [ownerWid] : []),
+          ...subowners.map((subowner) => subowner.wid)
+        ])];
+      },
       communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
@@ -673,6 +686,29 @@ async function main(): Promise<void> {
         groupId?: string | undefined;
       }) => pluginPolicy.explain(input),
       executeCommand,
+      executeAssistantToolPluginActions: async (input: {
+        tool: AssistantTool;
+        scopeId: string;
+        groupId?: string | undefined;
+        groupWid?: string | undefined;
+        managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+        actions: PluginAction[];
+      }) => {
+        const ownerPluginId = input.tool.descriptor.pluginId ?? assistantManifest.pluginId;
+        const manifest = loadedPluginManifests.find((candidate) => candidate.pluginId === ownerPluginId);
+        if (!manifest) {
+          throw new Error(`No manifest available for assistant tool plugin ${ownerPluginId}.`);
+        }
+        await pluginActionExecutor.executeMany({
+          pluginId: ownerPluginId,
+          manifest,
+          scopeId: input.scopeId,
+          ...(input.groupId ? { groupId: input.groupId } : {}),
+          ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+          ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+          actions: input.actions
+        });
+      },
       commandInventory: () => router.listCommands(),
       assistantPlatformContext,
       assistantTools,

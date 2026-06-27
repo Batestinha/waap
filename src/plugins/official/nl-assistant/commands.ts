@@ -39,8 +39,24 @@ export function registerAssistantCommands(
   registerAssistantToolApprovalPromptHandler({
     flowEngine: context.flowEngine,
     ephemeralStore: runtime.ephemeralStore,
-    toolRegistry: () => new StaticAssistantToolRegistry(createCoreAssistantTools()),
-    createToolContext: (pending) => toolContextFromPending(context, runtime, pending)
+    toolRegistry: () => new StaticAssistantToolRegistry([
+      ...createCoreAssistantTools(),
+      ...(context.assistantTools ?? [])
+    ]),
+    createToolContext: (pending) => toolContextFromPending(context, runtime, pending),
+    ...(context.executeAssistantToolPluginActions
+      ? {
+          executePluginActions: async ({ tool, pending, actions }) =>
+            context.executeAssistantToolPluginActions?.({
+              tool,
+              scopeId: pending.scopeId,
+              ...(pending.groupId ? { groupId: pending.groupId } : {}),
+              ...(pending.groupWid ? { groupWid: pending.groupWid } : {}),
+              ...(pending.managementMode ? { managementMode: pending.managementMode } : {}),
+              actions
+            })
+        }
+      : {})
   });
 
   router.register('assistant', 'status', groupPluginCommand(pluginId, {
@@ -305,7 +321,10 @@ async function toolContextFromPending(
     botCapabilities,
     ...(context.explainPermission ? { explainPermission: context.explainPermission } : {})
   });
-  const registry = new StaticAssistantToolRegistry(createCoreAssistantTools());
+  const registry = new StaticAssistantToolRegistry([
+    ...createCoreAssistantTools(),
+    ...(context.assistantTools ?? [])
+  ]);
   const assistantContext = await buildAssistantContext({
     plane: pending.plane,
     scopeId: pending.scopeId,

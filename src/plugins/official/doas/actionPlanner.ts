@@ -32,6 +32,7 @@ export interface DoasPlanInput {
   userWid?: string | undefined;
   text?: string | undefined;
   messageId?: string | undefined;
+  botWid?: string | undefined;
 }
 
 export type DoasPlanResult =
@@ -44,7 +45,8 @@ export type DoasPlanRejection =
   | 'user-required'
   | 'text-required'
   | 'delete-reply-required'
-  | 'fanout-unsupported';
+  | 'fanout-unsupported'
+  | 'bot-target-protected';
 
 const HIGH_RISK_ACTIONS = new Set<DoasActionName>([
   'remove',
@@ -58,6 +60,16 @@ const FANOUT_UNSUPPORTED_ACTIONS = new Set<DoasActionName>([
   'approve',
   'reject'
 ]);
+
+const DESTRUCTIVE_BOT_TARGET_ACTIONS = new Set<DoasActionName>([
+  'reject',
+  'remove',
+  'demote'
+]);
+
+export function isDestructiveBotTargetAction(actionName: DoasActionName): boolean {
+  return DESTRUCTIVE_BOT_TARGET_ACTIONS.has(actionName);
+}
 
 export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
   if (input.targets.length === 0 && input.actionName !== 'delete') {
@@ -84,6 +96,9 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
       if (!input.userWid) {
         return { ok: false, reason: 'user-required' };
       }
+      if (isProtectedBotTarget(input)) {
+        return { ok: false, reason: 'bot-target-protected' };
+      }
       return planGroupActions(input, (target) => membershipAction(input, target, input.userWid!));
     case 'subject':
     case 'description':
@@ -94,6 +109,14 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
     default:
       return planGroupActions(input, (target) => groupAction(input, target));
   }
+}
+
+function isProtectedBotTarget(input: DoasPlanInput): boolean {
+  return Boolean(
+    input.botWid &&
+    input.userWid === input.botWid &&
+    isDestructiveBotTargetAction(input.actionName)
+  );
 }
 
 function requiresConfirmation(input: DoasPlanInput): boolean {

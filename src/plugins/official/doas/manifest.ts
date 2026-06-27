@@ -17,7 +17,7 @@ export const DOAS_PERMISSIONS = {
 export const doasManifest: PluginManifest = {
   pluginId: DOAS_PLUGIN_ID,
   kind: 'managed_group',
-  version: '0.1.0',
+  version: '0.2.0',
   coreApiRange: '>=0.2.0',
   messageNamespace: 'official.doas',
   descriptionKey: 'official.doas.description',
@@ -68,10 +68,11 @@ export const doasManifest: PluginManifest = {
   ],
   backgroundJobs: [],
   assistant: {
-    summary: 'Delegated, scoped WhatsApp group administration actions performed by the bot after permission, mode, capability, and confirmation checks.',
+    summary: 'Delegated, scoped WhatsApp group and community administration actions performed by the bot after permission, mode, capability, preview, and confirmation checks.',
     useCases: [
       'Let scoped delegates lock or unlock group messaging without giving them broad platform administration.',
       'Let trusted delegates approve, reject, add, remove, promote, or demote members through audited bot actions.',
+      'Preview exact participant targets by listing members, filtering admins or normal members, and excluding the bot, requester, protected owners, or super-admins before execution.',
       'Apply selected admin actions across enrolled community child groups when fan-out is explicitly enabled.'
     ],
     prerequisites: [
@@ -81,7 +82,8 @@ export const doasManifest: PluginManifest = {
     ],
     limitations: [
       'Private chat targets must match an enrolled managed group or community by exact display name or chat ID.',
-      'Community fan-out is disabled by default and requires the doas.community-fanout permission.'
+      'Community fan-out is disabled by default and requires the doas.community-fanout permission.',
+      'Destructive participant actions are explicitly refused when the target is the bot account.'
     ],
     workflows: [
       {

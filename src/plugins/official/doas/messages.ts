@@ -16,6 +16,7 @@ export const doasMessages: MessageCatalog = {
   'official.doas.fanoutNoTargets': 'No enrolled community child groups matched this fan-out request.',
   'official.doas.fanoutTooMany': 'Fan-out matched {count} groups, above the configured limit of {limit}.',
   'official.doas.fanoutUnsupported': 'This action cannot be fanned out.',
+  'official.doas.botTargetProtected': 'Refusing to demote, remove, or otherwise destructively target the bot account.',
   'official.doas.usage': 'Usage: /doas status|lock|unlock|delete|approve|reject|add|remove|promote|demote|subject|description|info-lock|info-unlock|revoke-invite [--chat name-or-id] [--fanout children|all] [--confirm] ...',
   'official.doas.planned': 'Queued {action} for {count} group(s).',
   'official.doas.status': 'doas enabled={enabled} confirmHighRisk={confirmHighRisk} fanout={fanout} maxFanout={maxFanout} target={target} botAdmin={botAdmin}'

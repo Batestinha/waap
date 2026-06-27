@@ -47,6 +47,12 @@ export interface AssistantToolApprovalRuntime {
   ephemeralStore: PluginEphemeralStore;
   toolRegistry(): AssistantToolRegistry;
   createToolContext(pending: PendingAssistantToolExecution): Promise<AssistantToolContext>;
+  executePluginActions?(input: {
+    tool: AssistantTool;
+    pending: PendingAssistantToolExecution;
+    toolContext: AssistantToolContext;
+    actions: PluginAction[];
+  }): Promise<void>;
 }
 
 export interface PendingAssistantToolExecution {
@@ -226,6 +232,23 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
       }
       const executed = await executeApprovedTool(tool, toolContext, call, parsed.data);
       results.push(executed.result);
+      if (executed.pluginActions.length > 0) {
+        if (runtime.executePluginActions) {
+          await runtime.executePluginActions({
+            tool,
+            pending,
+            toolContext,
+            actions: executed.pluginActions
+          });
+        } else {
+          results.push({
+            id: `${call.id}:plugin-actions`,
+            name: call.name,
+            status: 'error',
+            content: { error: 'Approved tool returned plugin actions, but no plugin action executor is available.' }
+          });
+        }
+      }
       pluginActions.push(...executed.pluginActions);
     }
 

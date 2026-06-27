@@ -9,6 +9,7 @@ import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type {
   CreatedGroup,
   GroupCapabilities,
+  GroupParticipant,
   OutboundSendResult,
   PollVoteUpdate
 } from '../../transport/transportTypes';
@@ -21,6 +22,7 @@ import type {
   PluginCommandExecutionInput,
   PluginCommandExecutionResult
 } from './pluginCommandExecution';
+import type { PluginAction } from './pluginActionTypes';
 import type { AssistantPlatformContext, AssistantTool } from '../../nlAssistant';
 
 export type PluginGroupCapabilities = GroupCapabilities;
@@ -78,6 +80,9 @@ export interface PluginRuntimeContext {
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
+  getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
+  getCurrentBotWid?(): Promise<string | undefined>;
+  protectedWidsForActions?(): Promise<string[]>;
   pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
@@ -119,6 +124,14 @@ export interface PluginRuntimeContext {
     groupId?: string | undefined;
   }): Promise<PluginPermissionExplanation>;
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
+  executeAssistantToolPluginActions?(input: {
+    tool: AssistantTool;
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+    actions: PluginAction[];
+  }): Promise<void>;
   commandInventory?(): ReturnType<CommandRouter['listCommands']>;
   assistantPlatformContext?(): Promise<AssistantPlatformContext>;
   assistantTools?: AssistantTool[] | undefined;

@@ -7,7 +7,7 @@ import type { PermissionManager } from '../governance/permissions/permissionMana
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
 import type { CommandRouter } from '../../adminBot/router/commandRouter';
-import type { CreatedGroup, GroupCapabilities, NormalizedMessage, OutboundSendResult, PollVoteUpdate } from '../transport/transportTypes';
+import type { CreatedGroup, GroupCapabilities, GroupParticipant, NormalizedMessage, OutboundSendResult, PollVoteUpdate } from '../transport/transportTypes';
 import type { PluginManifest } from './manifest';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
@@ -53,6 +53,9 @@ export interface PluginCommandContext {
   ): Promise<PluginIdentityConfigMutationResult>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
+  getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
+  getCurrentBotWid?(): Promise<string | undefined>;
+  protectedWidsForActions?(): Promise<string[]>;
   pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
@@ -104,6 +107,14 @@ export interface PluginCommandContext {
     dedupeKey?: string | undefined;
   }): Promise<void>;
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
+  executeAssistantToolPluginActions?(input: {
+    tool: AssistantTool;
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
+    actions: PluginAction[];
+  }): Promise<void>;
   commandInventory?(): ReturnType<CommandRouter['listCommands']>;
   assistantPlatformContext?(): Promise<AssistantPlatformContext>;
   assistantTools?: AssistantTool[] | undefined;

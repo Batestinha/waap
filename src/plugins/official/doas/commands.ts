@@ -2,7 +2,7 @@ import type { CommandMetadata, CommandTargetSpec } from '../../../adminBot/route
 import type { CommandContext } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import { requireOfficialCommandRuntime, requireScopeId } from '../shared';
-import { planDoasActions, type DoasActionName, type DoasExecutionTarget, type DoasPlanRejection } from './actionPlanner';
+import { isDestructiveBotTargetAction, planDoasActions, type DoasActionName, type DoasExecutionTarget, type DoasPlanRejection } from './actionPlanner';
 import { parseDoasConfig, type DoasConfig } from './config';
 import { DOAS_PERMISSIONS, DOAS_PLUGIN_ID } from './manifest';
 import { resolveDoasFanoutTargets, type DoasFanoutMode } from './targetResolver';
@@ -125,6 +125,7 @@ export function registerDoasCommands(context: PluginCommandContext): void {
         config,
         confirmed: parsed.confirmed,
         fanout: targetResolution.fanout,
+        ...(await botProtectionInput(context, actionName)),
         ...actionInput
       });
       if (!plan.ok) {
@@ -346,7 +347,20 @@ function rejectionText(ctx: CommandContext, reason: DoasPlanRejection): string {
       return ctx.t('official.doas.groupTargetRequired');
     case 'fanout-unsupported':
       return ctx.t('official.doas.fanoutUnsupported');
+    case 'bot-target-protected':
+      return ctx.t('official.doas.botTargetProtected');
   }
+}
+
+async function botProtectionInput(
+  context: PluginCommandContext,
+  actionName: DoasActionName
+): Promise<{ botWid?: string | undefined }> {
+  if (!isDestructiveBotTargetAction(actionName)) {
+    return {};
+  }
+  const botWid = await context.getCurrentBotWid?.().catch(() => undefined);
+  return botWid ? { botWid } : {};
 }
 
 function targetResolutionText(ctx: CommandContext, resolution: Exclude<TargetResolution, { ok: true }>): string {

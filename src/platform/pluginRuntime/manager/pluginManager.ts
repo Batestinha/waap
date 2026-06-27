@@ -1383,6 +1383,20 @@ export class PluginManager {
     const packageManifest = packageManifestFromRuntime(manifest);
     const existing = await this.activeInstallation(manifest.pluginId);
     if (existing) {
+      if (existing.sourceKind === 'BUNDLED') {
+        await this.db.pluginInstallation.update({
+          where: { id: existing.id },
+          data: {
+            version: manifest.version,
+            checksumSha256: manifest.package?.checksumSha256 ?? null,
+            manifestJson: toJsonInput(storedManifestFromRuntime(manifest)),
+            packageManifestJson: toJsonInput(packageManifest),
+            compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: manifest.coreApiRange, compatible: true }),
+            dependencyJson: toJsonInput(manifest.dependencies ?? []),
+            dataVersion: manifest.dataVersion ?? null
+          }
+        });
+      }
       return;
     }
     await this.db.pluginInstallation.create({

@@ -90,6 +90,7 @@ export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, 
     ephemeralStore,
     configFor: async () => config,
     enabledFor: async () => true,
+    getCurrentBotWid: async () => 'bot@mock',
     setConfig: async (_scopeId, patch) => {
       config = deepMerge(config, patch);
     },

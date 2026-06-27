@@ -1,3 +1,5 @@
+import { PollSelectionRule } from '@prisma/client';
+import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
 import { I18nService } from '../../../../src/platform/i18n';
@@ -15,6 +17,7 @@ import {
   commandInventoryForAssistant,
   createAssistantModelWithApiKey,
   parseAssistantConfig,
+  type AssistantTool,
   type AssistantModel
 } from '../../../../src/platform/nlAssistant';
 import {
@@ -498,6 +501,96 @@ describe('official.nl-assistant', () => {
     expect(executeCommand).not.toHaveBeenCalled();
   });
 
+  it('executes plugin actions returned by approved plugin assistant tools', async () => {
+    let promptHandler: ((lock: never, transport: never) => Promise<boolean | void> | boolean | void) | undefined;
+    const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
+    const registerPromptHandler = vi.fn((_purpose, handler) => {
+      promptHandler = handler as typeof promptHandler;
+    });
+    const executeAssistantToolPluginActions = vi.fn().mockResolvedValue(undefined);
+    const assistantTool: AssistantTool<Record<string, never>, { text: string }> = {
+      descriptor: {
+        name: 'vendor.test.mutate',
+        description: 'Test plugin-owned assistant mutation.',
+        pluginId: 'vendor.test',
+        permission: 'vendor.test.mutate',
+        inputSchema: { type: 'object', additionalProperties: false },
+        outputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['text'],
+          properties: { text: { type: 'string' } }
+        },
+        mutation: 'durable',
+        dangerous: true,
+        approval: 'always'
+      },
+      inputSchema: z.object({}).strict(),
+      outputSchema: z.object({ text: z.string() }).strict(),
+      run: vi.fn().mockResolvedValue({
+        content: { text: 'queued test action' },
+        pluginActions: [{
+          type: 'group.lockMessages',
+          groupWid: 'group@g.us',
+          reason: 'test plugin assistant tool'
+        }]
+      })
+    };
+    const harness = assistantHarness({
+      config: { enabled: true, requireConfirmation: true },
+      flowEngine: { promptChoice, registerPromptHandler },
+      assistantTools: [assistantTool],
+      executeAssistantToolPluginActions,
+      model: fakeModel({
+        kind: 'tool_calls',
+        calls: [{
+          id: 'call-1',
+          name: 'vendor.test.mutate',
+          input: {}
+        }]
+      })
+    });
+
+    const result = await harness.run('/assistant ask run plugin tool');
+    const pendingId = promptChoice.mock.calls[0]?.[0]?.subjectId;
+
+    expect(result.text).toContain('Approval is required');
+    expect(pendingId).toEqual(expect.any(String));
+    expect(executeAssistantToolPluginActions).not.toHaveBeenCalled();
+    expect(promptHandler).toBeDefined();
+
+    const transport = new MockTransportAdapter('bot@mock');
+    await promptHandler?.({
+      flowPromptId: 'prompt-1',
+      purpose: 'official.nl-assistant.tool.confirm',
+      subjectType: 'AssistantToolExecution',
+      subjectId: pendingId,
+      voterWid: 'admin@c.us',
+      selectedOptions: [{ id: 'confirm', label: 'Confirm', number: 1 }],
+      selectionRule: PollSelectionRule.SINGLE
+    } as never, transport as never);
+
+    expect(executeAssistantToolPluginActions).toHaveBeenCalledWith(expect.objectContaining({
+      tool: assistantTool,
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE',
+      actions: expect.arrayContaining([
+        expect.objectContaining({ type: 'group.lockMessages', groupWid: 'group@g.us' }),
+        expect.objectContaining({ type: 'audit.record', action: 'assistant.tool.executed' })
+      ])
+    }));
+    expect(transport.sentMessages).toEqual([
+      expect.objectContaining({
+        kind: 'text',
+        payload: expect.objectContaining({
+          text: expect.stringContaining('vendor.test.mutate: ok')
+        })
+      })
+    ]);
+  });
+
   it('executes read-only command tools immediately when confirmation is disabled', async () => {
     const executeCommand = vi.fn().mockResolvedValue({
       commandBody: '/assistant status',
@@ -780,6 +873,8 @@ function assistantHarness(input: {
   unsetIdentityConfig?: ReturnType<typeof vi.fn> | undefined;
   flowEngine?: Record<string, unknown> | undefined;
   executeCommand?: ReturnType<typeof vi.fn> | undefined;
+  assistantTools?: AssistantTool[] | undefined;
+  executeAssistantToolPluginActions?: ReturnType<typeof vi.fn> | undefined;
   assistantPlatformContext?: (() => Promise<{ summaries: string[] }>) | undefined;
 } = {}) {
   const guard = {
@@ -855,6 +950,10 @@ function assistantHarness(input: {
       reasons: ['Allowed to perform plugin.configure.']
     }),
     ...(input.executeCommand ? { executeCommand: input.executeCommand } : {}),
+    ...(input.assistantTools ? { assistantTools: input.assistantTools } : {}),
+    ...(input.executeAssistantToolPluginActions
+      ? { executeAssistantToolPluginActions: input.executeAssistantToolPluginActions }
+      : {}),
     commandInventory: () => router.listCommands(),
     assistantPlatformContext: input.assistantPlatformContext ?? (async () => ({ summaries: [] })),
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)

@@ -1,0 +1,769 @@
+import { z } from 'zod';
+import type { AssistantTool, AssistantToolContext } from '../../../platform/nlAssistant';
+import { jsonSchemaForZodObject } from '../../../platform/nlAssistant';
+import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
+import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
+import type { GroupParticipant } from '../../../platform/transport/transportTypes';
+import { parseDoasConfig } from './config';
+import { DOAS_PERMISSIONS, DOAS_PLUGIN_ID } from './manifest';
+import { resolveDoasFanoutTargets, type DoasFanoutMode } from './targetResolver';
+
+const widSchema = z.string().min(3).max(160).regex(/^[^\s]+$/);
+const fanoutSchema = z.enum(['none', 'children', 'all']);
+const participantFilterSchema = z.enum(['all', 'admins', 'members', 'normal-members', 'super-admins', 'explicit']);
+const participantActionSchema = z.enum(['approve', 'reject', 'add', 'promote', 'demote', 'remove']);
+const groupActionSchema = z.enum(['lock', 'unlock', 'info-lock', 'info-unlock', 'revoke-invite', 'subject', 'description']);
+const destructiveBotTargetParticipantActions = new Set<z.infer<typeof participantActionSchema>>([
+  'reject',
+  'demote',
+  'remove'
+]);
+
+const exclusionsSchema = z.object({
+  bot: z.boolean(),
+  requester: z.boolean(),
+  protectedOwners: z.boolean(),
+  superAdmins: z.boolean()
+}).strict();
+
+const participantPreviewInputSchema = z.object({
+  filter: participantFilterSchema,
+  userWids: z.array(widSchema).max(250).optional(),
+  fanout: fanoutSchema,
+  groupWids: z.array(widSchema).max(50).optional(),
+  exclude: exclusionsSchema
+}).strict();
+
+const participantExecuteInputSchema = z.object({
+  action: participantActionSchema,
+  fanout: fanoutSchema,
+  targets: z.array(z.object({
+    groupWid: widSchema,
+    userWids: z.array(widSchema).min(1).max(250)
+  }).strict()).min(1).max(50),
+  reason: z.string().min(1).max(500).optional(),
+  exclude: exclusionsSchema
+}).strict();
+
+const groupExecuteInputSchema = z.object({
+  action: groupActionSchema,
+  fanout: fanoutSchema,
+  groupWids: z.array(widSchema).max(50).optional(),
+  text: z.string().min(1).max(500).optional(),
+  reason: z.string().min(1).max(500).optional()
+}).strict();
+
+const participantOutputSchema = z.object({
+  wid: z.string(),
+  displayName: z.string().optional(),
+  isAdmin: z.boolean(),
+  isSuperAdmin: z.boolean()
+}).strict();
+
+const exclusionOutputSchema = z.object({
+  wid: z.string(),
+  displayName: z.string().optional(),
+  reason: z.string()
+}).strict();
+
+const participantGroupOutputSchema = z.object({
+  groupWid: z.string(),
+  label: z.string().optional(),
+  participantCount: z.number().int().nonnegative(),
+  selected: z.array(participantOutputSchema),
+  excluded: z.array(exclusionOutputSchema),
+  missingWids: z.array(z.string())
+}).strict();
+
+const previewOutputSchema = z.object({
+  text: z.string(),
+  totalSelected: z.number().int().nonnegative(),
+  totalExcluded: z.number().int().nonnegative(),
+  groups: z.array(participantGroupOutputSchema),
+  warnings: z.array(z.string())
+}).strict();
+
+const executeOutputSchema = z.object({
+  applied: z.boolean(),
+  text: z.string(),
+  actionCount: z.number().int().nonnegative(),
+  groups: z.array(z.object({
+    groupWid: z.string(),
+    label: z.string().optional(),
+    userWids: z.array(z.string())
+  }).strict()),
+  warnings: z.array(z.string())
+}).strict();
+
+type ParticipantPreviewInput = z.infer<typeof participantPreviewInputSchema>;
+type ParticipantExecuteInput = z.infer<typeof participantExecuteInputSchema>;
+type GroupExecuteInput = z.infer<typeof groupExecuteInputSchema>;
+type PreviewOutput = z.infer<typeof previewOutputSchema>;
+type ExecuteOutput = z.infer<typeof executeOutputSchema>;
+
+interface ResolvedGroupTarget {
+  groupWid: string;
+  groupId?: string | undefined;
+  label?: string | undefined;
+}
+
+interface ParticipantSelection {
+  group: ResolvedGroupTarget;
+  participantCount: number;
+  selected: GroupParticipant[];
+  excluded: Array<{ participant: GroupParticipant; reason: string }>;
+  missingWids: string[];
+}
+
+export function registerDoasAssistantTools(context: PluginCommandContext): AssistantTool[] {
+  return [
+    participantsPreviewTool(context),
+    participantExecuteTool(context),
+    groupExecuteTool(context)
+  ];
+}
+
+function participantsPreviewTool(
+  pluginContext: PluginCommandContext
+): AssistantTool<ParticipantPreviewInput, PreviewOutput> {
+  return {
+    descriptor: {
+      name: 'official.doas.participants.preview',
+      description: 'List group participants or preview exact participant targets for DoAS actions, with admin/member filters and bot/requester/owner/super-admin exclusions.',
+      pluginId: DOAS_PLUGIN_ID,
+      permission: DOAS_PERMISSIONS.inspect,
+      inputSchema: participantPreviewInputJsonSchema(),
+      outputSchema: previewOutputJsonSchema(),
+      mutation: 'none',
+      dangerous: false,
+      approval: 'never'
+    },
+    inputSchema: participantPreviewInputSchema,
+    outputSchema: previewOutputSchema,
+    async run(toolContext, input) {
+      const groups = await resolveGroups(pluginContext, toolContext, input.fanout, input.groupWids);
+      const selection = await selectParticipants(pluginContext, toolContext, groups.targets, input, actionEligibilityForFilter(input.filter));
+      return { content: previewContent(selection, groups.warnings) };
+    }
+  };
+}
+
+function participantExecuteTool(
+  pluginContext: PluginCommandContext
+): AssistantTool<ParticipantExecuteInput, ExecuteOutput> {
+  return {
+    descriptor: {
+      name: 'official.doas.participants.execute',
+      description: 'Execute exact participant DoAS actions after a preview: approve, reject, add, promote, demote, or remove specified WIDs. Revalidates destructive current-member actions before returning audited group actions.',
+      pluginId: DOAS_PLUGIN_ID,
+      inputSchema: participantExecuteInputJsonSchema(),
+      outputSchema: executeOutputJsonSchema(),
+      mutation: 'durable',
+      dangerous: true,
+      approval: 'always'
+    },
+    inputSchema: participantExecuteInputSchema,
+    outputSchema: executeOutputSchema,
+    requiresApproval: (toolContext, input) => dynamicPermissionAllowed(pluginContext, toolContext, permissionForParticipantAction(input.action)),
+    async run(toolContext, input) {
+      const permission = await dynamicPermission(pluginContext, toolContext, permissionForParticipantAction(input.action));
+      if (!permission.allowed) {
+        return { content: emptyExecution(`Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`) };
+      }
+      const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
+      if (!config.enabled) {
+        return { content: emptyExecution(`DoAS is disabled for scope ${toolContext.scopeId}.`) };
+      }
+      const protectedBotTarget = await destructiveBotTarget(pluginContext, input.action, input.targets);
+      if (protectedBotTarget) {
+        return { content: emptyExecution(`Refusing to ${input.action} the bot account ${protectedBotTarget}.`) };
+      }
+      const requestedGroupWids = input.targets.map((target) => target.groupWid);
+      const groups = await resolveGroups(pluginContext, toolContext, input.fanout, requestedGroupWids);
+      if (!participantActionNeedsCurrentMember(input.action)) {
+        const actions = input.targets.flatMap((target) =>
+          target.userWids.map((userWid) => participantAction(input.action, target.groupWid, userWid, input.reason))
+        );
+        return {
+          content: {
+            applied: true,
+            text: `Queued ${actions.length} ${input.action} action(s).`,
+            actionCount: actions.length,
+            groups: input.targets.map((target) => ({
+              groupWid: target.groupWid,
+              userWids: target.userWids
+            })),
+            warnings: groups.warnings
+          },
+          pluginActions: actions
+        };
+      }
+      const explicitWidsByGroup = new Map(input.targets.map((target) => [target.groupWid, new Set(target.userWids)]));
+      const selection = await selectParticipants(pluginContext, toolContext, groups.targets, {
+        filter: 'explicit',
+        userWids: [...new Set(input.targets.flatMap((target) => target.userWids))],
+        exclude: input.exclude
+      }, actionEligibilityForParticipantAction(input.action), explicitWidsByGroup);
+      const mismatch = exactTargetMismatch(input.targets, selection);
+      if (mismatch) {
+        return { content: emptyExecution(`Target set changed since preview: ${mismatch}. Preview again before executing.`) };
+      }
+      const actions = selection.flatMap((entry) =>
+        entry.selected.map((participant) => participantAction(input.action, entry.group.groupWid, participant.wid, input.reason))
+      );
+      return {
+        content: executionContent(input.action, selection, actions.length, groups.warnings, true),
+        pluginActions: actions
+      };
+    }
+  };
+}
+
+async function destructiveBotTarget(
+  pluginContext: PluginCommandContext,
+  action: z.infer<typeof participantActionSchema>,
+  targets: ParticipantExecuteInput['targets']
+): Promise<string | undefined> {
+  if (!destructiveBotTargetParticipantActions.has(action)) {
+    return undefined;
+  }
+  const botWid = await pluginContext.getCurrentBotWid?.();
+  if (!botWid) {
+    return undefined;
+  }
+  return targets.some((target) => target.userWids.includes(botWid)) ? botWid : undefined;
+}
+
+function groupExecuteTool(
+  pluginContext: PluginCommandContext
+): AssistantTool<GroupExecuteInput, ExecuteOutput> {
+  return {
+    descriptor: {
+      name: 'official.doas.group.execute',
+      description: 'Execute group-level DoAS actions such as lock, unlock, info locks, invite revocation, subject, or description across the current group or configured community fan-out.',
+      pluginId: DOAS_PLUGIN_ID,
+      inputSchema: groupExecuteInputJsonSchema(),
+      outputSchema: executeOutputJsonSchema(),
+      mutation: 'durable',
+      dangerous: true,
+      approval: 'always'
+    },
+    inputSchema: groupExecuteInputSchema,
+    outputSchema: executeOutputSchema,
+    requiresApproval: (toolContext, input) => dynamicPermissionAllowed(pluginContext, toolContext, permissionForGroupAction(input.action)),
+    async run(toolContext, input) {
+      const permission = await dynamicPermission(pluginContext, toolContext, permissionForGroupAction(input.action));
+      if (!permission.allowed) {
+        return { content: emptyExecution(`Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`) };
+      }
+      const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
+      if (!config.enabled) {
+        return { content: emptyExecution(`DoAS is disabled for scope ${toolContext.scopeId}.`) };
+      }
+      if ((input.action === 'subject' || input.action === 'description') && !input.text) {
+        return { content: emptyExecution(`Action ${input.action} requires text.`) };
+      }
+      const groups = await resolveGroups(pluginContext, toolContext, input.fanout, input.groupWids);
+      const actions = groups.targets.map((group) => groupAction(input, group.groupWid));
+      return {
+        content: {
+          applied: true,
+          text: `Queued ${input.action} for ${groups.targets.length} group(s).`,
+          actionCount: actions.length,
+          groups: groups.targets.map((group) => ({
+            groupWid: group.groupWid,
+            ...(group.label ? { label: group.label } : {}),
+            userWids: []
+          })),
+          warnings: groups.warnings
+        },
+        pluginActions: actions
+      };
+    }
+  };
+}
+
+async function resolveGroups(
+  pluginContext: PluginCommandContext,
+  toolContext: AssistantToolContext,
+  fanout: DoasFanoutMode | 'none',
+  requestedGroupWids?: string[] | undefined
+): Promise<{ targets: ResolvedGroupTarget[]; warnings: string[] }> {
+  const primaryGroupWid = toolContext.groupWid ?? (toolContext.message.context === 'group' ? toolContext.message.chatId : undefined);
+  if (!primaryGroupWid) {
+    throw new Error('DoAS assistant tools require a managed group target.');
+  }
+
+  const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
+  let targets: ResolvedGroupTarget[];
+  if (fanout === 'none') {
+    targets = [{
+      groupWid: primaryGroupWid,
+      ...(toolContext.groupId ? { groupId: toolContext.groupId } : {}),
+      label: primaryGroupWid
+    }];
+  } else {
+    if (!config.fanout.enabled) {
+      throw new Error('Community fan-out is disabled for this scope.');
+    }
+    const permission = await pluginContext.explainPermission?.({
+      actorWid: toolContext.actor.wid,
+      action: DOAS_PERMISSIONS.communityFanout,
+      scopeId: toolContext.scopeId,
+      pluginId: DOAS_PLUGIN_ID,
+      ...(toolContext.groupId ? { groupId: toolContext.groupId } : {})
+    });
+    if (!permission?.allowed) {
+      throw new Error(`Community fan-out permission denied: ${permission?.reasons.join('; ') ?? 'unavailable'}`);
+    }
+    targets = await resolveDoasFanoutTargets({
+      rootGroupWid: primaryGroupWid,
+      mode: fanout,
+      includeParentByDefault: config.fanout.includeParentByDefault,
+      botProfileId: pluginContext.config.BOT_PROFILE_ID
+    });
+  }
+
+  const requested = new Set(requestedGroupWids ?? []);
+  if (requested.size > 0) {
+    const byWid = new Map(targets.map((target) => [target.groupWid, target]));
+    const missing = [...requested].filter((groupWid) => !byWid.has(groupWid));
+    if (missing.length > 0) {
+      throw new Error(`Requested group(s) are not in the assistant DoAS target set: ${missing.join(', ')}`);
+    }
+    targets = [...requested].map((groupWid) => byWid.get(groupWid)!);
+  }
+
+  if (targets.length === 0) {
+    throw new Error('No DoAS target groups matched this request.');
+  }
+  if (targets.length > config.fanout.maxTargets) {
+    throw new Error(`DoAS target count ${targets.length} exceeds configured max ${config.fanout.maxTargets}.`);
+  }
+  return { targets, warnings: config.enabled ? [] : ['DoAS mutations are disabled for this scope.'] };
+}
+
+async function selectParticipants(
+  pluginContext: PluginCommandContext,
+  toolContext: AssistantToolContext,
+  groups: ResolvedGroupTarget[],
+  input: Pick<ParticipantPreviewInput, 'filter' | 'userWids' | 'exclude'>,
+  eligibility: (participant: GroupParticipant) => boolean,
+  explicitWidsByGroup?: Map<string, Set<string>> | undefined
+): Promise<ParticipantSelection[]> {
+  if (!pluginContext.getGroupParticipants) {
+    throw new Error('Group participant lookup is unavailable in this runtime.');
+  }
+  const protectedWids = await excludedWids(pluginContext, toolContext, input.exclude);
+  const explicitGlobal = new Set(input.userWids ?? []);
+
+  const result: ParticipantSelection[] = [];
+  for (const group of groups) {
+    const participants = await pluginContext.getGroupParticipants(group.groupWid);
+    const explicitForGroup = explicitWidsByGroup?.get(group.groupWid) ?? explicitGlobal;
+    const selected: GroupParticipant[] = [];
+    const excluded: Array<{ participant: GroupParticipant; reason: string }> = [];
+    const available = new Set(participants.map((participant) => participant.wid));
+    const missingWids = [...explicitForGroup].filter((wid) => !available.has(wid));
+
+    for (const participant of participants) {
+      if (!matchesParticipantFilter(participant, input.filter, explicitForGroup) || !eligibility(participant)) {
+        continue;
+      }
+      const exclusion = protectedWids.get(participant.wid) ?? (
+        input.exclude.superAdmins && participant.isSuperAdmin ? 'super-admin' : undefined
+      );
+      if (exclusion) {
+        excluded.push({ participant, reason: exclusion });
+      } else {
+        selected.push(participant);
+      }
+    }
+    result.push({ group, participantCount: participants.length, selected, excluded, missingWids });
+  }
+  return result;
+}
+
+async function excludedWids(
+  pluginContext: PluginCommandContext,
+  toolContext: AssistantToolContext,
+  exclude: z.infer<typeof exclusionsSchema>
+): Promise<Map<string, string>> {
+  const excluded = new Map<string, string>();
+  if (exclude.bot) {
+    const botWid = await pluginContext.getCurrentBotWid?.();
+    if (botWid) {
+      excluded.set(botWid, 'bot');
+    }
+  }
+  if (exclude.requester) {
+    for (const wid of [toolContext.actor.wid, ...toolContext.actor.aliases]) {
+      excluded.set(wid, 'requester');
+    }
+  }
+  if (exclude.protectedOwners) {
+    for (const wid of await pluginContext.protectedWidsForActions?.() ?? []) {
+      excluded.set(wid, 'protected-owner');
+    }
+  }
+  return excluded;
+}
+
+function matchesParticipantFilter(
+  participant: GroupParticipant,
+  filter: z.infer<typeof participantFilterSchema>,
+  explicitWids: Set<string>
+): boolean {
+  if (explicitWids.size > 0 || filter === 'explicit') {
+    return explicitWids.has(participant.wid);
+  }
+  switch (filter) {
+    case 'admins':
+      return participant.isAdmin || participant.isSuperAdmin;
+    case 'members':
+    case 'normal-members':
+      return !participant.isAdmin && !participant.isSuperAdmin;
+    case 'super-admins':
+      return participant.isSuperAdmin;
+    case 'all':
+      return true;
+  }
+}
+
+function actionEligibilityForFilter(_filter: z.infer<typeof participantFilterSchema>): (participant: GroupParticipant) => boolean {
+  return () => true;
+}
+
+function actionEligibilityForParticipantAction(action: z.infer<typeof participantActionSchema>): (participant: GroupParticipant) => boolean {
+  switch (action) {
+    case 'approve':
+    case 'reject':
+    case 'add':
+      return () => true;
+    case 'promote':
+      return (participant) => !participant.isAdmin && !participant.isSuperAdmin;
+    case 'demote':
+      return (participant) => participant.isAdmin || participant.isSuperAdmin;
+    case 'remove':
+      return () => true;
+  }
+}
+
+function exactTargetMismatch(expected: ParticipantExecuteInput['targets'], actual: ParticipantSelection[]): string | undefined {
+  const actualByGroup = new Map(actual.map((entry) => [entry.group.groupWid, new Set(entry.selected.map((participant) => participant.wid))]));
+  for (const target of expected) {
+    const actualWids = actualByGroup.get(target.groupWid) ?? new Set<string>();
+    const expectedWids = new Set(target.userWids);
+    if (actualWids.size !== expectedWids.size) {
+      return `${target.groupWid} expected=${[...expectedWids].join(',')} actual=${[...actualWids].join(',')}`;
+    }
+    for (const wid of expectedWids) {
+      if (!actualWids.has(wid)) {
+        return `${target.groupWid} missing ${wid}`;
+      }
+    }
+  }
+  return undefined;
+}
+
+function participantAction(
+  action: z.infer<typeof participantActionSchema>,
+  groupWid: string,
+  userWid: string,
+  reason?: string | undefined
+): PluginAction {
+  const actionReason = reason ?? `assistant doas ${action}`;
+  switch (action) {
+    case 'approve':
+      return { type: 'group.approveMembershipRequest', groupWid, userWid, reason: actionReason };
+    case 'reject':
+      return { type: 'group.rejectMembershipRequest', groupWid, userWid, reason: actionReason };
+    case 'add':
+      return { type: 'group.addParticipant', groupWid, userWid, reason: actionReason };
+    case 'promote':
+      return { type: 'group.promoteParticipant', groupWid, userWid, reason: actionReason };
+    case 'demote':
+      return { type: 'group.demoteParticipant', groupWid, userWid, reason: actionReason };
+    case 'remove':
+      return { type: 'group.removeParticipant', groupWid, userWid, reason: actionReason };
+  }
+}
+
+function participantActionNeedsCurrentMember(action: z.infer<typeof participantActionSchema>): boolean {
+  return action === 'promote' || action === 'demote' || action === 'remove';
+}
+
+async function dynamicPermissionAllowed(
+  pluginContext: PluginCommandContext,
+  toolContext: AssistantToolContext,
+  action: string
+): Promise<boolean> {
+  return (await dynamicPermission(pluginContext, toolContext, action)).allowed;
+}
+
+async function dynamicPermission(
+  pluginContext: PluginCommandContext,
+  toolContext: AssistantToolContext,
+  action: string
+): Promise<{ action: string; allowed: boolean; reasons: string[] }> {
+  const permission = await pluginContext.explainPermission?.({
+    actorWid: toolContext.actor.wid,
+    action,
+    scopeId: toolContext.scopeId,
+    pluginId: DOAS_PLUGIN_ID,
+    ...(toolContext.groupId ? { groupId: toolContext.groupId } : {})
+  });
+  return {
+    action,
+    allowed: Boolean(permission?.allowed),
+    reasons: permission?.reasons ?? ['Permission explanation is unavailable.']
+  };
+}
+
+function permissionForParticipantAction(action: z.infer<typeof participantActionSchema>): string {
+  switch (action) {
+    case 'promote':
+    case 'demote':
+      return DOAS_PERMISSIONS.admin;
+    case 'approve':
+    case 'reject':
+    case 'add':
+    case 'remove':
+      return DOAS_PERMISSIONS.membership;
+  }
+}
+
+function permissionForGroupAction(action: z.infer<typeof groupActionSchema>): string {
+  switch (action) {
+    case 'subject':
+    case 'description':
+    case 'info-lock':
+    case 'info-unlock':
+      return DOAS_PERMISSIONS.profile;
+    case 'lock':
+    case 'unlock':
+    case 'revoke-invite':
+      return DOAS_PERMISSIONS.moderate;
+  }
+}
+
+function groupAction(input: GroupExecuteInput, groupWid: string): PluginAction {
+  const reason = input.reason ?? `assistant doas ${input.action}`;
+  switch (input.action) {
+    case 'lock':
+      return { type: 'group.lockMessages', groupWid, reason };
+    case 'unlock':
+      return { type: 'group.unlockMessages', groupWid, reason };
+    case 'info-lock':
+      return { type: 'group.lockInfo', groupWid, reason };
+    case 'info-unlock':
+      return { type: 'group.unlockInfo', groupWid, reason };
+    case 'revoke-invite':
+      return { type: 'group.revokeInvite', groupWid, reason };
+    case 'subject':
+      return { type: 'group.setSubject', groupWid, subject: input.text!, reason };
+    case 'description':
+      return { type: 'group.setDescription', groupWid, description: input.text!, reason };
+  }
+}
+
+function previewContent(selection: ParticipantSelection[], warnings: string[]): PreviewOutput {
+  const groups = selection.map((entry) => ({
+    groupWid: entry.group.groupWid,
+    ...(entry.group.label ? { label: entry.group.label } : {}),
+    participantCount: entry.participantCount,
+    selected: entry.selected.map(participantOutput),
+    excluded: entry.excluded.map((excluded) => ({
+      ...participantOutput(excluded.participant),
+      reason: excluded.reason
+    })),
+    missingWids: entry.missingWids
+  }));
+  const totalSelected = groups.reduce((count, group) => count + group.selected.length, 0);
+  const totalExcluded = groups.reduce((count, group) => count + group.excluded.length, 0);
+  return {
+    text: `Preview selected ${totalSelected} participant(s) across ${groups.length} group(s); excluded ${totalExcluded}.`,
+    totalSelected,
+    totalExcluded,
+    groups,
+    warnings
+  };
+}
+
+function executionContent(
+  action: z.infer<typeof participantActionSchema>,
+  selection: ParticipantSelection[],
+  actionCount: number,
+  warnings: string[],
+  applied: boolean
+): ExecuteOutput {
+  return {
+    applied,
+    text: `${applied ? 'Queued' : 'Did not queue'} ${actionCount} ${action} action(s).`,
+    actionCount,
+    groups: selection.map((entry) => ({
+      groupWid: entry.group.groupWid,
+      ...(entry.group.label ? { label: entry.group.label } : {}),
+      userWids: entry.selected.map((participant) => participant.wid)
+    })),
+    warnings
+  };
+}
+
+function emptyExecution(text: string): ExecuteOutput {
+  return {
+    applied: false,
+    text,
+    actionCount: 0,
+    groups: [],
+    warnings: []
+  };
+}
+
+function participantOutput(participant: GroupParticipant): z.infer<typeof participantOutputSchema> {
+  return {
+    wid: participant.wid,
+    ...(participant.displayName ? { displayName: participant.displayName } : {}),
+    isAdmin: participant.isAdmin,
+    isSuperAdmin: participant.isSuperAdmin
+  };
+}
+
+function participantPreviewInputJsonSchema(): Record<string, unknown> {
+  return jsonSchemaForZodObject({
+    filter: { enum: ['all', 'admins', 'members', 'normal-members', 'super-admins', 'explicit'] },
+    userWids: { type: 'array', maxItems: 250, items: { type: 'string', minLength: 3, maxLength: 160 } },
+    fanout: { enum: ['none', 'children', 'all'] },
+    groupWids: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 3, maxLength: 160 } },
+    exclude: exclusionsJsonSchema()
+  }, ['filter', 'fanout', 'exclude']);
+}
+
+function participantExecuteInputJsonSchema(): Record<string, unknown> {
+  return jsonSchemaForZodObject({
+    action: { enum: ['approve', 'reject', 'add', 'promote', 'demote', 'remove'] },
+    fanout: { enum: ['none', 'children', 'all'] },
+    targets: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 50,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['groupWid', 'userWids'],
+        properties: {
+          groupWid: { type: 'string', minLength: 3, maxLength: 160 },
+          userWids: { type: 'array', minItems: 1, maxItems: 250, items: { type: 'string', minLength: 3, maxLength: 160 } }
+        }
+      }
+    },
+    reason: { type: 'string', minLength: 1, maxLength: 500 },
+    exclude: exclusionsJsonSchema()
+  }, ['action', 'fanout', 'targets', 'exclude']);
+}
+
+function groupExecuteInputJsonSchema(): Record<string, unknown> {
+  return jsonSchemaForZodObject({
+    action: { enum: ['lock', 'unlock', 'info-lock', 'info-unlock', 'revoke-invite', 'subject', 'description'] },
+    fanout: { enum: ['none', 'children', 'all'] },
+    groupWids: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 3, maxLength: 160 } },
+    text: { type: 'string', minLength: 1, maxLength: 500 },
+    reason: { type: 'string', minLength: 1, maxLength: 500 }
+  }, ['action', 'fanout']);
+}
+
+function exclusionsJsonSchema(): Record<string, unknown> {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['bot', 'requester', 'protectedOwners', 'superAdmins'],
+    properties: {
+      bot: { type: 'boolean' },
+      requester: { type: 'boolean' },
+      protectedOwners: { type: 'boolean' },
+      superAdmins: { type: 'boolean' }
+    }
+  };
+}
+
+function previewOutputJsonSchema(): Record<string, unknown> {
+  const participant = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['wid', 'isAdmin', 'isSuperAdmin'],
+    properties: {
+      wid: { type: 'string' },
+      displayName: { type: 'string' },
+      isAdmin: { type: 'boolean' },
+      isSuperAdmin: { type: 'boolean' }
+    }
+  };
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['text', 'totalSelected', 'totalExcluded', 'groups', 'warnings'],
+    properties: {
+      text: { type: 'string' },
+      totalSelected: { type: 'number' },
+      totalExcluded: { type: 'number' },
+      groups: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['groupWid', 'participantCount', 'selected', 'excluded', 'missingWids'],
+          properties: {
+            groupWid: { type: 'string' },
+            label: { type: 'string' },
+            participantCount: { type: 'number' },
+            selected: { type: 'array', items: participant },
+            excluded: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['wid', 'isAdmin', 'isSuperAdmin', 'reason'],
+                properties: {
+                  wid: { type: 'string' },
+                  displayName: { type: 'string' },
+                  isAdmin: { type: 'boolean' },
+                  isSuperAdmin: { type: 'boolean' },
+                  reason: { type: 'string' }
+                }
+              }
+            },
+            missingWids: { type: 'array', items: { type: 'string' } }
+          }
+        }
+      },
+      warnings: { type: 'array', items: { type: 'string' } }
+    }
+  };
+}
+
+function executeOutputJsonSchema(): Record<string, unknown> {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['applied', 'text', 'actionCount', 'groups', 'warnings'],
+    properties: {
+      applied: { type: 'boolean' },
+      text: { type: 'string' },
+      actionCount: { type: 'number' },
+      groups: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['groupWid', 'userWids'],
+          properties: {
+            groupWid: { type: 'string' },
+            label: { type: 'string' },
+            userWids: { type: 'array', items: { type: 'string' } }
+          }
+        }
+      },
+      warnings: { type: 'array', items: { type: 'string' } }
+    }
+  };
+}

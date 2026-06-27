@@ -1,6 +1,7 @@
 import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { planDoasActions } from '../../../../src/plugins/official/doas/actionPlanner';
+import { registerDoasAssistantTools } from '../../../../src/plugins/official/doas/assistantTools';
 import { parseDoasConfig } from '../../../../src/plugins/official/doas/config';
 import { doasPlugin } from '../../../../src/plugins/official/doas';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
@@ -88,6 +89,122 @@ describe('official.doas', () => {
       fanout: false,
       userWid: 'user@c.us'
     })).toEqual({ ok: false, reason: 'confirm-required' });
+  });
+
+  it('rejects destructive participant actions against the bot account', async () => {
+    const harness = commandHarness(doasPlugin, { enabled: true });
+
+    await expect(harness.run('/doas reject bot@mock --confirm'))
+      .resolves.toMatchObject({ text: 'official.doas.botTargetProtected' });
+    await expect(harness.run('/doas demote bot@mock --confirm'))
+      .resolves.toMatchObject({ text: 'official.doas.botTargetProtected' });
+    await expect(harness.run('/doas remove bot@mock --confirm'))
+      .resolves.toMatchObject({ text: 'official.doas.botTargetProtected' });
+    expect(planDoasActions({
+      actionName: 'reject',
+      targets: [{ groupWid: 'group@g.us' }],
+      config: parseDoasConfig({ enabled: true }),
+      confirmed: true,
+      fanout: false,
+      userWid: 'bot@mock',
+      botWid: 'bot@mock'
+    })).toEqual({ ok: false, reason: 'bot-target-protected' });
+  });
+
+  it('previews assistant participant targets with protected exclusions and rejects bot execution', async () => {
+    const tools = registerDoasAssistantTools({
+      router: {} as never,
+      permissions: {} as never,
+      config: { BOT_PROFILE_ID: 'test-bot' } as never,
+      flowEngine: {} as never,
+      queue: {} as never,
+      i18n: {} as never,
+      configFor: async () => ({ enabled: true }),
+      getGroupParticipants: async () => [
+        { wid: 'bot@mock', displayName: 'Bot', isAdmin: true, isSuperAdmin: false },
+        { wid: 'admin@c.us', displayName: 'Requester', isAdmin: true, isSuperAdmin: false },
+        { wid: 'owner@c.us', displayName: 'Owner', isAdmin: true, isSuperAdmin: false },
+        { wid: 'other-admin@c.us', displayName: 'Other Admin', isAdmin: true, isSuperAdmin: false },
+        { wid: 'member@c.us', displayName: 'Member', isAdmin: false, isSuperAdmin: false }
+      ],
+      getCurrentBotWid: async () => 'bot@mock',
+      protectedWidsForActions: async () => ['owner@c.us'],
+      explainPermission: async () => ({ allowed: true, reasons: ['ok'] })
+    });
+    const preview = tools.find((tool) => tool.descriptor.name === 'official.doas.participants.preview');
+    const execute = tools.find((tool) => tool.descriptor.name === 'official.doas.participants.execute');
+    if (!preview || !execute) throw new Error('missing doas assistant tools');
+
+    const toolContext = {
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      actor: { wid: 'admin@c.us', aliases: ['admin@c.us'], fromMe: false },
+      message: { context: 'group', chatId: 'group@g.us' }
+    } as never;
+
+    await expect(preview.run(toolContext, {
+      filter: 'admins',
+      fanout: 'none',
+      exclude: { bot: true, requester: true, protectedOwners: true, superAdmins: true }
+    })).resolves.toMatchObject({
+      content: {
+        totalSelected: 1,
+        totalExcluded: 3,
+        groups: [{
+          selected: [{ wid: 'other-admin@c.us' }],
+          excluded: expect.arrayContaining([
+            expect.objectContaining({ wid: 'bot@mock', reason: 'bot' }),
+            expect.objectContaining({ wid: 'admin@c.us', reason: 'requester' }),
+            expect.objectContaining({ wid: 'owner@c.us', reason: 'protected-owner' })
+          ])
+        }]
+      }
+    });
+
+    await expect(execute.run(toolContext, {
+      action: 'demote',
+      fanout: 'none',
+      targets: [{ groupWid: 'group@g.us', userWids: ['bot@mock'] }],
+      exclude: { bot: false, requester: false, protectedOwners: false, superAdmins: false }
+    })).resolves.toMatchObject({
+      content: {
+        applied: false,
+        actionCount: 0,
+        text: 'Refusing to demote the bot account bot@mock.'
+      }
+    });
+
+    await expect(execute.run(toolContext, {
+      action: 'reject',
+      fanout: 'none',
+      targets: [{ groupWid: 'group@g.us', userWids: ['bot@mock'] }],
+      exclude: { bot: false, requester: false, protectedOwners: false, superAdmins: false }
+    })).resolves.toMatchObject({
+      content: {
+        applied: false,
+        actionCount: 0,
+        text: 'Refusing to reject the bot account bot@mock.'
+      }
+    });
+
+    await expect(execute.run(toolContext, {
+      action: 'demote',
+      fanout: 'none',
+      targets: [{ groupWid: 'group@g.us', userWids: ['other-admin@c.us'] }],
+      exclude: { bot: true, requester: true, protectedOwners: true, superAdmins: true }
+    })).resolves.toMatchObject({
+      content: {
+        applied: true,
+        actionCount: 1,
+        groups: [{ groupWid: 'group@g.us', userWids: ['other-admin@c.us'] }]
+      },
+      pluginActions: [{
+        type: 'group.demoteParticipant',
+        groupWid: 'group@g.us',
+        userWid: 'other-admin@c.us'
+      }]
+    });
   });
 
   it('publishes polls through the doas service and returns the message id', async () => {
