@@ -56,6 +56,16 @@ export interface CommandTargetSpec {
   currentOnlyJustification?: string | undefined;
 }
 
+export interface CommandAssistantMetadata {
+  summary?: string | undefined;
+  intentTags?: string[] | undefined;
+  argumentHints?: string[] | undefined;
+  examples?: string[] | undefined;
+  executable?: boolean | undefined;
+  requiresConfirmation?: boolean | undefined;
+  optOutReason?: string | undefined;
+}
+
 export interface PrivateManagedTargetSpec {
   mode: 'infer_group_or_community';
   explicitArgPosition?: number | undefined;
@@ -106,6 +116,7 @@ export interface CommandMetadata {
   auditAction?: string | undefined;
   dangerous?: boolean | undefined;
   help?: CommandHelpMetadata | undefined;
+  assistant?: CommandAssistantMetadata | undefined;
 }
 
 export interface ResolvedCommandMetadata extends Omit<CommandMetadata, 'interaction'> {

@@ -3,7 +3,7 @@ import { access, lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { BotPlugin } from '../types';
-import type { PluginDependency, PluginKind, PluginManifest } from '../manifest';
+import type { PluginAssistantMetadata, PluginDependency, PluginKind, PluginManifest } from '../manifest';
 import { PLUGIN_EVENT_SUBSCRIPTIONS } from '../manifest';
 import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
@@ -27,6 +27,20 @@ export const pluginDependencySchema = z.object({
   pluginId: pluginIdSchema,
   versionRange: semverRangeSchema,
   optional: z.boolean().optional().default(false)
+});
+
+export const pluginAssistantWorkflowSchema = z.object({
+  intent: z.string().min(1).max(120),
+  description: z.string().min(1).max(1000),
+  commands: z.array(z.string().min(1)).min(1)
+});
+
+export const pluginAssistantMetadataSchema: z.ZodType<PluginAssistantMetadata> = z.object({
+  summary: z.string().min(1).max(1000),
+  useCases: z.array(z.string().min(1).max(1000)).optional(),
+  prerequisites: z.array(z.string().min(1).max(1000)).optional(),
+  limitations: z.array(z.string().min(1).max(1000)).optional(),
+  workflows: z.array(pluginAssistantWorkflowSchema).optional()
 });
 
 export const pluginEntrypointSchema = z.string().min(1).superRefine((value, ctx) => {
@@ -59,6 +73,7 @@ export const pluginPackageManifestSchema = z.object({
   backgroundJobs: z.array(z.string().min(1)).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
   dataVersion: z.string().min(1).optional(),
+  assistant: pluginAssistantMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.default({
     configPaths: [],
     controls: [],
@@ -79,6 +94,17 @@ export const pluginPackageManifestSchema = z.object({
         message: `Operator-console control belongs to ${control.pluginId}, not ${manifest.pluginId}`,
         path: ['operatorConsole', 'controls', index, 'pluginId']
       });
+    }
+  }
+  for (const [workflowIndex, workflow] of (manifest.assistant?.workflows ?? []).entries()) {
+    for (const [commandIndex, command] of workflow.commands.entries()) {
+      if (!manifest.commands.includes(command)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Assistant workflow references undeclared command ${command}`,
+          path: ['assistant', 'workflows', workflowIndex, 'commands', commandIndex]
+        });
+      }
     }
   }
 });
@@ -136,6 +162,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     backgroundJobs: packageManifest.backgroundJobs,
     dependencies: packageManifest.dependencies,
     dataVersion: packageManifest.dataVersion,
+    assistant: packageManifest.assistant,
     operatorConsole: packageManifest.operatorConsole
   };
 }
@@ -170,6 +197,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('backgroundJobs', runtimeManifest.backgroundJobs, packageManifest.backgroundJobs);
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
+  compareJson('assistant', runtimeManifest.assistant ?? null, packageManifest.assistant ?? null);
 }
 
 export function normalizePluginDependency(dependency: PluginDependency): Required<PluginDependency> {
@@ -197,6 +225,12 @@ function compareDependencies(runtimeValue: PluginDependency[], packageValue: Plu
   const normalizedPackage = packageValue.map(normalizePluginDependency);
   if (JSON.stringify(normalizedRuntime) !== JSON.stringify(normalizedPackage)) {
     throw new Error('Runtime plugin manifest dependencies do not match package manifest.');
+  }
+}
+
+function compareJson(field: string, runtimeValue: unknown, packageValue: unknown): void {
+  if (JSON.stringify(runtimeValue) !== JSON.stringify(packageValue)) {
+    throw new Error(`Runtime plugin manifest ${field} does not match package manifest.`);
   }
 }
 

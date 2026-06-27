@@ -41,5 +41,39 @@ export const schedulerManifest: PluginManifest = {
     'group-lock.unlock',
     'quiet-hours.lock',
     'quiet-hours.unlock'
-  ]
+  ],
+  assistant: {
+    summary: 'Scheduled announcements, immediate announcements, quiet hours, and scheduled group locks for a managed group.',
+    useCases: [
+      'Schedule or inspect announcements for the current scope.',
+      'Configure quiet hours that suppress announcements or lock the group.',
+      'Schedule one-time group locks and unlocks.'
+    ],
+    prerequisites: [
+      'The plugin must be enabled in the target scope.',
+      'Group locking requires the bot to be able to lock and unlock group messaging.'
+    ],
+    workflows: [
+      {
+        intent: 'schedule_announcement',
+        description: 'Create, list, pause, resume, or remove scheduled announcements.',
+        commands: ['/schedule add', '/schedule list', '/schedule pause', '/schedule resume', '/schedule remove']
+      },
+      {
+        intent: 'announce',
+        description: 'Send an announcement now or schedule one at a specific time.',
+        commands: ['/announce now', '/announce at']
+      },
+      {
+        intent: 'quiet_hours',
+        description: 'Inspect, configure, enable, or disable quiet-hours behavior.',
+        commands: ['/quiet-hours status', '/quiet-hours set', '/quiet-hours on', '/quiet-hours off']
+      },
+      {
+        intent: 'group_lock_schedule',
+        description: 'Schedule, list, or remove planned group locks.',
+        commands: ['/group-lock at', '/group-lock list', '/group-lock remove']
+      }
+    ]
+  }
 };

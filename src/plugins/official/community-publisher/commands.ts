@@ -272,6 +272,7 @@ function publisherCommand(permission: string, input: {
   dangerous?: boolean | undefined;
   usage: string;
   descriptionKey: string;
+  assistant?: CommandMetadata['assistant'] | undefined;
 }): CommandMetadata {
   return {
     plane: 'group_operation',
@@ -288,11 +289,34 @@ function publisherCommand(permission: string, input: {
     mutation: input.mutation ?? 'durable',
     auditAction: input.auditAction,
     ...(input.dangerous !== undefined ? { dangerous: input.dangerous } : {}),
+    assistant: input.assistant ?? assistantMetadata(input.usage, input.mutation ?? 'durable', Boolean(input.dangerous)),
     help: {
       familyKey: 'official.community-publisher.help.family',
       descriptionKey: input.descriptionKey,
       usage: input.usage
     }
+  };
+}
+
+function assistantMetadata(
+  usage: string,
+  mutation: CommandMetadata['mutation'],
+  dangerous: boolean
+): CommandMetadata['assistant'] {
+  if (usage === '/poll ["Community title"]') {
+    return {
+      summary: 'Starts a private guided poll draft for the configured announcement group; it does not publish a complete poll from the first command.',
+      intentTags: ['publish', 'poll', 'announcement'],
+      argumentHints: ['No poll details are required in the command; the flow asks follow-up questions privately.'],
+      examples: ['/poll'],
+      executable: true,
+      requiresConfirmation: true
+    };
+  }
+  return {
+    intentTags: usage.replace(/^\//, '').split(/\s+/).filter(Boolean).slice(0, 3),
+    executable: true,
+    requiresConfirmation: mutation !== 'none' || dangerous
   };
 }
 

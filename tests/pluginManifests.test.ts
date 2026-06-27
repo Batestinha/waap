@@ -16,6 +16,8 @@ import { registerHelpCommand } from '../src/adminBot/router/help';
 import { assertHelpCoverage } from '../src/adminBot/router/helpCoverage';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
+import { assertAssistantCoverage } from '../src/platform/nlAssistant';
+import { OFFICIAL_PLUGINS, OFFICIAL_PLUGIN_CONTROLS } from '../src/plugins/official';
 
 describe('plugin manifests', () => {
   it('declares valid installed plugin IDs and commands', () => {
@@ -91,6 +93,24 @@ describe('plugin manifests', () => {
     }
 
     expect(() => assertHelpCoverage(router.listCommands(), PLUGIN_MANIFESTS)).not.toThrow();
+    expect(() => assertAssistantCoverage({
+      commands: router.listCommands(),
+      manifests: PLUGIN_MANIFESTS,
+      controls: OFFICIAL_PLUGIN_CONTROLS,
+      requirePluginMetadata: true,
+      requirePluginCommandMetadata: true,
+      requireConfigControls: true
+    })).not.toThrow();
+  });
+
+  it('keeps all official plugin manifests covered by assistant metadata and config controls', () => {
+    expect(() => assertAssistantCoverage({
+      commands: [],
+      manifests: OFFICIAL_PLUGINS.map((plugin) => plugin.manifest),
+      controls: OFFICIAL_PLUGIN_CONTROLS,
+      requirePluginMetadata: true,
+      requireConfigControls: true
+    })).not.toThrow();
   });
 });
 

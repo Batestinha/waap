@@ -35,5 +35,39 @@ export const moderationManifest: PluginManifest = {
     'group.unlockMessages',
     'group.revokeInvite'
   ],
-  backgroundJobs: ['warning.expire', 'raid.unlock', 'temporary.lock.expire']
+  backgroundJobs: ['warning.expire', 'raid.unlock', 'temporary.lock.expire'],
+  assistant: {
+    summary: 'Basic group moderation policies for links, banned phrases, flooding, media, warnings, locks, and raid response.',
+    useCases: [
+      'Explain whether moderation is enabled, dry-run, or enforcing actions.',
+      'Suggest conservative moderation setup before delete, lock, remove, or invite revocation behavior.',
+      'Test moderation rules against sample text before enabling disruptive actions.'
+    ],
+    prerequisites: [
+      'The plugin must be enabled in the target scope.',
+      'Delete, remove, lock, and invite revocation actions also require the matching bot group capability and management mode.'
+    ],
+    workflows: [
+      {
+        intent: 'moderation_status',
+        description: 'Inspect moderation configuration and currently configured rules.',
+        commands: ['/mod status', '/mod rules']
+      },
+      {
+        intent: 'moderation_configure',
+        description: 'Change moderation policies and rule lists.',
+        commands: ['/mod set', '/mod allow-domain', '/mod block-domain', '/mod banned']
+      },
+      {
+        intent: 'moderation_warn',
+        description: 'Manually warn, pardon, or inspect warning history for a member.',
+        commands: ['/mod warn', '/mod pardon', '/mod warnings']
+      },
+      {
+        intent: 'moderation_lock',
+        description: 'Lock or unlock group messaging through audited moderation commands.',
+        commands: ['/mod lock', '/mod unlock']
+      }
+    ]
+  }
 };

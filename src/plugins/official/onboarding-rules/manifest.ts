@@ -39,5 +39,44 @@ export const onboardingManifest: PluginManifest = {
     'group.approveMembershipRequest',
     'group.rejectMembershipRequest'
   ],
-  backgroundJobs: ['captcha.timeout', 'probation.expire']
+  backgroundJobs: ['captcha.timeout', 'probation.expire'],
+  assistant: {
+    summary: 'Onboarding automation for welcome messages, rules acceptance, captcha checks, join request policy, and probation windows.',
+    useCases: [
+      'Explain which onboarding gates are enabled for the current scope.',
+      'Help configure welcome text, rules, captcha, join request policy, and probation behavior.',
+      'Describe which onboarding actions may remove or approve members.'
+    ],
+    prerequisites: [
+      'The plugin must be enabled in the target scope.',
+      'Removal and membership request decisions require the bot capability for those WhatsApp operations.'
+    ],
+    workflows: [
+      {
+        intent: 'welcome_configure',
+        description: 'View, test, enable, disable, or update welcome messaging.',
+        commands: ['/welcome status', '/welcome test', '/welcome on', '/welcome off', '/welcome set']
+      },
+      {
+        intent: 'rules_configure',
+        description: 'Show or update rules text and rules acceptance requirements.',
+        commands: ['/rules show', '/rules set', '/rules require-acceptance', '/rules acceptance-phrase']
+      },
+      {
+        intent: 'captcha_configure',
+        description: 'Enable, disable, or inspect captcha onboarding.',
+        commands: ['/captcha on', '/captcha off', '/captcha status']
+      },
+      {
+        intent: 'join_policy_configure',
+        description: 'Inspect or change membership request auto-approval and auto-rejection behavior.',
+        commands: ['/joinpolicy status', '/joinpolicy autoapprove', '/joinpolicy autoreject']
+      },
+      {
+        intent: 'probation_configure',
+        description: 'Enable, disable, or inspect new-member probation behavior.',
+        commands: ['/probation on', '/probation off', '/probation status']
+      }
+    ]
+  }
 };

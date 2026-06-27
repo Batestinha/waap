@@ -191,6 +191,12 @@ export function registerAssistantCommands(
     permission: 'ops.read',
     mutation: 'none',
     auditAction: 'assistant.platform',
+    assistant: {
+      summary: 'Ask platform-admin operations questions using curated platform context.',
+      intentTags: ['assistant', 'platform', 'ops'],
+      executable: false,
+      requiresConfirmation: false
+    },
     help: {
       familyKey: 'official.nl-assistant.help.family',
       descriptionKey: 'official.nl-assistant.help.command',

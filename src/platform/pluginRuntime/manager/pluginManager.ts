@@ -1688,6 +1688,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,
     dependencies: manifest.dependencies ?? [],
+    ...(manifest.assistant ? { assistant: manifest.assistant } : {}),
     ...(manifest.dataVersion ? { dataVersion: manifest.dataVersion } : {})
   });
 }
@@ -1707,7 +1708,8 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,
     dependencies: manifest.dependencies ?? [],
-    dataVersion: manifest.dataVersion
+    dataVersion: manifest.dataVersion,
+    assistant: manifest.assistant
   };
 }
 

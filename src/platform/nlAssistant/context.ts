@@ -1,5 +1,7 @@
 import type { RegisteredCommand } from '../../adminBot/router/commandRouter';
-import type { PluginManifest } from '../pluginRuntime/manifest';
+import type { CommandAssistantMetadata } from '../../adminBot/router/commandMetadata';
+import type { PluginAssistantMetadata, PluginManifest } from '../pluginRuntime/manifest';
+import type { ControlDescriptor } from '../operatorConsole/controlCatalog/types';
 import type {
   PluginGroupCapabilities,
   PluginPermissionExplanation,
@@ -41,6 +43,7 @@ export interface AssistantPlatformContext {
 export interface AssistantPluginSummary {
   pluginId: string;
   description: string;
+  assistant?: PluginAssistantMetadata | undefined;
   enabled: boolean;
   commands: string[];
   dangerousActions: string[];
@@ -56,6 +59,7 @@ export interface AssistantCommandSummary {
   usage: string;
   pluginId?: string | undefined;
   permission?: string | undefined;
+  assistant?: CommandAssistantMetadata | undefined;
   dangerous: boolean;
   mutation: 'none' | 'cache' | 'durable';
   requiredBotCapabilities: string[];
@@ -173,6 +177,7 @@ export async function commandInventoryForAssistant(input: {
       usage: formatRegisteredCommand(command),
       ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
       ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
+      ...(command.metadata.assistant ? { assistant: command.metadata.assistant } : {}),
       dangerous: Boolean(command.metadata.dangerous),
       mutation: command.metadata.mutation,
       requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])]
@@ -189,6 +194,7 @@ export function commandInventoryFromManifests(manifests: PluginManifest[]): Assi
         usage,
         pluginId: manifest.pluginId,
         ...(permission ? { permission } : {}),
+        ...(manifest.assistant ? { assistant: { summary: manifest.assistant.summary } } : {}),
         dangerous: false,
         mutation: 'durable' as const,
         requiredBotCapabilities: [...manifest.requiredBotCapabilities]
@@ -271,6 +277,7 @@ async function summarizePlugin(
   return {
     pluginId: manifest.pluginId,
     description: manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey,
+    ...(manifest.assistant ? { assistant: manifest.assistant } : {}),
     enabled,
     commands: [...manifest.commands],
     dangerousActions: [...manifest.dangerousActions],
@@ -287,6 +294,42 @@ export function summarizeUnknownPluginConfig(
     flags: {},
     summary: Object.keys(redactConfig(config)).sort().map((key) => `${key}=configured`)
   };
+}
+
+export function createControlDrivenPluginConfigSummarizer(
+  controls: readonly ControlDescriptor[],
+  fallback: (config: Record<string, unknown>) => AssistantPluginConfigSummary = summarizeUnknownPluginConfig
+): AssistantPluginConfigSummarizer {
+  return ({ pluginId, config }) => {
+    const pluginControls = controls
+      .filter((control) => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === pluginId)
+      .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+    if (pluginControls.length === 0) {
+      return fallback(config);
+    }
+    return summarizePluginConfigFromControls(config, pluginControls);
+  };
+}
+
+export function summarizePluginConfigFromControls(
+  config: Record<string, unknown>,
+  controls: readonly ControlDescriptor[]
+): AssistantPluginConfigSummary {
+  const flags: Record<string, boolean | number | string> = {};
+  const summary: string[] = [];
+  for (const control of controls) {
+    if (control.storage.kind !== 'plugin-scope-config') {
+      continue;
+    }
+    const value = valueAtPath(config, control.storage.path);
+    const formatted = formatControlValue(value, control);
+    summary.push(`${control.storage.path}=${formatted}`);
+    const flag = flagValue(value, control);
+    if (flag !== undefined) {
+      flags[control.storage.path] = flag;
+    }
+  }
+  return { flags, summary };
 }
 
 function formatRegisteredCommand(command: RegisteredCommand): string {
@@ -319,4 +362,81 @@ function redactConfig(config: Record<string, unknown>): Record<string, unknown> 
 
 function isSensitiveKey(key: string): boolean {
   return /secret|token|key|password|credential/i.test(key);
+}
+
+function valueAtPath(config: Record<string, unknown>, path: string): unknown {
+  return path.split('.').reduce<unknown>((current, part) => {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) {
+      return undefined;
+    }
+    return (current as Record<string, unknown>)[part];
+  }, config);
+}
+
+function formatControlValue(value: unknown, control: ControlDescriptor): string {
+  if (value === undefined || value === null || value === '') {
+    return 'unset';
+  }
+  if (control.sensitivity.sensitive || control.schema.type === 'secret') {
+    return configuredState(value);
+  }
+  switch (control.schema.type) {
+    case 'boolean':
+      return typeof value === 'boolean' ? String(value) : configuredState(value);
+    case 'number':
+      return typeof value === 'number' ? String(value) : configuredState(value);
+    case 'enum':
+      return typeof value === 'string' ? value : configuredState(value);
+    case 'array':
+      return Array.isArray(value) ? `${value.length} item${value.length === 1 ? '' : 's'}` : configuredState(value);
+    case 'object':
+      return value && typeof value === 'object' && !Array.isArray(value)
+        ? `${Object.keys(value).length} key${Object.keys(value).length === 1 ? '' : 's'}`
+        : configuredState(value);
+    case 'string':
+      return shouldExposeStringValue(control) && typeof value === 'string'
+        ? truncateForAssistant(value, 80)
+        : configuredState(value);
+  }
+}
+
+function flagValue(value: unknown, control: ControlDescriptor): boolean | number | string | undefined {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+  if (control.sensitivity.sensitive || control.schema.type === 'secret') {
+    return configuredState(value);
+  }
+  if (typeof value === 'boolean' || typeof value === 'number') {
+    return value;
+  }
+  if (control.schema.type === 'enum' && typeof value === 'string') {
+    return value;
+  }
+  if (control.schema.type === 'string' && shouldExposeStringValue(control) && typeof value === 'string') {
+    return truncateForAssistant(value, 80);
+  }
+  return configuredState(value);
+}
+
+function shouldExposeStringValue(control: ControlDescriptor): boolean {
+  return /(^|\.)(timezone|defaultTimezone)$/.test(control.storage.kind === 'plugin-scope-config' ? control.storage.path : '');
+}
+
+function configuredState(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value.length > 0 ? 'configured' : 'empty';
+  }
+  if (value && typeof value === 'object') {
+    return Object.keys(value).length > 0 ? 'configured' : 'empty';
+  }
+  return value === undefined || value === null || value === '' ? 'unset' : 'configured';
+}
+
+function truncateForAssistant(value: string, maxCharacters: number): string {
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  const characters = Array.from(normalized);
+  return characters.length <= maxCharacters
+    ? normalized
+    : `${characters.slice(0, Math.max(0, maxCharacters - 3)).join('')}...`;
 }

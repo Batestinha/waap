@@ -11,6 +11,7 @@ import { createAssistantHooks } from '../../../../src/plugins/official/nl-assist
 import {
   DEFAULT_OPENAI_ASSISTANT_MODEL,
   OpenAiAssistantModel,
+  buildAssistantContext,
   commandInventoryForAssistant,
   createAssistantModelWithApiKey,
   parseAssistantConfig,
@@ -26,6 +27,8 @@ import {
 } from '../../../../src/platform/nlAssistant';
 import { moderationManifest } from '../../../../src/plugins/official/moderation-basic/manifest';
 import { insightsManifest } from '../../../../src/plugins/official/insights/manifest';
+import { communityPublisherManifest } from '../../../../src/plugins/official/community-publisher/manifest';
+import { summarizeOfficialPluginConfig } from '../../../../src/plugins/official/nl-assistant/contextSummaries';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
@@ -601,6 +604,62 @@ describe('official.nl-assistant', () => {
     })).resolves.toEqual([
       expect.objectContaining({ usage: '/ops outbox' }),
       expect.objectContaining({ usage: '/help' })
+    ]);
+  });
+
+  it('summarizes official plugin config through control descriptors', async () => {
+    const context = await buildAssistantContext({
+      plane: 'managed_group',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      actorWid: 'admin@c.us',
+      assistantConfig: parseAssistantConfig({ enabled: true }),
+      permission: { allowed: true, reasons: [] },
+      catalog: {
+        listManifests: () => [communityPublisherManifest],
+        enabledFor: vi.fn().mockResolvedValue(true),
+        configFor: vi.fn().mockResolvedValue({
+          enabled: true,
+          announcementGroupWid: 'announce@g.us',
+          allowMentions: true,
+          attribution: 'prefix',
+          defaultTimezone: 'Europe/Lisbon',
+          limits: {
+            maxPollOptions: 10,
+            maxQuestionLength: 280,
+            maxTextLength: 2000,
+            maxEventTitleLength: 120,
+            maxDescriptionLength: 1200,
+            maxLocationLength: 160
+          }
+        })
+      },
+      summarizePluginConfig: summarizeOfficialPluginConfig
+    });
+
+    expect(context.plugins).toEqual([
+      expect.objectContaining({
+        pluginId: 'official.community-publisher',
+        assistant: expect.objectContaining({
+          summary: expect.stringContaining('Delegated publishing')
+        }),
+        config: {
+          flags: expect.objectContaining({
+            enabled: true,
+            announcementGroupWid: 'configured',
+            allowMentions: true,
+            attribution: 'prefix',
+            defaultTimezone: 'Europe/Lisbon'
+          }),
+          summary: expect.arrayContaining([
+            'enabled=true',
+            'announcementGroupWid=configured',
+            'defaultTimezone=Europe/Lisbon',
+            'limits.maxPollOptions=10'
+          ])
+        }
+      })
     ]);
   });
 

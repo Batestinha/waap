@@ -51,9 +51,11 @@ export function groupPluginCommand(pluginId: string, input: {
   mutation?: CommandMetadata['mutation'] | undefined;
   dangerous?: boolean | undefined;
   help?: CommandMetadata['help'] | undefined;
+  assistant?: CommandMetadata['assistant'] | undefined;
   targets?: readonly CommandTargetSpec[] | undefined;
 } = {}): CommandMetadata {
   const namespace = pluginId;
+  const mutation = input.mutation ?? 'durable';
   return {
     plane: 'group_operation',
     interaction: 'group_same_chat',
@@ -64,14 +66,25 @@ export function groupPluginCommand(pluginId: string, input: {
       { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope' },
       ...(input.targets ?? [])
     ],
-    mutation: input.mutation ?? 'durable',
+    mutation,
     ...(input.auditAction ? { auditAction: input.auditAction } : {}),
     ...(input.dangerous !== undefined ? { dangerous: input.dangerous } : {}),
+    assistant: input.assistant ?? {
+      intentTags: assistantTagsFromUsage(input.help?.usage),
+      executable: true,
+      requiresConfirmation: mutation !== 'none' || Boolean(input.dangerous)
+    },
     help: input.help ?? {
       familyKey: `${namespace}.help.family`,
       descriptionKey: `${namespace}.help.command`
     }
   };
+}
+
+function assistantTagsFromUsage(usage: string | undefined): string[] {
+  return usage
+    ? usage.replace(/^\//, '').split(/\s+/).filter(Boolean).slice(0, 3)
+    : [];
 }
 
 export function requireScopeId(context: CommandContext): string {

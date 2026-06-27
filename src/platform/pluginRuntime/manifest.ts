@@ -27,6 +27,20 @@ export interface PluginPackageMetadata {
   sourceUri?: string | undefined;
 }
 
+export interface PluginAssistantWorkflow {
+  intent: string;
+  description: string;
+  commands: string[];
+}
+
+export interface PluginAssistantMetadata {
+  summary: string;
+  useCases?: string[] | undefined;
+  prerequisites?: string[] | undefined;
+  limitations?: string[] | undefined;
+  workflows?: PluginAssistantWorkflow[] | undefined;
+}
+
 export interface PluginManifest {
   pluginId: string;
   kind: PluginKind;
@@ -45,6 +59,7 @@ export interface PluginManifest {
   dependencies?: PluginDependency[] | undefined;
   package?: PluginPackageMetadata | undefined;
   dataVersion?: string | undefined;
+  assistant?: PluginAssistantMetadata | undefined;
 }
 
 export function validatePluginManifest(manifest: PluginManifest): PluginManifest {
@@ -81,6 +96,27 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
     }
     if (!isSemverRange(dependency.versionRange)) {
       throw new Error(`Invalid dependency range for ${manifest.pluginId}: ${dependency.pluginId}@${dependency.versionRange}`);
+    }
+  }
+  if (manifest.assistant) {
+    if (!manifest.assistant.summary.trim()) {
+      throw new Error(`Plugin ${manifest.pluginId} assistant summary must not be empty.`);
+    }
+    for (const workflow of manifest.assistant.workflows ?? []) {
+      if (!workflow.intent.trim()) {
+        throw new Error(`Plugin ${manifest.pluginId} assistant workflow intent must not be empty.`);
+      }
+      if (!workflow.description.trim()) {
+        throw new Error(`Plugin ${manifest.pluginId} assistant workflow description must not be empty.`);
+      }
+      if (workflow.commands.length === 0) {
+        throw new Error(`Plugin ${manifest.pluginId} assistant workflow ${workflow.intent} must declare at least one command.`);
+      }
+      for (const command of workflow.commands) {
+        if (!manifest.commands.includes(command)) {
+          throw new Error(`Plugin ${manifest.pluginId} assistant workflow ${workflow.intent} references undeclared command ${command}.`);
+        }
+      }
     }
   }
   return manifest;

@@ -26,5 +26,29 @@ export const insightsManifest: PluginManifest = {
   requiredBotCapabilities: [],
   configSchema: insightsConfigSchema,
   dangerousActions: [],
-  backgroundJobs: ['weekly.report']
+  backgroundJobs: ['weekly.report'],
+  assistant: {
+    summary: 'Group insights and reports for message activity, member activity, links, media, and moderation events.',
+    useCases: [
+      'Answer what activity reporting is available in the current scope.',
+      'Run daily, weekly, member, activity, link, media, or moderation reports.',
+      'Trigger a weekly report immediately when reports are configured.'
+    ],
+    prerequisites: [
+      'The plugin must be enabled in the target scope.',
+      'Collection settings determine which insight reports have useful data.'
+    ],
+    workflows: [
+      {
+        intent: 'inspect_activity',
+        description: 'Show scoped activity reports for recent messages, members, links, media, or moderation.',
+        commands: ['/stats today', '/stats week', '/stats members', '/stats activity', '/stats links', '/stats media', '/stats moderation']
+      },
+      {
+        intent: 'weekly_report',
+        description: 'Inspect or send the configured weekly report.',
+        commands: ['/report weekly', '/report send-now']
+      }
+    ]
+  }
 };
