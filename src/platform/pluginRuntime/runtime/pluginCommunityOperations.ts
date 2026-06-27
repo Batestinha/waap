@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import { EnrollmentStatus } from '@prisma/client';
 import type { ChatArchivePolicy } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
@@ -16,6 +17,7 @@ export interface PluginCommunityOperationsDeps {
 
 export interface PluginCommunityOperations {
   communityGroupWidForScope(scopeId: string): Promise<string | undefined>;
+  communityAnnouncementGroupWidForScope(scopeId: string): Promise<string | undefined>;
   ensureChatArchivePolicyForScope(scopeId: string): Promise<ChatArchivePolicy>;
   createGroup(input: {
     title: string;
@@ -33,26 +35,63 @@ export interface PluginCommunityOperations {
   }): Promise<void>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
+  deleteGroupForAllMembers(input: {
+    scopeId: string;
+    chatId: string;
+    reason?: string | undefined;
+  }): Promise<{
+    chatId: string;
+    removedWids: string[];
+    failedRemovals: Array<{ wid: string; reason: string }>;
+    left: boolean;
+    detached: boolean;
+  }>;
 }
 
 export function createPluginCommunityOperations(
   deps: PluginCommunityOperationsDeps
 ): PluginCommunityOperations {
+  const communityGroupWidForScope = async (scopeId: string): Promise<string | undefined> => {
+    const group = await deps.db.groupRegistry.findFirst({
+      where: {
+        botProfileId: deps.botProfileId,
+        communityPolicy: {
+          is: {
+            enabled: true,
+            communityScopeId: scopeId
+          }
+        }
+      },
+      select: { chatId: true }
+    });
+    return group?.chatId;
+  };
+
   return {
-    async communityGroupWidForScope(scopeId) {
-      const group = await deps.db.groupRegistry.findFirst({
+    communityGroupWidForScope(scopeId) {
+      return communityGroupWidForScope(scopeId);
+    },
+
+    async communityAnnouncementGroupWidForScope(scopeId) {
+      const communityGroupWid = await communityGroupWidForScope(scopeId);
+      if (!communityGroupWid) {
+        return undefined;
+      }
+      const announcementGroup = await deps.db.groupRegistry.findFirst({
         where: {
           botProfileId: deps.botProfileId,
-          communityPolicy: {
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: {
             is: {
-              enabled: true,
-              communityScopeId: scopeId
+              linkedParentChatId: communityGroupWid,
+              isCommunityAnnounce: true
             }
           }
         },
+        orderBy: { displayName: 'asc' },
         select: { chatId: true }
       });
-      return group?.chatId;
+      return announcementGroup?.chatId ?? communityGroupWid;
     },
 
     async ensureChatArchivePolicyForScope(scopeId) {
@@ -90,6 +129,39 @@ export function createPluginCommunityOperations(
 
     leaveGroup(chatId) {
       return deps.transport.leaveGroup(chatId);
+    },
+
+    async deleteGroupForAllMembers(input) {
+      const botWid = await deps.transport.getCurrentBotWid();
+      const participants = await deps.transport.getGroupParticipants(input.chatId);
+      const removedWids: string[] = [];
+      const failedRemovals: Array<{ wid: string; reason: string }> = [];
+
+      for (const participant of participants) {
+        if (!participant.wid || participant.wid === botWid) {
+          continue;
+        }
+        try {
+          await deps.transport.removeParticipant(input.chatId, participant.wid);
+          removedWids.push(participant.wid);
+        } catch (error) {
+          failedRemovals.push({
+            wid: participant.wid,
+            reason: error instanceof Error ? error.message : String(error)
+          });
+        }
+      }
+
+      await deps.transport.leaveGroup(input.chatId);
+      const detached = (await deps.groups.detach(input.scopeId, input.chatId)) > 0;
+      await deps.groups.markLeft(input.chatId);
+      return {
+        chatId: input.chatId,
+        removedWids,
+        failedRemovals,
+        left: true,
+        detached
+      };
     }
   };
 }

@@ -58,6 +58,7 @@ import { assertContainerRuntime } from '../../platform/runtime/containerRuntime'
 import { parseAssistantConfig } from '../../platform/nlAssistant';
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
 import { askAssistant } from '../../plugins/official/nl-assistant/service';
+import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 
@@ -114,6 +115,13 @@ async function main(): Promise<void> {
     pluginManagerOptionsFromConfig(config)
   );
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
+  const doasPublishPoll = (input: Parameters<typeof publishDoasPoll>[1]) =>
+    publishDoasPoll({
+      transport,
+      audit: new PrismaAuditLogger(prisma),
+      enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+      configFor: async (pluginId, scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
+    }, input);
   const pluginActionExecutor = new PluginActionExecutor({
     transport,
     queue,
@@ -222,6 +230,7 @@ async function main(): Promise<void> {
     databaseRegistryFactory: databaseRegistryFor,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
+    doasPublishPoll,
     ...pluginCommunityOperations,
     explainPermission: (input) => pluginPolicy.explain(input)
   });
@@ -633,6 +642,8 @@ async function main(): Promise<void> {
       },
       botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
       communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
+      communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+      doasPublishPoll,
       explainPermission: (input) => pluginPolicy.explain(input),
       executeCommand,
       commandInventory: () => router.listCommands(),

@@ -28,6 +28,7 @@ import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import { I18nService } from '../i18n';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
+import { publishDoasPoll } from '../../plugins/official/doas/service';
 
 async function main(): Promise<void> {
   assertContainerRuntime('Standalone worker', 'docker compose --profile worker up worker');
@@ -74,6 +75,13 @@ async function main(): Promise<void> {
     transport
   });
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
+  const doasPublishPoll = (input: Parameters<typeof publishDoasPoll>[1]) =>
+    publishDoasPoll({
+      transport,
+      audit: new PrismaAuditLogger(prisma),
+      enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+      configFor: async (pluginId, scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
+    }, input);
   const databaseRegistryFor = (plugin: (typeof pluginRuntime.plugins)[number]) => (plugin.manifest.databases ?? []).length > 0
     ? createPluginDatabaseRegistry({
         rootDir: config.PLUGIN_DATABASE_DIR,
@@ -103,6 +111,7 @@ async function main(): Promise<void> {
     databaseRegistryFactory: databaseRegistryFor,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
+    doasPublishPoll,
     ...pluginCommunityOperations,
     explainPermission: (input) => pluginPolicy.explain(input)
   });

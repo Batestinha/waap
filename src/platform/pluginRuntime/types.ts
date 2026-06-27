@@ -7,7 +7,7 @@ import type { PermissionManager } from '../governance/permissions/permissionMana
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
 import type { CommandRouter } from '../../adminBot/router/commandRouter';
-import type { CreatedGroup, GroupCapabilities, NormalizedMessage, PollVoteUpdate } from '../transport/transportTypes';
+import type { CreatedGroup, GroupCapabilities, NormalizedMessage, OutboundSendResult, PollVoteUpdate } from '../transport/transportTypes';
 import type { PluginManifest } from './manifest';
 import type { PluginDataStore } from './manager/pluginDataStore';
 import type { PluginAction } from './runtime/pluginActionTypes';
@@ -55,6 +55,8 @@ export interface PluginCommandContext {
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
   pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  doasPublishPoll?(input: DoasPollPublishInput): Promise<OutboundSendResult>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createGroup?(input: {
     title: string;
@@ -72,6 +74,11 @@ export interface PluginCommandContext {
   }): Promise<void>;
   removeParticipant?(chatId: string, participantWid: string): Promise<void>;
   leaveGroup?(chatId: string): Promise<void>;
+  deleteGroupForAllMembers?(input: {
+    scopeId: string;
+    chatId: string;
+    reason?: string | undefined;
+  }): Promise<PluginGroupDeletionResult>;
   explainPermission?(input: {
     actorWid: string;
     action: string;
@@ -92,6 +99,26 @@ export interface PluginCommandContext {
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
   commandInventory?(): ReturnType<CommandRouter['listCommands']>;
   assistantPlatformContext?(): Promise<AssistantPlatformContext>;
+}
+
+export interface DoasPollPublishInput {
+  actorWid: string;
+  scopeId: string;
+  groupId?: string | undefined;
+  groupWid: string;
+  question: string;
+  options: string[];
+  allowMultipleAnswers?: boolean | undefined;
+  reason?: string | undefined;
+  sourcePluginId?: string | undefined;
+}
+
+export interface PluginGroupDeletionResult {
+  chatId: string;
+  removedWids: string[];
+  failedRemovals: Array<{ wid: string; reason: string }>;
+  left: boolean;
+  detached: boolean;
 }
 
 export interface BotPlugin {

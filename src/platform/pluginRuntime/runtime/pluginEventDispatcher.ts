@@ -28,7 +28,7 @@ import { MemoryPluginEphemeralStore, type PluginEphemeralStore } from './pluginE
 import type { PluginMediaStore } from './pluginMediaStore';
 import type { PluginDatabaseRegistry } from './pluginDatabase';
 import { PluginScopeResolver, type ResolvedPluginScope } from './pluginScopeResolver';
-import type { PluginPermissionExplanation } from './pluginRuntimeContext';
+import type { PluginPermissionExplanation, PluginRuntimeContext } from './pluginRuntimeContext';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
@@ -64,6 +64,8 @@ export interface PluginEventDispatcherDeps {
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   pollVotesFor?: ((pollWaMsgId: string) => Promise<PollVoteUpdate[]>) | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
+  communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
+  doasPublishPoll?: NonNullable<PluginRuntimeContext['doasPublishPoll']> | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
   createGroup?: ((input: {
     title: string;
@@ -81,6 +83,7 @@ export interface PluginEventDispatcherDeps {
   }) => Promise<void>) | undefined;
   removeParticipant?: ((chatId: string, participantWid: string) => Promise<void>) | undefined;
   leaveGroup?: ((chatId: string) => Promise<void>) | undefined;
+  deleteGroupForAllMembers?: NonNullable<PluginRuntimeContext['deleteGroupForAllMembers']> | undefined;
   explainPermission?: ((input: {
     actorWid: string;
     action: string;
@@ -354,12 +357,15 @@ export class PluginEventDispatcher {
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
       ...(this.deps.pollVotesFor ? { pollVotesFor: this.deps.pollVotesFor } : {}),
       ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
+      ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
+      ...(this.deps.doasPublishPoll ? { doasPublishPoll: this.deps.doasPublishPoll } : {}),
       ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),
       ...(this.deps.createGroup ? { createGroup: this.deps.createGroup } : {}),
       ...(this.deps.registerManagedGroup ? { registerManagedGroup: this.deps.registerManagedGroup } : {}),
       ...(this.deps.detachManagedGroup ? { detachManagedGroup: this.deps.detachManagedGroup } : {}),
       ...(this.deps.removeParticipant ? { removeParticipant: this.deps.removeParticipant } : {}),
       ...(this.deps.leaveGroup ? { leaveGroup: this.deps.leaveGroup } : {}),
+      ...(this.deps.deleteGroupForAllMembers ? { deleteGroupForAllMembers: this.deps.deleteGroupForAllMembers } : {}),
       ...(this.deps.explainPermission ? { explainPermission: this.deps.explainPermission } : {})
     };
   }
