@@ -275,6 +275,7 @@ const manifest = ${JSON.stringify({
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,
     dependencies: manifest.dependencies,
+    databases: manifest.databases,
     dataVersion: manifest.dataVersion
   })};
 const runtimeConfigDefaults = ${JSON.stringify(runtimeConfigDefaults)};

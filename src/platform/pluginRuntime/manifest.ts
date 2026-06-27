@@ -41,6 +41,13 @@ export interface PluginAssistantMetadata {
   workflows?: PluginAssistantWorkflow[] | undefined;
 }
 
+export interface PluginDatabaseManifest {
+  name: string;
+  engine: 'sqlite';
+  scope: 'botProfile';
+  migrations: string;
+}
+
 export interface PluginManifest {
   pluginId: string;
   kind: PluginKind;
@@ -57,6 +64,7 @@ export interface PluginManifest {
   dangerousActions: string[];
   backgroundJobs: string[];
   dependencies?: PluginDependency[] | undefined;
+  databases?: PluginDatabaseManifest[] | undefined;
   package?: PluginPackageMetadata | undefined;
   dataVersion?: string | undefined;
   assistant?: PluginAssistantMetadata | undefined;
@@ -96,6 +104,25 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
     }
     if (!isSemverRange(dependency.versionRange)) {
       throw new Error(`Invalid dependency range for ${manifest.pluginId}: ${dependency.pluginId}@${dependency.versionRange}`);
+    }
+  }
+  const databaseNames = new Set<string>();
+  for (const database of manifest.databases ?? []) {
+    if (!/^[a-z][a-z0-9_-]*$/.test(database.name)) {
+      throw new Error(`Invalid database name for ${manifest.pluginId}: ${database.name}`);
+    }
+    if (databaseNames.has(database.name)) {
+      throw new Error(`Duplicate database name for ${manifest.pluginId}: ${database.name}`);
+    }
+    databaseNames.add(database.name);
+    if (database.engine !== 'sqlite') {
+      throw new Error(`Invalid database engine for ${manifest.pluginId}: ${database.engine}`);
+    }
+    if (database.scope !== 'botProfile') {
+      throw new Error(`Invalid database scope for ${manifest.pluginId}: ${database.scope}`);
+    }
+    if (!database.migrations.trim() || database.migrations.startsWith('/') || database.migrations.includes('..')) {
+      throw new Error(`Invalid database migrations path for ${manifest.pluginId}: ${database.migrations}`);
     }
   }
   if (manifest.assistant) {

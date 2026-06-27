@@ -14,6 +14,7 @@ import type { PluginAction } from './runtime/pluginActionTypes';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from './runtime/pluginMediaStore';
+import type { PluginDatabaseRegistry } from './runtime/pluginDatabase';
 import type { AssistantPlatformContext } from '../nlAssistant';
 import type {
   PluginIdentityConfigMutationResult,
@@ -34,6 +35,7 @@ export interface PluginCommandContext {
   dataStore?: PluginDataStore | undefined;
   ephemeralStore?: PluginEphemeralStore | undefined;
   mediaStore?: PluginMediaStore | undefined;
+  databases?: PluginDatabaseRegistry | undefined;
   configFor?(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor?(scopeId: string): Promise<boolean>;
   setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
@@ -162,6 +164,7 @@ export interface PluginLifecycleContext {
   toDataVersion?: string | undefined;
   logger: Logger;
   pluginDataStore: PluginDataStore;
+  databases?: PluginDatabaseRegistry | undefined;
   prisma?: PrismaClient | undefined;
   config?: Record<string, unknown> | undefined;
 }

@@ -15,6 +15,7 @@ import type { PluginManifest } from '../manifest';
 import type { PluginDataStore } from '../manager/pluginDataStore';
 import type { PluginEphemeralStore } from './pluginEphemeralStore';
 import type { PluginMediaStore } from './pluginMediaStore';
+import type { PluginDatabaseRegistry } from './pluginDatabase';
 import type {
   PluginCommandExecutionInput,
   PluginCommandExecutionResult
@@ -66,6 +67,7 @@ export interface PluginRuntimeContext {
   dataStore: PluginDataStore;
   ephemeralStore: PluginEphemeralStore;
   mediaStore?: PluginMediaStore | undefined;
+  databases?: PluginDatabaseRegistry | undefined;
   queue: BotJobQueue;
   i18n: I18nService;
   flowEngine?: FlowEngine | undefined;

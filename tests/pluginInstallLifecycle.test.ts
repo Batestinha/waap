@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { PluginPackageSourceService } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
+import { createPluginDatabaseRegistry } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { createArchiveFromDirectory, cleanupDir, createPluginDb, createPluginPackage, createTarGzArchive, makeTempDir } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
@@ -70,6 +71,58 @@ describe('plugin install lifecycle', () => {
       pluginId: 'vendor.configured',
       version: '1.0.0'
     });
+  });
+
+  it('runs declared plugin database migrations during install', async () => {
+    const sourceDir = tempDir();
+    const installDir = tempDir();
+    const databaseDir = tempDir();
+    const declarations = [{
+      name: 'catalog',
+      engine: 'sqlite' as const,
+      scope: 'botProfile' as const,
+      migrations: 'migrations/catalog'
+    }];
+    createPluginPackage(sourceDir, {
+      pluginId: 'vendor.catalog',
+      version: '1.0.0',
+      databases: declarations
+    });
+    mkdirSync(path.join(sourceDir, 'migrations', 'catalog'), { recursive: true });
+    writeFileSync(
+      path.join(sourceDir, 'migrations', 'catalog', '001_init.sql'),
+      [
+        'CREATE TABLE crags (id TEXT PRIMARY KEY, name TEXT NOT NULL);',
+        "INSERT INTO crags (id, name) VALUES ('crag-1', 'Test Crag');"
+      ].join('\n')
+    );
+    const store = createPluginDb();
+    const manager = new PluginManager(store.db, [], { record: async () => undefined }, {
+      installDir,
+      pluginDatabaseDir: databaseDir,
+      botProfileId: 'profile-1',
+      allowSideload: true,
+      allowLocalDev: true
+    });
+
+    await expect(manager.installSource('directory', sourceDir)).resolves.toMatchObject({
+      pluginId: 'vendor.catalog',
+      version: '1.0.0'
+    });
+
+    const registry = createPluginDatabaseRegistry({
+      rootDir: databaseDir,
+      botProfileId: 'profile-1',
+      pluginId: 'vendor.catalog',
+      declarations
+    });
+    try {
+      expect(registry.open('catalog').get('SELECT name FROM crags WHERE id = ?', 'crag-1')).toEqual({ name: 'Test Crag' });
+      expect(registry.open('catalog').get('SELECT name FROM _plugin_database_migrations WHERE name = ?', '001_init.sql'))
+        .toEqual({ name: '001_init.sql' });
+    } finally {
+      registry.closeAll();
+    }
   });
 
   it('rejects trusted runtime plugins when operator-console metadata omits config paths', async () => {
@@ -165,7 +218,8 @@ describe('plugin install lifecycle', () => {
             requiredBotCapabilities: [],
             dangerousActions: [],
             backgroundJobs: [],
-            dependencies: []
+            dependencies: [],
+            databases: []
           }]
         }]
       }]
@@ -281,7 +335,8 @@ function registryArchiveManager(input: {
           requiredBotCapabilities: [],
           dangerousActions: [],
           backgroundJobs: [],
-          dependencies: []
+          dependencies: [],
+          databases: []
         }]
       }]
     }],

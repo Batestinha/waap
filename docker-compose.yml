@@ -21,6 +21,7 @@ x-wa-bot-app: &wa-bot-app
     VAULT_TOKEN: ${VAULT_TOKEN:-}
     VAULT_TRANSIT_KEY: ${VAULT_TRANSIT_KEY:-wa-bot}
     PLUGIN_OFFICIAL_REGISTRY_URL: ${PLUGIN_OFFICIAL_REGISTRY_URL:-file:///app/src/plugins/official-catalog/index.json}
+    PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
     PLUGIN_DISABLE_OFFICIAL_REGISTRY: ${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}
     PLUGIN_REGISTRY_INDEX_PATHS: ${PLUGIN_REGISTRY_INDEX_PATHS:-}
     PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
@@ -36,6 +37,7 @@ x-wa-bot-app: &wa-bot-app
     - whatsapp-auth:/app/data/wwebjs_auth
     - media-storage:/app/data/media-storage
     - plugin-installations:/app/data/plugin-installations
+    - plugin-databases:/app/data/plugin-databases
     - app-logs:/app/logs
     - app-tmp:/app/tmp
     - backups:/app/backups
@@ -115,6 +117,7 @@ services:
       VAULT_TOKEN: ${VAULT_TOKEN:-}
       VAULT_TRANSIT_KEY: ${VAULT_TRANSIT_KEY:-wa-bot}
       PLUGIN_OFFICIAL_REGISTRY_URL: ${PLUGIN_OFFICIAL_REGISTRY_URL:-file:///app/src/plugins/official-catalog/index.json}
+      PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
       PLUGIN_DISABLE_OFFICIAL_REGISTRY: ${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}
       PLUGIN_REGISTRY_INDEX_PATHS: ${PLUGIN_REGISTRY_INDEX_PATHS:-}
       PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
@@ -132,6 +135,7 @@ services:
       - whatsapp-auth:/app/data/wwebjs_auth
       - media-storage:/app/data/media-storage
       - plugin-installations:/app/data/plugin-installations
+      - plugin-databases:/app/data/plugin-databases
       - app-logs:/app/logs
       - app-tmp:/app/tmp
       - backups:/app/backups
@@ -171,6 +175,7 @@ volumes:
   whatsapp-auth:
   media-storage:
   plugin-installations:
+  plugin-databases:
   app-logs:
   app-tmp:
   backups:

@@ -3,7 +3,7 @@ import { access, lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { BotPlugin } from '../types';
-import type { PluginAssistantMetadata, PluginDependency, PluginKind, PluginManifest } from '../manifest';
+import type { PluginAssistantMetadata, PluginDatabaseManifest, PluginDependency, PluginKind, PluginManifest } from '../manifest';
 import { PLUGIN_EVENT_SUBSCRIPTIONS } from '../manifest';
 import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
@@ -54,6 +54,13 @@ export const pluginEntrypointSchema = z.string().min(1).superRefine((value, ctx)
   }
 });
 
+export const pluginDatabaseManifestSchema: z.ZodType<PluginDatabaseManifest> = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_-]*$/, 'Invalid database name'),
+  engine: z.literal('sqlite'),
+  scope: z.literal('botProfile'),
+  migrations: pluginEntrypointSchema
+});
+
 export const pluginPackageManifestSchema = z.object({
   schemaVersion: z.literal(1),
   pluginId: pluginIdSchema,
@@ -72,6 +79,7 @@ export const pluginPackageManifestSchema = z.object({
   dangerousActions: z.array(z.string().min(1)).default([]),
   backgroundJobs: z.array(z.string().min(1)).default([]),
   dependencies: z.array(pluginDependencySchema).default([]),
+  databases: z.array(pluginDatabaseManifestSchema).default([]),
   dataVersion: z.string().min(1).optional(),
   assistant: pluginAssistantMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.default({
@@ -95,6 +103,17 @@ export const pluginPackageManifestSchema = z.object({
         path: ['operatorConsole', 'controls', index, 'pluginId']
       });
     }
+  }
+  const databaseNames = new Set<string>();
+  for (const [index, database] of manifest.databases.entries()) {
+    if (databaseNames.has(database.name)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Duplicate plugin database ${database.name}`,
+        path: ['databases', index, 'name']
+      });
+    }
+    databaseNames.add(database.name);
   }
   for (const [workflowIndex, workflow] of (manifest.assistant?.workflows ?? []).entries()) {
     for (const [commandIndex, command] of workflow.commands.entries()) {
@@ -161,6 +180,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     dangerousActions: packageManifest.dangerousActions,
     backgroundJobs: packageManifest.backgroundJobs,
     dependencies: packageManifest.dependencies,
+    databases: packageManifest.databases,
     dataVersion: packageManifest.dataVersion,
     assistant: packageManifest.assistant,
     operatorConsole: packageManifest.operatorConsole
@@ -196,6 +216,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
   compareArray('backgroundJobs', runtimeManifest.backgroundJobs, packageManifest.backgroundJobs);
   compareDependencies(runtimeManifest.dependencies ?? [], packageManifest.dependencies);
+  compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
   compareJson('assistant', runtimeManifest.assistant ?? null, packageManifest.assistant ?? null);
 }

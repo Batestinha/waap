@@ -44,6 +44,7 @@ import {
   type PreparedPluginPackage
 } from './pluginPackageSource';
 import { PrismaPluginDataStore } from './pluginDataStore';
+import { createPluginDatabaseRegistry, migratePluginDatabases } from '../runtime/pluginDatabase';
 import {
   isTrustLevelLoadable,
   parseTrustedPublicKeys,
@@ -75,6 +76,7 @@ export interface PluginManagerOptions {
   trustedPublicKeysJson?: string | undefined;
   packageSource?: PluginPackageSourceService | undefined;
   botProfileId?: string | undefined;
+  pluginDatabaseDir?: string | undefined;
 }
 
 export type PluginConfigMutationResult =
@@ -130,6 +132,7 @@ export class PluginManager {
   private readonly policy: PluginLoadPolicy;
   private readonly packageSource: PluginPackageSourceService;
   private readonly botProfileId: string;
+  private readonly pluginDatabaseDir: string;
   private registryIndexes?: PluginRegistryIndex[] | undefined;
 
   constructor(
@@ -145,6 +148,7 @@ export class PluginManager {
       trustedPublicKeys: parseTrustedPublicKeys(options.trustedPublicKeysJson)
     };
     this.botProfileId = resolveBotProfileId(options.botProfileId);
+    this.pluginDatabaseDir = options.pluginDatabaseDir ?? '/app/data/plugin-databases';
     this.packageSource = options.packageSource ?? new PluginPackageSourceService({
       installDir: options.installDir ?? '/app/data/plugin-installations',
       policy: this.policy,
@@ -852,6 +856,7 @@ export class PluginManager {
     const previous = await this.activeInstallation(prepared.packageManifest.pluginId);
     const runtimePlugin = await this.loadPreparedRuntimePlugin(prepared);
     if (runtimePlugin) {
+      await this.migrateDeclaredDatabases(runtimePlugin, prepared);
       await this.runLifecycleHooks(runtimePlugin, prepared, previous);
       this.rememberManifest(runtimePlugin.manifest);
     }
@@ -927,12 +932,31 @@ export class PluginManager {
     previous: PluginInstallation | undefined
   ): Promise<void> {
     const context = this.lifecycleContext(plugin, prepared, previous);
-    if (previous) {
-      await plugin.lifecycle?.onUpdate?.(context);
-    } else {
-      await plugin.lifecycle?.onInstall?.(context);
+    try {
+      if (previous) {
+        await plugin.lifecycle?.onUpdate?.(context);
+      } else {
+        await plugin.lifecycle?.onInstall?.(context);
+      }
+      await this.runDataMigration(plugin, prepared, previous, context);
+    } finally {
+      context.databases?.closeAll();
     }
-    await this.runDataMigration(plugin, prepared, previous, context);
+  }
+
+  private async migrateDeclaredDatabases(plugin: BotPlugin, prepared: PreparedPluginPackage): Promise<void> {
+    const declarations = plugin.manifest.databases ?? [];
+    if (declarations.length === 0) {
+      return;
+    }
+    await migratePluginDatabases({
+      rootDir: this.pluginDatabaseDir,
+      botProfileId: this.botProfileId,
+      pluginId: prepared.packageManifest.pluginId,
+      declarations,
+      packageDir: prepared.packageDir,
+      logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId })
+    });
   }
 
   private async runDataMigration(
@@ -1024,6 +1048,15 @@ export class PluginManager {
       ...(prepared.packageManifest.dataVersion ? { toDataVersion: prepared.packageManifest.dataVersion } : {}),
       logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId }),
       pluginDataStore: new PrismaPluginDataStore(prepared.packageManifest.pluginId, this.db),
+      ...((plugin.manifest.databases ?? []).length > 0 ? {
+        databases: createPluginDatabaseRegistry({
+          rootDir: this.pluginDatabaseDir,
+          botProfileId: this.botProfileId,
+          pluginId: prepared.packageManifest.pluginId,
+          declarations: plugin.manifest.databases ?? [],
+          logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId })
+        })
+      } : {}),
       ...(trustAllowsPrisma ? { prisma: this.db } : {})
     };
   }
@@ -1688,6 +1721,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,
     dependencies: manifest.dependencies ?? [],
+    databases: manifest.databases ?? [],
     ...(manifest.assistant ? { assistant: manifest.assistant } : {}),
     ...(manifest.dataVersion ? { dataVersion: manifest.dataVersion } : {})
   });
@@ -1708,6 +1742,7 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     dangerousActions: manifest.dangerousActions,
     backgroundJobs: manifest.backgroundJobs,
     dependencies: manifest.dependencies ?? [],
+    databases: manifest.databases ?? [],
     dataVersion: manifest.dataVersion,
     assistant: manifest.assistant
   };

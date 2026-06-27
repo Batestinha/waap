@@ -95,6 +95,7 @@ describe('runtime env loading', () => {
 
     const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
     expect(config.PLUGIN_INSTALL_DIR).toBe('/app/data/plugin-installations');
+    expect(config.PLUGIN_DATABASE_DIR).toBe('/app/data/plugin-databases');
     expect(config.PLUGIN_REGISTRY_INDEX_PATHS).toEqual([]);
     expect(config.PLUGIN_ALLOW_SIDELOAD).toBe(false);
     expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(false);

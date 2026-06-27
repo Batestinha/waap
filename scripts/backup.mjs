@@ -7,7 +7,7 @@ import { loadSelectedEnv } from './operator-console-lib.mjs';
 
 const DEFAULT_BACKUP_DIR = '/app/backups';
 const DEFAULT_RETENTION_COUNT = 14;
-const DEFAULT_INCLUDE_PATHS = '/app/data/wwebjs_auth,/app/data/media-storage';
+const DEFAULT_INCLUDE_PATHS = '/app/data/wwebjs_auth,/app/data/media-storage,/app/data/plugin-databases';
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(currentDir, '..');
 

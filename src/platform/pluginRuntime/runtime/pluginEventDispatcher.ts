@@ -26,6 +26,7 @@ import type { PluginAction } from './pluginActionTypes';
 import { PluginActionExecutor } from './pluginActionExecutor';
 import { MemoryPluginEphemeralStore, type PluginEphemeralStore } from './pluginEphemeralStore';
 import type { PluginMediaStore } from './pluginMediaStore';
+import type { PluginDatabaseRegistry } from './pluginDatabase';
 import { PluginScopeResolver, type ResolvedPluginScope } from './pluginScopeResolver';
 import type { PluginPermissionExplanation } from './pluginRuntimeContext';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
@@ -59,6 +60,7 @@ export interface PluginEventDispatcherDeps {
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
+  databaseRegistryFactory?: ((plugin: BotPlugin) => PluginDatabaseRegistry | undefined) | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   pollVotesFor?: ((pollWaMsgId: string) => Promise<PollVoteUpdate[]>) | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
@@ -322,6 +324,7 @@ export class PluginEventDispatcher {
 
   private runtimeContext(plugin: BotPlugin) {
     const pluginId = plugin.manifest.pluginId;
+    const databases = this.deps.databaseRegistryFactory?.(plugin);
     return {
       pluginId,
       manifest: plugin.manifest,
@@ -331,6 +334,7 @@ export class PluginEventDispatcher {
       dataStore: this.deps.dataStoreFactory?.(pluginId) ?? new PrismaPluginDataStore(pluginId),
       ephemeralStore: this.deps.ephemeralStoreFactory?.(pluginId) ?? new MemoryPluginEphemeralStore(pluginId),
       ...(this.deps.mediaStoreFactory ? { mediaStore: this.deps.mediaStoreFactory(pluginId) } : {}),
+      ...(databases ? { databases } : {}),
       queue: this.deps.queue,
       i18n: this.deps.i18n,
       ...(this.deps.flowEngine ? { flowEngine: this.deps.flowEngine } : {}),

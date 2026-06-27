@@ -11,6 +11,7 @@ import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoade
 import { BUNDLED_PLUGINS } from '../pluginRuntime/registry';
 import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecutor';
 import { createPluginCommunityOperations } from '../pluginRuntime/runtime/pluginCommunityOperations';
+import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
@@ -73,6 +74,15 @@ async function main(): Promise<void> {
     transport
   });
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
+  const databaseRegistryFor = (plugin: (typeof pluginRuntime.plugins)[number]) => (plugin.manifest.databases ?? []).length > 0
+    ? createPluginDatabaseRegistry({
+        rootDir: config.PLUGIN_DATABASE_DIR,
+        botProfileId: config.BOT_PROFILE_ID,
+        pluginId: plugin.manifest.pluginId,
+        declarations: plugin.manifest.databases ?? [],
+        logger
+      })
+    : undefined;
   const pluginEvents = new PluginEventDispatcher({
     plugins: pluginRuntime.plugins,
     config,
@@ -90,6 +100,7 @@ async function main(): Promise<void> {
     i18n,
     ephemeralStoreFactory: pluginEphemeralStores.create,
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
+    databaseRegistryFactory: databaseRegistryFor,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     ...pluginCommunityOperations,

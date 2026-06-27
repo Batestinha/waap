@@ -72,6 +72,7 @@ export const appConfigSchema = z.object({
   VAULT_TRANSIT_KEY: z.string().optional().default('wa-bot'),
   MEDIA_STORAGE_DIR: z.string().min(1).default('/app/data/media-storage'),
   PLUGIN_INSTALL_DIR: z.string().min(1).default('/app/data/plugin-installations'),
+  PLUGIN_DATABASE_DIR: z.string().min(1).default('/app/data/plugin-databases'),
   PLUGIN_OFFICIAL_REGISTRY_URL: optionalUrlStringWithDefault('file:///app/src/plugins/official-catalog/index.json'),
   PLUGIN_DISABLE_OFFICIAL_REGISTRY: booleanValue(false),
   PLUGIN_REGISTRY_INDEX_PATHS: commaSeparatedList,
@@ -103,6 +104,7 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'VAULT_ADDR',
   'VAULT_TOKEN',
   'VAULT_TRANSIT_KEY',
+  'PLUGIN_DATABASE_DIR',
   'LOG_LEVEL'
 ] as const satisfies readonly (keyof AppConfig)[];
 

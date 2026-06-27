@@ -35,6 +35,7 @@ import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../.
 import { PluginRuntimeLoader } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
+import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createRedisPluginEphemeralStoreFactory } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
@@ -121,6 +122,15 @@ async function main(): Promise<void> {
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID);
+  const databaseRegistryFor = (plugin: (typeof loadedPlugins)[number]) => (plugin.manifest.databases ?? []).length > 0
+    ? createPluginDatabaseRegistry({
+        rootDir: config.PLUGIN_DATABASE_DIR,
+        botProfileId: config.BOT_PROFILE_ID,
+        pluginId: plugin.manifest.pluginId,
+        declarations: plugin.manifest.databases ?? [],
+        logger
+      })
+    : undefined;
   const assistantPlatformContext = async () => {
     const [
       jobCounts,
@@ -209,6 +219,7 @@ async function main(): Promise<void> {
     assistantPlatformContext,
     ephemeralStoreFactory: pluginEphemeralStores.create,
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
+    databaseRegistryFactory: databaseRegistryFor,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     ...pluginCommunityOperations,
@@ -598,6 +609,7 @@ async function main(): Promise<void> {
   for (const plugin of loadedPlugins) {
     const pluginId = plugin.manifest.pluginId;
     const dataStore = new PrismaPluginDataStore(pluginId, prisma);
+    const databases = databaseRegistryFor(plugin);
     plugin.registerCommands?.({
       router,
       permissions: permissionManager,
@@ -610,6 +622,7 @@ async function main(): Promise<void> {
       dataStore,
       ephemeralStore: pluginEphemeralStores.create(pluginId),
       mediaStore: pluginMediaStore.forPlugin(pluginId),
+      ...(databases ? { databases } : {}),
       configFor: async (scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
       enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId),
       catalog: {

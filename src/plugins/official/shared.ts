@@ -5,12 +5,14 @@ import type { PluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { PluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import type { PluginCommandContext } from '../../platform/pluginRuntime/types';
 import type { PluginEphemeralStore } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
+import type { PluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 
 export interface OfficialPluginCommandRuntime {
   pluginId: string;
   manifest: PluginManifest;
   dataStore: PluginDataStore;
   ephemeralStore: PluginEphemeralStore;
+  databases?: PluginDatabaseRegistry | undefined;
   configFor(scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
   setConfig(scopeId: string, config: Record<string, unknown>): Promise<void>;
   configureIdentity?: NonNullable<PluginCommandContext['configureIdentity']> | undefined;
@@ -36,6 +38,7 @@ export function requireOfficialCommandRuntime(context: PluginCommandContext): Of
     manifest: context.manifest,
     dataStore: context.dataStore,
     ephemeralStore: context.ephemeralStore,
+    ...(context.databases ? { databases: context.databases } : {}),
     configFor: context.configFor,
     setConfig: context.setConfig,
     ...(context.configureIdentity ? { configureIdentity: context.configureIdentity } : {}),

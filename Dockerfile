@@ -41,7 +41,7 @@ COPY tests ./tests
 
 RUN npm run prisma:generate \
   && npm run build \
-  && mkdir -p /app/data/wwebjs_auth /app/data/media-storage /app/data/plugin-installations /app/logs /app/tmp /app/backups \
+  && mkdir -p /app/data/wwebjs_auth /app/data/media-storage /app/data/plugin-installations /app/data/plugin-databases /app/logs /app/tmp /app/backups \
   && chown -R node:node /app
 
 ENV NODE_ENV=production

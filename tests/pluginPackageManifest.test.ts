@@ -98,6 +98,26 @@ describe('plugin package manifest', () => {
     }))).toThrow('Operator-console control belongs to other.plugin');
   });
 
+  it('validates plugin database declarations', () => {
+    expect(pluginPackageManifestSchema.parse(packageManifest({
+      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/catalog' }]
+    }))).toMatchObject({
+      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/catalog' }]
+    });
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      databases: [{ name: 'Catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/catalog' }]
+    }))).toThrow('Invalid database name');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      databases: [
+        { name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/catalog' },
+        { name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/other' }
+      ]
+    }))).toThrow('Duplicate plugin database');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: '../migrations' }]
+    }))).toThrow();
+  });
+
   it('verifies runtime manifest fields against safe package metadata', () => {
     const safe = pluginPackageManifestSchema.parse(packageManifest());
     const runtime = {
@@ -116,6 +136,7 @@ describe('plugin package manifest', () => {
       dangerousActions: safe.dangerousActions,
       backgroundJobs: safe.backgroundJobs,
       dependencies: safe.dependencies,
+      databases: safe.databases,
       dataVersion: safe.dataVersion
     };
 
