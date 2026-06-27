@@ -10,7 +10,7 @@ export const DOAS_PERMISSIONS = {
   membership: 'doas.membership',
   profile: 'doas.profile',
   admin: 'doas.admin',
-  communityFanout: 'doas.communityFanout',
+  communityFanout: 'doas.community-fanout',
   configure: 'doas.configure'
 } as const;
 
@@ -81,7 +81,7 @@ export const doasManifest: PluginManifest = {
     ],
     limitations: [
       'Private chat targets must match an enrolled managed group or community by exact display name or chat ID.',
-      'Community fan-out is disabled by default and requires the doas.communityFanout permission.'
+      'Community fan-out is disabled by default and requires the doas.community-fanout permission.'
     ],
     workflows: [
       {
