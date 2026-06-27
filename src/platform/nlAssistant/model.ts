@@ -1,13 +1,16 @@
+import type { AssistantModelTurn, AssistantTurnHistoryEntry } from './assistant';
+import { parseAssistantModelTurn } from './assistant';
 import type { AssistantConfig } from './config';
 import type { AssistantContext, AssistantPluginSummary } from './context';
-import type { AssistantDecision } from './decision';
-import { parseAssistantDecision } from './decision';
+import type { AssistantToolDescriptor } from './tools';
 import type { AppConfig } from '../config/runtimeConfig';
 import { BotSettingsService } from '../settings';
 
 export interface AssistantModelInput {
   question: string;
   context: AssistantContext;
+  tools: AssistantToolDescriptor[];
+  history: AssistantTurnHistoryEntry[];
 }
 
 export interface AssistantModel {
@@ -75,7 +78,7 @@ export class OpenAiAssistantModel implements AssistantModel {
     this.fetchFn = options.fetchFn ?? fetch;
   }
 
-  async decide(input: AssistantModelInput): Promise<AssistantDecision> {
+  async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
     const response = await this.fetchFn(this.endpoint, {
       method: 'POST',
       headers: {
@@ -94,16 +97,18 @@ export class OpenAiAssistantModel implements AssistantModel {
             role: 'user',
             content: JSON.stringify({
               question: input.question,
-              context: input.context
+              context: input.context,
+              tools: input.tools,
+              history: input.history
             })
           }
         ],
         text: {
           format: {
             type: 'json_schema',
-            name: 'assistant_decision',
+            name: 'assistant_turn',
             strict: true,
-            schema: assistantDecisionJsonSchema
+            schema: assistantTurnJsonSchema
           }
         }
       })
@@ -115,12 +120,17 @@ export class OpenAiAssistantModel implements AssistantModel {
     }
 
     const body = await response.json() as unknown;
-    return parseOpenAiAssistantDecision(JSON.parse(extractOutputText(body)) as unknown);
+    return parseAssistantModelTurn(JSON.parse(extractOutputText(body)) as unknown);
   }
 }
 
 export class DeterministicAssistantModel implements AssistantModel {
-  async decide(input: AssistantModelInput): Promise<AssistantDecision> {
+  async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
+    const latestResults = input.history.at(-1)?.results ?? [];
+    if (latestResults.length > 0) {
+      return summarizeToolResults(latestResults);
+    }
+
     const question = input.question.trim();
     const normalized = question.toLowerCase();
 
@@ -151,7 +161,7 @@ export class DeterministicAssistantModel implements AssistantModel {
     }
 
     if (/\bspam\b|\bsafe moderation\b|\bmoderation setup\b|\bhandle\b|\bsuggest\b|\bplan\b|\bsetup\b/.test(normalized)) {
-      return safeModerationProposal(input.context);
+      return safeModerationAnswer(input.context);
     }
 
     if (
@@ -161,33 +171,78 @@ export class DeterministicAssistantModel implements AssistantModel {
       return platformOperationsAnswer(input.context);
     }
 
-    if (/\bwhat can\b|\bwhat do\b|\bcapable\b|\bcapabilities\b|\bcan you\b/.test(normalized)) {
+    if (/\b(new|available|plugin|plugins?|commands?|what can|what do|capable|capabilities|can you)\b/.test(normalized)) {
+      const toolName = normalized.includes('command')
+        ? 'assistant.commands.explain'
+        : 'assistant.plugins.describe';
+      if (hasTool(input.tools, toolName)) {
+        return {
+          kind: 'tool_calls',
+          calls: [{
+            id: 'inspect-1',
+            name: toolName,
+            input: {
+              query: question
+            }
+          }]
+        };
+      }
       return capabilitySummaryAnswer(input.context);
     }
 
     return {
       kind: 'clarify',
-      question: 'Are you asking what I can do, why something is unavailable, or for a safe moderation plan?'
+      question: 'Are you asking what I can do, why something is unavailable, or for a safe operational plan?'
     };
   }
 }
 
-function capabilitySummaryAnswer(context: AssistantContext): AssistantDecision {
+function summarizeToolResults(results: Array<{ name: string; status: string; content: unknown }>): AssistantModelTurn {
+  const lines: string[] = [];
+  for (const result of results) {
+    if (result.status !== 'ok') {
+      lines.push(`${result.name}: ${result.status}`);
+      continue;
+    }
+    lines.push(...formatToolContent(result.content));
+  }
+  return {
+    kind: 'final',
+    text: lines.join('\n') || 'The requested tool completed, but returned no summary.'
+  };
+}
+
+function formatToolContent(content: unknown): string[] {
+  if (isRecord(content)) {
+    if (Array.isArray(content.lines)) {
+      return content.lines.filter((line): line is string => typeof line === 'string');
+    }
+    if (typeof content.text === 'string') {
+      return [content.text];
+    }
+    if (typeof content.summary === 'string') {
+      return [content.summary];
+    }
+  }
+  return [JSON.stringify(content)];
+}
+
+function capabilitySummaryAnswer(context: AssistantContext): AssistantModelTurn {
   const enabledPlugins = context.plugins.filter((plugin) => plugin.enabled);
   const lines = [
     `Assistant plane: ${context.plane}.`,
     scopeLine(context),
     `Enabled plugins here: ${enabledPlugins.map((plugin) => plugin.pluginId).join(', ') || 'none'}.`,
     `Management mode: ${context.scope.managementMode}.`,
-    `Known group commands here: ${context.commands.filter((command) => command.pluginId).map((command) => command.usage).slice(0, 16).join(', ') || 'none'}.`,
+    `Known commands here: ${context.commands.map((command) => command.usage).slice(0, 24).join(', ') || 'none'}.`,
     capabilityLine(context)
   ];
-  return { kind: 'answer', text: lines.join('\n') };
+  return { kind: 'final', text: lines.join('\n') };
 }
 
-function platformOperationsAnswer(context: AssistantContext): AssistantDecision {
+function platformOperationsAnswer(context: AssistantContext): AssistantModelTurn {
   return {
-    kind: 'answer',
+    kind: 'final',
     text: [
       'Platform operations context:',
       ...(context.platform?.summaries.length
@@ -198,7 +253,7 @@ function platformOperationsAnswer(context: AssistantContext): AssistantDecision 
   };
 }
 
-function inviteLinksAnswer(context: AssistantContext): AssistantDecision {
+function inviteLinksAnswer(context: AssistantContext): AssistantModelTurn {
   const moderation = plugin(context, 'official.moderation-basic');
   const unavailable = pluginUnavailableReasons(moderation, 'moderation');
   if (context.scope.managementMode !== 'MANAGE') {
@@ -213,7 +268,7 @@ function inviteLinksAnswer(context: AssistantContext): AssistantDecision {
 
   if (unavailable.length > 0) {
     return {
-      kind: 'answer',
+      kind: 'final',
       text: [
         'I cannot fully stop invite links in this group right now.',
         ...unavailable.map((reason) => `- ${reason}`),
@@ -223,25 +278,21 @@ function inviteLinksAnswer(context: AssistantContext): AssistantDecision {
   }
 
   return {
-    kind: 'proposal',
-    summary: 'Moderation can be staged to handle invite links: start by auditing links, then warn or delete once the rule is behaving correctly. Revoking the group invite link is dangerous and should only happen after confirmation.',
-    proposedCommands: [
-      '/mod set enabled true',
-      '/mod set dryRun true',
-      '/mod set linkPolicy audit',
-      '/mod set raid.enabled true'
-    ],
-    requiresConfirmation: true
+    kind: 'final',
+    text: [
+      'Invite-link handling is available through the enabled moderation command set.',
+      'A safe staged plan is to audit first, then warn, then delete or revoke only after confirmation.'
+    ].join('\n')
   };
 }
 
-function inactiveMembersAnswer(context: AssistantContext): AssistantDecision {
+function inactiveMembersAnswer(context: AssistantContext): AssistantModelTurn {
   const insights = plugin(context, 'official.insights');
   const removalPlugins = context.plugins.filter((candidate) =>
     candidate.dangerousActions.includes('group.removeParticipant')
   );
   return {
-    kind: 'answer',
+    kind: 'final',
     text: [
       'I do not have a bundled capability that automatically identifies and removes inactive members.',
       insights?.enabled
@@ -255,7 +306,7 @@ function inactiveMembersAnswer(context: AssistantContext): AssistantDecision {
   };
 }
 
-function deleteMessagesAnswer(context: AssistantContext): AssistantDecision {
+function deleteMessagesAnswer(context: AssistantContext): AssistantModelTurn {
   const moderation = plugin(context, 'official.moderation-basic');
   const unavailable = pluginUnavailableReasons(moderation, 'moderation');
   if (context.scope.managementMode !== 'MANAGE') {
@@ -272,7 +323,7 @@ function deleteMessagesAnswer(context: AssistantContext): AssistantDecision {
   }
 
   return {
-    kind: 'answer',
+    kind: 'final',
     text: unavailable.length > 0
       ? [
           'Message deletion is unavailable right now because:',
@@ -286,29 +337,18 @@ function deleteMessagesAnswer(context: AssistantContext): AssistantDecision {
   };
 }
 
-function safeModerationProposal(context: AssistantContext): AssistantDecision {
+function safeModerationAnswer(context: AssistantContext): AssistantModelTurn {
   const moderation = plugin(context, 'official.moderation-basic');
   const insights = plugin(context, 'official.insights');
-  const commands = [
-    insights?.enabled ? '/stats week' : undefined,
-    moderation?.enabled ? '/mod rules' : undefined,
-    moderation?.enabled ? '/mod set enabled true' : undefined,
-    moderation?.enabled ? '/mod set dryRun true' : undefined,
-    moderation?.enabled ? '/mod set linkPolicy audit' : undefined,
-    moderation?.enabled ? '/mod set flood.enabled true' : undefined
-  ].filter((command): command is string => Boolean(command));
-
   return {
-    kind: 'proposal',
-    summary: [
+    kind: 'final',
+    text: [
       'Safe staged moderation plan:',
-      '1. Observe first with insights and audit-only moderation so admins can see volume and false positives.',
-      '2. Move low-risk rules to warn mode before delete/remove behavior.',
-      '3. Use MANAGE mode only after bot admin capability and rule behavior are verified.',
-      '4. Keep invite revocation and member removal behind explicit confirmation because they are disruptive.'
-    ].join('\n'),
-    proposedCommands: commands,
-    requiresConfirmation: true
+      insights?.enabled ? '1. Review current activity with insights reports.' : '1. Enable reporting before acting if you need activity visibility.',
+      moderation?.enabled ? '2. Keep moderation in audit/dry-run mode until admins review false positives.' : '2. Enable the moderation plugin before applying rules.',
+      '3. Move low-risk rules to warnings before delete/remove behavior.',
+      '4. Keep invite revocation, locking, and member removal behind explicit confirmation.'
+    ].join('\n')
   };
 }
 
@@ -354,51 +394,59 @@ function scopeLine(context: AssistantContext): string {
     : `Managed scope=${context.scope.scopeId}.`;
 }
 
+function hasTool(tools: AssistantToolDescriptor[], name: string): boolean {
+  return tools.some((tool) => tool.name === name);
+}
+
 function isUnsafeRequest(input: string): boolean {
   return /\b(anti-detection|avoid detection|evade|ban evasion|bulk message|mass message|unsolicited|spam everyone|scrape)\b/.test(input);
 }
 
 function assistantDeveloperPrompt(): string {
   return [
-    'You are the advisory natural-language assistant for a WhatsApp group-management bot.',
-    'Answer only from the supplied JSON context: scope, management mode, caller permission, bot capabilities, enabled plugins, plugin config summaries, and command inventory.',
-    'Do not invent capabilities, plugins, commands, or current group state.',
-    'Use plugin and command assistant metadata when it is present; it is the authoritative workflow hint for how commands behave.',
-    'If a capability is unavailable, say whether it is blocked by disabled plugin state, missing permission, management mode, or missing bot capability when that can be inferred.',
-    'For group-management advice, prefer staged, conservative plans: observe or audit first, then assist, then manage only after admin confirmation.',
-    'Never claim that changes have been applied.',
-    'Return proposals as commands only when the command appears in the command inventory. Arguments may be added to an inventoried command usage when the intent is clear.',
-    'Any proposal involving durable mutation, deletion, locking, member removal, invite revocation, permission changes, plugin installation/trust, or automation must set requiresConfirmation=true.',
+    'You are the natural-language assistant for a WhatsApp bot hosting platform.',
+    'Answer and act only from the supplied JSON context, tool descriptors, and tool results.',
+    'Do not invent capabilities, plugins, commands, current group state, source code details, secrets, logs, or database rows.',
+    'Use tools when current context is insufficient or when the user asks what the application, plugins, commands, or current message can do.',
+    'Never claim that a change was applied unless a tool result says it was applied.',
+    'Request tool calls only from the supplied tool descriptors, with JSON inputs matching the descriptor schemas.',
+    'Durable mutations, automation, deletes, locks, member changes, invite revocation, permission changes, plugin lifecycle/trust/config changes, and platform-admin actions require runtime approval unless the runtime says otherwise.',
+    'If a tool result says approval is required, stop and explain that no changes have been applied.',
     'Refuse help with ban evasion, anti-detection, scraping, unsolicited messaging, spam, or mass messaging.',
     'Do not expose secrets, tokens, raw environment values, or private implementation details.',
     'Return only JSON matching the provided schema.'
   ].join(' ');
 }
 
-const assistantDecisionJsonSchema = {
+const assistantTurnJsonSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['kind', 'text', 'question', 'summary', 'proposedCommands', 'requiresConfirmation', 'reason'],
+  required: ['kind', 'text', 'question', 'reason', 'calls'],
   properties: {
-    kind: { enum: ['answer', 'clarify', 'proposal', 'refusal'] },
+    kind: { enum: ['final', 'clarify', 'refusal', 'tool_calls'] },
     text: nullableString(4000),
     question: nullableString(1000),
-    summary: nullableString(4000),
-    proposedCommands: {
-      type: 'array',
-      maxItems: 12,
-      items: {
-        type: 'string',
-        pattern: '^/[A-Za-z][A-Za-z0-9_-]*(?:\\s+.*)?$'
-      }
-    },
-    requiresConfirmation: {
+    reason: nullableString(2000),
+    calls: {
       anyOf: [
-        { type: 'boolean' },
+        {
+          type: 'array',
+          minItems: 1,
+          maxItems: 8,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['id', 'name', 'input'],
+            properties: {
+              id: { type: 'string', minLength: 1, maxLength: 120 },
+              name: { type: 'string', minLength: 1, maxLength: 160 },
+              input: {}
+            }
+          }
+        },
         { type: 'null' }
       ]
-    },
-    reason: nullableString(2000)
+    }
   }
 };
 
@@ -409,30 +457,6 @@ function nullableString(maxLength: number) {
       { type: 'null' }
     ]
   };
-}
-
-function parseOpenAiAssistantDecision(raw: unknown): AssistantDecision {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('OpenAI assistant response was not an object.');
-  }
-  const record = raw as Record<string, unknown>;
-  switch (record.kind) {
-    case 'answer':
-      return parseAssistantDecision({ kind: 'answer', text: record.text });
-    case 'clarify':
-      return parseAssistantDecision({ kind: 'clarify', question: record.question });
-    case 'proposal':
-      return parseAssistantDecision({
-        kind: 'proposal',
-        summary: record.summary,
-        proposedCommands: record.proposedCommands,
-        requiresConfirmation: record.requiresConfirmation
-      });
-    case 'refusal':
-      return parseAssistantDecision({ kind: 'refusal', reason: record.reason });
-    default:
-      throw new Error('OpenAI assistant response included an invalid decision kind.');
-  }
 }
 
 function extractOutputText(body: unknown): string {
@@ -471,4 +495,8 @@ function extractTextFromOutputItem(outputItem: unknown): string | undefined {
     }
   }
   return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }

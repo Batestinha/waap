@@ -32,7 +32,7 @@ import type { PluginPermissionExplanation, PluginRuntimeContext } from './plugin
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
-import type { AssistantPlatformContext } from '../../nlAssistant';
+import type { AssistantPlatformContext, AssistantTool } from '../../nlAssistant';
 
 type HookName = keyof PluginRuntimeHooks;
 
@@ -57,6 +57,7 @@ export interface PluginEventDispatcherDeps {
   executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
   commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
+  assistantTools?: AssistantTool[] | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
@@ -346,6 +347,7 @@ export class PluginEventDispatcher {
       ...(this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),
       ...(this.deps.commandInventory ? { commandInventory: this.deps.commandInventory } : {}),
       ...(this.deps.assistantPlatformContext ? { assistantPlatformContext: this.deps.assistantPlatformContext } : {}),
+      ...(this.deps.assistantTools ? { assistantTools: this.deps.assistantTools } : {}),
       configFor: async (scopeId: string, actorWid?: string | undefined) =>
         (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
       enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),

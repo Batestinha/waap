@@ -21,7 +21,7 @@ import type {
   PluginCommandExecutionInput,
   PluginCommandExecutionResult
 } from './pluginCommandExecution';
-import type { AssistantPlatformContext } from '../../nlAssistant';
+import type { AssistantPlatformContext, AssistantTool } from '../../nlAssistant';
 
 export type PluginGroupCapabilities = GroupCapabilities;
 
@@ -121,6 +121,7 @@ export interface PluginRuntimeContext {
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
   commandInventory?(): ReturnType<CommandRouter['listCommands']>;
   assistantPlatformContext?(): Promise<AssistantPlatformContext>;
+  assistantTools?: AssistantTool[] | undefined;
 }
 
 export interface DoasPollPublishInput {

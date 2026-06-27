@@ -56,7 +56,7 @@ import { prisma } from '../../platform/db/prisma';
 import { I18nService, registerLanguageCommands } from '../../platform/i18n';
 import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
 import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
-import { parseAssistantConfig } from '../../platform/nlAssistant';
+import { parseAssistantConfig, type AssistantTool } from '../../platform/nlAssistant';
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
 import { askAssistant } from '../../plugins/official/nl-assistant/service';
 import { publishDoasPoll } from '../../plugins/official/doas/service';
@@ -238,6 +238,7 @@ async function main(): Promise<void> {
       ...(responseText ? { responseText } : {})
     };
   };
+  const assistantTools: AssistantTool[] = [];
   const pluginEventDispatcher = new PluginEventDispatcher({
     plugins: loadedPlugins,
     config,
@@ -252,6 +253,7 @@ async function main(): Promise<void> {
     executeCommand,
     commandInventory: () => router.listCommands(),
     assistantPlatformContext,
+    assistantTools,
     ephemeralStoreFactory: pluginEphemeralStores.create,
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     databaseRegistryFactory: databaseRegistryFor,
@@ -629,6 +631,77 @@ async function main(): Promise<void> {
   flowEngine.registerPromptHandler(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
     ownerManager.handleFlowPromptLock(lock, activeTransport)
   );
+  const pluginCommandContextFor = (
+    plugin: (typeof loadedPlugins)[number],
+    assistantTools: AssistantTool[]
+  ) => {
+    const pluginId = plugin.manifest.pluginId;
+    const dataStore = new PrismaPluginDataStore(pluginId, prisma);
+    const databases = databaseRegistryFor(plugin);
+    return {
+      router,
+      permissions: permissionManager,
+      config,
+      flowEngine,
+      queue,
+      i18n,
+      pluginId,
+      manifest: plugin.manifest,
+      dataStore,
+      ephemeralStore: pluginEphemeralStores.create(pluginId),
+      mediaStore: pluginMediaStore.forPlugin(pluginId),
+      ...(databases ? { databases } : {}),
+      configFor: async (scopeId: string, actorWid?: string | undefined) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
+      enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
+      catalog: {
+        listManifests: () => loadedPluginManifests,
+        enabledFor: (candidatePluginId: string, scopeId: string) => pluginManager.isEnabled(candidatePluginId, scopeId),
+        configFor: async (candidatePluginId: string, scopeId: string, actorWid?: string | undefined) =>
+          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
+      },
+      botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
+      communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
+      communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+      ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
+      doasPublishPoll,
+      actorInScope,
+      explainPermission: (input: {
+        actorWid: string;
+        action: string;
+        scopeId: string;
+        pluginId?: string | undefined;
+        groupId?: string | undefined;
+      }) => pluginPolicy.explain(input),
+      executeCommand,
+      commandInventory: () => router.listCommands(),
+      assistantPlatformContext,
+      assistantTools,
+      setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
+        const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
+        await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
+      },
+      configureIdentity: (scopeId: string, targetWid: string, patch: Record<string, unknown>, actorWid: string) =>
+        pluginManager.configureIdentity(pluginId, scopeId, targetWid, patch, actorWid),
+      unsetIdentityConfig: (scopeId: string, targetWid: string, key: string, actorWid: string) =>
+        pluginManager.unsetIdentityConfig(pluginId, scopeId, targetWid, key, actorWid),
+      enqueuePluginJob: (input: {
+        jobName: string;
+        scopeId?: string | undefined;
+        groupId?: string | undefined;
+        groupWid?: string | undefined;
+        payload: unknown;
+        runAt?: Date | undefined;
+        delayMs?: number | undefined;
+        dedupeKey?: string | undefined;
+      }) => enqueuePluginJob(queue, {
+        pluginId,
+        ...input
+      })
+    };
+  };
+  assistantTools.push(...loadedPlugins.flatMap((plugin) =>
+    plugin.registerAssistantTools?.(pluginCommandContextFor(plugin, [])) ?? []
+  ));
 
   registerHelpCommand(router);
   registerOwnerCommands(router, ownerManager, flowEngine, dispatchFlowPromptLock);
@@ -649,53 +722,7 @@ async function main(): Promise<void> {
   registerPluginCommands(router, pluginManager, permissionManager);
   registerLanguageCommands(router, i18n);
   for (const plugin of loadedPlugins) {
-    const pluginId = plugin.manifest.pluginId;
-    const dataStore = new PrismaPluginDataStore(pluginId, prisma);
-    const databases = databaseRegistryFor(plugin);
-    plugin.registerCommands?.({
-      router,
-      permissions: permissionManager,
-      config,
-      flowEngine,
-      queue,
-      i18n,
-      pluginId,
-      manifest: plugin.manifest,
-      dataStore,
-      ephemeralStore: pluginEphemeralStores.create(pluginId),
-      mediaStore: pluginMediaStore.forPlugin(pluginId),
-      ...(databases ? { databases } : {}),
-      configFor: async (scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
-      enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId),
-      catalog: {
-        listManifests: () => loadedPluginManifests,
-        enabledFor: (candidatePluginId, scopeId) => pluginManager.isEnabled(candidatePluginId, scopeId),
-        configFor: async (candidatePluginId, scopeId, actorWid) =>
-          (await pluginManager.resolveConfig(candidatePluginId, scopeId, actorWid)).config
-      },
-      botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
-      communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
-      communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
-      ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
-      doasPublishPoll,
-      actorInScope,
-      explainPermission: (input) => pluginPolicy.explain(input),
-      executeCommand,
-      commandInventory: () => router.listCommands(),
-      assistantPlatformContext,
-      setConfig: async (scopeId, patch) => {
-        const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
-        await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
-      },
-      configureIdentity: (scopeId, targetWid, patch, actorWid) =>
-        pluginManager.configureIdentity(pluginId, scopeId, targetWid, patch, actorWid),
-      unsetIdentityConfig: (scopeId, targetWid, key, actorWid) =>
-        pluginManager.unsetIdentityConfig(pluginId, scopeId, targetWid, key, actorWid),
-      enqueuePluginJob: (input) => enqueuePluginJob(queue, {
-        pluginId,
-        ...input
-      })
-    });
+    plugin.registerCommands?.(pluginCommandContextFor(plugin, assistantTools));
   }
   await pluginEventDispatcher.initialize();
   assertHelpCoverage(router.listCommands(), loadedPluginManifests);

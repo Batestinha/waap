@@ -26,19 +26,19 @@ export const assistantManifest: PluginManifest = {
   dangerousActions: [],
   backgroundJobs: [],
   assistant: {
-    summary: 'Advisory natural-language assistant that answers scoped operations questions and can propose eligible commands from runtime context.',
+    summary: 'Natural-language assistant that answers scoped operations questions and can call audited runtime tools from supplied context.',
     useCases: [
       'Answer what the bot can do in the current group or platform scope.',
       'Explain why a plugin capability is unavailable.',
-      'Propose safe commands from the filtered command inventory, with confirmation before execution.'
+      'Call safe read-only tools and request confirmation for elevated runtime tools.'
     ],
     prerequisites: [
       'enabled=true in the target scope.',
       'OpenAI natural-language behavior requires model.provider=openai and the configured credential setting.',
-      'Command execution requires allowCommandExecution=true and still goes through confirmation, permissions, capability checks, and audit.'
+      'Elevated tool execution still goes through confirmation, permissions, capability checks, and audit.'
     ],
     limitations: [
-      'The assistant should only use supplied runtime context and must not claim changes were applied before command execution.',
+      'The assistant should only use supplied runtime context and tool results and must not claim changes were applied before tool execution.',
       'Assistant self-configuration, permission administration, owner/subowner administration, and plugin lifecycle mutations are not assistant-executable.'
     ],
     workflows: [
@@ -54,7 +54,7 @@ export const assistantManifest: PluginManifest = {
       },
       {
         intent: 'assistant_ask',
-        description: 'Ask scoped group or platform operations questions.',
+        description: 'Ask scoped group or platform operations questions and let the assistant use available tools.',
         commands: ['/assistant ask', '/assistant platform']
       },
       {

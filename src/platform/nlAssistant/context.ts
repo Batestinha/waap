@@ -1,13 +1,15 @@
 import type { RegisteredCommand } from '../../adminBot/router/commandRouter';
-import type { CommandAssistantMetadata } from '../../adminBot/router/commandMetadata';
+import type { CommandAssistantMetadata, CommandHelpMetadata } from '../../adminBot/router/commandMetadata';
 import type { PluginAssistantMetadata, PluginManifest } from '../pluginRuntime/manifest';
 import type { ControlDescriptor } from '../operatorConsole/controlCatalog/types';
+import type { NormalizedMessage } from '../transport/transportTypes';
 import type {
   PluginGroupCapabilities,
   PluginPermissionExplanation,
   PluginRuntimeCatalog
 } from '../pluginRuntime/runtime/pluginRuntimeContext';
 import type { AssistantConfig } from './config';
+import type { AssistantToolDescriptor } from './tools';
 
 export type AssistantPlane = 'managed_group' | 'platform_admin';
 
@@ -30,8 +32,10 @@ export interface AssistantContext {
     >;
     model: AssistantConfig['model'];
   };
+  message?: AssistantMessageSummary | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   platform?: AssistantPlatformContext | undefined;
+  tools: AssistantToolDescriptor[];
   plugins: AssistantPluginSummary[];
   commands: AssistantCommandSummary[];
 }
@@ -59,10 +63,33 @@ export interface AssistantCommandSummary {
   usage: string;
   pluginId?: string | undefined;
   permission?: string | undefined;
+  help?: CommandHelpSummary | undefined;
   assistant?: CommandAssistantMetadata | undefined;
   dangerous: boolean;
   mutation: 'none' | 'cache' | 'durable';
   requiredBotCapabilities: string[];
+}
+
+export interface CommandHelpSummary {
+  familyKey: string;
+  descriptionKey: string;
+  usage?: string | undefined;
+  order?: number | undefined;
+  familyOrder?: number | undefined;
+  hidden?: boolean | undefined;
+}
+
+export interface AssistantMessageSummary {
+  context: NormalizedMessage['context'];
+  chatId: string;
+  senderWid: string;
+  authorWid: string;
+  type: string;
+  hasMedia: boolean;
+  mediaMimeType?: string | undefined;
+  mentionedBot: boolean;
+  isQuoteReplyToBot: boolean;
+  linkHostnames: string[];
 }
 
 export type AssistantPluginConfigSummary = AssistantPluginSummary['config'];
@@ -86,6 +113,10 @@ export async function buildAssistantContext(input: {
   commandInventory?: AssistantCommandSummary[] | undefined;
   plane?: AssistantPlane | undefined;
   platform?: AssistantPlatformContext | undefined;
+  message?: NormalizedMessage | undefined;
+  botWid?: string | undefined;
+  isQuoteReplyToBot?: boolean | undefined;
+  tools?: AssistantToolDescriptor[] | undefined;
   summarizePluginConfig?: AssistantPluginConfigSummarizer | undefined;
 }): Promise<AssistantContext> {
   const manifests = input.catalog?.listManifests() ?? [];
@@ -110,8 +141,10 @@ export async function buildAssistantContext(input: {
       },
       model: input.assistantConfig.model
     },
+    ...(input.message ? { message: summarizeMessage(input.message, input.botWid, input.isQuoteReplyToBot) } : {}),
     ...(input.botCapabilities ? { botCapabilities: input.botCapabilities } : {}),
     ...(input.platform ? { platform: input.platform } : {}),
+    tools: input.tools ?? [],
     plugins: await Promise.all(manifests.map((manifest) =>
       summarizePlugin(manifest, input.scopeId, input.catalog, input.summarizePluginConfig)
     )),
@@ -124,6 +157,7 @@ export function commandInventoryFromRouter(commands: RegisteredCommand[]): Assis
     usage: formatRegisteredCommand(command),
     ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
     ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
+    ...(command.metadata.help ? { help: summarizeCommandHelp(command.metadata.help) } : {}),
     dangerous: Boolean(command.metadata.dangerous),
     mutation: command.metadata.mutation,
     requiredBotCapabilities: [...(command.metadata.requiredBotCapabilities ?? [])]
@@ -177,6 +211,7 @@ export async function commandInventoryForAssistant(input: {
       usage: formatRegisteredCommand(command),
       ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
       ...(command.metadata.permission ? { permission: command.metadata.permission } : {}),
+      ...(command.metadata.help ? { help: summarizeCommandHelp(command.metadata.help) } : {}),
       ...(command.metadata.assistant ? { assistant: command.metadata.assistant } : {}),
       dangerous: Boolean(command.metadata.dangerous),
       mutation: command.metadata.mutation,
@@ -194,6 +229,10 @@ export function commandInventoryFromManifests(manifests: PluginManifest[]): Assi
         usage,
         pluginId: manifest.pluginId,
         ...(permission ? { permission } : {}),
+        help: {
+          familyKey: `${manifest.messageNamespace}.help.family`,
+          descriptionKey: `${manifest.messageNamespace}.help.command`
+        },
         ...(manifest.assistant ? { assistant: { summary: manifest.assistant.summary } } : {}),
         dangerous: false,
         mutation: 'durable' as const,
@@ -201,6 +240,36 @@ export function commandInventoryFromManifests(manifests: PluginManifest[]): Assi
       };
     })
   );
+}
+
+function summarizeCommandHelp(help: CommandHelpMetadata): CommandHelpSummary {
+  return {
+    familyKey: help.familyKey,
+    descriptionKey: help.descriptionKey,
+    ...(help.usage ? { usage: help.usage } : {}),
+    ...(help.order !== undefined ? { order: help.order } : {}),
+    ...(help.familyOrder !== undefined ? { familyOrder: help.familyOrder } : {}),
+    ...(help.hidden !== undefined ? { hidden: help.hidden } : {})
+  };
+}
+
+function summarizeMessage(
+  message: NormalizedMessage,
+  botWid: string | undefined,
+  isQuoteReplyToBot: boolean | undefined
+): AssistantMessageSummary {
+  return {
+    context: message.context,
+    chatId: message.chatId,
+    senderWid: message.senderWid,
+    authorWid: message.authorWid,
+    type: message.type,
+    hasMedia: message.hasMedia,
+    ...(message.mediaMimeType ? { mediaMimeType: message.mediaMimeType } : {}),
+    mentionedBot: Boolean(botWid && message.mentionedWids.includes(botWid)),
+    isQuoteReplyToBot: Boolean(isQuoteReplyToBot),
+    linkHostnames: message.links.map((link) => link.hostname).filter((hostname): hostname is string => Boolean(hostname))
+  };
 }
 
 export function knownCommandUsages(context: AssistantContext): Set<string> {

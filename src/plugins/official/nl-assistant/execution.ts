@@ -1,28 +1,34 @@
 import { randomUUID } from 'node:crypto';
 import { PollSelectionRule } from '@prisma/client';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
-import { parseCommand } from '../../../adminBot/router/commandParser';
 import type { MessageActor } from '../../../platform/identity/messageActor';
-import type { AssistantConfig, AssistantDecision, AssistantInteractionSource, AssistantPlane } from '../../../platform/nlAssistant';
-import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
-import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
+import type {
+  AssistantConfig,
+  AssistantInteractionSource,
+  AssistantPlane,
+  AssistantTool,
+  AssistantToolCall,
+  AssistantToolContext,
+  AssistantToolRegistry,
+  AssistantToolResult
+} from '../../../platform/nlAssistant';
+import type { PluginCommandExecutionResult } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runtime/pluginEphemeralStore';
+import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { NormalizedMessage } from '../../../platform/transport/transportTypes';
 
-export const ASSISTANT_EXECUTION_CONFIRM_PURPOSE = 'official.nl-assistant.execution.confirm';
+export const ASSISTANT_TOOL_APPROVAL_PURPOSE = 'official.nl-assistant.tool.confirm';
 
-const PENDING_EXECUTION_TTL_SECONDS = 10 * 60;
-const EXECUTABLE_PLUGIN_SUBCOMMANDS = new Set(['list', 'registry', 'status', 'verify', 'test']);
+const PENDING_TOOL_TTL_SECONDS = 10 * 60;
 
-export interface AssistantExecutionRuntime {
+export interface AssistantToolExecutionRuntime {
   flowEngine?: FlowEngine | undefined;
   ephemeralStore: PluginEphemeralStore;
-  executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
+  toolRegistry: AssistantToolRegistry;
 }
 
-export interface AssistantExecutionInput {
-  decision: AssistantDecision;
-  renderedText: string;
+export interface AssistantToolExecutionInput {
+  call: AssistantToolCall;
   config: AssistantConfig;
   plane: AssistantPlane;
   source: AssistantInteractionSource;
@@ -32,21 +38,24 @@ export interface AssistantExecutionInput {
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
-  runtime: AssistantExecutionRuntime;
+  toolContext: AssistantToolContext;
+  runtime: AssistantToolExecutionRuntime;
 }
 
-export interface AssistantExecutionResolution {
-  text: string;
-  pluginActions: PluginAction[];
+export interface AssistantToolApprovalRuntime {
+  flowEngine?: FlowEngine | undefined;
+  ephemeralStore: PluginEphemeralStore;
+  toolRegistry(): AssistantToolRegistry;
+  createToolContext(pending: PendingAssistantToolExecution): Promise<AssistantToolContext>;
 }
 
-interface PendingAssistantExecution {
+export interface PendingAssistantToolExecution {
   id: string;
   plane: AssistantPlane;
   source: AssistantInteractionSource;
-  commands: string[];
+  calls: AssistantToolCall[];
   chatId: string;
-  messageContext: 'private' | 'group';
+  message: NormalizedMessage;
   actorWid: string;
   actorAliases: string[];
   scopeId: string;
@@ -56,63 +65,82 @@ interface PendingAssistantExecution {
   createdAt: string;
 }
 
-export async function resolveAssistantExecution(input: AssistantExecutionInput): Promise<AssistantExecutionResolution> {
-  const auditActions: PluginAction[] = [];
-  if (input.decision.kind !== 'proposal' || input.decision.proposedCommands.length === 0) {
-    return { text: input.renderedText, pluginActions: auditActions };
-  }
-  if (!input.config.allowCommandExecution) {
-    return { text: input.renderedText, pluginActions: auditActions };
-  }
-
-  const eligible = eligibleCommands(input.decision.proposedCommands);
-  const rejected = input.decision.proposedCommands
-    .map((command) => ({ command, reason: commandExecutionRejection(command) }))
-    .filter((row): row is { command: string; reason: string } => Boolean(row.reason));
-  auditActions.push({
-    type: 'audit.record',
-    action: 'assistant.execution.evaluated',
-    metadataJson: {
-      plane: input.plane,
-      source: input.source,
-      eligibleCommands: eligible,
-      rejectedCommands: rejected
-    }
-  });
-
-  if (eligible.length === 0) {
+export async function executeAssistantToolCall(input: AssistantToolExecutionInput): Promise<{
+  result: AssistantToolResult;
+  pluginActions: PluginAction[];
+}> {
+  const tool = input.runtime.toolRegistry.get(input.call.name);
+  if (!tool) {
     return {
-      text: [
-        input.renderedText,
-        rejected.length > 0
-          ? `Execution blocked:\n${rejected.map((row) => `- ${row.command}: ${row.reason}`).join('\n')}`
-          : 'No proposed commands are eligible for execution.'
-      ].join('\n\n'),
-      pluginActions: auditActions
-    };
-  }
-  if (!input.runtime.executeCommand) {
-    return {
-      text: [input.renderedText, 'Command execution is unavailable in this runtime.'].join('\n\n'),
-      pluginActions: auditActions
+      result: {
+        id: input.call.id,
+        name: input.call.name,
+        status: 'error',
+        content: { error: `Unknown assistant tool: ${input.call.name}` }
+      },
+      pluginActions: []
     };
   }
 
-  const mustConfirm = input.source === 'mention' || input.config.requireConfirmation || input.decision.requiresConfirmation;
-  if (mustConfirm) {
-    if (typeof input.runtime.flowEngine?.promptChoice !== 'function') {
+  const parsed = tool.inputSchema.safeParse(input.call.input);
+  if (!parsed.success) {
+    return {
+      result: {
+        id: input.call.id,
+        name: input.call.name,
+        status: 'error',
+        content: { error: `Invalid tool input: ${parsed.error.message}` }
+      },
+      pluginActions: []
+    };
+  }
+
+  const permission = await permissionForTool(input.toolContext, tool);
+  if (!permission.allowed) {
+    return {
+      result: {
+        id: input.call.id,
+        name: input.call.name,
+        status: 'denied',
+        content: {
+          error: 'Tool permission denied.',
+          reasons: permission.reasons
+        }
+      },
+      pluginActions: [{
+        type: 'audit.record',
+        action: 'assistant.tool.denied',
+        targetJson: {
+          tool: input.call.name,
+          scopeId: input.scopeId,
+          actorWid: input.actor.wid
+        },
+        metadataJson: {
+          reasons: permission.reasons
+        }
+      }]
+    };
+  }
+
+  if (await requiresApproval(input, tool, parsed.data)) {
+    const pending = pendingToolExecution(input);
+    await input.runtime.ephemeralStore.set(pendingKey(pending.id), pending, PENDING_TOOL_TTL_SECONDS);
+    if (!input.runtime.flowEngine || typeof input.runtime.flowEngine.promptChoice !== 'function') {
       return {
-        text: [input.renderedText, 'Command execution requires confirmation, but confirmation prompts are unavailable in this runtime.'].join('\n\n'),
-        pluginActions: auditActions
+        result: {
+          id: input.call.id,
+          name: input.call.name,
+          status: 'error',
+          content: { error: 'Tool approval is required, but confirmation prompts are unavailable in this runtime.' }
+        },
+        pluginActions: []
       };
     }
-    const pending = pendingExecution(input, eligible);
-    await input.runtime.ephemeralStore.set(pendingKey(pending.id), pending, PENDING_EXECUTION_TTL_SECONDS);
     await input.runtime.flowEngine.promptChoice({
-      purpose: ASSISTANT_EXECUTION_CONFIRM_PURPOSE,
-      subjectType: 'AssistantExecution',
+      purpose: ASSISTANT_TOOL_APPROVAL_PURPOSE,
+      subjectType: 'AssistantToolExecution',
       subjectId: pending.id,
-      question: confirmationQuestion(eligible),
+      question: confirmationQuestion([input.call]),
       options: [
         { id: 'confirm', label: 'Confirm' },
         { id: 'cancel', label: 'Cancel' }
@@ -122,83 +150,200 @@ export async function resolveAssistantExecution(input: AssistantExecutionInput):
       selectionRule: PollSelectionRule.SINGLE,
       minSelections: 1,
       maxSelections: 1,
-      expiresAt: new Date(Date.now() + PENDING_EXECUTION_TTL_SECONDS * 1000)
+      expiresAt: new Date(Date.now() + PENDING_TOOL_TTL_SECONDS * 1000)
     });
     return {
-      text: [
-        input.renderedText,
-        `Pending confirmation (${pending.id}). No commands have been executed yet.`
-      ].join('\n\n'),
-      pluginActions: auditActions
+      result: {
+        id: input.call.id,
+        name: input.call.name,
+        status: 'needs_approval',
+        content: {
+          pendingId: pending.id,
+          summary: `${input.call.name} requires confirmation.`
+        }
+      },
+      pluginActions: [{
+        type: 'audit.record',
+        action: 'assistant.tool.approval_requested',
+        targetJson: {
+          pendingId: pending.id,
+          tool: input.call.name,
+          scopeId: input.scopeId,
+          actorWid: input.actor.wid
+        }
+      }]
     };
   }
 
-  const results = await executeCommands(input.runtime.executeCommand, input, eligible);
-  return {
-    text: [input.renderedText, executionSummary(results)].join('\n\n'),
-    pluginActions: auditActions
-  };
+  return executeApprovedTool(tool, input.toolContext, input.call, parsed.data);
 }
 
-export function registerAssistantExecutionPromptHandler(runtime: AssistantExecutionRuntime): void {
+export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToolApprovalRuntime): void {
   if (typeof runtime.flowEngine?.registerPromptHandler !== 'function') {
     return;
   }
-  runtime.flowEngine.registerPromptHandler(ASSISTANT_EXECUTION_CONFIRM_PURPOSE, async (lock, activeTransport) => {
+  runtime.flowEngine.registerPromptHandler(ASSISTANT_TOOL_APPROVAL_PURPOSE, async (lock, activeTransport) => {
     const pending = lock.subjectId
-      ? await runtime.ephemeralStore.get<PendingAssistantExecution>(pendingKey(lock.subjectId))
+      ? await runtime.ephemeralStore.get<PendingAssistantToolExecution>(pendingKey(lock.subjectId))
       : undefined;
     if (!pending) {
       return false;
     }
     await runtime.ephemeralStore.delete(pendingKey(pending.id));
     if (lock.selectedOptions.some((option) => option.id === 'cancel')) {
-      await activeTransport.sendText(pending.chatId, 'Assistant command execution cancelled.');
-      return true;
-    }
-    if (!runtime.executeCommand) {
-      await activeTransport.sendText(pending.chatId, 'Command execution is unavailable in this runtime.');
+      await activeTransport.sendText(pending.chatId, 'Assistant tool execution cancelled.');
       return true;
     }
     if (!pending.actorAliases.includes(lock.voterWid)) {
-      await activeTransport.sendText(pending.chatId, 'Assistant command execution was not confirmed by the original requester.');
+      await activeTransport.sendText(pending.chatId, 'Assistant tool execution was not confirmed by the original requester.');
       return true;
     }
-    const results = await executePendingCommands(runtime.executeCommand, pending);
-    await activeTransport.sendText(pending.chatId, executionSummary(results));
+
+    const toolContext = await runtime.createToolContext(pending);
+    const registry = runtime.toolRegistry();
+    const results: AssistantToolResult[] = [];
+    const pluginActions: PluginAction[] = [];
+    for (const call of pending.calls) {
+      const tool = registry.get(call.name);
+      if (!tool) {
+        results.push({
+          id: call.id,
+          name: call.name,
+          status: 'error',
+          content: { error: `Unknown assistant tool: ${call.name}` }
+        });
+        continue;
+      }
+      const parsed = tool.inputSchema.safeParse(call.input);
+      if (!parsed.success) {
+        results.push({
+          id: call.id,
+          name: call.name,
+          status: 'error',
+          content: { error: `Invalid tool input: ${parsed.error.message}` }
+        });
+        continue;
+      }
+      const executed = await executeApprovedTool(tool, toolContext, call, parsed.data);
+      results.push(executed.result);
+      pluginActions.push(...executed.pluginActions);
+    }
+
+    await activeTransport.sendText(pending.chatId, approvalExecutionSummary(results));
+    for (const action of pluginActions) {
+      if (action.type === 'audit.record') {
+        await toolContext.ephemeralStore.set(
+          `assistant-tool-audit:${pending.id}:${randomUUID()}`,
+          action,
+          60
+        ).catch(() => undefined);
+      }
+    }
     return true;
   });
 }
 
-function eligibleCommands(commands: string[]): string[] {
-  return commands.filter((command) => !commandExecutionRejection(command));
+async function executeApprovedTool(
+  tool: AssistantTool,
+  context: AssistantToolContext,
+  call: AssistantToolCall,
+  parsedInput: unknown
+): Promise<{ result: AssistantToolResult; pluginActions: PluginAction[] }> {
+  try {
+    const output = await tool.run(context, parsedInput);
+    const parsedOutput = tool.outputSchema.safeParse(output.content);
+    return {
+      result: {
+        id: call.id,
+        name: call.name,
+        status: parsedOutput.success ? 'ok' : 'error',
+        content: parsedOutput.success
+          ? parsedOutput.data
+          : { error: `Tool returned invalid output: ${parsedOutput.error.message}` }
+      },
+      pluginActions: [
+        ...(output.pluginActions ?? []),
+        {
+          type: 'audit.record',
+          action: 'assistant.tool.executed',
+          targetJson: {
+            tool: call.name
+          },
+          metadataJson: {
+            status: parsedOutput.success ? 'ok' : 'invalid-output'
+          }
+        }
+      ]
+    };
+  } catch (error) {
+    return {
+      result: {
+        id: call.id,
+        name: call.name,
+        status: 'error',
+        content: { error: error instanceof Error ? error.message : String(error) }
+      },
+      pluginActions: [{
+        type: 'audit.record',
+        action: 'assistant.tool.failed',
+        targetJson: {
+          tool: call.name
+        },
+        metadataJson: {
+          error: error instanceof Error ? error.message : String(error)
+        }
+      }]
+    };
+  }
 }
 
-function commandExecutionRejection(command: string): string | undefined {
-  const parsed = parseCommand(command);
-  if (!parsed) {
-    return 'command does not parse';
+async function permissionForTool(
+  context: AssistantToolContext,
+  tool: AssistantTool
+): Promise<{ allowed: boolean; reasons: string[] }> {
+  if (!tool.descriptor.permission) {
+    return { allowed: true, reasons: ['Tool declares no standalone permission.'] };
   }
-  if (parsed.namespace === 'assistant') {
-    return parsed.subcommand === 'status' ? undefined : 'assistant self-configuration and recursive assistant commands are not executable';
-  }
-  if (['pm', 'om', 'so'].includes(parsed.namespace)) {
-    return 'permission, owner, and subowner administration commands are not assistant-executable';
-  }
-  if (parsed.namespace === 'plugin' && (!parsed.subcommand || !EXECUTABLE_PLUGIN_SUBCOMMANDS.has(parsed.subcommand))) {
-    return 'plugin lifecycle, trust, and configuration mutations are not assistant-executable';
-  }
-  return undefined;
+  return context.explainPermission?.({
+    actorWid: context.actor.wid,
+    action: tool.descriptor.permission,
+    scopeId: context.scopeId,
+    ...(tool.descriptor.pluginId ? { pluginId: tool.descriptor.pluginId } : {}),
+    ...(context.groupId ? { groupId: context.groupId } : {})
+  }) ?? {
+    allowed: false,
+    reasons: ['Permission explanation is unavailable.']
+  };
 }
 
-function pendingExecution(input: AssistantExecutionInput, commands: string[]): PendingAssistantExecution {
+async function requiresApproval(
+  input: AssistantToolExecutionInput,
+  tool: AssistantTool,
+  parsedInput: unknown
+): Promise<boolean> {
+  if (tool.requiresApproval) {
+    return tool.requiresApproval(input.toolContext, parsedInput);
+  }
+  if (tool.descriptor.approval === 'always') {
+    return true;
+  }
+  if (tool.descriptor.approval === 'never') {
+    return false;
+  }
+  return input.source === 'mention' ||
+    input.config.requireConfirmation ||
+    tool.descriptor.dangerous ||
+    tool.descriptor.mutation === 'durable';
+}
+
+function pendingToolExecution(input: AssistantToolExecutionInput): PendingAssistantToolExecution {
   return {
     id: randomUUID(),
     plane: input.plane,
     source: input.source,
-    commands,
+    calls: [input.call],
     chatId: input.message.chatId,
-    messageContext: input.message.context,
+    message: input.message,
     actorWid: input.actor.wid,
     actorAliases: input.actor.aliases.length > 0 ? input.actor.aliases : [input.actor.wid],
     scopeId: input.scopeId,
@@ -209,89 +354,34 @@ function pendingExecution(input: AssistantExecutionInput, commands: string[]): P
   };
 }
 
-function confirmationQuestion(commands: string[]): string {
+function confirmationQuestion(calls: AssistantToolCall[]): string {
   return [
-    'Confirm assistant command execution?',
-    ...commands.map((command, index) => `${index + 1}. ${command}`)
+    'Confirm assistant tool execution?',
+    ...calls.map((call, index) => `${index + 1}. ${call.name} ${JSON.stringify(call.input)}`)
   ].join('\n');
 }
 
-async function executeCommands(
-  executeCommand: NonNullable<AssistantExecutionRuntime['executeCommand']>,
-  input: AssistantExecutionInput,
-  commands: string[]
-): Promise<PluginCommandExecutionResult[]> {
-  const results: PluginCommandExecutionResult[] = [];
-  for (const [index, command] of commands.entries()) {
-    results.push(await executeCommand({
-      body: command,
-      message: executionMessage(input.message, command, index),
-      actor: input.actor,
-      scopeId: input.scopeId,
-      dispatchResponse: true
-    }));
-  }
-  return results;
-}
-
-async function executePendingCommands(
-  executeCommand: NonNullable<AssistantExecutionRuntime['executeCommand']>,
-  pending: PendingAssistantExecution
-): Promise<PluginCommandExecutionResult[]> {
-  const results: PluginCommandExecutionResult[] = [];
-  const actor: MessageActor = {
-    wid: pending.actorWid,
-    aliases: pending.actorAliases,
-    fromMe: false
-  };
-  for (const [index, command] of pending.commands.entries()) {
-    results.push(await executeCommand({
-      body: command,
-      message: pendingMessage(pending, command, index),
-      actor,
-      scopeId: pending.scopeId,
-      dispatchResponse: true
-    }));
-  }
-  return results;
-}
-
-function executionMessage(message: NormalizedMessage, command: string, index: number): NormalizedMessage {
-  return {
-    ...message,
-    id: `${message.id}:assistant-execution:${index}`,
-    body: command,
-    type: 'chat',
-    hasMedia: false,
-    links: [],
-    mentionedWids: parseCommand(command)?.mentions ?? []
-  };
-}
-
-function pendingMessage(pending: PendingAssistantExecution, command: string, index: number): NormalizedMessage {
-  return {
-    id: `assistant-execution:${pending.id}:${index}`,
-    chatId: pending.chatId,
-    authorWid: pending.actorWid,
-    senderWid: pending.actorWid,
-    fromMe: false,
-    timestamp: new Date(),
-    type: 'chat',
-    body: command,
-    hasMedia: false,
-    links: [],
-    mentionedWids: parseCommand(command)?.mentions ?? [],
-    context: pending.messageContext
-  };
-}
-
-function executionSummary(results: PluginCommandExecutionResult[]): string {
+function approvalExecutionSummary(results: AssistantToolResult[]): string {
   return [
-    `Assistant executed ${results.length} command${results.length === 1 ? '' : 's'}.`,
-    ...results.map((result) => `- ${result.commandBody}: ${result.handled ? 'handled' : 'not handled'}`)
+    `Assistant executed ${results.length} approved tool${results.length === 1 ? '' : 's'}.`,
+    ...results.map((result) => `- ${result.name}: ${result.status}${toolResultText(result)}`)
   ].join('\n');
+}
+
+function toolResultText(result: AssistantToolResult): string {
+  if (!result.content || typeof result.content !== 'object' || Array.isArray(result.content)) {
+    return '';
+  }
+  const record = result.content as Record<string, unknown>;
+  if (typeof record.responseText === 'string') {
+    return ` - ${record.responseText}`;
+  }
+  if (typeof record.text === 'string') {
+    return ` - ${record.text}`;
+  }
+  return '';
 }
 
 function pendingKey(id: string): string {
-  return `assistant-execution:${id}`;
+  return `assistant-tool-execution:${id}`;
 }

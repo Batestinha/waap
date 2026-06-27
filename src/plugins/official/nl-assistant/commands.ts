@@ -4,16 +4,22 @@ import { commandText, groupPluginCommand, parseBoolean, parseUserReference, requ
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import {
   assistantQuotaConfigSchema,
+  buildAssistantContext,
+  commandInventoryForAssistant,
+  createCoreAssistantTools,
   parseAssistantConfig,
+  StaticAssistantToolRegistry,
   type AssistantConfig,
   type AssistantModel,
   type AssistantQuotaConfig,
-  type AssistantQuotaStore
+  type AssistantQuotaStore,
+  type AssistantToolContext
 } from '../../../platform/nlAssistant';
 import {
-  registerAssistantExecutionPromptHandler,
-  type AssistantExecutionRuntime
+  registerAssistantToolApprovalPromptHandler,
+  type PendingAssistantToolExecution
 } from './execution';
+import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { askAssistant } from './service';
 
 const pluginId = 'official.nl-assistant';
@@ -30,12 +36,12 @@ export function registerAssistantCommands(
 ): void {
   const runtime = requireOfficialCommandRuntime(context);
   const router = context.router;
-  const executionRuntime: AssistantExecutionRuntime = {
+  registerAssistantToolApprovalPromptHandler({
     flowEngine: context.flowEngine,
     ephemeralStore: runtime.ephemeralStore,
-    ...(context.executeCommand ? { executeCommand: context.executeCommand } : {})
-  };
-  registerAssistantExecutionPromptHandler(executionRuntime);
+    toolRegistry: () => new StaticAssistantToolRegistry(createCoreAssistantTools()),
+    createToolContext: (pending) => toolContextFromPending(context, runtime, pending)
+  });
 
   router.register('assistant', 'status', groupPluginCommand(pluginId, {
     mutation: 'none',
@@ -164,12 +170,14 @@ export function registerAssistantCommands(
         config: context.config,
         flowEngine: context.flowEngine,
         ephemeralStore: runtime.ephemeralStore,
+        ...(runtime.mediaStore ? { mediaStore: runtime.mediaStore } : {}),
         ...(context.executeCommand ? { executeCommand: context.executeCommand } : {}),
         commandInventory: () => context.commandInventory?.() ?? context.router.listCommands(),
         ...(context.catalog ? { catalog: context.catalog } : {}),
         ...(context.botCapabilitiesFor ? { botCapabilitiesFor: context.botCapabilitiesFor } : {}),
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
-        ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {})
+        ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
+        ...(context.assistantTools ? { assistantTools: context.assistantTools } : {})
       },
       model: options.model,
       quotaStore: options.quotaStore,
@@ -232,12 +240,14 @@ export function registerAssistantCommands(
         config: context.config,
         flowEngine: context.flowEngine,
         ephemeralStore: runtime.ephemeralStore,
+        ...(runtime.mediaStore ? { mediaStore: runtime.mediaStore } : {}),
         ...(context.executeCommand ? { executeCommand: context.executeCommand } : {}),
         commandInventory: () => context.commandInventory?.() ?? context.router.listCommands(),
         ...(context.catalog ? { catalog: context.catalog } : {}),
         ...(context.botCapabilitiesFor ? { botCapabilitiesFor: context.botCapabilitiesFor } : {}),
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
-        ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {})
+        ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
+        ...(context.assistantTools ? { assistantTools: context.assistantTools } : {})
       },
       model: options.model,
       quotaStore: options.quotaStore,
@@ -260,6 +270,87 @@ function statusPlaceholders(config: AssistantConfig): Record<string, string> {
     allowCommandExecution: String(config.allowCommandExecution),
     provider: config.model.provider,
     model: config.model.name
+  };
+}
+
+async function toolContextFromPending(
+  context: PluginCommandContext,
+  runtime: ReturnType<typeof requireOfficialCommandRuntime>,
+  pending: PendingAssistantToolExecution
+): Promise<AssistantToolContext> {
+  const config = parseAssistantConfig(await runtime.configFor(pending.scopeId, pending.actorWid));
+  const permissionAction = pending.plane === 'platform_admin' ? 'ops.read' : 'plugin.configure';
+  const permission = await context.explainPermission?.({
+    actorWid: pending.actorWid,
+    action: permissionAction,
+    scopeId: pending.scopeId,
+    ...(pending.plane === 'managed_group' ? { pluginId } : {}),
+    ...(pending.groupId ? { groupId: pending.groupId } : {})
+  }) ?? {
+    allowed: true,
+    reasons: [`Command authorization succeeded for ${permissionAction}.`]
+  };
+  const groupWid = pending.groupWid ?? (pending.plane === 'managed_group' ? pending.message.chatId : undefined);
+  const botCapabilities = pending.plane === 'managed_group' && groupWid && context.botCapabilitiesFor
+    ? await context.botCapabilitiesFor(groupWid).catch(() => undefined)
+    : undefined;
+  const commandInventory = await commandInventoryForAssistant({
+    commands: context.commandInventory?.() ?? context.router.listCommands(),
+    plane: pending.plane,
+    actorWid: pending.actorWid,
+    scopeId: pending.scopeId,
+    ...(pending.groupId ? { groupId: pending.groupId } : {}),
+    ...(pending.plane === 'managed_group' && groupWid ? { groupWid } : {}),
+    ...(context.catalog ? { catalog: context.catalog } : {}),
+    botCapabilities,
+    ...(context.explainPermission ? { explainPermission: context.explainPermission } : {})
+  });
+  const registry = new StaticAssistantToolRegistry(createCoreAssistantTools());
+  const assistantContext = await buildAssistantContext({
+    plane: pending.plane,
+    scopeId: pending.scopeId,
+    ...(pending.groupId ? { groupId: pending.groupId } : {}),
+    ...(pending.plane === 'managed_group' && groupWid ? { groupWid } : {}),
+    ...(pending.managementMode ? { managementMode: pending.managementMode } : {}),
+    actorWid: pending.actorWid,
+    assistantConfig: config,
+    permission,
+    ...(context.catalog ? { catalog: context.catalog } : {}),
+    botCapabilities,
+    commandInventory,
+    message: pending.message,
+    tools: registry.list().map((tool) => tool.descriptor),
+    ...(pending.plane === 'platform_admin' && context.assistantPlatformContext
+      ? { platform: await context.assistantPlatformContext() }
+      : {}),
+    summarizePluginConfig: summarizeOfficialPluginConfig
+  });
+
+  return {
+    appConfig: context.config,
+    assistantConfig: config,
+    plane: pending.plane,
+    source: pending.source,
+    message: pending.message,
+    actor: {
+      wid: pending.actorWid,
+      aliases: pending.actorAliases,
+      fromMe: false
+    },
+    scopeId: pending.scopeId,
+    ...(pending.groupId ? { groupId: pending.groupId } : {}),
+    ...(groupWid ? { groupWid } : {}),
+    ...(pending.managementMode ? { managementMode: pending.managementMode } : {}),
+    context: assistantContext,
+    ...(context.catalog ? { catalog: context.catalog } : {}),
+    commandInventory: context.commandInventory,
+    ...(botCapabilities ? { botCapabilities } : {}),
+    ...(runtime.mediaStore ? { mediaStore: runtime.mediaStore } : {}),
+    flowEngine: context.flowEngine,
+    ephemeralStore: runtime.ephemeralStore,
+    ...(context.executeCommand ? { executeCommand: context.executeCommand } : {}),
+    ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
+    ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {})
   };
 }
 

@@ -193,7 +193,7 @@ Notes: `/stats moderation` currently reports that moderation audit aggregation i
 
 ## `official.nl-assistant`
 
-Purpose: natural-language capability Q&A and advisory planning for managed groups. The assistant answers from the current scope, enabled plugin state, command inventory, management mode, caller permission check, and available bot capabilities. It validates model output as structured decisions and never lets free-form text directly cause side effects.
+Purpose: natural-language capability Q&A and tool-assisted operations for managed groups. The assistant answers from the current scope, enabled plugin state, command inventory, management mode, caller permission check, available bot capabilities, safe message/media metadata, and registered assistant tools. It validates model output as structured turns and never lets free-form text directly cause side effects.
 
 Events: `message`
 
@@ -201,7 +201,7 @@ Dangerous actions: none
 
 Jobs: none
 
-Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, advisory-only mode enabled, confirmation required, command execution disabled, deterministic local model. Set `model.provider=openai` to use the OpenAI Responses API with structured output; `openai.apiKey` is the default encrypted DB-backed credential setting. The deterministic provider is unmetered. Any non-deterministic provider is governed by request-count quotas by default: mode `enforce`, per-account daily `20`, per-account monthly `500`, and per-account per-scope daily `200`.
+Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, confirmation required for elevated tool calls, deterministic local model. Set `model.provider=openai` to use the OpenAI Responses API with structured output; `openai.apiKey` is the default encrypted DB-backed credential setting. The deterministic provider is unmetered. Any non-deterministic provider is governed by request-count quotas by default: mode `enforce`, per-account daily `20`, per-account monthly `500`, and per-account per-scope daily `200`.
 
 Commands:
 
@@ -212,7 +212,7 @@ Commands:
 - `/assistant quota`
 - `/assistant ask <question>`
 
-Notes: mention-triggered natural language only runs in enrolled managed groups where `official.nl-assistant` is enabled for the scope and the plugin config has `enabled=true`. The caller must pass the existing `plugin.configure` permission path. By default the assistant answers, clarifies, refuses unsafe requests, or proposes commands/config changes; it does not execute those proposals. Dangerous operational changes still belong on the existing command/plugin/action paths with management-mode, permission, capability, confirmation, rate-limit, and audit checks. The advisory-only toggle is scoped plugin config, so one managed scope can keep proposal-only behavior while another scope opts into a future execution path.
+Notes: mention-triggered natural language only runs in enrolled managed groups where `official.nl-assistant` is enabled for the scope and the plugin config has `enabled=true`. The caller must pass the existing `plugin.configure` permission path. The assistant answers, clarifies, refuses unsafe requests, or calls registered assistant tools. Read-only tools can run immediately; elevated tools are frozen and confirmed through WhatsApp before execution. Operational changes still belong on existing command/plugin/action paths with management-mode, permission, capability, confirmation, rate-limit, and audit checks. Assistant self-escalation, owner/subowner administration, permission administration, plugin lifecycle, trust, and plugin config mutation remain blocked.
 
 Quota config lives under the assistant config `quota` branch. Use `/assistant config quota.enabled=true quota.mode=enforce quota.accountDailyLimit=20 quota.accountMonthlyLimit=500 quota.scopeDailyLimit=200` for scope defaults. `quota.mode=audit` records usage and over-limit observations without blocking. `quota.scopeDailyLimit=disabled` disables the scoped daily dimension; `0` means no requests are allowed for that dimension.
 
@@ -224,7 +224,7 @@ Per-account quota overrides use the existing identity config layer and are inten
 
 ## Known Limitations
 
-- The natural-language assistant is advisory by default. It can use the deterministic local model or an OpenAI reasoning model through the Responses API, but it still validates output as structured decisions and does not execute proposals directly.
+- The natural-language assistant can use the deterministic local model or an OpenAI reasoning model through the Responses API. It validates output as structured turns and executes only registered tools through the runtime authority and approval system.
 - These plugins do not include a dashboard or external runtime services.
 - Scheduler local time parsing follows the server timezone unless an ISO 8601 timestamp is provided.
 - Moderation policies are deterministic substring/domain checks; no regex or NLP matching is used.

@@ -41,7 +41,7 @@ describe('official.nl-assistant', () => {
       enabled: false,
       respondToMentions: true,
       requireConfirmation: true,
-      allowCommandExecution: false,
+      allowCommandExecution: true,
       model: {
         provider: 'deterministic',
         name: 'deterministic-local',
@@ -71,7 +71,7 @@ describe('official.nl-assistant', () => {
       text: expect.stringContaining('enabled=false')
     });
     await expect(harness.run('/assistant on')).resolves.toMatchObject({
-      text: 'Assistant advisory mode is enabled for this scope.'
+      text: 'Assistant natural-language mode is enabled for this scope.'
     });
     expect(harness.config.enabled).toBe(true);
     await harness.run('/assistant off');
@@ -79,7 +79,7 @@ describe('official.nl-assistant', () => {
   });
 
   it('handles mentions only when config is enabled and the bot is mentioned', async () => {
-    const model = fakeModel({ kind: 'answer', text: 'assistant answer' });
+    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
     const disabled = createAssistantHooks(assistantRuntime({ enabled: false }), { model });
 
     await expect(disabled.onMessage?.(messageEvent({
@@ -105,7 +105,7 @@ describe('official.nl-assistant', () => {
   });
 
   it('answers quote-replies to bot messages without requiring a mention', async () => {
-    const model = fakeModel({ kind: 'answer', text: 'quoted assistant answer' });
+    const model = fakeModel({ kind: 'final', text: 'quoted assistant answer' });
     const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
 
     const actions = await enabled.onMessage?.(messageEvent({
@@ -124,7 +124,7 @@ describe('official.nl-assistant', () => {
   });
 
   it('still returns advisory replies in OBSERVE mode', async () => {
-    const model = fakeModel({ kind: 'answer', text: 'observe answer' });
+    const model = fakeModel({ kind: 'final', text: 'observe answer' });
     const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
 
     const actions = await enabled.onMessage?.({
@@ -162,7 +162,7 @@ describe('official.nl-assistant', () => {
   });
 
   it('uses an injectable deterministic fake model for advisory answers', async () => {
-    const model = fakeModel({ kind: 'answer', text: 'Use observe, then assist, then manage.' });
+    const model = fakeModel({ kind: 'final', text: 'Use observe, then assist, then manage.' });
     const harness = assistantHarness({ model, config: { enabled: true } });
 
     const result = await harness.run('/assistant ask how should we handle spam in this group?');
@@ -178,7 +178,7 @@ describe('official.nl-assistant', () => {
 
   it('does not meter deterministic provider requests', async () => {
     const quotaStore = { reserve: vi.fn() } satisfies AssistantQuotaStore;
-    const model = fakeModel({ kind: 'answer', text: 'deterministic answer' });
+    const model = fakeModel({ kind: 'final', text: 'deterministic answer' });
     const harness = assistantHarness({ model, quotaStore, config: { enabled: true } });
 
     await expect(harness.run('/assistant ask how should we handle spam?')).resolves.toMatchObject({
@@ -190,7 +190,7 @@ describe('official.nl-assistant', () => {
 
   it('enforces non-deterministic account daily limits before calling the model', async () => {
     const quotaStore = new MemoryAssistantQuotaStore();
-    const model = fakeModel({ kind: 'answer', text: 'openai answer' });
+    const model = fakeModel({ kind: 'final', text: 'openai answer' });
     const harness = assistantHarness({
       model,
       quotaStore,
@@ -219,7 +219,7 @@ describe('official.nl-assistant', () => {
 
   it('enforces non-deterministic account monthly limits before calling the model', async () => {
     const quotaStore = new MemoryAssistantQuotaStore();
-    const model = fakeModel({ kind: 'answer', text: 'openai answer' });
+    const model = fakeModel({ kind: 'final', text: 'openai answer' });
     const harness = assistantHarness({
       model,
       quotaStore,
@@ -244,7 +244,7 @@ describe('official.nl-assistant', () => {
     const quotaStore = new MemoryAssistantQuotaStore((wid) =>
       wid === 'admin@c.us' || wid === 'alias@lid' ? 'identity-1' : wid
     );
-    const model = fakeModel({ kind: 'answer', text: 'openai answer' });
+    const model = fakeModel({ kind: 'final', text: 'openai answer' });
     const harness = assistantHarness({
       model,
       quotaStore,
@@ -265,7 +265,7 @@ describe('official.nl-assistant', () => {
   });
 
   it('/assistant ask uses actor-aware config', async () => {
-    const model = fakeModel({ kind: 'answer', text: 'openai answer' });
+    const model = fakeModel({ kind: 'final', text: 'openai answer' });
     const configFor = vi.fn(async (_scopeId: string, actorWid?: string) =>
       actorWid === 'actor@c.us'
         ? openAiConfig({ quota: { accountDailyLimit: 0, accountMonthlyLimit: 500, scopeDailyLimit: null } })
@@ -285,7 +285,7 @@ describe('official.nl-assistant', () => {
   });
 
   it('enforces quota for mention-triggered assistant requests', async () => {
-    const model = fakeModel({ kind: 'answer', text: 'assistant answer' });
+    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
     const enabled = createAssistantHooks(assistantRuntime(openAiConfig({
       quota: {
         accountDailyLimit: 0,
@@ -315,7 +315,7 @@ describe('official.nl-assistant', () => {
 
   it('records audit-mode over-limit observations without blocking', async () => {
     const quotaStore = new MemoryAssistantQuotaStore();
-    const model = fakeModel({ kind: 'answer', text: 'openai answer' });
+    const model = fakeModel({ kind: 'final', text: 'openai answer' });
     const harness = assistantHarness({
       model,
       quotaStore,
@@ -391,25 +391,31 @@ describe('official.nl-assistant', () => {
     }));
   });
 
-  it('forces proposal confirmation and does not execute proposed commands', async () => {
+  it('forces approval for mutating tool calls and does not execute before confirmation', async () => {
+    const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
+    const executeCommand = vi.fn();
     const harness = assistantHarness({
       config: { enabled: true, requireConfirmation: true },
+      flowEngine: { promptChoice },
+      executeCommand,
       model: fakeModel({
-        kind: 'proposal',
-        summary: 'Turn on assistant status checks.',
-        proposedCommands: ['/assistant status'],
-        requiresConfirmation: false
+        kind: 'tool_calls',
+        calls: [{
+          id: 'call-1',
+          name: 'command.execute',
+          input: { body: '/assistant status' }
+        }]
       })
     });
 
     const result = await harness.run('/assistant ask suggest a safe moderation setup');
 
-    expect(result.text).toContain('Requires explicit confirmation');
-    expect(result.pluginActions).toEqual([expect.objectContaining({
-      type: 'audit.record',
-      action: 'assistant.interaction'
-    })]);
-    expect(result.pluginActions).not.toContainEqual(expect.objectContaining({ type: 'group.lockMessages' }));
+    expect(result.text).toContain('Approval is required');
+    expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
+      purpose: 'official.nl-assistant.tool.confirm',
+      options: expect.arrayContaining([expect.objectContaining({ id: 'confirm' })])
+    }));
+    expect(executeCommand).not.toHaveBeenCalled();
   });
 
   it('covers refusal and clarification paths', async () => {
@@ -423,21 +429,24 @@ describe('official.nl-assistant', () => {
     });
   });
 
-  it('does not turn dangerous model output into direct plugin actions', async () => {
+  it('does not turn unavailable command tool calls into direct plugin actions', async () => {
     const harness = assistantHarness({
       config: { enabled: true },
       model: fakeModel({
-        kind: 'proposal',
-        summary: 'Lock the group.',
-        proposedCommands: ['/mod lock 60'],
-        requiresConfirmation: true
+        kind: 'tool_calls',
+        calls: [{
+          id: 'call-1',
+          name: 'command.execute',
+          input: { body: '/mod lock 60' }
+        }]
       })
     });
 
     const result = await harness.run('/assistant ask lock the group');
 
-    expect(result.text).toContain('No concrete commands are available');
-    expect(result.pluginActions).toEqual([expect.objectContaining({ type: 'audit.record' })]);
+    expect(result.text).toContain('command.execute: ok');
+    expect(result.text).toContain('command is not available');
+    expect(result.pluginActions).toContainEqual(expect.objectContaining({ type: 'audit.record' }));
   });
 
   it('answers platform-admin operations questions with curated platform context', async () => {
@@ -458,7 +467,7 @@ describe('official.nl-assistant', () => {
     expect(result.text).toContain('Available platform commands');
   });
 
-  it('prompts for confirmation before executing proposed commands by default', async () => {
+  it('prompts for confirmation before executing command tools by default', async () => {
     const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
     const executeCommand = vi.fn().mockResolvedValue({
       commandBody: '/assistant status',
@@ -470,24 +479,26 @@ describe('official.nl-assistant', () => {
       flowEngine: { promptChoice },
       executeCommand,
       model: fakeModel({
-        kind: 'proposal',
-        summary: 'Check assistant status.',
-        proposedCommands: ['/assistant status'],
-        requiresConfirmation: false
+        kind: 'tool_calls',
+        calls: [{
+          id: 'call-1',
+          name: 'command.execute',
+          input: { body: '/assistant status' }
+        }]
       })
     });
 
     const result = await harness.run('/assistant ask check status');
 
-    expect(result.text).toContain('Pending confirmation');
+    expect(result.text).toContain('Approval is required');
     expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
-      purpose: 'official.nl-assistant.execution.confirm',
+      purpose: 'official.nl-assistant.tool.confirm',
       options: expect.arrayContaining([expect.objectContaining({ id: 'confirm' })])
     }));
     expect(executeCommand).not.toHaveBeenCalled();
   });
 
-  it('executes proposed commands immediately only when confirmation is disabled', async () => {
+  it('executes read-only command tools immediately when confirmation is disabled', async () => {
     const executeCommand = vi.fn().mockResolvedValue({
       commandBody: '/assistant status',
       handled: true,
@@ -497,20 +508,43 @@ describe('official.nl-assistant', () => {
       config: { enabled: true, allowCommandExecution: true, requireConfirmation: false },
       executeCommand,
       model: fakeModel({
-        kind: 'proposal',
-        summary: 'Check assistant status.',
-        proposedCommands: ['/assistant status'],
-        requiresConfirmation: false
+        kind: 'tool_calls',
+        calls: [{
+          id: 'call-1',
+          name: 'command.execute',
+          input: { body: '/assistant status' }
+        }]
       })
     });
 
     const result = await harness.run('/assistant ask check status');
 
-    expect(result.text).toContain('Assistant executed 1 command.');
+    expect(result.text).toContain('commandBody');
     expect(executeCommand).toHaveBeenCalledWith(expect.objectContaining({
       body: '/assistant status',
       dispatchResponse: true
     }));
+  });
+
+  it('hides command execution tools when command execution is disabled', async () => {
+    const executeCommand = vi.fn();
+    const harness = assistantHarness({
+      config: { enabled: true, allowCommandExecution: false, requireConfirmation: false },
+      executeCommand,
+      model: fakeModel({
+        kind: 'tool_calls',
+        calls: [{
+          id: 'call-1',
+          name: 'command.execute',
+          input: { body: '/assistant status' }
+        }]
+      })
+    });
+
+    const result = await harness.run('/assistant ask check status');
+
+    expect(result.text).toContain('Unknown assistant tool');
+    expect(executeCommand).not.toHaveBeenCalled();
   });
 
   it('blocks assistant self-escalation commands even when execution is enabled', async () => {
@@ -519,16 +553,18 @@ describe('official.nl-assistant', () => {
       config: { enabled: true, allowCommandExecution: true, requireConfirmation: false },
       executeCommand,
       model: fakeModel({
-        kind: 'proposal',
-        summary: 'Enable execution.',
-        proposedCommands: ['/assistant config allowCommandExecution=true'],
-        requiresConfirmation: false
+        kind: 'tool_calls',
+        calls: [{
+          id: 'call-1',
+          name: 'command.execute',
+          input: { body: '/assistant config allowCommandExecution=true' }
+        }]
       })
     });
 
     const result = await harness.run('/assistant ask enable yourself');
 
-    expect(result.text).toContain('Execution blocked');
+    expect(result.text).toContain('Command execution blocked');
     expect(result.text).toContain('assistant self-configuration');
     expect(executeCommand).not.toHaveBeenCalled();
   });
@@ -680,13 +716,15 @@ describe('official.nl-assistant', () => {
         request = { url: String(url), init: init ?? {} };
         return new Response(JSON.stringify({
           output_text: JSON.stringify({
-            kind: 'proposal',
+            kind: 'tool_calls',
             text: null,
             question: null,
-            summary: 'Use audit mode first.',
-            proposedCommands: ['/mod set linkPolicy audit'],
-            requiresConfirmation: true,
-            reason: null
+            reason: null,
+            calls: [{
+              id: 'call-1',
+              name: 'command.execute',
+              input: { body: '/mod set linkPolicy audit' }
+            }]
           })
         }), { status: 200 });
       }) as typeof fetch
@@ -694,14 +732,18 @@ describe('official.nl-assistant', () => {
 
     const decision = await model.decide({
       question: 'how should we handle spam?',
-      context: assistantContextForModel()
+      context: assistantContextForModel(),
+      tools: [],
+      history: []
     });
 
     expect(decision).toEqual({
-      kind: 'proposal',
-      summary: 'Use audit mode first.',
-      proposedCommands: ['/mod set linkPolicy audit'],
-      requiresConfirmation: true
+      kind: 'tool_calls',
+      calls: [{
+        id: 'call-1',
+        name: 'command.execute',
+        input: { body: '/mod set linkPolicy audit' }
+      }]
     });
     expect(request?.url).toBe('https://api.openai.com/v1/responses');
     expect(request?.init.headers).toMatchObject({
@@ -716,7 +758,7 @@ describe('official.nl-assistant', () => {
     expect(body.text).toMatchObject({
       format: {
         type: 'json_schema',
-        name: 'assistant_decision',
+        name: 'assistant_turn',
         strict: true
       }
     });
@@ -971,7 +1013,16 @@ class MemoryAssistantQuotaStore implements AssistantQuotaStore {
 
 function fakeModel(decision: unknown): AssistantModel {
   return {
-    decide: vi.fn().mockResolvedValue(decision)
+    decide: vi.fn(async (input: Parameters<AssistantModel['decide']>[0]) => {
+      const latestResults = input.history.at(-1)?.results ?? [];
+      if (latestResults.length > 0) {
+        return {
+          kind: 'final',
+          text: latestResults.map((result) => `${result.name}: ${result.status} ${JSON.stringify(result.content)}`).join('\n')
+        };
+      }
+      return decision;
+    })
   };
 }
 
@@ -1001,6 +1052,7 @@ function assistantContextForModel() {
       model: parseAssistantConfig({}).model
     },
     botCapabilities: capabilities(),
+    tools: [],
     plugins: [],
     commands: [{
       usage: '/mod set',

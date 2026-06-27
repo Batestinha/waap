@@ -13,7 +13,7 @@ export const assistantConfigSchema = z.object({
   enabled: z.boolean().default(false),
   respondToMentions: z.boolean().default(true),
   requireConfirmation: z.boolean().default(true),
-  allowCommandExecution: z.boolean().default(false),
+  allowCommandExecution: z.boolean().default(true),
   model: z.object({
     provider: z.enum(['deterministic', 'openai']).default('deterministic'),
     name: z.string().min(1).max(120).default('deterministic-local'),

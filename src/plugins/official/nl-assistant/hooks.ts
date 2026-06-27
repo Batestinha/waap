@@ -82,17 +82,21 @@ export function createAssistantHooks(
           config: context.config,
           ...(context.flowEngine ? { flowEngine: context.flowEngine } : {}),
           ephemeralStore: context.ephemeralStore,
+          ...(context.mediaStore ? { mediaStore: context.mediaStore } : {}),
           ...(context.executeCommand ? { executeCommand: context.executeCommand } : {}),
           ...(context.commandInventory ? { commandInventory: context.commandInventory } : {}),
           ...(context.catalog ? { catalog: context.catalog } : {}),
           ...(context.botCapabilitiesFor ? { botCapabilitiesFor: context.botCapabilitiesFor } : {}),
           ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
-          ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {})
+          ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
+          ...(context.assistantTools ? { assistantTools: context.assistantTools } : {})
         },
-        model: options.model,
-        quotaStore: options.quotaStore,
-        now: options.now?.() ?? event.receivedAt
-      });
+      model: options.model,
+      quotaStore: options.quotaStore,
+      now: options.now?.() ?? event.receivedAt,
+      ...(event.botWid ? { botWid: event.botWid } : {}),
+      ...(event.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: event.isQuoteReplyToBot } : {})
+    });
 
       const actions: PluginAction[] = [
         ...result.pluginActions,

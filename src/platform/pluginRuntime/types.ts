@@ -15,7 +15,7 @@ import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from './runtime/pluginMediaStore';
 import type { PluginDatabaseRegistry } from './runtime/pluginDatabase';
-import type { AssistantPlatformContext } from '../nlAssistant';
+import type { AssistantPlatformContext, AssistantTool } from '../nlAssistant';
 import type {
   PluginIdentityConfigMutationResult,
   PluginPermissionExplanation,
@@ -106,6 +106,7 @@ export interface PluginCommandContext {
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
   commandInventory?(): ReturnType<CommandRouter['listCommands']>;
   assistantPlatformContext?(): Promise<AssistantPlatformContext>;
+  assistantTools?: AssistantTool[] | undefined;
 }
 
 export interface DoasPollPublishInput {
@@ -133,6 +134,7 @@ export interface BotPlugin {
   manifest: PluginManifest;
   registerCommands?(context: PluginCommandContext): void;
   registerHooks?(context: PluginRuntimeContext): PluginRuntimeHooks | void;
+  registerAssistantTools?(context: PluginCommandContext): AssistantTool[] | void;
   lifecycle?: PluginLifecycleHooks | undefined;
 }
 

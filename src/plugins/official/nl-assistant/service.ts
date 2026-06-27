@@ -6,30 +6,36 @@ import {
   buildAssistantContext,
   checkAssistantQuota,
   commandInventoryForAssistant,
+  createCoreAssistantTools,
   createAssistantModelFromSettings,
   runAssistant,
+  StaticAssistantToolRegistry,
   type AssistantConfig,
   type AssistantInteractionSource,
   type AssistantModel,
   type AssistantPlane,
   type AssistantPlatformContext,
-  type AssistantQuotaStore
+  type AssistantQuotaStore,
+  type AssistantTool,
+  type AssistantToolContext
 } from '../../../platform/nlAssistant';
 import type { AppConfig } from '../../../platform/config/runtimeConfig';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runtime/pluginEphemeralStore';
+import type { PluginMediaStore } from '../../../platform/pluginRuntime/runtime/pluginMediaStore';
 import type { PluginRuntimeCatalog, PluginPermissionExplanation } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { GroupCapabilities, NormalizedMessage } from '../../../platform/transport/transportTypes';
 import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginActions } from './auditAdapter';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
-import { resolveAssistantExecution } from './execution';
+import { executeAssistantToolCall } from './execution';
 
 const pluginId = 'official.nl-assistant';
 
 export interface AssistantConversationRuntime {
   config: AppConfig;
   ephemeralStore: PluginEphemeralStore;
+  mediaStore?: PluginMediaStore | undefined;
   flowEngine?: FlowEngine | undefined;
   executeCommand?: ((input: PluginCommandExecutionInput) => Promise<PluginCommandExecutionResult>) | undefined;
   commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
@@ -43,6 +49,7 @@ export interface AssistantConversationRuntime {
     groupId?: string | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
+  assistantTools?: AssistantTool[] | undefined;
 }
 
 export interface AssistantConversationInput {
@@ -60,6 +67,8 @@ export interface AssistantConversationInput {
   model?: AssistantModel | undefined;
   quotaStore?: AssistantQuotaStore | undefined;
   now?: Date | undefined;
+  botWid?: string | undefined;
+  isQuoteReplyToBot?: boolean | undefined;
 }
 
 export interface AssistantConversationResult {
@@ -94,6 +103,13 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     botCapabilities,
     ...(input.runtime.explainPermission ? { explainPermission: input.runtime.explainPermission } : {})
   });
+  const toolRegistry = new StaticAssistantToolRegistry([
+    ...createCoreAssistantTools().filter((tool) =>
+      input.config.allowCommandExecution || tool.descriptor.name !== 'command.execute'
+    ),
+    ...(input.runtime.assistantTools ?? [])
+  ]);
+  const tools = toolRegistry.list().map((tool) => tool.descriptor);
   const assistantContext = await buildAssistantContext({
     plane: input.plane,
     scopeId: input.scopeId,
@@ -106,6 +122,10 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     ...(input.runtime.catalog ? { catalog: input.runtime.catalog } : {}),
     botCapabilities,
     commandInventory,
+    message: input.message,
+    ...(input.botWid ? { botWid: input.botWid } : {}),
+    ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
+    tools,
     ...(input.plane === 'platform_admin' && input.runtime.assistantPlatformContext
       ? { platform: await input.runtime.assistantPlatformContext() }
       : {}),
@@ -128,42 +148,71 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     };
   }
 
-  const result = await runAssistant({
-    question: input.question,
-    context: assistantContext,
-    config: input.config,
-    model
-  });
-  const execution = await resolveAssistantExecution({
-    decision: result.decision,
-    renderedText: result.text,
-    config: input.config,
+  const toolContext: AssistantToolContext = {
+    appConfig: input.runtime.config,
+    assistantConfig: input.config,
     plane: input.plane,
     source: input.source,
     message: input.message,
     actor: input.actor,
     scopeId: input.scopeId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
-    ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+    ...(groupWid ? { groupWid } : {}),
     ...(input.managementMode ? { managementMode: input.managementMode } : {}),
-    runtime: {
-      ephemeralStore: input.runtime.ephemeralStore,
-      ...(input.runtime.flowEngine ? { flowEngine: input.runtime.flowEngine } : {}),
-      ...(input.runtime.executeCommand ? { executeCommand: input.runtime.executeCommand } : {})
+    context: assistantContext,
+    ...(input.runtime.catalog ? { catalog: input.runtime.catalog } : {}),
+    commandInventory: input.runtime.commandInventory,
+    ...(botCapabilities ? { botCapabilities } : {}),
+    ...(input.runtime.mediaStore ? { mediaStore: input.runtime.mediaStore } : {}),
+    ...(input.runtime.flowEngine ? { flowEngine: input.runtime.flowEngine } : {}),
+    ephemeralStore: input.runtime.ephemeralStore,
+    ...(input.runtime.executeCommand ? { executeCommand: input.runtime.executeCommand } : {}),
+    ...(input.runtime.explainPermission ? { explainPermission: input.runtime.explainPermission } : {}),
+    ...(input.runtime.assistantPlatformContext ? { assistantPlatformContext: input.runtime.assistantPlatformContext } : {})
+  };
+  const toolPluginActions: PluginAction[] = [];
+  const result = await runAssistant({
+    question: input.question,
+    context: assistantContext,
+    config: input.config,
+    tools,
+    model,
+    executeTool: async (call) => {
+      const executed = await executeAssistantToolCall({
+        call,
+        config: input.config,
+        plane: input.plane,
+        source: input.source,
+        message: input.message,
+        actor: input.actor,
+        scopeId: input.scopeId,
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        ...(groupWid ? { groupWid } : {}),
+        ...(input.managementMode ? { managementMode: input.managementMode } : {}),
+        toolContext,
+        runtime: {
+          ephemeralStore: input.runtime.ephemeralStore,
+          toolRegistry,
+          ...(input.runtime.flowEngine ? { flowEngine: input.runtime.flowEngine } : {})
+        }
+      });
+      toolPluginActions.push(...executed.pluginActions);
+      return executed.result;
     }
   });
   return {
-    text: execution.text,
+    text: result.text,
     pluginActions: [
       ...(quota.kind === 'allowed' ? assistantAuditRecordsToPluginActions(quota.auditRecords) : []),
       assistantAuditRecordToPluginAction(assistantInteractionAuditRecord({
         source: input.source,
-        decisionKind: result.decision.kind,
+        decisionKind: result.kind,
         question: input.question,
         config: input.config,
-        proposedCommandCount: result.decision.kind === 'proposal' ? result.decision.proposedCommands.length : 0
+        proposedCommandCount: result.history.reduce((count, entry) =>
+          count + (entry.turn.kind === 'tool_calls' ? entry.turn.calls.length : 0), 0)
       })),
-      ...execution.pluginActions
+      ...toolPluginActions
     ]
   };
 }
