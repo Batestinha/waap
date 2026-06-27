@@ -97,7 +97,8 @@ export const eventsConfigSchema = z.object({
   announcementGroupWid: z.string().trim().optional().default(''),
   calendar: z.object({
     enabled: z.boolean().default(true),
-    directory: z.string().trim().min(1).default('calendar')
+    directory: z.string().trim().min(1).default('calendar'),
+    subscriptionToken: z.string().trim().default('')
   }).strict().default({}),
   cleanup: z.object({
     retryDelaysMinutes: z.array(z.number().int().positive().max(24 * 60 * 30)).max(12).default([15, 60, 360, 1440]),

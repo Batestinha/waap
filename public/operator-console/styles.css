@@ -97,6 +97,70 @@ button:disabled {
   min-height: 20px;
 }
 
+.events-settings-surface {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.events-calendar-tools,
+.events-profile-toolbar,
+.events-profile-header,
+.events-subtable-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.events-calendar-tools {
+  display: grid;
+  grid-template-columns: minmax(180px, .8fr) minmax(240px, 1.4fr) auto;
+  align-items: end;
+}
+
+.events-profile-list,
+.events-profile {
+  display: grid;
+  gap: 12px;
+}
+
+.events-profile {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  background: var(--panel-2);
+}
+
+.events-profile h4,
+.events-profile h3,
+.events-calendar-tools h3,
+.events-profile-toolbar h3 {
+  margin: 0;
+}
+
+.events-profile-grid,
+.events-subrow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.events-subtable {
+  display: grid;
+  gap: 8px;
+}
+
+.events-subrow {
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
 .danger-text {
   color: var(--danger);
 }
@@ -1607,6 +1671,19 @@ pre {
 
   .control-field {
     grid-template-columns: 1fr;
+  }
+
+  .events-calendar-tools,
+  .events-profile-grid,
+  .events-subrow {
+    grid-template-columns: 1fr;
+  }
+
+  .events-profile-header,
+  .events-profile-toolbar,
+  .events-subtable-head {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .account-table-toolbar {

@@ -59,7 +59,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       request.url === '/api/v1/auth/session' ||
       request.url === '/api/v1/operator-console/manifest' ||
       request.url === '/api/settings' ||
-      request.url === '/api/v1/health'
+      request.url === '/api/v1/health' ||
+      isEventsCalendarSubscriptionRequest(request.url)
     ) {
       return;
     }
@@ -156,6 +157,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
 
   return server;
+}
+
+function isEventsCalendarSubscriptionRequest(url: string): boolean {
+  return /^\/api\/v1\/plugins\/official\.events\/calendar\/[^/?]+\.ics(?:\?|$)/.test(url);
 }
 
 async function selectedLifecycleEnvFile(profiles: OperatorConsoleProfileService, body: unknown): Promise<string> {

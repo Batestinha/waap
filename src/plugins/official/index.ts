@@ -61,7 +61,13 @@ export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = OFFICIAL_PLUGIN_CONTROLS.filter(
   !OFFICIAL_CATALOG_PLUGIN_CONTROLS.some((catalogControl) => catalogControl.id === control.id)
 );
 
-export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [];
+export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [
+  {
+    pluginId: 'official.events',
+    path: 'calendar.subscriptionToken',
+    reason: 'Calendar subscription tokens are generated and rotated through the scoped calendar endpoint.'
+  }
+];
 
 export {
   climbingGuideControls,

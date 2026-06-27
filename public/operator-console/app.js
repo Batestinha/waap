@@ -1247,18 +1247,18 @@ function controlInput(entry) {
       <label>New value<input name="${name}" type="number" min="${escapeAttr(descriptor.schema.min ?? '')}" max="${escapeAttr(descriptor.schema.max ?? '')}" value="${escapeAttr(value ?? '')}"></label>
     `;
   }
-  if (descriptor.schema.type === 'array') {
-    const text = Array.isArray(value) ? value.join(', ') : '';
-    return `
-      ${currentValueField(descriptor, text)}
-      <label>New value<input name="${name}" value="${escapeAttr(text)}" placeholder="comma-separated values"></label>
-    `;
-  }
   if (descriptor.schema.type === 'object' || widget === 'json') {
     const text = formatControlValue(value);
     return `
       ${currentValueField(descriptor, text, true)}
       <label>New value<textarea name="${name}" rows="6">${escapeHtml(text)}</textarea></label>
+    `;
+  }
+  if (descriptor.schema.type === 'array') {
+    const text = Array.isArray(value) ? value.join(', ') : '';
+    return `
+      ${currentValueField(descriptor, text)}
+      <label>New value<input name="${name}" value="${escapeAttr(text)}" placeholder="comma-separated values"></label>
     `;
   }
   return `
@@ -1498,11 +1498,11 @@ function readControlInputValue(descriptor, form, data) {
   const input = form.elements.value;
   if (descriptor?.schema?.type === 'boolean') return Boolean(input?.checked);
   if (descriptor?.schema?.type === 'number') return Number(data.get('value'));
-  if (descriptor?.schema?.type === 'array') {
-    return String(data.get('value') || '').split(',').map((entry) => entry.trim()).filter(Boolean);
-  }
   if (descriptor?.schema?.type === 'object' || descriptor?.ui?.widget === 'json') {
     return String(data.get('value') || '');
+  }
+  if (descriptor?.schema?.type === 'array') {
+    return String(data.get('value') || '').split(',').map((entry) => entry.trim()).filter(Boolean);
   }
   return data.get('value') || '';
 }
@@ -1869,6 +1869,9 @@ async function renderPluginManagementDetail(data, scopes, pluginId) {
   const instance = (data.instances || []).find((candidate) =>
     candidate.pluginId === pluginId && candidate.scopeId === selectedScopeId
   );
+  const eventsCalendar = pluginId === 'official.events' && selectedScopeId
+    ? await api(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(selectedScopeId)}`).catch((error) => ({ error: error.message }))
+    : null;
   const name = pluginDisplayName(plugin || detail?.plugin);
   nodes.title.textContent = name;
   nodes.subtitle.textContent = plugin ? `Installed plugin management for ${plugin.pluginId}.` : `Plugin ${pluginId} is not installed.`;
@@ -1877,6 +1880,7 @@ async function renderPluginManagementDetail(data, scopes, pluginId) {
     ${panel('Scopes', pluginScopeManagement(plugin, data, scopes, detail))}
     ${panel('Settings', `
       ${pluginSettingsScopePicker(scopes, selectedScopeId)}
+      ${renderOfficialEventsSettings(pluginId, selectedScopeId, instance?.configJson, eventsCalendar)}
       ${scopedControls.length
         ? controlSection(scopedControls, { scopeId: selectedScopeId })
         : pluginSettingsJsonForm(pluginId, selectedScopeId, instance?.configJson)}
@@ -1889,8 +1893,328 @@ async function renderPluginManagementDetail(data, scopes, pluginId) {
     void renderPluginManagement();
   });
   wirePluginStore(data, scopes);
+  wireOfficialEventsSettings();
   wireControlForms();
   wirePluginSettingsJsonForm();
+}
+
+function renderOfficialEventsSettings(pluginId, scopeId, configJson, calendar) {
+  if (pluginId !== 'official.events' || !scopeId) return '';
+  const config = normalizeRecord(configJson);
+  const profiles = Array.isArray(config.eventProfiles) ? config.eventProfiles : [];
+  return `
+    <section class="events-settings-surface" data-events-settings data-scope-id="${escapeAttr(scopeId)}">
+      <div class="events-calendar-tools">
+        <div>
+          <h3>Calendar Subscription</h3>
+          <p class="muted">Tokenized scoped .ics feed for closed events.</p>
+        </div>
+        <label class="span-2">Subscription URL
+          <input readonly data-events-calendar-url value="${escapeAttr(calendar?.url || '')}" placeholder="${calendar?.error ? escapeAttr(calendar.error) : 'Generate a token to create a subscription URL'}">
+        </label>
+        <div class="actions">
+          <button type="button" data-events-calendar-rotate>${calendar?.tokenConfigured ? 'Rotate Token' : 'Generate Token'}</button>
+        </div>
+      </div>
+      <div class="events-profile-toolbar">
+        <div>
+          <h3>Event Profiles</h3>
+          <p class="muted">Profiles define prompts, poll text, attendee options, calendar data, and lifecycle offsets.</p>
+        </div>
+        <button type="button" data-events-profile-add>Add Profile</button>
+      </div>
+      <div class="events-profile-list">
+        ${profiles.length ? profiles.map((profile, index) => renderEventsProfile(profile, index)).join('') : '<p class="muted">No profiles configured.</p>'}
+      </div>
+      <div class="control-validation danger-text span-all" aria-live="polite"></div>
+      <span class="control-save-status muted span-all" aria-live="polite">Auto-save on blur/change</span>
+    </section>
+  `;
+}
+
+function renderEventsProfile(profile, index) {
+  const normalized = normalizeEventsProfile(profile);
+  return `
+    <section class="events-profile" data-events-profile data-profile-index="${index}">
+      <div class="events-profile-header">
+        <div>
+          <h4>${escapeHtml(normalized.label || normalized.id || `Profile ${index + 1}`)}</h4>
+          <p class="muted">${escapeHtml(normalized.id || 'new-profile')}</p>
+        </div>
+        <button type="button" class="danger" data-events-profile-remove>Remove</button>
+      </div>
+      <div class="events-profile-grid">
+        <label>ID<input data-events-profile-field="id" value="${escapeAttr(normalized.id)}"></label>
+        <label>Label<input data-events-profile-field="label" value="${escapeAttr(normalized.label)}"></label>
+        <label>Permission<input data-events-profile-field="permission" value="${escapeAttr(normalized.permission || '')}" placeholder="events.create.profile"></label>
+        <label>Start time key<input data-events-profile-field="startsAtQuestionKey" value="${escapeAttr(normalized.startsAtQuestionKey)}"></label>
+        <label class="span-2">Poll title template<input data-events-profile-field="poll.titleTemplate" value="${escapeAttr(normalized.poll.titleTemplate)}"></label>
+        <label class="check"><input type="checkbox" data-events-profile-field="poll.allowMultipleAnswers" ${normalized.poll.allowMultipleAnswers ? 'checked' : ''}>Multiple answers</label>
+        <label>Close hours before<input type="number" min="0" data-events-profile-field="poll.closeOffsetHoursBeforeStart" value="${escapeAttr(normalized.poll.closeOffsetHoursBeforeStart)}"></label>
+        <label class="span-2">Group title template<input data-events-profile-field="group.titleTemplate" value="${escapeAttr(normalized.group.titleTemplate)}"></label>
+        <label>Cleanup hours after<input type="number" min="0" data-events-profile-field="group.cleanupOffsetHoursAfterStart" value="${escapeAttr(normalized.group.cleanupOffsetHoursAfterStart)}"></label>
+        <label>Calendar duration minutes<input type="number" min="1" data-events-profile-field="calendar.durationMinutes" value="${escapeAttr(normalized.calendar.durationMinutes)}"></label>
+        <label>Calendar location key<input data-events-profile-field="calendar.locationQuestionKey" value="${escapeAttr(normalized.calendar.locationQuestionKey || '')}"></label>
+        <label class="span-2">Calendar description template<input data-events-profile-field="calendar.descriptionTemplate" value="${escapeAttr(normalized.calendar.descriptionTemplate || '')}"></label>
+      </div>
+      <div class="events-subtable" data-events-questions>
+        <div class="events-subtable-head">
+          <b>Questions</b>
+          <button type="button" data-events-question-add>Add Question</button>
+        </div>
+        ${normalized.questions.map((question, questionIndex) => renderEventsQuestion(question, questionIndex)).join('')}
+      </div>
+      <div class="events-subtable" data-events-options>
+        <div class="events-subtable-head">
+          <b>Poll Options</b>
+          <button type="button" data-events-option-add>Add Option</button>
+        </div>
+        ${normalized.poll.options.map((option, optionIndex) => renderEventsOption(option, optionIndex)).join('')}
+      </div>
+    </section>
+  `;
+}
+
+function renderEventsQuestion(question, index) {
+  return `
+    <div class="events-subrow" data-events-question data-question-index="${index}">
+      <label>Key<input data-events-question-field="key" value="${escapeAttr(question.key || '')}"></label>
+      <label>Prompt<input data-events-question-field="prompt" value="${escapeAttr(question.prompt || '')}"></label>
+      <label>Type<select data-events-question-field="type">
+        <option value="text" ${question.type !== 'datetime' ? 'selected' : ''}>Text</option>
+        <option value="datetime" ${question.type === 'datetime' ? 'selected' : ''}>Date/time</option>
+      </select></label>
+      <label class="check"><input type="checkbox" data-events-question-field="required" ${question.required !== false ? 'checked' : ''}>Required</label>
+      <button type="button" class="danger" data-events-question-remove>Remove</button>
+    </div>
+  `;
+}
+
+function renderEventsOption(option, index) {
+  return `
+    <div class="events-subrow" data-events-option data-option-index="${index}">
+      <label>ID<input data-events-option-field="id" value="${escapeAttr(option.id || '')}"></label>
+      <label class="span-2">Label<input data-events-option-field="label" value="${escapeAttr(option.label || '')}"></label>
+      <label class="check"><input type="checkbox" data-events-option-field="countsAsAttendee" ${option.countsAsAttendee ? 'checked' : ''}>Attendee</label>
+      <button type="button" class="danger" data-events-option-remove>Remove</button>
+    </div>
+  `;
+}
+
+function normalizeEventsProfile(profile) {
+  const value = normalizeRecord(profile);
+  const poll = normalizeRecord(value.poll);
+  const group = normalizeRecord(value.group);
+  const calendar = normalizeRecord(value.calendar);
+  return {
+    id: String(value.id || ''),
+    label: String(value.label || ''),
+    permission: value.permission ? String(value.permission) : '',
+    startsAtQuestionKey: String(value.startsAtQuestionKey || 'startsAt'),
+    questions: Array.isArray(value.questions) && value.questions.length ? value.questions.map((question) => ({
+      key: String(normalizeRecord(question).key || ''),
+      prompt: String(normalizeRecord(question).prompt || ''),
+      type: normalizeRecord(question).type === 'datetime' ? 'datetime' : 'text',
+      required: normalizeRecord(question).required !== false
+    })) : [defaultEventsQuestion()],
+    poll: {
+      titleTemplate: String(poll.titleTemplate || ''),
+      allowMultipleAnswers: Boolean(poll.allowMultipleAnswers),
+      closeOffsetHoursBeforeStart: Number.isFinite(Number(poll.closeOffsetHoursBeforeStart)) ? Number(poll.closeOffsetHoursBeforeStart) : 8,
+      options: Array.isArray(poll.options) && poll.options.length ? poll.options.map((option) => ({
+        id: String(normalizeRecord(option).id || ''),
+        label: String(normalizeRecord(option).label || ''),
+        countsAsAttendee: Boolean(normalizeRecord(option).countsAsAttendee)
+      })) : [defaultEventsOption()]
+    },
+    group: {
+      titleTemplate: String(group.titleTemplate || ''),
+      cleanupOffsetHoursAfterStart: Number.isFinite(Number(group.cleanupOffsetHoursAfterStart)) ? Number(group.cleanupOffsetHoursAfterStart) : 48
+    },
+    calendar: {
+      durationMinutes: Number.isFinite(Number(calendar.durationMinutes)) ? Number(calendar.durationMinutes) : 240,
+      locationQuestionKey: calendar.locationQuestionKey ? String(calendar.locationQuestionKey) : '',
+      descriptionTemplate: calendar.descriptionTemplate ? String(calendar.descriptionTemplate) : ''
+    }
+  };
+}
+
+function wireOfficialEventsSettings() {
+  const root = nodes.content.querySelector('[data-events-settings]');
+  if (!root) return;
+  if (root.dataset.eventsWired === 'true') return;
+  root.dataset.eventsWired = 'true';
+  root.addEventListener('click', async (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.matches('[data-events-calendar-rotate]')) {
+      if (root.querySelector('[data-events-calendar-url]')?.value && !confirm('Rotate the calendar token? Existing calendar subscriptions will stop working.')) return;
+      await rotateOfficialEventsCalendarToken(root);
+      return;
+    }
+    if (button.matches('[data-events-profile-add]')) {
+      addOfficialEventsProfile(root);
+      await saveOfficialEventsProfiles(root);
+      return;
+    }
+    if (button.matches('[data-events-profile-remove], [data-events-question-remove], [data-events-option-remove]')) {
+      button.closest('[data-events-profile], [data-events-question], [data-events-option]')?.remove();
+      await saveOfficialEventsProfiles(root);
+      return;
+    }
+    if (button.matches('[data-events-question-add]')) {
+      const profile = button.closest('[data-events-profile]');
+      profile?.querySelector('[data-events-questions]')?.insertAdjacentHTML('beforeend', renderEventsQuestion(defaultEventsQuestion(), profile.querySelectorAll('[data-events-question]').length));
+      await saveOfficialEventsProfiles(root);
+      return;
+    }
+    if (button.matches('[data-events-option-add]')) {
+      const profile = button.closest('[data-events-profile]');
+      profile?.querySelector('[data-events-options]')?.insertAdjacentHTML('beforeend', renderEventsOption(defaultEventsOption(), profile.querySelectorAll('[data-events-option]').length));
+      await saveOfficialEventsProfiles(root);
+    }
+  });
+  root.addEventListener('change', (event) => {
+    if (event.target.closest('[data-events-profile]') && event.target.matches('input[type="checkbox"], select')) {
+      void saveOfficialEventsProfiles(root);
+    }
+  });
+  root.addEventListener('focusout', (event) => {
+    if (event.target.closest('[data-events-profile]') && event.target.matches('input:not([type="checkbox"])')) {
+      void saveOfficialEventsProfiles(root);
+    }
+  });
+}
+
+function addOfficialEventsProfile(root) {
+  const list = root.querySelector('.events-profile-list');
+  if (!list) return;
+  const placeholder = list.querySelector('p.muted');
+  if (placeholder) placeholder.remove();
+  list.insertAdjacentHTML('beforeend', renderEventsProfile(defaultEventsProfile(), list.querySelectorAll('[data-events-profile]').length));
+}
+
+async function rotateOfficialEventsCalendarToken(root) {
+  const status = root.querySelector('.control-save-status');
+  if (status) status.textContent = 'Generating token...';
+  try {
+    const result = await api(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(root.dataset.scopeId)}/token`, { method: 'POST', body: {} });
+    const input = root.querySelector('[data-events-calendar-url]');
+    if (input) input.value = result.url || '';
+    if (status) status.textContent = 'Token saved';
+    toast('Calendar token saved.');
+  } catch (error) {
+    setOfficialEventsStatus(root, error.message, 'danger');
+  }
+}
+
+async function saveOfficialEventsProfiles(root) {
+  const profiles = readOfficialEventsProfiles(root);
+  setOfficialEventsStatus(root, 'Saving...');
+  try {
+    await api('/api/v1/operator-console/controls/plugin.official.events.eventProfiles', {
+      method: 'PATCH',
+      body: {
+        scopeId: root.dataset.scopeId,
+        value: profiles
+      }
+    });
+    setOfficialEventsStatus(root, 'Saved');
+  } catch (error) {
+    setOfficialEventsStatus(root, error.message, 'danger');
+  }
+}
+
+function readOfficialEventsProfiles(root) {
+  return [...root.querySelectorAll('[data-events-profile]')].map((profile) => {
+    const field = (name) => profile.querySelector(`[data-events-profile-field="${name}"]`);
+    const text = (name) => field(name)?.value?.trim() || '';
+    const number = (name, fallback) => {
+      const value = Number(field(name)?.value);
+      return Number.isFinite(value) ? value : fallback;
+    };
+    return stripEmpty({
+      id: text('id'),
+      label: text('label'),
+      permission: text('permission'),
+      startsAtQuestionKey: text('startsAtQuestionKey') || 'startsAt',
+      questions: [...profile.querySelectorAll('[data-events-question]')].map((row) => ({
+        key: row.querySelector('[data-events-question-field="key"]')?.value?.trim() || '',
+        prompt: row.querySelector('[data-events-question-field="prompt"]')?.value?.trim() || '',
+        type: row.querySelector('[data-events-question-field="type"]')?.value || 'text',
+        required: Boolean(row.querySelector('[data-events-question-field="required"]')?.checked)
+      })),
+      poll: {
+        titleTemplate: text('poll.titleTemplate'),
+        options: [...profile.querySelectorAll('[data-events-option]')].map((row) => ({
+          id: row.querySelector('[data-events-option-field="id"]')?.value?.trim() || '',
+          label: row.querySelector('[data-events-option-field="label"]')?.value?.trim() || '',
+          countsAsAttendee: Boolean(row.querySelector('[data-events-option-field="countsAsAttendee"]')?.checked)
+        })),
+        allowMultipleAnswers: Boolean(field('poll.allowMultipleAnswers')?.checked),
+        closeOffsetHoursBeforeStart: number('poll.closeOffsetHoursBeforeStart', 8)
+      },
+      group: {
+        titleTemplate: text('group.titleTemplate'),
+        cleanupOffsetHoursAfterStart: number('group.cleanupOffsetHoursAfterStart', 48)
+      },
+      calendar: stripEmpty({
+        durationMinutes: number('calendar.durationMinutes', 240),
+        locationQuestionKey: text('calendar.locationQuestionKey'),
+        descriptionTemplate: text('calendar.descriptionTemplate')
+      })
+    });
+  });
+}
+
+function setOfficialEventsStatus(root, message, kind = '') {
+  const status = root.querySelector('.control-save-status');
+  const validation = root.querySelector('.control-validation');
+  if (status) {
+    status.textContent = message;
+    status.classList.toggle('danger-text', kind === 'danger');
+  }
+  if (validation) validation.innerHTML = kind === 'danger' && message ? `<p>${escapeHtml(message)}</p>` : '';
+}
+
+function defaultEventsProfile() {
+  return {
+    id: 'new-event',
+    label: 'New Event',
+    permission: 'events.create.new-event',
+    startsAtQuestionKey: 'startsAt',
+    questions: [
+      { key: 'place', prompt: 'Where', type: 'text', required: true },
+      { key: 'startsAt', prompt: 'When', type: 'datetime', required: true }
+    ],
+    poll: {
+      titleTemplate: '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
+      options: [defaultEventsOption()],
+      allowMultipleAnswers: false,
+      closeOffsetHoursBeforeStart: 8
+    },
+    group: {
+      titleTemplate: '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
+      cleanupOffsetHoursAfterStart: 48
+    },
+    calendar: {
+      durationMinutes: 240,
+      locationQuestionKey: 'place'
+    }
+  };
+}
+
+function defaultEventsQuestion() {
+  return { key: 'startsAt', prompt: 'When', type: 'datetime', required: true };
+}
+
+function defaultEventsOption() {
+  return { id: 'going', label: "I'm going", countsAsAttendee: true };
+}
+
+function stripEmpty(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== ''));
 }
 
 function renderPluginDiscover(data) {

@@ -79,6 +79,10 @@ const pluginScopeConfigBodySchema = pluginScopeBodySchema.extend({
   config: z.unknown().default({})
 });
 
+const eventCalendarScopeParamsSchema = z.object({
+  scopeId: z.string().trim().min(1)
+});
+
 const NAV_GROUPS = {
   platformSettings: { id: 'platform-settings', label: 'Platform Settings', order: 20 },
   botSettings: { id: 'bot-settings', label: 'Bot Settings', order: 30 },
@@ -186,6 +190,16 @@ function platformSettingsModule(): OperatorConsoleModule {
         reply.header('Content-Disposition', `attachment; filename="${document.filename}"`);
         reply.type(document.mimeType);
         return reply.send(document.buffer);
+      });
+      server.get('/api/v1/plugins/official.events/calendar/:scopeId', async (request) =>
+        deps.operations.eventsCalendarSubscriptionInfo(eventCalendarScopeParamsSchema.parse(request.params)));
+      server.post('/api/v1/plugins/official.events/calendar/:scopeId/token', async (request) =>
+        deps.operations.rotateEventsCalendarSubscriptionToken(eventCalendarScopeParamsSchema.parse(request.params)));
+      server.get('/api/v1/plugins/official.events/calendar/:scopeId.ics', async (request, reply) => {
+        const document = await deps.operations.eventsCalendarSubscriptionDocument(request.params, request.query);
+        reply.header('Content-Disposition', `inline; filename="${document.filename}"`);
+        reply.type(document.mimeType);
+        return reply.send(document.body);
       });
     }
   };

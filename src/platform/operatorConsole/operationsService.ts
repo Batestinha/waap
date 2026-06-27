@@ -1,7 +1,9 @@
 import type { Dirent } from 'node:fs';
 import {
+  readFile,
   readdir
 } from 'node:fs/promises';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import {
   EnrollmentStatus,
@@ -69,6 +71,9 @@ import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { validatePluginManifest } from '../pluginRuntime/manifest';
 import type { TransportAdapter } from '../transport/transportTypes';
+import { EVENTS_PLUGIN_ID } from '../../plugins/official/events/manifest';
+import { parseEventsConfig } from '../../plugins/official/events/config';
+import { scopeCalendarPath } from '../../plugins/official/events/ics';
 
 const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'GroupRegistry',
@@ -129,6 +134,12 @@ const chatArchiveExportInputSchema = z.object({
   format: optionalArchiveQueryParam,
   since: optionalArchiveQueryParam,
   until: optionalArchiveQueryParam
+}).strict();
+const eventCalendarParamsSchema = z.object({
+  scopeId: z.string().trim().min(1)
+});
+const eventCalendarSubscriptionQuerySchema = z.object({
+  token: z.preprocess(firstQueryValue, z.string().trim().min(1))
 }).strict();
 
 type ChatArchiveBrowseInput = z.infer<typeof chatArchiveBrowseInputSchema>;
@@ -306,6 +317,7 @@ interface RuntimeBridgeActionTarget {
 
 interface OperatorConsoleOperationsServiceDeps {
   runtimeBridgeTarget?: ((envFile?: string | undefined) => RuntimeBridgeActionTarget) | undefined;
+  publicOrigin?: string | undefined;
 }
 
 export class OperatorConsoleOperationsService {
@@ -1315,11 +1327,78 @@ export class OperatorConsoleOperationsService {
     });
   }
 
+  async eventsCalendarSubscriptionInfo(input: unknown = {}) {
+    const { scopeId } = eventCalendarParamsSchema.parse(input ?? {});
+    const config = await this.eventsConfigForScope(scopeId);
+    const token = config.calendar.subscriptionToken.trim();
+    return {
+      scopeId,
+      enabled: config.calendar.enabled,
+      tokenConfigured: Boolean(token),
+      url: token ? this.eventsCalendarSubscriptionUrl(scopeId, token) : ''
+    };
+  }
+
+  async rotateEventsCalendarSubscriptionToken(input: unknown = {}) {
+    const { scopeId } = eventCalendarParamsSchema.parse(input ?? {});
+    const manager = await this.pluginStore.createPluginManager();
+    const current = parseEventsConfig((await manager.resolveConfig(EVENTS_PLUGIN_ID, scopeId)).config);
+    const token = randomBytes(32).toString('base64url');
+    await manager.configure(EVENTS_PLUGIN_ID, scopeId, {
+      ...current,
+      calendar: {
+        ...current.calendar,
+        subscriptionToken: token
+      }
+    });
+    await this.auditOperatorConsoleAction('official.events.calendar.token.rotated', { scopeId });
+    return {
+      scopeId,
+      enabled: current.calendar.enabled,
+      tokenConfigured: true,
+      url: this.eventsCalendarSubscriptionUrl(scopeId, token)
+    };
+  }
+
+  async eventsCalendarSubscriptionDocument(params: unknown = {}, query: unknown = {}) {
+    const { scopeId } = eventCalendarParamsSchema.parse(params ?? {});
+    const { token } = eventCalendarSubscriptionQuerySchema.parse(query ?? {});
+    const config = await this.eventsConfigForScope(scopeId);
+    if (!config.calendar.enabled) {
+      throw httpError(404, 'Calendar subscription is disabled for this scope.');
+    }
+    const expected = config.calendar.subscriptionToken.trim();
+    if (!expected || !constantTimeEqual(expected, token)) {
+      throw httpError(403, 'Invalid calendar subscription token.');
+    }
+    const body = await readFile(scopeCalendarPath(this.config, config, scopeId), 'utf8')
+      .catch(() => {
+        throw httpError(404, 'Calendar file has not been exported for this scope yet.');
+      });
+    return {
+      filename: `${safeFilename(scopeId)}.ics`,
+      mimeType: 'text/calendar; charset=utf-8',
+      body
+    };
+  }
+
   async chatArchivePolicy() {
     return {
       restartRequirement: 'no restart',
       policy: await this.runtimeConfig.chatArchivePolicy(this.config)
     };
+  }
+
+  private async eventsConfigForScope(scopeId: string) {
+    const manager = await this.pluginStore.createPluginManager();
+    return parseEventsConfig((await manager.resolveConfig(EVENTS_PLUGIN_ID, scopeId)).config);
+  }
+
+  private eventsCalendarSubscriptionUrl(scopeId: string, token: string): string {
+    const publicOrigin = this.deps.publicOrigin ?? process.env.OPERATOR_CONSOLE_PUBLIC_ORIGIN ?? 'http://localhost:3100';
+    const url = new URL(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(scopeId)}.ics`, publicOrigin);
+    url.searchParams.set('token', token);
+    return url.toString();
   }
 
   async setChatArchivePolicy(input: unknown) {
@@ -1530,6 +1609,16 @@ function operatorConsoleCommandStatus(
     return 'implemented';
   }
   return plane === 'bot_admin' ? 'missing' : 'intentionally_excluded';
+}
+
+function constantTimeEqual(left: string, right: string): boolean {
+  const leftBuffer = Buffer.from(left);
+  const rightBuffer = Buffer.from(right);
+  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+function safeFilename(value: string): string {
+  return value.trim().replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^\.+/, '') || 'calendar';
 }
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {

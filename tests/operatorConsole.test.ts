@@ -11,6 +11,7 @@ import { OperatorConsoleOperationsService } from '../src/platform/operatorConsol
 import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/profileService';
 import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
+import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
 import { loadProfileSettings, normalizeCreateProfileInput } from '../src/platform/operatorConsole/envFile';
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
@@ -854,6 +855,96 @@ describe('operator console', () => {
     });
   });
 
+  it('serves official events calendar subscriptions through scoped tokens', async () => {
+    const repoRoot = makeTempDir();
+    const calendarPath = path.join(repoRoot, 'docker-local', 'official.events', 'exports', 'calendar', 'scope-1.ics');
+    mkdirSync(path.dirname(calendarPath), { recursive: true });
+    writeFileSync(calendarPath, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'utf8');
+    const manager = {
+      resolveConfig: vi.fn(async () => ({
+        config: {
+          enabled: true,
+          timezone: 'UTC',
+          calendar: {
+            enabled: true,
+            directory: 'calendar',
+            subscriptionToken: 'calendar-token'
+          }
+        }
+      })),
+      configure: vi.fn(async () => undefined)
+    };
+    vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue(manager as never);
+    const db = {
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const operations = new OperatorConsoleOperationsService(
+      db as never,
+      appConfig({ BOT_PROFILE_ID: 'docker-local', PLUGIN_DATABASE_DIR: repoRoot }),
+      repoRoot,
+      { publicOrigin: 'https://console.example.test' }
+    );
+
+    await expect(operations.eventsCalendarSubscriptionInfo({ scopeId: 'scope-1' })).resolves.toMatchObject({
+      tokenConfigured: true,
+      url: 'https://console.example.test/api/v1/plugins/official.events/calendar/scope-1.ics?token=calendar-token'
+    });
+    await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1' }, { token: 'calendar-token' }))
+      .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
+    await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1' }, { token: 'wrong' }))
+      .rejects.toMatchObject({ statusCode: 403 });
+    await expect(operations.rotateEventsCalendarSubscriptionToken({ scopeId: 'scope-1' }))
+      .resolves.toMatchObject({ tokenConfigured: true, url: expect.stringContaining('token=') });
+    expect(manager.configure).toHaveBeenCalledWith('official.events', 'scope-1', expect.objectContaining({
+      calendar: expect.objectContaining({
+        subscriptionToken: expect.any(String)
+      })
+    }));
+  });
+
+  it('serves official events calendar feeds without operator-console auth when tokenized', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const operations = {
+      eventsCalendarSubscriptionDocument: vi.fn(async () => ({
+        filename: 'scope-1.ics',
+        mimeType: 'text/calendar; charset=utf-8',
+        body: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
+      }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      profiles: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+
+    const response = await server.inject({
+      method: 'GET',
+      url: '/api/v1/plugins/official.events/calendar/scope-1.ics?token=calendar-token'
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-disposition']).toBe('inline; filename="scope-1.ics"');
+    expect(response.headers['content-type']).toContain('text/calendar');
+    expect(response.body).toContain('BEGIN:VCALENDAR');
+    expect(operations.eventsCalendarSubscriptionDocument).toHaveBeenCalledWith(
+      { scopeId: 'scope-1' },
+      { token: 'calendar-token' }
+    );
+  });
+
   it('generates language packs under the repo language-packs directory', async () => {
     const repoRoot = makeTempDir();
     const operations = new OperatorConsoleOperationsService(
@@ -929,6 +1020,7 @@ describe('operator console', () => {
 
   it('splits plugin acquisition and installed-plugin management surfaces', () => {
     const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+    const css = readFileSync(path.resolve('public/operator-console/styles.css'), 'utf8');
 
     expect(app).toContain('/api/v1/plugin-store');
     for (const label of ['WABS', 'Downloaded Plugins', 'Registry Sources', 'Package', 'Scopes', 'Settings', 'Safety', 'Health']) {
@@ -942,6 +1034,12 @@ describe('operator console', () => {
     expect(app).not.toContain('plugin-settings');
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginAdvanced'));
     expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginDiscover'));
+    expect(app).toContain('function renderOfficialEventsSettings');
+    expect(app).toContain('data-events-settings');
+    expect(app).toContain('/api/v1/plugins/official.events/calendar/');
+    expect(app).toContain('plugin.official.events.eventProfiles');
+    expect(css).toContain('.events-settings-surface');
+    expect(css).toContain('.events-profile-grid');
   });
 
   it('renders expanded scope dump data in the operator-console scopes page', () => {
@@ -1545,9 +1643,10 @@ function migratedLanguageDb(input: {
   };
 }
 
-function appConfig(input: { BOT_PROFILE_ID: string }) {
+function appConfig(input: { BOT_PROFILE_ID: string; PLUGIN_DATABASE_DIR?: string | undefined }) {
   return {
     BOT_PROFILE_ID: input.BOT_PROFILE_ID,
+    PLUGIN_DATABASE_DIR: input.PLUGIN_DATABASE_DIR ?? makeTempDir(),
     APP_BASE_URL: 'http://localhost:3000',
     BOT_INTERNAL_ADMIN_TOKEN: '',
     SECRET_PROVIDER: 'local',

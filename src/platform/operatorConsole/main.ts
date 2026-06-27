@@ -18,7 +18,8 @@ async function main(): Promise<void> {
   const auth = new OperatorConsoleAuth(config);
   const profiles = new OperatorConsoleProfileService(config);
   const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
-    runtimeBridgeTarget: (envFile) => profiles.runtimeBridgeTarget(envFile)
+    runtimeBridgeTarget: (envFile) => profiles.runtimeBridgeTarget(envFile),
+    publicOrigin: config.publicOrigin
   });
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
   const tailscale = new TailscaleAccessService(config);
