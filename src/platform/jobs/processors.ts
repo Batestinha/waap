@@ -28,7 +28,7 @@ import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import { I18nService } from '../i18n';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
-import { ChatArchiveService } from '../chatArchive';
+import { ChatArchiveService, LocalChatArchiveMediaStore } from '../chatArchive';
 import { publishDoasPoll } from '../../plugins/official/doas/service';
 
 async function main(): Promise<void> {
@@ -67,7 +67,9 @@ async function main(): Promise<void> {
   const outbox = new OutboxService();
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.BOT_PROFILE_ID);
-  const chatArchive = new ChatArchiveService(prisma, config.BOT_PROFILE_ID);
+  const chatArchive = new ChatArchiveService(prisma, config.BOT_PROFILE_ID, {
+    mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR)
+  });
   const pluginCommunityOperations = createPluginCommunityOperations({
     db: prisma,
     botProfileId: config.BOT_PROFILE_ID,

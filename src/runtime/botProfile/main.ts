@@ -51,7 +51,7 @@ import { KnownAccountService, type KnownAccountClassification } from '../../plat
 import { actorMatchesWid, messageWithActor, resolveMessageActor, type MessageActor } from '../../platform/identity/messageActor';
 import { IdentityResolver } from '../../platform/identity/identityResolver';
 import { MessageLedger } from '../../platform/transport/messageLedger';
-import { ChatArchiveAccessService, ChatArchiveExportService, ChatArchiveService } from '../../platform/chatArchive';
+import { ChatArchiveAccessService, ChatArchiveExportService, ChatArchiveService, LocalChatArchiveMediaStore } from '../../platform/chatArchive';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import { prisma } from '../../platform/db/prisma';
 import { I18nService, registerLanguageCommands } from '../../platform/i18n';
@@ -82,7 +82,9 @@ async function main(): Promise<void> {
   const outbox = new OutboxService();
   const i18n = new I18nService({ db: prisma, botProfileId: config.BOT_PROFILE_ID });
   const runtimeConfig = new RuntimeConfigService(prisma, config.BOT_PROFILE_ID);
-  const chatArchive = new ChatArchiveService(prisma, config.BOT_PROFILE_ID);
+  const chatArchive = new ChatArchiveService(prisma, config.BOT_PROFILE_ID, {
+    mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR)
+  });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.BOT_PROFILE_ID);
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
   await i18n.loadInstalledLanguagePacks();

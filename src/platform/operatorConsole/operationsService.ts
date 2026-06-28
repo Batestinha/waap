@@ -62,7 +62,13 @@ import type {
   ObsoleteKeyStrategy
 } from '../i18n';
 import { BotSettingsService, OPENAI_API_KEY_SETTING_KEY } from '../settings';
-import { ChatArchiveAccessService, ChatArchiveExportService, ChatArchiveService, type ChatArchiveExportFormat } from '../chatArchive';
+import {
+  ChatArchiveAccessService,
+  ChatArchiveExportService,
+  ChatArchiveService,
+  LocalChatArchiveMediaStore,
+  type ChatArchiveExportFormat
+} from '../chatArchive';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { RuntimeConfigService } from '../config/configModel';
 import type { OperatorConsoleCommandSummary, OperatorConsoleCommandSurfaceStatus, OperatorConsoleDatabaseStatus, OperatorConsoleOverview } from './types';
@@ -360,7 +366,9 @@ export class OperatorConsoleOperationsService {
     this.ops = new OpsService(db, config.BOT_PROFILE_ID);
     this.pluginStore = new PluginStoreService(db, config);
     this.settings = new BotSettingsService(db);
-    this.chatArchive = new ChatArchiveService(db, config.BOT_PROFILE_ID);
+    this.chatArchive = new ChatArchiveService(db, config.BOT_PROFILE_ID, {
+      mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR)
+    });
     this.chatArchiveAccess = new ChatArchiveAccessService(db, config.BOT_PROFILE_ID);
     this.chatArchiveExporter = new ChatArchiveExportService(this.chatArchive, this.chatArchiveAccess);
     this.runtimeConfig = new RuntimeConfigService(db, config.BOT_PROFILE_ID);
