@@ -310,6 +310,8 @@ async function main(): Promise<void> {
       i18n,
       config,
       transport,
+      chatArchive,
+      runtimeConfig,
       markWhatsappUnpaired: () => {
         currentBotWid = undefined;
         runtimeStatus.whatsappReady = false;
@@ -986,6 +988,14 @@ const runtimeActionSchemas = {
     scopeId: z.string().trim().min(1),
     chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase())
   }),
+  chatArchiveReplay: z.object({
+    chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase()).optional(),
+    chatIds: z.array(z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase())).optional(),
+    limit: z.number().int().positive().max(5_000).optional(),
+    since: z.string().trim().datetime().optional(),
+    until: z.string().trim().datetime().optional(),
+    fromMe: z.boolean().optional()
+  }).strict(),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
   })
@@ -998,6 +1008,8 @@ function createRuntimeAdminActions(input: {
   i18n: I18nService;
   config: Awaited<ReturnType<typeof loadConfigWithDbOverrides>>;
   transport: TransportAdapter;
+  chatArchive: ChatArchiveService;
+  runtimeConfig: RuntimeConfigService;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
   const piwigoRuntimeActions = new PiwigoRuntimeActions({ transport: input.transport });
@@ -1029,6 +1041,26 @@ function createRuntimeAdminActions(input: {
         }
         case 'group.health':
           return { text: await input.groups.health(runtimeActionSchemas.groupChat.parse(body).chatId, input.transport) };
+        case 'chatArchive.replayNow': {
+          const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
+          const chatIds = await replayTargetChatIds(input.groups, parsed.chatId, parsed.chatIds);
+          const policy = await input.runtimeConfig.chatArchivePolicy(input.config);
+          const options = {
+            ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+            ...(parsed.since ? { since: new Date(parsed.since) } : {}),
+            ...(parsed.until ? { until: new Date(parsed.until) } : {}),
+            ...(parsed.fromMe !== undefined ? { fromMe: parsed.fromMe } : {})
+          };
+          const results = [];
+          for (const chatId of chatIds) {
+            results.push(await input.chatArchive.replayChatHistoryIfEligible(input.transport, chatId, policy, options));
+          }
+          return {
+            chatCount: results.length,
+            results,
+            totals: summarizeChatArchiveReplay(results)
+          };
+        }
         case 'account.refreshContacts':
           return { count: await input.accounts.refreshContacts(input.transport) };
         case 'account.refreshKnownAccounts': {
@@ -1098,6 +1130,55 @@ async function boundOwnerWid(owners: OwnerManager): Promise<string> {
     throw httpError(409, 'No bound owner is available for this runtime action.');
   }
   return ownerWid;
+}
+
+async function replayTargetChatIds(
+  groups: GroupManager,
+  chatId?: string | undefined,
+  chatIds: string[] = []
+): Promise<string[]> {
+  const requested = uniqueRuntimeChatIds([chatId, ...chatIds]);
+  if (requested.length > 0) {
+    return requested;
+  }
+
+  const listed = await groups.listGroups('ENROLLED');
+  if (!listed.ok) {
+    throw httpError(400, `Unable to list enrolled archive groups for filter "${listed.filter}".`);
+  }
+  return uniqueRuntimeChatIds(listed.groups.map((group) => group.chatId));
+}
+
+function summarizeChatArchiveReplay(
+  results: Array<Awaited<ReturnType<ChatArchiveService['replayChatHistoryIfEligible']>>>
+) {
+  const skippedReasons: Record<string, number> = {};
+  let fetched = 0;
+  let considered = 0;
+  let archived = 0;
+  let skipped = 0;
+
+  for (const result of results) {
+    fetched += result.fetched;
+    considered += result.considered;
+    archived += result.archived;
+    skipped += result.skipped;
+    for (const [reason, count] of Object.entries(result.skippedReasons)) {
+      skippedReasons[reason] = (skippedReasons[reason] ?? 0) + count;
+    }
+  }
+
+  return {
+    fetched,
+    considered,
+    archived,
+    skipped,
+    skippedReasons
+  };
+}
+
+function uniqueRuntimeChatIds(values: Array<string | undefined>): string[] {
+  return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {

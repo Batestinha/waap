@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.json",
     "backup": "node scripts/backup.mjs",
     "backup:scheduler": "node scripts/backup-scheduler.mjs",
+    "chat-archive:replay": "tsx scripts/replay-chat-archive.ts",
     "config:import-env": "tsx scripts/import-env-config.ts",
     "operator-console": "docker compose up operator-console",
     "dev": "docker compose up bot operator-console",

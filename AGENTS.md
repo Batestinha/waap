@@ -22,6 +22,10 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-we
 - Treat changes under `src/platform/operatorConsole`, `public/operator-console`, operator-console action/control catalogs, and plugin controls surfaced in the console as operator-console-affecting changes.
 - After rebuilding, verify the relevant operator-console page or API reflects the change before reporting completion.
 
+## Chat Archive Changes
+
+- Any change that affects chat archive data capture, replay, retention, media storage, export rendering, author identity display, archive Prisma models/migrations, or archive-facing operator-console behavior must replay chat archiving after the operator console rebuild and before handoff. Use the current replay command/API, not removed legacy console replay paths, and preserve all existing Docker volumes.
+
 ## Style Rules
 
 - Keep WhatsApp runtime adapter code inside `src/platform/transport`.
