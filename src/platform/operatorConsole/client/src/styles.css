@@ -744,6 +744,65 @@ td {
   color: var(--muted);
 }
 
+.subowner-picker,
+.subowner-account-picker,
+.account-scope-roles {
+  display: grid;
+  gap: 10px;
+}
+
+.subowner-picker {
+  margin-top: 14px;
+}
+
+.subowner-account-picker {
+  max-height: 360px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.subowner-account-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 6px;
+}
+
+.subowner-account-option:hover {
+  background: var(--surface);
+}
+
+.subowner-account-main,
+.account-scope-role span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.subowner-account-ids,
+.subowner-account-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.account-scope-role {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(150px, 0.8fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.account-scope-role small {
+  color: var(--muted);
+}
+
 .warning,
 .form-error {
   color: var(--danger);
@@ -931,6 +990,11 @@ code {
 
   .events-profile-grid,
   .events-subrow {
+    grid-template-columns: 1fr;
+  }
+
+  .subowner-account-option,
+  .account-scope-role {
     grid-template-columns: 1fr;
   }
 }

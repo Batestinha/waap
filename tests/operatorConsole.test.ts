@@ -471,6 +471,15 @@ describe('operator console', () => {
     const actions = readFileSync(path.resolve('src/platform/operatorConsole/actionDefinitions.ts'), 'utf8');
 
     expect(app).toContain('PermissionsPage');
+    expect(app).toContain('function AccessPermissionsDashboard');
+    expect(app).toContain('function KnownAccountsPanel');
+    expect(app).toContain('function SubownerPanel');
+    expect(app).toContain('Make subowner');
+    expect(app).toContain('Revoke subowner');
+    expect(app).toContain('Refresh contacts & group members');
+    expect(app).toContain('account.setKnownType');
+    expect(app).toContain('account.setAccessPlane');
+    expect(app).toContain('account.setScopedRole');
     expect(app).toContain('<ActionRunner actions={props.actions}');
     expect(actions).toContain("id: 'subowner.list'");
     expect(actions).toContain("id: 'subowner.grant'");
@@ -1108,6 +1117,8 @@ describe('operator console', () => {
     expect(app).toContain('function TailscalePanel');
     expect(app).toContain('/api/v1/platform-settings/tailscale-access/connect');
     expect(app).toContain('/api/v1/platform-settings/tailscale-access/start-on-boot');
+    expect(app).toContain('Copy Tailscale URL');
+    expect(app).toContain('navigator.clipboard.writeText(url)');
     expect(app).toContain('/api/v1/language-packs/control-panel');
     expect(app).toContain('operator-console-settings');
     expect(app).toContain('platform-language');

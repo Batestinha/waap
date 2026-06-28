@@ -1727,16 +1727,302 @@ function PermissionsPage(props: PageProps): ReactElement {
   return (
     <PageFrame state={state}>
       {(data) => (
-        <>
-          <div className="content-grid">
-            <Panel title="Roles"><DataTable rows={asArray(data.roles)} /></Panel>
-            <Panel title="Assignments"><DataTable rows={asArray(data.assignments)} /></Panel>
-            <Panel title="Overrides"><DataTable rows={asArray(data.overrides)} /></Panel>
-          </div>
+        <div className="page-stack">
+          <AccessPermissionsDashboard
+            data={data}
+            refreshKey={props.refreshKey}
+            onAuthLost={props.onAuthLost}
+            onToast={props.onToast}
+          />
           <ActionRunner actions={props.actions} onToast={props.onToast} />
-        </>
+        </div>
       )}
     </PageFrame>
+  );
+}
+
+function AccessPermissionsDashboard(props: {
+  data: JsonObject;
+  refreshKey: number;
+  onAuthLost: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const [inventory, setInventory] = useState<JsonObject | null>(null);
+  const [subowners, setSubowners] = useState<unknown[]>([]);
+  const [subownerAudit, setSubownerAudit] = useState<unknown[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [localRefresh, setLocalRefresh] = useState(0);
+
+  const reload = () => setLocalRefresh((value) => value + 1);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    void Promise.all([
+      runOperatorAction<unknown[]>('subowner.list'),
+      runOperatorAction<unknown[]>('subowner.audit', { limit: 20 }),
+      runOperatorAction<JsonObject>('account.list')
+    ])
+      .then(([subownerRows, auditRows, accountInventory]) => {
+        if (cancelled) return;
+        setSubowners(asArray(subownerRows));
+        setSubownerAudit(asArray(auditRows));
+        setInventory(asRecord(accountInventory));
+      })
+      .catch((error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          props.onAuthLost();
+          return;
+        }
+        if (!cancelled) setError(errorMessage(error));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.refreshKey, localRefresh, props.onAuthLost]);
+
+  if (loading && !inventory) {
+    return <LoadingPanel />;
+  }
+  if (error) {
+    return <EmptyState title="Unable to load access controls" description={error} tone="error" />;
+  }
+
+  const roles = asArray(inventory?.roles).length ? asArray(inventory?.roles).map(String) : asArray(props.data.roles).map((role) => String(asRecord(role).name || ''));
+  return (
+    <>
+      <SubownerPanel
+        rows={subowners}
+        auditRows={subownerAudit}
+        inventory={inventory ?? {}}
+        onReload={reload}
+        onToast={props.onToast}
+      />
+      <KnownAccountsPanel
+        inventory={inventory ?? {}}
+        roles={roles.filter(Boolean)}
+        onReload={reload}
+        onToast={props.onToast}
+      />
+      <div className="content-grid">
+        <Panel title="Roles"><DataTable rows={asArray(props.data.roles)} /></Panel>
+        <Panel title="Assignments"><DataTable rows={asArray(props.data.assignments)} /></Panel>
+        <Panel title="Overrides"><DataTable rows={asArray(props.data.overrides)} /></Panel>
+      </div>
+    </>
+  );
+}
+
+function SubownerPanel(props: {
+  rows: unknown[];
+  auditRows: unknown[];
+  inventory: JsonObject;
+  onReload: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const accounts = asArray(props.inventory.rows).map(asRecord);
+  const [filter, setFilter] = useState('');
+  const [selectedWids, setSelectedWids] = useState<string[]>([]);
+  const activeSubowners = new Set(props.rows.map((row) => String(asRecord(row).wid || '')).filter(Boolean));
+  const filteredAccounts = accounts.filter((account) => accountMatchesFilter(account, filter));
+  const selectedCount = selectedWids.length;
+
+  const toggleSelected = (wid: string, checked: boolean) => {
+    setSelectedWids((current) => checked ? uniqueStrings([...current, wid]) : current.filter((value) => value !== wid));
+  };
+
+  const run = async (actionId: 'subowner.grant' | 'subowner.revoke') => {
+    if (!selectedWids.length) {
+      props.onToast('warn', 'Select at least one account.');
+      return;
+    }
+    const verb = actionId === 'subowner.grant' ? 'Make' : 'Revoke';
+    if (!window.confirm(`${verb} ${selectedWids.length} selected account${selectedWids.length === 1 ? '' : 's'}?`)) return;
+    try {
+      const result = await runOperatorAction<JsonObject>(actionId, { targetWids: selectedWids, confirm: true });
+      const rows = asArray(asRecord(result).results);
+      props.onToast('ok', `${verb} subowner completed for ${rows.length || selectedWids.length} account${selectedWids.length === 1 ? '' : 's'}.`);
+      setSelectedWids([]);
+      props.onReload();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <Panel title="Subowners">
+      <div className="content-grid compact">
+        <section>
+          <h3>Active Subowners</h3>
+          <DataTable rows={props.rows} />
+        </section>
+        <section>
+          <h3>Recent Subowner Audit</h3>
+          <DataTable rows={props.auditRows} />
+        </section>
+      </div>
+      <div className="subowner-picker">
+        <label>
+          Accounts
+          <input value={filter} onChange={(event) => setFilter(event.target.value)} autoComplete="off" placeholder="Display name, WID, or LID" />
+        </label>
+        <div className="subowner-account-picker">
+          {filteredAccounts.map((account) => {
+            const wid = accountWid(account);
+            const active = activeSubowners.has(String(account.wid || '')) || activeSubowners.has(String(account.lid || ''));
+            return (
+              <label className="subowner-account-option" key={wid || rowKey(account, 0)}>
+                <input type="checkbox" disabled={!wid} checked={Boolean(wid && selectedWids.includes(wid))} onChange={(event) => wid ? toggleSelected(wid, event.target.checked) : undefined} />
+                <span className="subowner-account-main">
+                  <strong>{String(account.displayName || wid || 'Unknown account')}</strong>
+                  <span className="subowner-account-ids">
+                    {account.wid ? <code>{String(account.wid)}</code> : null}
+                    {account.lid ? <code>{String(account.lid)}</code> : null}
+                  </span>
+                </span>
+                <span className="subowner-account-meta">
+                  {account.knownType ? <StatusPill>{String(account.knownType)}</StatusPill> : null}
+                  {account.accessPlane ? <StatusPill>{String(account.accessPlane)}</StatusPill> : null}
+                  {active ? <StatusPill tone="ok">subowner</StatusPill> : null}
+                </span>
+              </label>
+            );
+          })}
+          {!filteredAccounts.length ? <p className="muted">No matching accounts.</p> : null}
+        </div>
+        <div className="button-row">
+          <button className="primary-button" type="button" disabled={!selectedCount} onClick={() => void run('subowner.grant')}>Make subowner</button>
+          <button className="danger-button" type="button" disabled={!selectedCount} onClick={() => void run('subowner.revoke')}>Revoke subowner</button>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+function KnownAccountsPanel(props: {
+  inventory: JsonObject;
+  roles: string[];
+  onReload: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const rows = asArray(props.inventory.rows).map(asRecord);
+  const knownTypes = asArray(props.inventory.knownTypes).map(String);
+  const accessPlanes = asArray(props.inventory.accessPlanes).map(String);
+
+  const refresh = async () => {
+    try {
+      const result = await runOperatorAction<JsonObject>('account.refreshKnownAccounts');
+      props.onToast('ok', `Refreshed ${String(asRecord(result).contactCount ?? 0)} contacts and ${String(asRecord(result).participantCount ?? 0)} group participants.`);
+      props.onReload();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <Panel title="Known Accounts" actions={<button className="secondary-button" type="button" onClick={() => void refresh()}><RefreshCw size={16} aria-hidden />Refresh contacts & group members</button>}>
+      <div className="table-wrap account-table-wrap">
+        <table className="known-accounts-table">
+          <thead>
+            <tr>
+              <th>Display Name</th>
+              <th>WID</th>
+              <th>LID</th>
+              <th>Known Type</th>
+              <th>Access Plane</th>
+              <th>Scopes & Roles</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <KnownAccountRow
+                key={rowKey(row, index)}
+                row={row}
+                knownTypes={knownTypes}
+                accessPlanes={accessPlanes}
+                roles={props.roles}
+                onReload={props.onReload}
+                onToast={props.onToast}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!rows.length ? <p className="muted">No known accounts.</p> : null}
+    </Panel>
+  );
+}
+
+function KnownAccountRow(props: {
+  row: JsonObject;
+  knownTypes: string[];
+  accessPlanes: string[];
+  roles: string[];
+  onReload: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const wid = accountWid(props.row);
+  const changeKnownType = (value: string) => void changeKnownAccountSelect({
+    actionId: 'account.setKnownType',
+    label: 'known type',
+    body: { wid, knownType: value, confirm: true },
+    onReload: props.onReload,
+    onToast: props.onToast
+  });
+  const changeAccessPlane = (value: string) => void changeKnownAccountSelect({
+    actionId: 'account.setAccessPlane',
+    label: 'access plane',
+    body: { wid, accessPlane: value, confirm: true },
+    onReload: props.onReload,
+    onToast: props.onToast
+  });
+  return (
+    <tr>
+      <td>{String(props.row.displayName || '')}</td>
+      <td><code>{String(props.row.wid || '')}</code></td>
+      <td><code>{String(props.row.lid || '')}</code></td>
+      <td>
+        <select disabled={!wid} value={String(props.row.knownType || '')} onChange={(event) => changeKnownType(event.target.value)}>
+          {props.knownTypes.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+        </select>
+      </td>
+      <td>
+        <select disabled={!wid} value={String(props.row.accessPlane || 'none')} onChange={(event) => changeAccessPlane(event.target.value)}>
+          {props.accessPlanes.map((plane) => <option key={plane} value={plane}>{plane}</option>)}
+        </select>
+      </td>
+      <td>
+        <div className="account-scope-roles">
+          {asArray(props.row.scopesAndRoles).map((scope, index) => {
+            const record = asRecord(scope);
+            return (
+              <div className="account-scope-role" key={`${String(record.scopeId || index)}:${String(record.roleName || '')}`}>
+                <span>
+                  <b>{String(record.scopeName || record.scopeId || '')}</b>
+                  <small>{String(record.groupDisplayName || record.groupWid || '')}</small>
+                </span>
+                <select disabled={!wid} value={String(record.roleName || 'none')} onChange={(event) => void changeKnownAccountSelect({
+                  actionId: 'account.setScopedRole',
+                  label: 'scoped role',
+                  body: { wid, scopeId: String(record.scopeId || ''), roleName: event.target.value, confirm: true },
+                  onReload: props.onReload,
+                  onToast: props.onToast
+                })}>
+                  <option value="none">none</option>
+                  {props.roles.map((role) => <option key={role} value={role}>{role}</option>)}
+                </select>
+              </div>
+            );
+          })}
+          {!asArray(props.row.scopesAndRoles).length ? <span className="muted">none</span> : null}
+        </div>
+      </td>
+    </tr>
   );
 }
 
@@ -2099,15 +2385,27 @@ function TailscalePanel(props: {
       props.onToast('error', errorMessage(error));
     }
   };
+  const copyUrl = async () => {
+    const url = props.data.url || props.data.publicOrigin || '';
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      props.onToast('ok', 'Tailscale URL copied.');
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  const url = props.data.url || props.data.publicOrigin || '';
   return (
     <Panel title="Tailscale Access" actions={<StatusPill tone={props.data.serving ? 'ok' : props.data.available ? 'warn' : 'error'}>{props.data.serving ? 'Serving' : props.data.available ? 'Available' : 'Unavailable'}</StatusPill>}>
       <div className="button-row">
         <button className="secondary-button" type="button" onClick={() => void run('/api/v1/platform-settings/tailscale-access/connect')}><Play size={16} aria-hidden />Connect</button>
         <button className="secondary-button" type="button" onClick={() => void run('/api/v1/platform-settings/tailscale-access/disconnect')}><Square size={16} aria-hidden />Disconnect</button>
         <label className="check inline"><input type="checkbox" checked={props.data.startOnBoot} onChange={(event) => void run('/api/v1/platform-settings/tailscale-access/start-on-boot', 'PATCH', { enabled: event.target.checked })} />Start on boot</label>
+        <button className="icon-button" type="button" title="Copy URL" aria-label="Copy Tailscale URL" disabled={!url} onClick={() => void copyUrl()}><Copy size={16} aria-hidden /></button>
       </div>
       {props.data.loginUrl ? <p><a href={props.data.loginUrl} target="_blank" rel="noreferrer">Open Tailscale login</a></p> : null}
-      {props.data.url ? <p><a href={props.data.url} target="_blank" rel="noreferrer">{props.data.url}</a></p> : null}
+      {url ? <p><a href={url} target="_blank" rel="noreferrer">{url}</a></p> : null}
       <KeyValueTable value={props.data} />
       {props.data.logs ? <pre className="log-block">{props.data.logs}</pre> : null}
     </Panel>
@@ -2652,6 +2950,53 @@ async function responseErrorMessage(response: Response): Promise<string> {
   } catch {
     return text;
   }
+}
+
+async function runOperatorAction<T = unknown>(actionId: string, bodyJson: JsonObject = {}): Promise<T> {
+  const payload = await api<JsonObject>(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
+    method: 'POST',
+    bodyJson
+  });
+  return (Object.hasOwn(payload, 'result') ? payload.result : payload) as T;
+}
+
+async function changeKnownAccountSelect(input: {
+  actionId: string;
+  label: string;
+  body: JsonObject;
+  onReload: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): Promise<void> {
+  const wid = String(input.body.wid || '');
+  if (!wid) return;
+  if (!window.confirm(`Change ${input.label} for ${wid}?`)) return;
+  try {
+    await runOperatorAction(input.actionId, input.body);
+    input.onToast('ok', 'Known account updated.');
+    input.onReload();
+  } catch (error) {
+    input.onToast('error', errorMessage(error));
+  }
+}
+
+function accountWid(account: JsonObject): string {
+  return String(account.wid || account.lid || '').trim();
+}
+
+function accountMatchesFilter(account: JsonObject, filter: string): boolean {
+  const normalized = filter.trim().toLowerCase();
+  if (!normalized) return true;
+  return [
+    account.displayName,
+    account.wid,
+    account.lid,
+    account.knownType,
+    account.accessPlane
+  ].filter(Boolean).join(' ').toLowerCase().includes(normalized);
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.filter(Boolean))].sort();
 }
 
 function pluginDisplayName(plugin: JsonObject): string {
