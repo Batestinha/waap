@@ -15,7 +15,8 @@ export type DoasActionName =
   | 'description'
   | 'info-lock'
   | 'info-unlock'
-  | 'revoke-invite';
+  | 'revoke-invite'
+  | 'unlink-community';
 
 export interface DoasExecutionTarget {
   groupWid: string;
@@ -33,6 +34,7 @@ export interface DoasPlanInput {
   text?: string | undefined;
   messageId?: string | undefined;
   botWid?: string | undefined;
+  parentCommunityWid?: string | undefined;
 }
 
 export type DoasPlanResult =
@@ -46,13 +48,15 @@ export type DoasPlanRejection =
   | 'text-required'
   | 'delete-reply-required'
   | 'fanout-unsupported'
-  | 'bot-target-protected';
+  | 'bot-target-protected'
+  | 'linked-parent-required';
 
 const HIGH_RISK_ACTIONS = new Set<DoasActionName>([
   'remove',
   'promote',
   'demote',
-  'revoke-invite'
+  'revoke-invite',
+  'unlink-community'
 ]);
 
 const FANOUT_UNSUPPORTED_ACTIONS = new Set<DoasActionName>([
@@ -106,6 +110,11 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
         return { ok: false, reason: 'text-required' };
       }
       return planGroupActions(input, (target) => profileTextAction(input, target, input.text!));
+    case 'unlink-community':
+      if (!input.parentCommunityWid) {
+        return { ok: false, reason: 'linked-parent-required' };
+      }
+      return planGroupActions(input, (target) => communityUnlinkAction(input, target, input.parentCommunityWid!));
     default:
       return planGroupActions(input, (target) => groupAction(input, target));
   }
@@ -152,6 +161,19 @@ function groupAction(input: DoasPlanInput, target: DoasExecutionTarget): PluginA
     default:
       throw new Error(`Unsupported doas group action: ${input.actionName}`);
   }
+}
+
+function communityUnlinkAction(
+  input: DoasPlanInput,
+  target: DoasExecutionTarget,
+  parentCommunityWid: string
+): PluginAction {
+  return {
+    type: 'community.unlinkGroup',
+    groupWid: target.groupWid,
+    parentCommunityWid,
+    reason: input.text || 'doas unlink-community'
+  };
 }
 
 function membershipAction(input: DoasPlanInput, target: DoasExecutionTarget, userWid: string): PluginAction {

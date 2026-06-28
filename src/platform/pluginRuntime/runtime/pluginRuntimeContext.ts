@@ -154,6 +154,8 @@ export interface PluginGroupDeletionResult {
   removedWids: string[];
   failedRemovals: Array<{ wid: string; reason: string }>;
   archiveReplay: ChatArchiveReplayResult;
+  linkedParentChatId?: string | undefined;
+  communityUnlinked: boolean;
   left: boolean;
   detached: boolean;
 }

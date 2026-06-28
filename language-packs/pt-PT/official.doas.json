@@ -15,7 +15,8 @@
   "official.doas.fanoutTooMany": "O fan-out correspondeu a {count} grupos, acima do limite configurado de {limit}.",
   "official.doas.fanoutUnsupported": "Esta acao nao pode ser aplicada com fan-out.",
   "official.doas.botTargetProtected": "Recuso despromover, remover, rejeitar, ou atingir de forma destrutiva a conta do bot.",
-  "official.doas.usage": "Utilizacao: /doas status|lock|unlock|delete|approve|reject|add|remove|promote|demote|subject|description|info-lock|info-unlock|revoke-invite [--chat nome-ou-id] [--fanout children|all] [--confirm] ...",
+  "official.doas.linkedParentRequired": "Esta acao precisa de um grupo filho de comunidade herdada como alvo.",
+  "official.doas.usage": "Utilizacao: /doas status|lock|unlock|delete|approve|reject|add|remove|promote|demote|subject|description|info-lock|info-unlock|revoke-invite|unlink-community [--chat nome-ou-id] [--fanout children|all] [--confirm] ...",
   "official.doas.planned": "{action} em fila para {count} grupo(s).",
   "official.doas.status": "doas ativo={enabled} confirmarAltoRisco={confirmHighRisk} fanout={fanout} maxFanout={maxFanout} alvo={target} botAdmin={botAdmin}"
 }

@@ -244,7 +244,7 @@ describe('group inspection commands', () => {
         text: 'Updated community inheritance policy: community=Ops Community(120363427548927966@g.us) inheritance=off scope=Ops(scope-community) updated=2026-06-10T05:00:00.000Z'
       }
     });
-    expect(setCommunityInheritanceEnabled).toHaveBeenLastCalledWith(GROUP_CHAT_ID, false, 'admin@c.us');
+    expect(setCommunityInheritanceEnabled).toHaveBeenLastCalledWith(GROUP_CHAT_ID, false, 'admin@c.us', expect.any(MockTransportAdapter));
 
     await expect(route(router, `/gm community-map ${GROUP_CHAT_ID} scope-community`, privateMessage())).resolves.toMatchObject({
       response: {
@@ -252,7 +252,7 @@ describe('group inspection commands', () => {
         text: 'Updated community inheritance policy: community=Ops Community(120363427548927966@g.us) inheritance=off scope=Ops(scope-community) updated=2026-06-10T06:00:00.000Z'
       }
     });
-    expect(mapCommunityInheritanceScope).toHaveBeenLastCalledWith(GROUP_CHAT_ID, 'scope-community', 'admin@c.us');
+    expect(mapCommunityInheritanceScope).toHaveBeenLastCalledWith(GROUP_CHAT_ID, 'scope-community', 'admin@c.us', expect.any(MockTransportAdapter));
   });
 
   it('validates community inheritance command inputs and mutation failures', async () => {
@@ -519,6 +519,91 @@ describe('group inspection commands', () => {
         mode: ManagementMode.MANAGE
       })
     }));
+  });
+
+  it('discovers and auto-enrolls community children from the parent transport query', async () => {
+    const communityChatId = '120363111111111111@g.us';
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = {
+      groupRegistry: {
+        upsert: vi.fn(async () => ({ id: 'child-from-parent' })),
+        findMany: vi.fn(async () => [{ chatId: communityChatId, displayName: 'Ops Community' }]),
+        findUnique: vi.fn(async ({ where }: {
+          where: {
+            id?: string;
+            botProfileId_chatId?: { chatId: string };
+          };
+        }) => {
+          if (where.id === 'child-from-parent') {
+            return {
+              id: 'child-from-parent',
+              chatId: GROUP_CHAT_ID,
+              enrollmentStatus: EnrollmentStatus.DISCOVERED,
+              managementMode: ManagementMode.OBSERVE
+            };
+          }
+          if (where.botProfileId_chatId?.chatId === communityChatId) {
+            return {
+              id: 'community-group',
+              chatId: communityChatId,
+              displayName: 'Ops Community',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.MANAGE,
+              communityPolicy: {
+                enabled: true,
+                communityScopeId: 'scope-community',
+                communityScope: {
+                  id: 'scope-community',
+                  botProfileId: 'test-bot'
+                }
+              }
+            };
+          }
+          return null;
+        }),
+        update: vi.fn(async () => ({}))
+      },
+      groupCommunityMetadata: {
+        upsert: vi.fn(async () => ({
+          linkedParentChatId: communityChatId,
+          isCommunity: false,
+          isCommunityAnnounce: null,
+          metadataSource: 'transport.communityLinkedGroups',
+          observedAt: new Date('2026-06-10T04:00:00.000Z')
+        }))
+      },
+      scopeGroup: {
+        findUnique: vi.fn(async () => null),
+        upsert: vi.fn(async () => ({}))
+      }
+    };
+    const transport = {
+      getKnownGroups: vi.fn(async () => []),
+      getCommunityLinkedGroups: vi.fn(async () => [
+        { chatId: GROUP_CHAT_ID, displayName: 'Child From Parent', participantCount: 4 }
+      ])
+    };
+    const manager = new GroupManager(db as never, audit as never, 'test-bot');
+
+    await expect(manager.discover(transport as never)).resolves.toEqual([
+      { chatId: GROUP_CHAT_ID, displayName: 'Child From Parent' }
+    ]);
+
+    expect(transport.getCommunityLinkedGroups).toHaveBeenCalledWith(communityChatId);
+    expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        linkedParentChatId: communityChatId,
+        metadataSource: 'transport.communityLinkedGroups',
+        rawJson: expect.objectContaining({ participantCount: 4 })
+      })
+    }));
+    expect(db.groupRegistry.update).toHaveBeenCalledWith({
+      where: { id: 'child-from-parent' },
+      data: {
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        managementMode: ManagementMode.MANAGE
+      }
+    });
   });
 });
 

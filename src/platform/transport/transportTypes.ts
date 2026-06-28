@@ -47,6 +47,10 @@ export interface KnownGroup {
   displayName: string;
 }
 
+export interface CommunityLinkedGroup extends KnownGroup {
+  participantCount?: number | undefined;
+}
+
 export interface CreatedGroupParticipantResult {
   statusCode?: number | undefined;
   message?: string | undefined;
@@ -78,6 +82,15 @@ export type JsonValue =
   | null
   | JsonValue[]
   | { [key: string]: JsonValue };
+
+export interface NormalizedMessageMediaMetadata {
+  filename?: string | undefined;
+  mimeType?: string | undefined;
+  sizeBytes?: number | undefined;
+  width?: number | undefined;
+  height?: number | undefined;
+  durationSeconds?: number | undefined;
+}
 
 export interface GroupMetadataSnapshot {
   chatId: string;
@@ -159,7 +172,10 @@ export interface NormalizedMessage {
   timestamp: Date;
   type: string;
   body: string;
+  displayText?: string | undefined;
+  payload?: JsonValue | undefined;
   hasMedia: boolean;
+  media?: NormalizedMessageMediaMetadata | undefined;
   links: NormalizedMessageLink[];
   isForwarded?: boolean | undefined;
   mediaMimeType?: string | undefined;
@@ -227,6 +243,7 @@ export interface TransportAdapter {
   getCurrentBotWid(): Promise<string>;
   getContactAliases(wid: string): Promise<string[]>;
   getKnownGroups(): Promise<KnownGroup[]>;
+  getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]>;
   getKnownContacts(): Promise<KnownContact[]>;
   isKnownContact(wid: string): Promise<boolean>;
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
@@ -244,6 +261,7 @@ export interface TransportAdapter {
   setGroupSubject(chatId: string, subject: string): Promise<void>;
   setGroupDescription(chatId: string, description: string): Promise<void>;
   revokeGroupInvite(chatId: string): Promise<string | null>;
+  unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
   sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null>;
 }
@@ -358,6 +376,12 @@ export class MockTransportAdapter implements TransportAdapter {
     return this.groups;
   }
 
+  async getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
+    return this.groups
+      .filter((group) => this.groupMetadataSnapshots[group.chatId]?.linkedParent === parentCommunityJid)
+      .map((group) => ({ ...group }));
+  }
+
   async getKnownContacts(): Promise<KnownContact[]> {
     return this.contacts;
   }
@@ -445,6 +469,10 @@ export class MockTransportAdapter implements TransportAdapter {
   async revokeGroupInvite(chatId: string): Promise<string | null> {
     this.sent.push({ chatId, kind: 'revokeGroupInvite', payload: {} });
     return 'mock-invite-code';
+  }
+
+  async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    this.sent.push({ chatId: parentCommunityJid, kind: 'unlinkCommunityGroup', payload: { childGroupJid } });
   }
 
   async leaveGroup(chatId: string): Promise<void> {

@@ -8,7 +8,14 @@ export type EventStatus = 'scheduled' | 'closed' | 'cleanup_failed' | 'cleaned' 
 export interface StoredEventPollOption {
   id: string;
   label: string;
-  countsAsAttendee: boolean;
+  responseClassId: string;
+}
+
+export interface StoredEventResponseClass {
+  id: string;
+  label: string;
+  includeInEventGroup: boolean;
+  includeInAttendanceCount: boolean;
 }
 
 export interface StoredEventRecord {
@@ -25,7 +32,7 @@ export interface StoredEventRecord {
   pollWaMsgId: string;
   pollQuestion: string;
   pollOptions: StoredEventPollOption[];
-  attendeeOptionIds: string[];
+  responseClasses: StoredEventResponseClass[];
   answers: Record<string, string>;
   startsAt: string;
   timezone: string;
@@ -78,7 +85,7 @@ interface EventRow extends PluginDatabaseRow {
   poll_wa_msg_id: string;
   poll_question: string;
   poll_options_json: string;
-  attendee_option_ids_json: string;
+  response_classes_json: string;
   answers_json: string;
   starts_at: string;
   timezone: string;
@@ -122,7 +129,7 @@ export function insertEvent(db: PluginDatabase, event: StoredEventRecord): void 
   db.run(
     `INSERT INTO event_records (
       id, scope_id, group_id, group_wid, profile_id, profile_label, status, actor_wid, actor_label,
-      announcement_group_wid, poll_wa_msg_id, poll_question, poll_options_json, attendee_option_ids_json,
+      announcement_group_wid, poll_wa_msg_id, poll_question, poll_options_json, response_classes_json,
       answers_json, starts_at, timezone, close_at, cleanup_at, group_title,
       calendar_duration_minutes, calendar_location, calendar_description, subgroup_chat_id, subgroup_title,
       created_at, updated_at, closed_at, cleaned_at, error
@@ -140,7 +147,7 @@ export function insertEvent(db: PluginDatabase, event: StoredEventRecord): void 
     event.pollWaMsgId,
     event.pollQuestion,
     JSON.stringify(event.pollOptions),
-    JSON.stringify(event.attendeeOptionIds),
+    JSON.stringify(event.responseClasses),
     JSON.stringify(event.answers),
     event.startsAt,
     event.timezone,
@@ -315,7 +322,7 @@ function eventFromRow(row: EventRow): StoredEventRecord {
     pollWaMsgId: row.poll_wa_msg_id,
     pollQuestion: row.poll_question,
     pollOptions: parseJson<StoredEventPollOption[]>(row.poll_options_json, []),
-    attendeeOptionIds: parseJson<string[]>(row.attendee_option_ids_json, []),
+    responseClasses: parseJson<StoredEventResponseClass[]>(row.response_classes_json, []),
     answers: parseJson<Record<string, string>>(row.answers_json, {}),
     startsAt: row.starts_at,
     timezone: row.timezone,

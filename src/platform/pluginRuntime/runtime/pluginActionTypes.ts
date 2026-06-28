@@ -98,6 +98,12 @@ export type PluginAction =
       reason: string;
     }
   | {
+      type: 'community.unlinkGroup';
+      groupWid: string;
+      parentCommunityWid: string;
+      reason: string;
+    }
+  | {
       type: 'plugin.enqueueJob';
       pluginId: string;
       jobName: string;
@@ -127,7 +133,8 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'group.setSubject',
   'group.setDescription',
   'group.approveMembershipRequest',
-  'group.rejectMembershipRequest'
+  'group.rejectMembershipRequest',
+  'community.unlinkGroup'
 ] as const satisfies readonly PluginAction['type'][];
 
 const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
@@ -148,6 +155,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'group.setDescription',
   'group.approveMembershipRequest',
   'group.rejectMembershipRequest',
+  'community.unlinkGroup',
   'plugin.enqueueJob',
   'audit.record'
 ]);

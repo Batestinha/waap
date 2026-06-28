@@ -104,6 +104,30 @@ describe('official.events', () => {
     })).toThrow(/question keys must be unique/);
   });
 
+  it('requires poll options to map to configured response classes', () => {
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    const removedAttendeeFlag = 'countsAs' + 'Attendee';
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...profile,
+        poll: {
+          ...profile.poll,
+          options: [{ ...profile.poll.options[0]!, responseClassId: 'missing' }]
+        }
+      }]
+    })).toThrow(/responseClassId must reference a response class/);
+
+    expect(() => parseEventsConfig({
+      eventProfiles: [{
+        ...profile,
+        poll: {
+          ...profile.poll,
+          options: [{ id: 'old', label: 'Old shape', responseClassId: 'event_group_member', [removedAttendeeFlag]: true }]
+        }
+      }]
+    })).toThrow(/Unrecognized key/);
+  });
+
   it('asks for a time when a natural datetime answer only resolves a date', () => {
     const profile = parseEventsConfig({}).eventProfiles[0]!;
     const now = new Date('2026-06-27T21:20:00.000Z');
@@ -196,11 +220,14 @@ describe('official.events', () => {
           pollWaMsgId: 'poll-1',
           pollQuestion: 'Bouldering in Sintra: Saturday, 11-07-26 By: Alice',
           pollOptions: [
-            { id: 'going', label: "I'm going ✅", countsAsAttendee: true },
-            { id: 'ride', label: "I want to go, but I'll need a ride 🚗", countsAsAttendee: true },
-            { id: 'no', label: "I can't go", countsAsAttendee: false }
+            { id: 'going', label: "I'm going ✅", responseClassId: 'event_group_member' },
+            { id: 'ride', label: "I want to go, but I'll need a ride 🚗", responseClassId: 'event_group_member' },
+            { id: 'no', label: "I can't go", responseClassId: 'non_event_group_member' }
           ],
-          attendeeOptionIds: ['going', 'ride'],
+          responseClasses: [
+            { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true },
+            { id: 'non_event_group_member', label: 'Non event group member', includeInEventGroup: false, includeInAttendanceCount: false }
+          ],
           answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
           startsAt: '2026-07-11T08:30:00.000Z',
           timezone: 'Europe/Lisbon',
@@ -239,6 +266,7 @@ describe('official.events', () => {
             skipped: 0,
             skippedReasons: {}
           },
+          communityUnlinked: false,
           left: true,
           detached: true
         }));
@@ -393,9 +421,11 @@ describe('official.events', () => {
           pollWaMsgId: 'poll-1',
           pollQuestion: 'Bouldering in Sintra',
           pollOptions: [
-            { id: 'going', label: "I'm going ✅", countsAsAttendee: true }
+            { id: 'going', label: "I'm going ✅", responseClassId: 'event_group_member' }
           ],
-          attendeeOptionIds: ['going'],
+          responseClasses: [
+            { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
+          ],
           answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
           startsAt: '2026-07-11T08:30:00.000Z',
           timezone: 'Europe/Lisbon',

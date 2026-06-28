@@ -101,6 +101,26 @@ Commands:
 
 Notes: ISO 8601 is preferred for one-off times. Local date-time values use the server timezone.
 
+## `official.events`
+
+Purpose: guided event creation with scoped polls, event subgroup lifecycle, and calendar export.
+
+Events: `poll.vote`, `plugin.job`
+
+Dangerous actions: none directly; group creation and poll publishing go through the configured `official.doas` dependency.
+
+Jobs: `event.close`, `event.cleanup`
+
+Safety defaults: `enabled=false`, one built-in climbing profile, calendar export enabled, subgroup cleanup after the configured event-profile offset.
+
+Commands:
+
+- `/event`
+- `/event status`
+- `/event cancel`
+
+Notes: event profile JSON defines poll response classes separately from visible poll options. Options reference `responseClassId`; response classes define neutral behavior flags such as `includeInEventGroup` and `includeInAttendanceCount`, so operators can choose their own response vocabulary without code-level response meanings.
+
 ## `official.doas`
 
 Purpose: scoped WhatsApp group and community administration through bot-mediated admin actions, including locks, invite revocation, membership request decisions, participant add/remove/promote/demote, and group profile updates.

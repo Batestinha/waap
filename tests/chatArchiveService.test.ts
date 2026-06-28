@@ -186,6 +186,91 @@ describe('ChatArchiveService', () => {
     });
   });
 
+  it('archives media-only messages with conservative binary retention defaults', async () => {
+    const tx = transactionHarness();
+    const mediaStore = {
+      write: vi.fn(async ({ mediaId }: { mediaId: string }) => `test-bot/${mediaId}.bin`),
+      read: vi.fn(),
+      delete: vi.fn()
+    };
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { mediaStore });
+
+    const smallDownload = vi.fn(async () => ({
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.alloc(1024)
+    }));
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'small-media',
+      type: 'image',
+      body: '',
+      hasMedia: true,
+      media: { filename: 'photo.jpg', mimeType: 'image/jpeg' }
+    }), { scopeIds: ['scope-1'] }, { downloadMedia: smallDownload }))
+      .resolves.toMatchObject({ archived: true });
+
+    const smallCreate = lastMediaCreate(tx);
+    expect(smallCreate).toMatchObject({
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 1024,
+      retentionClass: 'INDEFINITE'
+    });
+    expect(smallCreate.expiresAt).toBeNull();
+    expect(smallCreate.storageKey).toMatch(/^test-bot\//);
+
+    const bulkyDownload = vi.fn(async () => ({
+      filename: 'clip.mp4',
+      mimeType: 'video/mp4',
+      buffer: Buffer.alloc(6 * 1024 * 1024)
+    }));
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'bulky-media',
+      type: 'video',
+      body: '',
+      hasMedia: true,
+      media: { filename: 'clip.mp4', mimeType: 'video/mp4' }
+    }), { scopeIds: ['scope-1'] }, { downloadMedia: bulkyDownload }))
+      .resolves.toMatchObject({ archived: true });
+    expect(lastMediaCreate(tx)).toMatchObject({
+      filename: 'clip.mp4',
+      mimeType: 'video/mp4',
+      sizeBytes: 6 * 1024 * 1024,
+      retentionClass: 'BULKY_90_DAYS',
+      expiresAt: new Date('2026-09-10T10:00:00.000Z')
+    });
+
+    const oversizedDownload = vi.fn();
+    await expect(service.archiveMessageIfEligible(message({
+      id: 'oversized-media',
+      type: 'document',
+      body: '',
+      hasMedia: true,
+      media: { filename: 'backup.zip', mimeType: 'application/zip', sizeBytes: 26 * 1024 * 1024 }
+    }), { scopeIds: ['scope-1'] }, { downloadMedia: oversizedDownload }))
+      .resolves.toMatchObject({ archived: true });
+    expect(oversizedDownload).not.toHaveBeenCalled();
+    expect(lastMediaCreate(tx)).toMatchObject({
+      filename: 'backup.zip',
+      mimeType: 'application/zip',
+      sizeBytes: 26 * 1024 * 1024,
+      retentionClass: 'METADATA_ONLY',
+      storageKey: null,
+      expiresAt: null
+    });
+  });
+
   it('applies include flags only from the matched scope policy', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({
@@ -443,10 +528,16 @@ describe('ChatArchiveService', () => {
     const deleteManyDocuments = vi.fn(async () => ({ count: 2 }));
     const service = new ChatArchiveService({
       waMessage: {
+        update: vi.fn(async () => ({ id: 'wa-message-row-1' })),
         findFirst: vi.fn(async () => ({
           id: 'wa-message-row-1',
+          media: [],
           searchDocument: { id: 'search-doc-1' }
         }))
+      },
+      waMessageMedia: {
+        updateMany: vi.fn(async () => ({ count: 0 })),
+        findMany: vi.fn(async () => [])
       },
       waMessageMention: {
         deleteMany: deleteManyMentions
@@ -492,11 +583,22 @@ function transactionHarness() {
     waMessageSearchDocument: {
       upsert: vi.fn(async () => ({ id: 'search-doc-1' }))
     },
+    waMessageMedia: {
+      findMany: vi.fn(async () => []),
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      create: vi.fn(async () => ({ id: 'media-row-1' }))
+    },
     waMessageMention: {
       deleteMany: vi.fn(async () => ({ count: 0 })),
       createMany: vi.fn(async () => ({ count: 2 }))
     }
   };
+}
+
+function lastMediaCreate(tx: ReturnType<typeof transactionHarness>): Record<string, unknown> {
+  const calls = tx.waMessageMedia.create.mock.calls as unknown as Array<[{ data?: Record<string, unknown> }]>;
+  const call = calls.at(-1)?.[0];
+  return call?.data ?? {};
 }
 
 function message(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {

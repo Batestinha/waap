@@ -192,6 +192,30 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
+  it('executes community unlink actions against the parent community capability', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['community.unlinkGroup']),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'community.unlinkGroup',
+        groupWid: 'child@g.us',
+        parentCommunityWid: 'community@g.us',
+        reason: 'cleanup'
+      }
+    });
+
+    expect(transport.sentMessages).toContainEqual({
+      chatId: 'community@g.us',
+      kind: 'unlinkCommunityGroup',
+      payload: { childGroupJid: 'child@g.us' }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
   it('rejects dangerous actions not declared by the manifest', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

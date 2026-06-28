@@ -1,4 +1,4 @@
-import type { ChatArchivePolicy, ChatArchiveSearchResult, ChatArchiveService } from './chatArchiveService';
+import type { ChatArchiveMediaSummary, ChatArchivePolicy, ChatArchiveSearchResult, ChatArchiveService } from './chatArchiveService';
 import { ChatArchiveAccessService } from './chatArchiveAccessService';
 
 export type ChatArchiveExportFormat = 'html' | 'txt' | 'json';
@@ -11,6 +11,7 @@ export interface ChatArchiveExportInput {
   since?: Date | undefined;
   until?: Date | undefined;
   skipAuthorization?: boolean | undefined;
+  mediaBaseUrl?: string | undefined;
 }
 
 export interface ChatArchiveExportDocument {
@@ -56,7 +57,8 @@ export class ChatArchiveExportService {
       generatedAt,
       since: input.since,
       until: input.until,
-      messages
+      messages,
+      mediaBaseUrl: input.mediaBaseUrl
     });
     return {
       filename: `${safeFilename(chatTitle)}-archive.${format}`,
@@ -79,6 +81,7 @@ function renderExport(input: {
   since?: Date | undefined;
   until?: Date | undefined;
   messages: ChatArchiveSearchResult[];
+  mediaBaseUrl?: string | undefined;
 }): string {
   if (input.format === 'json') {
     return JSON.stringify({
@@ -112,13 +115,15 @@ function renderTextExport(input: Parameters<typeof renderExport>[0]): string {
   ];
   const body = input.messages.map((message) => {
     const author = authorLabel(message);
-    return `[${message.timestamp.toISOString()}] ${author}: ${message.bodyText}`;
+    const media = mediaForMessage(message).map((entry) => `  Media: ${mediaSummaryText(entry)}`).join('\n');
+    return `[${message.timestamp.toISOString()}] ${author}: ${message.bodyText}${media ? `\n${media}` : ''}`;
   });
   return `${header.join('\n')}\n\n${body.join('\n')}`;
 }
 
 function renderHtmlExport(input: Parameters<typeof renderExport>[0]): string {
   const days = groupMessagesByDay(input.messages);
+  const media = collectMediaItems(input.messages);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -136,6 +141,16 @@ function renderHtmlExport(input: Parameters<typeof renderExport>[0]): string {
     .message-head { display: flex; gap: 12px; align-items: baseline; color: #536170; font-size: 13px; margin-bottom: 6px; }
     .author { color: #1e4f7a; font-weight: 700; }
     .body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+    .tabs { display: flex; gap: 8px; margin: 20px 0; }
+    .tabs label { border: 1px solid #c8d0da; border-radius: 6px; padding: 6px 10px; background: #fff; color: #334155; cursor: pointer; }
+    .tab-input { position: absolute; opacity: 0; pointer-events: none; }
+    .tab-panel { display: none; }
+    #archive-tab-messages:checked ~ .tabs label[for="archive-tab-messages"],
+    #archive-tab-media:checked ~ .tabs label[for="archive-tab-media"] { background: #17202a; color: #fff; border-color: #17202a; }
+    #archive-tab-messages:checked ~ #messages-panel,
+    #archive-tab-media:checked ~ #media-panel { display: block; }
+    .media-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+    .media-item { background: #fff; border: 1px solid #dfe4ea; border-radius: 8px; padding: 12px 14px; }
     a { color: #0b62a3; }
   </style>
 </head>
@@ -153,24 +168,98 @@ function renderHtmlExport(input: Parameters<typeof renderExport>[0]): string {
         <div>Messages: ${input.messages.length}</div>
       </div>
     </header>
+    <input class="tab-input" id="archive-tab-messages" name="archive-tab" type="radio" checked>
+    <input class="tab-input" id="archive-tab-media" name="archive-tab" type="radio">
+    <nav class="tabs"><label for="archive-tab-messages">Messages</label><label for="archive-tab-media">Media (${media.length})</label></nav>
+    <section id="messages-panel" class="tab-panel">
     ${days.map(([day, messages]) => `
       <section>
         <div class="day">${escapeHtml(day)}</div>
-        ${messages.map(renderHtmlMessage).join('\n')}
+        ${messages.map((message) => renderHtmlMessage(message, input.mediaBaseUrl)).join('\n')}
       </section>
     `).join('\n')}
+    </section>
+    <section id="media-panel" class="tab-panel">
+      <div class="media-list">${media.map((entry) => renderHtmlMediaItem(entry, input.mediaBaseUrl)).join('\n')}</div>
+    </section>
   </main>
 </body>
 </html>`;
 }
 
-function renderHtmlMessage(message: ChatArchiveSearchResult): string {
+function renderHtmlMessage(message: ChatArchiveSearchResult, mediaBaseUrl?: string | undefined): string {
   const author = authorLabel(message);
-  const body = linkify(escapeHtml(message.bodyText));
+  const body = renderHtmlMessageBody(message, mediaBaseUrl);
   return `<article class="message">
     <div class="message-head"><span class="author">${escapeHtml(author)}</span><time>${escapeHtml(message.timestamp.toISOString())}</time></div>
-    <div class="body">${body}${message.hasMedia ? '<div class="meta">Media metadata archived; binary media is not embedded.</div>' : ''}</div>
+    <div class="body">${body}</div>
   </article>`;
+}
+
+function renderHtmlMessageBody(message: ChatArchiveSearchResult, mediaBaseUrl?: string | undefined): string {
+  const blocks = [linkify(escapeHtml(message.bodyText))];
+  const location = payloadObject(message.payload)?.location;
+  const lat = numberValue(payloadObject(location)?.latitude);
+  const lng = numberValue(payloadObject(location)?.longitude);
+  if (lat !== undefined && lng !== undefined) {
+    blocks.push(`<div class="meta"><a href="https://maps.google.com/?q=${encodeURIComponent(`${lat},${lng}`)}">Open location</a></div>`);
+  }
+  for (const media of mediaForMessage(message)) {
+    blocks.push(renderHtmlMedia(media, mediaDownloadHref(media, mediaBaseUrl)));
+  }
+  return blocks.join('\n');
+}
+
+function renderHtmlMedia(media: ChatArchiveMediaSummary, href: string | undefined): string {
+  const details = mediaSummaryText(media);
+  const link = href ? `<a href="${escapeHtml(href)}">Download ${escapeHtml(media.filename || 'media')}</a>` : '';
+  return `<div class="meta">${escapeHtml(details)}${link ? `<div>${link}</div>` : ''}</div>`;
+}
+
+function renderHtmlMediaItem(entry: ChatArchiveMediaItem, mediaBaseUrl?: string | undefined): string {
+  const author = authorLabel(entry.message);
+  const href = mediaDownloadHref(entry.media, mediaBaseUrl);
+  return `<article class="media-item">
+    <div class="message-head"><span class="author">${escapeHtml(author)}</span><time>${escapeHtml(entry.message.timestamp.toISOString())}</time></div>
+    <div>${escapeHtml(mediaSummaryText(entry.media))}</div>
+    <div class="meta">Message: ${escapeHtml(entry.message.bodyText)}</div>
+    ${href ? `<div><a href="${escapeHtml(href)}">Download ${escapeHtml(entry.media.filename || 'media')}</a></div>` : '<div class="meta">Metadata only</div>'}
+  </article>`;
+}
+
+interface ChatArchiveMediaItem {
+  message: ChatArchiveSearchResult;
+  media: ChatArchiveMediaSummary;
+}
+
+function collectMediaItems(messages: ChatArchiveSearchResult[]): ChatArchiveMediaItem[] {
+  return messages.flatMap((message) => mediaForMessage(message).map((media) => ({ message, media })));
+}
+
+function mediaForMessage(message: ChatArchiveSearchResult): ChatArchiveMediaSummary[] {
+  return message.media ?? [];
+}
+
+function mediaDownloadHref(media: ChatArchiveMediaSummary, mediaBaseUrl?: string | undefined): string | undefined {
+  if (!media.hasBinary) {
+    return undefined;
+  }
+  const path = `/api/v1/chat/archive/media/${encodeURIComponent(media.id)}/download`;
+  if (!mediaBaseUrl) {
+    return path;
+  }
+  return new URL(path, mediaBaseUrl).toString();
+}
+
+function mediaSummaryText(media: ChatArchiveMediaSummary): string {
+  return [
+    media.filename || 'media',
+    media.mimeType ?? undefined,
+    media.sizeBytes !== null && media.sizeBytes !== undefined ? formatBytes(media.sizeBytes) : undefined,
+    media.sha256 ? `sha256:${media.sha256}` : undefined,
+    media.hasBinary ? `retention:${media.retentionClass}` : 'metadata only',
+    media.expiresAt ? `expires:${media.expiresAt.toISOString()}` : undefined
+  ].filter(Boolean).join(', ');
 }
 
 function authorLabel(message: ChatArchiveSearchResult): string {
@@ -199,6 +288,20 @@ function mimeTypeForFormat(format: ChatArchiveExportFormat): string {
 function safeFilename(value: string): string {
   const normalized = value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
   return normalized || 'chat';
+}
+
+function formatBytes(value: number): string {
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function payloadObject(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function numberValue(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 function escapeHtml(value: unknown): string {

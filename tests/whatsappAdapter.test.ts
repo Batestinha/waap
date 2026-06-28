@@ -509,6 +509,70 @@ describe('WhatsappWebJsAdapter', () => {
     expect(leave).toHaveBeenCalledTimes(1);
   });
 
+  it('unlinks community child groups through a WhatsApp community iq stanza', async () => {
+    fake.client = new FakeWhatsappClient();
+    const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));
+    const wap = wapTestModule();
+    const requireModule = vi.fn((moduleName: string) => {
+      if (moduleName === 'WAWap') return wap;
+      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+      throw new Error();
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({ require: requireModule }, async () => {
+      await adapter.start({});
+      await adapter.unlinkCommunityGroup('child@g.us', 'community@g.us');
+    });
+
+    expect(deprecatedCastStanza).toHaveBeenCalledWith({
+      tag: 'iq',
+      attrs: { id: 'iq-1', to: 'community@g.us', type: 'set', xmlns: 'w:g2' },
+      content: [{
+        tag: 'unlink',
+        attrs: { unlink_type: 'sub_group' },
+        content: [{ tag: 'group', attrs: { jid: 'child@g.us' }, content: [] }]
+      }]
+    });
+  });
+
+  it('discovers community linked groups through a WhatsApp community iq stanza', async () => {
+    fake.client = new FakeWhatsappClient();
+    const deprecatedCastStanza = vi.fn(async () => ({
+      tag: 'iq',
+      attrs: {},
+      content: [{
+        tag: 'sub_groups',
+        attrs: {},
+        content: [
+          { tag: 'group', attrs: { id: 'child-a', subject: 'Child A', size: '12' }, content: [] },
+          { tag: 'group', attrs: { id: 'child-b@g.us', subject: 'Child B' }, content: [] }
+        ]
+      }]
+    }));
+    const wap = wapTestModule();
+    const requireModule = vi.fn((moduleName: string) => {
+      if (moduleName === 'WAWap') return wap;
+      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+      throw new Error();
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({ require: requireModule }, async () => {
+      await adapter.start({});
+      await expect(adapter.getCommunityLinkedGroups('community@g.us')).resolves.toEqual([
+        { chatId: 'child-a@g.us', displayName: 'Child A', participantCount: 12 },
+        { chatId: 'child-b@g.us', displayName: 'Child B' }
+      ]);
+    });
+
+    expect(deprecatedCastStanza).toHaveBeenCalledWith({
+      tag: 'iq',
+      attrs: { id: 'iq-1', to: 'community@g.us', type: 'get', xmlns: 'w:g2' },
+      content: [{ tag: 'sub_groups', attrs: {}, content: [] }]
+    });
+  });
+
   it('redacts raw create-group failure details from adapter errors', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.createGroupResult = 'CreateGroupError: could not add 123456789@c.us';
@@ -713,6 +777,13 @@ async function withPageGlobals(globals: Record<string, unknown>, run: () => Prom
       }
     }
   }
+}
+
+function wapTestModule(): { generateId(): string; wap(tag: string, attrs: Record<string, unknown>, content?: unknown[]): unknown } {
+  return {
+    generateId: () => 'iq-1',
+    wap: (tag, attrs, content = []) => ({ tag, attrs, content })
+  };
 }
 
 function rawMessage(input: {

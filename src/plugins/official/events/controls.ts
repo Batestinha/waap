@@ -38,7 +38,7 @@ export const eventsControls: ControlDescriptor[] = [
   control('announcementGroupWid', 'Announcement group override', 'Optional WhatsApp group id that receives event polls instead of the default community announcement group.', 30, { type: 'string' }, { widget: 'entity-picker', label: 'Group' }),
   control('calendar.enabled', 'Calendar export', 'Write a scoped .ics export for closed events.', 40, { type: 'boolean' }, { widget: 'toggle' }),
   control('calendar.directory', 'Calendar directory', 'Relative export directory under the events plugin data directory.', 50, { type: 'string', format: 'path' }, { widget: 'path' }),
-  control('eventProfiles', 'Event profiles', 'JSON list of event profiles, questions, poll options, attendee options, and lifecycle offsets.', 60, { type: 'array', items: { type: 'object' }, format: 'json' }, { widget: 'json' }),
+  control('eventProfiles', 'Event profiles', 'JSON list of event profiles, questions, response classes, poll option mappings, and lifecycle offsets.', 60, { type: 'array', items: { type: 'object' }, format: 'json' }, { widget: 'json' }),
   control('cleanup.retryDelaysMinutes', 'Cleanup retry delays', 'Retry delays, in minutes, for subgroup transcript capture or deletion failures.', 70, { type: 'array', items: { type: 'number' }, format: 'json' }, { widget: 'json' }),
   control('cleanup.lastFailureMessage', 'Cleanup failure', 'Most recent subgroup transcript capture or deletion failure.', 80, { type: 'string' }, { widget: 'text' }, false),
   control('cleanup.lastFailureAt', 'Cleanup failure time', 'ISO timestamp for the most recent subgroup cleanup failure.', 90, { type: 'string' }, { widget: 'text' }, false)

@@ -38,8 +38,15 @@ describe('PluginCommunityOperations', () => {
             { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false }
           ];
         }),
+        getGroupMetadataSnapshot: vi.fn(async () => {
+          calls.push('metadata');
+          return { chatId: 'event-group@g.us', metadataKeys: [], source: 'not-found' };
+        }),
         removeParticipant: vi.fn(async () => {
           calls.push('remove');
+        }),
+        unlinkCommunityGroup: vi.fn(async () => {
+          calls.push('unlink');
         }),
         leaveGroup: vi.fn(async () => {
           calls.push('leave');
@@ -62,10 +69,80 @@ describe('PluginCommunityOperations', () => {
       removedWids: ['alice@c.us'],
       failedRemovals: [],
       archiveReplay,
+      communityUnlinked: false,
       left: true,
       detached: true
     });
-    expect(calls).toEqual(['archive', 'participants', 'remove', 'leave', 'detach', 'markLeft']);
+    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'leave', 'detach', 'markLeft']);
+  });
+
+  it('unlinks a community child group after participant removals and before leaving', async () => {
+    const calls: string[] = [];
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      botProfileId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: {
+        detach: vi.fn(async () => {
+          calls.push('detach');
+          return 1;
+        }),
+        markLeft: vi.fn(async () => {
+          calls.push('markLeft');
+        })
+      } as never,
+      transport: {
+        getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
+        getGroupMetadataSnapshot: vi.fn(async () => {
+          calls.push('metadata');
+          return { chatId: 'event-group@g.us', linkedParent: 'community@g.us', metadataKeys: ['linkedParent'], source: 'chat.groupMetadata' };
+        }),
+        getGroupParticipants: vi.fn(async () => {
+          calls.push('participants');
+          return [
+            { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false },
+            { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false }
+          ];
+        }),
+        removeParticipant: vi.fn(async () => {
+          calls.push('remove');
+        }),
+        unlinkCommunityGroup: vi.fn(async () => {
+          calls.push('unlink');
+        }),
+        leaveGroup: vi.fn(async () => {
+          calls.push('leave');
+        })
+      } as never,
+      chatArchive: {
+        replayChatHistoryIfEligible: vi.fn(async () => {
+          calls.push('archive');
+          return {
+            chatId: 'event-group@g.us',
+            fetched: 0,
+            considered: 0,
+            archived: 0,
+            skipped: 0,
+            skippedReasons: {}
+          };
+        })
+      } as never
+    });
+
+    await expect(ops.deleteGroupForAllMembers({
+      scopeId: 'scope-1',
+      chatId: 'event-group@g.us'
+    })).resolves.toMatchObject({
+      linkedParentChatId: 'community@g.us',
+      communityUnlinked: true,
+      left: true,
+      detached: true
+    });
+    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'unlink', 'leave', 'detach', 'markLeft']);
   });
 
   it('does not mutate group membership when archive replay fails', async () => {
@@ -87,7 +164,9 @@ describe('PluginCommunityOperations', () => {
       transport: {
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
         getGroupParticipants,
+        getGroupMetadataSnapshot: vi.fn(),
         removeParticipant,
+        unlinkCommunityGroup: vi.fn(),
         leaveGroup
       } as never,
       chatArchive: {
@@ -124,6 +203,12 @@ describe('PluginCommunityOperations', () => {
       } as never,
       transport: {
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
+        getGroupMetadataSnapshot: vi.fn(async () => ({
+          chatId: 'event-group@g.us',
+          linkedParent: 'community@g.us',
+          metadataKeys: ['linkedParent'],
+          source: 'chat.groupMetadata'
+        })),
         getGroupParticipants: vi.fn(async () => [
           { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false },
           { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false },
@@ -134,6 +219,7 @@ describe('PluginCommunityOperations', () => {
             throw new Error('cannot remove bob');
           }
         }),
+        unlinkCommunityGroup: vi.fn(),
         leaveGroup
       } as never,
       chatArchive: {
@@ -154,9 +240,61 @@ describe('PluginCommunityOperations', () => {
     })).resolves.toMatchObject({
       removedWids: ['alice@c.us'],
       failedRemovals: [{ wid: 'bob@c.us', reason: 'cannot remove bob' }],
+      communityUnlinked: false,
       left: false,
       detached: false
     });
+    expect(leaveGroup).not.toHaveBeenCalled();
+    expect(detach).not.toHaveBeenCalled();
+    expect(markLeft).not.toHaveBeenCalled();
+  });
+
+  it('does not leave or detach when community unlink fails', async () => {
+    const leaveGroup = vi.fn();
+    const detach = vi.fn();
+    const markLeft = vi.fn();
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      botProfileId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: { detach, markLeft } as never,
+      transport: {
+        getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
+        getGroupMetadataSnapshot: vi.fn(async () => ({
+          chatId: 'event-group@g.us',
+          linkedParent: 'community@g.us',
+          metadataKeys: ['linkedParent'],
+          source: 'chat.groupMetadata'
+        })),
+        getGroupParticipants: vi.fn(async () => [
+          { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false }
+        ]),
+        removeParticipant: vi.fn(),
+        unlinkCommunityGroup: vi.fn(async () => {
+          throw new Error('unlink rejected');
+        }),
+        leaveGroup
+      } as never,
+      chatArchive: {
+        replayChatHistoryIfEligible: vi.fn(async () => ({
+          chatId: 'event-group@g.us',
+          fetched: 0,
+          considered: 0,
+          archived: 0,
+          skipped: 0,
+          skippedReasons: {}
+        }))
+      } as never
+    });
+
+    await expect(ops.deleteGroupForAllMembers({
+      scopeId: 'scope-1',
+      chatId: 'event-group@g.us'
+    })).rejects.toThrow('unlink rejected');
     expect(leaveGroup).not.toHaveBeenCalled();
     expect(detach).not.toHaveBeenCalled();
     expect(markLeft).not.toHaveBeenCalled();

@@ -14,7 +14,14 @@ export const eventQuestionSchema = z.object({
 export const eventPollOptionSchema = z.object({
   id: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
   label: z.string().trim().min(1),
-  countsAsAttendee: z.boolean().default(false)
+  responseClassId: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/)
+}).strict();
+
+export const eventResponseClassSchema = z.object({
+  id: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+  label: z.string().trim().min(1),
+  includeInEventGroup: z.boolean().default(false),
+  includeInAttendanceCount: z.boolean().default(false)
 }).strict();
 
 export const eventProfileSchema = z.object({
@@ -25,6 +32,7 @@ export const eventProfileSchema = z.object({
   questions: z.array(eventQuestionSchema).min(1),
   poll: z.object({
     titleTemplate: z.string().trim().min(1),
+    responseClasses: z.array(eventResponseClassSchema).min(1).max(12),
     options: z.array(eventPollOptionSchema).min(1).max(12),
     allowMultipleAnswers: z.boolean().default(false),
     closeOffsetHoursBeforeStart: z.number().int().min(0).max(24 * 30).default(8)
@@ -48,6 +56,34 @@ export const eventProfileSchema = z.object({
         path: ['questions']
       });
       break;
+    }
+  }
+  for (const responseClass of profile.poll.responseClasses) {
+    if (profile.poll.responseClasses.filter((candidate) => candidate.id === responseClass.id).length > 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `response class ids must be unique`,
+        path: ['poll', 'responseClasses']
+      });
+      break;
+    }
+  }
+  const responseClassIds = new Set(profile.poll.responseClasses.map((responseClass) => responseClass.id));
+  for (const option of profile.poll.options) {
+    if (profile.poll.options.filter((candidate) => candidate.id === option.id).length > 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `poll option ids must be unique`,
+        path: ['poll', 'options']
+      });
+      break;
+    }
+    if (!responseClassIds.has(option.responseClassId)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `poll option responseClassId must reference a response class`,
+        path: ['poll', 'options']
+      });
     }
   }
   if (!questionKeys.has(profile.startsAtQuestionKey)) {
@@ -96,9 +132,17 @@ export const defaultClimbingEventProfile: EventProfile = {
   ],
   poll: {
     titleTemplate: '{style} in {place}: {weekday}, {dd}-{mm}-{yy} By: {creatorDisplayName}',
+    responseClasses: [
+      {
+        id: 'event_group_member',
+        label: 'Event group member',
+        includeInEventGroup: true,
+        includeInAttendanceCount: true
+      }
+    ],
     options: [
-      { id: 'going', label: "I'm going ✅", countsAsAttendee: true },
-      { id: 'ride', label: "I want to go, but I'll need a ride 🚗", countsAsAttendee: true }
+      { id: 'going', label: "I'm going ✅", responseClassId: 'event_group_member' },
+      { id: 'ride', label: "I want to go, but I'll need a ride 🚗", responseClassId: 'event_group_member' }
     ],
     allowMultipleAnswers: false,
     closeOffsetHoursBeforeStart: 8
@@ -132,6 +176,7 @@ export const eventsConfigSchema = z.object({
 
 export type EventQuestion = z.infer<typeof eventQuestionSchema>;
 export type EventPollOption = z.infer<typeof eventPollOptionSchema>;
+export type EventResponseClass = z.infer<typeof eventResponseClassSchema>;
 export type EventProfile = z.infer<typeof eventProfileSchema>;
 export type EventsConfig = z.infer<typeof eventsConfigSchema>;
 

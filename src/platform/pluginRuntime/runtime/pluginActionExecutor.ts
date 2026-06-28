@@ -114,6 +114,14 @@ export class PluginActionExecutor {
   }
 
   private async checkCapabilities(input: ExecutePluginActionInput): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (input.action.type === 'community.unlinkGroup') {
+      const capabilities = await this.deps.transport.getGroupCapabilities(input.action.parentCommunityWid);
+      if (!capabilities.botIsAdmin) {
+        return { ok: false, reason: 'Bot is not a community admin' };
+      }
+      return { ok: true };
+    }
+
     const groupWid = this.actionGroupWid(input.action) ?? input.groupWid;
     if (!groupWid) {
       return { ok: false, reason: `Action ${input.action.type} requires group context` };
@@ -245,6 +253,9 @@ export class PluginActionExecutor {
         return;
       case 'group.rejectMembershipRequest':
         await this.deps.transport.rejectMembershipRequest(action.groupWid, action.userWid);
+        return;
+      case 'community.unlinkGroup':
+        await this.deps.transport.unlinkCommunityGroup(action.groupWid, action.parentCommunityWid);
         return;
       case 'plugin.enqueueJob':
         if (action.pluginId !== input.pluginId) {

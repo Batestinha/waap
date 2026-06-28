@@ -12,7 +12,7 @@ const widSchema = z.string().min(3).max(160).regex(/^[^\s]+$/);
 const fanoutSchema = z.enum(['none', 'children', 'all']);
 const participantFilterSchema = z.enum(['all', 'admins', 'members', 'normal-members', 'super-admins', 'explicit']);
 const participantActionSchema = z.enum(['approve', 'reject', 'add', 'promote', 'demote', 'remove']);
-const groupActionSchema = z.enum(['lock', 'unlock', 'info-lock', 'info-unlock', 'revoke-invite', 'subject', 'description']);
+const groupActionSchema = z.enum(['lock', 'unlock', 'info-lock', 'info-unlock', 'revoke-invite', 'unlink-community', 'subject', 'description']);
 const destructiveBotTargetParticipantActions = new Set<z.infer<typeof participantActionSchema>>([
   'reject',
   'demote',
@@ -264,7 +264,11 @@ function groupExecuteTool(
         return { content: emptyExecution(`Action ${input.action} requires text.`) };
       }
       const groups = await resolveGroups(pluginContext, toolContext, input.fanout, input.groupWids);
-      const actions = groups.targets.map((group) => groupAction(input, group.groupWid));
+      const parentCommunityWid = await parentCommunityWidForAction(pluginContext, toolContext.scopeId, input.action);
+      if (input.action === 'unlink-community' && !parentCommunityWid) {
+        return { content: emptyExecution('Action unlink-community needs a community-inherited child group target.') };
+      }
+      const actions = groups.targets.map((group) => groupAction(input, group.groupWid, parentCommunityWid));
       return {
         content: {
           applied: true,
@@ -535,6 +539,8 @@ function permissionForParticipantAction(action: z.infer<typeof participantAction
 
 function permissionForGroupAction(action: z.infer<typeof groupActionSchema>): string {
   switch (action) {
+    case 'unlink-community':
+      return DOAS_PERMISSIONS.admin;
     case 'subject':
     case 'description':
     case 'info-lock':
@@ -547,7 +553,17 @@ function permissionForGroupAction(action: z.infer<typeof groupActionSchema>): st
   }
 }
 
-function groupAction(input: GroupExecuteInput, groupWid: string): PluginAction {
+async function parentCommunityWidForAction(
+  pluginContext: PluginCommandContext,
+  scopeId: string,
+  action: z.infer<typeof groupActionSchema>
+): Promise<string | undefined> {
+  return action === 'unlink-community'
+    ? pluginContext.communityGroupWidForScope?.(scopeId)
+    : undefined;
+}
+
+function groupAction(input: GroupExecuteInput, groupWid: string, parentCommunityWid?: string | undefined): PluginAction {
   const reason = input.reason ?? `assistant doas ${input.action}`;
   switch (input.action) {
     case 'lock':
@@ -560,6 +576,11 @@ function groupAction(input: GroupExecuteInput, groupWid: string): PluginAction {
       return { type: 'group.unlockInfo', groupWid, reason };
     case 'revoke-invite':
       return { type: 'group.revokeInvite', groupWid, reason };
+    case 'unlink-community':
+      if (!parentCommunityWid) {
+        throw new Error('Action unlink-community needs a community parent target.');
+      }
+      return { type: 'community.unlinkGroup', groupWid, parentCommunityWid, reason };
     case 'subject':
       return { type: 'group.setSubject', groupWid, subject: input.text!, reason };
     case 'description':
@@ -664,7 +685,7 @@ function participantExecuteInputJsonSchema(): Record<string, unknown> {
 
 function groupExecuteInputJsonSchema(): Record<string, unknown> {
   return jsonSchemaForZodObject({
-    action: { enum: ['lock', 'unlock', 'info-lock', 'info-unlock', 'revoke-invite', 'subject', 'description'] },
+    action: { enum: ['lock', 'unlock', 'info-lock', 'info-unlock', 'revoke-invite', 'unlink-community', 'subject', 'description'] },
     fanout: { enum: ['none', 'children', 'all'] },
     groupWids: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 3, maxLength: 160 } },
     text: { type: 'string', minLength: 1, maxLength: 500 },

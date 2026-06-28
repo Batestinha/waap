@@ -416,7 +416,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       usage: '/gm community-inherit chatId on|off',
       descriptionKey: 'core.help.description.groupCommunityInherit'
     }
-  }, async ({ command, message, t }) => {
+  }, async ({ command, message, transport, t }) => {
     const chatId = command.args[0];
     const enabled = parseOnOff(command.args[1]);
     if (!chatId || enabled === undefined) {
@@ -429,7 +429,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     return {
       handled: true,
       text: formatCommunityPolicyMutation(
-        await groups.setCommunityInheritanceEnabled(target.chatId, enabled, message.senderWid),
+        await groups.setCommunityInheritanceEnabled(target.chatId, enabled, message.senderWid, transport),
         t
       )
     };
@@ -446,7 +446,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       usage: '/gm community-map chatId scopeId',
       descriptionKey: 'core.help.description.groupCommunityMap'
     }
-  }, async ({ command, message, t }) => {
+  }, async ({ command, message, transport, t }) => {
     const chatId = command.args[0];
     const scopeId = command.args[1];
     if (!chatId || !scopeId) {
@@ -459,7 +459,7 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     return {
       handled: true,
       text: formatCommunityPolicyMutation(
-        await groups.mapCommunityInheritanceScope(target.chatId, scopeId, message.senderWid),
+        await groups.mapCommunityInheritanceScope(target.chatId, scopeId, message.senderWid, transport),
         t
       )
     };

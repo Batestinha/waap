@@ -98,7 +98,7 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
       });
     }
     const votes = liveVotes.length > 0 ? liveVotes : votesFromStore(listVotes(db, record.id), record);
-    const attendeeWids = attendeeWidsFromVotes(record, votes);
+    const attendeeWids = voterWidsForResponseBehavior(record, votes, 'includeInEventGroup');
     let subgroupChatId: string | undefined;
     let subgroupTitle: string | undefined;
 
@@ -357,16 +357,28 @@ async function setCleanupFailureStatus(
   }
 }
 
-function attendeeWidsFromVotes(record: StoredEventRecord, votes: PollVoteUpdate[]): string[] {
-  const attendeeOptionIds = new Set(record.attendeeOptionIds);
-  const attendees = new Set<string>();
+function voterWidsForResponseBehavior(
+  record: StoredEventRecord,
+  votes: PollVoteUpdate[],
+  behavior: 'includeInEventGroup' | 'includeInAttendanceCount'
+): string[] {
+  const responseClassesById = new Map(record.responseClasses.map((responseClass) => [
+    responseClass.id,
+    responseClass
+  ]));
+  const optionsById = new Map(record.pollOptions.map((option) => [option.id, option]));
+  const voters = new Set<string>();
   for (const vote of votes) {
     const selected = selectedEventOptionIds(record, vote);
-    if (selected.some((optionId) => attendeeOptionIds.has(optionId))) {
-      attendees.add(vote.voterWid);
+    if (selected.some((optionId) => {
+      const option = optionsById.get(optionId);
+      const responseClass = option ? responseClassesById.get(option.responseClassId) : undefined;
+      return responseClass?.[behavior] === true;
+    })) {
+      voters.add(vote.voterWid);
     }
   }
-  return [...attendees].sort();
+  return [...voters].sort();
 }
 
 function selectedEventOptionIds(record: StoredEventRecord, vote: PollVoteUpdate): string[] {

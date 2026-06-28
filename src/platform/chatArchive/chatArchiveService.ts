@@ -1,13 +1,13 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import type { ChatContext, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
+import type { ChatContext, DownloadedMedia, JsonValue, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
 import { ensureBotProfile, resolveBotProfileId } from '../tenancy/botProfileTenant';
+import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
 
 export type ChatArchiveSkipReason =
-  | 'empty-body'
   | 'private-chat'
   | 'bot-message'
   | 'command-message'
@@ -34,6 +34,11 @@ export interface ChatArchiveMessageOptions {
   expiresAt?: Date | undefined;
   retentionDays?: number | undefined;
   language?: string | undefined;
+  downloadMedia?: ((messageId: string) => Promise<DownloadedMedia | null>) | undefined;
+}
+
+export interface ChatArchiveServiceOptions {
+  mediaStore?: ChatArchiveMediaStore | undefined;
 }
 
 export type ChatArchiveWriteResult =
@@ -113,9 +118,29 @@ export interface ChatArchiveSearchResult {
   timestamp: Date;
   messageType: string;
   bodyText: string;
+  payload?: JsonValue | null | undefined;
   mentionedWids: string[];
   quotedMsgId?: string | null | undefined;
   hasMedia: boolean;
+  media?: ChatArchiveMediaSummary[] | undefined;
+}
+
+export interface ChatArchiveMediaSummary {
+  id: string;
+  filename?: string | null | undefined;
+  mimeType?: string | null | undefined;
+  sizeBytes?: number | null | undefined;
+  sha256?: string | null | undefined;
+  retentionClass: string;
+  expiresAt?: Date | null | undefined;
+  storedAt: Date;
+  hasBinary: boolean;
+}
+
+export interface ChatArchiveMediaDownload {
+  media: ChatArchiveMediaSummary;
+  chatId: string;
+  buffer: Buffer;
 }
 
 export interface ChatArchiveRedactResult {
@@ -146,26 +171,30 @@ const MAX_SEARCH_LIMIT = 100;
 const DEFAULT_REPLAY_LIMIT = 500;
 const MAX_REPLAY_LIMIT = 5_000;
 const MAX_MESSAGE_LIST_LIMIT = 25_000;
+const MEDIA_BULKY_THRESHOLD_BYTES = 5 * 1024 * 1024;
+const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
+const BULKY_MEDIA_RETENTION_DAYS = 90;
 
 export class ChatArchiveService {
+  private readonly mediaStore: ChatArchiveMediaStore;
+
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId()
-  ) {}
+    private readonly botProfileId: string = resolveBotProfileId(),
+    options: ChatArchiveServiceOptions = {}
+  ) {
+    this.mediaStore = options.mediaStore ?? new LocalChatArchiveMediaStore();
+  }
 
   async archiveMessageIfEligible(
     message: NormalizedMessage,
-    policy: ChatArchivePolicy = {}
+    policy: ChatArchivePolicy = {},
+    options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveEligibleWriteResult> {
     const archiveAllManagedGroups = policy.archiveAllManagedGroups !== false;
     const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
     if (boundScopeIds.length === 0 && !archiveAllManagedGroups) {
       return skipped(message, 'unbound-scope');
-    }
-
-    const bodyText = normalizeBodyText(message.body);
-    if (!bodyText) {
-      return skipped(message, 'empty-body');
     }
 
     let groupContext: EligibleGroupContext | null = null;
@@ -203,6 +232,7 @@ export class ChatArchiveService {
     }
 
     const result = await this.archiveMessage(message, {
+      ...options,
       groupId: groupContext?.groupId,
       retentionDays: policy.retentionDays
     });
@@ -240,7 +270,9 @@ export class ChatArchiveService {
         continue;
       }
       considered += 1;
-      const result = await this.archiveMessageIfEligible(message, policy);
+      const result = await this.archiveMessageIfEligible(message, policy, {
+        downloadMedia: (messageId) => transport.downloadMedia(messageId)
+      });
       if (result.archived) {
         archived += 1;
       } else {
@@ -264,18 +296,26 @@ export class ChatArchiveService {
     message: NormalizedMessage,
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveWriteResult> {
-    const bodyText = normalizeBodyText(message.body);
-    if (!bodyText) {
-      return skipped(message, 'empty-body');
-    }
+    const bodyText = archiveDisplayText(message);
 
     const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);
     const groupId = options.groupId ?? (await this.resolveGroupId(message.chatId));
     const context = toPrismaChatContext(message.context);
     const mentionedWids = uniqueStrings(message.mentionedWids);
+    const mediaPlan = await this.prepareMediaArchive(message, options.downloadMedia);
+    let writtenStorageKey: string | undefined;
+    const oldStorageKeys: string[] = [];
 
     await ensureBotProfile(this.db, this.botProfileId);
-    return this.db.$transaction(async (tx) => {
+    try {
+      if (mediaPlan?.buffer) {
+        writtenStorageKey = await this.mediaStore.write({
+          botProfileId: this.botProfileId,
+          mediaId: mediaPlan.id,
+          buffer: mediaPlan.buffer
+        });
+      }
+      const result = await this.db.$transaction(async (tx) => {
       await rememberChat(tx, {
         botProfileId: this.botProfileId,
         chatId: message.chatId,
@@ -300,7 +340,9 @@ export class ChatArchiveService {
           fromMe: message.fromMe,
           timestamp: message.timestamp,
           messageType: message.type,
-          bodyHash: hashBody(message.body),
+          displayText: bodyText,
+          payloadJson: message.payload === undefined ? Prisma.JsonNull : message.payload as Prisma.InputJsonValue,
+          bodyHash: message.body ? hashBody(message.body) : null,
           hasMedia: message.hasMedia,
           quotedMsgId: message.quotedMsgId ?? null,
           processedAt: new Date()
@@ -311,7 +353,9 @@ export class ChatArchiveService {
           fromMe: message.fromMe,
           timestamp: message.timestamp,
           messageType: message.type,
-          bodyHash: hashBody(message.body),
+          displayText: bodyText,
+          payloadJson: message.payload === undefined ? Prisma.JsonNull : message.payload as Prisma.InputJsonValue,
+          bodyHash: message.body ? hashBody(message.body) : null,
           hasMedia: message.hasMedia,
           quotedMsgId: message.quotedMsgId ?? null,
           processedAt: new Date()
@@ -364,14 +408,47 @@ export class ChatArchiveService {
         });
       }
 
+      const existingMedia = await tx.waMessageMedia.findMany({
+        where: { waMessageId: waMessage.id },
+        select: { storageKey: true }
+      });
+      oldStorageKeys.push(...existingMedia.flatMap((row) => row.storageKey ? [row.storageKey] : []));
+      await tx.waMessageMedia.deleteMany({ where: { waMessageId: waMessage.id } });
+      if (mediaPlan) {
+        await tx.waMessageMedia.create({
+          data: {
+            id: mediaPlan.id,
+            botProfileId: this.botProfileId,
+            waMessageId: waMessage.id,
+            filename: mediaPlan.filename ?? null,
+            mimeType: mediaPlan.mimeType ?? null,
+            sizeBytes: mediaPlan.sizeBytes ?? null,
+            sha256: mediaPlan.sha256 ?? null,
+            storageKey: writtenStorageKey ?? null,
+            retentionClass: mediaPlan.retentionClass,
+            expiresAt: mediaPlan.expiresAt ?? null
+          }
+        });
+      }
+
       return {
-        archived: true,
+        archived: true as const,
         waMessageId: waMessage.id,
         searchDocumentId: document.id,
         chatId: message.chatId,
         ...(expiresAt ? { expiresAt } : {})
       };
-    });
+      });
+      await Promise.all(oldStorageKeys
+        .filter((key) => key !== writtenStorageKey)
+        .map((key) => this.mediaStore.delete(key).catch(() => undefined)));
+      return result;
+    } catch (error) {
+      if (writtenStorageKey) {
+        await this.mediaStore.delete(writtenStorageKey).catch(() => undefined);
+      }
+      throw error;
+    }
   }
 
   async search(input: ChatArchiveSearchInput): Promise<ChatArchiveSearchResult[]> {
@@ -529,28 +606,54 @@ export class ChatArchiveService {
       where: { botProfileId: this.botProfileId, waMsgId },
       select: {
         id: true,
+        media: {
+          select: { storageKey: true }
+        },
         searchDocument: {
           select: { id: true }
         }
       }
     });
-    if (!message?.searchDocument) {
+    if (!message) {
       return { redacted: false, waMsgId };
     }
 
-    await this.db.$transaction([
-      this.db.waMessageMention.deleteMany({
-        where: { searchDocumentId: message.searchDocument.id }
+    const storageKeys = (message.media ?? []).flatMap((row) => row.storageKey ? [row.storageKey] : []);
+    const operations: Prisma.PrismaPromise<unknown>[] = [
+      this.db.waMessage.update({
+        where: { id: message.id },
+        data: {
+          displayText: '',
+          payloadJson: Prisma.JsonNull
+        }
       }),
-      this.db.waMessageSearchDocument.update({
+      this.db.waMessageMedia.updateMany({
         where: { waMessageId: message.id },
         data: {
-          bodyText: '',
-          bodyLength: 0,
+          storageKey: null,
           redactedAt
         }
       })
-    ]);
+    ];
+
+    if (message.searchDocument) {
+      operations.push(
+        this.db.waMessageMention.deleteMany({
+          where: { searchDocumentId: message.searchDocument.id }
+        }),
+        this.db.waMessageSearchDocument.update({
+          where: { waMessageId: message.id },
+          data: {
+            bodyText: '',
+            bodyLength: 0,
+            redactedAt
+          }
+        })
+      );
+    }
+
+    await this.db.$transaction(operations);
+    await Promise.all(storageKeys.map((key) => this.mediaStore.delete(key)));
 
     return { redacted: true, waMsgId };
   }
@@ -566,18 +669,126 @@ export class ChatArchiveService {
       select: { id: true },
       take: clampPositiveInt(limit, 1000, 5000)
     });
-    if (expired.length === 0) {
-      return 0;
+    let deletedSearchDocuments = 0;
+    if (expired.length > 0) {
+      const deleted = await this.db.waMessageSearchDocument.deleteMany({
+        where: {
+          id: {
+            in: expired.map((row) => row.id)
+          }
+        }
+      });
+      deletedSearchDocuments = deleted.count;
     }
+    const mediaPruned = await this.pruneExpiredMedia(now, limit);
+    return deletedSearchDocuments + mediaPruned;
+  }
 
-    const deleted = await this.db.waMessageSearchDocument.deleteMany({
+  async getMediaDownload(mediaId: string, now: Date = new Date()): Promise<ChatArchiveMediaDownload | null> {
+    const row = await this.db.waMessageMedia.findFirst({
       where: {
-        id: {
-          in: expired.map((row) => row.id)
+        id: mediaId,
+        botProfileId: this.botProfileId,
+        redactedAt: null,
+        storageKey: { not: null },
+        OR: [
+          { expiresAt: null },
+          { expiresAt: { gt: now } }
+        ]
+      },
+      include: {
+        message: {
+          select: { chatId: true }
         }
       }
     });
-    return deleted.count;
+    if (!row?.storageKey) {
+      return null;
+    }
+    const buffer = await this.mediaStore.read(row.storageKey);
+    if (!buffer) {
+      return null;
+    }
+    return {
+      media: toMediaSummary(row),
+      chatId: row.message.chatId,
+      buffer
+    };
+  }
+
+  private async prepareMediaArchive(
+    message: NormalizedMessage,
+    downloadMedia: ((messageId: string) => Promise<DownloadedMedia | null>) | undefined
+  ): Promise<ArchiveMediaPlan | null> {
+    const metadata = message.media ?? (message.mediaMimeType ? { mimeType: message.mediaMimeType } : undefined);
+    if (!message.hasMedia && !metadata) {
+      return null;
+    }
+
+    if (metadata?.sizeBytes !== undefined && metadata.sizeBytes > MAX_STORED_MEDIA_BYTES) {
+      return metadataOnlyMediaPlan(metadata);
+    }
+
+    const downloaded = downloadMedia ? await downloadMedia(message.id).catch(() => null) : null;
+    if (!downloaded) {
+      return metadata ? metadataOnlyMediaPlan(metadata) : null;
+    }
+
+    const sizeBytes = downloaded.buffer.length;
+    const sha256 = createHash('sha256').update(downloaded.buffer).digest('hex');
+    const media = {
+      filename: sanitizeFilename(downloaded.filename ?? metadata?.filename ?? `${message.id}.bin`),
+      mimeType: downloaded.mimeType ?? metadata?.mimeType,
+      sizeBytes,
+      sha256
+    };
+
+    if (sizeBytes > MAX_STORED_MEDIA_BYTES) {
+      return {
+        id: randomUUID(),
+        ...media,
+        retentionClass: 'METADATA_ONLY'
+      };
+    }
+
+    const expiresAt = resolveMediaExpiresAt(message.timestamp, sizeBytes);
+    return {
+      id: randomUUID(),
+      ...media,
+      retentionClass: expiresAt ? 'BULKY_90_DAYS' : 'INDEFINITE',
+      ...(expiresAt ? { expiresAt } : {}),
+      buffer: downloaded.buffer
+    };
+  }
+
+  private async pruneExpiredMedia(now: Date, limit: number): Promise<number> {
+    const expired = await this.db.waMessageMedia.findMany({
+      where: {
+        botProfileId: this.botProfileId,
+        redactedAt: null,
+        storageKey: { not: null },
+        expiresAt: { lte: now }
+      },
+      select: {
+        id: true,
+        storageKey: true
+      },
+      take: clampPositiveInt(limit, 1000, 5000)
+    });
+    if (expired.length === 0) {
+      return 0;
+    }
+    await this.db.waMessageMedia.updateMany({
+      where: {
+        id: { in: expired.map((row) => row.id) }
+      },
+      data: {
+        storageKey: null,
+        redactedAt: now
+      }
+    });
+    await Promise.all(expired.flatMap((row) => row.storageKey ? [this.mediaStore.delete(row.storageKey)] : []));
+    return expired.length;
   }
 
   private async resolveEligibleGroup(
@@ -892,6 +1103,17 @@ type ArchiveRow = Prisma.WaMessageSearchDocumentGetPayload<{
   include: ReturnType<typeof archiveRowInclude>;
 }>;
 
+interface ArchiveMediaPlan {
+  id: string;
+  filename?: string | undefined;
+  mimeType?: string | undefined;
+  sizeBytes?: number | undefined;
+  sha256?: string | undefined;
+  retentionClass: 'INDEFINITE' | 'BULKY_90_DAYS' | 'METADATA_ONLY';
+  expiresAt?: Date | undefined;
+  buffer?: Buffer | undefined;
+}
+
 async function rememberChat(
   tx: Prisma.TransactionClient,
   input: {
@@ -960,7 +1182,28 @@ function archiveRowInclude() {
       select: {
         waMsgId: true,
         quotedMsgId: true,
-        hasMedia: true
+        hasMedia: true,
+        payloadJson: true,
+        media: {
+          select: {
+            id: true,
+            filename: true,
+            mimeType: true,
+            sizeBytes: true,
+            sha256: true,
+            storageKey: true,
+            retentionClass: true,
+            expiresAt: true,
+            storedAt: true,
+            redactedAt: true
+          },
+          where: {
+            redactedAt: null
+          },
+          orderBy: {
+            storedAt: 'asc'
+          }
+        }
       }
     },
     mentions: {
@@ -975,6 +1218,8 @@ function archiveRowInclude() {
 }
 
 function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
+  const payload = row.message.payloadJson as JsonValue | null;
+  const media = (row.message.media ?? []).map(toMediaSummary);
   return {
     searchDocumentId: row.id,
     waMessageId: row.waMessageId,
@@ -989,7 +1234,33 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
     bodyText: row.bodyText,
     mentionedWids: row.mentions.map((mention) => mention.mentionedWid),
     quotedMsgId: row.message.quotedMsgId,
-    hasMedia: row.message.hasMedia
+    hasMedia: row.message.hasMedia,
+    ...(payload !== null && payload !== undefined ? { payload } : {}),
+    ...(media.length > 0 ? { media } : {})
+  };
+}
+
+function toMediaSummary(row: {
+  id: string;
+  filename: string | null;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  sha256: string | null;
+  storageKey: string | null;
+  retentionClass: string;
+  expiresAt: Date | null;
+  storedAt: Date;
+}): ChatArchiveMediaSummary {
+  return {
+    id: row.id,
+    filename: row.filename,
+    mimeType: row.mimeType,
+    sizeBytes: row.sizeBytes,
+    sha256: row.sha256,
+    retentionClass: row.retentionClass,
+    expiresAt: row.expiresAt,
+    storedAt: row.storedAt,
+    hasBinary: Boolean(row.storageKey)
   };
 }
 
@@ -1007,6 +1278,58 @@ function expirationPredicate(input: { includeExpired?: boolean | undefined; now?
       }
     ]
   };
+}
+
+function archiveDisplayText(message: NormalizedMessage): string {
+  const explicit = normalizeBodyText(message.displayText ?? '');
+  if (explicit) {
+    return explicit;
+  }
+  const body = normalizeBodyText(message.body);
+  if (body) {
+    return message.type === 'chat' ? body : `[${messageTypeLabel(message.type)}] ${body}`;
+  }
+  return `[${messageTypeLabel(message.type)}]`;
+}
+
+function metadataOnlyMediaPlan(metadata: NonNullable<NormalizedMessage['media']>): ArchiveMediaPlan {
+  return {
+    id: randomUUID(),
+    ...(metadata.filename ? { filename: sanitizeFilename(metadata.filename) } : {}),
+    ...(metadata.mimeType ? { mimeType: metadata.mimeType } : {}),
+    ...(metadata.sizeBytes !== undefined ? { sizeBytes: metadata.sizeBytes } : {}),
+    retentionClass: 'METADATA_ONLY'
+  };
+}
+
+function resolveMediaExpiresAt(timestamp: Date, sizeBytes: number): Date | undefined {
+  if (sizeBytes < MEDIA_BULKY_THRESHOLD_BYTES) {
+    return undefined;
+  }
+  const expiresAt = new Date(timestamp);
+  expiresAt.setUTCDate(expiresAt.getUTCDate() + BULKY_MEDIA_RETENTION_DAYS);
+  return expiresAt;
+}
+
+function sanitizeFilename(value: string): string {
+  return value.trim().replace(/[/\\\0]+/g, '_').replace(/^\.+/, '') || 'media.bin';
+}
+
+function messageTypeLabel(type: string): string {
+  switch (type) {
+    case 'ptt': return 'voice';
+    case 'vcard': return 'contact';
+    case 'multi_vcard': return 'contacts';
+    case 'groups_v4_invite': return 'group invite';
+    case 'poll_creation': return 'poll';
+    case 'scheduled_event_creation': return 'event';
+    case 'call_log': return 'call log';
+    case 'group_notification': return 'group update';
+    case 'buttons_response': return 'button response';
+    case 'list_response': return 'list response';
+    case 'template_button_reply': return 'template button response';
+    default: return type.replace(/_/g, ' ');
+  }
 }
 
 function normalizeBodyText(value: string): string {

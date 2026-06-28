@@ -46,6 +46,8 @@ export interface PluginCommunityOperations {
     removedWids: string[];
     failedRemovals: Array<{ wid: string; reason: string }>;
     archiveReplay: ChatArchiveReplayResult;
+    linkedParentChatId?: string | undefined;
+    communityUnlinked: boolean;
     left: boolean;
     detached: boolean;
   }>;
@@ -155,6 +157,8 @@ export function createPluginCommunityOperations(
           limit: DELETION_ARCHIVE_REPLAY_LIMIT
         }
       );
+      const metadata = await deps.transport.getGroupMetadataSnapshot(input.chatId);
+      const linkedParentChatId = metadata.linkedParent;
       const botWid = await deps.transport.getCurrentBotWid();
       const participants = await deps.transport.getGroupParticipants(input.chatId);
       const removedWids: string[] = [];
@@ -181,11 +185,16 @@ export function createPluginCommunityOperations(
           removedWids,
           failedRemovals,
           archiveReplay,
+          ...(linkedParentChatId ? { linkedParentChatId } : {}),
+          communityUnlinked: false,
           left: false,
           detached: false
         };
       }
 
+      if (linkedParentChatId) {
+        await deps.transport.unlinkCommunityGroup(input.chatId, linkedParentChatId);
+      }
       await deps.transport.leaveGroup(input.chatId);
       const detached = (await deps.groups.detach(input.scopeId, input.chatId)) > 0;
       await deps.groups.markLeft(input.chatId);
@@ -194,6 +203,8 @@ export function createPluginCommunityOperations(
         removedWids,
         failedRemovals,
         archiveReplay,
+        ...(linkedParentChatId ? { linkedParentChatId } : {}),
+        communityUnlinked: Boolean(linkedParentChatId),
         left: true,
         detached
       };

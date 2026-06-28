@@ -1757,7 +1757,8 @@ function migratedLanguageDb(input: {
     'AuditLog',
     'BotSetting',
     'LanguagePackInstallation',
-    'WaMessageSearchDocument'
+    'WaMessageSearchDocument',
+    'WaMessageMedia'
   ].map((table_name) => ({ table_name }));
   return {
     $queryRaw: vi.fn(async () => tableRows),

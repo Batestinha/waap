@@ -106,7 +106,8 @@ async function archiveExport(ctx: CommandContext, services: ChatArchiveCommandSe
       policy,
       format,
       ...(parsed.flags.since ? { since: parseDate(parsed.flags.since, 'since') } : {}),
-      ...(parsed.flags.until ? { until: parseDate(parsed.flags.until, 'until') } : {})
+      ...(parsed.flags.until ? { until: parseDate(parsed.flags.until, 'until') } : {}),
+      ...(process.env.OPERATOR_CONSOLE_PUBLIC_ORIGIN ? { mediaBaseUrl: process.env.OPERATOR_CONSOLE_PUBLIC_ORIGIN } : {})
     });
     await ctx.transport.sendDocument(privateChatId(ctx), {
       filename: document.filename,

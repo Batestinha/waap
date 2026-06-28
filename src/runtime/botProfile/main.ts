@@ -387,7 +387,9 @@ async function main(): Promise<void> {
   const archiveIncomingMessage = async (message: NormalizedMessage): Promise<void> => {
     const chatArchivePolicy = await runtimeConfig.chatArchivePolicy(config);
     try {
-      await chatArchive.archiveMessageIfEligible(message, chatArchivePolicy);
+      await chatArchive.archiveMessageIfEligible(message, chatArchivePolicy, {
+        downloadMedia: (messageId) => transport.downloadMedia(messageId)
+      });
     } catch (error) {
       logger.warn({
         error,

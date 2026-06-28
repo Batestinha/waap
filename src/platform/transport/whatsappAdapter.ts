@@ -8,6 +8,7 @@ import { normalizePollVote } from './pollVoteNormalizer';
 import { qrCodeMatrix } from './qrCodeMatrix';
 import type {
   ChatMessageFetchOptions,
+  CommunityLinkedGroup,
   CreateGroupOptions,
   CreatedGroup,
   CreatedGroupParticipantResult,
@@ -65,16 +66,30 @@ type PairingCodePageResult = {
   code: string;
 } | {
   ok: false;
-  error: SerializedPairingCodeError;
+  error: SerializedPageError;
 };
 
-interface SerializedPairingCodeError {
+interface SerializedPageError {
   name?: string | undefined;
   message?: string | undefined;
   string?: string | undefined;
   typeName?: string | undefined;
   typeText?: string | undefined;
   typeCode?: number | string | undefined;
+}
+
+type CommunityIqPageResult<T> = {
+  ok: true;
+  value: T;
+} | {
+  ok: false;
+  error: SerializedPageError;
+};
+
+interface CommunityLinkedGroupPageResult {
+  chatId: string;
+  displayName?: string | undefined;
+  participantCount?: number | undefined;
 }
 
 interface WhatsappWebJsAdapterOptions {
@@ -286,7 +301,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private async requestPairingCodeFromPage(client: WhatsappClientLike, phoneNumber: string): Promise<string> {
     const result = await client.pupPage!.evaluate<PairingCodePageResult>(
       async (phoneNumber: string, showNotification: boolean) => {
-        const serializeError = (error: any): SerializedPairingCodeError => ({
+        const serializeError = (error: any): SerializedPageError => ({
           name: typeof error?.name === 'string' ? error.name : undefined,
           message: typeof error?.message === 'string' ? error.message : undefined,
           string: String(error),
@@ -333,7 +348,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     );
 
     if (!result.ok) {
-      throw new Error(formatPairingCodePageError(result.error));
+      throw new Error(formatPageError(result.error, 'WhatsApp rejected pairing code request'));
     }
     return result.code;
   }
@@ -488,6 +503,114 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       .filter((group) => group.chatId.length > 0);
   }
 
+  async getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
+    assertGroupJid(parentCommunityJid, "parentCommunityJid");
+    const client = this.requireClient();
+    const page = client.pupPage;
+    if (!page?.evaluate) {
+      throw new Error("Transport method not supported by current whatsapp-web.js Client: getCommunityLinkedGroups");
+    }
+
+    const result = await page.evaluate<CommunityIqPageResult<CommunityLinkedGroupPageResult[]>>(
+      async (communityJid: string) => {
+        const serializeError = (error: any): SerializedPageError => ({
+          name: typeof error?.name === "string" ? error.name : undefined,
+          message: typeof error?.message === "string" ? error.message : undefined,
+          string: String(error),
+          typeName: typeof error?.type?.name === "string" ? error.type.name : undefined,
+          typeText: typeof error?.type?.value?.text === "string" ? error.type.value.text : undefined,
+          typeCode: typeof error?.type?.value?.code === "number" || typeof error?.type?.value?.code === "string"
+            ? error.type.value.code
+            : undefined
+        });
+
+        try {
+          const runtime = globalThis as Record<string, any>;
+          const requireModule = runtime.require;
+          if (typeof requireModule !== "function") {
+            throw new Error("WhatsApp runtime module loader is unavailable.");
+          }
+          const wap = requireModule("WAWap");
+          const sendIq = requireModule("WADeprecatedSendIq");
+          if (typeof wap?.wap !== "function" || typeof sendIq?.deprecatedCastStanza !== "function") {
+            throw new Error("WhatsApp community query modules are unavailable.");
+          }
+          const stanza = wap.wap("iq", {
+            id: typeof wap.generateId === "function" ? wap.generateId() : "community-" + Date.now(),
+            to: communityJid,
+            type: "get",
+            xmlns: "w:g2"
+          }, [wap.wap("sub_groups", {})]);
+          const response = await sendIq.deprecatedCastStanza(stanza);
+          return { ok: true, value: parseCommunityLinkedGroups(response) };
+        } catch (error) {
+          return { ok: false, error: serializeError(error) };
+        }
+
+        function parseCommunityLinkedGroups(node: unknown): CommunityLinkedGroupPageResult[] {
+          const subGroupsNode = findChild(node, "sub_groups");
+          const groups = children(subGroupsNode, "group");
+          return groups.flatMap((groupNode) => {
+            const attrs = recordAttr(groupNode, "attrs");
+            const chatId = groupJidFromAttr(attrs.id);
+            if (!chatId) {
+              return [];
+            }
+            const subject = typeof attrs.subject === "string" ? attrs.subject.trim() : "";
+            const size = Number(attrs.size);
+            return [{
+              chatId,
+              ...(subject ? { displayName: subject } : {}),
+              ...(Number.isFinite(size) ? { participantCount: size } : {})
+            }];
+          });
+        }
+
+        function findChild(node: unknown, tag: string): unknown {
+          if (!isRecord(node)) {
+            return undefined;
+          }
+          if (node.tag === tag) {
+            return node;
+          }
+          return children(node).find((child) => isRecord(child) && child.tag === tag);
+        }
+
+        function children(node: unknown, tag?: string): unknown[] {
+          if (!isRecord(node) || !Array.isArray(node.content)) {
+            return [];
+          }
+          return tag ? node.content.filter((child) => isRecord(child) && child.tag === tag) : node.content;
+        }
+
+        function recordAttr(node: unknown, key: string): Record<string, any> {
+          const value = isRecord(node) ? node[key] : undefined;
+          return isRecord(value) ? value : {};
+        }
+
+        function groupJidFromAttr(value: unknown): string | undefined {
+          if (typeof value !== "string" || value.length === 0) {
+            return undefined;
+          }
+          return value.endsWith("@g.us") ? value : value + "@g.us";
+        }
+
+        function isRecord(value: unknown): value is Record<string, any> {
+          return Boolean(value && typeof value === "object" && !Array.isArray(value));
+        }
+      },
+      parentCommunityJid
+    );
+    if (!result.ok) {
+      throw new Error("WhatsApp community linked-group discovery failed: " + formatPageError(result.error));
+    }
+    return result.value.map((group) => ({
+      chatId: group.chatId,
+      displayName: group.displayName?.trim() || group.chatId,
+      ...(group.participantCount !== undefined ? { participantCount: group.participantCount } : {})
+    }));
+  }
+
   async getKnownContacts(): Promise<KnownContact[]> {
     if (!this.requireClient().getContacts) {
       return [];
@@ -580,8 +703,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (options.fromMe !== undefined) {
       fetchOptions.fromMe = options.fromMe;
     }
-    const messages = await chat.fetchMessages(fetchOptions);
-    const normalized = await Promise.all((Array.isArray(messages) ? messages : []).map((message) => this.normalizeMessage(message)));
+    const fetched = await chat.fetchMessages(fetchOptions);
+    const messages = Array.isArray(fetched) ? fetched : [];
+    const normalized = await Promise.all(messages.map(async (message) => {
+      const normalized = await this.normalizeMessage(message);
+      this.cacheMessage(normalized.id, message);
+      return normalized;
+    }));
     return normalized.sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime());
   }
 
@@ -663,6 +791,63 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return null;
     }
     return chat.revokeInvite();
+  }
+
+  async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    assertGroupJid(childGroupJid, "childGroupJid");
+    assertGroupJid(parentCommunityJid, "parentCommunityJid");
+    const client = this.requireClient();
+    const page = client.pupPage;
+    if (!page?.evaluate) {
+      throw new Error("Transport method not supported by current whatsapp-web.js Client: unlinkCommunityGroup");
+    }
+
+    const result = await page.evaluate<CommunityIqPageResult<null>>(
+      async (groupJid: string, communityJid: string) => {
+        const serializeError = (error: any): SerializedPageError => ({
+          name: typeof error?.name === "string" ? error.name : undefined,
+          message: typeof error?.message === "string" ? error.message : undefined,
+          string: String(error),
+          typeName: typeof error?.type?.name === "string" ? error.type.name : undefined,
+          typeText: typeof error?.type?.value?.text === "string" ? error.type.value.text : undefined,
+          typeCode: typeof error?.type?.value?.code === "number" || typeof error?.type?.value?.code === "string"
+            ? error.type.value.code
+            : undefined
+        });
+
+        try {
+          const runtime = globalThis as Record<string, any>;
+          const requireModule = runtime.require;
+          if (typeof requireModule !== "function") {
+            throw new Error("WhatsApp runtime module loader is unavailable.");
+          }
+          const wap = requireModule("WAWap");
+          const sendIq = requireModule("WADeprecatedSendIq");
+          if (typeof wap?.wap !== "function" || typeof sendIq?.deprecatedCastStanza !== "function") {
+            throw new Error("WhatsApp community unlink modules are unavailable.");
+          }
+          const stanza = wap.wap("iq", {
+            id: typeof wap.generateId === "function" ? wap.generateId() : "community-" + Date.now(),
+            to: communityJid,
+            type: "set",
+            xmlns: "w:g2"
+          }, [
+            wap.wap("unlink", { unlink_type: "sub_group" }, [
+              wap.wap("group", { jid: groupJid })
+            ])
+          ]);
+          await sendIq.deprecatedCastStanza(stanza);
+          return { ok: true, value: null };
+        } catch (error) {
+          return { ok: false, error: serializeError(error) };
+        }
+      },
+      childGroupJid,
+      parentCommunityJid
+    );
+    if (!result.ok) {
+      throw new Error("WhatsApp community unlink failed: " + formatPageError(result.error));
+    }
   }
 
   async leaveGroup(chatId: string): Promise<void> {
@@ -1221,17 +1406,23 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-function formatPairingCodePageError(error: SerializedPairingCodeError): string {
+function assertGroupJid(value: string, fieldName: string): void {
+  if (!value.endsWith('@g.us')) {
+    throw new Error(`${fieldName} must be a WhatsApp group JID ending in @g.us.`);
+  }
+}
+
+function formatPageError(error: SerializedPageError, rejectedMessage = 'WhatsApp rejected page request'): string {
   if (error.typeText || error.typeCode) {
     const type = error.typeText && error.typeCode
       ? `${error.typeText} (${String(error.typeCode)})`
       : String(error.typeText ?? error.typeCode);
     const waitHint = String(error.typeCode) === '429' ? ' Wait before trying again.' : '';
-    return `WhatsApp rejected pairing code request: ${type}.${waitHint}`;
+    return rejectedMessage + ": " + type + "." + waitHint;
   }
   const message = [error.name, error.message].filter(Boolean).join(': ');
   if (message) {
     return message;
   }
-  return error.string || 'Unknown WhatsApp pairing code request error.';
+  return error.string || 'Unknown WhatsApp page request error.';
 }

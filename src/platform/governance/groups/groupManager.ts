@@ -1,6 +1,6 @@
 import { EnrollmentStatus, ManagementMode, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import type { GroupCapabilities, GroupMetadataSnapshot, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
+import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -310,7 +310,8 @@ export class GroupManager {
   async setCommunityInheritanceEnabled(
     chatId: string,
     enabled: boolean,
-    actorWid: string
+    actorWid: string,
+    transport?: TransportAdapter | undefined
   ): Promise<CommunityInheritancePolicyMutationResult> {
     const group = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
     if (!group) {
@@ -339,7 +340,7 @@ export class GroupManager {
       enabled
     });
     if (policy.enabled && policy.communityScopeId) {
-      await this.autoEnrollKnownCommunityChildren(policy.communityGroup);
+      await this.autoEnrollKnownCommunityChildren(policy.communityGroup, transport);
     }
     return { kind: 'updated', policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy) };
   }
@@ -347,7 +348,8 @@ export class GroupManager {
   async mapCommunityInheritanceScope(
     chatId: string,
     scopeId: string,
-    actorWid: string
+    actorWid: string,
+    transport?: TransportAdapter | undefined
   ): Promise<CommunityInheritancePolicyMutationResult> {
     const [group, scope] = await Promise.all([
       this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) }),
@@ -390,7 +392,7 @@ export class GroupManager {
       scopeId
     });
     if (policy.enabled && policy.communityScopeId) {
-      await this.autoEnrollKnownCommunityChildren(policy.communityGroup);
+      await this.autoEnrollKnownCommunityChildren(policy.communityGroup, transport);
     }
     return { kind: 'updated', policy: toCommunityInheritancePolicySummary(policy.communityGroup, policy) };
   }
@@ -414,7 +416,8 @@ export class GroupManager {
       });
       await this.syncGroupCommunityMetadataByGroupId(record.id, group.chatId, transport);
     }
-    return groups;
+    const linkedChildren = await this.discoverConfiguredCommunityChildren(transport);
+    return uniqueKnownGroups([...groups, ...linkedChildren]);
   }
 
   async ensureCommunityInheritanceForGroup(
@@ -641,9 +644,79 @@ export class GroupManager {
     }
   }
 
+  private async discoverConfiguredCommunityChildren(transport: TransportAdapter): Promise<KnownGroup[]> {
+    const groupRegistry = this.db.groupRegistry as PrismaClient['groupRegistry'] & {
+      findMany?: PrismaClient['groupRegistry']['findMany'];
+    };
+    if (!groupRegistry.findMany) {
+      return [];
+    }
+    const communities = await groupRegistry.findMany({
+      where: {
+        botProfileId: this.botProfileId,
+        communityPolicy: {
+          is: {
+            enabled: true,
+            communityScopeId: { not: null }
+          }
+        }
+      },
+      select: {
+        chatId: true,
+        displayName: true
+      }
+    });
+    const discovered: KnownGroup[] = [];
+    for (const community of communities) {
+      discovered.push(...(await this.discoverLinkedCommunityChildren(community, transport)));
+    }
+    return discovered;
+  }
+
+  private async discoverLinkedCommunityChildren(
+    communityGroup: { chatId: string },
+    transport: TransportAdapter
+  ): Promise<KnownGroup[]> {
+    let linkedGroups: CommunityLinkedGroup[];
+    try {
+      linkedGroups = await transport.getCommunityLinkedGroups(communityGroup.chatId);
+    } catch (error) {
+      logger.debug({ error, chatId: communityGroup.chatId }, 'Unable to discover linked community child groups');
+      return [];
+    }
+
+    const discovered: KnownGroup[] = [];
+    for (const linkedGroup of linkedGroups) {
+      if (!linkedGroup.chatId || linkedGroup.chatId === communityGroup.chatId) {
+        continue;
+      }
+      const displayName = linkedGroup.displayName?.trim() || linkedGroup.chatId;
+      const group = await this.db.groupRegistry.upsert({
+        where: this.groupChatWhere(linkedGroup.chatId),
+        create: {
+          botProfileId: this.botProfileId,
+          chatId: linkedGroup.chatId,
+          displayName,
+          enrollmentStatus: EnrollmentStatus.DISCOVERED
+        },
+        update: { displayName },
+        select: groupCommunityMetadataUpsertSelect
+      });
+      const metadata = await this.db.groupCommunityMetadata.upsert({
+        where: { groupId: group.id },
+        create: linkedCommunityMetadataData(group.id, communityGroup.chatId, linkedGroup),
+        update: linkedCommunityMetadataData(group.id, communityGroup.chatId, linkedGroup),
+        select: groupCommunityMetadataSelect
+      });
+      await this.autoEnrollInheritedCommunityGroup(group.id, linkedGroup.chatId, metadata);
+      discovered.push({ chatId: linkedGroup.chatId, displayName });
+    }
+    return discovered;
+  }
+
   private async autoEnrollKnownCommunityChildren(communityGroup: {
     chatId: string;
-  }): Promise<void> {
+  }, transport?: TransportAdapter | undefined): Promise<void> {
     const children = await this.db.groupRegistry.findMany({
       where: {
         botProfileId: this.botProfileId,
@@ -662,6 +735,9 @@ export class GroupManager {
         continue;
       }
       await this.autoEnrollInheritedCommunityGroup(child.id, child.chatId, child.communityMetadata);
+    }
+    if (transport) {
+      await this.discoverLinkedCommunityChildren(communityGroup, transport);
     }
   }
 
@@ -902,6 +978,27 @@ function groupCommunityMetadataData(groupId: string, snapshot: GroupMetadataSnap
   };
 }
 
+function linkedCommunityMetadataData(
+  groupId: string,
+  linkedParentChatId: string,
+  linkedGroup: CommunityLinkedGroup
+): Prisma.GroupCommunityMetadataUncheckedCreateInput {
+  return {
+    groupId,
+    linkedParentChatId,
+    isCommunity: false,
+    isCommunityAnnounce: null,
+    metadataSource: 'transport.communityLinkedGroups',
+    metadataKeysJson: ['id', 'subject', 'size'],
+    rawJson: {
+      chatId: linkedGroup.chatId,
+      ...(linkedGroup.displayName ? { displayName: linkedGroup.displayName } : {}),
+      ...(linkedGroup.participantCount !== undefined ? { participantCount: linkedGroup.participantCount } : {})
+    },
+    observedAt: new Date()
+  };
+}
+
 function toGroupCommunityMetadataSummary(
   metadata: GroupCommunityMetadataRecord
 ): GroupCommunityMetadataSummary {
@@ -937,6 +1034,16 @@ function toCommunityInheritancePolicySummary(
     createdAt: policy?.createdAt,
     updatedAt: policy?.updatedAt
   };
+}
+
+function uniqueKnownGroups(groups: KnownGroup[]): KnownGroup[] {
+  const byChatId = new Map<string, KnownGroup>();
+  for (const group of groups) {
+    if (!byChatId.has(group.chatId)) {
+      byChatId.set(group.chatId, group);
+    }
+  }
+  return [...byChatId.values()];
 }
 
 function normalizeEnrollmentStatus(input: string): EnrollmentStatus | undefined {

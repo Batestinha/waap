@@ -54,6 +54,50 @@ describe('ChatArchiveExportService', () => {
     expect(archive.listMessages).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'group@g.us', since, until }));
   });
 
+  it('renders retained media download links on messages and in a media tab', async () => {
+    const archive = {
+      listChats: vi.fn(async (_input: unknown) => [{
+        chatId: 'group@g.us',
+        chatDisplayName: 'Launch Group',
+        context: 'group',
+        archivedMessageCount: 1,
+        firstMessageAt: messageAt(0),
+        lastMessageAt: messageAt(0),
+        retired: false
+      }]),
+      listMessages: vi.fn(async (_input: unknown) => [message('photo', {
+        messageType: 'image',
+        hasMedia: true,
+        media: [{
+          id: 'media-1',
+          filename: 'photo.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 1024,
+          sha256: 'abc123',
+          retentionClass: 'INDEFINITE',
+          storedAt: messageAt(0),
+          hasBinary: true
+        }]
+      })])
+    };
+    const access = { canReadChat: vi.fn(async () => true) };
+    const service = new ChatArchiveExportService(archive as never, access as never);
+
+    const document = await service.exportChat({
+      actorWid: 'member@c.us',
+      chatId: 'group@g.us',
+      mediaBaseUrl: 'https://console.example'
+    });
+
+    const html = document.buffer.toString('utf8');
+    expect(document.filename).toBe('launch-group-archive.html');
+    expect(document.mimeType).toBe('text/html; charset=utf-8');
+    expect(html).toContain('Media (1)');
+    expect(html).toContain('photo.jpg, image/jpeg, 1.0 KiB, sha256:abc123, retention:INDEFINITE');
+    const link = 'https://console.example/api/v1/chat/archive/media/media-1/download';
+    expect(html.match(new RegExp(link, 'g'))?.length).toBe(2);
+  });
+
   it('rejects unreadable chats before rendering export content', async () => {
     const archive = {
       listChats: vi.fn(),
@@ -68,7 +112,7 @@ describe('ChatArchiveExportService', () => {
   });
 });
 
-function message(bodyText: string): ChatArchiveSearchResult {
+function message(bodyText: string, overrides: Partial<ChatArchiveSearchResult> = {}): ChatArchiveSearchResult {
   return {
     searchDocumentId: `search-${bodyText}`,
     waMessageId: `row-${bodyText}`,
@@ -84,7 +128,8 @@ function message(bodyText: string): ChatArchiveSearchResult {
     bodyText,
     mentionedWids: [],
     quotedMsgId: null,
-    hasMedia: false
+    hasMedia: false,
+    ...overrides
   };
 }
 

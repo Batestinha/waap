@@ -41,6 +41,24 @@ describe('official.doas', () => {
     ]);
   });
 
+  it('plans community unlink through command actions', async () => {
+    const harness = commandHarness(doasPlugin, { enabled: true });
+
+    const rejected = await harness.run('/doas unlink-community');
+    const accepted = await harness.run('/doas unlink-community --confirm');
+
+    expect(rejected.text).toBe('official.doas.confirmRequired');
+    expect(accepted.text).toBe('official.doas.planned');
+    expect(accepted.pluginActions).toEqual([
+      expect.objectContaining({
+        type: 'community.unlinkGroup',
+        groupWid: 'group@g.us',
+        parentCommunityWid: 'community@g.us',
+        reason: 'doas unlink-community'
+      })
+    ]);
+  });
+
   it('requires confirmation for high-risk admin actions', async () => {
     const harness = commandHarness(doasPlugin, { enabled: true });
 
@@ -89,6 +107,13 @@ describe('official.doas', () => {
       fanout: false,
       userWid: 'user@c.us'
     })).toEqual({ ok: false, reason: 'confirm-required' });
+    expect(planDoasActions({
+      actionName: 'unlink-community',
+      targets: [{ groupWid: 'child@g.us' }],
+      config: parseDoasConfig({ enabled: true }),
+      confirmed: true,
+      fanout: false
+    })).toEqual({ ok: false, reason: 'linked-parent-required' });
   });
 
   it('rejects destructive participant actions against the bot account', async () => {

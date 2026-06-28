@@ -63,4 +63,27 @@ describe('normalizeWhatsAppMessage', () => {
     expect(message.isForwarded).toBe(true);
     expect(message.mediaMimeType).toBe('image/png');
   });
+
+  it('builds display text and safe payloads for structured non-text messages', () => {
+    const location = normalizeWhatsAppMessage({
+      from: 'group@g.us',
+      author: 'user@c.us',
+      type: 'location',
+      location: {
+        latitude: 38.7223,
+        longitude: -9.1393,
+        name: 'Cafe Central'
+      }
+    });
+
+    expect(location.displayText).toBe('[location] Cafe Central 38.7223,-9.1393');
+    expect(location.payload).toMatchObject({
+      kind: 'location',
+      location: {
+        latitude: 38.7223,
+        longitude: -9.1393,
+        name: 'Cafe Central'
+      }
+    });
+  });
 });

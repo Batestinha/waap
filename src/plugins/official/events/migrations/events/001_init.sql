@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS event_records (
   poll_wa_msg_id TEXT NOT NULL UNIQUE,
   poll_question TEXT NOT NULL,
   poll_options_json TEXT NOT NULL,
-  attendee_option_ids_json TEXT NOT NULL,
+  response_classes_json TEXT NOT NULL,
   answers_json TEXT NOT NULL,
   starts_at TEXT NOT NULL,
   timezone TEXT NOT NULL,

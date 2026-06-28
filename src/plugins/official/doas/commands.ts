@@ -33,12 +33,14 @@ const DOAS_ACTIONS = [
   'description',
   'info-lock',
   'info-unlock',
-  'revoke-invite'
+  'revoke-invite',
+  'unlink-community'
 ] as const satisfies readonly DoasActionName[];
 
 const MEMBERSHIP_ACTIONS = new Set<DoasActionName>(['approve', 'reject', 'add', 'remove']);
 const ADMIN_ACTIONS = new Set<DoasActionName>(['promote', 'demote']);
 const PROFILE_ACTIONS = new Set<DoasActionName>(['subject', 'description', 'info-lock', 'info-unlock']);
+const COMMUNITY_ACTIONS = new Set<DoasActionName>(['unlink-community']);
 
 interface ParsedDoasArgs {
   args: string[];
@@ -126,6 +128,7 @@ export function registerDoasCommands(context: PluginCommandContext): void {
         confirmed: parsed.confirmed,
         fanout: targetResolution.fanout,
         ...(await botProtectionInput(context, actionName)),
+        ...(await parentCommunityInput(context, scopeId, actionName)),
         ...actionInput
       });
       if (!plan.ok) {
@@ -173,7 +176,7 @@ function doasCommand(permission: string, input: {
     help: {
       familyKey: 'official.doas.help.family',
       descriptionKey: 'official.doas.help.command',
-      usage: '/doas status|lock|unlock|delete|approve|reject|add|remove|promote|demote|subject|description|info-lock|info-unlock|revoke-invite'
+      usage: '/doas status|lock|unlock|delete|approve|reject|add|remove|promote|demote|subject|description|info-lock|info-unlock|revoke-invite|unlink-community'
     }
   };
 }
@@ -187,6 +190,9 @@ function permissionForAction(actionName: DoasActionName): string {
   }
   if (PROFILE_ACTIONS.has(actionName)) {
     return DOAS_PERMISSIONS.profile;
+  }
+  if (COMMUNITY_ACTIONS.has(actionName)) {
+    return DOAS_PERMISSIONS.admin;
   }
   return DOAS_PERMISSIONS.moderate;
 }
@@ -349,7 +355,21 @@ function rejectionText(ctx: CommandContext, reason: DoasPlanRejection): string {
       return ctx.t('official.doas.fanoutUnsupported');
     case 'bot-target-protected':
       return ctx.t('official.doas.botTargetProtected');
+    case 'linked-parent-required':
+      return ctx.t('official.doas.linkedParentRequired');
   }
+}
+
+async function parentCommunityInput(
+  context: PluginCommandContext,
+  scopeId: string,
+  actionName: DoasActionName
+): Promise<{ parentCommunityWid?: string | undefined }> {
+  if (actionName !== 'unlink-community') {
+    return {};
+  }
+  const parentCommunityWid = await context.communityGroupWidForScope?.(scopeId);
+  return parentCommunityWid ? { parentCommunityWid } : {};
 }
 
 async function botProtectionInput(

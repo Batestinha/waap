@@ -198,10 +198,6 @@ export function selectedOptionLabels(profile: EventProfile): string[] {
   return profile.poll.options.map((option) => option.label);
 }
 
-export function attendeeOptionIds(profile: EventProfile): string[] {
-  return profile.poll.options.filter((option) => option.countsAsAttendee).map((option) => option.id);
-}
-
 export function calendarLocation(profile: EventProfile, answers: Record<string, string>): string | undefined {
   const key = profile.calendar.locationQuestionKey;
   return key ? answers[key] : undefined;

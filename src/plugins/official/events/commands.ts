@@ -4,7 +4,6 @@ import type { PluginCommandContext } from '../../../platform/pluginRuntime/types
 import { requireOfficialCommandRuntime, requireScopeId } from '../shared';
 import { eventProfilePermission, parseEventsConfig, type EventProfile, type EventsConfig } from './config';
 import {
-  attendeeOptionIds,
   calendarDescription,
   calendarLocation,
   createEventFlowDefinition,
@@ -19,7 +18,7 @@ import {
 } from './flow';
 import { appendScopeEventJsonLog } from './log';
 import { EVENTS_JOBS, EVENTS_PLUGIN_ID } from './manifest';
-import { eventsDatabase, insertEvent, newEventId, type StoredEventPollOption } from './store';
+import { eventsDatabase, insertEvent, newEventId, type StoredEventPollOption, type StoredEventResponseClass } from './store';
 
 const CHAT_TARGET: CommandTargetSpec = {
   kind: 'group',
@@ -248,7 +247,13 @@ function registerEventFlowCompletionHandlers(
         const pollOptions: StoredEventPollOption[] = profile.poll.options.map((option) => ({
           id: option.id,
           label: option.label,
-          countsAsAttendee: option.countsAsAttendee
+          responseClassId: option.responseClassId
+        }));
+        const responseClasses: StoredEventResponseClass[] = profile.poll.responseClasses.map((responseClass) => ({
+          id: responseClass.id,
+          label: responseClass.label,
+          includeInEventGroup: responseClass.includeInEventGroup,
+          includeInAttendanceCount: responseClass.includeInAttendanceCount
         }));
         insertEvent(db, {
           id: eventId,
@@ -264,7 +269,7 @@ function registerEventFlowCompletionHandlers(
           pollWaMsgId: sent.messageId,
           pollQuestion,
           pollOptions,
-          attendeeOptionIds: attendeeOptionIds(profile),
+          responseClasses,
           answers: answers.answers,
           startsAt: answers.startsAt.toISOString(),
           timezone: draft.timezone,
@@ -288,7 +293,7 @@ function registerEventFlowCompletionHandlers(
             announcementGroupWid: draft.announcementGroupWid,
             pollQuestion,
             pollOptions,
-            attendeeOptionIds: attendeeOptionIds(profile),
+            responseClasses,
             answers: answers.answers,
             startsAt: answers.startsAt.toISOString(),
             closeAt: closeAt.toISOString(),

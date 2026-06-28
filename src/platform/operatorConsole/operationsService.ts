@@ -84,7 +84,8 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'AuditLog',
   'BotSetting',
   'LanguagePackInstallation',
-  'WaMessageSearchDocument'
+  'WaMessageSearchDocument',
+  'WaMessageMedia'
 ] as const;
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
@@ -135,6 +136,9 @@ const chatArchiveExportInputSchema = z.object({
   since: optionalArchiveQueryParam,
   until: optionalArchiveQueryParam
 }).strict();
+const chatArchiveMediaParamsSchema = z.object({
+  mediaId: z.string().trim().min(1)
+}).strict();
 const chatArchiveReplayInputSchema = z.object({
   chatIds: z.array(groupChatIdSchema).min(1).max(250),
   confirm: z.literal(true),
@@ -155,6 +159,7 @@ const eventCalendarSubscriptionQuerySchema = z.object({
 
 type ChatArchiveBrowseInput = z.infer<typeof chatArchiveBrowseInputSchema>;
 type ChatArchiveExportInput = z.infer<typeof chatArchiveExportInputSchema>;
+type ChatArchiveMediaParams = z.infer<typeof chatArchiveMediaParamsSchema>;
 type ChatArchiveReplayInput = z.infer<typeof chatArchiveReplayInputSchema>;
 
 const actionSchemas = {
@@ -388,7 +393,8 @@ export class OperatorConsoleOperationsService {
             'AuditLog',
             'BotSetting',
             'LanguagePackInstallation',
-            'WaMessageSearchDocument'
+            'WaMessageSearchDocument',
+            'WaMessageMedia'
           )
       `;
       const existing = new Set(rows.map((row) => row.table_name));
@@ -1335,8 +1341,22 @@ export class OperatorConsoleOperationsService {
       format,
       ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
       ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {}),
+      mediaBaseUrl: this.operatorConsolePublicOrigin(),
       skipAuthorization: true
     });
+  }
+
+  async chatArchiveMediaDownload(input: unknown) {
+    const parsed: ChatArchiveMediaParams = chatArchiveMediaParamsSchema.parse(input ?? {});
+    const download = await this.chatArchive.getMediaDownload(parsed.mediaId);
+    if (!download) {
+      throw httpError(404, 'Archived media is not available for download.');
+    }
+    return {
+      filename: safeFilename(download.media.filename || parsed.mediaId),
+      mimeType: download.media.mimeType || 'application/octet-stream',
+      buffer: download.buffer
+    };
   }
 
   async chatArchiveReplay(input: unknown = {}) {
@@ -1421,10 +1441,13 @@ export class OperatorConsoleOperationsService {
   }
 
   private eventsCalendarSubscriptionUrl(scopeId: string, token: string): string {
-    const publicOrigin = this.deps.publicOrigin ?? process.env.OPERATOR_CONSOLE_PUBLIC_ORIGIN ?? 'http://localhost:3100';
-    const url = new URL(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(scopeId)}.ics`, publicOrigin);
+    const url = new URL(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(scopeId)}.ics`, this.operatorConsolePublicOrigin());
     url.searchParams.set('token', token);
     return url.toString();
+  }
+
+  private operatorConsolePublicOrigin(): string {
+    return this.deps.publicOrigin ?? process.env.OPERATOR_CONSOLE_PUBLIC_ORIGIN ?? 'http://localhost:3100';
   }
 
   async setChatArchivePolicy(input: unknown) {
