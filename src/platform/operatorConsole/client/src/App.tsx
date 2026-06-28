@@ -378,6 +378,18 @@ function PageView(props: {
       return <PermissionsPage page={props.page} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onToast={props.onToast} actions={props.actions} />;
     case 'auditOps':
       return <AuditOpsPage refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onToast={props.onToast} actions={props.actions} />;
+    case 'containerRuntime':
+      return <ContainerRuntimePage page={props.page} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} actions={props.actions} onToast={props.onToast} />;
+    case 'runtimePolicy':
+    case 'settings':
+      return <SettingsDataPage page={props.page} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} actions={props.actions} onToast={props.onToast} />;
+    case 'commandParity':
+    case 'commands':
+      return <CommandParityPage page={props.page} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} actions={props.actions} onToast={props.onToast} />;
+    case 'audit':
+      return <TableDataPage page={props.page} title="Recent Audit Events" refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} actions={props.actions} onToast={props.onToast} />;
+    case 'outbox':
+      return <TableDataPage page={props.page} title="Outbox" refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} actions={props.actions} onToast={props.onToast} />;
     case 'advancedCatalog':
     case 'catalog':
       return <CatalogPage page={props.page} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} actions={props.actions} onToast={props.onToast} />;
@@ -2436,6 +2448,69 @@ function AuditOpsPage(props: ActionPageProps): ReactElement {
   );
 }
 
+function ContainerRuntimePage(props: PageProps): ReactElement {
+  const state = usePageData<JsonObject>(props.page.apiPath, props.refreshKey, props.onAuthLost);
+  return (
+    <PageFrame state={state}>
+      {(data) => (
+        <div className="page-stack">
+          <QuickActionButtons actions={props.actions} onToast={props.onToast} />
+          <ResourceView value={data} />
+          <ActionRunner actions={props.actions} onToast={props.onToast} />
+        </div>
+      )}
+    </PageFrame>
+  );
+}
+
+function SettingsDataPage(props: PageProps): ReactElement {
+  const state = usePageData<unknown[]>(props.page.apiPath, props.refreshKey, props.onAuthLost);
+  return (
+    <PageFrame state={state}>
+      {(data) => (
+        <div className="page-stack">
+          <Panel title="Runtime Settings">
+            <DataTable rows={data} />
+          </Panel>
+          <ActionRunner actions={props.actions} onToast={props.onToast} />
+        </div>
+      )}
+    </PageFrame>
+  );
+}
+
+function CommandParityPage(props: PageProps): ReactElement {
+  const state = usePageData<unknown[]>(props.page.apiPath, props.refreshKey, props.onAuthLost);
+  return (
+    <PageFrame state={state}>
+      {(data) => (
+        <div className="page-stack">
+          <Panel title="Command Inventory">
+            <DataTable rows={data} />
+          </Panel>
+          <ActionRunner actions={props.actions} onToast={props.onToast} />
+        </div>
+      )}
+    </PageFrame>
+  );
+}
+
+function TableDataPage(props: PageProps & { title: string }): ReactElement {
+  const state = usePageData<unknown[]>(props.page.apiPath, props.refreshKey, props.onAuthLost);
+  return (
+    <PageFrame state={state}>
+      {(data) => (
+        <div className="page-stack">
+          <Panel title={props.title}>
+            <DataTable rows={data} />
+          </Panel>
+          <ActionRunner actions={props.actions} onToast={props.onToast} />
+        </div>
+      )}
+    </PageFrame>
+  );
+}
+
 function CatalogPage(props: PageProps): ReactElement {
   const state = usePageData<CatalogResponse>(props.page.apiPath, props.refreshKey, props.onAuthLost);
   return (
@@ -3137,6 +3212,38 @@ function PluginQuickActions(props: {
       <button className="icon-button" type="button" title="Verify" aria-label="Verify plugin" onClick={() => void run('/api/v1/plugins/verify', { pluginId })}><CheckCircle2 size={15} aria-hidden /></button>
       <button className="icon-button danger" type="button" title="Remove" aria-label="Remove plugin" onClick={() => void run('/api/v1/plugins/remove', { pluginId, force: false, purgeData: false }, true)}><Trash2 size={15} aria-hidden /></button>
     </div>
+  );
+}
+
+function QuickActionButtons(props: {
+  actions: OperatorConsoleActionDescriptor[];
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement | null {
+  const actions = props.actions.filter((action) => action.status === 'implemented').slice(0, 8);
+  if (!actions.length) return null;
+  const run = async (action: OperatorConsoleActionDescriptor) => {
+    if (action.dangerous && !window.confirm(`Run ${action.title}?`)) return;
+    try {
+      await api(`/api/v1/operator-console/actions/${encodeURIComponent(action.id)}`, {
+        method: 'POST',
+        bodyJson: action.dangerous ? { confirm: true } : {}
+      });
+      props.onToast('ok', `${action.title} completed.`);
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  return (
+    <Panel title="Quick Actions">
+      <div className="button-row">
+        {actions.map((action) => (
+          <button className={action.dangerous ? 'danger-button' : 'secondary-button'} type="button" key={action.id} onClick={() => void run(action)}>
+            <Play size={16} aria-hidden />
+            {action.title}
+          </button>
+        ))}
+      </div>
+    </Panel>
   );
 }
 

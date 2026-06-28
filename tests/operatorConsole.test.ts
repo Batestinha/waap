@@ -1127,6 +1127,12 @@ describe('operator console', () => {
     const app = operatorClientSource();
 
     expect(app).toContain('function ActionRunner');
+    expect(app).toContain('function QuickActionButtons');
+    expect(app).toContain("case 'containerRuntime'");
+    expect(app).toContain("case 'commandParity'");
+    expect(app).toContain("case 'runtimePolicy'");
+    expect(app).toContain("case 'audit'");
+    expect(app).toContain("case 'outbox'");
     expect(app).toContain('/api/v1/operator-console/actions/');
     expect(app).toContain('Confirm dangerous action');
     expect(app).toContain('function TailscalePanel');
