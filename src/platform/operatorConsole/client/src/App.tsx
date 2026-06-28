@@ -1201,21 +1201,34 @@ function ProfilesPage(props: ActionPageProps): ReactElement {
 function GroupsScopesPage(props: ActionPageProps): ReactElement {
   const groups = usePageData<JsonObject>('/api/v1/groups', props.refreshKey, props.onAuthLost);
   const scopes = usePageData<unknown[]>('/api/v1/scopes', props.refreshKey, props.onAuthLost);
+  const tree = usePageData<JsonObject>('/api/v1/scopes/tree', props.refreshKey, props.onAuthLost);
   const policy = usePageData<JsonObject>('/api/v1/chat/archive-policy', props.refreshKey, props.onAuthLost);
   return (
     <div className="page-stack">
-      <PageFrame state={groups}>
-        {(data) => (
-          <Panel title="Managed Groups">
-            <DataTable rows={asArray(data.groups)} />
-            {data.database ? <JsonBlock value={data.database} /> : null}
-          </Panel>
+      <PageFrame state={scopes}>
+        {(scopeRows) => (
+          <PageFrame state={groups}>
+            {(groupData) => (
+              <GroupsScopesDashboard
+                groups={asArray(groupData.groups)}
+                scopes={scopeRows}
+                database={groupData.database}
+                onChanged={() => {
+                  groups.reload();
+                  scopes.reload();
+                  tree.reload();
+                  policy.reload();
+                }}
+                onToast={props.onToast}
+              />
+            )}
+          </PageFrame>
         )}
       </PageFrame>
-      <PageFrame state={scopes}>
+      <PageFrame state={tree}>
         {(data) => (
-          <Panel title="Scopes">
-            <DataTable rows={data} />
+          <Panel title="Scope Tree">
+            <ScopeTree roots={asArray(data.roots)} />
           </Panel>
         )}
       </PageFrame>
@@ -1228,6 +1241,190 @@ function GroupsScopesPage(props: ActionPageProps): ReactElement {
       </PageFrame>
       <ActionRunner actions={props.actions} onToast={props.onToast} />
     </div>
+  );
+}
+
+function GroupsScopesDashboard(props: {
+  groups: unknown[];
+  scopes: unknown[];
+  database: unknown;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const scopeRows = props.scopes.map(asRecord);
+  const groupRows = props.groups.map(asRecord);
+  const [scopeId, setScopeId] = useState('');
+  const selectedScope = scopeRows.find((scope) => scope.id === scopeId) ?? scopeRows.find((scope) => scope.kind !== 'GLOBAL') ?? scopeRows[0] ?? null;
+  const effectiveScopeId = selectedScope ? String(selectedScope.id) : '';
+
+  useEffect(() => {
+    if (!scopeId && selectedScope?.id) {
+      setScopeId(String(selectedScope.id));
+    }
+  }, [scopeId, selectedScope]);
+
+  return (
+    <>
+      {props.database && !databaseOk(props.database) ? (
+        <Panel title="Database Attention">
+          <KeyValueTable value={props.database} />
+        </Panel>
+      ) : null}
+      <Panel title="Current Scope Groups">
+        <div className="group-scope-toolbar">
+          <label>
+            Current scope
+            <select value={effectiveScopeId} disabled={!scopeRows.length} onChange={(event) => setScopeId(event.target.value)}>
+              {scopeRows.map((scope) => <option key={String(scope.id)} value={String(scope.id)}>{scopeLabel(scope)}</option>)}
+            </select>
+          </label>
+          <CreateScopeForm onChanged={props.onChanged} onToast={props.onToast} />
+          <button className="secondary-button" type="button" onClick={() => void runGroupsScopesAction('group.discover', {}, 'Group list refreshed.', props.onChanged, props.onToast)}>
+            <RefreshCw size={16} aria-hidden />
+            Refresh List
+          </button>
+        </div>
+        <div className="scope-group-inventory">
+          {groupRows.map((group, index) => (
+            <ScopeGroupRow
+              key={String(group.chatId || index)}
+              group={group}
+              currentScopeId={effectiveScopeId}
+              onChanged={props.onChanged}
+              onToast={props.onToast}
+            />
+          ))}
+          {!groupRows.length ? <p className="muted">No groups are in the registry. Refresh the list after the bot runtime is running.</p> : null}
+        </div>
+      </Panel>
+      <Panel title="Scope Inventory">
+        <DataTable rows={scopeRows.map(scopeInventoryRow)} />
+      </Panel>
+      <Panel title="Scope Details">
+        <div className="scope-card-grid">
+          {scopeRows.map((scope, index) => <ScopeDetailCard key={String(scope.id || index)} scope={scope} />)}
+        </div>
+      </Panel>
+    </>
+  );
+}
+
+function CreateScopeForm(props: {
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const [kind, setKind] = useState('GROUP');
+  const [name, setName] = useState('');
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!name.trim()) {
+      props.onToast('warn', 'Scope name is required.');
+      return;
+    }
+    await runGroupsScopesAction('group.newScope', { kind, name }, 'Scope created.', props.onChanged, props.onToast);
+    setName('');
+  };
+  return (
+    <form className="inline-form" onSubmit={(event) => void submit(event)}>
+      <select value={kind} onChange={(event) => setKind(event.target.value)}>
+        <option value="GROUP">Group</option>
+        <option value="COMMUNITY">Community</option>
+        <option value="GLOBAL">Global</option>
+      </select>
+      <input value={name} placeholder="New scope name" onChange={(event) => setName(event.target.value)} />
+      <button className="secondary-button" type="submit">Create scope</button>
+    </form>
+  );
+}
+
+function ScopeGroupRow(props: {
+  group: JsonObject;
+  currentScopeId: string;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const chatId = String(props.group.chatId || '');
+  const attached = Boolean(props.currentScopeId && asArray(props.group.scopes).some((scope) => asRecord(scope).id === props.currentScopeId));
+  const scopeNames = asArray(props.group.scopes).map((scope) => String(asRecord(scope).name || asRecord(scope).id || '')).filter(Boolean).join(', ') || 'none';
+  const changeMembership = async () => {
+    const actionId = attached ? 'group.detach' : 'group.attach';
+    const verb = attached ? 'Remove' : 'Add';
+    if (!window.confirm(`${verb} ${chatId} ${attached ? 'from' : 'to'} scope ${props.currentScopeId}?`)) return;
+    await runGroupsScopesAction(actionId, { scopeId: props.currentScopeId, chatId }, attached ? 'Group removed from current scope.' : 'Group added to current scope.', props.onChanged, props.onToast);
+  };
+  const setMode = async (mode: string) => {
+    await runGroupsScopesAction('group.mode', { chatId, mode }, 'Group mode updated.', props.onChanged, props.onToast);
+  };
+  return (
+    <div className="scope-group-inventory-row">
+      <div className="scope-group-main">
+        <b>{String(props.group.displayName || chatId)}</b>
+        <span className="muted">{chatId}</span>
+        <span className="muted">Scopes: {scopeNames}</span>
+      </div>
+      <div className="scope-group-status">
+        <StatusPill tone={props.group.enrollmentStatus === 'ENROLLED' ? 'ok' : 'warn'}>{String(props.group.enrollmentStatus || 'unknown')}</StatusPill>
+        <select value={String(props.group.managementMode || 'ASSIST')} onChange={(event) => void setMode(event.target.value)}>
+          <option value="ASSIST">ASSIST</option>
+          <option value="READ_ONLY">READ_ONLY</option>
+          <option value="DISABLED">DISABLED</option>
+        </select>
+      </div>
+      <button className={attached ? 'danger-button' : 'secondary-button'} type="button" disabled={!props.currentScopeId || !chatId} onClick={() => void changeMembership()}>
+        {attached ? 'Remove' : 'Add'}
+      </button>
+    </div>
+  );
+}
+
+function ScopeTree(props: { roots: unknown[] }): ReactElement {
+  if (!props.roots.length) return <p className="muted">No scopes found.</p>;
+  return <div className="scope-tree">{props.roots.map((root, index) => <ScopeTreeNode key={rowKey(root, index)} node={asRecord(root)} />)}</div>;
+}
+
+function ScopeTreeNode(props: { node: JsonObject }): ReactElement {
+  return (
+    <div className="scope-tree-node">
+      <b>{String(props.node.name || props.node.id || 'Scope')}</b>
+      <span className="muted">{String(props.node.kind || '')} {String(props.node.id || '')}</span>
+      {asArray(props.node.children).map((child, index) => <ScopeTreeNode key={rowKey(child, index)} node={asRecord(child)} />)}
+    </div>
+  );
+}
+
+function ScopeDetailCard(props: { scope: JsonObject }): ReactElement {
+  return (
+    <section className="scope-card">
+      <header className="scope-card-head">
+        <div>
+          <h3>{String(props.scope.name || props.scope.id || 'Scope')}</h3>
+          <p className="muted">{String(props.scope.kind || '')} / {String(props.scope.id || '')}</p>
+        </div>
+        <div className="scope-counts">
+          <StatusPill>{String(asArray(props.scope.groups).length || props.scope.groupCount || 0)} groups</StatusPill>
+          <StatusPill tone={enabledCount(asArray(props.scope.pluginInstances)) ? 'ok' : 'neutral'}>{enabledCount(asArray(props.scope.pluginInstances))} plugins</StatusPill>
+          <StatusPill>{asArray(props.scope.roleAssignments).length + asArray(props.scope.permissionOverrides).length} permissions</StatusPill>
+        </div>
+      </header>
+      <ScopeCardSection title="Groups" rows={asArray(props.scope.groups)} />
+      <ScopeCardSection title="Plugin Instances" rows={asArray(props.scope.pluginInstances)} />
+      <ScopeCardSection title="Roles" rows={asArray(props.scope.roleAssignments)} />
+      <ScopeCardSection title="Permission Overrides" rows={asArray(props.scope.permissionOverrides)} />
+      <ScopeCardSection title="Language" rows={[...asArray(props.scope.languagePacks), ...asArray(props.scope.localePreferences)]} />
+      <ScopeCardSection title="Flow Sessions" rows={asArray(props.scope.flowSessions)} />
+      <ScopeCardSection title="Access Records" rows={asArray(props.scope.accessRecords)} />
+      <ScopeCardSection title="Community Policies" rows={asArray(props.scope.communityPolicies)} />
+      <ScopeCardSection title="Recent Audit" rows={asArray(props.scope.auditLogs)} />
+    </section>
+  );
+}
+
+function ScopeCardSection(props: { title: string; rows: unknown[] }): ReactElement {
+  return (
+    <details className="scope-card-section">
+      <summary>{props.title} ({props.rows.length})</summary>
+      <DataTable rows={props.rows} />
+    </details>
   );
 }
 
@@ -3364,6 +3561,41 @@ async function runLanguageAction(
   } catch (error) {
     onToast('error', errorMessage(error));
   }
+}
+
+async function runGroupsScopesAction(
+  actionId: string,
+  body: JsonObject,
+  message: string,
+  onChanged: () => void,
+  onToast: (tone: ToastTone, message: string) => void
+): Promise<void> {
+  try {
+    await runOperatorAction(actionId, { ...body, confirm: true });
+    onToast('ok', message);
+    onChanged();
+  } catch (error) {
+    onToast('error', errorMessage(error));
+  }
+}
+
+function scopeInventoryRow(scope: JsonObject): JsonObject {
+  return {
+    kind: scope.kind,
+    name: scope.name,
+    id: scope.id,
+    parent: scope.parentName ? `${String(scope.parentName)} (${String(scope.parentScopeId || '')})` : scope.parentScopeId || '',
+    groups: asArray(scope.groups).length || scope.groupCount || 0,
+    plugins: `${enabledCount(asArray(scope.pluginInstances))} / ${asArray(scope.pluginInstances).length}`,
+    permissions: asArray(scope.roleAssignments).length + asArray(scope.permissionOverrides).length,
+    language: asArray(scope.languagePacks).length + asArray(scope.localePreferences).length,
+    audit: asArray(scope.auditLogs).length,
+    createdAt: scope.createdAt
+  };
+}
+
+function enabledCount(rows: unknown[]): number {
+  return rows.filter((row) => asRecord(row).enabled === true).length;
 }
 
 function languageLocaleChoices(data: JsonObject, selectedLocale = ''): string[] {

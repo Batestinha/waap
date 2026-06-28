@@ -876,6 +876,80 @@ td {
   margin: 0;
 }
 
+.group-scope-toolbar,
+.inline-form,
+.scope-group-inventory,
+.scope-card-grid,
+.scope-card,
+.scope-card-section,
+.scope-tree {
+  display: grid;
+  gap: 12px;
+}
+
+.group-scope-toolbar {
+  grid-template-columns: minmax(220px, 0.6fr) minmax(320px, 1fr) auto;
+  align-items: end;
+  margin-bottom: 14px;
+}
+
+.inline-form {
+  grid-template-columns: minmax(120px, 0.4fr) minmax(160px, 1fr) auto;
+  align-items: end;
+}
+
+.scope-group-inventory-row,
+.scope-card {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.scope-group-inventory-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, auto) auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.scope-group-main,
+.scope-card-head > div:first-child {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.scope-group-status,
+.scope-card-head,
+.scope-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.scope-card-head {
+  justify-content: space-between;
+}
+
+.scope-card h3,
+.scope-card p {
+  margin: 0;
+}
+
+.scope-card-section summary {
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.scope-tree-node {
+  display: grid;
+  gap: 3px;
+  padding: 4px 0 4px 14px;
+  border-left: 1px solid var(--border-strong);
+}
+
 .warning,
 .form-error {
   color: var(--danger);
@@ -1069,7 +1143,10 @@ code {
   .subowner-account-option,
   .account-scope-role,
   .wa-account-head,
-  .wa-profile-row {
+  .wa-profile-row,
+  .group-scope-toolbar,
+  .inline-form,
+  .scope-group-inventory-row {
     grid-template-columns: 1fr;
     display: grid;
   }
