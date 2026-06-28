@@ -1469,8 +1469,14 @@ function clampPositiveInt(value: number | undefined, fallback: number, max: numb
     : fallback;
 }
 
-function uniqueStrings(values: string[]): string[] {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+function uniqueStrings(values: unknown[]): string[] {
+  return [...new Set(values.flatMap((value) => {
+    if (typeof value !== 'string') {
+      return [];
+    }
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }))];
 }
 
 function orderedIntersection(values: string[], selectedValues: string[]): string[] {

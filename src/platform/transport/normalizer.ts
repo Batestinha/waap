@@ -26,7 +26,7 @@ type RawMessageLike = {
     name?: string;
     address?: string;
   };
-  mentionedIds?: string[];
+  mentionedIds?: unknown[];
   _data?: {
     quotedStanzaID?: string;
     quotedMsgId?: string;
@@ -107,7 +107,7 @@ export function normalizeWhatsAppMessage(
     ...(isForwarded !== undefined ? { isForwarded } : {}),
     ...(mediaMimeType ? { mediaMimeType } : {}),
     quotedMsgId: raw._data?.quotedStanzaID ?? raw._data?.quotedMsgId,
-    mentionedWids: raw.mentionedIds ?? [],
+    mentionedWids: normalizeMentionedWids(raw.mentionedIds),
     context: inferChatContext(chatId),
     raw
   };
@@ -143,6 +143,43 @@ function trimTrailingUrlPunctuation(value: string): string {
 
 function forwardedFromScore(score: number | undefined): boolean | undefined {
   return typeof score === 'number' ? score > 0 : undefined;
+}
+
+function normalizeMentionedWids(mentionedIds: unknown[] | undefined): string[] {
+  if (!Array.isArray(mentionedIds)) {
+    return [];
+  }
+  const wids = mentionedIds.flatMap((value) => {
+    const wid = jidString(value);
+    return wid ? [wid] : [];
+  });
+  return [...new Set(wids)];
+}
+
+function jidString(value: unknown): string | undefined {
+  const direct = stringValue(value);
+  if (direct) {
+    return direct;
+  }
+
+  const object = objectValue(value);
+  if (!object) {
+    return undefined;
+  }
+
+  const serialized = stringValue(object._serialized);
+  if (serialized) {
+    return serialized;
+  }
+
+  const id = stringValue(object.id);
+  if (id?.includes('@')) {
+    return id;
+  }
+
+  const user = stringValue(object.user) ?? id;
+  const server = stringValue(object.server);
+  return user && server ? `${user}@${server}` : undefined;
 }
 
 function mediaMetadata(raw: RawMessageLike, mimeType: string | undefined): NormalizedMessageMediaMetadata | undefined {

@@ -27,6 +27,24 @@ describe('normalizeWhatsAppMessage', () => {
     });
   });
 
+  it('normalizes object-shaped mentioned IDs from fetched history', () => {
+    const message = normalizeWhatsAppMessage({
+      id: { _serialized: 'msg-with-mentions' },
+      from: 'group@g.us',
+      author: 'user@c.us',
+      body: '@alice @bob',
+      mentionedIds: [
+        { _serialized: 'alice@c.us' },
+        { user: 'bob', server: 'lid' },
+        { id: 'carol@c.us' },
+        { user: 'bob', server: 'lid' },
+        { malformed: true }
+      ]
+    });
+
+    expect(message.mentionedWids).toEqual(['alice@c.us', 'bob@lid', 'carol@c.us']);
+  });
+
   it('extracts links and lowercases hostnames', () => {
     const message = normalizeWhatsAppMessage({
       from: 'group@g.us',
