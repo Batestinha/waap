@@ -1126,6 +1126,13 @@ describe('operator console', () => {
     expect(app).toContain('Copy Tailscale URL');
     expect(app).toContain('navigator.clipboard.writeText(url)');
     expect(app).toContain('/api/v1/language-packs/control-panel');
+    expect(app).toContain('function LanguageControlPanel');
+    expect(app).toContain('Generate Pack');
+    expect(app).toContain('Install Platform');
+    expect(app).toContain('Set Global');
+    expect(app).toContain('language.generate');
+    expect(app).toContain('language.install');
+    expect(app).toContain('language.uninstall');
     expect(app).toContain('operator-console-settings');
     expect(app).toContain('platform-language');
     expect(app).toContain('platform-remote-access');

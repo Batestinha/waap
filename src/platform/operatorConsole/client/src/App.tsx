@@ -486,18 +486,7 @@ function LanguagePage(props: ActionPageProps): ReactElement {
     <div className="page-stack">
       <PageFrame state={panel}>
         {(data) => (
-          <div className="content-grid">
-            <Panel title="Installed Locales">
-              <PillList values={asArray(data.installedLocales).map(String)} empty="No installed locales reported." />
-              <DataTable rows={asArray(data.installedPacks)} />
-            </Panel>
-            <Panel title="Source Packs">
-              <DataTable rows={asArray(data.sourcePacks)} />
-            </Panel>
-            <Panel title="Locale Preferences">
-              <DataTable rows={asArray(data.preferences)} />
-            </Panel>
-          </div>
+          <LanguageControlPanel data={data} onChanged={panel.reload} onToast={props.onToast} />
         )}
       </PageFrame>
       <PageFrame state={controls}>
@@ -511,6 +500,213 @@ function LanguagePage(props: ActionPageProps): ReactElement {
       </PageFrame>
       <ActionRunner actions={props.actions} onToast={props.onToast} />
     </div>
+  );
+}
+
+function LanguageControlPanel(props: {
+  data: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const installedLocales = asArray(props.data.installedLocales).map(String);
+  const preferences = asArray(props.data.preferences).map(asRecord);
+  const defaultLocale = String(props.data.defaultLocale || 'en');
+  const globalPreference = preferences.find((preference) => preference.subjectKind === 'GLOBAL' && preference.subjectId === 'global');
+  const currentLocale = String(globalPreference?.locale || defaultLocale);
+  const localeChoices = languageLocaleChoices(props.data, currentLocale);
+  const setGlobal = async (locale: string) => {
+    if (!locale || locale === currentLocale) return;
+    if (!window.confirm(`Set platform language to ${locale}?`)) return;
+    await runLanguageAction('language.set', {
+      subjectKind: 'GLOBAL',
+      subjectId: 'global',
+      locale
+    }, 'Platform language updated.', props.onChanged, props.onToast);
+  };
+  return (
+    <div className="page-stack">
+      <Panel title="Platform Language">
+        <div className="status-row">
+          <StatusPill>default {defaultLocale}</StatusPill>
+          <StatusPill tone={currentLocale === defaultLocale ? 'neutral' : 'ok'}>platform {currentLocale}</StatusPill>
+          <StatusPill>{installedLocales.length} installed locales</StatusPill>
+        </div>
+        <label className="language-locale-select">
+          Platform language
+          <select value={currentLocale} onChange={(event) => void setGlobal(event.target.value)}>
+            {localeChoices.map((locale) => <option key={locale} value={locale}>{languageLocaleLabel(props.data, locale)}</option>)}
+          </select>
+        </label>
+      </Panel>
+      <LanguageGeneratePanel onChanged={props.onChanged} onToast={props.onToast} />
+      <div className="content-grid">
+        <LanguageSourcePacksPanel data={props.data} onChanged={props.onChanged} onToast={props.onToast} />
+        <LanguageInstalledPacksPanel data={props.data} onChanged={props.onChanged} onToast={props.onToast} />
+      </div>
+      <Panel title="Locale Preferences">
+        <DataTable rows={preferences} />
+      </Panel>
+    </div>
+  );
+}
+
+function LanguageGeneratePanel(props: {
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const [form, setForm] = useState({
+    locale: 'pt-BR',
+    displayName: 'Portuguese (Brazil)',
+    packId: 'community.pt-br',
+    version: '0.1.0',
+    fallbackLocale: 'pt',
+    outDir: '',
+    placeholderMode: 'todo',
+    obsoleteKeyStrategy: 'keep',
+    install: true,
+    translate: false
+  });
+  const [result, setResult] = useState<unknown>(null);
+  const update = (key: keyof typeof form, value: string | boolean) => setForm((current) => ({ ...current, [key]: value }));
+  const submit = async (check: boolean) => {
+    if (!form.locale.trim()) {
+      props.onToast('warn', 'Locale is required.');
+      return;
+    }
+    try {
+      const payload = await runOperatorAction('language.generate', {
+        locale: form.locale,
+        outDir: form.outDir || undefined,
+        packId: form.packId || undefined,
+        version: form.version || undefined,
+        displayName: form.displayName || undefined,
+        fallbackLocale: form.fallbackLocale || undefined,
+        placeholderMode: form.placeholderMode,
+        obsoleteKeyStrategy: form.obsoleteKeyStrategy,
+        check,
+        install: form.install,
+        translate: form.translate,
+        scope: { kind: 'GLOBAL', subjectId: 'global' },
+        confirm: true
+      });
+      setResult(payload);
+      props.onToast('ok', check ? 'Language pack checked.' : 'Language pack generated.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  return (
+    <Panel title="Generate Pack">
+      <form className="form-grid" onSubmit={(event) => {
+        event.preventDefault();
+        void submit(false);
+      }}>
+        <label>Locale<input required value={form.locale} onChange={(event) => update('locale', event.target.value)} /></label>
+        <label>Display name<input value={form.displayName} onChange={(event) => update('displayName', event.target.value)} /></label>
+        <label>Pack ID<input value={form.packId} onChange={(event) => update('packId', event.target.value)} /></label>
+        <label>Version<input value={form.version} onChange={(event) => update('version', event.target.value)} /></label>
+        <label>Fallback locale<input value={form.fallbackLocale} onChange={(event) => update('fallbackLocale', event.target.value)} /></label>
+        <label>Output directory<input placeholder="language-packs/pt-BR" value={form.outDir} onChange={(event) => update('outDir', event.target.value)} /></label>
+        <label>Missing keys<select value={form.placeholderMode} onChange={(event) => update('placeholderMode', event.target.value)}>
+          <option value="empty">Empty</option>
+          <option value="todo">TODO</option>
+          <option value="source">Source text</option>
+        </select></label>
+        <label>Obsolete keys<select value={form.obsoleteKeyStrategy} onChange={(event) => update('obsoleteKeyStrategy', event.target.value)}>
+          <option value="keep">Keep</option>
+          <option value="file">Move to file</option>
+          <option value="prune">Prune</option>
+        </select></label>
+        <label className="check"><input type="checkbox" checked={form.install} onChange={(event) => update('install', event.target.checked)} />Install after generate</label>
+        <label className="check"><input type="checkbox" checked={form.translate} onChange={(event) => update('translate', event.target.checked)} />Machine translate</label>
+        <div className="form-actions span-2">
+          <button className="primary-button" type="submit">Generate</button>
+          <button className="secondary-button" type="button" onClick={() => void submit(true)}>Check</button>
+        </div>
+      </form>
+      {result ? <JsonBlock value={result} /> : null}
+    </Panel>
+  );
+}
+
+function LanguageSourcePacksPanel(props: {
+  data: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const packs = asArray(props.data.sourcePacks).map(asRecord);
+  const install = async (pack: JsonObject) => {
+    await runLanguageAction('language.install', {
+      sourcePath: String(pack.sourcePath || ''),
+      scope: { kind: 'GLOBAL', subjectId: 'global' }
+    }, 'Language pack installed.', props.onChanged, props.onToast);
+  };
+  return (
+    <Panel title="Source Packs">
+      <div className="control-list">
+        {packs.map((pack, index) => (
+          <section className="language-pack-card" key={rowKey(pack, index)}>
+            <h3>{String(pack.displayName || pack.directoryName || pack.locale || 'Source pack')}</h3>
+            <div className="status-row">
+              <StatusPill tone={pack.valid ? 'ok' : 'error'}>{pack.valid ? 'valid' : 'invalid'}</StatusPill>
+              {pack.locale ? <StatusPill>{String(pack.locale)}</StatusPill> : null}
+              {pack.packId ? <StatusPill>{String(pack.packId)}@{String(pack.version || '')}</StatusPill> : null}
+              <StatusPill>{String(pack.installedCount ?? 0)} installed</StatusPill>
+            </div>
+            <p className="muted">{String(pack.relativePath || pack.sourcePath || '')}</p>
+            {pack.error ? <p className="warning">{String(pack.error)}</p> : null}
+            <button className="secondary-button" type="button" disabled={!pack.valid} onClick={() => void install(pack)}>Install Platform</button>
+          </section>
+        ))}
+        {!packs.length ? <p className="muted">No source packs found.</p> : null}
+      </div>
+    </Panel>
+  );
+}
+
+function LanguageInstalledPacksPanel(props: {
+  data: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const packs = asArray(props.data.installedPacks).map(asRecord);
+  const run = (actionId: string, pack: JsonObject, message: string) => runLanguageAction(actionId, {
+    locale: String(pack.locale || ''),
+    scope: { kind: String(pack.scopeKind || 'GLOBAL'), subjectId: String(pack.scopeId || 'global') }
+  }, message, props.onChanged, props.onToast);
+  const setGlobal = (pack: JsonObject) => runLanguageAction('language.set', {
+    subjectKind: 'GLOBAL',
+    subjectId: 'global',
+    locale: String(pack.locale || '')
+  }, 'Platform language updated.', props.onChanged, props.onToast);
+  return (
+    <Panel title="Installed Packs">
+      <div className="control-list">
+        {packs.map((pack, index) => (
+          <section className="language-pack-card" key={rowKey(pack, index)}>
+            <h3>{String(pack.displayName || pack.locale || 'Installed pack')}</h3>
+            <div className="status-row">
+              <StatusPill tone={pack.enabled ? 'ok' : 'warn'}>{pack.enabled ? 'enabled' : 'disabled'}</StatusPill>
+              <StatusPill>{String(pack.locale || '')}</StatusPill>
+              <StatusPill>{String(pack.scopeKind || '')}:{String(pack.scopeId || '')}</StatusPill>
+              <StatusPill>{String(pack.packId || '')}@{String(pack.version || '')}</StatusPill>
+            </div>
+            <p className="muted">{String(pack.source || 'built-in')}</p>
+            <div className="button-row">
+              <button className="secondary-button" type="button" onClick={() => void run(pack.enabled ? 'language.disable' : 'language.enable', pack, pack.enabled ? 'Language pack disabled.' : 'Language pack enabled.')}>{pack.enabled ? 'Disable' : 'Enable'}</button>
+              <button className="secondary-button" type="button" onClick={() => void setGlobal(pack)}>Set Global</button>
+              <button className="danger-button" type="button" onClick={() => {
+                if (window.confirm(`Delete ${String(pack.locale || '')} from ${String(pack.scopeKind || '')}:${String(pack.scopeId || '')}?`)) {
+                  void run('language.uninstall', pack, 'Language pack deleted.');
+                }
+              }}>Delete</button>
+            </div>
+          </section>
+        ))}
+        {!packs.length ? <p className="muted">No installed packs.</p> : null}
+      </div>
+    </Panel>
   );
 }
 
@@ -3152,6 +3348,43 @@ function accountMatchesFilter(account: JsonObject, filter: string): boolean {
 
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.filter(Boolean))].sort();
+}
+
+async function runLanguageAction(
+  actionId: string,
+  body: JsonObject,
+  message: string,
+  onChanged: () => void,
+  onToast: (tone: ToastTone, message: string) => void
+): Promise<void> {
+  try {
+    await runOperatorAction(actionId, { ...body, confirm: true });
+    onToast('ok', message);
+    onChanged();
+  } catch (error) {
+    onToast('error', errorMessage(error));
+  }
+}
+
+function languageLocaleChoices(data: JsonObject, selectedLocale = ''): string[] {
+  const defaultLocale = String(data.defaultLocale || '');
+  const locales = uniqueStrings([
+    defaultLocale,
+    selectedLocale,
+    ...asArray(data.installedLocales).map(String),
+    ...asArray(data.installedPacks).map((pack) => String(asRecord(pack).locale || '')),
+    ...asArray(data.preferences).map((preference) => String(asRecord(preference).locale || ''))
+  ]);
+  return locales.sort((left, right) => {
+    if (left === defaultLocale) return -1;
+    if (right === defaultLocale) return 1;
+    return left.localeCompare(right);
+  });
+}
+
+function languageLocaleLabel(data: JsonObject, locale: string): string {
+  const pack = asArray(data.installedPacks).map(asRecord).find((candidate) => candidate.locale === locale);
+  return pack ? `${locale} - ${String(pack.displayName || pack.packId || locale)}` : locale;
 }
 
 function botAccountGroups(profiles: LauncherState['profiles']): Array<{
