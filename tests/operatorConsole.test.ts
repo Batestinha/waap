@@ -135,6 +135,9 @@ describe('operator console', () => {
       'App Bootstrap',
       'Database Settings'
     ]);
+    expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'chatArchive.replay', runtime: 'bot', dangerous: true })
+    ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'wa-accounts-bot-profiles')).toMatchObject({
       title: 'WA Accounts & Bot Profiles',
       apiPath: '/api/v1/profiles',
@@ -1098,6 +1101,20 @@ describe('operator console', () => {
     expect(css).toContain('grid-template-columns: 1fr;');
   });
 
+  it('renders managed-group chat archive replay controls', () => {
+    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+    const css = readFileSync(path.resolve('public/operator-console/styles.css'), 'utf8');
+
+    expect(app).toContain('/api/v1/groups?filter=ENROLLED');
+    expect(app).toContain('/api/v1/chat/archive-replay');
+    expect(app).toContain('function chatArchiveManagedGroupsBody');
+    expect(app).toContain('data-chat-archive-managed-group');
+    expect(app).toContain('data-chat-archive-select-all');
+    expect(app).toContain('Archive chats');
+    expect(css).toContain('.archive-managed-group-row');
+    expect(css).toContain('.archive-replay-summary');
+  });
+
   it('serves scope dump data from the scopes API route', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -1288,6 +1305,36 @@ describe('operator console', () => {
       chatId: '123@g.us',
       confirm: true
     });
+  });
+
+  it('routes chat archive replay through the operations service', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const operations = {
+      chatArchiveReplay: vi.fn(async (body: unknown) => ({ ok: true, body }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      profiles: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+
+    const payload = { chatIds: ['123@g.us'], confirm: true, limit: 25 };
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/chat/archive-replay',
+      headers: await authenticatedHeaders(server),
+      payload
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(operations.chatArchiveReplay).toHaveBeenCalledWith(payload);
   });
 
   it('routes bot lifecycle catalog actions through the instance service', async () => {
@@ -1548,6 +1595,67 @@ describe('operator console', () => {
     }));
     expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/whatsapp.pairing.request'), expect.objectContaining({
       body: JSON.stringify({ envFile: '.env.bot-a' })
+    }));
+  });
+
+  it('forwards chat archive replay through the runtime bridge with confirmation', async () => {
+    const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
+      String(url).includes('/internal/runtime/status')
+        ? { ok: true, botProfileId: 'bot-a' }
+        : {
+            ok: true,
+            actionId: 'chatArchive.replay',
+            result: {
+              summary: { chatCount: 1, fetched: 5, considered: 5, archived: 3, skipped: 2 },
+              results: [{ chatId: '123@g.us', fetched: 5, considered: 5, archived: 3, skipped: 2, skippedReasons: {} }]
+            }
+          }
+    ), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const db = {
+      waIdentity: {
+        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
+      BOT_PROFILE_ID: 'docker-local',
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
+    } as never, process.cwd(), {
+      runtimeBridgeTarget: (envFile) => ({
+        envFile,
+        botProfileId: 'bot-a',
+        appBaseUrl: 'http://host.docker.internal:3210',
+        token: 'bot-a-token'
+      })
+    });
+
+    await expect(runtimeOperations.chatArchiveReplay({
+      chatIds: ['123@g.us'],
+      confirm: true,
+      limit: 25,
+      envFile: '.env.bot-a'
+    })).resolves.toMatchObject({
+      ok: true,
+      result: {
+        summary: { chatCount: 1, archived: 3 }
+      }
+    });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/chatArchive.replay'), expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatIds: ['123@g.us'],
+        confirm: true,
+        limit: 25,
+        envFile: '.env.bot-a'
+      })
     }));
   });
 

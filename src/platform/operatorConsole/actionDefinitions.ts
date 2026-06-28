@@ -227,6 +227,18 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented',
     confirmation: { required: true }
   }),
+  action({
+    id: 'chatArchive.replay',
+    title: 'Archive selected chats',
+    description: 'Fetch recent history from selected managed group chats and write eligible messages to the chat archive.',
+    domain: 'chat-archive',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
 
   action({
     id: 'subowner.list',

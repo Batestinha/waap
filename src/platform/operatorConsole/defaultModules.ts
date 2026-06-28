@@ -156,7 +156,10 @@ function platformSettingsModule(): OperatorConsoleModule {
       description: 'Operator console, private remote access, secret resolution, app bootstrap, and database bootstrap settings.',
       navOrder: 20,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
-      actions: operatorConsoleActionsForDomain('language'),
+      actions: [
+        ...operatorConsoleActionsForDomain('language'),
+        ...operatorConsoleActionsForDomain('chat-archive')
+      ],
       pages: pages.map((page) => ({
         id: page.id,
         title: page.title,
@@ -185,6 +188,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       server.get('/api/v1/language-packs/sources', async () => deps.operations.languagePackSources());
       server.get('/api/v1/language-packs', async () => deps.operations.languagePacks());
       server.get('/api/v1/chat/archive', async (request) => deps.operations.chatArchiveBrowse(request.query as Record<string, unknown>));
+      server.post('/api/v1/chat/archive-replay', async (request) => deps.operations.chatArchiveReplay(request.body ?? {}));
       server.get('/api/v1/chat/archive-export', async (request, reply) => {
         const document = await deps.operations.chatArchiveExport(request.query as Record<string, string | undefined>);
         reply.header('Content-Disposition', `attachment; filename="${document.filename}"`);

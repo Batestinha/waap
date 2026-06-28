@@ -135,6 +135,17 @@ const chatArchiveExportInputSchema = z.object({
   since: optionalArchiveQueryParam,
   until: optionalArchiveQueryParam
 }).strict();
+const chatArchiveReplayInputSchema = z.object({
+  chatIds: z.array(groupChatIdSchema).min(1).max(250),
+  confirm: z.literal(true),
+  limit: z.number().int().positive().max(1000).optional(),
+  since: z.string().trim().min(1).optional(),
+  until: z.string().trim().min(1).optional(),
+  envFile: z.string().trim().min(1).optional()
+}).strict().transform((input) => ({
+  ...input,
+  chatIds: uniqueStrings(input.chatIds)
+}));
 const eventCalendarParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
@@ -144,6 +155,7 @@ const eventCalendarSubscriptionQuerySchema = z.object({
 
 type ChatArchiveBrowseInput = z.infer<typeof chatArchiveBrowseInputSchema>;
 type ChatArchiveExportInput = z.infer<typeof chatArchiveExportInputSchema>;
+type ChatArchiveReplayInput = z.infer<typeof chatArchiveReplayInputSchema>;
 
 const actionSchemas = {
   groupStatus: z.object({ chatId: groupChatIdSchema }),
@@ -1324,6 +1336,20 @@ export class OperatorConsoleOperationsService {
       ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
       ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {}),
       skipAuthorization: true
+    });
+  }
+
+  async chatArchiveReplay(input: unknown = {}) {
+    const parsed: ChatArchiveReplayInput = chatArchiveReplayInputSchema.parse(input ?? {});
+    if (parsed.since) parseIsoDate(parsed.since, 'since');
+    if (parsed.until) parseIsoDate(parsed.until, 'until');
+    return this.executeOperatorConsoleAction('chatArchive.replay', {
+      chatIds: parsed.chatIds,
+      confirm: parsed.confirm,
+      ...(parsed.limit ? { limit: parsed.limit } : {}),
+      ...(parsed.since ? { since: parsed.since } : {}),
+      ...(parsed.until ? { until: parsed.until } : {}),
+      ...(parsed.envFile ? { envFile: parsed.envFile } : {})
     });
   }
 
