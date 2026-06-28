@@ -426,6 +426,11 @@ describe('ChatArchiveService', () => {
         chatDisplayName: 'Group',
         groupId: 'group-1',
         authorWid: 'alice@c.us',
+        authorIdentity: {
+          wids: ['alice@c.us'],
+          lids: [],
+          aliases: ['alice@c.us']
+        },
         fromMe: false,
         timestamp: new Date('2026-06-12T10:00:00.000Z'),
         messageType: 'chat',
@@ -449,7 +454,7 @@ describe('ChatArchiveService', () => {
     }));
   });
 
-  it('lists only the requested chat and resolves author display names through aliases', async () => {
+  it('lists only the requested chat and resolves author identities through aliases', async () => {
     const findMany = vi.fn(async () => [
       {
         id: 'search-doc-1',
@@ -476,7 +481,7 @@ describe('ChatArchiveService', () => {
       {
         wid: 'alice@c.us',
         displayName: 'Alice Display',
-        aliases: [{ wid: 'alice-device@lid' }]
+        aliases: [{ wid: 'alice-device@lid' }, { wid: 'alice-alt@c.us' }]
       }
     ]);
     const service = new ChatArchiveService({
@@ -494,7 +499,12 @@ describe('ChatArchiveService', () => {
         chatDisplayName: 'Group',
         groupId: 'group-1',
         authorWid: 'alice-device@lid',
-        authorDisplayName: 'Alice Display',
+        authorIdentity: {
+          displayName: 'Alice Display',
+          wids: ['alice@c.us', 'alice-alt@c.us'],
+          lids: ['alice-device@lid'],
+          aliases: ['alice@c.us', 'alice-device@lid', 'alice-alt@c.us']
+        },
         fromMe: false,
         timestamp: new Date('2026-06-12T10:00:00.000Z'),
         messageType: 'chat',

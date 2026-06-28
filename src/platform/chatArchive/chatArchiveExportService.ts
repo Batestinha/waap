@@ -1,4 +1,10 @@
-import type { ChatArchiveMediaSummary, ChatArchivePolicy, ChatArchiveSearchResult, ChatArchiveService } from './chatArchiveService';
+import {
+  formatChatArchiveAuthor,
+  type ChatArchiveMediaSummary,
+  type ChatArchivePolicy,
+  type ChatArchiveSearchResult,
+  type ChatArchiveService
+} from './chatArchiveService';
 import { ChatArchiveAccessService } from './chatArchiveAccessService';
 
 export type ChatArchiveExportFormat = 'html' | 'txt' | 'json';
@@ -11,7 +17,6 @@ export interface ChatArchiveExportInput {
   since?: Date | undefined;
   until?: Date | undefined;
   skipAuthorization?: boolean | undefined;
-  mediaBaseUrl?: string | undefined;
 }
 
 export interface ChatArchiveExportDocument {
@@ -48,6 +53,7 @@ export class ChatArchiveExportService {
     });
     const chatTitle = chat?.chatDisplayName || chat?.groupDisplayName || input.chatId;
     const generatedAt = new Date();
+    const embeddedMedia = format === 'html' ? await this.embeddedMedia(messages) : new Map<string, EmbeddedArchiveMedia>();
     const rendered = renderExport({
       format,
       chatTitle,
@@ -58,7 +64,7 @@ export class ChatArchiveExportService {
       since: input.since,
       until: input.until,
       messages,
-      mediaBaseUrl: input.mediaBaseUrl
+      embeddedMedia
     });
     return {
       filename: `${safeFilename(chatTitle)}-archive.${format}`,
@@ -68,6 +74,26 @@ export class ChatArchiveExportService {
       chatTitle,
       format
     };
+  }
+
+  private async embeddedMedia(messages: ChatArchiveSearchResult[]): Promise<Map<string, EmbeddedArchiveMedia>> {
+    const mediaIds = uniqueStrings(messages
+      .flatMap((message) => mediaForMessage(message))
+      .filter((media) => media.hasBinary)
+      .map((media) => media.id));
+    const embedded = new Map<string, EmbeddedArchiveMedia>();
+    await Promise.all(mediaIds.map(async (mediaId) => {
+      const download = await this.archive.getMediaDownload(mediaId).catch(() => null);
+      if (!download) {
+        return;
+      }
+      embedded.set(mediaId, {
+        filename: download.media.filename ?? undefined,
+        mimeType: download.media.mimeType || 'application/octet-stream',
+        dataUrl: dataUrl(download.media.mimeType || 'application/octet-stream', download.buffer)
+      });
+    }));
+    return embedded;
   }
 }
 
@@ -81,7 +107,7 @@ function renderExport(input: {
   since?: Date | undefined;
   until?: Date | undefined;
   messages: ChatArchiveSearchResult[];
-  mediaBaseUrl?: string | undefined;
+  embeddedMedia: Map<string, EmbeddedArchiveMedia>;
 }): string {
   if (input.format === 'json') {
     return JSON.stringify({
@@ -151,6 +177,10 @@ function renderHtmlExport(input: Parameters<typeof renderExport>[0]): string {
     #archive-tab-media:checked ~ #media-panel { display: block; }
     .media-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
     .media-item { background: #fff; border: 1px solid #dfe4ea; border-radius: 8px; padding: 12px 14px; }
+    .media-preview { margin: 8px 0 0; }
+    .media-preview img, .media-preview video { display: block; max-width: 100%; max-height: 70vh; border-radius: 6px; border: 1px solid #dfe4ea; background: #fff; }
+    .media-preview audio { display: block; width: 100%; }
+    .media-preview figcaption { margin-top: 6px; color: #5f6b7a; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
     a { color: #0b62a3; }
   </style>
 </head>
@@ -175,28 +205,28 @@ function renderHtmlExport(input: Parameters<typeof renderExport>[0]): string {
     ${days.map(([day, messages]) => `
       <section>
         <div class="day">${escapeHtml(day)}</div>
-        ${messages.map((message) => renderHtmlMessage(message, input.mediaBaseUrl)).join('\n')}
+        ${messages.map((message) => renderHtmlMessage(message, input.embeddedMedia)).join('\n')}
       </section>
     `).join('\n')}
     </section>
     <section id="media-panel" class="tab-panel">
-      <div class="media-list">${media.map((entry) => renderHtmlMediaItem(entry, input.mediaBaseUrl)).join('\n')}</div>
+      <div class="media-list">${media.map((entry) => renderHtmlMediaItem(entry, input.embeddedMedia)).join('\n')}</div>
     </section>
   </main>
 </body>
 </html>`;
 }
 
-function renderHtmlMessage(message: ChatArchiveSearchResult, mediaBaseUrl?: string | undefined): string {
+function renderHtmlMessage(message: ChatArchiveSearchResult, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
   const author = authorLabel(message);
-  const body = renderHtmlMessageBody(message, mediaBaseUrl);
+  const body = renderHtmlMessageBody(message, embeddedMedia);
   return `<article class="message">
     <div class="message-head"><span class="author">${escapeHtml(author)}</span><time>${escapeHtml(message.timestamp.toISOString())}</time></div>
     <div class="body">${body}</div>
   </article>`;
 }
 
-function renderHtmlMessageBody(message: ChatArchiveSearchResult, mediaBaseUrl?: string | undefined): string {
+function renderHtmlMessageBody(message: ChatArchiveSearchResult, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
   const blocks = [linkify(escapeHtml(message.bodyText))];
   const location = payloadObject(message.payload)?.location;
   const lat = numberValue(payloadObject(location)?.latitude);
@@ -205,25 +235,44 @@ function renderHtmlMessageBody(message: ChatArchiveSearchResult, mediaBaseUrl?: 
     blocks.push(`<div class="meta"><a href="https://maps.google.com/?q=${encodeURIComponent(`${lat},${lng}`)}">Open location</a></div>`);
   }
   for (const media of mediaForMessage(message)) {
-    blocks.push(renderHtmlMedia(media, mediaDownloadHref(media, mediaBaseUrl)));
+    blocks.push(renderHtmlMedia(media, embeddedMedia.get(media.id)));
   }
   return blocks.join('\n');
 }
 
-function renderHtmlMedia(media: ChatArchiveMediaSummary, href: string | undefined): string {
+function renderHtmlMedia(media: ChatArchiveMediaSummary, embedded: EmbeddedArchiveMedia | undefined): string {
   const details = mediaSummaryText(media);
-  const link = href ? `<a href="${escapeHtml(href)}">Download ${escapeHtml(media.filename || 'media')}</a>` : '';
-  return `<div class="meta">${escapeHtml(details)}${link ? `<div>${link}</div>` : ''}</div>`;
+  if (!embedded) {
+    return `<div class="meta">${escapeHtml(details)}<div>Binary not retained</div></div>`;
+  }
+  if (embedded.mimeType.startsWith('image/')) {
+    return `<figure class="media-preview">
+      <img src="${escapeHtml(embedded.dataUrl)}" alt="${escapeHtml(media.filename || embedded.filename || 'image')}">
+      <figcaption>${escapeHtml(details)}</figcaption>
+    </figure>`;
+  }
+  if (embedded.mimeType.startsWith('video/')) {
+    return `<figure class="media-preview">
+      <video controls src="${escapeHtml(embedded.dataUrl)}"></video>
+      <figcaption>${escapeHtml(details)}</figcaption>
+    </figure>`;
+  }
+  if (embedded.mimeType.startsWith('audio/')) {
+    return `<figure class="media-preview">
+      <audio controls src="${escapeHtml(embedded.dataUrl)}"></audio>
+      <figcaption>${escapeHtml(details)}</figcaption>
+    </figure>`;
+  }
+  return `<div class="meta">${escapeHtml(details)}<div><a href="${escapeHtml(embedded.dataUrl)}" download="${escapeHtml(media.filename || embedded.filename || 'media')}">Download ${escapeHtml(media.filename || embedded.filename || 'media')}</a></div></div>`;
 }
 
-function renderHtmlMediaItem(entry: ChatArchiveMediaItem, mediaBaseUrl?: string | undefined): string {
+function renderHtmlMediaItem(entry: ChatArchiveMediaItem, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
   const author = authorLabel(entry.message);
-  const href = mediaDownloadHref(entry.media, mediaBaseUrl);
+  const embedded = embeddedMedia.get(entry.media.id);
   return `<article class="media-item">
     <div class="message-head"><span class="author">${escapeHtml(author)}</span><time>${escapeHtml(entry.message.timestamp.toISOString())}</time></div>
-    <div>${escapeHtml(mediaSummaryText(entry.media))}</div>
+    <div>${renderHtmlMedia(entry.media, embedded)}</div>
     <div class="meta">Message: ${escapeHtml(entry.message.bodyText)}</div>
-    ${href ? `<div><a href="${escapeHtml(href)}">Download ${escapeHtml(entry.media.filename || 'media')}</a></div>` : '<div class="meta">Metadata only</div>'}
   </article>`;
 }
 
@@ -240,17 +289,6 @@ function mediaForMessage(message: ChatArchiveSearchResult): ChatArchiveMediaSumm
   return message.media ?? [];
 }
 
-function mediaDownloadHref(media: ChatArchiveMediaSummary, mediaBaseUrl?: string | undefined): string | undefined {
-  if (!media.hasBinary) {
-    return undefined;
-  }
-  const path = `/api/v1/chat/archive/media/${encodeURIComponent(media.id)}/download`;
-  if (!mediaBaseUrl) {
-    return path;
-  }
-  return new URL(path, mediaBaseUrl).toString();
-}
-
 function mediaSummaryText(media: ChatArchiveMediaSummary): string {
   return [
     media.filename || 'media',
@@ -263,9 +301,7 @@ function mediaSummaryText(media: ChatArchiveMediaSummary): string {
 }
 
 function authorLabel(message: ChatArchiveSearchResult): string {
-  const wid = message.authorWid || (message.fromMe ? 'bot' : 'unknown');
-  const displayName = cleanDisplayName(message.authorDisplayName);
-  return displayName && displayName !== wid ? `${displayName} (${wid})` : wid;
+  return formatChatArchiveAuthor(message);
 }
 
 function groupMessagesByDay(messages: ChatArchiveSearchResult[]): Array<[string, ChatArchiveSearchResult[]]> {
@@ -296,6 +332,20 @@ function formatBytes(value: number): string {
   return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
+interface EmbeddedArchiveMedia {
+  filename?: string | undefined;
+  mimeType: string;
+  dataUrl: string;
+}
+
+function dataUrl(mimeType: string, buffer: Buffer): string {
+  return `data:${mimeType};base64,${buffer.toString('base64')}`;
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
 function payloadObject(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
@@ -311,14 +361,6 @@ function escapeHtml(value: unknown): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function cleanDisplayName(value: unknown): string | undefined {
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed.replace(/"/g, "'") : undefined;
 }
 
 function linkify(value: string): string {

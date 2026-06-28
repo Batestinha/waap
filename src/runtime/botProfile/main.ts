@@ -308,9 +308,7 @@ async function main(): Promise<void> {
       accounts: accountManager,
       owners: ownerManager,
       i18n,
-      runtimeConfig,
       config,
-      chatArchive,
       transport,
       markWhatsappUnpaired: () => {
         currentBotWid = undefined;
@@ -980,13 +978,6 @@ const runtimeActionSchemas = {
   groupChat: z.object({
     chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase())
   }),
-  chatArchiveReplay: z.object({
-    chatIds: z.array(z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase())).min(1).max(250)
-      .transform((values) => [...new Set(values)]),
-    limit: z.number().int().positive().max(1000).optional(),
-    since: z.string().trim().min(1).optional(),
-    until: z.string().trim().min(1).optional()
-  }),
   groupAdd: z.object({
     chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase()),
     displayName: z.string().trim().min(1).optional()
@@ -1005,9 +996,7 @@ function createRuntimeAdminActions(input: {
   accounts: AccountManager;
   owners: OwnerManager;
   i18n: I18nService;
-  runtimeConfig: RuntimeConfigService;
   config: Awaited<ReturnType<typeof loadConfigWithDbOverrides>>;
-  chatArchive: ChatArchiveService;
   transport: TransportAdapter;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
@@ -1053,33 +1042,6 @@ function createRuntimeAdminActions(input: {
             participantCount += await input.groups.syncCurrentGroupMembers(group.chatId, input.transport);
           }
           return { contactCount, groupCount: groups.groups.length, participantCount };
-        }
-        case 'chatArchive.replay': {
-          const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
-          const archivePolicy = await input.runtimeConfig.chatArchivePolicy(input.config);
-          const results = [];
-          for (const chatId of parsed.chatIds) {
-            results.push(await input.chatArchive.replayChatHistoryIfEligible(
-              input.transport,
-              chatId,
-              archivePolicy,
-              {
-                ...(parsed.limit ? { limit: parsed.limit } : {}),
-                ...(parsed.since ? { since: parseRuntimeActionDate(parsed.since, 'since') } : {}),
-                ...(parsed.until ? { until: parseRuntimeActionDate(parsed.until, 'until') } : {})
-              }
-            ));
-          }
-          return {
-            results,
-            summary: {
-              chatCount: results.length,
-              fetched: results.reduce((sum, result) => sum + result.fetched, 0),
-              considered: results.reduce((sum, result) => sum + result.considered, 0),
-              archived: results.reduce((sum, result) => sum + result.archived, 0),
-              skipped: results.reduce((sum, result) => sum + result.skipped, 0)
-            }
-          };
         }
         case 'whatsapp.pairing.request':
           if (!input.transport.requestPairingCode) {
@@ -1136,17 +1098,6 @@ async function boundOwnerWid(owners: OwnerManager): Promise<string> {
     throw httpError(409, 'No bound owner is available for this runtime action.');
   }
   return ownerWid;
-}
-
-function parseRuntimeActionDate(value: string, label: 'since' | 'until'): Date {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    throw new Error(`Invalid ${label} date: ${value}`);
-  }
-  if (label === 'until' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return new Date(date.getTime() + 24 * 60 * 60 * 1000);
-  }
-  return date;
 }
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {

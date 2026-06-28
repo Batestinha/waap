@@ -113,7 +113,7 @@ export interface ChatArchiveSearchResult {
   chatDisplayName?: string | null | undefined;
   groupId?: string | null | undefined;
   authorWid?: string | null | undefined;
-  authorDisplayName?: string | null | undefined;
+  authorIdentity?: ChatArchiveAuthorIdentity | undefined;
   fromMe: boolean;
   timestamp: Date;
   messageType: string;
@@ -123,6 +123,13 @@ export interface ChatArchiveSearchResult {
   quotedMsgId?: string | null | undefined;
   hasMedia: boolean;
   media?: ChatArchiveMediaSummary[] | undefined;
+}
+
+export interface ChatArchiveAuthorIdentity {
+  displayName?: string | undefined;
+  wids: string[];
+  lids: string[];
+  aliases: string[];
 }
 
 export interface ChatArchiveMediaSummary {
@@ -485,7 +492,7 @@ export class ChatArchiveService {
       take: clampLimit(input.limit)
     });
 
-    return this.withAuthorDisplayNames(rows.map(toSearchResult));
+    return this.withAuthorIdentities(rows.map(toSearchResult));
   }
 
   async listMessages(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveSearchResult[]> {
@@ -522,7 +529,7 @@ export class ChatArchiveService {
       ...(input.limit !== undefined ? { take: clampMessageListLimit(input.limit) } : {})
     });
 
-    return this.withAuthorDisplayNames(rows.map(toSearchResult));
+    return this.withAuthorIdentities(rows.map(toSearchResult));
   }
 
   async listChats(input: {
@@ -992,24 +999,19 @@ export class ChatArchiveService {
     };
   }
 
-  private async withAuthorDisplayNames(results: ChatArchiveSearchResult[]): Promise<ChatArchiveSearchResult[]> {
+  private async withAuthorIdentities(results: ChatArchiveSearchResult[]): Promise<ChatArchiveSearchResult[]> {
     const authorWids = uniqueStrings(results.map((result) => result.authorWid ?? ''));
     if (authorWids.length === 0) {
       return results;
     }
 
-    const namesByWid = await this.authorDisplayNames(authorWids);
-    if (namesByWid.size === 0) {
-      return results;
-    }
-
-    return results.map((result) => {
-      const displayName = result.authorWid ? namesByWid.get(result.authorWid) : undefined;
-      return displayName ? { ...result, authorDisplayName: displayName } : result;
-    });
+    const identitiesByWid = await this.authorIdentities(authorWids);
+    return results.map((result) => result.authorWid
+      ? { ...result, authorIdentity: identitiesByWid.get(result.authorWid) ?? authorIdentityFromAliases([result.authorWid]) }
+      : result);
   }
 
-  private async authorDisplayNames(authorWids: string[]): Promise<Map<string, string>> {
+  private async authorIdentities(authorWids: string[]): Promise<Map<string, ChatArchiveAuthorIdentity>> {
     const db = this.db as unknown as {
       waIdentity?: {
         findMany(args: Prisma.WaIdentityFindManyArgs): Promise<Array<{
@@ -1038,7 +1040,10 @@ export class ChatArchiveService {
             select: {
               wid: true,
               displayName: true,
-              aliases: { select: { wid: true } }
+              aliases: {
+                select: { wid: true },
+                orderBy: { firstSeenAt: 'asc' }
+              }
             }
           }).catch(() => [])
         : Promise.resolve([]),
@@ -1055,6 +1060,22 @@ export class ChatArchiveService {
           }).catch(() => [])
         : Promise.resolve([])
     ]);
+    const knownAliases = uniqueStrings([
+      ...authorWids,
+      ...identities.flatMap((identity) => [identity.wid, ...identity.aliases.map((alias) => alias.wid)])
+    ]);
+    const extraContacts = db.waContactSnapshot?.findMany
+      ? await db.waContactSnapshot.findMany({
+          where: {
+            wid: { in: knownAliases },
+            active: true
+          },
+          select: {
+            wid: true,
+            displayName: true
+          }
+        }).catch(() => [])
+      : [];
     const names = new Map<string, string>();
     for (const contact of contacts) {
       const displayName = cleanDisplayName(contact.displayName);
@@ -1062,21 +1083,32 @@ export class ChatArchiveService {
         names.set(contact.wid, displayName);
       }
     }
-    for (const identity of identities) {
-      const displayName = cleanDisplayName(identity.displayName);
-      if (!displayName) {
-        continue;
-      }
-      if (requested.has(identity.wid)) {
-        names.set(identity.wid, displayName);
-      }
-      for (const alias of identity.aliases) {
-        if (requested.has(alias.wid)) {
-          names.set(alias.wid, displayName);
-        }
+    for (const contact of extraContacts) {
+      const displayName = cleanDisplayName(contact.displayName);
+      if (displayName && !names.has(contact.wid)) {
+        names.set(contact.wid, displayName);
       }
     }
-    return names;
+    const identitiesByWid = new Map<string, ChatArchiveAuthorIdentity>();
+    for (const identity of identities) {
+      const aliases = uniqueStrings([identity.wid, ...identity.aliases.map((alias) => alias.wid)]);
+      const displayName = cleanDisplayName(identity.displayName) ?? firstDisplayName(aliases, names);
+      const authorIdentity = authorIdentityFromAliases(aliases, displayName);
+      for (const alias of identity.aliases) {
+        if (requested.has(alias.wid)) {
+          identitiesByWid.set(alias.wid, authorIdentity);
+        }
+      }
+      if (requested.has(identity.wid)) {
+        identitiesByWid.set(identity.wid, authorIdentity);
+      }
+    }
+    for (const authorWid of authorWids) {
+      if (!identitiesByWid.has(authorWid)) {
+        identitiesByWid.set(authorWid, authorIdentityFromAliases([authorWid], names.get(authorWid)));
+      }
+    }
+    return identitiesByWid;
   }
 }
 
@@ -1342,6 +1374,64 @@ function cleanDisplayName(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed.replace(/"/g, "'") : undefined;
+}
+
+function firstDisplayName(wids: string[], names: Map<string, string>): string | undefined {
+  for (const wid of wids) {
+    const displayName = names.get(wid);
+    if (displayName) {
+      return displayName;
+    }
+  }
+  return undefined;
+}
+
+function authorIdentityFromAliases(aliases: string[], displayName?: string | undefined): ChatArchiveAuthorIdentity {
+  const uniqueAliases = uniqueStrings(aliases);
+  return {
+    ...(displayName ? { displayName } : {}),
+    wids: uniqueAliases.filter((alias) => alias.endsWith('@c.us')),
+    lids: uniqueAliases.filter((alias) => alias.endsWith('@lid')),
+    aliases: uniqueAliases
+  };
+}
+
+export function formatChatArchiveAuthor(message: Pick<ChatArchiveSearchResult, 'authorWid' | 'fromMe' | 'authorIdentity'>): string {
+  const identity = message.authorIdentity;
+  const displayName = cleanDisplayName(identity?.displayName);
+  const labels = [
+    labeledAliases('wid', 'wids', identity?.wids ?? []),
+    labeledAliases('lid', 'lids', identity?.lids ?? []),
+    labeledAliases('alias', 'aliases', otherAliases(identity))
+  ].filter((label): label is string => Boolean(label));
+
+  if (labels.length > 0) {
+    const separator = labels.some((label) => label.startsWith('wids:') || label.startsWith('lids:') || label.startsWith('aliases:'))
+      ? '; '
+      : ', ';
+    const aliases = labels.join(separator);
+    return displayName ? `${displayName} (${aliases})` : aliases;
+  }
+
+  const fallback = message.authorWid || (message.fromMe ? 'bot' : 'unknown');
+  return displayName && displayName !== fallback ? `${displayName} (${fallback})` : fallback;
+}
+
+function labeledAliases(singular: string, plural: string, aliases: string[]): string | undefined {
+  if (aliases.length === 0) {
+    return undefined;
+  }
+  return aliases.length === 1
+    ? `${singular}: ${aliases[0]}`
+    : `${plural}: ${aliases.join(', ')}`;
+}
+
+function otherAliases(identity: ChatArchiveAuthorIdentity | undefined): string[] {
+  if (!identity) {
+    return [];
+  }
+  const categorized = new Set([...identity.wids, ...identity.lids]);
+  return identity.aliases.filter((alias) => !categorized.has(alias));
 }
 
 function isCommandBody(value: string): boolean {

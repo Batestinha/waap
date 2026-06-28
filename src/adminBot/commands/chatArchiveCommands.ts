@@ -1,5 +1,6 @@
 import type { AppConfig } from '../../platform/config/runtimeConfig';
 import type { RuntimeConfigService } from '../../platform/config/configModel';
+import { formatChatArchiveAuthor } from '../../platform/chatArchive';
 import type {
   ChatArchiveAccessService,
   ChatArchiveExportFormat,
@@ -86,7 +87,7 @@ async function archiveSearch(ctx: CommandContext, services: ChatArchiveCommandSe
       limit: 5
     });
     const text = results.length > 0
-      ? results.map((result, index) => `${index + 1}. ${result.chatDisplayName || result.chatId} ${result.timestamp.toISOString()} ${result.authorWid || 'unknown'}: ${snippet(result.bodyText)}`).join('\n')
+      ? results.map((result, index) => `${index + 1}. ${result.chatDisplayName || result.chatId} ${result.timestamp.toISOString()} ${formatChatArchiveAuthor(result)}: ${snippet(result.bodyText)}`).join('\n')
       : 'No archived messages matched that search.';
     return privateArchiveResponse(ctx, text);
   } catch (error) {
@@ -106,8 +107,7 @@ async function archiveExport(ctx: CommandContext, services: ChatArchiveCommandSe
       policy,
       format,
       ...(parsed.flags.since ? { since: parseDate(parsed.flags.since, 'since') } : {}),
-      ...(parsed.flags.until ? { until: parseDate(parsed.flags.until, 'until') } : {}),
-      ...(process.env.OPERATOR_CONSOLE_PUBLIC_ORIGIN ? { mediaBaseUrl: process.env.OPERATOR_CONSOLE_PUBLIC_ORIGIN } : {})
+      ...(parsed.flags.until ? { until: parseDate(parsed.flags.until, 'until') } : {})
     });
     await ctx.transport.sendDocument(privateChatId(ctx), {
       filename: document.filename,

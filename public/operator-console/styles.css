@@ -1410,75 +1410,6 @@ input[type="checkbox"] {
   resize: vertical;
 }
 
-.chat-archive-replay-form,
-.archive-replay-summary {
-  display: grid;
-  gap: 10px;
-}
-
-.archive-replay-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(160px, 220px);
-  gap: 10px;
-  align-items: end;
-}
-
-.archive-managed-group-list,
-.archive-replay-result-list {
-  display: grid;
-  gap: 8px;
-}
-
-.archive-managed-group-list {
-  max-height: 360px;
-  overflow: auto;
-  padding-right: 4px;
-}
-
-.archive-managed-group-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel-2);
-  padding: 10px;
-  min-width: 0;
-}
-
-.archive-managed-group-row input {
-  margin-top: 3px;
-}
-
-.archive-managed-group-row strong {
-  display: block;
-  overflow-wrap: anywhere;
-}
-
-.archive-replay-summary {
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
-}
-
-.archive-replay-totals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.archive-replay-result-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-}
-
-.archive-replay-result-row strong,
-.archive-replay-result-row span {
-  overflow-wrap: anywhere;
-}
-
 .archive-community-list,
 .archive-chat-list,
 .archive-result-list {
@@ -1538,15 +1469,10 @@ input[type="checkbox"] {
 }
 
 @media (max-width: 760px) {
-  .archive-replay-toolbar,
   .chat-archive-export-form,
   .chat-archive-search-form,
   .archive-chat-row {
     grid-template-columns: 1fr;
-  }
-
-  .archive-replay-result-row {
-    display: grid;
   }
 
   .archive-chat-actions {

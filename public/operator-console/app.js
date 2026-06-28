@@ -35,8 +35,6 @@ const state = {
   currentScopeId: null,
   lastChatArchivePolicy: null,
   lastChatArchiveChats: [],
-  lastChatArchiveManagedGroups: [],
-  lastChatArchiveReplay: null,
   pluginTab: 'discover',
   pluginSettingsScopeId: null,
   groupsActionResult: '{}',
@@ -426,20 +424,14 @@ async function renderPlatformSettings(page = state.page) {
 
 async function renderChatArchive() {
   const params = chatArchiveQueryParams(state.chatArchiveFilters);
-  const [data, groupsData] = await Promise.all([
-    api(`/api/v1/chat/archive${params.toString() ? `?${params.toString()}` : ''}`),
-    api('/api/v1/groups?filter=ENROLLED').catch((error) => ({ ok: false, error: error.message, groups: [] }))
-  ]);
+  const data = await api(`/api/v1/chat/archive${params.toString() ? `?${params.toString()}` : ''}`);
   const chats = data.chats || [];
   const results = data.results || [];
-  const managedGroups = groupsData.ok === false ? [] : (groupsData.groups || []);
   state.lastChatArchivePolicy = data.policy || null;
   state.lastChatArchiveChats = chats;
-  state.lastChatArchiveManagedGroups = managedGroups;
 
   const totalMessages = chats.reduce((sum, chat) => sum + Number(chat.archivedMessageCount || 0), 0);
   const retiredChats = chats.filter((chat) => chat.retired).length;
-  const groupsError = groupsData.error || (groupsData.ok === false && groupsData.filter ? `Unsupported group filter: ${groupsData.filter}` : '');
   nodes.content.innerHTML = `
     ${data.database && !data.database.ok ? panel('Database Attention', databaseStatusCard(data.database)) : ''}
     <div class="grid cols-3">
@@ -451,7 +443,6 @@ async function renderChatArchive() {
       ${panel('Settings', chatArchivePolicyBody(state.lastChatArchivePolicy))}
       ${panel('Export', chatArchiveExportBody(chats))}
     </div>
-    ${panel('Managed Groups', chatArchiveManagedGroupsBody(managedGroups, state.lastChatArchiveReplay, groupsError))}
     ${panel('Archived Chats', chatArchiveChatList(chats))}
     ${panel('Search', chatArchiveSearchBody(chats, results, state.chatArchiveFilters))}
   `;
@@ -520,89 +511,12 @@ function chatArchiveExportBody(chats) {
       </label>
       <div class="control-validation danger-text span-all" aria-live="polite"></div>
       <div class="actions span-all">
-        <button type="submit" class="primary">Download</button>
+        <button type="submit" name="action" value="view" class="primary">View HTML</button>
+        <button type="submit" name="action" value="download">Download</button>
         <span class="control-save-status muted" aria-live="polite"></span>
       </div>
     </form>
   `;
-}
-
-function chatArchiveManagedGroupsBody(groups, replay, error) {
-  if (error) return `<p class="danger-text">${escapeHtml(error)}</p>`;
-  if (!groups.length) return '<p class="muted">No enrolled managed groups are available.</p>';
-  return `
-    <form id="chatArchiveReplayForm" class="chat-archive-replay-form">
-      <div class="archive-replay-toolbar">
-        <label class="check"><input type="checkbox" data-chat-archive-select-all>Select all managed groups</label>
-        <label>Messages per group
-          <input type="number" name="limit" min="1" max="1000" value="500">
-        </label>
-      </div>
-      <div class="archive-managed-group-list">
-        ${groups.map(chatArchiveManagedGroupRow).join('')}
-      </div>
-      <div class="control-validation danger-text" aria-live="polite"></div>
-      <div class="actions">
-        <button type="submit" class="primary">Archive chats</button>
-        <span class="control-save-status muted" aria-live="polite"></span>
-      </div>
-    </form>
-    ${chatArchiveReplaySummary(replay)}
-  `;
-}
-
-function chatArchiveManagedGroupRow(group) {
-  const scopes = Array.isArray(group.scopes) && group.scopes.length
-    ? group.scopes.map((scope) => scope.name || scope.id).join(', ')
-    : 'No scopes';
-  const capability = group.latestCapability
-    ? `${group.latestCapability.botIsMember ? 'Bot member' : 'Bot not member'}${group.latestCapability.botIsAdmin ? ', admin' : ''}`
-    : 'Capability unknown';
-  return `
-    <label class="archive-managed-group-row">
-      <input type="checkbox" name="chatIds" value="${escapeAttr(group.chatId)}" data-chat-archive-managed-group>
-      <span>
-        <strong>${escapeHtml(group.displayName || group.chatId)}</strong>
-        <span class="muted archive-chat-meta">
-          <span>${escapeHtml(group.chatId)}</span>
-          <span>${escapeHtml(scopes)}</span>
-          <span>${escapeHtml(capability)}</span>
-        </span>
-      </span>
-    </label>
-  `;
-}
-
-function chatArchiveReplaySummary(replay) {
-  if (!replay) return '';
-  const summary = replay.summary || {};
-  const results = Array.isArray(replay.results) ? replay.results : [];
-  return `
-    <div class="archive-replay-summary" aria-live="polite">
-      <strong>Last archive run</strong>
-      <div class="archive-replay-totals">
-        <span class="pill">${escapeHtml(summary.chatCount || results.length || 0)} groups</span>
-        <span class="pill ok">${escapeHtml(summary.archived || 0)} archived</span>
-        <span class="pill">${escapeHtml(summary.fetched || 0)} fetched</span>
-        <span class="pill">${escapeHtml(summary.skipped || 0)} skipped</span>
-      </div>
-      ${results.length ? `
-        <div class="archive-replay-result-list">
-          ${results.map((result) => `
-            <div class="archive-replay-result-row">
-              <strong>${escapeHtml(chatArchiveManagedGroupTitle(result.chatId))}</strong>
-              <span class="muted">${escapeHtml(result.archived || 0)} archived / ${escapeHtml(result.considered || 0)} considered</span>
-            </div>
-          `).join('')}
-        </div>
-      ` : ''}
-    </div>
-  `;
-}
-
-function chatArchiveManagedGroupTitle(chatId) {
-  const group = state.lastChatArchiveManagedGroups.find((candidate) => candidate.chatId === chatId);
-  return group?.displayName || chatId;
 }
 
 function chatArchiveChatList(chats) {
@@ -641,8 +555,9 @@ function archiveChatRow(chat) {
       </div>
       <div class="archive-chat-actions">
         <button type="button" data-chat-archive-chat-select="${escapeAttr(chat.chatId)}">Search</button>
-        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'html' }))}" data-chat-archive-download-open>HTML</a>
-        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'txt' }))}" data-chat-archive-download-open>TXT</a>
+        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'html' }))}" data-chat-archive-view>View HTML</a>
+        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'html' }))}" data-chat-archive-download>Download HTML</a>
+        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'txt' }))}" data-chat-archive-download>Download TXT</a>
       </div>
     </article>
   `;
@@ -688,7 +603,7 @@ function chatArchiveResultsList(results, searched) {
           <div class="archive-result-head">
             <strong>${escapeHtml(result.chatDisplayName || result.chatId)}</strong>
             <span class="muted">${escapeHtml(formatDateTime(result.timestamp))}</span>
-            <span class="muted">${escapeHtml(result.authorWid || (result.fromMe ? 'bot' : 'unknown'))}</span>
+            <span class="muted">${escapeHtml(chatArchiveAuthorLabel(result))}</span>
           </div>
           <p>${escapeHtml(result.bodyText)}</p>
         </article>
@@ -713,30 +628,29 @@ function wireChatArchiveControls() {
     renderChatArchive();
   });
   document.getElementById('chatArchiveExportForm')?.addEventListener('submit', submitChatArchiveExport);
-  const replayForm = document.getElementById('chatArchiveReplayForm');
-  replayForm?.addEventListener('submit', submitChatArchiveReplay);
-  replayForm?.querySelector('[data-chat-archive-select-all]')?.addEventListener('change', (event) => {
-    for (const input of replayForm.querySelectorAll('[data-chat-archive-managed-group]')) {
-      input.checked = event.currentTarget.checked;
-    }
-    syncChatArchiveReplaySelection(replayForm);
-  });
-  for (const input of replayForm?.querySelectorAll('[data-chat-archive-managed-group]') || []) {
-    input.addEventListener('change', () => syncChatArchiveReplaySelection(replayForm));
-  }
-  syncChatArchiveReplaySelection(replayForm);
   for (const button of nodes.content.querySelectorAll('[data-chat-archive-chat-select]')) {
     button.addEventListener('click', () => {
       state.chatArchiveFilters = { ...state.chatArchiveFilters, chatId: button.dataset.chatArchiveChatSelect || '' };
       renderChatArchive();
     });
   }
-  for (const link of nodes.content.querySelectorAll('[data-chat-archive-download-open]')) {
+  for (const link of nodes.content.querySelectorAll('[data-chat-archive-view]')) {
     link.addEventListener('click', async (event) => {
       event.preventDefault();
       try {
-        await downloadAndOpenChatArchive(link.href);
-        toast('Chat archive downloaded and opened.');
+        await viewChatArchiveExport(link.href);
+        toast('Chat archive opened.');
+      } catch (error) {
+        toast(error.message);
+      }
+    });
+  }
+  for (const link of nodes.content.querySelectorAll('[data-chat-archive-download]')) {
+    link.addEventListener('click', async (event) => {
+      event.preventDefault();
+      try {
+        await downloadChatArchiveExport(link.href);
+        toast('Chat archive downloaded.');
       } catch (error) {
         toast(error.message);
       }
@@ -810,19 +724,27 @@ async function submitChatArchiveExport(event) {
     toast('Choose a chat to export.');
     return;
   }
-  const button = form.querySelector('button[type="submit"]');
+  const action = event.submitter?.value === 'view' ? 'view' : 'download';
+  const button = event.submitter || form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
   setControlValidation(form, '');
-  setControlStatus(form, 'Downloading...');
+  setControlStatus(form, action === 'view' ? 'Opening...' : 'Downloading...');
   try {
-    await downloadAndOpenChatArchive(chatArchiveExportUrl({
+    const url = chatArchiveExportUrl({
       chatId,
-      format: String(data.get('format') || 'html'),
+      format: action === 'view' ? 'html' : String(data.get('format') || 'html'),
       since: String(data.get('since') || '').trim(),
       until: String(data.get('until') || '').trim()
-    }));
-    setControlStatus(form, 'Downloaded');
-    toast('Chat archive downloaded and opened.');
+    });
+    if (action === 'view') {
+      await viewChatArchiveExport(url);
+      setControlStatus(form, 'Opened');
+      toast('Chat archive opened.');
+    } else {
+      await downloadChatArchiveExport(url);
+      setControlStatus(form, 'Downloaded');
+      toast('Chat archive downloaded.');
+    }
   } catch (error) {
     setControlValidation(form, error.message);
     setControlStatus(form, error.message, 'danger');
@@ -832,30 +754,41 @@ async function submitChatArchiveExport(event) {
   }
 }
 
-async function downloadAndOpenChatArchive(url) {
+async function viewChatArchiveExport(url) {
   const previewWindow = openChatArchivePreviewWindow();
   try {
-    const response = await fetch(url, {
-      cache: 'no-store',
-      credentials: 'same-origin'
-    });
-    if (!response.ok) {
-      if (response.status === 401) redirectToLogin();
-      throw await chatArchiveExportResponseError(response);
-    }
-    const blob = await response.blob();
-    const blobUrl = URL.createObjectURL(blob);
-    const filename = chatArchiveFilenameFromDisposition(response.headers.get('content-disposition'));
-    triggerBrowserDownload(blobUrl, filename);
-    const opened = openDownloadedChatArchive(previewWindow, blobUrl);
+    const { blobUrl } = await fetchChatArchiveExportBlob(url);
+    const opened = openChatArchiveBlob(previewWindow, blobUrl);
     setTimeout(() => URL.revokeObjectURL(blobUrl), 5 * 60 * 1000);
     if (!opened) {
-      throw new Error('Archive downloaded. Browser blocked opening the file.');
+      throw new Error('Archive generated. Browser blocked opening the file.');
     }
   } catch (error) {
     if (previewWindow && !previewWindow.closed) previewWindow.close();
     throw error;
   }
+}
+
+async function downloadChatArchiveExport(url) {
+  const { blobUrl, filename } = await fetchChatArchiveExportBlob(url);
+  triggerBrowserDownload(blobUrl, filename);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60 * 1000);
+}
+
+async function fetchChatArchiveExportBlob(url) {
+  const response = await fetch(url, {
+    cache: 'no-store',
+    credentials: 'same-origin'
+  });
+  if (!response.ok) {
+    if (response.status === 401) redirectToLogin();
+    throw await chatArchiveExportResponseError(response);
+  }
+  const blob = await response.blob();
+  return {
+    blobUrl: URL.createObjectURL(blob),
+    filename: chatArchiveFilenameFromDisposition(response.headers.get('content-disposition'))
+  };
 }
 
 function openChatArchivePreviewWindow() {
@@ -910,7 +843,7 @@ function triggerBrowserDownload(blobUrl, filename) {
   link.remove();
 }
 
-function openDownloadedChatArchive(previewWindow, blobUrl) {
+function openChatArchiveBlob(previewWindow, blobUrl) {
   if (previewWindow && !previewWindow.closed) {
     previewWindow.location.href = blobUrl;
     return true;
@@ -938,56 +871,31 @@ function chatArchiveTitle(chat) {
   return chat.chatDisplayName || chat.groupDisplayName || chat.chatId;
 }
 
-async function submitChatArchiveReplay(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const chatIds = [...form.querySelectorAll('input[name="chatIds"]:checked')]
-    .map((input) => input.value)
-    .filter(Boolean);
-  if (!chatIds.length) {
-    toast('Choose at least one managed group.');
-    return;
+function chatArchiveAuthorLabel(message) {
+  const identity = normalizeRecord(message.authorIdentity);
+  const displayName = String(identity.displayName || '').trim();
+  const wids = unique(Array.isArray(identity.wids) ? identity.wids : []);
+  const lids = unique(Array.isArray(identity.lids) ? identity.lids : []);
+  const categorized = new Set([...wids, ...lids]);
+  const aliases = unique(Array.isArray(identity.aliases) ? identity.aliases : [])
+    .filter((alias) => !categorized.has(alias));
+  const labels = [
+    labeledChatArchiveAliases('wid', 'wids', wids),
+    labeledChatArchiveAliases('lid', 'lids', lids),
+    labeledChatArchiveAliases('alias', 'aliases', aliases)
+  ].filter(Boolean);
+  if (labels.length) {
+    const separator = labels.some((label) => label.startsWith('wids:') || label.startsWith('lids:') || label.startsWith('aliases:')) ? '; ' : ', ';
+    const suffix = labels.join(separator);
+    return displayName ? `${displayName} (${suffix})` : suffix;
   }
-  if (!confirm(`Archive recent chat history from ${chatIds.length} managed group(s)? Eligible messages will be stored in Chat Archive.`)) {
-    return;
-  }
-  const data = new FormData(form);
-  const limit = Number(data.get('limit'));
-  const body = {
-    chatIds,
-    confirm: true,
-    ...(Number.isInteger(limit) && limit > 0 ? { limit } : {})
-  };
-  setControlValidation(form, '');
-  setControlStatus(form, 'Archiving...');
-  const button = form.querySelector('button[type="submit"]');
-  if (button) button.disabled = true;
-  try {
-    const response = await api('/api/v1/chat/archive-replay', { method: 'POST', body });
-    state.lastChatArchiveReplay = response.result || null;
-    const summary = state.lastChatArchiveReplay?.summary || {};
-    toast(`Archived ${summary.archived || 0} messages from ${summary.chatCount || chatIds.length} group(s).`);
-    await renderChatArchive();
-  } catch (error) {
-    setControlValidation(form, error.message);
-    setControlStatus(form, error.message, 'danger');
-    toast(error.message);
-  } finally {
-    if (button) button.disabled = false;
-  }
+  const fallback = message.authorWid || (message.fromMe ? 'bot' : 'unknown');
+  return displayName && displayName !== fallback ? `${displayName} (${fallback})` : fallback;
 }
 
-function syncChatArchiveReplaySelection(form) {
-  if (!form) return;
-  const selectAll = form.querySelector('[data-chat-archive-select-all]');
-  const inputs = [...form.querySelectorAll('[data-chat-archive-managed-group]')];
-  const selected = inputs.filter((input) => input.checked).length;
-  if (selectAll) {
-    selectAll.checked = inputs.length > 0 && selected === inputs.length;
-    selectAll.indeterminate = selected > 0 && selected < inputs.length;
-  }
-  const submit = form.querySelector('button[type="submit"]');
-  if (submit) submit.disabled = selected === 0;
+function labeledChatArchiveAliases(singular, plural, aliases) {
+  if (!aliases.length) return '';
+  return aliases.length === 1 ? `${singular}: ${aliases[0]}` : `${plural}: ${aliases.join(', ')}`;
 }
 
 function platformControlPageBody(title, rows) {
