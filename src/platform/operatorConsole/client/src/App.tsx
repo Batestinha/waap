@@ -2,6 +2,7 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  Copy,
   Database,
   Download,
   ExternalLink,
@@ -57,6 +58,51 @@ type ToastTone = 'ok' | 'warn' | 'error';
 type Toast = { tone: ToastTone; message: string } | null;
 type ChatArchiveExportFormat = 'html' | 'txt' | 'json';
 type ChatArchiveSearchFilters = { query: string; chatId: string; authorWid: string; since: string; until: string; limit: string };
+type EventQuestionType = 'text' | 'datetime';
+
+interface EventsQuestionDraft {
+  key: string;
+  prompt: string;
+  type: EventQuestionType;
+  required: boolean;
+}
+
+interface EventsResponseClassDraft {
+  id: string;
+  label: string;
+  includeInEventGroup: boolean;
+  includeInAttendanceCount: boolean;
+}
+
+interface EventsOptionDraft {
+  id: string;
+  label: string;
+  responseClassId: string;
+}
+
+interface EventsProfileDraft {
+  id: string;
+  label: string;
+  permission: string;
+  startsAtQuestionKey: string;
+  questions: EventsQuestionDraft[];
+  poll: {
+    titleTemplate: string;
+    responseClasses: EventsResponseClassDraft[];
+    options: EventsOptionDraft[];
+    allowMultipleAnswers: boolean;
+    closeOffsetHoursBeforeStart: number;
+  };
+  group: {
+    titleTemplate: string;
+    cleanupOffsetHoursAfterStart: number;
+  };
+  calendar: {
+    durationMinutes: number;
+    locationQuestionKey: string;
+    descriptionTemplate: string;
+  };
+}
 
 export function App(): ReactElement {
   const [manifest, setManifest] = useState<OperatorConsoleManifest | null>(null);
@@ -986,30 +1032,693 @@ function GroupsScopesPage(props: ActionPageProps): ReactElement {
 
 function PluginStorePage(props: ActionPageProps & { mode: 'pluginCatalog' | 'pluginManagement' }): ReactElement {
   const store = usePageData<JsonObject>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
+  const scopes = usePageData<unknown[]>('/api/v1/scopes', props.refreshKey, props.onAuthLost);
   return (
     <PageFrame state={store}>
       {(data) => (
         <>
-          <div className="content-grid">
-            <Panel title={props.mode === 'pluginCatalog' ? 'Available Plugins' : 'Installed Plugins'}>
-              <DataTable rows={asArray(props.mode === 'pluginCatalog' ? data.plugins : data.installations)} actions={(row) => (
-                <PluginQuickActions row={row} onChanged={store.reload} onToast={props.onToast} />
-              )} />
-            </Panel>
-            <Panel title="Enabled Instances">
-              <DataTable rows={asArray(data.instances)} />
-            </Panel>
-            <Panel title="Registries">
-              <DataTable rows={asArray(data.registries)} />
-            </Panel>
-            <Panel title="Policy">
-              <KeyValueTable value={data.policy} />
-            </Panel>
-          </div>
+          {props.mode === 'pluginCatalog' ? (
+            <PluginCatalogSurface data={data} onChanged={store.reload} onToast={props.onToast} />
+          ) : (
+            <PageFrame state={scopes}>
+              {(scopeRows) => (
+                <PluginManagementSurface
+                  data={data}
+                  scopes={scopeRows}
+                  onChanged={() => {
+                    store.reload();
+                    scopes.reload();
+                  }}
+                  onAuthLost={props.onAuthLost}
+                  onToast={props.onToast}
+                />
+              )}
+            </PageFrame>
+          )}
           <ActionRunner actions={props.actions} onToast={props.onToast} />
         </>
       )}
     </PageFrame>
+  );
+}
+
+function PluginCatalogSurface(props: {
+  data: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  return (
+    <div className="content-grid">
+      <Panel title="Available Plugins">
+        <DataTable rows={asArray(props.data.plugins)} actions={(row) => (
+          <PluginQuickActions row={row} onChanged={props.onChanged} onToast={props.onToast} />
+        )} />
+      </Panel>
+      <Panel title="Registries">
+        <DataTable rows={asArray(props.data.registries)} />
+      </Panel>
+      <Panel title="Policy">
+        <KeyValueTable value={props.data.policy} />
+      </Panel>
+      <Panel title="Skipped Runtime Plugins">
+        <DataTable rows={asArray(props.data.skippedRuntimePlugins)} />
+      </Panel>
+    </div>
+  );
+}
+
+function PluginManagementSurface(props: {
+  data: JsonObject;
+  scopes: unknown[];
+  onChanged: () => void;
+  onAuthLost: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const pluginRows = asArray(props.data.plugins).map(asRecord);
+  const installations = asArray(props.data.installations).map(asRecord);
+  const installedIds = new Set(installations.map((installation) => String(installation.pluginId || '')).filter(Boolean));
+  const installedPlugins = pluginRows.filter((plugin) => plugin.installed === true || installedIds.has(String(plugin.pluginId || '')));
+  const selectablePlugins = installedPlugins.length ? installedPlugins : pluginRows;
+  const scopeRows = props.scopes.map(asRecord);
+  const [pluginId, setPluginId] = useState('');
+  const [scopeId, setScopeId] = useState('');
+  const selectedPlugin = selectablePlugins.find((plugin) => plugin.pluginId === pluginId) ?? selectablePlugins[0] ?? null;
+  const selectedScope = scopeRows.find((scope) => scope.id === scopeId) ?? scopeRows[0] ?? null;
+  const effectivePluginId = selectedPlugin ? String(selectedPlugin.pluginId) : '';
+  const effectiveScopeId = selectedScope ? String(selectedScope.id) : '';
+  const instances = asArray(props.data.instances).map(asRecord);
+  const selectedInstance = instances.find((instance) => instance.pluginId === effectivePluginId && instance.scopeId === effectiveScopeId);
+
+  useEffect(() => {
+    if (!pluginId && selectablePlugins[0]?.pluginId) {
+      setPluginId(String(selectablePlugins[0].pluginId));
+    }
+  }, [pluginId, selectablePlugins]);
+
+  useEffect(() => {
+    if (!scopeId && scopeRows[0]?.id) {
+      setScopeId(String(scopeRows[0].id));
+    }
+  }, [scopeId, scopeRows]);
+
+  return (
+    <div className="page-stack">
+      <Panel title="Downloaded Plugins">
+        <div className="form-grid">
+          <label>
+            Plugin
+            <select value={effectivePluginId} onChange={(event) => setPluginId(event.target.value)}>
+              {selectablePlugins.map((plugin) => (
+                <option key={String(plugin.pluginId)} value={String(plugin.pluginId)}>{pluginDisplayName(plugin)}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Scope
+            <select value={effectiveScopeId} onChange={(event) => setScopeId(event.target.value)}>
+              {scopeRows.map((scope) => (
+                <option key={String(scope.id)} value={String(scope.id)}>{scopeLabel(scope)}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <DataTable rows={installations} actions={(row) => (
+          <PluginQuickActions row={row} onChanged={props.onChanged} onToast={props.onToast} />
+        )} />
+      </Panel>
+      {selectedPlugin ? (
+        <PluginPackagePanel plugin={selectedPlugin} onChanged={props.onChanged} onToast={props.onToast} />
+      ) : (
+        <EmptyState title="No plugins" description="No plugins are available to manage." />
+      )}
+      {effectivePluginId && effectiveScopeId ? (
+        <>
+          <PluginScopePanel
+            pluginId={effectivePluginId}
+            scopeId={effectiveScopeId}
+            instance={selectedInstance}
+            onChanged={props.onChanged}
+            onToast={props.onToast}
+          />
+          {effectivePluginId === 'official.events' ? (
+            <OfficialEventsEditor
+              scopeId={effectiveScopeId}
+              config={asRecord(selectedInstance?.configJson)}
+              onChanged={props.onChanged}
+              onAuthLost={props.onAuthLost}
+              onToast={props.onToast}
+            />
+          ) : null}
+          <PluginScopeConfigPanel
+            pluginId={effectivePluginId}
+            scopeId={effectiveScopeId}
+            config={selectedInstance?.configJson}
+            onChanged={props.onChanged}
+            onToast={props.onToast}
+          />
+        </>
+      ) : null}
+      <div className="content-grid">
+        <Panel title="Enabled Instances">
+          <DataTable rows={instances} />
+        </Panel>
+        <Panel title="Registries">
+          <DataTable rows={asArray(props.data.registries)} />
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+function PluginPackagePanel(props: {
+  plugin: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const pluginId = String(props.plugin.pluginId || '');
+  const [trustLevel, setTrustLevel] = useState(String(props.plugin.installedTrustLevel || props.plugin.trust || 'UNSAFE'));
+  const [forceRemove, setForceRemove] = useState(false);
+
+  useEffect(() => {
+    setTrustLevel(String(props.plugin.installedTrustLevel || props.plugin.trust || 'UNSAFE'));
+  }, [props.plugin]);
+
+  const run = async (action: 'install' | 'update' | 'verify' | 'trust' | 'remove') => {
+    if (!pluginId) return;
+    if (action === 'remove' && !window.confirm(`Remove ${pluginId}${forceRemove ? ' and affected scopes/dependents' : ''}?`)) return;
+    if (action === 'trust' && !window.confirm(`Set ${pluginId} trust to ${trustLevel}?`)) return;
+    try {
+      const endpoint = {
+        install: '/api/v1/plugins/install',
+        update: '/api/v1/plugins/update',
+        verify: '/api/v1/plugins/verify',
+        trust: '/api/v1/plugins/trust',
+        remove: '/api/v1/plugins/remove'
+      }[action];
+      await api(endpoint, {
+        method: 'POST',
+        bodyJson: action === 'trust'
+          ? { pluginId, trustLevel }
+          : action === 'remove'
+            ? { pluginId, force: forceRemove, purgeData: false }
+            : { pluginId }
+      });
+      props.onToast('ok', 'Plugin action completed.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <Panel title="Package" actions={<StatusPill tone={props.plugin.installed ? 'ok' : 'warn'}>{props.plugin.installed ? 'Installed' : 'Not installed'}</StatusPill>}>
+      <div className="content-grid compact">
+        <KeyValueTable value={{
+          pluginId,
+          version: props.plugin.installedVersion || props.plugin.latestCompatibleVersion || props.plugin.latestVersion || '',
+          trust: props.plugin.trust,
+          enabledScopes: props.plugin.enabledScopeCount,
+          updateAvailable: props.plugin.updateAvailable,
+          compatible: props.plugin.compatible
+        }} />
+        <div className="plugin-action-stack">
+          <div className="button-row">
+            <button className="secondary-button" type="button" onClick={() => void run('install')} disabled={props.plugin.installed === true}>
+              <Download size={16} aria-hidden />
+              Install
+            </button>
+            <button className="secondary-button" type="button" onClick={() => void run('update')} disabled={props.plugin.updateAvailable !== true}>Update</button>
+            <button className="secondary-button" type="button" onClick={() => void run('verify')}><CheckCircle2 size={16} aria-hidden />Verify</button>
+          </div>
+          <div className="form-grid compact">
+            <label>
+              Trust level
+              <select value={trustLevel} onChange={(event) => setTrustLevel(event.target.value)}>
+                <option value="VERIFIED">Verified</option>
+                <option value="LOCAL_DEV">Local dev</option>
+                <option value="UNSAFE">Unsafe</option>
+              </select>
+            </label>
+            <div className="form-actions">
+              <button className="secondary-button" type="button" onClick={() => void run('trust')}>Set trust</button>
+            </div>
+            <label className="check">
+              <input type="checkbox" checked={forceRemove} onChange={(event) => setForceRemove(event.target.checked)} />
+              Force remove affected scopes
+            </label>
+            <div className="form-actions">
+              <button className="danger-button" type="button" onClick={() => void run('remove')}><Trash2 size={16} aria-hidden />Remove</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      {asArray(props.plugin.dangerousActions).length ? <p className="warning">Dangerous actions: {asArray(props.plugin.dangerousActions).map(String).join(', ')}</p> : null}
+    </Panel>
+  );
+}
+
+function PluginScopePanel(props: {
+  pluginId: string;
+  scopeId: string;
+  instance: JsonObject | undefined;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const enabled = props.instance?.enabled === true;
+  const run = async (action: 'enable' | 'disable') => {
+    try {
+      await api(`/api/v1/plugins/scopes/${action}`, {
+        method: 'POST',
+        bodyJson: { pluginId: props.pluginId, scopeId: props.scopeId }
+      });
+      props.onToast('ok', `Plugin scope ${action}d.`);
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  return (
+    <Panel title="Scope Enablement" actions={<StatusPill tone={enabled ? 'ok' : 'warn'}>{enabled ? 'Enabled' : 'Disabled'}</StatusPill>}>
+      <KeyValueTable value={{
+        pluginId: props.pluginId,
+        scopeId: props.scopeId,
+        enabled,
+        updatedAt: props.instance?.updatedAt || ''
+      }} />
+      <div className="button-row">
+        <button className="secondary-button" type="button" disabled={enabled} onClick={() => void run('enable')}>Enable scope</button>
+        <button className="danger-button" type="button" disabled={!enabled} onClick={() => void run('disable')}>Disable scope</button>
+      </div>
+    </Panel>
+  );
+}
+
+function PluginScopeConfigPanel(props: {
+  pluginId: string;
+  scopeId: string;
+  config: unknown;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const [draft, setDraft] = useState(JSON.stringify(props.config ?? {}, null, 2));
+  const [status, setStatus] = useState('');
+
+  useEffect(() => {
+    setDraft(JSON.stringify(props.config ?? {}, null, 2));
+  }, [props.config]);
+
+  const save = async () => {
+    let config: unknown;
+    try {
+      config = draft.trim() ? JSON.parse(draft) : {};
+    } catch (error) {
+      setStatus(`Config must be valid JSON: ${errorMessage(error)}`);
+      return;
+    }
+    setStatus('Saving');
+    try {
+      await api('/api/v1/plugins/scopes/config', {
+        method: 'POST',
+        bodyJson: { pluginId: props.pluginId, scopeId: props.scopeId, config }
+      });
+      setStatus('Saved');
+      props.onToast('ok', 'Plugin settings saved.');
+      props.onChanged();
+    } catch (error) {
+      setStatus(errorMessage(error));
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <Panel title="Raw Scope Config" actions={status ? <span className="saving">{status}</span> : null}>
+      <textarea rows={10} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={() => void save()} />
+      <div className="form-actions">
+        <button className="secondary-button" type="button" onClick={() => void save()}><Save size={16} aria-hidden />Save now</button>
+      </div>
+    </Panel>
+  );
+}
+
+function OfficialEventsEditor(props: {
+  scopeId: string;
+  config: JsonObject;
+  onChanged: () => void;
+  onAuthLost: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const [profiles, setProfiles] = useState<EventsProfileDraft[]>(eventProfilesDraft(props.config.eventProfiles));
+  const [calendar, setCalendar] = useState<JsonObject | null>(null);
+  const [status, setStatus] = useState('Auto-save on blur/change');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setProfiles(eventProfilesDraft(props.config.eventProfiles));
+  }, [props.config]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCalendar(null);
+    void api<JsonObject>(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(props.scopeId)}`)
+      .then((payload) => {
+        if (!cancelled) setCalendar(payload);
+      })
+      .catch((error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          props.onAuthLost();
+          return;
+        }
+        if (!cancelled) setCalendar({ error: errorMessage(error) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.scopeId, props.onAuthLost]);
+
+  const saveProfiles = async (nextProfiles = profiles) => {
+    if (saving) return;
+    setSaving(true);
+    setStatus('Saving');
+    try {
+      await api('/api/v1/operator-console/controls/plugin.official.events.eventProfiles', {
+        method: 'PATCH',
+        bodyJson: { scopeId: props.scopeId, value: nextProfiles.map(eventsProfilePayload) }
+      });
+      setStatus('Saved');
+      props.onToast('ok', 'Event profiles saved.');
+      props.onChanged();
+    } catch (error) {
+      setStatus(errorMessage(error));
+      props.onToast('error', errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateProfiles = (updater: (current: EventsProfileDraft[]) => EventsProfileDraft[], autoSave = false) => {
+    const nextProfiles = updater(profiles).map(normalizeEventsProfileDraft);
+    setProfiles(nextProfiles);
+    if (autoSave) {
+      void saveProfiles(nextProfiles);
+    }
+  };
+
+  const rotateToken = async () => {
+    if (calendar?.url && !window.confirm('Rotate the calendar token? Existing calendar subscriptions will stop working.')) return;
+    setStatus('Generating token');
+    try {
+      const payload = await api<JsonObject>(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(props.scopeId)}/token`, { method: 'POST', bodyJson: {} });
+      setCalendar(payload);
+      setStatus('Token saved');
+      props.onToast('ok', 'Calendar token saved.');
+    } catch (error) {
+      setStatus(errorMessage(error));
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  const copyCalendarUrl = async () => {
+    const url = typeof calendar?.url === 'string' ? calendar.url : '';
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      props.onToast('ok', 'Calendar URL copied.');
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <Panel title="official.events Custom Editor" actions={<span className="saving">{status}</span>}>
+      <section className="events-settings-surface" data-events-settings>
+        <div className="events-calendar-tools">
+          <label className="span-2">
+            Subscription URL
+            <input readOnly value={typeof calendar?.url === 'string' ? calendar.url : ''} placeholder={String(calendar?.error || 'Generate a token to create a subscription URL')} />
+          </label>
+          <div className="button-row">
+            <button className="secondary-button" type="button" onClick={() => void rotateToken()}>
+              {calendar?.tokenConfigured ? 'Rotate Token' : 'Generate Token'}
+            </button>
+            <button className="icon-button" type="button" title="Copy calendar URL" aria-label="Copy calendar URL" disabled={!calendar?.url} onClick={() => void copyCalendarUrl()}>
+              <Copy size={16} aria-hidden />
+            </button>
+          </div>
+        </div>
+        <div className="events-profile-toolbar">
+          <div>
+            <h3>Event Profiles</h3>
+            <p className="muted">Profiles define prompts, poll text, attendee options, calendar data, and lifecycle offsets.</p>
+          </div>
+          <button className="secondary-button" type="button" onClick={() => updateProfiles((current) => [...current, defaultEventsProfile()], true)}>Add Profile</button>
+        </div>
+        <div className="events-profile-list">
+          {profiles.map((profile, index) => (
+            <EventsProfileEditor
+              key={`${profile.id}:${index}`}
+              profile={profile}
+              index={index}
+              onChange={(nextProfile, autoSave = false) => updateProfiles((current) => current.map((candidate, candidateIndex) => candidateIndex === index ? nextProfile : candidate), autoSave)}
+              onRemove={() => updateProfiles((current) => current.filter((_, candidateIndex) => candidateIndex !== index), true)}
+              onSave={() => void saveProfiles()}
+            />
+          ))}
+        </div>
+      </section>
+    </Panel>
+  );
+}
+
+function EventsProfileEditor(props: {
+  profile: EventsProfileDraft;
+  index: number;
+  onChange: (profile: EventsProfileDraft, autoSave?: boolean) => void;
+  onRemove: () => void;
+  onSave: () => void;
+}): ReactElement {
+  const profile = props.profile;
+  const update = (patch: Partial<EventsProfileDraft>, autoSave = false) => props.onChange({ ...profile, ...patch }, autoSave);
+  const updatePoll = (patch: Partial<EventsProfileDraft['poll']>, autoSave = false) => update({ poll: { ...profile.poll, ...patch } }, autoSave);
+  const updateGroup = (patch: Partial<EventsProfileDraft['group']>, autoSave = false) => update({ group: { ...profile.group, ...patch } }, autoSave);
+  const updateCalendar = (patch: Partial<EventsProfileDraft['calendar']>, autoSave = false) => update({ calendar: { ...profile.calendar, ...patch } }, autoSave);
+  const datetimeQuestions = profile.questions.filter((question) => question.type === 'datetime');
+  const variables = eventsTemplateVariables(profile);
+
+  return (
+    <section className="events-profile">
+      <header className="events-profile-header">
+        <div>
+          <h3>{profile.label || profile.id || `Profile ${props.index + 1}`}</h3>
+          <p className="muted">{profile.id || 'new-profile'}</p>
+        </div>
+        <button className="danger-button" type="button" onClick={props.onRemove}><Trash2 size={16} aria-hidden />Remove</button>
+      </header>
+      <div className="events-profile-grid">
+        <label>ID<input value={profile.id} onChange={(event) => update({ id: event.target.value })} onBlur={props.onSave} /></label>
+        <label>Label<input value={profile.label} onChange={(event) => update({ label: event.target.value })} onBlur={props.onSave} /></label>
+        <label>Permission<input value={profile.permission} placeholder="events.create.profile" onChange={(event) => update({ permission: event.target.value })} onBlur={props.onSave} /></label>
+        <label>
+          Start time question
+          <select value={profile.startsAtQuestionKey} onChange={(event) => update({ startsAtQuestionKey: event.target.value }, true)}>
+            {datetimeQuestions.map((question) => <option key={question.key} value={question.key}>{question.prompt || question.key}</option>)}
+          </select>
+        </label>
+        <EventsTemplateBuilder
+          label="Poll title template"
+          value={profile.poll.titleTemplate}
+          variables={variables}
+          onChange={(value, autoSave = false) => updatePoll({ titleTemplate: value }, autoSave)}
+          onSave={props.onSave}
+        />
+        <label className="check"><input type="checkbox" checked={profile.poll.allowMultipleAnswers} onChange={(event) => updatePoll({ allowMultipleAnswers: event.target.checked }, true)} />Multiple answers</label>
+        <label>Close hours before<input type="number" min="0" value={profile.poll.closeOffsetHoursBeforeStart} onChange={(event) => updatePoll({ closeOffsetHoursBeforeStart: Number(event.target.value) })} onBlur={props.onSave} /></label>
+        <EventsTemplateBuilder
+          label="Group title template"
+          value={profile.group.titleTemplate}
+          variables={variables}
+          onChange={(value, autoSave = false) => updateGroup({ titleTemplate: value }, autoSave)}
+          onSave={props.onSave}
+        />
+        <label>Cleanup hours after<input type="number" min="0" value={profile.group.cleanupOffsetHoursAfterStart} onChange={(event) => updateGroup({ cleanupOffsetHoursAfterStart: Number(event.target.value) })} onBlur={props.onSave} /></label>
+        <label>Calendar duration minutes<input type="number" min="1" value={profile.calendar.durationMinutes} onChange={(event) => updateCalendar({ durationMinutes: Number(event.target.value) })} onBlur={props.onSave} /></label>
+        <label>
+          Calendar location question
+          <select value={profile.calendar.locationQuestionKey} onChange={(event) => updateCalendar({ locationQuestionKey: event.target.value }, true)}>
+            <option value="">No calendar location</option>
+            {profile.questions.map((question) => <option key={question.key} value={question.key}>{question.prompt || question.key}</option>)}
+          </select>
+        </label>
+        <EventsTemplateBuilder
+          label="Calendar description template"
+          value={profile.calendar.descriptionTemplate}
+          variables={variables}
+          optional
+          onChange={(value, autoSave = false) => updateCalendar({ descriptionTemplate: value }, autoSave)}
+          onSave={props.onSave}
+        />
+      </div>
+      <EventsQuestionsEditor profile={profile} onChange={props.onChange} onSave={props.onSave} />
+      <EventsResponseClassesEditor profile={profile} onChange={props.onChange} onSave={props.onSave} />
+      <EventsOptionsEditor profile={profile} onChange={props.onChange} onSave={props.onSave} />
+    </section>
+  );
+}
+
+function EventsTemplateBuilder(props: {
+  label: string;
+  value: string;
+  variables: Array<{ token: string; label: string }>;
+  optional?: boolean;
+  onChange: (value: string, autoSave?: boolean) => void;
+  onSave: () => void;
+}): ReactElement {
+  const appendToken = (token: string) => {
+    const separator = props.value && !props.value.endsWith(' ') ? ' ' : '';
+    props.onChange(`${props.value}${separator}{${token}}`, true);
+  };
+  return (
+    <div className="events-template-builder span-2">
+      <div className="events-template-head">
+        <b>{props.label}</b>
+        {props.optional ? <span className="muted">optional</span> : null}
+      </div>
+      <div className="events-template-palette">
+        {props.variables.map((variable) => (
+          <button
+            className="events-template-token-source"
+            type="button"
+            key={variable.token}
+            title={variable.label}
+            onClick={() => appendToken(variable.token)}
+          >
+            <span>{`{${variable.token}}`}</span>
+            <small>{variable.label}</small>
+          </button>
+        ))}
+      </div>
+      <textarea rows={3} value={props.value} onChange={(event) => props.onChange(event.target.value)} onBlur={props.onSave} />
+    </div>
+  );
+}
+
+function EventsQuestionsEditor(props: {
+  profile: EventsProfileDraft;
+  onChange: (profile: EventsProfileDraft, autoSave?: boolean) => void;
+  onSave: () => void;
+}): ReactElement {
+  const updateQuestions = (questions: EventsQuestionDraft[], autoSave = false) => {
+    const normalized = normalizeEventsProfileDraft({ ...props.profile, questions });
+    props.onChange(normalized, autoSave);
+  };
+  const updateQuestion = (index: number, patch: Partial<EventsQuestionDraft>, autoSave = false) => {
+    updateQuestions(props.profile.questions.map((question, questionIndex) => questionIndex === index ? { ...question, ...patch } : question), autoSave);
+  };
+  return (
+    <section className="events-subtable">
+      <div className="events-subtable-head">
+        <b>Questions</b>
+        <button className="secondary-button" type="button" onClick={() => updateQuestions([...props.profile.questions, defaultEventsQuestion(props.profile)], true)}>Add Question</button>
+      </div>
+      {props.profile.questions.map((question, index) => (
+        <div className="events-subrow events-question-card" key={`${question.key}:${index}`}>
+          <div className="events-question-variable">
+            <span className="muted">Variable</span>
+            <StatusPill>{`{${question.key}}`}</StatusPill>
+          </div>
+          <label>Key<input value={question.key} onChange={(event) => updateQuestion(index, { key: event.target.value })} onBlur={props.onSave} /></label>
+          <label>Prompt<input value={question.prompt} onChange={(event) => updateQuestion(index, { prompt: event.target.value })} onBlur={props.onSave} /></label>
+          <label>Type<select value={question.type} onChange={(event) => updateQuestion(index, { type: event.target.value as EventQuestionType }, true)}>
+            <option value="text">Text</option>
+            <option value="datetime">Date/time</option>
+          </select></label>
+          <label className="check"><input type="checkbox" checked={question.required} onChange={(event) => updateQuestion(index, { required: event.target.checked }, true)} />Required</label>
+          <button className="danger-button" type="button" onClick={() => updateQuestions(props.profile.questions.filter((_, questionIndex) => questionIndex !== index), true)}>
+            <Trash2 size={16} aria-hidden />
+            Remove
+          </button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function EventsResponseClassesEditor(props: {
+  profile: EventsProfileDraft;
+  onChange: (profile: EventsProfileDraft, autoSave?: boolean) => void;
+  onSave: () => void;
+}): ReactElement {
+  const updateClasses = (responseClasses: EventsResponseClassDraft[], autoSave = false) => {
+    props.onChange(normalizeEventsProfileDraft({ ...props.profile, poll: { ...props.profile.poll, responseClasses } }), autoSave);
+  };
+  const updateClass = (index: number, patch: Partial<EventsResponseClassDraft>, autoSave = false) => {
+    updateClasses(props.profile.poll.responseClasses.map((responseClass, classIndex) => classIndex === index ? { ...responseClass, ...patch } : responseClass), autoSave);
+  };
+  return (
+    <section className="events-subtable">
+      <div className="events-subtable-head">
+        <b>Response Classes</b>
+        <button className="secondary-button" type="button" onClick={() => updateClasses([...props.profile.poll.responseClasses, defaultEventsResponseClass()], true)}>Add Class</button>
+      </div>
+      {props.profile.poll.responseClasses.map((responseClass, index) => (
+        <div className="events-subrow" key={`${responseClass.id}:${index}`}>
+          <label>ID<input value={responseClass.id} onChange={(event) => updateClass(index, { id: event.target.value })} onBlur={props.onSave} /></label>
+          <label>Label<input value={responseClass.label} onChange={(event) => updateClass(index, { label: event.target.value })} onBlur={props.onSave} /></label>
+          <label className="check"><input type="checkbox" checked={responseClass.includeInEventGroup} onChange={(event) => updateClass(index, { includeInEventGroup: event.target.checked }, true)} />Event group</label>
+          <label className="check"><input type="checkbox" checked={responseClass.includeInAttendanceCount} onChange={(event) => updateClass(index, { includeInAttendanceCount: event.target.checked }, true)} />Attendance count</label>
+          <button className="danger-button" type="button" onClick={() => updateClasses(props.profile.poll.responseClasses.filter((_, classIndex) => classIndex !== index), true)}>
+            <Trash2 size={16} aria-hidden />
+            Remove
+          </button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function EventsOptionsEditor(props: {
+  profile: EventsProfileDraft;
+  onChange: (profile: EventsProfileDraft, autoSave?: boolean) => void;
+  onSave: () => void;
+}): ReactElement {
+  const responseClasses = props.profile.poll.responseClasses;
+  const attendeeClass = responseClasses.find((responseClass) => responseClass.includeInAttendanceCount)?.id ?? responseClasses[0]?.id ?? 'event_group_member';
+  const updateOptions = (options: EventsOptionDraft[], autoSave = false) => {
+    props.onChange(normalizeEventsProfileDraft({ ...props.profile, poll: { ...props.profile.poll, options } }), autoSave);
+  };
+  const updateOption = (index: number, patch: Partial<EventsOptionDraft>, autoSave = false) => {
+    updateOptions(props.profile.poll.options.map((option, optionIndex) => optionIndex === index ? { ...option, ...patch } : option), autoSave);
+  };
+  return (
+    <section className="events-subtable">
+      <div className="events-subtable-head">
+        <b>Poll Options</b>
+        <button className="secondary-button" type="button" onClick={() => updateOptions([...props.profile.poll.options, defaultEventsOption(attendeeClass)], true)}>Add Option</button>
+      </div>
+      {props.profile.poll.options.map((option, index) => {
+        const selectedClass = responseClasses.find((responseClass) => responseClass.id === option.responseClassId);
+        return (
+          <div className="events-subrow" key={`${option.id}:${index}`}>
+            <label>ID<input value={option.id} onChange={(event) => updateOption(index, { id: event.target.value })} onBlur={props.onSave} /></label>
+            <label>Label<input value={option.label} onChange={(event) => updateOption(index, { label: event.target.value })} onBlur={props.onSave} /></label>
+            <label>Response class<select value={option.responseClassId} onChange={(event) => updateOption(index, { responseClassId: event.target.value }, true)}>
+              {responseClasses.map((responseClass) => <option key={responseClass.id} value={responseClass.id}>{responseClass.label || responseClass.id}</option>)}
+            </select></label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={selectedClass?.includeInAttendanceCount === true}
+                onChange={(event) => updateOption(index, { responseClassId: event.target.checked ? attendeeClass : responseClasses.find((responseClass) => !responseClass.includeInAttendanceCount)?.id ?? attendeeClass }, true)}
+              />
+              Attendee
+            </label>
+            <button className="danger-button" type="button" onClick={() => updateOptions(props.profile.poll.options.filter((_, optionIndex) => optionIndex !== index), true)}>
+              <Trash2 size={16} aria-hidden />
+              Remove
+            </button>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
@@ -1518,7 +2227,7 @@ function ProfileCard(props: {
       <header>
         <div>
           <h2>{profile.botProfileDisplayName || profile.botProfileId}</h2>
-          <p>{profile.botAccountDisplayName || profile.botAccountId} · {profile.envFile}</p>
+          <p>{profile.botAccountDisplayName || profile.botAccountId} / {profile.envFile}</p>
         </div>
         <StatusPill tone={profile.bot.running ? 'ok' : 'warn'}>{profile.bot.running ? 'running' : 'stopped'}</StatusPill>
       </header>
@@ -1943,6 +2652,256 @@ async function responseErrorMessage(response: Response): Promise<string> {
   } catch {
     return text;
   }
+}
+
+function pluginDisplayName(plugin: JsonObject): string {
+  return String(plugin.name || plugin.displayName || plugin.pluginId || 'Unknown plugin');
+}
+
+function scopeLabel(scope: JsonObject): string {
+  const name = String(scope.name || scope.displayName || '').trim();
+  const id = String(scope.id || scope.scopeId || '').trim();
+  const kind = String(scope.kind || '').trim();
+  return [name || id || 'Unknown scope', kind, id && name ? id : ''].filter(Boolean).join(' ');
+}
+
+function eventProfilesDraft(value: unknown): EventsProfileDraft[] {
+  const profiles = asArray(value).map((profile) => normalizeEventsProfileDraft(profile));
+  return profiles.length ? profiles : [defaultEventsProfile()];
+}
+
+function normalizeEventsProfileDraft(value: unknown): EventsProfileDraft {
+  const record = asRecord(value);
+  const poll = asRecord(record.poll);
+  const group = asRecord(record.group);
+  const calendar = asRecord(record.calendar);
+  const questions = normalizeEventsQuestions(record.questions);
+  const responseClasses = normalizeEventsResponseClasses(poll.responseClasses);
+  const fallbackResponseClassId = responseClasses[0]?.id ?? 'event_group_member';
+  const options = normalizeEventsOptions(poll.options, fallbackResponseClassId);
+  const startsAtCandidate = eventVariableKey(record.startsAtQuestionKey || 'startsAt');
+  const startsAtQuestionKey = questions.some((question) => question.key === startsAtCandidate && question.type === 'datetime')
+    ? startsAtCandidate
+    : questions.find((question) => question.type === 'datetime')?.key ?? questions[0]?.key ?? 'startsAt';
+  const locationCandidate = eventVariableKey(calendar.locationQuestionKey || '');
+  const locationQuestionKey = locationCandidate && questions.some((question) => question.key === locationCandidate) ? locationCandidate : '';
+  return {
+    id: eventProfileId(record.id || 'new-event'),
+    label: String(record.label || 'New Event'),
+    permission: String(record.permission || ''),
+    startsAtQuestionKey,
+    questions,
+    poll: {
+      titleTemplate: String(poll.titleTemplate || '{profileLabel}: {weekday}, {dd}-{mm}-{yy}'),
+      responseClasses,
+      options,
+      allowMultipleAnswers: Boolean(poll.allowMultipleAnswers),
+      closeOffsetHoursBeforeStart: finiteNumber(poll.closeOffsetHoursBeforeStart, 8)
+    },
+    group: {
+      titleTemplate: String(group.titleTemplate || '{profileLabel}: {weekday}, {dd}-{mm}-{yy}'),
+      cleanupOffsetHoursAfterStart: finiteNumber(group.cleanupOffsetHoursAfterStart, 48)
+    },
+    calendar: {
+      durationMinutes: finiteNumber(calendar.durationMinutes, 240),
+      locationQuestionKey,
+      descriptionTemplate: String(calendar.descriptionTemplate || '')
+    }
+  };
+}
+
+function normalizeEventsQuestions(value: unknown): EventsQuestionDraft[] {
+  const rows = asArray(value);
+  const source = rows.length ? rows : [
+    { key: 'place', prompt: 'Where', type: 'text', required: true },
+    { key: 'startsAt', prompt: 'When', type: 'datetime', required: true }
+  ];
+  const used = new Set<string>();
+  return source.map((row, index) => {
+    const record = asRecord(row);
+    const key = uniqueEventVariableKey(eventVariableKey(record.key || record.prompt || `question${index + 1}`), used);
+    return {
+      key,
+      prompt: String(record.prompt || key),
+      type: record.type === 'datetime' ? 'datetime' : 'text',
+      required: record.required !== false
+    };
+  });
+}
+
+function normalizeEventsResponseClasses(value: unknown): EventsResponseClassDraft[] {
+  const rows = asArray(value);
+  if (!rows.length) {
+    return [defaultEventsResponseClass()];
+  }
+  const used = new Set<string>();
+  return rows.map((row, index) => {
+    const record = asRecord(row);
+    const id = uniqueEventVariableKey(eventVariableKey(record.id || `class${index + 1}`), used);
+    return {
+      id,
+      label: String(record.label || id),
+      includeInEventGroup: record.includeInEventGroup !== false,
+      includeInAttendanceCount: record.includeInAttendanceCount !== false
+    };
+  });
+}
+
+function normalizeEventsOptions(value: unknown, fallbackResponseClassId: string): EventsOptionDraft[] {
+  const rows = asArray(value);
+  const source = rows.length ? rows : [defaultEventsOption(fallbackResponseClassId)];
+  const used = new Set<string>();
+  return source.map((row, index) => {
+    const record = asRecord(row);
+    const id = uniqueEventVariableKey(eventVariableKey(record.id || `option${index + 1}`), used);
+    return {
+      id,
+      label: String(record.label || id),
+      responseClassId: String(record.responseClassId || (record.countsAsAttendee === false ? '' : fallbackResponseClassId) || fallbackResponseClassId)
+    };
+  });
+}
+
+function eventsProfilePayload(profile: EventsProfileDraft): JsonObject {
+  const normalized = normalizeEventsProfileDraft(profile);
+  return {
+    id: eventProfileId(normalized.id),
+    label: normalized.label.trim() || 'New Event',
+    ...(normalized.permission.trim() ? { permission: normalized.permission.trim() } : {}),
+    startsAtQuestionKey: normalized.startsAtQuestionKey,
+    questions: normalized.questions.map((question) => ({
+      key: eventVariableKey(question.key),
+      prompt: question.prompt.trim() || question.key,
+      type: question.type,
+      required: question.required
+    })),
+    poll: {
+      titleTemplate: normalized.poll.titleTemplate.trim() || '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
+      responseClasses: normalized.poll.responseClasses.map((responseClass) => ({
+        id: eventVariableKey(responseClass.id),
+        label: responseClass.label.trim() || responseClass.id,
+        includeInEventGroup: responseClass.includeInEventGroup,
+        includeInAttendanceCount: responseClass.includeInAttendanceCount
+      })),
+      options: normalized.poll.options.map((option) => ({
+        id: eventVariableKey(option.id),
+        label: option.label.trim() || option.id,
+        responseClassId: option.responseClassId || normalized.poll.responseClasses[0]?.id || 'event_group_member'
+      })),
+      allowMultipleAnswers: normalized.poll.allowMultipleAnswers,
+      closeOffsetHoursBeforeStart: finiteNumber(normalized.poll.closeOffsetHoursBeforeStart, 8)
+    },
+    group: {
+      titleTemplate: normalized.group.titleTemplate.trim() || '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
+      cleanupOffsetHoursAfterStart: finiteNumber(normalized.group.cleanupOffsetHoursAfterStart, 48)
+    },
+    calendar: {
+      durationMinutes: finiteNumber(normalized.calendar.durationMinutes, 240),
+      ...(normalized.calendar.locationQuestionKey ? { locationQuestionKey: normalized.calendar.locationQuestionKey } : {}),
+      ...(normalized.calendar.descriptionTemplate.trim() ? { descriptionTemplate: normalized.calendar.descriptionTemplate.trim() } : {})
+    }
+  };
+}
+
+function defaultEventsProfile(): EventsProfileDraft {
+  return {
+    id: 'new-event',
+    label: 'New Event',
+    permission: 'events.create.new-event',
+    startsAtQuestionKey: 'startsAt',
+    questions: [
+      { key: 'place', prompt: 'Where', type: 'text', required: true },
+      { key: 'startsAt', prompt: 'When', type: 'datetime', required: true }
+    ],
+    poll: {
+      titleTemplate: '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
+      responseClasses: [defaultEventsResponseClass()],
+      options: [defaultEventsOption('event_group_member')],
+      allowMultipleAnswers: false,
+      closeOffsetHoursBeforeStart: 8
+    },
+    group: {
+      titleTemplate: '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
+      cleanupOffsetHoursAfterStart: 48
+    },
+    calendar: {
+      durationMinutes: 240,
+      locationQuestionKey: 'place',
+      descriptionTemplate: ''
+    }
+  };
+}
+
+function defaultEventsQuestion(profile: EventsProfileDraft): EventsQuestionDraft {
+  const used = new Set(profile.questions.map((question) => question.key));
+  return { key: uniqueEventVariableKey(`question${used.size + 1}`, used), prompt: 'Question', type: 'text', required: true };
+}
+
+function defaultEventsResponseClass(): EventsResponseClassDraft {
+  return {
+    id: 'event_group_member',
+    label: 'Event group member',
+    includeInEventGroup: true,
+    includeInAttendanceCount: true
+  };
+}
+
+function defaultEventsOption(responseClassId = 'event_group_member'): EventsOptionDraft {
+  return { id: 'going', label: "I'm going", responseClassId };
+}
+
+function eventsTemplateVariables(profile: EventsProfileDraft): Array<{ token: string; label: string }> {
+  return [
+    ...profile.questions.map((question) => ({ token: question.key, label: question.prompt || question.key })),
+    { token: 'profileId', label: 'Profile ID' },
+    { token: 'profileLabel', label: 'Profile label' },
+    { token: 'creatorDisplayName', label: 'Creator display name' },
+    { token: 'weekday', label: 'Weekday' },
+    { token: 'dd', label: 'Day' },
+    { token: 'mm', label: 'Month' },
+    { token: 'yy', label: '2-digit year' },
+    { token: 'yyyy', label: '4-digit year' },
+    { token: 'hour', label: 'Hour' },
+    { token: 'minute', label: 'Minute' }
+  ];
+}
+
+function eventVariableKey(value: unknown): string {
+  const normalized = String(value || '')
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, '-')
+    .replace(/^[^A-Za-z]+/, '')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+  if (!normalized) return 'question';
+  return /^[A-Za-z]/.test(normalized) ? normalized : `q${normalized}`;
+}
+
+function eventProfileId(value: unknown): string {
+  const normalized = String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^[^a-z]+/, '')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+  return normalized || 'new-event';
+}
+
+function uniqueEventVariableKey(base: string, used: Set<string>): string {
+  let candidate = base || 'question';
+  let suffix = 2;
+  while (used.has(candidate)) {
+    candidate = `${base}${suffix}`;
+    suffix += 1;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+function finiteNumber(value: unknown, fallback: number): number {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
 }
 
 function titleCase(value: string): string {

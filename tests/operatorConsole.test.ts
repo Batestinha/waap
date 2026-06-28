@@ -973,8 +973,38 @@ describe('operator console', () => {
     expect(app).not.toContain('plugin-settings');
     expect(app).toContain('/api/v1/plugins/install');
     expect(app).toContain('/api/v1/plugins/remove');
+    expect(app).toContain('function PluginManagementSurface');
+    expect(app).toContain('/api/v1/plugins/scopes/${action}');
+    expect(app).toContain("action: 'enable' | 'disable'");
+    expect(app).toContain('/api/v1/plugins/scopes/config');
     expect(css).toContain('.profile-grid');
     expect(css).toContain('.row-actions');
+  });
+
+  it('restores the official events custom editor in plugin management', () => {
+    const app = operatorClientSource();
+    const css = operatorClientStyles();
+
+    expect(app).toContain('function OfficialEventsEditor');
+    expect(app).toContain('official.events Custom Editor');
+    expect(app).toContain('/api/v1/plugins/official.events/calendar/');
+    expect(app).toContain('/api/v1/operator-console/controls/plugin.official.events.eventProfiles');
+    expect(app).toContain('Event Profiles');
+    expect(app).toContain('Questions');
+    expect(app).toContain('Poll Options');
+    expect(app).toContain('Response Classes');
+    expect(app).toContain('Poll title template');
+    expect(app).toContain('Group title template');
+    expect(app).toContain('Calendar description template');
+    expect(app).toContain('Add Profile');
+    expect(app).toContain('Add Question');
+    expect(app).toContain('Add Option');
+    expect(app).toContain('Generate Token');
+    expect(app).toContain('Rotate Token');
+    expect(app).toContain('responseClasses');
+    expect(app).toContain('responseClassId');
+    expect(css).toContain('.events-settings-surface');
+    expect(css).toContain('.events-template-token-source');
   });
 
   it('renders expanded scope dump data in the operator-console scopes page', () => {
