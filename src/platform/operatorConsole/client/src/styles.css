@@ -803,6 +803,55 @@ td {
   color: var(--muted);
 }
 
+.wa-account-grid,
+.wa-profile-list {
+  display: grid;
+  gap: 12px;
+}
+
+.wa-account-grid {
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+}
+
+.wa-account-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.wa-account-head,
+.wa-profile-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.wa-account-head h3,
+.wa-account-head p {
+  margin: 0;
+}
+
+.wa-profile-row {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.wa-profile-row span:first-child {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.wa-profile-row small {
+  color: var(--muted);
+}
+
 .warning,
 .form-error {
   color: var(--danger);
@@ -994,7 +1043,10 @@ code {
   }
 
   .subowner-account-option,
-  .account-scope-role {
+  .account-scope-role,
+  .wa-account-head,
+  .wa-profile-row {
     grid-template-columns: 1fr;
+    display: grid;
   }
 }

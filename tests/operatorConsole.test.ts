@@ -435,6 +435,12 @@ describe('operator console', () => {
     expect(app).toContain("usePageData<LauncherState>('/api/v1/profiles'");
     expect(app).toContain("usePageData<WhatsappConnectionState>('/api/v1/wa-accounts-bot-profiles/connection'");
     expect(app).toContain('Create Bot Profile');
+    expect(app).toContain('WaAccountManager');
+    expect(app).toContain('WhatsApp Accounts');
+    expect(app).toContain('/api/v1/profiles/${encodeURIComponent(envFile)}/account');
+    expect(app).toContain('/api/v1/profiles/${encodeURIComponent(profile.envFile)}/names');
+    expect(app).toContain('Remove from account');
+    expect(app).toContain('Bot account ID');
     expect(app).toContain('ProfileCard');
     expect(app).toContain("runProfileAction('restart')");
     expect(app).toContain("runProfileAction('delete')");

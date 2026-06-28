@@ -972,6 +972,11 @@ function ProfilesPage(props: ActionPageProps): ReactElement {
         {(data) => (
           <>
             <CreateProfilePanel onCreated={profiles.reload} onToast={props.onToast} />
+            <WaAccountManager
+              profiles={data.profiles}
+              onChanged={profiles.reload}
+              onToast={props.onToast}
+            />
             <div className="profile-grid">
               {data.profiles.map((profile) => (
                 <ProfileCard
@@ -2412,6 +2417,131 @@ function TailscalePanel(props: {
   );
 }
 
+function WaAccountManager(props: {
+  profiles: LauncherState['profiles'];
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const groups = botAccountGroups(props.profiles);
+  if (!groups.length) {
+    return (
+      <Panel title="WhatsApp Accounts">
+        <p className="muted">No WhatsApp accounts are configured yet.</p>
+      </Panel>
+    );
+  }
+  return (
+    <Panel title="WhatsApp Accounts">
+      <div className="wa-account-grid">
+        {groups.map((group) => (
+          <WaAccountCard
+            key={group.id}
+            group={group}
+            allProfiles={props.profiles}
+            onChanged={props.onChanged}
+            onToast={props.onToast}
+          />
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+function WaAccountCard(props: {
+  group: ReturnType<typeof botAccountGroups>[number];
+  allProfiles: LauncherState['profiles'];
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const [addEnvFile, setAddEnvFile] = useState('');
+  const movable = props.allProfiles.filter((profile) => profile.botAccountId !== props.group.id && !profile.bot.running);
+  const saveAccountName = async (value: string) => {
+    try {
+      await api(`/api/v1/profiles/${encodeURIComponent(props.group.primary.envFile)}/names`, {
+        method: 'PATCH',
+        bodyJson: { botAccountDisplayName: value.trim() || null }
+      });
+      props.onToast('ok', 'Saved account name.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  const addProfile = async () => {
+    const envFile = addEnvFile || movable[0]?.envFile || '';
+    if (!envFile) return;
+    await assignProfileToAccount(envFile, props.group.id, props.group.displayName, props.onToast, props.onChanged);
+    setAddEnvFile('');
+  };
+  return (
+    <section className="wa-account-card">
+      <header className="wa-account-head">
+        <div>
+          <h3>{props.group.displayName}</h3>
+          <p className="muted">{props.group.id} / {props.group.profiles.length} bot profiles</p>
+        </div>
+      </header>
+      <div className="form-grid compact">
+        <label className="span-2">
+          Account display name
+          <input defaultValue={props.group.primary.botAccountDisplayName || ''} onBlur={(event) => void saveAccountName(event.target.value)} />
+        </label>
+        <label>
+          Add stopped profile
+          <select value={addEnvFile} disabled={!movable.length} onChange={(event) => setAddEnvFile(event.target.value)}>
+            <option value="">{movable.length ? 'Choose profile' : 'No stopped profiles'}</option>
+            {movable.map((profile) => <option key={profile.envFile} value={profile.envFile}>{profileDisplayLabel(profile)} ({profile.envFile})</option>)}
+          </select>
+        </label>
+        <div className="form-actions">
+          <button className="secondary-button" type="button" disabled={!movable.length} onClick={() => void addProfile()}>Add</button>
+        </div>
+      </div>
+      <div className="wa-profile-list">
+        {props.group.profiles.map((profile) => (
+          <WaAccountProfileRow
+            key={profile.envFile}
+            accountId={props.group.id}
+            profile={profile}
+            onChanged={props.onChanged}
+            onToast={props.onToast}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function WaAccountProfileRow(props: {
+  accountId: string;
+  profile: LauncherState['profiles'][number];
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const remove = async () => {
+    if (!window.confirm(`Remove ${props.profile.botProfileId} from this bot account?`)) return;
+    await assignProfileToAccount(
+      props.profile.envFile,
+      props.profile.botProfileId,
+      props.profile.botProfileDisplayName || props.profile.botProfileId,
+      props.onToast,
+      props.onChanged
+    );
+  };
+  return (
+    <div className="wa-profile-row">
+      <span>
+        <b>{profileDisplayLabel(props.profile)}</b>
+        <small>{props.profile.envFile}</small>
+      </span>
+      <StatusPill tone={props.profile.bot.running ? 'ok' : 'warn'}>{props.profile.bot.running ? 'running' : 'stopped'}</StatusPill>
+      {props.profile.botAccountId !== props.profile.botProfileId ? (
+        <button className="secondary-button" type="button" disabled={props.profile.bot.running} onClick={() => void remove()}>Remove from account</button>
+      ) : null}
+    </div>
+  );
+}
+
 function CreateProfilePanel(props: { onCreated: () => void; onToast: (tone: ToastTone, message: string) => void }): ReactElement {
   const [form, setForm] = useState({
     botAccountId: '',
@@ -2520,6 +2650,26 @@ function ProfileCard(props: {
     }
   };
 
+  const saveNames = async (patch: { botAccountDisplayName?: string | null; botProfileDisplayName?: string | null }) => {
+    try {
+      await api(`/api/v1/profiles/${encodeURIComponent(profile.envFile)}/names`, {
+        method: 'PATCH',
+        bodyJson: patch
+      });
+      props.onToast('ok', 'Saved profile names.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  const moveAccount = async (botAccountId: string) => {
+    const nextAccountId = botAccountId.trim();
+    if (!nextAccountId || nextAccountId === profile.botAccountId) return;
+    if (!window.confirm(`Move ${profile.botProfileId} to bot account ${nextAccountId}?`)) return;
+    await assignProfileToAccount(profile.envFile, nextAccountId, profile.botAccountDisplayName || '', props.onToast, props.onChanged);
+  };
+
   return (
     <section className="profile-card">
       <header>
@@ -2534,6 +2684,11 @@ function ProfileCard(props: {
         <button className="secondary-button" type="button" onClick={() => void runProfileAction('stop')}><Square size={16} aria-hidden />Stop</button>
         <button className="secondary-button" type="button" onClick={() => void runProfileAction('restart')}><RefreshCw size={16} aria-hidden />Restart</button>
         {profile.envFile !== '.env' ? <button className="danger-button" type="button" onClick={() => void runProfileAction('delete')}><Trash2 size={16} aria-hidden />Delete</button> : null}
+      </div>
+      <div className="form-grid compact">
+        <label>Account display name<input defaultValue={profile.botAccountDisplayName || ''} onBlur={(event) => void saveNames({ botAccountDisplayName: event.target.value.trim() || null })} /></label>
+        <label>Profile display name<input defaultValue={profile.botProfileDisplayName || ''} onBlur={(event) => void saveNames({ botProfileDisplayName: event.target.value.trim() || null })} /></label>
+        <label>Bot account ID<input defaultValue={profile.botAccountId} disabled={profile.bot.running} onBlur={(event) => void moveAccount(event.target.value)} /></label>
       </div>
       <div className="form-grid compact">
         <label className="check"><input type="checkbox" defaultChecked={profile.settings.enableWhatsappRuntime} onChange={(event) => void saveSettings({ enableWhatsappRuntime: event.target.checked })} />WhatsApp runtime</label>
@@ -2997,6 +3152,66 @@ function accountMatchesFilter(account: JsonObject, filter: string): boolean {
 
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.filter(Boolean))].sort();
+}
+
+function botAccountGroups(profiles: LauncherState['profiles']): Array<{
+  id: string;
+  displayName: string;
+  primary: LauncherState['profiles'][number];
+  profiles: LauncherState['profiles'];
+}> {
+  const groups = new Map<string, {
+    id: string;
+    displayName: string;
+    primary: LauncherState['profiles'][number];
+    profiles: LauncherState['profiles'];
+  }>();
+  for (const profile of profiles) {
+    const id = profile.botAccountId || profile.botProfileId;
+    const existing = groups.get(id) ?? {
+      id,
+      displayName: accountDisplayLabel(profile),
+      primary: profile,
+      profiles: []
+    };
+    existing.profiles.push(profile);
+    if (!existing.primary.botAccountDisplayName && profile.botAccountDisplayName) {
+      existing.primary = profile;
+      existing.displayName = accountDisplayLabel(profile);
+    }
+    groups.set(id, existing);
+  }
+  return [...groups.values()].sort((left, right) => left.displayName.localeCompare(right.displayName));
+}
+
+function accountDisplayLabel(profile: LauncherState['profiles'][number]): string {
+  return profile.botAccountDisplayName || profile.botAccountId || profile.botProfileId;
+}
+
+function profileDisplayLabel(profile: LauncherState['profiles'][number]): string {
+  return profile.botProfileDisplayName || profile.botProfileId || profile.envFile;
+}
+
+async function assignProfileToAccount(
+  envFile: string,
+  botAccountId: string,
+  botAccountDisplayName: string,
+  onToast: (tone: ToastTone, message: string) => void,
+  onChanged: () => void
+): Promise<void> {
+  try {
+    await api(`/api/v1/profiles/${encodeURIComponent(envFile)}/account`, {
+      method: 'PATCH',
+      bodyJson: {
+        botAccountId,
+        ...(botAccountDisplayName.trim() ? { botAccountDisplayName: botAccountDisplayName.trim() } : {})
+      }
+    });
+    onToast('ok', 'Bot profile moved.');
+    onChanged();
+  } catch (error) {
+    onToast('error', errorMessage(error));
+  }
 }
 
 function pluginDisplayName(plugin: JsonObject): string {
