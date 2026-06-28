@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -45,7 +45,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     logger: false,
     bodyLimit: deps.config.maxBodyBytes
   });
-  const staticRoot = path.join(deps.config.repoRoot, 'public', 'operator-console');
+  const staticRoot = path.join(deps.config.repoRoot, 'dist', 'operator-console-client');
   const catalog = deps.controlCatalog ?? new ControlCatalogService(deps.config);
   const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
 
@@ -146,14 +146,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     tailscale
   });
 
-  server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html'));
-  server.get('/:asset', (request, reply) => {
-    const params = request.params as { asset?: string | undefined };
-    const asset = params.asset || 'index.html';
-    if (!/^[A-Za-z0-9_.-]+$/.test(asset)) {
-      return reply.code(404).send('Not found');
-    }
-    return sendStatic(reply, staticRoot, asset);
+  server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html', { spaFallback: false }));
+  server.get('/*', (request, reply) => {
+    const params = request.params as { '*': string | undefined };
+    return sendStatic(reply, staticRoot, params['*'] || 'index.html', { spaFallback: true });
   });
 
   return server;
@@ -176,16 +172,33 @@ async function selectedLifecycleEnvFile(profiles: OperatorConsoleProfileService,
   return envFile;
 }
 
-function sendStatic(reply: FastifyReply, root: string, asset: string): FastifyReply {
-  const filePath = path.join(root, asset);
-  if (!filePath.startsWith(root) || !existsSync(filePath)) {
+function sendStatic(reply: FastifyReply, root: string, asset: string, options: { spaFallback: boolean }): FastifyReply {
+  const filePath = resolveStaticAsset(root, asset, options.spaFallback);
+  if (!filePath) {
     return reply.code(404).send('Not found');
   }
   const body = readFileSync(filePath);
   reply.header('Cache-Control', 'no-store');
   reply.header('Content-Length', body.length);
-  reply.type(contentType(asset));
+  reply.type(contentType(filePath));
   return reply.send(body);
+}
+
+function resolveStaticAsset(root: string, asset: string, spaFallback: boolean): string | null {
+  const normalizedRoot = path.resolve(root);
+  const requested = path.resolve(normalizedRoot, asset);
+  const insideRoot = requested === normalizedRoot || requested.startsWith(`${normalizedRoot}${path.sep}`);
+  if (!insideRoot) {
+    return null;
+  }
+  if (existsSync(requested) && statSync(requested).isFile()) {
+    return requested;
+  }
+  const indexPath = path.join(normalizedRoot, 'index.html');
+  if (spaFallback && existsSync(indexPath)) {
+    return indexPath;
+  }
+  return null;
 }
 
 function contentType(asset: string): string {
@@ -197,6 +210,21 @@ function contentType(asset: string): string {
   }
   if (asset.endsWith('.js')) {
     return 'text/javascript; charset=utf-8';
+  }
+  if (asset.endsWith('.svg')) {
+    return 'image/svg+xml';
+  }
+  if (asset.endsWith('.png')) {
+    return 'image/png';
+  }
+  if (asset.endsWith('.ico')) {
+    return 'image/x-icon';
+  }
+  if (asset.endsWith('.webp')) {
+    return 'image/webp';
+  }
+  if (asset.endsWith('.map')) {
+    return 'application/json; charset=utf-8';
   }
   if (asset.endsWith('.json')) {
     return 'application/json; charset=utf-8';

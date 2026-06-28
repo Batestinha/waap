@@ -30,11 +30,10 @@ RUN apt-get update \
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 
-COPY Dockerfile docker-compose.yml .dockerignore .env.docker.example tsconfig.json vitest.config.ts README.md ./
+COPY Dockerfile docker-compose.yml .dockerignore .env.docker.example tsconfig.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md ./
 COPY prisma ./prisma
 COPY docs ./docs
 COPY language-packs ./language-packs
-COPY public ./public
 COPY scripts ./scripts
 COPY src ./src
 COPY tests ./tests

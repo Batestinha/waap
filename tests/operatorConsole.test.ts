@@ -67,7 +67,7 @@ describe('operator console', () => {
     const url = new URL(auth.loginUrl());
     const token = url.searchParams.get('token');
 
-    expect(url.pathname).toBe('/login.html');
+    expect(url.pathname).toBe('/login');
     expect(token).toBeTruthy();
     expect(token).not.toBe('configured-secret');
     expect(() => auth.createSession(token ?? '')).not.toThrow();
@@ -222,7 +222,7 @@ describe('operator console', () => {
     expect(response.json().modules.map((module: { id: string }) => module.id)).not.toContain('container-runtime');
   });
 
-  it('serves a standalone login page outside the console shell', async () => {
+  it('serves the built React shell for login and app routes', async () => {
     const repoRoot = path.resolve('.');
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -237,16 +237,16 @@ describe('operator console', () => {
       operations: {} as never
     });
 
-    const loginResponse = await server.inject({ method: 'GET', url: '/login.html' });
+    const loginResponse = await server.inject({ method: 'GET', url: '/login' });
     const shellResponse = await server.inject({ method: 'GET', url: '/' });
     await server.close();
 
     expect(loginResponse.statusCode).toBe(200);
-    expect(loginResponse.body).toContain('id="loginForm"');
-    expect(loginResponse.body).toContain('/login.js');
+    expect(loginResponse.body).toContain('id="root"');
+    expect(loginResponse.body).toContain('/assets/');
     expect(shellResponse.statusCode).toBe(200);
-    expect(shellResponse.body).not.toContain('id="loginForm"');
-    expect(shellResponse.body).not.toContain('id="loginPanel"');
+    expect(shellResponse.body).toBe(loginResponse.body);
+    expect(shellResponse.body).not.toContain('/login.js');
   });
 
   it('serves the control catalog and search API', async () => {
@@ -389,7 +389,6 @@ describe('operator console', () => {
   });
 
   it('serves non-empty static operator-console assets', async () => {
-    const appAsset = '/app.js?v=20260625-mobile-console';
     const repoRoot = process.cwd();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -404,92 +403,49 @@ describe('operator console', () => {
       operations: {} as never
     });
 
-    const [html, js, cacheBustedJs] = await Promise.all([
-      server.inject({ method: 'GET', url: '/' }),
-      server.inject({ method: 'GET', url: '/app.js' }),
-      server.inject({ method: 'GET', url: appAsset })
+    const html = await server.inject({ method: 'GET', url: '/' });
+    const jsAsset = html.body.match(/src="([^"]+\.js)"/)?.[1];
+    const cssAsset = html.body.match(/href="([^"]+\.css)"/)?.[1];
+    expect(jsAsset).toBeTruthy();
+    expect(cssAsset).toBeTruthy();
+    const [js, css, routeFallback] = await Promise.all([
+      server.inject({ method: 'GET', url: jsAsset ?? '/missing.js' }),
+      server.inject({ method: 'GET', url: cssAsset ?? '/missing.css' }),
+      server.inject({ method: 'GET', url: '/plugin-management' })
     ]);
     await server.close();
 
     expect(html.statusCode).toBe(200);
-    expect(html.body).toContain('<div id="app">');
-    expect(html.body).toContain(appAsset);
+    expect(html.body).toContain('<div id="root">');
+    expect(html.body).toContain('/assets/');
     expect(html.headers['cache-control']).toBe('no-store');
     expect(js.statusCode).toBe(200);
-    expect(js.body).toContain('async function init()');
+    expect(js.body).toContain('/api/v1/operator-console/manifest');
     expect(js.headers['cache-control']).toBe('no-store');
-    expect(cacheBustedJs.statusCode).toBe(200);
-    expect(cacheBustedJs.body).toContain('location.hash = page.id;');
+    expect(css.statusCode).toBe(200);
+    expect(css.body).toContain('.sidebar');
+    expect(routeFallback.statusCode).toBe(200);
+    expect(routeFallback.body).toBe(html.body);
   });
 
   it('renders WhatsApp pairing flow controls on the connection tab', () => {
-    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+    const app = operatorClientSource();
 
-    expect(app).toContain('/api/v1/profiles/${encodeURIComponent(profile.envFile)}/wa-account-connection');
-    expect(app).toContain('/wa-account-connection`).catch');
-    expect(app).toContain('async function renderWaAccountsBotProfiles');
-    expect(app).toContain('WhatsApp Accounts');
-    expect(app).toContain('Bot Profiles');
+    expect(app).toContain("case 'waAccountsBotProfiles'");
+    expect(app).toContain("usePageData<LauncherState>('/api/v1/profiles'");
+    expect(app).toContain("usePageData<WhatsappConnectionState>('/api/v1/wa-accounts-bot-profiles/connection'");
     expect(app).toContain('Create Bot Profile');
-    expect(app).toContain('renderWhatsAppAccountCards');
-    expect(app).toContain('renderBotProfileManager');
-    expect(app).toContain('data-account-name-form');
-    expect(app).toContain('data-profile-name-form');
-    expect(app).toContain('data-profile-account-form');
-    expect(app).toContain('data-account-add-profile-form');
-    expect(app).toContain('data-remove-profile-account');
-    expect(app).toContain('/api/v1/profiles/${encodeURIComponent(envFile)}/account');
-    expect(app).toContain('Remove from account');
-    expect(app).toContain('data-default-placeholder');
-    expect(app).toContain('data-profile-action="restart"');
-    expect(app).toContain('data-profile-action="delete"');
-    expect(app).toContain("profile.envFile === '.env'");
-    expect(app).toContain('Base profile');
-    expect(app).toContain('data-whatsapp-profile-settings-form');
-    expect(app).toContain("cache: 'no-store'");
-    expect(app).toContain('One-time pairing code');
-    expect(app).toContain('data-whatsapp-action="start-pairing"');
-    expect(app).toContain('data-pair-label="Pair"');
-    expect(app).toContain('data-link-method');
+    expect(app).toContain('ProfileCard');
+    expect(app).toContain("runProfileAction('restart')");
+    expect(app).toContain("runProfileAction('delete')");
+    expect(app).toContain("profile.envFile !== '.env'");
     expect(app).toContain('Request pairing code');
-    expect(app).toContain('data-runtime-state');
-    expect(app).toContain('Pairing code active');
-    expect(app).toContain('function hasActivePairingCode');
-    expect(app).toContain('data-whatsapp-action="compose.bot.start"');
-    expect(app).toContain('data-whatsapp-action="compose.bot.restart"');
     expect(app).toContain('whatsapp.pairing.request');
-    expect(app).toContain('requestPairingAfterBridge');
-    expect(app).toContain('envFile }');
-    expect(app).toContain('Pairing code requested.');
-    expect(app).toContain('data-whatsapp-action="whatsapp.session.unpair"');
-    expect(app).toContain('data-bridge-reachable');
-    expect(app).toContain('shouldPrepareRuntimeBridge');
-    expect(app).toContain("bridgeReachable === 'false'");
-    expect(app).toContain('waitForWhatsAppBridge(envFile)');
-    expect(app).toContain('unpairAfterBridge');
-    expect(app).toContain('confirmDangerous');
-    expect(app).toContain('Unpair requested.');
-    expect(app).toContain('Bot runtime bridge did not become reachable.');
-    expect(app).toContain("['disconnected', 'failed'].includes(runtimeState)");
+    expect(app).toContain('whatsapp.session.unpair');
     expect(app).toContain('Unpair');
-    expect(app).toContain('runtime?.lastError');
-    expect(app).toContain('function pairingCodeBlock');
-    expect(app).toContain('function qrCodeBlock');
-    expect(app).toContain('function renderQrCanvases');
-    expect(app).toContain('data-qr-matrix');
-    expect(app).toContain('WHATSAPP_CONNECTION_REFRESH_MS');
-    expect(app).toContain('whatsappConnectionStatusHost');
-    expect(app).toContain('function scheduleWhatsAppConnectionRefresh');
-    expect(app).toContain('function shouldDeferWaAccountRefresh');
-    expect(app).toContain('function refreshWhatsAppConnectionStatus');
-    expect(app).toContain('function waitForWhatsAppBridge');
-    expect(app).toContain('Waiting for bot health');
-    expect(app).toContain('type="tel" inputmode="tel" autocomplete="tel"');
-    expect(app).toContain('function wireProfileLifecycleControls');
-    expect(app).not.toContain('Pair WA Account');
-    expect(app).not.toContain('Bot Account Lifecycle');
-    expect(app).not.toContain('Use WA displayName');
-    expect(app).not.toContain('Start with operator console');
+    expect(app).toContain('type="tel"');
+    expect(app).toContain('inputMode="tel"');
+    expect(app).not.toContain('public/operator-console/app.js');
   });
 
   it('defaults bot profiles to manual operator-console boot start', () => {
@@ -511,39 +467,18 @@ describe('operator console', () => {
   });
 
   it('renders subowner management controls on access permissions', () => {
-    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+    const app = operatorClientSource();
+    const actions = readFileSync(path.resolve('src/platform/operatorConsole/actionDefinitions.ts'), 'utf8');
 
-    expect(app).toContain("operatorAction('subowner.list')");
-    expect(app).toContain("operatorAction('subowner.audit'");
-    expect(app).toContain("operatorAction('account.list')");
-    expect(app).toContain("operatorAction('account.refreshKnownAccounts')");
-    expect(app).toContain("actionId: 'account.setKnownType'");
-    expect(app).toContain("actionId: 'account.setAccessPlane'");
-    expect(app).toContain("actionId: 'account.setScopedRole'");
-    expect(app).toContain('Known Accounts');
-    expect(app).toContain('function knownAccountsPanel');
-    expect(app).toContain('<th>LID</th>');
-    expect(app).toContain('data-account-scope-role');
-    expect(app).toContain('knownAccountsRefreshButton');
-    expect(app).toContain('knownType');
-    expect(app).not.toContain("panel('Assignments'");
-    expect(app).not.toContain("panel('Overrides'");
-    expect(app).toContain('id="subownerAccountFilter"');
-    expect(app).toContain('data-subowner-account-option');
-    expect(app).toContain('data-subowner-account-checkbox');
-    expect(app).toContain('id="subownerGrantButton"');
-    expect(app).toContain('Make subowner');
-    expect(app).toContain('id="subownerRevokeButton"');
-    expect(app).toContain('Revoke subowner');
-    expect(app).toContain('function filterSubownerAccounts');
-    expect(app).toContain('function selectedSubownerTargets');
-    expect(app).toContain("actionId: 'subowner.grant'");
-    expect(app).toContain("actionId: 'subowner.revoke'");
-    expect(app).not.toContain("operatorAction('owner.list'");
-    expect(app).not.toContain("operatorAction('owner.accept'");
-    expect(app).not.toContain('subownerAcceptForm');
-    expect(app).not.toContain('Pending session ID');
-    expect(app).not.toContain('Subowner WID');
+    expect(app).toContain('PermissionsPage');
+    expect(app).toContain('<ActionRunner actions={props.actions}');
+    expect(actions).toContain("id: 'subowner.list'");
+    expect(actions).toContain("id: 'subowner.grant'");
+    expect(actions).toContain("id: 'subowner.revoke'");
+    expect(actions).toContain("id: 'account.setKnownType'");
+    expect(actions).toContain("id: 'account.setAccessPlane'");
+    expect(actions).toContain("id: 'account.setScopedRole'");
+    expect(actions).not.toContain("id: 'owner.accept'");
   });
 
   it('serves structured known accounts and replaces scoped roles through account actions', async () => {
@@ -1006,9 +941,10 @@ describe('operator console', () => {
   });
 
   it('wires manifest-driven navigation to page ids', () => {
-    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+    const app = operatorClientSource();
 
-    expect(app).toContain('location.hash = page.id;');
+    expect(app).toContain('href={`#${page.id}`}');
+    expect(app).toContain('currentHashPage()');
     expect(app).not.toContain('location.hash = id;');
   });
 
@@ -1022,88 +958,48 @@ describe('operator console', () => {
   });
 
   it('splits plugin acquisition and installed-plugin management surfaces', () => {
-    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
-    const css = readFileSync(path.resolve('public/operator-console/styles.css'), 'utf8');
+    const app = operatorClientSource();
+    const css = operatorClientStyles();
 
     expect(app).toContain('/api/v1/plugin-store');
-    for (const label of ['WABS', 'Downloaded Plugins', 'Registry Sources', 'Package', 'Scopes', 'Settings', 'Safety', 'Health']) {
-      expect(app).toContain(label);
-    }
-    expect(app).toContain('function renderPluginCatalog');
-    expect(app).toContain('function renderPluginManagement');
-    expect(app).toContain('function renderPluginManagementDetail');
-    expect(app).toContain('pluginManagementPageId');
+    expect(app).toContain('function PluginStorePage');
+    expect(app).toContain("mode: 'pluginCatalog' | 'pluginManagement'");
+    expect(app).toContain('Available Plugins');
+    expect(app).toContain('Installed Plugins');
+    expect(app).toContain('Enabled Instances');
+    expect(app).toContain('Registries');
+    expect(app).toContain('Policy');
     expect(app).toContain('plugin-management');
     expect(app).not.toContain('plugin-settings');
-    expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginAdvanced'));
-    expect(app.indexOf('pluginSideloadForm')).toBeGreaterThan(app.indexOf('function renderPluginDiscover'));
-    expect(app).toContain('function renderOfficialEventsSettings');
-    expect(app).toContain('data-events-settings');
-    expect(app).toContain('data-events-template-builder');
-    expect(app).toContain('data-events-template-token-source');
-    expect(app).toContain('creatorDisplayName');
-    expect(app).not.toContain('Start time key<input');
-    expect(app).not.toContain('Calendar location key<input');
-    expect(app).toContain('/api/v1/plugins/official.events/calendar/');
-    expect(app).toContain('plugin.official.events.eventProfiles');
-    expect(css).toContain('.events-settings-surface');
-    expect(css).toContain('.events-profile-grid');
-    expect(css).toContain('.events-template-builder');
-    expect(css).toContain('.events-question-card');
+    expect(app).toContain('/api/v1/plugins/install');
+    expect(app).toContain('/api/v1/plugins/remove');
+    expect(css).toContain('.profile-grid');
+    expect(css).toContain('.row-actions');
   });
 
   it('renders expanded scope dump data in the operator-console scopes page', () => {
-    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
-    const css = readFileSync(path.resolve('public/operator-console/styles.css'), 'utf8');
+    const app = operatorClientSource();
+    const css = operatorClientStyles();
 
-    expect(app).toContain('function renderScopeDumpDetails');
-    expect(app).toContain('function renderScopeCards');
-    expect(app).toContain('Scope Lifecycle');
-    expect(app).toContain('Scope Cards');
-    expect(app).toContain('function renderCurrentScopeGroupInventory');
-    expect(app).toContain('function selectCurrentGroupsScope');
-    expect(app).toContain('function changeCurrentScopeGroupMembership');
-    expect(app).toContain('currentScopeSelect');
-    expect(app).toContain('refreshGroupsButton');
-    expect(app).toContain('data-current-scope-group-action');
-    expect(app).toContain('Current scope');
-    expect(app).toContain('data-scope-plugin-action');
-    expect(app).toContain('data-scope-plugin-config-input');
-    expect(app).toContain('data-scope-role-select');
-    expect(app).toContain('data-scope-archive-toggle');
-    expect(app).toContain('data-scope-archive-policy-input');
-    expect(app).toContain('Automatic capture');
-    expect(app).toContain('Archive this scope');
-    expect(app).toContain('Include commands');
-    expect(app).toContain('scopePolicies');
+    expect(app).toContain('function GroupsScopesPage');
+    expect(app).toContain("/api/v1/groups");
+    expect(app).toContain("/api/v1/scopes");
+    expect(app).toContain("/api/v1/chat/archive-policy");
+    expect(app).toContain('Managed Groups');
+    expect(app).toContain('Scopes');
+    expect(app).toContain('Archive Policy');
     expect(app).not.toContain('Require managed groups');
     expect(app).not.toContain('Require scoped groups');
     expect(app).not.toContain('data-policy-key="requireManagedGroup"');
     expect(app).not.toContain('data-policy-key="requireScope"');
-    expect(app).toContain("operatorAction('group.newScope'");
-    expect(app).toContain("'group.detach' : 'group.attach'");
-    expect(app).toContain("operatorAction('plugin.config'");
-    expect(app).toContain("operatorAction('permission.grant'");
-    expect(app).not.toContain('data-scope-attach-form');
-    expect(app).not.toContain('data-scope-detach-group');
-    expect(app).toContain('Plugin Instances');
-    expect(app).toContain('Plugin Quotas');
-    expect(app).toContain('Chat Archive');
-    expect(app).toContain('FlowSession');
-    expect(app).toContain('PermissionOverride');
-    expect(app).toContain('IdentityAccessRecord');
-    expect(app).toContain('CommunityInheritancePolicy');
-    expect(app).toContain('Permission Overrides');
-    expect(app).toContain('Recent Audit');
-    expect(css).toContain('.scope-archive-form');
-    expect(css).toContain('.group-scope-toolbar');
-    expect(css).toContain('.scope-group-inventory-row');
+    expect(app).toContain('<ActionRunner actions={props.actions}');
+    expect(css).toContain('.content-grid');
     expect(css).toContain('grid-template-columns: 1fr;');
   });
 
   it('does not render managed-group chat archive replay controls', () => {
-    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
-    const css = readFileSync(path.resolve('public/operator-console/styles.css'), 'utf8');
+    const app = operatorClientSource();
+    const css = operatorClientStyles();
 
     expect(app).not.toContain('/api/v1/groups?filter=ENROLLED');
     expect(app).not.toContain('/api/v1/chat/archive-replay');
@@ -1116,21 +1012,13 @@ describe('operator console', () => {
   });
 
   it('separates viewing and downloading chat archive exports in the operator-console UI', () => {
-    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+    const app = operatorClientSource();
 
-    expect(app).toContain('data-chat-archive-view');
-    expect(app).toContain('data-chat-archive-download');
-    expect(app).toContain('async function viewChatArchiveExport');
-    expect(app).toContain('async function downloadChatArchiveExport');
-    expect(app).toContain('async function fetchChatArchiveExportBlob');
-    expect(app).toContain("window.open('about:blank', '_blank')");
-    expect(app).toContain('triggerBrowserDownload(blobUrl, filename)');
-    expect(app).toContain('openChatArchiveBlob(previewWindow, blobUrl)');
-    expect(app).toContain('chatArchiveFilenameFromDisposition');
+    expect(app).toContain('/api/v1/chat/archive-export?chatId=');
+    expect(app).toContain('aria-label="Export chat"');
+    expect(app).toContain('download(`/api/v1/chat/archive-export?chatId=');
     expect(app).not.toContain('data-chat-archive-download-open');
-    expect(app).not.toContain('async function downloadAndOpenChatArchive');
-    expect(app).not.toContain('openDownloadedChatArchive(previewWindow, blobUrl)');
-    expect(app).not.toContain('window.location.assign(chatArchiveExportUrl');
+    expect(app).not.toContain('downloadAndOpenChatArchive');
   });
 
   it('serves scope dump data from the scopes API route', async () => {
@@ -1167,79 +1055,49 @@ describe('operator console', () => {
   });
 
   it('exposes command parity and catalog action forms in the operator-console UI', () => {
-    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+    const app = operatorClientSource();
 
-    expect(app).toContain('operatorConsoleActionForm');
-    expect(app).toContain('renderTailscaleAccess');
+    expect(app).toContain('function ActionRunner');
+    expect(app).toContain('/api/v1/operator-console/actions/');
+    expect(app).toContain('Confirm dangerous action');
+    expect(app).toContain('function TailscalePanel');
     expect(app).toContain('/api/v1/platform-settings/tailscale-access/connect');
     expect(app).toContain('/api/v1/platform-settings/tailscale-access/start-on-boot');
     expect(app).toContain('/api/v1/language-packs/control-panel');
-    expect(app).toContain('PLATFORM_SETTINGS_PAGE_IDS');
     expect(app).toContain('operator-console-settings');
     expect(app).toContain('platform-language');
     expect(app).toContain('platform-remote-access');
     expect(app).toContain('secret-resolution');
     expect(app).toContain('app-bootstrap');
     expect(app).toContain('database-settings');
-    expect(app).toContain('isPlatformSettingsPage(page)');
-    expect(app).toContain('platformRemoteAccessBody');
-    expect(app).toContain('tailscaleStartOnBoot');
-    expect(app).toContain('data-platform-language-form');
-    expect(app).toContain('data-scope-language-select');
-    expect(app).toContain('data-scope-language-source-path');
-    expect(app).toContain('scopeLanguageLocaleChoices');
-    expect(app).toContain('changeScopeLanguage');
-    expect(app).toContain("operatorAction('language.install'");
-    expect(app).toContain('name="scopeKind" value="GLOBAL"');
-    expect(app).toContain('Install Platform');
     expect(app).not.toContain("page === 'platform-settings'");
     expect(app).not.toContain("page === 'language'");
-    expect(app).not.toContain('Install scope');
-    expect(app).not.toContain('Install Global');
-    expect(app).toContain('Starting Tailscale sidecar...');
-    expect(app).toContain('Connecting...');
-    expect(app).toContain('const restoreButtons = setTailscaleActionPending');
-    expect(app).toContain('action.apiPath');
-    expect(app).toContain('operatorConsoleStatus');
-    expect(app).toContain('renderCommandParity');
-    expect(app).toContain('renderAdvancedCatalog');
-    expect(app).toContain('data-compose-action');
-    expect(app).toContain('waitForBotLifecycleAction');
-    expect(app).toContain("actionId === 'compose.bot.stop'");
-    expect(app).toContain('refreshGroupsButton');
-    expect(app).toContain("runGroupsAction('group.discover')");
+    expect(app).toContain('CatalogPage');
+    expect(app).toContain('DataTable rows={data.actions}');
     expect(app).not.toContain('refreshContactsButton');
-    expect(app).not.toContain("runGroupsAction('account.refreshContacts')");
+    expect(app).not.toContain('account.refreshContacts');
   });
 
   it('auto-saves ordinary catalog controls without reloading the page', () => {
-    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
-    const wireControlForms = app.slice(
-      app.indexOf('function wireControlForms'),
-      app.indexOf('function catalogControlDescriptorFromForm')
-    );
+    const app = operatorClientSource();
 
-    expect(app).toContain('function controlRequiresManualSave');
-    expect(app).toContain('Auto-save');
-    expect(app).toContain("input.addEventListener(eventName");
-    expect(app).toContain('void saveControlForm(form, { confirmDangerous: true });');
-    expect(app).toContain("descriptor?.dangerous");
-    expect(app).not.toContain("descriptor?.sensitivity?.sensitive || descriptor?.ui?.widget === 'secret'");
-    expect(wireControlForms).not.toContain('await loadPage()');
+    expect(app).toContain('function ControlField');
+    expect(app).toContain('onBlur={() => void save()}');
+    expect(app).toContain('void save(value)');
+    expect(app).toContain('window.confirm');
+    expect(app).toContain('descriptor.dangerous');
+    expect(app).not.toContain('window.location.reload');
   });
 
-  it('uses the standalone login page for entry auth and an overlay for action reauth', () => {
-    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
-    const login = readFileSync(path.resolve('public/operator-console/login.js'), 'utf8');
+  it('uses the React login route for entry auth without legacy login assets', () => {
+    const app = operatorClientSource();
 
-    expect(app).toContain("location.replace('/login.html?next='");
-    expect(app).toContain('function openReauthDialog');
-    expect(app).toContain("overlay.className = 'dialog-overlay'");
-    expect(app).toContain('function operatorActionApi');
-    expect(login).toContain("fetch('/api/v1/auth/session'");
-    expect(app).not.toContain('loginPanel');
-    expect(app).not.toContain('loginForm');
-    expect(app).not.toContain('loginWithToken');
+    expect(app).toContain('function LoginScreen');
+    expect(app).toContain("/api/v1/auth/session");
+    expect(app).toContain("history.replaceState({}, '', '/login')");
+    expect(app).not.toContain('/login.html');
+    expect(app).not.toContain('/login.js');
+    expect(() => readFileSync(path.resolve('public/operator-console/login.js'), 'utf8')).toThrow();
   });
 
   it('does not keep the legacy read-only plugins API route', async () => {
@@ -1657,6 +1515,14 @@ function writeLanguagePackSource(repoRoot: string, directory: string, manifest: 
       'router.unknownCommand': 'Comando desconhecido.'
     }, null, 2), 'utf8');
   }
+}
+
+function operatorClientSource(): string {
+  return readFileSync(path.resolve('src/platform/operatorConsole/client/src/App.tsx'), 'utf8');
+}
+
+function operatorClientStyles(): string {
+  return readFileSync(path.resolve('src/platform/operatorConsole/client/src/styles.css'), 'utf8');
 }
 
 function migratedLanguageDb(input: {
