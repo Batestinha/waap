@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Database,
   Download,
+  ExternalLink,
   LogOut,
   Menu,
   Play,
@@ -12,12 +13,11 @@ import {
   Search,
   Shield,
   Square,
-  Trash2,
-  X
+  Trash2
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactElement, ReactNode } from 'react';
-import { ApiError, api, download } from './api';
+import { ApiError, api } from './api';
 import type {
   AuthStatus,
   CatalogResponse,
@@ -55,6 +55,8 @@ const CONTROL_PAGE_FILTERS: Record<string, (control: ControlValueResponse) => bo
 
 type ToastTone = 'ok' | 'warn' | 'error';
 type Toast = { tone: ToastTone; message: string } | null;
+type ChatArchiveExportFormat = 'html' | 'txt' | 'json';
+type ChatArchiveSearchFilters = { query: string; chatId: string; authorWid: string; since: string; until: string; limit: string };
 
 export function App(): ReactElement {
   const [manifest, setManifest] = useState<OperatorConsoleManifest | null>(null);
@@ -473,44 +475,54 @@ function ChatArchivePage(props: PageProps): ReactElement {
   const controls = usePageData<{ controls: ControlValueResponse[] }>('/api/v1/operator-console/controls', props.refreshKey, props.onAuthLost);
 
   const update = (key: keyof typeof filters, value: string) => setFilters((current) => ({ ...current, [key]: value }));
+  const clearFilters = () => setFilters({ query: '', chatId: '', authorWid: '', since: '', until: '', limit: '50' });
 
   return (
     <div className="page-stack">
-      <Panel title="Archive Search">
-        <form className="toolbar-form" onSubmit={(event) => {
-          event.preventDefault();
-          archive.reload();
-        }}>
-          <input aria-label="Search archive" placeholder="Search messages" value={filters.query} onChange={(event) => update('query', event.target.value)} />
-          <input aria-label="Chat ID" placeholder="Chat ID" value={filters.chatId} onChange={(event) => update('chatId', event.target.value)} />
-          <input aria-label="Author WID" placeholder="Author WID" value={filters.authorWid} onChange={(event) => update('authorWid', event.target.value)} />
-          <input aria-label="Since" type="date" value={filters.since} onChange={(event) => update('since', event.target.value)} />
-          <input aria-label="Until" type="date" value={filters.until} onChange={(event) => update('until', event.target.value)} />
-          <input aria-label="Limit" type="number" min="1" max="500" value={filters.limit} onChange={(event) => update('limit', event.target.value)} />
-          <button className="secondary-button" type="submit"><Search size={16} aria-hidden />Search</button>
-        </form>
-      </Panel>
       <PageFrame state={archive}>
-        {(data) => (
-          <div className="content-grid">
-            <Panel title="Chats">
-              <DataTable rows={asArray(data.chats)} actions={(row) => {
-                const chatId = stringFrom(row, ['chatId', 'id']);
-                return chatId ? (
-                  <button className="icon-button" type="button" title="Export chat" aria-label="Export chat" onClick={() => void download(`/api/v1/chat/archive-export?chatId=${encodeURIComponent(chatId)}`)}>
-                    <Download size={16} aria-hidden />
-                  </button>
-                ) : null;
-              }} />
-            </Panel>
-            <Panel title="Search Results">
-              <DataTable rows={asArray(data.results)} />
-            </Panel>
-            <Panel title="Policy">
-              <JsonBlock value={data.policy} />
-            </Panel>
-          </div>
-        )}
+        {(data) => {
+          const chats = asArray(data.chats);
+          const totalMessages = chats.reduce<number>((sum, chat) => sum + numberFrom(asRecord(chat).archivedMessageCount), 0);
+          const retiredChats = chats.filter((chat) => asRecord(chat).retired === true).length;
+          return (
+            <>
+              {data.database && !databaseOk(data.database) ? (
+                <Panel title="Database Attention">
+                  <KeyValueTable value={data.database} />
+                </Panel>
+              ) : null}
+              <div className="metric-grid chat-archive-metrics">
+                <Metric title="Archived Chats" value={chats.length.toLocaleString()} />
+                <Metric title="Archived Messages" value={totalMessages.toLocaleString()} />
+                <Metric title="Retired Chats" value={retiredChats.toLocaleString()} />
+                <Metric title="Search Results" value={asArray(data.results).length.toLocaleString()} />
+              </div>
+              <div className="content-grid">
+                <ChatArchivePolicyPanel policy={data.policy} onSaved={archive.reload} onToast={props.onToast} />
+                <ChatArchiveExportPanel chats={chats} onAuthLost={props.onAuthLost} onToast={props.onToast} />
+              </div>
+              <Panel title="Archived Chats">
+                <ChatArchiveChatList
+                  chats={chats}
+                  onSelectChat={(chatId) => setFilters((current) => ({ ...current, chatId }))}
+                  onAuthLost={props.onAuthLost}
+                  onToast={props.onToast}
+                />
+              </Panel>
+              <Panel title="Search">
+                <ChatArchiveSearchForm
+                  chats={chats}
+                  filters={filters}
+                  results={asArray(data.results)}
+                  searched={Boolean(filters.query.trim())}
+                  onUpdate={update}
+                  onClear={clearFilters}
+                  onSearch={archive.reload}
+                />
+              </Panel>
+            </>
+          );
+        }}
       </PageFrame>
       <PageFrame state={controls}>
         {(data) => (
@@ -522,6 +534,384 @@ function ChatArchivePage(props: PageProps): ReactElement {
         )}
       </PageFrame>
       <ActionRunner actions={props.actions} onToast={props.onToast} />
+    </div>
+  );
+}
+
+function ChatArchivePolicyPanel(props: {
+  policy: unknown;
+  onSaved: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const [draft, setDraft] = useState(chatArchivePolicyDraft(props.policy));
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState('');
+
+  useEffect(() => {
+    setDraft(chatArchivePolicyDraft(props.policy));
+  }, [props.policy]);
+
+  const save = async (nextDraft = draft) => {
+    if (saving) return;
+    setSaving(true);
+    setStatus('Saving');
+    try {
+      await api('/api/v1/chat/archive-policy', {
+        method: 'POST',
+        bodyJson: chatArchivePolicyRequest(nextDraft, props.policy)
+      });
+      setStatus('Saved');
+      props.onToast('ok', 'Saved Chat Archive settings.');
+      props.onSaved();
+    } catch (error) {
+      setStatus(errorMessage(error));
+      props.onToast('error', errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const update = (patch: Partial<typeof draft>, autoSave = false) => {
+    const nextDraft = { ...draft, ...patch };
+    setDraft(nextDraft);
+    if (autoSave) {
+      void save(nextDraft);
+    }
+  };
+
+  return (
+    <Panel title="Settings" actions={status ? <span className="saving">{status}</span> : null}>
+      <form className="form-grid chat-archive-policy-form" onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.archiveAllManagedGroups}
+            disabled={saving}
+            data-chat-archive-automatic
+            onChange={(event) => update({ archiveAllManagedGroups: event.target.checked }, true)}
+          />
+          Archive all managed groups
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.communityMemberAccess}
+            disabled={saving}
+            onChange={(event) => update({ communityMemberAccess: event.target.checked }, true)}
+          />
+          Community member access
+        </label>
+        <label>
+          Retention days
+          <input
+            type="number"
+            min="1"
+            max="3650"
+            value={draft.retentionDays}
+            disabled={saving}
+            onChange={(event) => update({ retentionDays: event.target.value })}
+            onBlur={() => void save()}
+          />
+        </label>
+        <label className="span-2" data-chat-archive-manual-scopes>
+          Manual scope IDs
+          <textarea
+            rows={5}
+            value={draft.scopeIds}
+            disabled={saving || draft.archiveAllManagedGroups}
+            onChange={(event) => update({ scopeIds: event.target.value })}
+            onBlur={() => void save()}
+          />
+        </label>
+        <div className="scope-inline-meta span-2">
+          <StatusPill tone={draft.archiveAllManagedGroups ? 'ok' : 'neutral'}>{draft.archiveAllManagedGroups ? 'Automatic capture' : 'Manual scopes'}</StatusPill>
+          <StatusPill tone={draft.communityMemberAccess ? 'ok' : 'warn'}>{draft.communityMemberAccess ? 'Community access on' : 'Community access off'}</StatusPill>
+        </div>
+        <div className="form-actions span-2">
+          <button className="secondary-button" type="submit" disabled={saving}>
+            <Save size={16} aria-hidden />
+            Save now
+          </button>
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+function ChatArchiveExportPanel(props: {
+  chats: unknown[];
+  onAuthLost: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const [form, setForm] = useState({
+    chatId: '',
+    format: 'html',
+    since: '',
+    until: ''
+  });
+  const [busy, setBusy] = useState(false);
+  const chats = props.chats.map(asRecord).filter((chat) => typeof chat.chatId === 'string' && chat.chatId.trim());
+
+  useEffect(() => {
+    if (!chats.length) {
+      setForm((current) => ({ ...current, chatId: '' }));
+      return;
+    }
+    const firstChat = chats[0];
+    if (firstChat && (!form.chatId || !chats.some((chat) => chat.chatId === form.chatId))) {
+      setForm((current) => ({ ...current, chatId: String(firstChat.chatId) }));
+    }
+  }, [chats, form.chatId]);
+
+  const update = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
+  const exportUrl = (format = form.format) => chatArchiveExportUrl({
+    chatId: form.chatId,
+    format,
+    since: form.since,
+    until: form.until
+  });
+
+  const run = async (action: 'view' | 'download') => {
+    if (!form.chatId) {
+      props.onToast('warn', 'Choose a chat to export.');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (action === 'view') {
+        await viewChatArchiveExport(exportUrl('html'), props.onAuthLost);
+        props.onToast('ok', 'Chat archive opened.');
+      } else {
+        await downloadChatArchiveExport(exportUrl(), props.onAuthLost);
+        props.onToast('ok', 'Chat archive downloaded.');
+      }
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!chats.length) {
+    return (
+      <Panel title="Export">
+        <p className="muted">No archived chats are available for export.</p>
+      </Panel>
+    );
+  }
+
+  return (
+    <Panel title="Export">
+      <form className="form-grid chat-archive-export-form" onSubmit={(event) => {
+        event.preventDefault();
+        void run('download');
+      }}>
+        <label className="span-2">
+          Chat
+          <select required value={form.chatId} onChange={(event) => update('chatId', event.target.value)}>
+            {chats.map((chat) => <option key={String(chat.chatId)} value={String(chat.chatId)}>{chatArchiveTitle(chat)}</option>)}
+          </select>
+        </label>
+        <label>
+          Format
+          <select value={form.format} onChange={(event) => update('format', event.target.value)}>
+            <option value="html">HTML</option>
+            <option value="txt">Text</option>
+            <option value="json">JSON</option>
+          </select>
+        </label>
+        <label>
+          Since
+          <input type="date" value={form.since} onChange={(event) => update('since', event.target.value)} />
+        </label>
+        <label>
+          Until
+          <input type="date" value={form.until} onChange={(event) => update('until', event.target.value)} />
+        </label>
+        <div className="form-actions span-2">
+          <button className="primary-button" type="button" disabled={busy} onClick={() => void run('view')}>
+            <ExternalLink size={16} aria-hidden />
+            View HTML
+          </button>
+          <button className="secondary-button" type="submit" disabled={busy}>
+            <Download size={16} aria-hidden />
+            Download
+          </button>
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+function ChatArchiveChatList(props: {
+  chats: unknown[];
+  onSelectChat: (chatId: string) => void;
+  onAuthLost: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const chats = props.chats.map(asRecord).filter((chat) => typeof chat.chatId === 'string' && chat.chatId.trim());
+  if (!chats.length) {
+    return <p className="muted">No archived chats yet.</p>;
+  }
+  const groups = new Map<string, JsonObject[]>();
+  for (const chat of chats) {
+    const key = String(chat.communityDisplayName || chat.communityChatId || 'No community');
+    groups.set(key, [...(groups.get(key) ?? []), chat]);
+  }
+  return (
+    <div className="archive-community-list">
+      {Array.from(groups.entries()).map(([community, communityChats]) => (
+        <section className="archive-community" key={community}>
+          <h3>{community}</h3>
+          <div className="archive-chat-list">
+            {communityChats.map((chat) => (
+              <ChatArchiveChatRow
+                key={String(chat.chatId)}
+                chat={chat}
+                onSelectChat={props.onSelectChat}
+                onAuthLost={props.onAuthLost}
+                onToast={props.onToast}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function ChatArchiveChatRow(props: {
+  chat: JsonObject;
+  onSelectChat: (chatId: string) => void;
+  onAuthLost: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const chatId = String(props.chat.chatId);
+  const run = async (action: 'view' | 'download', format: 'html' | 'txt' | 'json') => {
+    try {
+      const url = chatArchiveExportUrl({ chatId, format });
+      if (action === 'view') {
+        await viewChatArchiveExport(url, props.onAuthLost);
+        props.onToast('ok', 'Chat archive opened.');
+      } else {
+        await downloadChatArchiveExport(url, props.onAuthLost);
+        props.onToast('ok', 'Chat archive downloaded.');
+      }
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  return (
+    <article className="archive-chat-row">
+      <div>
+        <strong>{chatArchiveTitle(props.chat)}</strong>
+        <div className="muted archive-chat-meta">
+          <span>{chatId}</span>
+          <span>{numberFrom(props.chat.archivedMessageCount).toLocaleString()} messages</span>
+          <span>{formatDateTime(props.chat.lastMessageAt)}</span>
+          {props.chat.retired === true ? <span>retired</span> : null}
+        </div>
+      </div>
+      <div className="archive-chat-actions">
+        <button className="secondary-button" type="button" onClick={() => props.onSelectChat(chatId)}>
+          <Search size={16} aria-hidden />
+          Search
+        </button>
+        <button className="primary-button" type="button" data-chat-archive-view onClick={() => void run('view', 'html')}>
+          <ExternalLink size={16} aria-hidden />
+          View HTML
+        </button>
+        <button className="secondary-button" type="button" data-chat-archive-download onClick={() => void run('download', 'html')}>
+          <Download size={16} aria-hidden />
+          Download HTML
+        </button>
+        <button className="secondary-button" type="button" data-chat-archive-download onClick={() => void run('download', 'txt')}>
+          <Download size={16} aria-hidden />
+          Download TXT
+        </button>
+      </div>
+    </article>
+  );
+}
+
+function ChatArchiveSearchForm(props: {
+  chats: unknown[];
+  filters: ChatArchiveSearchFilters;
+  results: unknown[];
+  searched: boolean;
+  onUpdate: (key: keyof ChatArchiveSearchFilters, value: string) => void;
+  onClear: () => void;
+  onSearch: () => void;
+}): ReactElement {
+  const chats = props.chats.map(asRecord).filter((chat) => typeof chat.chatId === 'string' && chat.chatId.trim());
+  return (
+    <>
+      <form className="toolbar-form chat-archive-search-form" onSubmit={(event) => {
+        event.preventDefault();
+        props.onSearch();
+      }}>
+        <label>
+          Query
+          <input type="search" placeholder="Search text" value={props.filters.query} onChange={(event) => props.onUpdate('query', event.target.value)} />
+        </label>
+        <label>
+          Chat
+          <select value={props.filters.chatId} onChange={(event) => props.onUpdate('chatId', event.target.value)}>
+            <option value="">All readable chats</option>
+            {chats.map((chat) => <option key={String(chat.chatId)} value={String(chat.chatId)}>{chatArchiveTitle(chat)}</option>)}
+          </select>
+        </label>
+        <label>
+          Author WID
+          <input placeholder="user@c.us" value={props.filters.authorWid} onChange={(event) => props.onUpdate('authorWid', event.target.value)} />
+        </label>
+        <label>
+          Since
+          <input type="date" value={props.filters.since} onChange={(event) => props.onUpdate('since', event.target.value)} />
+        </label>
+        <label>
+          Until
+          <input type="date" value={props.filters.until} onChange={(event) => props.onUpdate('until', event.target.value)} />
+        </label>
+        <label>
+          Limit
+          <input type="number" min="1" max="100" value={props.filters.limit} onChange={(event) => props.onUpdate('limit', event.target.value)} />
+        </label>
+        <div className="form-actions span-all">
+          <button className="primary-button" type="submit"><Search size={16} aria-hidden />Search</button>
+          <button className="secondary-button" type="button" onClick={props.onClear}>Clear</button>
+        </div>
+      </form>
+      <ChatArchiveResults results={props.results} searched={props.searched} />
+    </>
+  );
+}
+
+function ChatArchiveResults(props: { results: unknown[]; searched: boolean }): ReactElement {
+  if (!props.searched) {
+    return <p className="muted">No search query active.</p>;
+  }
+  if (!props.results.length) {
+    return <p className="muted">No archived messages matched that search.</p>;
+  }
+  return (
+    <div className="archive-result-list">
+      {props.results.map((result, index) => {
+        const record = asRecord(result);
+        return (
+          <article className="archive-result-row" key={rowKey(record, index)}>
+            <div className="archive-result-head">
+              <strong>{String(record.chatDisplayName || record.chatId || 'Archived chat')}</strong>
+              <span className="muted">{formatDateTime(record.timestamp)}</span>
+              <span className="muted">{chatArchiveAuthorLabel(record)}</span>
+            </div>
+            <p>{String(record.bodyText ?? '')}</p>
+          </article>
+        );
+      })}
     </div>
   );
 }
@@ -1384,10 +1774,175 @@ function stringFrom(row: unknown, keys: string[]): string {
   return '';
 }
 
+function numberFrom(value: unknown): number {
+  const number = Number(value ?? 0);
+  return Number.isFinite(number) ? number : 0;
+}
+
 function primitiveLabel(value: unknown): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
   return JSON.stringify(value);
+}
+
+function formatDateTime(value: unknown): string {
+  if (!value) return '';
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString();
+}
+
+function chatArchivePolicyDraft(policy: unknown) {
+  const record = asRecord(policy);
+  return {
+    archiveAllManagedGroups: record.archiveAllManagedGroups !== false,
+    communityMemberAccess: record.communityMemberAccess !== false,
+    retentionDays: String(record.retentionDays ?? 90),
+    scopeIds: asArray(record.scopeIds).map(String).join('\n')
+  };
+}
+
+function chatArchivePolicyRequest(draft: ReturnType<typeof chatArchivePolicyDraft>, currentPolicy: unknown): JsonObject {
+  const current = asRecord(currentPolicy);
+  return {
+    ...current,
+    archiveAllManagedGroups: draft.archiveAllManagedGroups,
+    communityMemberAccess: draft.communityMemberAccess,
+    retentionDays: Number(draft.retentionDays),
+    scopeIds: draft.scopeIds.split(/[\s,]+/).map((scopeId) => scopeId.trim()).filter(Boolean)
+  };
+}
+
+function chatArchiveExportUrl(input: {
+  chatId: string;
+  format: ChatArchiveExportFormat | string;
+  since?: string;
+  until?: string;
+}): string {
+  const params = new URLSearchParams();
+  params.set('chatId', input.chatId);
+  params.set('format', input.format || 'html');
+  if (input.since) params.set('since', input.since);
+  if (input.until) params.set('until', input.until);
+  return `/api/v1/chat/archive-export?${params.toString()}`;
+}
+
+function chatArchiveTitle(chat: JsonObject): string {
+  return String(chat.chatDisplayName || chat.groupDisplayName || chat.displayName || chat.chatId || 'Archived chat');
+}
+
+function chatArchiveAuthorLabel(message: JsonObject): string {
+  const identity = asRecord(message.authorIdentity);
+  const displayName = String(identity.displayName || '').trim();
+  const wid = String(message.authorWid || identity.wid || asArray(identity.wids)[0] || '').trim();
+  const lid = String(identity.lid || asArray(identity.lids)[0] || '').trim();
+  return [displayName, wid, lid].filter(Boolean).join(' / ') || 'unknown author';
+}
+
+async function viewChatArchiveExport(url: string, onAuthLost: () => void): Promise<void> {
+  const previewWindow = openChatArchivePreviewWindow();
+  try {
+    const { blobUrl } = await fetchChatArchiveExportBlob(url, onAuthLost);
+    const opened = openChatArchiveBlob(previewWindow, blobUrl);
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 5 * 60 * 1000);
+    if (!opened) {
+      throw new Error('Archive generated. Browser blocked opening the file.');
+    }
+  } catch (error) {
+    if (previewWindow && !previewWindow.closed) previewWindow.close();
+    throw error;
+  }
+}
+
+async function downloadChatArchiveExport(url: string, onAuthLost: () => void): Promise<void> {
+  const { blobUrl, filename } = await fetchChatArchiveExportBlob(url, onAuthLost);
+  triggerBrowserDownload(blobUrl, filename);
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60 * 1000);
+}
+
+async function fetchChatArchiveExportBlob(url: string, onAuthLost: () => void): Promise<{ blobUrl: string; filename: string }> {
+  const response = await fetch(url, {
+    cache: 'no-store',
+    credentials: 'same-origin'
+  });
+  if (!response.ok) {
+    if (response.status === 401) {
+      onAuthLost();
+    }
+    throw new Error(await responseErrorMessage(response));
+  }
+  const blob = await response.blob();
+  return {
+    blobUrl: URL.createObjectURL(blob),
+    filename: chatArchiveFilenameFromDisposition(response.headers.get('content-disposition'))
+  };
+}
+
+function openChatArchivePreviewWindow(): Window | null {
+  const previewWindow = window.open('about:blank', '_blank');
+  if (!previewWindow) return null;
+  try {
+    previewWindow.opener = null;
+    previewWindow.document.title = 'Opening chat archive';
+    previewWindow.document.body.innerHTML = '<p style="font: 14px sans-serif; margin: 24px;">Preparing chat archive...</p>';
+  } catch {
+    // Best effort for browsers that restrict a newly opened window immediately.
+  }
+  return previewWindow;
+}
+
+function openChatArchiveBlob(previewWindow: Window | null, blobUrl: string): boolean {
+  if (previewWindow && !previewWindow.closed) {
+    previewWindow.location.href = blobUrl;
+    return true;
+  }
+  const opened = window.open(blobUrl, '_blank');
+  if (!opened) return false;
+  try {
+    opened.opener = null;
+  } catch {
+    // Best effort; this blob URL is generated from the current operator session.
+  }
+  return true;
+}
+
+function chatArchiveFilenameFromDisposition(disposition: string | null): string {
+  if (!disposition) return 'chat-archive';
+  const encoded = disposition.match(/filename\*\s*=\s*([^;]+)/i);
+  if (encoded?.[1]) {
+    const value = encoded[1].trim().replace(/^"(.*)"$/, '$1');
+    const filename = value.match(/^[^']*'[^']*'(.*)$/)?.[1] || value;
+    try {
+      return decodeURIComponent(filename);
+    } catch {
+      return filename;
+    }
+  }
+  const plain = disposition.match(/filename\s*=\s*(?:"([^"]*)"|([^;]*))/i);
+  return (plain?.[1] || plain?.[2] || 'chat-archive').trim() || 'chat-archive';
+}
+
+function triggerBrowserDownload(blobUrl: string, filename: string): void {
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = filename;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+async function responseErrorMessage(response: Response): Promise<string> {
+  const text = await response.text();
+  if (!text) {
+    return response.statusText || `HTTP ${response.status}`;
+  }
+  try {
+    const payload = JSON.parse(text) as { error?: unknown };
+    return payload.error ? String(payload.error) : text;
+  } catch {
+    return text;
+  }
 }
 
 function titleCase(value: string): string {

@@ -361,6 +361,10 @@ a {
   grid-column: span 2;
 }
 
+.span-all {
+  grid-column: 1 / -1;
+}
+
 .check {
   display: flex !important;
   grid-auto-flow: column;
@@ -610,6 +614,57 @@ td {
   border-top: 1px solid var(--border);
 }
 
+.chat-archive-metrics {
+  padding-top: 0;
+}
+
+.archive-community-list,
+.archive-chat-list,
+.archive-result-list {
+  display: grid;
+  gap: 12px;
+}
+
+.archive-community {
+  display: grid;
+  gap: 10px;
+}
+
+.archive-community h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.archive-chat-row,
+.archive-result-row {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.archive-chat-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.archive-chat-meta,
+.archive-chat-actions,
+.archive-result-head,
+.scope-inline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.archive-result-row p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
 .warning,
 .form-error {
   color: var(--danger);
@@ -776,7 +831,15 @@ code {
     grid-column: span 1;
   }
 
+  .span-all {
+    grid-column: span 1;
+  }
+
   .profile-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .archive-chat-row {
     grid-template-columns: 1fr;
   }
 }

@@ -1013,12 +1013,27 @@ describe('operator console', () => {
 
   it('separates viewing and downloading chat archive exports in the operator-console UI', () => {
     const app = operatorClientSource();
+    const css = operatorClientStyles();
 
-    expect(app).toContain('/api/v1/chat/archive-export?chatId=');
-    expect(app).toContain('aria-label="Export chat"');
-    expect(app).toContain('download(`/api/v1/chat/archive-export?chatId=');
+    expect(app).toContain('/api/v1/chat/archive-export?${params.toString()}');
+    expect(app).toContain("params.set('chatId', input.chatId)");
+    expect(app).toContain('function ChatArchiveExportPanel');
+    expect(app).toContain('View HTML');
+    expect(app).toContain('Download HTML');
+    expect(app).toContain('Download TXT');
+    expect(app).toContain('<option value="json">JSON</option>');
+    expect(app).toContain('viewChatArchiveExport');
+    expect(app).toContain('downloadChatArchiveExport');
+    expect(app).toContain('URL.createObjectURL');
+    expect(app).toContain("window.open('about:blank', '_blank')");
+    expect(app).toContain("api('/api/v1/chat/archive-policy'");
+    expect(app).toContain('Archive all managed groups');
+    expect(app).toContain('Community member access');
+    expect(app).toContain('Manual scope IDs');
     expect(app).not.toContain('data-chat-archive-download-open');
     expect(app).not.toContain('downloadAndOpenChatArchive');
+    expect(css).toContain('.archive-chat-row');
+    expect(css).toContain('.archive-result-row');
   });
 
   it('serves scope dump data from the scopes API route', async () => {
