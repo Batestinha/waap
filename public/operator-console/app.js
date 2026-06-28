@@ -518,8 +518,10 @@ function chatArchiveExportBody(chats) {
       <label>Until
         <input type="date" name="until">
       </label>
+      <div class="control-validation danger-text span-all" aria-live="polite"></div>
       <div class="actions span-all">
         <button type="submit" class="primary">Download</button>
+        <span class="control-save-status muted" aria-live="polite"></span>
       </div>
     </form>
   `;
@@ -639,8 +641,8 @@ function archiveChatRow(chat) {
       </div>
       <div class="archive-chat-actions">
         <button type="button" data-chat-archive-chat-select="${escapeAttr(chat.chatId)}">Search</button>
-        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'html' }))}">HTML</a>
-        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'txt' }))}">TXT</a>
+        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'html' }))}" data-chat-archive-download-open>HTML</a>
+        <a class="button-link" href="${escapeAttr(chatArchiveExportUrl({ chatId: chat.chatId, format: 'txt' }))}" data-chat-archive-download-open>TXT</a>
       </div>
     </article>
   `;
@@ -729,6 +731,17 @@ function wireChatArchiveControls() {
       renderChatArchive();
     });
   }
+  for (const link of nodes.content.querySelectorAll('[data-chat-archive-download-open]')) {
+    link.addEventListener('click', async (event) => {
+      event.preventDefault();
+      try {
+        await downloadAndOpenChatArchive(link.href);
+        toast('Chat archive downloaded and opened.');
+      } catch (error) {
+        toast(error.message);
+      }
+    });
+  }
 }
 
 async function saveChatArchivePolicy(event) {
@@ -788,20 +801,141 @@ function readChatArchiveFilters(form) {
   });
 }
 
-function submitChatArchiveExport(event) {
+async function submitChatArchiveExport(event) {
   event.preventDefault();
-  const data = new FormData(event.currentTarget);
+  const form = event.currentTarget;
+  const data = new FormData(form);
   const chatId = String(data.get('chatId') || '').trim();
   if (!chatId) {
     toast('Choose a chat to export.');
     return;
   }
-  window.location.assign(chatArchiveExportUrl({
-    chatId,
-    format: String(data.get('format') || 'html'),
-    since: String(data.get('since') || '').trim(),
-    until: String(data.get('until') || '').trim()
-  }));
+  const button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+  setControlValidation(form, '');
+  setControlStatus(form, 'Downloading...');
+  try {
+    await downloadAndOpenChatArchive(chatArchiveExportUrl({
+      chatId,
+      format: String(data.get('format') || 'html'),
+      since: String(data.get('since') || '').trim(),
+      until: String(data.get('until') || '').trim()
+    }));
+    setControlStatus(form, 'Downloaded');
+    toast('Chat archive downloaded and opened.');
+  } catch (error) {
+    setControlValidation(form, error.message);
+    setControlStatus(form, error.message, 'danger');
+    toast(error.message);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function downloadAndOpenChatArchive(url) {
+  const previewWindow = openChatArchivePreviewWindow();
+  try {
+    const response = await fetch(url, {
+      cache: 'no-store',
+      credentials: 'same-origin'
+    });
+    if (!response.ok) {
+      if (response.status === 401) redirectToLogin();
+      throw await chatArchiveExportResponseError(response);
+    }
+    const blob = await response.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const filename = chatArchiveFilenameFromDisposition(response.headers.get('content-disposition'));
+    triggerBrowserDownload(blobUrl, filename);
+    const opened = openDownloadedChatArchive(previewWindow, blobUrl);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 5 * 60 * 1000);
+    if (!opened) {
+      throw new Error('Archive downloaded. Browser blocked opening the file.');
+    }
+  } catch (error) {
+    if (previewWindow && !previewWindow.closed) previewWindow.close();
+    throw error;
+  }
+}
+
+function openChatArchivePreviewWindow() {
+  const previewWindow = window.open('about:blank', '_blank');
+  if (!previewWindow) return null;
+  try {
+    previewWindow.opener = null;
+    previewWindow.document.title = 'Opening chat archive';
+    previewWindow.document.body.innerHTML = '<p style="font: 14px sans-serif; margin: 24px;">Preparing chat archive...</p>';
+  } catch {
+    // Some browsers restrict access even for newly opened windows.
+  }
+  return previewWindow;
+}
+
+async function chatArchiveExportResponseError(response) {
+  const text = await response.text();
+  let payload = null;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch {
+    payload = text;
+  }
+  const error = new Error(payload?.error || payload || response.statusText);
+  error.status = response.status;
+  return error;
+}
+
+function chatArchiveFilenameFromDisposition(disposition) {
+  if (!disposition) return 'chat-archive';
+  const encoded = disposition.match(/filename\*\s*=\s*([^;]+)/i);
+  if (encoded) {
+    const value = encoded[1].trim().replace(/^"(.*)"$/, '$1');
+    const filename = value.match(/^[^']*'[^']*'(.*)$/)?.[1] || value;
+    try {
+      return decodeURIComponent(filename);
+    } catch {
+      return filename;
+    }
+  }
+  const plain = disposition.match(/filename\s*=\s*(?:"([^"]*)"|([^;]*))/i);
+  return (plain?.[1] || plain?.[2] || 'chat-archive').trim() || 'chat-archive';
+}
+
+function triggerBrowserDownload(blobUrl, filename) {
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = filename;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+function openDownloadedChatArchive(previewWindow, blobUrl) {
+  if (previewWindow && !previewWindow.closed) {
+    previewWindow.location.href = blobUrl;
+    return true;
+  }
+  const opened = window.open(blobUrl, '_blank');
+  if (!opened) return false;
+  try {
+    opened.opener = null;
+  } catch {
+    // Best effort; the blob URL is generated from this operator session.
+  }
+  return true;
+}
+
+function chatArchiveExportUrl(input) {
+  const params = new URLSearchParams();
+  params.set('chatId', input.chatId);
+  params.set('format', input.format || 'html');
+  if (input.since) params.set('since', input.since);
+  if (input.until) params.set('until', input.until);
+  return `/api/v1/chat/archive-export?${params.toString()}`;
+}
+
+function chatArchiveTitle(chat) {
+  return chat.chatDisplayName || chat.groupDisplayName || chat.chatId;
 }
 
 async function submitChatArchiveReplay(event) {
@@ -854,19 +988,6 @@ function syncChatArchiveReplaySelection(form) {
   }
   const submit = form.querySelector('button[type="submit"]');
   if (submit) submit.disabled = selected === 0;
-}
-
-function chatArchiveExportUrl(input) {
-  const params = new URLSearchParams();
-  params.set('chatId', input.chatId);
-  params.set('format', input.format || 'html');
-  if (input.since) params.set('since', input.since);
-  if (input.until) params.set('until', input.until);
-  return `/api/v1/chat/archive-export?${params.toString()}`;
-}
-
-function chatArchiveTitle(chat) {
-  return chat.chatDisplayName || chat.groupDisplayName || chat.chatId;
 }
 
 function platformControlPageBody(title, rows) {

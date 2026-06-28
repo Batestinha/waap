@@ -364,6 +364,79 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('lists only the requested chat and resolves author display names through aliases', async () => {
+    const findMany = vi.fn(async () => [
+      {
+        id: 'search-doc-1',
+        waMessageId: 'wa-message-row-1',
+        chatId: 'group@g.us',
+        authorWid: 'alice-device@lid',
+        fromMe: false,
+        timestamp: new Date('2026-06-12T10:00:00.000Z'),
+        messageType: 'chat',
+        bodyText: 'hello from a linked identity',
+        chat: {
+          displayName: 'Group',
+          groupId: 'group-1'
+        },
+        message: {
+          waMsgId: 'msg-1',
+          quotedMsgId: null,
+          hasMedia: false
+        },
+        mentions: []
+      }
+    ]);
+    const identityFindMany = vi.fn(async () => [
+      {
+        wid: 'alice@c.us',
+        displayName: 'Alice Display',
+        aliases: [{ wid: 'alice-device@lid' }]
+      }
+    ]);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany },
+      waIdentity: { findMany: identityFindMany },
+      waContactSnapshot: { findMany: vi.fn(async () => []) }
+    } as never);
+
+    await expect(service.listMessages({ chatId: 'group@g.us' })).resolves.toEqual([
+      {
+        searchDocumentId: 'search-doc-1',
+        waMessageId: 'wa-message-row-1',
+        waMsgId: 'msg-1',
+        chatId: 'group@g.us',
+        chatDisplayName: 'Group',
+        groupId: 'group-1',
+        authorWid: 'alice-device@lid',
+        authorDisplayName: 'Alice Display',
+        fromMe: false,
+        timestamp: new Date('2026-06-12T10:00:00.000Z'),
+        messageType: 'chat',
+        bodyText: 'hello from a linked identity',
+        mentionedWids: [],
+        quotedMsgId: null,
+        hasMedia: false
+      }
+    ]);
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        AND: expect.arrayContaining([
+          { chatId: { in: ['group@g.us'] } }
+        ])
+      })
+    }));
+    expect(identityFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        OR: expect.arrayContaining([
+          { wid: { in: ['alice-device@lid'] } },
+          { aliases: { some: { wid: { in: ['alice-device@lid'] } } } }
+        ])
+      })
+    }));
+  });
+
   it('redacts and prunes searchable documents without deleting the metadata ledger', async () => {
     const deleteManyMentions = vi.fn(async () => ({ count: 2 }));
     const updateDocument = vi.fn(async () => ({ id: 'search-doc-1' }));

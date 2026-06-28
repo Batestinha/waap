@@ -29,6 +29,7 @@ describe('ChatArchiveExportService', () => {
       format: 'html'
     });
     expect(document.buffer.toString('utf8')).toContain('<h1>Launch Group</h1>');
+    expect(document.buffer.toString('utf8')).toContain('Alice Display (alice@c.us)');
     expect(document.buffer.toString('utf8')).toContain('one');
     expect(document.buffer.toString('utf8')).toContain('two');
     expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
@@ -49,6 +50,7 @@ describe('ChatArchiveExportService', () => {
 
     expect(document.filename).toBe('group-g.us-archive.txt');
     expect(document.buffer.toString('utf8')).toContain('Since: 2026-06-01T00:00:00.000Z');
+    expect(document.buffer.toString('utf8')).toContain('Alice Display (alice@c.us): excerpt');
     expect(archive.listMessages).toHaveBeenCalledWith(expect.objectContaining({ chatId: 'group@g.us', since, until }));
   });
 
@@ -75,6 +77,7 @@ function message(bodyText: string): ChatArchiveSearchResult {
     chatDisplayName: 'Launch Group',
     groupId: 'group-1',
     authorWid: 'alice@c.us',
+    authorDisplayName: 'Alice Display',
     fromMe: false,
     timestamp: messageAt(bodyText === 'one' ? 0 : 1),
     messageType: 'chat',

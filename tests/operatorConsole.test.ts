@@ -1115,6 +1115,18 @@ describe('operator console', () => {
     expect(css).toContain('.archive-replay-summary');
   });
 
+  it('downloads and opens chat archive exports from the operator-console UI', () => {
+    const app = readFileSync(path.resolve('public/operator-console/app.js'), 'utf8');
+
+    expect(app).toContain('data-chat-archive-download-open');
+    expect(app).toContain('async function downloadAndOpenChatArchive');
+    expect(app).toContain("window.open('about:blank', '_blank')");
+    expect(app).toContain('triggerBrowserDownload(blobUrl, filename)');
+    expect(app).toContain('openDownloadedChatArchive(previewWindow, blobUrl)');
+    expect(app).toContain('chatArchiveFilenameFromDisposition');
+    expect(app).not.toContain('window.location.assign(chatArchiveExportUrl');
+  });
+
   it('serves scope dump data from the scopes API route', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({

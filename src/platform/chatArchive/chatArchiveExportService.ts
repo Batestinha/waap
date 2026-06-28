@@ -111,7 +111,7 @@ function renderTextExport(input: Parameters<typeof renderExport>[0]): string {
     `Messages: ${input.messages.length}`
   ];
   const body = input.messages.map((message) => {
-    const author = message.authorWid || (message.fromMe ? 'bot' : 'unknown');
+    const author = authorLabel(message);
     return `[${message.timestamp.toISOString()}] ${author}: ${message.bodyText}`;
   });
   return `${header.join('\n')}\n\n${body.join('\n')}`;
@@ -165,12 +165,18 @@ function renderHtmlExport(input: Parameters<typeof renderExport>[0]): string {
 }
 
 function renderHtmlMessage(message: ChatArchiveSearchResult): string {
-  const author = message.authorWid || (message.fromMe ? 'bot' : 'unknown');
+  const author = authorLabel(message);
   const body = linkify(escapeHtml(message.bodyText));
   return `<article class="message">
     <div class="message-head"><span class="author">${escapeHtml(author)}</span><time>${escapeHtml(message.timestamp.toISOString())}</time></div>
     <div class="body">${body}${message.hasMedia ? '<div class="meta">Media metadata archived; binary media is not embedded.</div>' : ''}</div>
   </article>`;
+}
+
+function authorLabel(message: ChatArchiveSearchResult): string {
+  const wid = message.authorWid || (message.fromMe ? 'bot' : 'unknown');
+  const displayName = cleanDisplayName(message.authorDisplayName);
+  return displayName && displayName !== wid ? `${displayName} (${wid})` : wid;
 }
 
 function groupMessagesByDay(messages: ChatArchiveSearchResult[]): Array<[string, ChatArchiveSearchResult[]]> {
@@ -202,6 +208,14 @@ function escapeHtml(value: unknown): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function cleanDisplayName(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed.replace(/"/g, "'") : undefined;
 }
 
 function linkify(value: string): string {

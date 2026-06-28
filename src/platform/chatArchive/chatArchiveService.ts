@@ -108,6 +108,7 @@ export interface ChatArchiveSearchResult {
   chatDisplayName?: string | null | undefined;
   groupId?: string | null | undefined;
   authorWid?: string | null | undefined;
+  authorDisplayName?: string | null | undefined;
   fromMe: boolean;
   timestamp: Date;
   messageType: string;
@@ -407,14 +408,16 @@ export class ChatArchiveService {
       take: clampLimit(input.limit)
     });
 
-    return rows.map(toSearchResult);
+    return this.withAuthorDisplayNames(rows.map(toSearchResult));
   }
 
   async listMessages(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveSearchResult[]> {
     const chatIdFilter = await this.resolveSearchChatIds({
       query: '*',
-      ...(input.chatId ? { chatId: input.chatId } : {}),
-      ...(input.chatIds ? { chatIds: input.chatIds } : {})
+      chatIds: [
+        ...(input.chatId ? [input.chatId] : []),
+        ...(input.chatIds ?? [])
+      ]
     });
     if (chatIdFilter.kind === 'none') {
       return [];
@@ -442,7 +445,7 @@ export class ChatArchiveService {
       ...(input.limit !== undefined ? { take: clampMessageListLimit(input.limit) } : {})
     });
 
-    return rows.map(toSearchResult);
+    return this.withAuthorDisplayNames(rows.map(toSearchResult));
   }
 
   async listChats(input: {
@@ -777,6 +780,93 @@ export class ChatArchiveService {
       }
     };
   }
+
+  private async withAuthorDisplayNames(results: ChatArchiveSearchResult[]): Promise<ChatArchiveSearchResult[]> {
+    const authorWids = uniqueStrings(results.map((result) => result.authorWid ?? ''));
+    if (authorWids.length === 0) {
+      return results;
+    }
+
+    const namesByWid = await this.authorDisplayNames(authorWids);
+    if (namesByWid.size === 0) {
+      return results;
+    }
+
+    return results.map((result) => {
+      const displayName = result.authorWid ? namesByWid.get(result.authorWid) : undefined;
+      return displayName ? { ...result, authorDisplayName: displayName } : result;
+    });
+  }
+
+  private async authorDisplayNames(authorWids: string[]): Promise<Map<string, string>> {
+    const db = this.db as unknown as {
+      waIdentity?: {
+        findMany(args: Prisma.WaIdentityFindManyArgs): Promise<Array<{
+          wid: string;
+          displayName: string | null;
+          aliases: Array<{ wid: string }>;
+        }>>;
+      };
+      waContactSnapshot?: {
+        findMany(args: Prisma.WaContactSnapshotFindManyArgs): Promise<Array<{
+          wid: string;
+          displayName: string | null;
+        }>>;
+      };
+    };
+    const requested = new Set(authorWids);
+    const [identities, contacts] = await Promise.all([
+      db.waIdentity?.findMany
+        ? db.waIdentity.findMany({
+            where: {
+              OR: [
+                { wid: { in: authorWids } },
+                { aliases: { some: { wid: { in: authorWids } } } }
+              ]
+            },
+            select: {
+              wid: true,
+              displayName: true,
+              aliases: { select: { wid: true } }
+            }
+          }).catch(() => [])
+        : Promise.resolve([]),
+      db.waContactSnapshot?.findMany
+        ? db.waContactSnapshot.findMany({
+            where: {
+              wid: { in: authorWids },
+              active: true
+            },
+            select: {
+              wid: true,
+              displayName: true
+            }
+          }).catch(() => [])
+        : Promise.resolve([])
+    ]);
+    const names = new Map<string, string>();
+    for (const contact of contacts) {
+      const displayName = cleanDisplayName(contact.displayName);
+      if (displayName) {
+        names.set(contact.wid, displayName);
+      }
+    }
+    for (const identity of identities) {
+      const displayName = cleanDisplayName(identity.displayName);
+      if (!displayName) {
+        continue;
+      }
+      if (requested.has(identity.wid)) {
+        names.set(identity.wid, displayName);
+      }
+      for (const alias of identity.aliases) {
+        if (requested.has(alias.wid)) {
+          names.set(alias.wid, displayName);
+        }
+      }
+    }
+    return names;
+  }
 }
 
 interface EligibleGroupContext {
@@ -921,6 +1011,14 @@ function expirationPredicate(input: { includeExpired?: boolean | undefined; now?
 
 function normalizeBodyText(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
+}
+
+function cleanDisplayName(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed.replace(/"/g, "'") : undefined;
 }
 
 function isCommandBody(value: string): boolean {
