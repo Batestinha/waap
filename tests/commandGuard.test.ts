@@ -21,7 +21,7 @@ describe('CommandGuard principal authorization', () => {
     }))).resolves.toMatchObject({ allowed: true });
 
     expect(db.botAccount.findFirst).toHaveBeenCalledWith({
-      where: { profiles: { some: { id: 'test-bot' } }, boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+      where: { bindings: { some: { id: 'test-bot' } }, boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
     });
   });
 
@@ -46,7 +46,7 @@ describe('CommandGuard principal authorization', () => {
     }))).resolves.toMatchObject({ allowed: true });
 
     expect(db.botAccount.findFirst).toHaveBeenCalledWith({
-      where: { profiles: { some: { id: 'test-bot' } }, boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+      where: { bindings: { some: { id: 'test-bot' } }, boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
     });
   });
 
@@ -99,7 +99,7 @@ describe('CommandGuard permission authorization', () => {
 
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith({
       where: {
-        botProfileId: 'test-bot',
+        botBindingId: 'test-bot',
         identityId: 'identity-admin',
         active: true,
         AND: [{ OR: [{ scopeId: 'scope-global' }, { scopeId: null }] }]
@@ -129,9 +129,9 @@ describe('CommandGuard community scope authorization', () => {
     const db = {
       groupRegistry: {
         findUnique: vi.fn(async ({ where }: {
-          where: { botProfileId_chatId: { chatId: string } };
+          where: { botBindingId_chatId: { chatId: string } };
         }) => {
-          const chatId = where.botProfileId_chatId.chatId;
+          const chatId = where.botBindingId_chatId.chatId;
           if (chatId === 'child@g.us') {
             return {
               id: 'child-group',
@@ -652,7 +652,7 @@ function privateManagedDb(input: {
           identityId?: string;
           active?: boolean;
           sourceKind?: { in?: KnownAccessSourceKind[] };
-          group?: { is?: { enrollmentStatus?: EnrollmentStatus; botProfileId?: string } };
+          group?: { is?: { enrollmentStatus?: EnrollmentStatus; botBindingId?: string } };
           AND?: Array<{ OR: Array<{ scopeId?: string | null; groupId?: string | null }> }>;
         };
         include?: { group?: unknown };
@@ -663,8 +663,8 @@ function privateManagedDb(input: {
     },
     groupRegistry: {
       findUnique: vi.fn(async ({ where }: {
-        where: { botProfileId_chatId: { chatId: string } };
-      }) => groupsByChatId.get(where.botProfileId_chatId.chatId) ?? null),
+        where: { botBindingId_chatId: { chatId: string } };
+      }) => groupsByChatId.get(where.botBindingId_chatId.chatId) ?? null),
       findMany: vi.fn(async ({ where }: { where: { chatId: { in: string[] } } }) =>
         where.chatId.in
           .map((chatId) => groupsByChatId.get(chatId))
@@ -691,7 +691,7 @@ function accessRecordMatches(
     identityId?: string;
     active?: boolean;
     sourceKind?: { in?: KnownAccessSourceKind[] };
-    group?: { is?: { enrollmentStatus?: EnrollmentStatus; botProfileId?: string } };
+    group?: { is?: { enrollmentStatus?: EnrollmentStatus; botBindingId?: string } };
     AND?: Array<{ OR: Array<{ scopeId?: string | null; groupId?: string | null }> }>;
   },
   groupsById: Map<string, PrivateManagedGroup>
@@ -710,7 +710,7 @@ function accessRecordMatches(
     if (!group) {
       return false;
     }
-    if (where.group.is.botProfileId && group.botProfileId !== where.group.is.botProfileId) {
+    if (where.group.is.botBindingId && group.botProfileId !== where.group.is.botBindingId) {
       return false;
     }
     if (where.group.is.enrollmentStatus && group.enrollmentStatus !== where.group.is.enrollmentStatus) {

@@ -9,7 +9,7 @@ import { ActionRateLimiter } from '../../platform/security/actionRateLimiter';
 import type { GroupCapabilities } from '../../platform/transport/transportTypes';
 import { PluginScopeResolver, type ResolvedPluginScope } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { resolveCommandTargets, type ResolvedCommandTarget, type ResolvedCommandTargets } from './commandTargets';
-import { resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
+import { resolveBotBindingId, resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
 
 export interface GuardDecision {
   allowed: boolean;
@@ -71,12 +71,13 @@ export class CommandGuard {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId()
+    private readonly botProfileId: string = resolveBotProfileId(),
+    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
   ) {
-    this.policy = new PolicyEngine(db, botProfileId);
-    this.access = new IdentityAccessService(db, botProfileId);
-    this.rateLimiter = new ActionRateLimiter(db);
-    this.scopeResolver = new PluginScopeResolver(db, botProfileId);
+    this.policy = new PolicyEngine(db, botProfileId, this.botBindingId);
+    this.access = new IdentityAccessService(db, botProfileId, this.botBindingId);
+    this.rateLimiter = new ActionRateLimiter(db, 60_000, this.botBindingId);
+    this.scopeResolver = new PluginScopeResolver(db, botProfileId, this.botBindingId);
   }
 
   async authorize(context: CommandContext, metadata: ResolvedCommandMetadata): Promise<GuardDecision> {
@@ -308,7 +309,7 @@ export class CommandGuard {
           ...(identity?.aliases.map((alias) => alias.wid) ?? [])
         ].filter((wid): wid is string => Boolean(wid)));
         return Boolean(await this.db.botAccount.findFirst({
-          where: { profiles: { some: { id: this.botProfileId } }, boundWid: { in: candidateWids } }
+          where: { bindings: { some: { id: this.botBindingId } }, boundWid: { in: candidateWids } }
         }));
       }
       case 'active_subowner': {
@@ -462,7 +463,7 @@ export class CommandGuard {
   ): Promise<ConcretePrivateManagedTarget[]> {
     const accessRecords = await this.db.identityAccessRecord.findMany({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         identityId,
         active: true,
         sourceKind: {
@@ -473,7 +474,7 @@ export class CommandGuard {
         },
         group: {
           is: {
-            botProfileId: this.botProfileId,
+            botBindingId: this.botBindingId,
             enrollmentStatus: EnrollmentStatus.ENROLLED
           }
         }
@@ -573,7 +574,7 @@ export class CommandGuard {
     }
     const groups = await this.db.groupRegistry.findMany({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         chatId: { in: parentChatIds }
       },
       include: {

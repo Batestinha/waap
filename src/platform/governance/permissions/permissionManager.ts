@@ -8,7 +8,7 @@ import { PolicyEngine } from '../authz/policyEngine';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
-import { ensureBotProfile, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { ensureBotProfile, resolveBotBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export type PermissionInspectionFilter =
   | { kind: 'identity'; value: string }
@@ -121,12 +121,13 @@ export class PermissionManager {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
-    private readonly botProfileId: string = resolveBotProfileId()
+    private readonly botProfileId: string = resolveBotProfileId(),
+    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.policy = new PolicyEngine(db, botProfileId);
-    this.access = new IdentityAccessService(db, botProfileId);
+    this.policy = new PolicyEngine(db, botProfileId, this.botBindingId);
+    this.access = new IdentityAccessService(db, botProfileId, this.botBindingId);
   }
 
   async setOverride(input: PermissionOverrideMutationInput): Promise<PermissionOverrideMutationResult> {
@@ -425,7 +426,7 @@ export class PermissionManager {
       ((this.db as any).botAccount?.findFirst
         ? (this.db as any).botAccount.findFirst({
           where: {
-            profiles: { some: { id: this.botProfileId } },
+            bindings: { some: { id: this.botBindingId } },
             boundWid: {
               in: unique([targetWid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])
             }
@@ -434,7 +435,7 @@ export class PermissionManager {
         : Promise.resolve(null)),
       this.db.identityAccessRecord.findFirst({
         where: {
-          botProfileId: this.botProfileId,
+          botBindingId: this.botBindingId,
           identityId: identity.id,
           active: true,
           plane: KnownAccessPlane.BOT_ADMIN,
@@ -736,7 +737,7 @@ export class PermissionManager {
     ].filter((wid): wid is string => Boolean(wid)));
     const botAccount = (this.db as PrismaClient & { botAccount?: PrismaClient['botAccount'] }).botAccount;
     return Boolean(botAccount?.findFirst && await botAccount.findFirst({
-      where: { profiles: { some: { id: this.botProfileId } }, boundWid: { in: candidateWids } }
+      where: { bindings: { some: { id: this.botBindingId } }, boundWid: { in: candidateWids } }
     }));
   }
 

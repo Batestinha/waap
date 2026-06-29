@@ -10,7 +10,7 @@ import { prisma } from '../../db/prisma';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityResolver } from '../../identity/identityResolver';
 import type { GroupParticipant } from '../../transport/transportTypes';
-import { ensureBotProfile, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { ensureBotBinding, resolveBotBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
 
@@ -35,7 +35,8 @@ export class IdentityAccessService {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId()
+    private readonly botProfileId: string = resolveBotProfileId(),
+    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
@@ -79,7 +80,7 @@ export class IdentityAccessService {
     const botAccount = (this.db as PrismaClient & { botAccount?: PrismaClient['botAccount'] }).botAccount;
     const boundOwner = botAccount?.findFirst
       ? await botAccount.findFirst({
-        where: { profiles: { some: { id: this.botProfileId } }, boundWid: { in: candidateWids } }
+        where: { bindings: { some: { id: this.botBindingId } }, boundWid: { in: candidateWids } }
       })
       : null;
     if (boundOwner || activeSubownerStatus(identity) === 'ACTIVE') {
@@ -135,7 +136,7 @@ export class IdentityAccessService {
 
     const accessRecords = await this.db.identityAccessRecord.findMany({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         identityId: identity.id,
         active: true,
         ...(accessScopeFilters.length > 0 ? { AND: accessScopeFilters } : {})
@@ -169,13 +170,13 @@ export class IdentityAccessService {
 
     const records = await this.db.identityAccessRecord.findMany({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         identityId: { in: identityIds },
         active: true,
         sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
         group: {
           is: {
-            botProfileId: this.botProfileId,
+            botBindingId: this.botBindingId,
             enrollmentStatus: EnrollmentStatus.ENROLLED
           }
         }
@@ -239,7 +240,7 @@ export class IdentityAccessService {
         identityId: identity.id,
         plane,
         sourceKind,
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         groupId: group.id,
         scopeId: scopeId ?? null
       }
@@ -258,7 +259,7 @@ export class IdentityAccessService {
 
     await this.db.identityAccessRecord.create({
       data: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         identityId: identity.id,
         plane,
         sourceKind,
@@ -296,7 +297,7 @@ export class IdentityAccessService {
       await this.db.identityAccessRecord.updateMany({
         where: {
           identityId: identity.id,
-          botProfileId: this.botProfileId,
+          botBindingId: this.botBindingId,
           groupId: group.id,
           scopeId: scopeId ?? null,
           sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_MEMBER : KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
@@ -309,7 +310,7 @@ export class IdentityAccessService {
     await this.db.identityAccessRecord.updateMany({
       where: {
         groupId: group.id,
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
         active: true,
         identityId: { notIn: currentIdentityIds }
@@ -388,7 +389,7 @@ export class IdentityAccessService {
     await this.db.identityAccessRecord.updateMany({
       where: {
         identityId: identity.id,
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         plane: KnownAccessPlane.BOT_ADMIN,
         sourceKind: input.sourceKind,
         active: true
@@ -403,7 +404,7 @@ export class IdentityAccessService {
     }
     await this.db.identityAccessRecord.updateMany({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT,
         sourceId: { in: sourceIds },
         active: true
@@ -420,10 +421,10 @@ export class IdentityAccessService {
     scopeId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<void> {
-    await ensureBotProfile(this.db, this.botProfileId);
+    await ensureBotBinding(this.db, this.botBindingId, undefined, this.botProfileId);
     const existing = await this.db.identityAccessRecord.findFirst({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         identityId: input.identityId,
         plane: input.plane,
         sourceKind: input.sourceKind,
@@ -441,7 +442,7 @@ export class IdentityAccessService {
     }
     await this.db.identityAccessRecord.create({
       data: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         identityId: input.identityId,
         plane: input.plane,
         sourceKind: input.sourceKind,
@@ -456,8 +457,8 @@ export class IdentityAccessService {
 
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
     return {
-      botProfileId_chatId: {
-        botProfileId: this.botProfileId,
+      botBindingId_chatId: {
+        botBindingId: this.botBindingId,
         chatId
       }
     };

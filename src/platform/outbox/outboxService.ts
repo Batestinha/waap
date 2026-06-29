@@ -3,6 +3,7 @@ import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import type { ScheduledEventInput, TransportAdapter } from '../transport/transportTypes';
+import { resolveBotBindingId } from '../tenancy/botProfileTenant';
 
 export type OutboxPayload =
   | { kind: 'text'; text: string }
@@ -43,13 +44,15 @@ export type OutboxRetryResult =
 export class OutboxService {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly audit: AuditLogger = new PrismaAuditLogger(db)
+    private readonly audit: AuditLogger = new PrismaAuditLogger(db),
+    private readonly botBindingId: string = resolveBotBindingId()
   ) {}
 
   async enqueue(input: { dedupeKey: string; chatId: string; payload: OutboxPayload }): Promise<string> {
     const row = await this.db.outboxMessage.upsert({
       where: { dedupeKey: input.dedupeKey },
       create: {
+        botBindingId: this.botBindingId,
         dedupeKey: input.dedupeKey,
         chatId: input.chatId,
         payloadJson: input.payload as unknown as Prisma.InputJsonValue,

@@ -323,6 +323,7 @@ type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate>;
 interface RuntimeBridgeActionTarget {
   envFile?: string | undefined;
   botAccountId: string;
+  botBindingId: string;
   botProfileId: string;
   appBaseUrl: string;
   token: string;
@@ -355,23 +356,24 @@ export class OperatorConsoleOperationsService {
     private readonly repoRoot: string = process.cwd(),
     private readonly deps: OperatorConsoleOperationsServiceDeps = {}
   ) {
-    this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID);
+    this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
     this.scopes = new ScopeManager(db, config.BOT_PROFILE_ID);
-    this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID);
+    this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
     this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({
       db,
       botProfileId: config.BOT_PROFILE_ID
     }));
-    this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID);
-    this.accountManager = new AccountManager(db, config.BOT_PROFILE_ID);
+    this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+    this.accountManager = new AccountManager(db, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
     this.audit = new AuditService(db);
-    this.ops = new OpsService(db, config.BOT_PROFILE_ID);
+    this.ops = new OpsService(db, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
     this.pluginStore = new PluginStoreService(db, config);
     this.settings = new BotSettingsService(db);
     this.chatArchive = new ChatArchiveService(db, config.BOT_PROFILE_ID, {
-      mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR)
+      mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
+      botBindingId: config.BOT_BINDING_ID
     });
-    this.chatArchiveAccess = new ChatArchiveAccessService(db, config.BOT_PROFILE_ID);
+    this.chatArchiveAccess = new ChatArchiveAccessService(db, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
     this.chatArchiveExporter = new ChatArchiveExportService(this.chatArchive, this.chatArchiveAccess);
     this.runtimeConfig = new RuntimeConfigService(db, config.BOT_PROFILE_ID);
   }
@@ -437,7 +439,7 @@ export class OperatorConsoleOperationsService {
       auditCount
     ] = await Promise.all([
       this.db.groupRegistry.findMany({
-        where: { botProfileId: this.config.BOT_PROFILE_ID },
+        where: { botBindingId: this.config.BOT_BINDING_ID },
         select: { enrollmentStatus: true, managementMode: true }
       }),
       this.db.pluginInstance.count({
@@ -867,7 +869,7 @@ export class OperatorConsoleOperationsService {
       case 'outbox.show':
         return this.ops.getOutbox(actionSchemas.outboxShow.parse(body).id);
       case 'outbox.retry':
-        return new OutboxService(this.db).retryOutboxMessage({
+        return new OutboxService(this.db, new PrismaAuditLogger(this.db), this.config.BOT_BINDING_ID).retryOutboxMessage({
           id: actionSchemas.outboxShow.parse(body).id,
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
         });
@@ -1030,6 +1032,7 @@ export class OperatorConsoleOperationsService {
   private runtimeBridgeActionTarget(envFile?: string | undefined): RuntimeBridgeActionTarget {
     return this.deps.runtimeBridgeTarget?.(envFile) ?? {
       botAccountId: this.config.BOT_ACCOUNT_ID,
+      botBindingId: this.config.BOT_BINDING_ID,
       botProfileId: this.config.BOT_PROFILE_ID,
       appBaseUrl: this.config.APP_BASE_URL,
       token: this.config.BOT_INTERNAL_ADMIN_TOKEN ?? ''
@@ -1091,7 +1094,7 @@ export class OperatorConsoleOperationsService {
         `Bot runtime bridge is not reachable at ${target.appBaseUrl}: ${detail}. Start or restart the selected bot profile and try again.`
       );
     }
-    const payload = await response.json().catch(() => null) as { botAccountId?: unknown; botProfileId?: unknown; error?: string } | null;
+    const payload = await response.json().catch(() => null) as { botAccountId?: unknown; botBindingId?: unknown; botProfileId?: unknown; error?: string } | null;
     if (!response.ok) {
       throw httpError(response.status, payload?.error ?? `Bot runtime bridge status returned HTTP ${response.status}.`);
     }
@@ -1099,6 +1102,12 @@ export class OperatorConsoleOperationsService {
       throw httpError(
         409,
         `Bot runtime bridge account mismatch: expected ${target.botAccountId}, got ${String(payload?.botAccountId ?? 'unknown')}.`
+      );
+    }
+    if (payload?.botBindingId !== target.botBindingId) {
+      throw httpError(
+        409,
+        `Bot runtime bridge binding mismatch: expected ${target.botBindingId}, got ${String(payload?.botBindingId ?? 'unknown')}.`
       );
     }
     if (payload?.botProfileId !== target.botProfileId) {
@@ -1464,27 +1473,31 @@ export class OperatorConsoleOperationsService {
   }
 
   commandInventory(): OperatorConsoleCommandSummary[] {
-    const router = new CommandRouter(new CommandGuard(this.db, this.config.BOT_PROFILE_ID));
+    const router = new CommandRouter(new CommandGuard(this.db, this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID));
     const i18n = new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID });
     const ownerManager = new OwnerManager(this.config, this.db, new PrismaAuditLogger(this.db), i18n);
-    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID);
+    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID);
     const pluginManager = new PluginManager(
       this.db,
       BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
       new PrismaAuditLogger(this.db),
-      pluginManagerOptionsFromConfig(this.config)
+      { ...pluginManagerOptionsFromConfig(this.config), botBindingId: this.config.BOT_BINDING_ID }
     );
-    const flowEngine = new FlowEngine({} as TransportAdapter, this.db);
+    const flowEngine = new FlowEngine({} as TransportAdapter, this.db, undefined, undefined, this.config.BOT_BINDING_ID);
 
-    registerHelpCommand(router, { db: this.db, botProfileId: this.config.BOT_PROFILE_ID });
+    registerHelpCommand(router, { db: this.db, botProfileId: this.config.BOT_PROFILE_ID, botBindingId: this.config.BOT_BINDING_ID });
     registerOwnerCommands(router, ownerManager, flowEngine, async () => false);
-    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID));
-    registerAccountCommands(router, new AccountManager(this.db, this.config.BOT_PROFILE_ID));
+    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID));
+    registerAccountCommands(router, new AccountManager(this.db, this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID));
     registerPermissionCommands(router, permissionManager);
-    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID));
+    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID));
     registerScopeCommands(router, new ScopeManager(this.db, this.config.BOT_PROFILE_ID));
     registerAuditCommands(router, new AuditService(this.db));
-    registerOpsCommands(router, new OpsService(this.db, this.config.BOT_PROFILE_ID), new OutboxService(this.db));
+    registerOpsCommands(
+      router,
+      new OpsService(this.db, this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID),
+      new OutboxService(this.db, new PrismaAuditLogger(this.db), this.config.BOT_BINDING_ID)
+    );
     registerChatArchiveCommands(router, {
       archive: this.chatArchive,
       access: this.chatArchiveAccess,

@@ -6,9 +6,10 @@ import type {
   BotProfileMetadata,
   BotProfileSettings,
   BotProfileState,
+  BotAccountSummary,
+  BotProfileTemplateSummary,
   BotRuntimeState,
   BotRuntimeConnectionStatus,
-  BotProfileAccountAssignmentInput,
   BotProfileNamesInput,
   OperatorConsoleConfig,
   CreateBotProfileInput,
@@ -82,6 +83,7 @@ interface HealthProbeTarget {
 interface RuntimeBridgeTarget {
   envFile: string;
   botAccountId: string;
+  botBindingId: string;
   botProfileId: string;
   appBaseUrl: string;
   token: string;
@@ -105,12 +107,18 @@ export class OperatorConsoleProfileService {
 
   async launcherState(): Promise<LauncherState> {
     const profiles = await Promise.all(this.listEnvFiles().map((envFile) => this.profileState(envFile)));
+    const [accounts, profileTemplates] = await Promise.all([
+      this.accountSummaries(profiles),
+      this.profileTemplateSummaries()
+    ]);
     const selected = selectedBotEnvFile(process.env);
     const selectedProfile = profiles.find((instance) => instance.envFile === selected) ?? profiles[0];
     return {
       selectedEnvFile: selectedProfile?.envFile ?? DEFAULT_BOT_ENV_FILE,
       ...(selectedProfile ? { selectedProfile } : {}),
       profiles,
+      accounts,
+      profileTemplates,
       launcher: {
         host: this.config.host,
         port: this.config.port,
@@ -192,6 +200,7 @@ export class OperatorConsoleProfileService {
     return {
       envFile: target.envFile,
       botAccountId: target.botAccountId,
+      botBindingId: target.botBindingId,
       botProfileId: target.botProfileId,
       appBaseUrl: target.appBaseUrl,
       healthReachable,
@@ -227,6 +236,7 @@ export class OperatorConsoleProfileService {
     return {
       envFile: target.envFile,
       botAccountId: target.botAccountId,
+      botBindingId: target.botBindingId,
       botProfileId: target.botProfileId,
       appBaseUrl: target.appBaseUrl,
       whatsappSession: instance.whatsappSession,
@@ -245,6 +255,7 @@ export class OperatorConsoleProfileService {
     return {
       envFile,
       botAccountId: metadata.botAccountId,
+      botBindingId: metadata.botBindingId,
       botProfileId: metadata.botProfileId,
       appBaseUrl: metadata.appBaseUrl,
       token: envMap.BOT_INTERNAL_ADMIN_TOKEN || process.env.BOT_INTERNAL_ADMIN_TOKEN || ''
@@ -279,6 +290,9 @@ export class OperatorConsoleProfileService {
     if (payload.botAccountId !== target.botAccountId) {
       throw new Error(`Bot runtime account mismatch: expected ${target.botAccountId}, got ${payload.botAccountId}.`);
     }
+    if (payload.botBindingId !== target.botBindingId) {
+      throw new Error(`Bot runtime binding mismatch: expected ${target.botBindingId}, got ${payload.botBindingId}.`);
+    }
     if (payload.botProfileId !== target.botProfileId) {
       throw new Error(`Bot runtime status mismatch: expected ${target.botProfileId}, got ${payload.botProfileId}.`);
     }
@@ -296,7 +310,7 @@ export class OperatorConsoleProfileService {
     const metadata = this.metadataFor(envFile, env, envMap);
     const [dbConfig, names] = await Promise.all([
       this.botProfileConfig(metadata.botProfileId),
-      this.profileNames(metadata.botAccountId, metadata.botProfileId)
+      this.profileNames(metadata.botAccountId, metadata.botBindingId, metadata.botProfileId)
     ]);
     const runtime = this.managed.get(envFile);
     const external = runtime?.process ? null : await this.findExternalBot(metadata, false, envFile);
@@ -321,6 +335,21 @@ export class OperatorConsoleProfileService {
   async createProfile(rawInput: unknown): Promise<void> {
     const input = normalizeCreateProfileInput(rawInput);
     await this.createNormalizedProfile(input);
+  }
+
+  async createAccount(rawInput: unknown): Promise<void> {
+    const body = isRecord(rawInput) ? rawInput : {};
+    const botAccountId = String(body.botAccountId || '').trim();
+    if (!botAccountId) {
+      throw new Error('Bot account ID is required.');
+    }
+    const botAccountDisplayName = optionalDisplayName(body.botAccountDisplayName);
+    await this.db.botAccount.upsert({
+      where: { id: botAccountId },
+      create: { id: botAccountId, displayName: botAccountDisplayName ?? null },
+      update: botAccountDisplayName !== undefined ? { displayName: botAccountDisplayName ?? null } : {}
+    });
+    this.appendLauncherLog(`[operator-console] Created bot account ${botAccountId}.`);
   }
 
   async startConfiguredProfilesOnBoot(): Promise<void> {
@@ -398,7 +427,7 @@ export class OperatorConsoleProfileService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
-    await this.upsertBotProfileConfig(metadata.botProfileId, metadata.botAccountId, {
+    await this.upsertBotProfileConfig(metadata.botProfileId, metadata.botAccountId, metadata.botBindingId, {
       ...settingsToEnvUpdates(settings),
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: settings.startOnOperatorConsoleBoot
     });
@@ -417,8 +446,10 @@ export class OperatorConsoleProfileService {
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
     const hasAccountName = Object.hasOwn(rawInput, 'botAccountDisplayName');
+    const hasBindingName = Object.hasOwn(rawInput, 'botBindingDisplayName');
     const hasProfileName = Object.hasOwn(rawInput, 'botProfileDisplayName');
     const botAccountDisplayName = optionalDisplayName(rawInput.botAccountDisplayName);
+    const botBindingDisplayName = optionalDisplayName(rawInput.botBindingDisplayName);
     const botProfileDisplayName = optionalDisplayName(rawInput.botProfileDisplayName);
 
     if (hasAccountName) {
@@ -428,65 +459,30 @@ export class OperatorConsoleProfileService {
         update: { displayName: botAccountDisplayName ?? null }
       });
     }
+    if (hasBindingName) {
+      await this.db.botAccountProfileBinding.upsert({
+        where: { id: metadata.botBindingId },
+        create: {
+          id: metadata.botBindingId,
+          botAccountId: metadata.botAccountId,
+          botProfileId: metadata.botProfileId,
+          displayName: botBindingDisplayName ?? null,
+          envFile: metadata.envFile,
+          appPort: metadata.appPort,
+          appBaseUrl: metadata.appBaseUrl,
+          localAuthPath: envMap.WA_LOCAL_AUTH_PATH || accountLocalAuthPath(metadata.botAccountId)
+        },
+        update: { displayName: botBindingDisplayName ?? null }
+      });
+    }
     if (hasProfileName) {
       await this.db.botProfile.upsert({
         where: { id: metadata.botProfileId },
-        create: {
-          id: metadata.botProfileId,
-          botAccountId: metadata.botAccountId,
-          displayName: botProfileDisplayName ?? null
-        },
-        update: {
-          botAccountId: metadata.botAccountId,
-          displayName: botProfileDisplayName ?? null
-        }
+        create: { id: metadata.botProfileId, displayName: botProfileDisplayName ?? null },
+        update: { displayName: botProfileDisplayName ?? null }
       });
     }
     this.appendProfileLog(envFile, 'Saved bot account/profile names.');
-    return this.profileState(envFile);
-  }
-
-  async assignProfileToAccount(envFile: string, rawInput: BotProfileAccountAssignmentInput): Promise<BotProfileState> {
-    this.assertKnownEnvFile(envFile);
-    const targetBotAccountId = String(rawInput.botAccountId || '').trim();
-    if (!targetBotAccountId) {
-      throw new Error('Bot account ID is required.');
-    }
-    const state = await this.profileState(envFile);
-    const runtime = this.ensureRuntime(envFile);
-    if (state.bot.running || runtime.process) {
-      throw new Error('Stop the bot profile before moving it to another bot account.');
-    }
-    const botAccountDisplayName = optionalDisplayName(rawInput.botAccountDisplayName);
-    await this.db.botAccount.upsert({
-      where: { id: targetBotAccountId },
-      create: { id: targetBotAccountId, displayName: botAccountDisplayName ?? null },
-      update: botAccountDisplayName !== undefined ? { displayName: botAccountDisplayName } : {}
-    });
-    await this.db.botProfile.upsert({
-      where: { id: state.botProfileId },
-      create: {
-        id: state.botProfileId,
-        botAccountId: targetBotAccountId,
-        displayName: state.botProfileDisplayName ?? null
-      },
-      update: { botAccountId: targetBotAccountId }
-    });
-    await this.upsertBotProfileConfig(state.botProfileId, targetBotAccountId, {
-      BOT_ACCOUNT_ID: targetBotAccountId,
-      BOT_PROFILE_ID: state.botProfileId,
-      WA_LOCAL_AUTH_PATH: accountLocalAuthPath(targetBotAccountId)
-    });
-    writeEnvFile(
-      this.envPathForFile(envFile),
-      this.readEnvText(envFile),
-      {
-        BOT_ACCOUNT_ID: targetBotAccountId,
-        WA_LOCAL_AUTH_PATH: accountLocalAuthPath(targetBotAccountId)
-      },
-      EDITABLE_ENV_KEYS
-    );
-    this.appendProfileLog(envFile, `Moved bot profile ${state.botProfileId} to bot account ${targetBotAccountId}; WhatsApp auth storage now uses the account session path and may require relinking.`);
     return this.profileState(envFile);
   }
 
@@ -594,15 +590,15 @@ export class OperatorConsoleProfileService {
     if (state.bot.running || runtime.process) {
       throw new Error('Stop the bot profile before deleting it.');
     }
-    await this.db.botProfile.deleteMany({
-      where: { id: state.botProfileId }
+    await this.db.botAccountProfileBinding.deleteMany({
+      where: { id: state.botBindingId }
     });
     const envPath = this.envPathForFile(envFile);
     if (existsSync(envPath)) {
       unlinkSync(envPath);
     }
     this.managed.delete(envFile);
-    this.appendLauncherLog(`[operator-console] Deleted bot profile ${state.botProfileId} (${envFile}).`);
+    this.appendLauncherLog(`[operator-console] Deleted account/profile binding ${state.botBindingId} (${envFile}).`);
     return { envFile, botProfileId: state.botProfileId, deleted: true };
   }
 
@@ -624,30 +620,32 @@ export class OperatorConsoleProfileService {
   private assertUniqueProfileConfig(input: CreateBotProfileInput): void {
     const requestedAuthPath = input.waLocalAuthPath ?? accountLocalAuthPath(input.botAccountId);
     const requestedAppBaseUrl = input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`;
-    const requestedProjectName = composeProjectName(safeFileComponent(input.botProfileId));
+    const requestedBindingId = input.botBindingId ?? input.botProfileId;
+    const requestedProjectName = composeProjectName(safeFileComponent(requestedBindingId));
     for (const envFile of this.listEnvFiles()) {
       const envMap = this.readEnvMap(envFile);
       const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
-      if (metadata.botProfileId === input.botProfileId) {
-        throw new Error(`Bot profile ID ${input.botProfileId} already exists in ${envFile}.`);
+      if (metadata.botBindingId === requestedBindingId) {
+        throw new Error(`Bot binding ID ${requestedBindingId} already exists in ${envFile}.`);
       }
       if (metadata.appPort === input.appPort) {
-        throw new Error(`APP_PORT ${input.appPort} is already used by ${metadata.botProfileId} (${envFile}).`);
+        throw new Error(`APP_PORT ${input.appPort} is already used by ${metadata.botBindingId} (${envFile}).`);
       }
       if (metadata.appBaseUrl === requestedAppBaseUrl) {
-        throw new Error(`APP_BASE_URL ${requestedAppBaseUrl} is already used by ${metadata.botProfileId} (${envFile}).`);
+        throw new Error(`APP_BASE_URL ${requestedAppBaseUrl} is already used by ${metadata.botBindingId} (${envFile}).`);
       }
       const authPath = envMap.WA_LOCAL_AUTH_PATH || accountLocalAuthPath(metadata.botAccountId);
       if (authPath === requestedAuthPath && metadata.botAccountId !== input.botAccountId) {
         throw new Error(`WA_LOCAL_AUTH_PATH ${requestedAuthPath} is already used by bot account ${metadata.botAccountId} (${envFile}).`);
       }
-      if (composeProjectName(metadata.safeProfileId) === requestedProjectName) {
-        throw new Error(`Compose project ${requestedProjectName} is already used by ${metadata.botProfileId} (${envFile}).`);
+      if (composeProjectName(metadata.safeBindingId) === requestedProjectName) {
+        throw new Error(`Compose project ${requestedProjectName} is already used by ${metadata.botBindingId} (${envFile}).`);
       }
     }
   }
 
   private async createNormalizedProfile(input: CreateBotProfileInput): Promise<void> {
+    const botBindingId = input.botBindingId ?? input.botProfileId;
     if (!input.envFile?.startsWith('.env.')) {
       throw new Error('New bot env files must use the .env.<name> format.');
     }
@@ -658,6 +656,7 @@ export class OperatorConsoleProfileService {
     const updates = {
       BOT_ENV_FILE: input.envFile,
       BOT_ACCOUNT_ID: input.botAccountId,
+      BOT_BINDING_ID: botBindingId,
       BOT_PROFILE_ID: input.botProfileId,
       APP_PORT: String(input.appPort),
       APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
@@ -665,9 +664,13 @@ export class OperatorConsoleProfileService {
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? accountLocalAuthPath(input.botAccountId),
       ...settingsToEnvUpdates(input.settings)
     };
-    await this.upsertBotProfileConfig(input.botProfileId, input.botAccountId, {
+    await this.upsertBotProfileConfig(input.botProfileId, input.botAccountId, botBindingId, {
+      BOT_ENV_FILE: input.envFile,
       BOT_ACCOUNT_ID: input.botAccountId,
+      BOT_BINDING_ID: botBindingId,
       BOT_PROFILE_ID: input.botProfileId,
+      APP_PORT: String(input.appPort),
+      APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? accountLocalAuthPath(input.botAccountId),
       ...settingsToEnvUpdates(input.settings),
@@ -683,6 +686,12 @@ export class OperatorConsoleProfileService {
       await this.db.botProfile.update({
         where: { id: input.botProfileId },
         data: { displayName: input.botProfileDisplayName }
+      });
+    }
+    if (input.botBindingDisplayName !== undefined) {
+      await this.db.botAccountProfileBinding.update({
+        where: { id: botBindingId },
+        data: { displayName: input.botBindingDisplayName }
       });
     }
     writeEnvFile(this.envPathForFile(input.envFile), this.readEnvText(DEFAULT_BOT_ENV_FILE), updates, EDITABLE_ENV_KEYS);
@@ -936,7 +945,7 @@ export class OperatorConsoleProfileService {
   private composeCommand(envFile: string, args: string[]): CommandSpec {
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
-    return dockerComposeCommand([...composeEnvFileArgs(envFile, metadata.safeProfileId), ...args]);
+    return dockerComposeCommand([...composeEnvFileArgs(envFile, metadata.safeBindingId), ...args]);
   }
 
   private composeProcessEnv(envFile: string): NodeJS.ProcessEnv {
@@ -959,11 +968,72 @@ export class OperatorConsoleProfileService {
     });
   }
 
-  private async profileNames(botAccountId: string, botProfileId: string): Promise<{
+  private async accountSummaries(profiles: BotProfileState[]): Promise<BotAccountSummary[]> {
+    const accountMap = new Map<string, BotAccountSummary>();
+    for (const profile of profiles) {
+      accountMap.set(profile.botAccountId, {
+        botAccountId: profile.botAccountId,
+        botAccountDisplayName: profile.botAccountDisplayName,
+        botAccountBoundWid: profile.botAccountBoundWid,
+        botAccountFirstSeenAt: profile.botAccountFirstSeenAt,
+        botAccountLastReadyAt: profile.botAccountLastReadyAt
+      });
+    }
+    const botAccount = this.db.botAccount as unknown as {
+      findMany?: (args: {
+        select: { id: true; displayName: true; boundWid: true; firstSeenAt: true; lastReadyAt: true };
+        orderBy: Array<{ displayName: 'asc' } | { id: 'asc' }>;
+      }) => Promise<Array<{
+        id: string;
+        displayName: string | null;
+        boundWid: string | null;
+        firstSeenAt: Date | string | null;
+        lastReadyAt: Date | string | null;
+      }>>;
+    };
+    const rows = await (botAccount.findMany?.({
+      select: { id: true, displayName: true, boundWid: true, firstSeenAt: true, lastReadyAt: true },
+      orderBy: [{ displayName: 'asc' }, { id: 'asc' }]
+    }) ?? Promise.resolve([]));
+    for (const row of rows) {
+      const existing = accountMap.get(row.id);
+      accountMap.set(row.id, {
+        botAccountId: row.id,
+        botAccountDisplayName: row.displayName ?? existing?.botAccountDisplayName ?? null,
+        botAccountBoundWid: row.boundWid ?? existing?.botAccountBoundWid ?? null,
+        botAccountFirstSeenAt: dateString(row.firstSeenAt) ?? existing?.botAccountFirstSeenAt ?? null,
+        botAccountLastReadyAt: latestTimestamp(dateString(row.lastReadyAt), existing?.botAccountLastReadyAt ?? null)
+      });
+    }
+    return [...accountMap.values()].sort((left, right) =>
+      (left.botAccountDisplayName ?? left.botAccountId).localeCompare(right.botAccountDisplayName ?? right.botAccountId)
+    );
+  }
+
+  private async profileTemplateSummaries(): Promise<BotProfileTemplateSummary[]> {
+    const botProfile = this.db.botProfile as unknown as {
+      findMany?: (args: {
+        select: { id: true; displayName: true; _count: { select: { bindings: true } } };
+        orderBy: Array<{ displayName: 'asc' } | { id: 'asc' }>;
+      }) => Promise<Array<{ id: string; displayName: string | null; _count: { bindings: number } }>>;
+    };
+    const rows = await (botProfile.findMany?.({
+      select: { id: true, displayName: true, _count: { select: { bindings: true } } },
+      orderBy: [{ displayName: 'asc' }, { id: 'asc' }]
+    }) ?? Promise.resolve([]));
+    return rows.map((row) => ({
+      botProfileId: row.id,
+      botProfileDisplayName: row.displayName,
+      bindingCount: row._count.bindings
+    }));
+  }
+
+  private async profileNames(botAccountId: string, botBindingId: string, botProfileId: string): Promise<{
     botAccountDisplayName: string | null;
     botAccountBoundWid: string | null;
     botAccountFirstSeenAt: string | null;
     botAccountLastReadyAt: string | null;
+    botBindingDisplayName: string | null;
     botProfileDisplayName: string | null;
   }> {
     const botAccount = this.db.botAccount as unknown as {
@@ -977,15 +1047,20 @@ export class OperatorConsoleProfileService {
     const botProfile = this.db.botProfile as unknown as {
       findUnique?: (args: { where: { id: string }; select: { displayName: true } }) => Promise<{ displayName: string | null } | null>;
     };
-    const [account, profile] = await Promise.all([
+    const binding = this.db.botAccountProfileBinding as unknown as {
+      findUnique?: (args: { where: { id: string }; select: { displayName: true } }) => Promise<{ displayName: string | null } | null>;
+    };
+    const [account, profile, accountProfileBinding] = await Promise.all([
       botAccount.findUnique?.({ where: { id: botAccountId }, select: { displayName: true, boundWid: true, firstSeenAt: true, lastReadyAt: true } }) ?? null,
-      botProfile.findUnique?.({ where: { id: botProfileId }, select: { displayName: true } }) ?? null
+      botProfile.findUnique?.({ where: { id: botProfileId }, select: { displayName: true } }) ?? null,
+      binding.findUnique?.({ where: { id: botBindingId }, select: { displayName: true } }) ?? null
     ]);
     return {
       botAccountDisplayName: account?.displayName ?? null,
       botAccountBoundWid: account?.boundWid ?? null,
       botAccountFirstSeenAt: dateString(account?.firstSeenAt),
       botAccountLastReadyAt: dateString(account?.lastReadyAt),
+      botBindingDisplayName: accountProfileBinding?.displayName ?? null,
       botProfileDisplayName: profile?.displayName ?? null
     };
   }
@@ -1035,6 +1110,7 @@ export class OperatorConsoleProfileService {
         authStrategy,
         owner: 'account',
         botAccountId: metadata.botAccountId,
+        botBindingId: metadata.botBindingId,
         botProfileId: metadata.botProfileId,
         clientId: metadata.botAccountId,
         legacyProfileClientId: metadata.botProfileId,
@@ -1061,6 +1137,7 @@ export class OperatorConsoleProfileService {
       authStrategy,
       owner: 'account',
       botAccountId: metadata.botAccountId,
+      botBindingId: metadata.botBindingId,
       botProfileId: metadata.botProfileId,
       clientId: metadata.botAccountId,
       legacyProfileClientId: metadata.botProfileId,
@@ -1077,7 +1154,12 @@ export class OperatorConsoleProfileService {
     };
   }
 
-  private async upsertBotProfileConfig(botProfileId: string, botAccountId: string, updates: Record<string, unknown>): Promise<void> {
+  private async upsertBotProfileConfig(
+    botProfileId: string,
+    botAccountId: string,
+    botBindingId: string,
+    updates: Record<string, unknown>
+  ): Promise<void> {
     await this.db.botAccount.upsert({
       where: { id: botAccountId },
       create: { id: botAccountId },
@@ -1085,8 +1167,28 @@ export class OperatorConsoleProfileService {
     });
     await this.db.botProfile.upsert({
       where: { id: botProfileId },
-      create: { id: botProfileId, botAccountId },
-      update: { botAccountId }
+      create: { id: botProfileId },
+      update: {}
+    });
+    await this.db.botAccountProfileBinding.upsert({
+      where: { id: botBindingId },
+      create: {
+        id: botBindingId,
+        botAccountId,
+        botProfileId,
+        envFile: String(updates.BOT_ENV_FILE ?? `.env.${safeFileComponent(botBindingId)}`),
+        appPort: Number(updates.APP_PORT ?? 3000),
+        appBaseUrl: String(updates.APP_BASE_URL ?? `http://host.docker.internal:${Number(updates.APP_PORT ?? 3000)}`),
+        localAuthPath: String(updates.WA_LOCAL_AUTH_PATH ?? accountLocalAuthPath(botAccountId))
+      },
+      update: {
+        botAccountId,
+        botProfileId,
+        ...(updates.BOT_ENV_FILE !== undefined ? { envFile: String(updates.BOT_ENV_FILE) } : {}),
+        ...(updates.APP_PORT !== undefined ? { appPort: Number(updates.APP_PORT) } : {}),
+        ...(updates.APP_BASE_URL !== undefined ? { appBaseUrl: String(updates.APP_BASE_URL) } : {}),
+        ...(updates.WA_LOCAL_AUTH_PATH !== undefined ? { localAuthPath: String(updates.WA_LOCAL_AUTH_PATH) } : {})
+      }
     });
     const existing = await this.botProfileConfig(botProfileId);
     const configJson = {
@@ -1133,6 +1235,12 @@ function dateString(value: Date | string | null | undefined): string | null {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
+function latestTimestamp(left: string | null, right: string | null): string | null {
+  if (!left) return right;
+  if (!right) return left;
+  return right > left ? right : left;
+}
+
 function positiveIntegerValue(value: unknown, fallback: number): number {
   const parsed = Number.parseInt(String(value ?? ''), 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
@@ -1149,6 +1257,7 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
   return value.ok === true &&
     (value.runtime === 'whatsapp-web.js' || value.runtime === 'mock') &&
     typeof value.botProfileId === 'string' &&
+    typeof value.botBindingId === 'string' &&
     typeof value.whatsappEnabled === 'boolean' &&
     typeof value.whatsappReady === 'boolean' &&
     ['starting', 'ready', 'disconnected', 'failed', 'mock'].includes(String(value.state)) &&

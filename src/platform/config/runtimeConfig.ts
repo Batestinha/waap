@@ -48,6 +48,7 @@ export const appConfigSchema = z.object({
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
   BOT_ACCOUNT_ID: z.string().optional().default(''),
+  BOT_BINDING_ID: z.string().optional().default(''),
   BOT_PROFILE_ID: z.string().min(1).default('docker-local'),
   WA_AUTH_STRATEGY: z.enum(['local', 'remote']).default('local'),
   WA_LOCAL_AUTH_PATH: z.string().min(1).default('/app/data/wwebjs_auth'),
@@ -85,13 +86,17 @@ export const appConfigSchema = z.object({
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });
 
-export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'BOT_ACCOUNT_ID'> & { BOT_ACCOUNT_ID: string };
+export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'BOT_ACCOUNT_ID' | 'BOT_BINDING_ID'> & {
+  BOT_ACCOUNT_ID: string;
+  BOT_BINDING_ID: string;
+};
 
 export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'NODE_ENV',
   'DATABASE_URL',
   'REDIS_URL',
   'BOT_ACCOUNT_ID',
+  'BOT_BINDING_ID',
   'BOT_PROFILE_ID',
   'APP_HOST',
   'APP_PORT',
@@ -121,7 +126,11 @@ export function parseAppConfigEnv(env: NodeJS.ProcessEnv): AppConfig {
 
 export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   const parsed = appConfigSchema.parse(input);
-  return { ...parsed, BOT_ACCOUNT_ID: parsed.BOT_ACCOUNT_ID || parsed.BOT_PROFILE_ID };
+  return {
+    ...parsed,
+    BOT_ACCOUNT_ID: parsed.BOT_ACCOUNT_ID || parsed.BOT_BINDING_ID,
+    BOT_BINDING_ID: parsed.BOT_BINDING_ID || parsed.BOT_PROFILE_ID
+  };
 }
 
 function selectBootstrapEnv(env: NodeJS.ProcessEnv): Record<string, string> {

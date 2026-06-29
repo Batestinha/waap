@@ -39,8 +39,8 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
         }])
       },
       groupRegistry: {
-        findUnique: vi.fn(async ({ where }: { where: { botProfileId_chatId: { chatId: string } } }) =>
-          where.botProfileId_chatId.chatId === 'team@g.us'
+        findUnique: vi.fn(async ({ where }: { where: { botBindingId_chatId: { chatId: string } } }) =>
+          where.botBindingId_chatId.chatId === 'team@g.us'
             ? {
                 id: 'group-1',
                 chatId: 'team@g.us',
@@ -75,7 +75,7 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
     });
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        botProfileId: 'bot-1',
+        botBindingId: 'bot-1',
         identityId: 'identity-1',
         active: true,
         sourceKind: {
@@ -86,7 +86,7 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
         },
         group: {
           is: {
-            botProfileId: 'bot-1',
+            botBindingId: 'bot-1',
             enrollmentStatus: EnrollmentStatus.ENROLLED
           }
         }

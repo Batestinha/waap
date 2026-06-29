@@ -59,7 +59,7 @@ import {
   parseTrustedPublicKeys,
   type PluginLoadPolicy
 } from './pluginTrust';
-import { resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveBotBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 import type { PluginDatabaseManifest } from '../manifest';
 
 type ScopeConfigEntry = {
@@ -86,6 +86,7 @@ export interface PluginManagerOptions {
   trustedPublicKeysJson?: string | undefined;
   packageSource?: PluginPackageSourceService | undefined;
   botProfileId?: string | undefined;
+  botBindingId?: string | undefined;
   pluginDatabaseDir?: string | undefined;
 }
 
@@ -154,6 +155,7 @@ export class PluginManager {
   private readonly policy: PluginLoadPolicy;
   private readonly packageSource: PluginPackageSourceService;
   private readonly botProfileId: string;
+  private readonly botBindingId: string;
   private readonly pluginDatabaseDir: string;
   private registryIndexes?: PluginRegistryIndex[] | undefined;
 
@@ -170,6 +172,7 @@ export class PluginManager {
       trustedPublicKeys: parseTrustedPublicKeys(options.trustedPublicKeysJson)
     };
     this.botProfileId = resolveBotProfileId(options.botProfileId);
+    this.botBindingId = resolveBotBindingId(options.botBindingId, this.botProfileId);
     this.pluginDatabaseDir = options.pluginDatabaseDir ?? '/app/data/plugin-databases';
     this.packageSource = options.packageSource ?? new PluginPackageSourceService({
       installDir: options.installDir ?? '/app/data/plugin-installations',
@@ -1515,7 +1518,7 @@ export class PluginManager {
     }
 
     const links = await scopeGroups.findMany({
-      where: { scopeId, scope: { botProfileId: this.botProfileId } },
+      where: { scopeId, scope: { botProfileId: this.botProfileId }, group: { botBindingId: this.botBindingId } },
       take: 2,
       orderBy: { id: 'asc' },
       include: {
@@ -1535,8 +1538,8 @@ export class PluginManager {
     }
     const communityGroup = await groupRegistry.findUnique({
       where: {
-        botProfileId_chatId: {
-          botProfileId: this.botProfileId,
+        botBindingId_chatId: {
+          botBindingId: this.botBindingId,
           chatId: linkedParentChatId
         }
       },

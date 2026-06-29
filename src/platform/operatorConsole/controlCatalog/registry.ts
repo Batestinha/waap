@@ -302,8 +302,24 @@ export class ControlCatalogService {
     });
     await this.db.botProfile.upsert({
       where: { id: this.appConfig.BOT_PROFILE_ID },
-      create: { id: this.appConfig.BOT_PROFILE_ID, botAccountId: this.appConfig.BOT_ACCOUNT_ID },
-      update: { botAccountId: this.appConfig.BOT_ACCOUNT_ID }
+      create: { id: this.appConfig.BOT_PROFILE_ID },
+      update: {}
+    });
+    await this.db.botAccountProfileBinding.upsert({
+      where: { id: this.appConfig.BOT_BINDING_ID },
+      create: {
+        id: this.appConfig.BOT_BINDING_ID,
+        botAccountId: this.appConfig.BOT_ACCOUNT_ID,
+        botProfileId: this.appConfig.BOT_PROFILE_ID,
+        envFile: selectedBotEnvFile(process.env),
+        appPort: this.appConfig.APP_PORT,
+        appBaseUrl: this.appConfig.APP_BASE_URL,
+        localAuthPath: this.appConfig.WA_LOCAL_AUTH_PATH
+      },
+      update: {
+        botAccountId: this.appConfig.BOT_ACCOUNT_ID,
+        botProfileId: this.appConfig.BOT_PROFILE_ID
+      }
     });
     const existing = await this.db.botProfileConfig.findUnique({
       where: { botProfileId: this.appConfig.BOT_PROFILE_ID },

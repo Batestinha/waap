@@ -267,7 +267,6 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.botProfiles).toMatchObject([
       {
         id: 'test-bot',
-        botAccountId: 'test-bot',
         firstSeenAt: null,
         lastReadyAt: NOW
       }
@@ -895,6 +894,9 @@ function createBotReadyFixture(input: {
         Object.assign(instance, args.data);
         return instance;
       }
+    },
+    botAccountProfileBinding: {
+      update: async () => ({})
     }
   };
 
@@ -914,6 +916,7 @@ function testConfig(): AppConfig {
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
     REDIS_URL: 'redis://localhost:6379',
     BOT_ACCOUNT_ID: 'test-bot',
+    BOT_BINDING_ID: 'test-bot',
     BOT_PROFILE_ID: 'test-bot',
     WA_AUTH_STRATEGY: 'local',
     WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth',

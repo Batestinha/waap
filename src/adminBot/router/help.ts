@@ -5,7 +5,7 @@ import { KnownAccountService, type KnownAccountClassification, type KnownAccount
 import type { CommandContext, CommandResult, CommandRouter, RegisteredCommand } from './commandRouter';
 import type { TranslateFn } from '../../platform/i18n';
 import type { CommandPrincipal } from './commandMetadata';
-import { resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
+import { resolveBotBindingId, resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
 
 interface HelpVisibility {
   classification: KnownAccountClassification;
@@ -19,6 +19,7 @@ export interface HelpCommandOptions {
   access?: IdentityAccessService | undefined;
   knownAccounts?: KnownAccountService | undefined;
   botProfileId?: string | undefined;
+  botBindingId?: string | undefined;
 }
 
 export function registerHelpCommand(router: CommandRouter, options: HelpCommandOptions = {}): void {
@@ -165,6 +166,7 @@ class HelpCommand {
   private readonly access: IdentityAccessService;
   private readonly knownAccounts: KnownAccountService;
   private readonly botProfileId: string;
+  private readonly botBindingId: string;
 
   constructor(
     private readonly router: CommandRouter,
@@ -172,8 +174,9 @@ class HelpCommand {
   ) {
     this.db = options.db ?? prisma;
     this.botProfileId = resolveBotProfileId(options.botProfileId);
-    this.access = options.access ?? new IdentityAccessService(this.db, this.botProfileId);
-    this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access, undefined, this.botProfileId);
+    this.botBindingId = resolveBotBindingId(options.botBindingId, this.botProfileId);
+    this.access = options.access ?? new IdentityAccessService(this.db, this.botProfileId, this.botBindingId);
+    this.knownAccounts = options.knownAccounts ?? new KnownAccountService(this.db, this.access, undefined, this.botProfileId, this.botBindingId);
   }
 
   async handle(context: CommandContext): Promise<CommandResult> {
@@ -212,8 +215,8 @@ class HelpCommand {
 
     const group = await this.db.groupRegistry.findUnique({
       where: {
-        botProfileId_chatId: {
-          botProfileId: this.botProfileId,
+        botBindingId_chatId: {
+          botBindingId: this.botBindingId,
           chatId: context.message.chatId
         }
       },
@@ -286,7 +289,7 @@ class HelpCommand {
     if (accessPlanes.includes('bot_admin')) {
       principals.add('bot_admin');
     }
-    if (await this.db.botAccount.findFirst({ where: { profiles: { some: { id: this.botProfileId } }, boundWid: { in: aliases } } })) {
+    if (await this.db.botAccount.findFirst({ where: { bindings: { some: { id: this.botBindingId } }, boundWid: { in: aliases } } })) {
       principals.add('bound_owner');
     }
     const identity = await this.db.waIdentity.findFirst({

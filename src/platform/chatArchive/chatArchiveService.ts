@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { ChatContext, DownloadedMedia, JsonValue, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
-import { ensureBotProfile, resolveBotProfileId } from '../tenancy/botProfileTenant';
+import { ensureBotBinding, resolveBotBindingId, resolveBotProfileId } from '../tenancy/botProfileTenant';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 
 export type ChatArchiveSearchMode = 'literal' | 'tokens';
@@ -39,6 +39,7 @@ export interface ChatArchiveMessageOptions {
 
 export interface ChatArchiveServiceOptions {
   mediaStore?: ChatArchiveMediaStore | undefined;
+  botBindingId?: string | undefined;
 }
 
 export type ChatArchiveWriteResult =
@@ -184,6 +185,7 @@ const BULKY_MEDIA_RETENTION_DAYS = 90;
 
 export class ChatArchiveService {
   private readonly mediaStore: ChatArchiveMediaStore;
+  private readonly botBindingId: string;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -191,6 +193,7 @@ export class ChatArchiveService {
     options: ChatArchiveServiceOptions = {}
   ) {
     this.mediaStore = options.mediaStore ?? new LocalChatArchiveMediaStore();
+    this.botBindingId = resolveBotBindingId(options.botBindingId, botProfileId);
   }
 
   async archiveMessageIfEligible(
@@ -313,18 +316,18 @@ export class ChatArchiveService {
     let writtenStorageKey: string | undefined;
     const oldStorageKeys: string[] = [];
 
-    await ensureBotProfile(this.db, this.botProfileId);
+    await ensureBotBinding(this.db, this.botBindingId, undefined, this.botProfileId);
     try {
       if (mediaPlan?.buffer) {
         writtenStorageKey = await this.mediaStore.write({
-          botProfileId: this.botProfileId,
+          botProfileId: this.botBindingId,
           mediaId: mediaPlan.id,
           buffer: mediaPlan.buffer
         });
       }
       const result = await this.db.$transaction(async (tx) => {
       await rememberChat(tx, {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         chatId: message.chatId,
         context,
         timestamp: message.timestamp,
@@ -334,13 +337,13 @@ export class ChatArchiveService {
 
       const waMessage = await tx.waMessage.upsert({
         where: {
-          botProfileId_waMsgId: {
-            botProfileId: this.botProfileId,
+          botBindingId_waMsgId: {
+            botBindingId: this.botBindingId,
             waMsgId: message.id
           }
         },
         create: {
-          botProfileId: this.botProfileId,
+          botBindingId: this.botBindingId,
           waMsgId: message.id,
           chatId: message.chatId,
           authorWid: message.authorWid,
@@ -374,7 +377,7 @@ export class ChatArchiveService {
         where: { waMessageId: waMessage.id },
         create: {
           waMessageId: waMessage.id,
-          botProfileId: this.botProfileId,
+          botBindingId: this.botBindingId,
           chatId: message.chatId,
           authorWid: message.authorWid,
           fromMe: message.fromMe,
@@ -386,7 +389,7 @@ export class ChatArchiveService {
           ...(expiresAt ? { expiresAt } : {})
         },
         update: {
-          botProfileId: this.botProfileId,
+          botBindingId: this.botBindingId,
           chatId: message.chatId,
           authorWid: message.authorWid,
           fromMe: message.fromMe,
@@ -425,7 +428,7 @@ export class ChatArchiveService {
         await tx.waMessageMedia.create({
           data: {
             id: mediaPlan.id,
-            botProfileId: this.botProfileId,
+            botBindingId: this.botBindingId,
             waMessageId: waMessage.id,
             filename: mediaPlan.filename ?? null,
             mimeType: mediaPlan.mimeType ?? null,
@@ -470,7 +473,7 @@ export class ChatArchiveService {
     }
 
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
-      botProfileId: this.botProfileId,
+      botBindingId: this.botBindingId,
       redactedAt: null,
       AND: [
         searchPredicate(query, input.mode ?? 'literal'),
@@ -508,7 +511,7 @@ export class ChatArchiveService {
     }
 
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
-      botProfileId: this.botProfileId,
+      botBindingId: this.botBindingId,
       redactedAt: null,
       AND: [
         expirationPredicate(input),
@@ -539,7 +542,7 @@ export class ChatArchiveService {
   } = {}): Promise<ChatArchiveChatSummary[]> {
     const requestedChatIds = uniqueStrings(input.chatIds ?? []);
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
-      botProfileId: this.botProfileId,
+      botBindingId: this.botBindingId,
       redactedAt: null,
       AND: [
         expirationPredicate(input),
@@ -560,7 +563,7 @@ export class ChatArchiveService {
     }
     const chats = await this.db.waChat.findMany({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         chatId: { in: chatIds }
       },
       include: {
@@ -577,7 +580,7 @@ export class ChatArchiveService {
     const communities = communityChatIds.length > 0
       ? await this.db.groupRegistry.findMany({
         where: {
-          botProfileId: this.botProfileId,
+          botBindingId: this.botBindingId,
           chatId: { in: communityChatIds }
         },
         select: { chatId: true, displayName: true }
@@ -610,7 +613,7 @@ export class ChatArchiveService {
 
   async redactMessageByWaMsgId(waMsgId: string, redactedAt: Date = new Date()): Promise<ChatArchiveRedactResult> {
     const message = await this.db.waMessage.findFirst({
-      where: { botProfileId: this.botProfileId, waMsgId },
+      where: { botBindingId: this.botBindingId, waMsgId },
       select: {
         id: true,
         media: {
@@ -668,7 +671,7 @@ export class ChatArchiveService {
   async pruneExpired(now: Date = new Date(), limit: number = 1000): Promise<number> {
     const expired = await this.db.waMessageSearchDocument.findMany({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         expiresAt: {
           lte: now
         }
@@ -695,7 +698,7 @@ export class ChatArchiveService {
     const row = await this.db.waMessageMedia.findFirst({
       where: {
         id: mediaId,
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         redactedAt: null,
         storageKey: { not: null },
         OR: [
@@ -771,7 +774,7 @@ export class ChatArchiveService {
   private async pruneExpiredMedia(now: Date, limit: number): Promise<number> {
     const expired = await this.db.waMessageMedia.findMany({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         redactedAt: null,
         storageKey: { not: null },
         expiresAt: { lte: now }
@@ -973,6 +976,9 @@ export class ChatArchiveService {
         },
         scope: {
           botProfileId: this.botProfileId
+        },
+        group: {
+          botBindingId: this.botBindingId
         }
       },
       select: {
@@ -992,8 +998,8 @@ export class ChatArchiveService {
 
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
     return {
-      botProfileId_chatId: {
-        botProfileId: this.botProfileId,
+      botBindingId_chatId: {
+        botBindingId: this.botBindingId,
         chatId
       }
     };
@@ -1149,7 +1155,7 @@ interface ArchiveMediaPlan {
 async function rememberChat(
   tx: Prisma.TransactionClient,
   input: {
-    botProfileId: string;
+    botBindingId: string;
     chatId: string;
     context: PrismaChatContext;
     timestamp: Date;
@@ -1159,13 +1165,13 @@ async function rememberChat(
 ): Promise<void> {
   await tx.waChat.upsert({
     where: {
-      botProfileId_chatId: {
-        botProfileId: input.botProfileId,
+      botBindingId_chatId: {
+        botBindingId: input.botBindingId,
         chatId: input.chatId
       }
     },
     create: {
-      botProfileId: input.botProfileId,
+      botBindingId: input.botBindingId,
       chatId: input.chatId,
       context: input.context,
       firstSeenAt: input.timestamp,

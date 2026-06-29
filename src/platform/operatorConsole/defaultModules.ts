@@ -15,12 +15,8 @@ const profileActionBodySchema = z.object({
 
 const profileNamesBodySchema = z.object({
   botAccountDisplayName: z.string().trim().nullable().optional(),
+  botBindingDisplayName: z.string().trim().nullable().optional(),
   botProfileDisplayName: z.string().trim().nullable().optional()
-});
-
-const profileAccountAssignmentBodySchema = z.object({
-  botAccountId: z.string().trim().min(1),
-  botAccountDisplayName: z.string().trim().nullable().optional()
 });
 
 const tailscaleStartOnBootSchema = z.object({
@@ -261,7 +257,7 @@ function waAccountsBotProfilesModule(): OperatorConsoleModule {
   return dataModule({
     id: 'wa-accounts-bot-profiles',
     title: 'Accounts & Profiles',
-    description: 'Manage WhatsApp bot accounts, account-owned sessions, child bot profiles, and per-profile runtime settings.',
+    description: 'Manage WhatsApp bot accounts, account-owned sessions, reusable bot profiles, and account/profile runtime bindings.',
     navOrder: 35,
     apiPath: '/api/v1/profiles',
     renderer: 'waAccountsBotProfiles',
@@ -277,6 +273,10 @@ function waAccountsBotProfilesModule(): OperatorConsoleModule {
     ],
     register(server, deps) {
       server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
+      server.post('/api/v1/profiles/accounts', async (request) => {
+        await deps.profiles.createAccount(request.body);
+        return deps.profiles.launcherState();
+      });
       server.post('/api/v1/profiles', async (request) => {
         await deps.profiles.createProfile(request.body);
         return deps.profiles.launcherState();
@@ -318,13 +318,6 @@ function waAccountsBotProfilesModule(): OperatorConsoleModule {
       server.patch('/api/v1/profiles/:envFile/names', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
         return deps.profiles.saveProfileNames(decodeURIComponent(envFile), profileNamesBodySchema.parse(request.body ?? {}));
-      });
-      server.patch('/api/v1/profiles/:envFile/account', async (request) => {
-        const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.profiles.assignProfileToAccount(
-          decodeURIComponent(envFile),
-          profileAccountAssignmentBodySchema.parse(request.body ?? {})
-        );
       });
       server.get('/api/v1/runtime-bridge', async () => deps.profiles.runtimeBridgeStatus());
       server.get('/api/v1/profiles/:envFile/runtime-bridge', async (request) => {

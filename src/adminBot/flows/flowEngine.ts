@@ -13,6 +13,7 @@ import {
 } from './flowPromptManager';
 import { renderStepPrompt } from './menuRenderer';
 import type { FlowDefinition, FlowInputResolution, FlowState, FlowStep } from './flowTypes';
+import { resolveBotBindingId } from '../../platform/tenancy/botProfileTenant';
 
 export type { FlowPromptLock, FlowPromptObservationResult, FlowPromptPromptInput, FlowPromptPromptResult } from './flowPromptManager';
 
@@ -38,14 +39,17 @@ export class FlowEngine {
   private readonly definitions = new Map<string, FlowDefinition>();
   private readonly promptHandlers = new Map<string, FlowPromptLockHandler[]>();
   private readonly prompts: FlowPromptManager;
+  private readonly botBindingId: string;
 
   constructor(
     private readonly transport: TransportAdapter,
     private readonly db: PrismaClient = prisma,
     audit?: AuditLogger | undefined,
-    queue?: BotJobQueue | undefined
+    queue?: BotJobQueue | undefined,
+    botBindingId?: string | undefined
   ) {
     this.prompts = new FlowPromptManager(db, audit, queue);
+    this.botBindingId = resolveBotBindingId(botBindingId);
   }
 
   register(definition: FlowDefinition): void {
@@ -159,6 +163,7 @@ export class FlowEngine {
     }
 
     const data: Prisma.FlowSessionUncheckedCreateInput = {
+      botBindingId: this.botBindingId,
       flowType: input.definition.flowType,
       chatId: input.conversationChatId ?? input.message.chatId,
       originChatId: input.message.chatId,
@@ -253,6 +258,7 @@ export class FlowEngine {
   private async findActiveSession(message: NormalizedMessage) {
     const session = await this.db.flowSession.findFirst({
       where: {
+        botBindingId: this.botBindingId,
         chatId: message.chatId,
         identityId: message.senderWid,
         status: FlowSessionStatus.ACTIVE

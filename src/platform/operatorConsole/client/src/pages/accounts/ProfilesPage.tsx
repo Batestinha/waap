@@ -11,7 +11,14 @@ import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { ResourceTable } from '../../components/ResourceTable';
 import { StatusTag } from '../../components/StatusTag';
 import { asRecord, stringValue } from '../../components/value';
-import type { BotProfileState, LauncherState, WhatsappConnectionState, WhatsappSessionState } from '../../types';
+import type {
+  BotAccountSummary,
+  BotProfileState,
+  BotProfileTemplateSummary,
+  LauncherState,
+  WhatsappConnectionState,
+  WhatsappSessionState
+} from '../../types';
 import { api, errorMessage } from '../../api/client';
 
 interface BotAccountGroup {
@@ -36,7 +43,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
   return (
     <AsyncBoundary state={state}>
       {(data) => {
-        const accounts = botAccountGroups(data.profiles);
+        const accounts = botAccountGroups(data.profiles, data.accounts ?? []);
         const selectedAccount = accounts.find((account) => account.botAccountId === selectedAccountId) ?? null;
         return (
           <>
@@ -56,6 +63,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
             </Space>
             <CreateProfileDrawer
               open={createOpen}
+              profileTemplates={data.profileTemplates ?? []}
               onClose={() => setCreateOpen(false)}
               onCreated={() => {
                 setCreateOpen(false);
@@ -65,6 +73,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
             <AccountDrawer
               account={selectedAccount}
               accounts={accounts}
+              profileTemplates={data.profileTemplates ?? []}
               open={Boolean(selectedAccount)}
               onClose={() => setSelectedAccountId('')}
               onChanged={state.reload}
@@ -83,6 +92,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
 function AccountDrawer(props: {
   account: BotAccountGroup | null;
   accounts: BotAccountGroup[];
+  profileTemplates: BotProfileTemplateSummary[];
   open: boolean;
   onClose: () => void;
   onChanged: () => void;
@@ -133,8 +143,8 @@ function AccountDrawer(props: {
                     <Descriptions.Item label="Account">{account.botAccountDisplayName ?? account.botAccountId}</Descriptions.Item>
                     <Descriptions.Item label="Bot account ID">{account.botAccountId}</Descriptions.Item>
                     <Descriptions.Item label="Bound WhatsApp WID">{account.boundWid ?? 'Unbound'}</Descriptions.Item>
-                    <Descriptions.Item label="Profiles">{account.profileCount}</Descriptions.Item>
-                    <Descriptions.Item label="Running profiles">{account.runningProfiles}</Descriptions.Item>
+                    <Descriptions.Item label="Profile bindings">{account.profileCount}</Descriptions.Item>
+                    <Descriptions.Item label="Running bindings">{account.runningProfiles}</Descriptions.Item>
                     <Descriptions.Item label="Last ready">{account.lastReadyAt ?? 'Never'}</Descriptions.Item>
                   </Descriptions>
                   <SessionStatusPanel session={selectedProfile?.whatsappSession} />
@@ -154,21 +164,20 @@ function AccountDrawer(props: {
                   onChanged={props.onChanged}
                   runAction={props.runAction}
                 />
-              ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No profiles under this account" />
+              ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No profile binding attached to this account" />
             },
             {
               key: 'profiles',
               label: 'Profiles',
               children: (
                 <Space direction="vertical" size="large" className="full-width">
-                  <Button icon={<Plus size={15} />} onClick={() => setCreateProfileOpen(true)}>Create profile under account</Button>
+                  <Button icon={<Plus size={15} />} onClick={() => setCreateProfileOpen(true)}>Attach profile</Button>
                   <ResourceTable
                     rows={account.profiles}
-                    preferredColumns={['botProfileDisplayName', 'botProfileId', 'envFile', 'appPort', 'appBaseUrl']}
+                    preferredColumns={['botBindingDisplayName', 'botBindingId', 'botProfileDisplayName', 'botProfileId', 'envFile', 'appPort', 'appBaseUrl']}
                     actions={(row) => (
                       <Space size={4}>
                         <Button size="small" onClick={() => setSelectedEnvFile(stringValue(asRecord(row).envFile))}>Select</Button>
-                        <ProfileAccountAssignment profile={row as BotProfileState} accounts={props.accounts} onChanged={props.onChanged} />
                       </Space>
                     )}
                   />
@@ -206,6 +215,7 @@ function AccountDrawer(props: {
       </Drawer>
       <CreateProfileDrawer
         account={account}
+        profileTemplates={props.profileTemplates}
         open={createProfileOpen}
         onClose={() => setCreateProfileOpen(false)}
         onCreated={() => {
@@ -277,19 +287,52 @@ function AccountLinkingPanel(props: {
 
 function CreateProfileDrawer(props: {
   account?: BotAccountGroup | undefined;
+  profileTemplates: BotProfileTemplateSummary[];
   open: boolean;
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
   const { message } = App.useApp();
   const account = props.account;
+  const [profileMode, setProfileMode] = useState<'existing' | 'new'>(props.profileTemplates.length ? 'existing' : 'new');
+  useEffect(() => {
+    if (props.open) {
+      setProfileMode(props.profileTemplates.length ? 'existing' : 'new');
+    }
+  }, [props.open, props.profileTemplates.length]);
+  if (!account) {
+    return (
+      <Drawer title="Create Bot Account" open={props.open} onClose={props.onClose} width={520} destroyOnClose>
+        <Form
+          layout="vertical"
+          initialValues={{ botAccountId: '', botAccountDisplayName: '' }}
+          onFinish={async (values) => {
+            try {
+              await api('/api/v1/profiles/accounts', {
+                method: 'POST',
+                bodyJson: values
+              });
+              message.success('Account created.');
+              props.onCreated();
+            } catch (error) {
+              message.error(errorMessage(error));
+            }
+          }}
+        >
+          <Form.Item name="botAccountId" label="Bot account ID" rules={[{ required: true }]}><Input /></Form.Item>
+          <Form.Item name="botAccountDisplayName" label="Bot account display name"><Input /></Form.Item>
+          <Button type="primary" htmlType="submit">Create account</Button>
+        </Form>
+      </Drawer>
+    );
+  }
   return (
-    <Drawer title={account ? 'Create Bot Profile' : 'Create Bot Account'} open={props.open} onClose={props.onClose} width={600} destroyOnClose>
+    <Drawer title="Attach Profile" open={props.open} onClose={props.onClose} width={640} destroyOnClose>
       <Form
         layout="vertical"
         initialValues={{
-          botAccountId: account?.botAccountId ?? '',
-          botAccountDisplayName: account?.botAccountDisplayName ?? '',
+          botAccountId: account.botAccountId,
+          botAccountDisplayName: account.botAccountDisplayName ?? '',
           appPort: 3200,
           settings: {
             enableWhatsappRuntime: true,
@@ -305,70 +348,60 @@ function CreateProfileDrawer(props: {
               method: 'POST',
               bodyJson: {
                 ...values,
-                ...(account ? {
-                  botAccountId: account.botAccountId,
-                  botAccountDisplayName: account.botAccountDisplayName
-                } : {}),
+                botAccountId: account.botAccountId,
+                botAccountDisplayName: account.botAccountDisplayName,
                 settings: {
                   ...values.settings,
                   waLinkMethod: 'qr'
                 }
               }
             });
-            message.success(account ? 'Profile created.' : 'Account created.');
+            message.success('Profile attached.');
             props.onCreated();
           } catch (error) {
             message.error(errorMessage(error));
           }
         }}
       >
-        <Form.Item name="botAccountId" label="Bot account ID" rules={[{ required: true }]}><Input disabled={Boolean(account)} /></Form.Item>
-        <Form.Item name="botAccountDisplayName" label="Bot account display name"><Input disabled={Boolean(account)} /></Form.Item>
-        <Form.Item name="botProfileId" label="Bot profile ID" rules={[{ required: true }]}><Input /></Form.Item>
-        <Form.Item name="botProfileDisplayName" label="Bot profile display name"><Input /></Form.Item>
+        <Descriptions bordered size="small" column={1}>
+          <Descriptions.Item label="Bot account">{account.botAccountDisplayName ?? account.botAccountId}</Descriptions.Item>
+        </Descriptions>
+        <Tabs
+          activeKey={profileMode}
+          onChange={(key) => setProfileMode(key as 'existing' | 'new')}
+          items={[
+            { key: 'existing', label: 'Existing profile', disabled: props.profileTemplates.length === 0 },
+            { key: 'new', label: 'New profile' }
+          ]}
+        />
+        {profileMode === 'existing' ? (
+          <Form.Item name="botProfileId" label="Bot profile" rules={[{ required: true }]}>
+            <Select
+              showSearch
+              options={props.profileTemplates.map((profile) => ({
+                value: profile.botProfileId,
+                label: `${profile.botProfileDisplayName ?? profile.botProfileId} (${profile.bindingCount} binding${profile.bindingCount === 1 ? '' : 's'})`
+              }))}
+              optionFilterProp="label"
+            />
+          </Form.Item>
+        ) : (
+          <>
+            <Form.Item name="botProfileId" label="Bot profile ID" rules={[{ required: true }]}><Input /></Form.Item>
+            <Form.Item name="botProfileDisplayName" label="Bot profile display name"><Input /></Form.Item>
+          </>
+        )}
+        <Form.Item name="botBindingId" label="Binding ID"><Input /></Form.Item>
+        <Form.Item name="botBindingDisplayName" label="Binding display name"><Input /></Form.Item>
         <Form.Item name="appPort" label="App port" rules={[{ required: true }]}><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
         <Form.Item name={['settings', 'enableWhatsappRuntime']} label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
         <Form.Item name={['settings', 'startOnOperatorConsoleBoot']} label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
         <Form.Item name={['settings', 'waPairingPhoneNumber']} label="Pairing phone number"><Input /></Form.Item>
         <Form.Item name={['settings', 'waPairingCodeIntervalMs']} label="Pairing interval ms"><InputNumber min={1000} className="full-width" /></Form.Item>
         <Form.Item name={['settings', 'waPairingCodeShowNotification']} label="Show pairing notification" valuePropName="checked"><Switch /></Form.Item>
-        <Button type="primary" htmlType="submit">{account ? 'Create profile' : 'Create account'}</Button>
+        <Button type="primary" htmlType="submit">Attach profile</Button>
       </Form>
     </Drawer>
-  );
-}
-
-function ProfileAccountAssignment(props: { profile: BotProfileState; accounts: BotAccountGroup[]; onChanged: () => void }): ReactElement {
-  const { message } = App.useApp();
-  const [accountId, setAccountId] = useState(props.profile.botAccountId);
-  useEffect(() => setAccountId(props.profile.botAccountId), [props.profile.botAccountId]);
-  const save = async (nextAccountId: string) => {
-    const account = props.accounts.find((candidate) => candidate.botAccountId === nextAccountId);
-    try {
-      await api(`/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/account`, {
-        method: 'PATCH',
-        bodyJson: {
-          botAccountId: nextAccountId,
-          botAccountDisplayName: account?.botAccountDisplayName ?? null
-        }
-      });
-      message.success('Profile account assignment saved.');
-      props.onChanged();
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  return (
-    <Select
-      size="small"
-      value={accountId}
-      style={{ minWidth: 180 }}
-      options={props.accounts.map((account) => ({ value: account.botAccountId, label: account.botAccountDisplayName ?? account.botAccountId }))}
-      onChange={(value) => {
-        setAccountId(value);
-        void save(value);
-      }}
-    />
   );
 }
 
@@ -379,6 +412,7 @@ function ProfileIdentityForm(props: { profile: BotProfileState; onChanged: () =>
       layout="vertical"
       initialValues={{
         botAccountDisplayName: props.profile.botAccountDisplayName ?? '',
+        botBindingDisplayName: props.profile.botBindingDisplayName ?? '',
         botProfileDisplayName: props.profile.botProfileDisplayName ?? ''
       }}
       onFinish={async (values) => {
@@ -387,6 +421,7 @@ function ProfileIdentityForm(props: { profile: BotProfileState; onChanged: () =>
             method: 'PATCH',
             bodyJson: {
               botAccountDisplayName: values.botAccountDisplayName || null,
+              botBindingDisplayName: values.botBindingDisplayName || null,
               botProfileDisplayName: values.botProfileDisplayName || null
             }
           });
@@ -398,6 +433,7 @@ function ProfileIdentityForm(props: { profile: BotProfileState; onChanged: () =>
       }}
     >
       <Form.Item name="botAccountDisplayName" label="Bot account display name"><Input /></Form.Item>
+      <Form.Item name="botBindingDisplayName" label="Binding display name"><Input /></Form.Item>
       <Form.Item name="botProfileDisplayName" label="Bot profile display name"><Input /></Form.Item>
       <Button type="primary" htmlType="submit">Save names</Button>
     </Form>
@@ -516,8 +552,22 @@ function QrMatrixCanvas(props: { matrix: string[] }): ReactElement | null {
   return <canvas ref={canvasRef} className="qr-canvas" aria-label="WhatsApp QR code" />;
 }
 
-function botAccountGroups(profiles: BotProfileState[]): BotAccountGroup[] {
+function botAccountGroups(profiles: BotProfileState[], accounts: BotAccountSummary[]): BotAccountGroup[] {
   const groups = new Map<string, BotAccountGroup>();
+  for (const account of accounts) {
+    groups.set(account.botAccountId, {
+      id: account.botAccountId,
+      botAccountId: account.botAccountId,
+      botAccountDisplayName: account.botAccountDisplayName,
+      boundWid: account.botAccountBoundWid,
+      firstSeenAt: account.botAccountFirstSeenAt,
+      lastReadyAt: account.botAccountLastReadyAt,
+      profileCount: 0,
+      runningProfiles: 0,
+      enabledProfiles: 0,
+      profiles: []
+    });
+  }
   for (const profile of profiles) {
     const id = profile.botAccountId || profile.envFile;
     const group = groups.get(id) ?? {
@@ -552,5 +602,5 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
 }
 
 function profileLabel(profile: BotProfileState): string {
-  return [profile.botProfileDisplayName ?? profile.botProfileId, profile.envFile].filter(Boolean).join(' / ');
+  return [profile.botBindingDisplayName ?? profile.botProfileDisplayName ?? profile.botProfileId, profile.envFile].filter(Boolean).join(' / ');
 }

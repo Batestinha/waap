@@ -483,7 +483,8 @@ describe('operator console', () => {
     expect(app).toContain("usePageData<LauncherState>('/api/v1/profiles'");
     expect(app).toContain('/wa-account-connection');
     expect(app).toContain('Create Bot Account');
-    expect(app).toContain('Create Bot Profile');
+    expect(app).toContain('Attach Profile');
+    expect(app).toContain('Existing profile');
     expect(app).toContain('WhatsApp Linking');
     expect(app).toContain('Bot account ID');
     expect(app).toContain("void run('restart')");
@@ -1321,11 +1322,6 @@ describe('operator console', () => {
       restartBot: vi.fn(async () => undefined),
       stopBot: vi.fn(async () => undefined),
       deleteProfile: vi.fn(async (envFile: string) => ({ envFile, botProfileId: 'bot-a', deleted: true })),
-      assignProfileToAccount: vi.fn(async (envFile: string, input: { botAccountId: string }) => ({
-        envFile,
-        botAccountId: input.botAccountId,
-        botProfileId: 'bot-a'
-      })),
       profileState: vi.fn(async (envFile: string) => ({
         envFile,
         bot: { running: false, managed: false }
@@ -1379,12 +1375,7 @@ describe('operator console', () => {
     expect(deleteResponse.statusCode).toBe(200);
     expect(deleteResponse.json()).toEqual({ envFile: '.env.bot-a', botProfileId: 'bot-a', deleted: true });
     expect(profiles.deleteProfile).toHaveBeenCalledWith('.env.bot-a');
-    expect(assignResponse.statusCode).toBe(200);
-    expect(assignResponse.json()).toMatchObject({ envFile: '.env.bot-a', botAccountId: 'account-b' });
-    expect(profiles.assignProfileToAccount).toHaveBeenCalledWith('.env.bot-a', {
-      botAccountId: 'account-b',
-      botAccountDisplayName: 'Support WA'
-    });
+    expect(assignResponse.statusCode).toBe(404);
     expect(operations.executeOperatorConsoleAction).not.toHaveBeenCalled();
   });
 
@@ -1447,7 +1438,7 @@ describe('operator console', () => {
     const fetchMock = vi.fn(async (url: URL) => {
       const urlText = String(url);
       const payload = urlText.includes('/internal/runtime/status')
-        ? { ok: true, botAccountId: 'docker-local', botProfileId: 'docker-local' }
+        ? { ok: true, botAccountId: 'docker-local', botBindingId: 'docker-local', botProfileId: 'docker-local' }
         : urlText.includes('/internal/admin/actions/group.attach')
           ? {
               ok: true,
@@ -1475,6 +1466,7 @@ describe('operator console', () => {
     };
     const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
       BOT_ACCOUNT_ID: 'docker-local',
+      BOT_BINDING_ID: 'docker-local',
       BOT_PROFILE_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
@@ -1519,7 +1511,7 @@ describe('operator console', () => {
   it('routes runtime actions to the selected bot profile bridge', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
-        ? { ok: true, botAccountId: 'account-a', botProfileId: 'bot-a' }
+        ? { ok: true, botAccountId: 'account-a', botBindingId: 'binding-a', botProfileId: 'bot-a' }
         : { ok: true, actionId: 'whatsapp.pairing.request', result: { requested: true } }
     ), {
       status: 200,
@@ -1536,6 +1528,7 @@ describe('operator console', () => {
     };
     const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
       BOT_ACCOUNT_ID: 'docker-local',
+      BOT_BINDING_ID: 'docker-local',
       BOT_PROFILE_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
@@ -1543,6 +1536,7 @@ describe('operator console', () => {
       runtimeBridgeTarget: (envFile) => ({
         envFile,
         botAccountId: 'account-a',
+        botBindingId: 'binding-a',
         botProfileId: 'bot-a',
         appBaseUrl: 'http://host.docker.internal:3210',
         token: 'bot-a-token'
@@ -1685,6 +1679,8 @@ function migratedLanguageDb(input: {
 
 function appConfig(input: { BOT_PROFILE_ID: string; PLUGIN_DATABASE_DIR?: string | undefined }) {
   return {
+    BOT_ACCOUNT_ID: input.BOT_PROFILE_ID,
+    BOT_BINDING_ID: input.BOT_PROFILE_ID,
     BOT_PROFILE_ID: input.BOT_PROFILE_ID,
     PLUGIN_DATABASE_DIR: input.PLUGIN_DATABASE_DIR ?? makeTempDir(),
     APP_BASE_URL: 'http://localhost:3000',

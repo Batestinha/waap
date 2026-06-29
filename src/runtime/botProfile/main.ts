@@ -79,13 +79,14 @@ async function main(): Promise<void> {
   const queue = createJobQueue(config);
   const startupRecovery = await recoverStartupJobs(queue);
   logger.info(startupRecovery, 'Startup job recovery completed');
-  const outbox = new OutboxService();
+  const outbox = new OutboxService(prisma, new PrismaAuditLogger(prisma), config.BOT_BINDING_ID);
   const i18n = new I18nService({ db: prisma, botProfileId: config.BOT_PROFILE_ID });
   const runtimeConfig = new RuntimeConfigService(prisma, config.BOT_PROFILE_ID);
   const chatArchive = new ChatArchiveService(prisma, config.BOT_PROFILE_ID, {
-    mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR)
+    mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
+    botBindingId: config.BOT_BINDING_ID
   });
-  const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.BOT_PROFILE_ID);
+  const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
   await i18n.loadInstalledLanguagePacks();
   const pluginRuntime = await new PluginRuntimeLoader({
@@ -98,15 +99,16 @@ async function main(): Promise<void> {
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
-  const router = new CommandRouter(new CommandGuard(prisma, config.BOT_PROFILE_ID), new PrismaAuditLogger(), true, i18n);
+  const router = new CommandRouter(new CommandGuard(prisma, config.BOT_PROFILE_ID, config.BOT_BINDING_ID), new PrismaAuditLogger(), true, i18n);
   const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n);
-  const subownerManager = new SubownerManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID);
-  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID);
-  const accountManager = new AccountManager(prisma, config.BOT_PROFILE_ID);
-  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID);
+  const subownerManager = new SubownerManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+  const accountManager = new AccountManager(prisma, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+  const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
   const pluginCommunityOperations = createPluginCommunityOperations({
     db: prisma,
     botProfileId: config.BOT_PROFILE_ID,
+    botBindingId: config.BOT_BINDING_ID,
     config,
     runtimeConfig,
     groups: groupManager,
@@ -120,7 +122,7 @@ async function main(): Promise<void> {
     prisma,
     loadedPluginManifests,
     new PrismaAuditLogger(prisma),
-    pluginManagerOptionsFromConfig(config)
+    { ...pluginManagerOptionsFromConfig(config), botBindingId: config.BOT_BINDING_ID }
   );
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
   const doasPublishPoll = (input: Parameters<typeof publishDoasPoll>[1]) =>
@@ -137,8 +139,8 @@ async function main(): Promise<void> {
     outbox
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
-  const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID);
-  const identityAccess = new IdentityAccessService(prisma, config.BOT_PROFILE_ID);
+  const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+  const identityAccess = new IdentityAccessService(prisma, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
   const actorInScope = async (input: {
     actorWid: string;
     scopeId: string;
@@ -183,9 +185,9 @@ async function main(): Promise<void> {
         .catch((): Record<string, number> => ({})),
       prisma.outboxMessage.groupBy({ by: ['status'], _count: { _all: true } }),
       runtimeConfig.chatArchivePolicy(config),
-      prisma.waMessageSearchDocument.count({ where: { botProfileId: config.BOT_PROFILE_ID, redactedAt: null } }),
+      prisma.waMessageSearchDocument.count({ where: { botBindingId: config.BOT_BINDING_ID, redactedAt: null } }),
       prisma.scope.count({ where: { botProfileId: config.BOT_PROFILE_ID } }),
-      prisma.groupRegistry.count({ where: { botProfileId: config.BOT_PROFILE_ID } }),
+      prisma.groupRegistry.count({ where: { botBindingId: config.BOT_BINDING_ID } }),
       prisma.pluginInstance.count({ where: { enabled: true, scope: { botProfileId: config.BOT_PROFILE_ID } } })
     ]);
     const outboxSummary = outboxCounts
@@ -201,7 +203,7 @@ async function main(): Promise<void> {
       ]
     };
   };
-  const flowEngine = new FlowEngine(transport, undefined, undefined, queue);
+  const flowEngine = new FlowEngine(transport, prisma, undefined, queue, config.BOT_BINDING_ID);
   const executeCommand = async (input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult> => {
     const command = parseCommand(input.body);
     if (!command) {
@@ -268,13 +270,14 @@ async function main(): Promise<void> {
     explainPermission: (input) => pluginPolicy.explain(input)
   });
   const identityResolver = new IdentityResolver();
-  const knownAccounts = new KnownAccountService();
-  const messageLedger = new MessageLedger(prisma, config.BOT_PROFILE_ID);
-  const pluginPolicy = new PolicyEngine(prisma, config.BOT_PROFILE_ID);
+  const knownAccounts = new KnownAccountService(prisma, undefined, undefined, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+  const messageLedger = new MessageLedger(prisma, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+  const pluginPolicy = new PolicyEngine(prisma, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
   let currentBotWid: string | undefined;
   const runtimeStatus: RuntimeStatus = {
     runtime: config.ENABLE_WHATSAPP_RUNTIME ? 'whatsapp-web.js' : 'mock',
     botAccountId: config.BOT_ACCOUNT_ID,
+    botBindingId: config.BOT_BINDING_ID,
     botProfileId: config.BOT_PROFILE_ID,
     whatsappEnabled: config.ENABLE_WHATSAPP_RUNTIME,
     whatsappReady: !config.ENABLE_WHATSAPP_RUNTIME,

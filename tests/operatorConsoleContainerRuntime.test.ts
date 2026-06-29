@@ -253,7 +253,7 @@ describe('operator console container runtime catalog', () => {
     });
 
     expect(existsSync(envPath)).toBe(false);
-    expect(db.state.deletedBotProfileIds).toEqual(['bot-a']);
+    expect(db.state.deletedBotBindingIds).toEqual(['bot-a']);
     await expect(profiles.launcherState()).resolves.toMatchObject({
       profiles: [expect.objectContaining({ envFile: '.env' })]
     });
@@ -267,34 +267,22 @@ describe('operator console container runtime catalog', () => {
     await expect(profiles.deleteProfile('.env')).rejects.toThrow('default .env bot profile cannot be deleted');
   });
 
-  it('moves stopped bot profiles between bot accounts', async () => {
-    const repoRoot = makeTempDir();
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_ACCOUNT_ID=docker-local\nBOT_PROFILE_ID=docker-local\nAPP_PORT=3000\n', 'utf8');
-    writeFileSync(path.join(repoRoot, '.env.bot-a'), 'BOT_ACCOUNT_ID=account-a\nBOT_PROFILE_ID=bot-a\nAPP_PORT=3210\n', 'utf8');
-    const config = loadOperatorConsoleConfig({
-      repoRoot,
-      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
-    });
+  it('creates empty bot accounts without creating a profile binding', async () => {
     const db = fakeDb();
-    const profiles = new OperatorConsoleProfileService(config, {
-      db: db as never,
-      healthResponding: async () => false
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      db
     });
 
-    await expect(profiles.assignProfileToAccount('.env.bot-a', {
+    await expect(profiles.createAccount({
       botAccountId: 'account-b',
       botAccountDisplayName: 'Support WA'
-    })).resolves.toMatchObject({
-      envFile: '.env.bot-a',
-      botAccountId: 'account-b',
-      botProfileId: 'bot-a'
-    });
+    })).resolves.toBeUndefined();
 
-    expect(readFileSync(path.join(repoRoot, '.env.bot-a'), 'utf8')).toContain('BOT_ACCOUNT_ID=account-b');
-    expect(db.state.botProfileConfig?.configJson).toMatchObject({
-      BOT_ACCOUNT_ID: 'account-b',
-      BOT_PROFILE_ID: 'bot-a'
-    });
+    expect(db.state.botAccounts).toEqual([
+      { id: 'account-b', displayName: 'Support WA' }
+    ]);
+    expect(db.state.botProfileBindings).toEqual([]);
   });
 
   it('rejects duplicate instance ports, base URLs, auth paths, and Compose projects', async () => {
@@ -352,6 +340,7 @@ describe('operator console container runtime catalog', () => {
 
     await expect(profiles.createProfile({
       botProfileId: 'bot a',
+      botBindingId: 'bot/a',
       envFile: '.env.bot-space',
       appPort: 3230,
       waLocalAuthPath: '/app/data/wwebjs_auth/bot-space',
@@ -395,6 +384,7 @@ function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {
 
 function fixtureInstances(input: {
   envText: string;
+  db?: ReturnType<typeof fakeDb> | undefined;
   healthResponding?: ((input: { host?: string | undefined; port: number }) => Promise<boolean>) | undefined;
 }) {
   const repoRoot = makeTempDir();
@@ -405,7 +395,7 @@ function fixtureInstances(input: {
   });
   return {
     profiles: new OperatorConsoleProfileService(config, {
-      db: fakeDb() as never,
+      db: (input.db ?? fakeDb()) as never,
       ...(input.healthResponding ? { healthResponding: input.healthResponding as never } : {})
     })
   };
@@ -427,7 +417,9 @@ function fakeDb(seed: {
     botProfileConfig: typeof seed.botProfileConfig;
     runtimeSetting: typeof seed.runtimeSetting;
     botSetting?: { valueJson: unknown; updatedAt: Date } | undefined;
-    deletedBotProfileIds: string[];
+    botAccounts: Array<{ id: string; displayName: string | null }>;
+    botProfileBindings: Array<{ id: string; botAccountId: string; botProfileId: string }>;
+    deletedBotBindingIds: string[];
     scopes: Array<{ id: string; botProfileId: string | null }>;
     pluginInstances: Array<{
       pluginId: string;
@@ -439,21 +431,67 @@ function fakeDb(seed: {
   } = {
     botProfileConfig: seed.botProfileConfig ?? null,
     runtimeSetting: seed.runtimeSetting ?? null,
-    deletedBotProfileIds: [],
+    botAccounts: [],
+    botProfileBindings: [],
+    deletedBotBindingIds: [],
     scopes: seed.scopes ?? [],
     pluginInstances: seed.pluginInstances ?? []
   };
   return {
     state,
     botAccount: {
-      upsert: async () => ({})
+      upsert: async (input: {
+        where: { id: string };
+        create: { id: string; displayName?: string | null };
+        update: { displayName?: string | null };
+      }) => {
+        const existing = state.botAccounts.find((account) => account.id === input.where.id);
+        if (existing) {
+          if (Object.hasOwn(input.update, 'displayName')) {
+            existing.displayName = input.update.displayName ?? null;
+          }
+          return existing;
+        }
+        const created = { id: input.create.id, displayName: input.create.displayName ?? null };
+        state.botAccounts.push(created);
+        return created;
+      },
+      findMany: async () => state.botAccounts.map((account) => ({
+        id: account.id,
+        displayName: account.displayName,
+        boundWid: null,
+        firstSeenAt: null,
+        lastReadyAt: null
+      }))
     },
     botProfile: {
       upsert: async () => ({}),
+      findMany: async () => []
+    },
+    botAccountProfileBinding: {
+      upsert: async (input: {
+        where: { id: string };
+        create: { id: string; botAccountId: string; botProfileId: string };
+        update: { botAccountId?: string; botProfileId?: string };
+      }) => {
+        const existing = state.botProfileBindings.find((binding) => binding.id === input.where.id);
+        if (existing) {
+          Object.assign(existing, input.update);
+          return existing;
+        }
+        const created = {
+          id: input.create.id,
+          botAccountId: input.create.botAccountId,
+          botProfileId: input.create.botProfileId
+        };
+        state.botProfileBindings.push(created);
+        return created;
+      },
       deleteMany: async (input: { where: { id: string } }) => {
-        state.deletedBotProfileIds.push(input.where.id);
+        state.deletedBotBindingIds.push(input.where.id);
         return { count: 0 };
-      }
+      },
+      findUnique: async () => null
     },
     botProfileConfig: {
       findUnique: async () => state.botProfileConfig,

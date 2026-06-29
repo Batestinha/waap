@@ -305,10 +305,11 @@ export const builtinControls: ControlDescriptor[] = [
   botSetting({ key: 'operatorConsole.startOnBoot', label: 'Start on boot', description: 'Enable the Compose wrapper boot service on supported hosts.', order: 30, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true, domain: 'bootstrap', section: 'Operator Console Recovery' }),
 
   internalBootstrapEnv({ key: 'BOT_ACCOUNT_ID', reason: 'Bot account identity is managed through the account/profile lifecycle UI, not generic bootstrap editing.', order: 900 }),
-  internalBootstrapEnv({ key: 'BOT_PROFILE_ID', reason: 'Bot profile identity is managed through the account/profile lifecycle UI, not generic bootstrap editing.', order: 910, defaultValue: 'docker-local' }),
-  internalBootstrapEnv({ key: 'APP_HOST', reason: 'Internal runtime HTTP bind address used by container wiring.', order: 920, defaultValue: '0.0.0.0' }),
-  internalBootstrapEnv({ key: 'APP_PORT', reason: 'Internal runtime HTTP port used by container wiring.', order: 930, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, defaultValue: 3000 }),
-  internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 940, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
+  internalBootstrapEnv({ key: 'BOT_BINDING_ID', reason: 'Account/profile runtime binding identity is managed through the account/profile lifecycle UI, not generic bootstrap editing.', order: 910 }),
+  internalBootstrapEnv({ key: 'BOT_PROFILE_ID', reason: 'Reusable bot profile identity is managed through the account/profile lifecycle UI, not generic bootstrap editing.', order: 920, defaultValue: 'docker-local' }),
+  internalBootstrapEnv({ key: 'APP_HOST', reason: 'Internal runtime HTTP bind address used by container wiring.', order: 930, defaultValue: '0.0.0.0' }),
+  internalBootstrapEnv({ key: 'APP_PORT', reason: 'Internal runtime HTTP port used by container wiring.', order: 940, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, defaultValue: 3000 }),
+  internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 950, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
   internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
   internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
   internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Bootstrap default for chatArchive.policy retention; normal edits use RuntimeSetting.', 1010)

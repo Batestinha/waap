@@ -149,58 +149,77 @@ enum ConfigRestartRequirement {
 }
 
 model BotAccount {
-  id          String        @id
+  id          String                     @id
   displayName String?
-  boundWid    String?       @unique
-  createdAt   DateTime      @default(now())
+  boundWid    String?                    @unique
+  createdAt   DateTime                   @default(now())
   firstSeenAt DateTime?
   lastReadyAt DateTime?
-  profiles    BotProfile[]
+  bindings    BotAccountProfileBinding[]
 }
 
 model BotProfile {
-  id          String    @id
-  botAccountId String
-  displayName String?
-  createdAt   DateTime  @default(now())
-  firstSeenAt DateTime?
-  lastReadyAt DateTime?
-  botAccount  BotAccount @relation(fields: [botAccountId], references: [id], onDelete: Cascade)
-  config      BotProfileConfig?
-  runtimeSettings RuntimeSetting[]
-  scopes      Scope[]
-  groups      GroupRegistry[]
-  ownerOtpSessions OwnerOtpSession[]
-  ownerOnboardingBlocks OwnerOnboardingBlock[]
-  subowners   Subowner[]
-  accessRecords IdentityAccessRecord[]
-  pluginIdentityConfigs PluginIdentityConfig[]
-  pluginQuotaUsages PluginQuotaUsage[]
+  id                        String                     @id
+  displayName               String?
+  createdAt                 DateTime                   @default(now())
+  firstSeenAt               DateTime?
+  lastReadyAt               DateTime?
+  config                    BotProfileConfig?
+  runtimeSettings           RuntimeSetting[]
+  scopes                    Scope[]
+  ownerOtpSessions          OwnerOtpSession[]
+  ownerOnboardingBlocks     OwnerOnboardingBlock[]
+  subowners                 Subowner[]
+  pluginIdentityConfigs     PluginIdentityConfig[]
   languagePackInstallations LanguagePackInstallation[]
-  localePreferences LocalePreference[]
-  waMessages WaMessage[]
-  waMessageMedia WaMessageMedia[]
-  waChats WaChat[]
+  localePreferences         LocalePreference[]
+  bindings                  BotAccountProfileBinding[]
+}
+
+model BotAccountProfileBinding {
+  id                String                 @id
+  botAccountId      String
+  botProfileId      String
+  displayName       String?
+  envFile           String?                @unique
+  appPort           Int?
+  appBaseUrl        String?
+  localAuthPath     String?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  firstReadyAt      DateTime?
+  lastReadyAt       DateTime?
+  botAccount        BotAccount             @relation(fields: [botAccountId], references: [id], onDelete: Cascade)
+  botProfile        BotProfile             @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  groups            GroupRegistry[]
+  accessRecords     IdentityAccessRecord[]
+  pluginQuotaUsages PluginQuotaUsage[]
+  waMessages        WaMessage[]
+  waMessageMedia    WaMessageMedia[]
+  waChats           WaChat[]
+  flowSessions      FlowSession[]
 
   @@index([botAccountId])
+  @@index([botProfileId])
+  @@index([updatedAt])
 }
 
 model BotProfileConfig {
   id                 String                   @id @default(cuid())
-  botProfileId      String                   @unique
+  botProfileId       String                   @unique
   configJson         Json
   restartRequirement ConfigRestartRequirement @default(BOT_PROFILE_RESTART)
   importedFromEnvAt  DateTime?
   createdAt          DateTime                 @default(now())
   updatedAt          DateTime                 @updatedAt
-  botProfile        BotProfile              @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  botProfile         BotProfile               @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
 
   @@index([updatedAt])
 }
 
 model RuntimeSetting {
   id                 String                   @id @default(cuid())
-  botProfileId      String?
+  botProfileId       String?
   key                String
   valueJson          Json
   restartRequirement ConfigRestartRequirement @default(NO_RESTART)
@@ -208,7 +227,7 @@ model RuntimeSetting {
   importedFromEnvAt  DateTime?
   createdAt          DateTime                 @default(now())
   updatedAt          DateTime                 @updatedAt
-  botProfile        BotProfile?             @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  botProfile         BotProfile?              @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
 
   @@unique([botProfileId, key])
   @@index([key])
@@ -224,27 +243,27 @@ model BotSetting {
 }
 
 model WaIdentity {
-  id                       String               @id @default(cuid())
-  wid                      String               @unique
-  displayName              String?
-  firstSeenAt              DateTime             @default(now())
-  lastSeenAt               DateTime             @default(now())
-  aliases                  WaIdentityAlias[]
-  subowners                Subowner[]
-  subownersGranted         Subowner[]           @relation("SubownerGrantedBy")
-  otpTokensCreated         OtpToken[]           @relation("OtpCreatedBy")
-  otpTokensClaimed         OtpToken[]           @relation("OtpClaimedBy")
-  ownerOtpSessions         OwnerOtpSession[]
-  ownerOnboardingBlocks    OwnerOnboardingBlock[] @relation("OwnerOnboardingBlocked")
+  id                          String                 @id @default(cuid())
+  wid                         String                 @unique
+  displayName                 String?
+  firstSeenAt                 DateTime               @default(now())
+  lastSeenAt                  DateTime               @default(now())
+  aliases                     WaIdentityAlias[]
+  subowners                   Subowner[]
+  subownersGranted            Subowner[]             @relation("SubownerGrantedBy")
+  otpTokensCreated            OtpToken[]             @relation("OtpCreatedBy")
+  otpTokensClaimed            OtpToken[]             @relation("OtpClaimedBy")
+  ownerOtpSessions            OwnerOtpSession[]
+  ownerOnboardingBlocks       OwnerOnboardingBlock[] @relation("OwnerOnboardingBlocked")
   ownerOnboardingBlocksIssued OwnerOnboardingBlock[] @relation("OwnerOnboardingBlockedBy")
-  scopesCreated            Scope[]              @relation("ScopeCreatedBy")
-  roleAssignments          RoleAssignment[]     @relation("RoleAssignedTo")
-  roleAssignmentsGranted   RoleAssignment[]     @relation("RoleGrantedBy")
-  permissionOverrides      PermissionOverride[]
-  pluginIdentityConfigs    PluginIdentityConfig[]
-  pluginQuotaUsages        PluginQuotaUsage[]
-  auditLogs                AuditLog[]           @relation("AuditActor")
-  accessRecords            IdentityAccessRecord[]
+  scopesCreated               Scope[]                @relation("ScopeCreatedBy")
+  roleAssignments             RoleAssignment[]       @relation("RoleAssignedTo")
+  roleAssignmentsGranted      RoleAssignment[]       @relation("RoleGrantedBy")
+  permissionOverrides         PermissionOverride[]
+  pluginIdentityConfigs       PluginIdentityConfig[]
+  pluginQuotaUsages           PluginQuotaUsage[]
+  auditLogs                   AuditLog[]             @relation("AuditActor")
+  accessRecords               IdentityAccessRecord[]
 
   @@index([lastSeenAt])
 }
@@ -278,20 +297,20 @@ model WaContactSnapshot {
 }
 
 model OwnerOtpSession {
-  id                  String                @id @default(cuid())
-  botProfileId       String
+  id                  String                 @id @default(cuid())
+  botProfileId        String
   requesterIdentityId String
-  status              OwnerOtpSessionStatus @default(ACTIVE)
+  status              OwnerOtpSessionStatus  @default(ACTIVE)
   purpose             OtpPurpose
   otpHash             String?
-  attempts            Int                   @default(0)
-  maxAttempts         Int                   @default(3)
+  attempts            Int                    @default(0)
+  maxAttempts         Int                    @default(3)
   expiresAt           DateTime
   acceptedAt          DateTime?
   completedAt         DateTime?
-  createdAt           DateTime              @default(now())
-  botProfile         BotProfile           @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  requester           WaIdentity            @relation(fields: [requesterIdentityId], references: [id], onDelete: Cascade)
+  createdAt           DateTime               @default(now())
+  botProfile          BotProfile             @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  requester           WaIdentity             @relation(fields: [requesterIdentityId], references: [id], onDelete: Cascade)
   onboardingBlocks    OwnerOnboardingBlock[]
 
   @@index([botProfileId])
@@ -303,7 +322,7 @@ model OwnerOtpSession {
 
 model OwnerOnboardingBlock {
   id                  String           @id @default(cuid())
-  botProfileId       String
+  botProfileId        String
   identityId          String
   blockedByIdentityId String?
   sessionId           String?
@@ -311,7 +330,7 @@ model OwnerOnboardingBlock {
   active              Boolean          @default(true)
   createdAt           DateTime         @default(now())
   updatedAt           DateTime         @updatedAt
-  botProfile         BotProfile      @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  botProfile          BotProfile       @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
   identity            WaIdentity       @relation("OwnerOnboardingBlocked", fields: [identityId], references: [id], onDelete: Cascade)
   blockedBy           WaIdentity?      @relation("OwnerOnboardingBlockedBy", fields: [blockedByIdentityId], references: [id], onDelete: SetNull)
   session             OwnerOtpSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
@@ -325,13 +344,13 @@ model OwnerOnboardingBlock {
 
 model Subowner {
   id                  String         @id @default(cuid())
-  botProfileId       String
+  botProfileId        String
   identityId          String
   grantedByIdentityId String?
   status              SubownerStatus @default(ACTIVE)
   createdAt           DateTime       @default(now())
   revokedAt           DateTime?
-  botProfile         BotProfile    @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  botProfile          BotProfile     @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
   identity            WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
   grantedBy           WaIdentity?    @relation("SubownerGrantedBy", fields: [grantedByIdentityId], references: [id], onDelete: SetNull)
 
@@ -361,17 +380,17 @@ model OtpToken {
 }
 
 model Scope {
-  id                  String            @id @default(cuid())
-  botProfileId       String
-  parentScopeId       String?
-  kind                ScopeKind
-  name                String
-  createdByIdentityId String?
-  createdAt           DateTime          @default(now())
-  botProfile         BotProfile       @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  parent              Scope?            @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
-  children            Scope[]           @relation("ScopeTree")
-  createdBy           WaIdentity?       @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
+  id                    String                       @id @default(cuid())
+  botProfileId          String
+  parentScopeId         String?
+  kind                  ScopeKind
+  name                  String
+  createdByIdentityId   String?
+  createdAt             DateTime                     @default(now())
+  botProfile            BotProfile                   @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  parent                Scope?                       @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
+  children              Scope[]                      @relation("ScopeTree")
+  createdBy             WaIdentity?                  @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
   groups                ScopeGroup[]
   pluginInstances       PluginInstance[]
   pluginIdentityConfigs PluginIdentityConfig[]
@@ -391,30 +410,30 @@ model Scope {
 }
 
 model GroupRegistry {
-  id                    String                    @id @default(cuid())
-  botProfileId         String
+  id                    String                      @id @default(cuid())
+  botBindingId          String
   chatId                String
   displayName           String
-  enrollmentStatus      EnrollmentStatus          @default(DISCOVERED)
-  managementMode        ManagementMode            @default(OBSERVE)
+  enrollmentStatus      EnrollmentStatus            @default(DISCOVERED)
+  managementMode        ManagementMode              @default(OBSERVE)
   participantsSyncedAt  DateTime?
   participantSyncStatus String?
   participantSyncError  String?
-  createdAt             DateTime                  @default(now())
-  updatedAt             DateTime                  @updatedAt
-  botProfile           BotProfile               @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @updatedAt
+  binding               BotAccountProfileBinding    @relation(fields: [botBindingId], references: [id], onDelete: Cascade)
   scopes                ScopeGroup[]
   communityMetadata     GroupCommunityMetadata?
-  communityPolicy        CommunityInheritancePolicy?
+  communityPolicy       CommunityInheritancePolicy?
   capabilitySnapshots   GroupCapabilitySnapshot[]
   chatArchive           WaChat?
   auditLogs             AuditLog[]
   accessRecords         IdentityAccessRecord[]
 
-  @@unique([botProfileId, chatId])
-  @@index([botProfileId])
-  @@index([botProfileId, enrollmentStatus])
-  @@index([botProfileId, managementMode])
+  @@unique([botBindingId, chatId])
+  @@index([botBindingId])
+  @@index([botBindingId, enrollmentStatus])
+  @@index([botBindingId, managementMode])
   @@index([enrollmentStatus])
   @@index([managementMode])
 }
@@ -451,27 +470,27 @@ model CommunityInheritancePolicy {
 }
 
 model IdentityAccessRecord {
-  id          String                @id @default(cuid())
-  botProfileId String
-  identityId  String
-  plane       KnownAccessPlane
-  sourceKind  KnownAccessSourceKind
-  sourceId    String?
-  scopeId     String?
-  groupId     String?
-  active      Boolean               @default(true)
-  firstSeenAt DateTime              @default(now())
-  lastSeenAt  DateTime              @default(now())
-  botProfile BotProfile           @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  identity    WaIdentity            @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope       Scope?                @relation(fields: [scopeId], references: [id], onDelete: SetNull)
-  group       GroupRegistry?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  id           String                   @id @default(cuid())
+  botBindingId String
+  identityId   String
+  plane        KnownAccessPlane
+  sourceKind   KnownAccessSourceKind
+  sourceId     String?
+  scopeId      String?
+  groupId      String?
+  active       Boolean                  @default(true)
+  firstSeenAt  DateTime                 @default(now())
+  lastSeenAt   DateTime                 @default(now())
+  binding      BotAccountProfileBinding @relation(fields: [botBindingId], references: [id], onDelete: Cascade)
+  identity     WaIdentity               @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  scope        Scope?                   @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  group        GroupRegistry?           @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
-  @@index([botProfileId])
-  @@index([botProfileId, identityId, plane, active])
-  @@index([botProfileId, scopeId, plane, active])
-  @@index([botProfileId, groupId, plane, active])
-  @@index([botProfileId, sourceKind, active])
+  @@index([botBindingId])
+  @@index([botBindingId, identityId, plane, active])
+  @@index([botBindingId, scopeId, plane, active])
+  @@index([botBindingId, groupId, plane, active])
+  @@index([botBindingId, sourceKind, active])
   @@index([identityId, plane, active])
   @@index([scopeId, plane, active])
   @@index([groupId, plane, active])
@@ -490,28 +509,28 @@ model ScopeGroup {
 }
 
 model GroupCapabilitySnapshot {
-  id                  String        @id @default(cuid())
-  groupId             String
-  botIsMember         Boolean       @default(false)
-  botIsAdmin          Boolean       @default(false)
-  canSend             Boolean       @default(false)
-  canChangeInfo       Boolean       @default(false)
-  canAddMembers       Boolean       @default(false)
-  canRemoveMembers    Boolean       @default(false)
-  canPromoteDemote    Boolean       @default(false)
-  canDeleteMessages   Boolean       @default(false)
-  canApproveMembers   Boolean       @default(false)
-  canManageInvite     Boolean       @default(false)
-  canSetSubject       Boolean       @default(false)
-  canSetDescription   Boolean       @default(false)
-  checkedAt           DateTime      @default(now())
-  group               GroupRegistry @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  id                String        @id @default(cuid())
+  groupId           String
+  botIsMember       Boolean       @default(false)
+  botIsAdmin        Boolean       @default(false)
+  canSend           Boolean       @default(false)
+  canChangeInfo     Boolean       @default(false)
+  canAddMembers     Boolean       @default(false)
+  canRemoveMembers  Boolean       @default(false)
+  canPromoteDemote  Boolean       @default(false)
+  canDeleteMessages Boolean       @default(false)
+  canApproveMembers Boolean       @default(false)
+  canManageInvite   Boolean       @default(false)
+  canSetSubject     Boolean       @default(false)
+  canSetDescription Boolean       @default(false)
+  checkedAt         DateTime      @default(now())
+  group             GroupRegistry @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@index([groupId, checkedAt])
 }
 
 model PluginDefinition {
-  id                String @id @default(cuid())
+  id                String  @id @default(cuid())
   pluginId          String
   version           String
   name              String?
@@ -527,31 +546,31 @@ model PluginDefinition {
 }
 
 model PluginInstance {
-  id          String   @id @default(cuid())
-  pluginId    String
-  scopeId     String
-  enabled     Boolean  @default(false)
-  configJson  Json     @default("{}")
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  scope       Scope    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  id         String   @id @default(cuid())
+  pluginId   String
+  scopeId    String
+  enabled    Boolean  @default(false)
+  configJson Json     @default("{}")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  scope      Scope    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
 
   @@unique([pluginId, scopeId])
   @@index([scopeId, enabled])
 }
 
 model PluginIdentityConfig {
-  id         String     @id @default(cuid())
+  id           String     @id @default(cuid())
   botProfileId String
-  pluginId   String
-  identityId String
-  scopeId    String?
-  configJson Json       @default("{}")
-  createdAt  DateTime   @default(now())
-  updatedAt  DateTime   @updatedAt
-  botProfile BotProfile @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  identity   WaIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope      Scope?     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  pluginId     String
+  identityId   String
+  scopeId      String?
+  configJson   Json       @default("{}")
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  botProfile   BotProfile @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  identity     WaIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  scope        Scope?     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
 
   @@unique([botProfileId, pluginId, identityId, scopeId])
   @@index([botProfileId, identityId])
@@ -561,36 +580,36 @@ model PluginIdentityConfig {
 }
 
 model PluginQuotaUsage {
-  id           String     @id @default(cuid())
-  botProfileId String
+  id           String                   @id @default(cuid())
+  botBindingId String
   pluginId     String
   identityId   String
   scopeId      String?
-  scopeKey     String     @default("__global__")
+  scopeKey     String                   @default("__global__")
   provider     String
   periodKind   String
   periodKey    String
-  requestCount Int        @default(0)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-  botProfile   BotProfile @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  identity     WaIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope        Scope?     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  requestCount Int                      @default(0)
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+  binding      BotAccountProfileBinding @relation(fields: [botBindingId], references: [id], onDelete: Cascade)
+  identity     WaIdentity               @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  scope        Scope?                   @relation(fields: [scopeId], references: [id], onDelete: Cascade)
 
-  @@unique([botProfileId, pluginId, identityId, scopeKey, provider, periodKind, periodKey])
-  @@index([botProfileId, identityId, periodKind, periodKey])
-  @@index([botProfileId, scopeId, periodKind, periodKey])
-  @@index([botProfileId, pluginId, provider, periodKind, periodKey])
+  @@unique([botBindingId, pluginId, identityId, scopeKey, provider, periodKind, periodKey])
+  @@index([botBindingId, identityId, periodKind, periodKey])
+  @@index([botBindingId, scopeId, periodKind, periodKey])
+  @@index([botBindingId, pluginId, provider, periodKind, periodKey])
   @@index([identityId, periodKind, periodKey])
   @@index([scopeId, periodKind, periodKey])
   @@index([pluginId, provider, periodKind, periodKey])
 }
 
 model PluginInstallation {
-  id                  String                     @id @default(cuid())
+  id                  String                   @id @default(cuid())
   pluginId            String
   version             String
-  status              PluginInstallationStatus   @default(INSTALLED)
+  status              PluginInstallationStatus @default(INSTALLED)
   sourceKind          PluginSourceKind
   sourceUri           String?
   installedPath       String?
@@ -604,8 +623,8 @@ model PluginInstallation {
   compatibilityJson   Json
   dependencyJson      Json
   dataVersion         String?
-  installedAt         DateTime                   @default(now())
-  updatedAt           DateTime                   @updatedAt
+  installedAt         DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
   removedAt           DateTime?
   lastVerifiedAt      DateTime?
   lastError           String?
@@ -616,13 +635,13 @@ model PluginInstallation {
 }
 
 model PluginRegistrySource {
-  id            String   @id @default(cuid())
+  id            String    @id @default(cuid())
   name          String?
-  url           String   @unique
-  enabled       Boolean  @default(true)
+  url           String    @unique
+  enabled       Boolean   @default(true)
   trustLabel    String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
   lastCheckedAt DateTime?
   lastStatus    String?
   lastError     String?
@@ -660,21 +679,21 @@ model PluginDataMigration {
 }
 
 model LanguagePackInstallation {
-  id           String   @id @default(cuid())
+  id           String                      @id @default(cuid())
   botProfileId String
   scopeKind    LocalePreferenceSubjectKind @default(GLOBAL)
-  scopeId      String   @default("global")
+  scopeId      String                      @default("global")
   packId       String
   version      String
   locale       String
   displayName  String
   source       String?
-  enabled      Boolean  @default(true)
+  enabled      Boolean                     @default(true)
   manifestJson Json
   catalogsJson Json
-  installedAt  DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-  botProfile   BotProfile @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  installedAt  DateTime                    @default(now())
+  updatedAt    DateTime                    @updatedAt
+  botProfile   BotProfile                  @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
 
   @@unique([botProfileId, scopeKind, scopeId, packId, version, locale])
   @@index([botProfileId, scopeKind, scopeId, locale, enabled])
@@ -686,14 +705,14 @@ model LanguagePackInstallation {
 }
 
 model LocalePreference {
-  id          String                      @id @default(cuid())
+  id           String                      @id @default(cuid())
   botProfileId String
-  subjectKind LocalePreferenceSubjectKind
-  subjectId   String
-  locale      String
-  createdAt   DateTime                    @default(now())
-  updatedAt   DateTime                    @updatedAt
-  botProfile  BotProfile                 @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  subjectKind  LocalePreferenceSubjectKind
+  subjectId    String
+  locale       String
+  createdAt    DateTime                    @default(now())
+  updatedAt    DateTime                    @updatedAt
+  botProfile   BotProfile                  @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
 
   @@unique([botProfileId, subjectKind, subjectId])
   @@index([botProfileId, locale])
@@ -701,12 +720,12 @@ model LocalePreference {
 }
 
 model Role {
-  id              String           @id @default(cuid())
-  name            String           @unique
-  description     String
-  builtIn         Boolean          @default(false)
-  permissions     RolePermission[]
-  assignments     RoleAssignment[]
+  id          String           @id @default(cuid())
+  name        String           @unique
+  description String
+  builtIn     Boolean          @default(false)
+  permissions RolePermission[]
+  assignments RoleAssignment[]
 }
 
 model Permission {
@@ -765,7 +784,8 @@ model PermissionOverride {
 }
 
 model FlowSession {
-  id                  String            @id @default(cuid())
+  id                  String                   @id @default(cuid())
+  botBindingId        String
   flowType            String
   chatId              String
   originChatId        String?
@@ -774,16 +794,17 @@ model FlowSession {
   conversationContext ChatContext?
   scopeId             String?
   identityId          String
-  stateJson           Json              @default("{}")
-  status              FlowSessionStatus @default(ACTIVE)
+  stateJson           Json                     @default("{}")
+  status              FlowSessionStatus        @default(ACTIVE)
   expiresAt           DateTime
-  createdAt           DateTime          @default(now())
-  updatedAt           DateTime          @updatedAt
-  scope               Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  binding             BotAccountProfileBinding @relation(fields: [botBindingId], references: [id], onDelete: Cascade)
+  scope               Scope?                   @relation(fields: [scopeId], references: [id], onDelete: SetNull)
   menuOptions         MenuOption[]
   prompts             FlowPrompt[]
 
-  @@index([chatId, identityId, status])
+  @@index([botBindingId, chatId, identityId, status])
   @@index([expiresAt])
 }
 
@@ -800,60 +821,60 @@ model MenuOption {
 }
 
 model WaMessage {
-  id          String    @id @default(cuid())
-  botProfileId String
-  waMsgId     String
-  chatId      String
-  authorWid   String?
-  fromMe      Boolean   @default(false)
-  timestamp   DateTime
-  messageType String
-  displayText String    @default("")
-  payloadJson Json?
-  bodyHash    String?
-  hasMedia    Boolean   @default(false)
-  quotedMsgId String?
-  pollId      String?
-  processedAt DateTime?
-  botProfile BotProfile @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  id             String                   @id @default(cuid())
+  botBindingId   String
+  waMsgId        String
+  chatId         String
+  authorWid      String?
+  fromMe         Boolean                  @default(false)
+  timestamp      DateTime
+  messageType    String
+  displayText    String                   @default("")
+  payloadJson    Json?
+  bodyHash       String?
+  hasMedia       Boolean                  @default(false)
+  quotedMsgId    String?
+  pollId         String?
+  processedAt    DateTime?
+  binding        BotAccountProfileBinding @relation(fields: [botBindingId], references: [id], onDelete: Cascade)
   searchDocument WaMessageSearchDocument?
-  media       WaMessageMedia[]
+  media          WaMessageMedia[]
 
-  @@unique([botProfileId, waMsgId])
-  @@index([botProfileId, chatId, timestamp])
-  @@index([botProfileId, authorWid, timestamp])
-  @@index([botProfileId, processedAt])
+  @@unique([botBindingId, waMsgId])
+  @@index([botBindingId, chatId, timestamp])
+  @@index([botBindingId, authorWid, timestamp])
+  @@index([botBindingId, processedAt])
   @@index([chatId, timestamp])
   @@index([authorWid, timestamp])
   @@index([processedAt])
 }
 
 model WaMessageMedia {
-  id             String     @id @default(cuid())
-  botProfileId   String
+  id             String                   @id @default(cuid())
+  botBindingId   String
   waMessageId    String
   filename       String?
   mimeType       String?
   sizeBytes      Int?
   sha256         String?
   storageKey     String?
-  retentionClass String     @default("METADATA_ONLY")
+  retentionClass String                   @default("METADATA_ONLY")
   expiresAt      DateTime?
-  storedAt       DateTime   @default(now())
+  storedAt       DateTime                 @default(now())
   redactedAt     DateTime?
-  message        WaMessage  @relation(fields: [waMessageId], references: [id], onDelete: Cascade)
-  botProfile     BotProfile @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  message        WaMessage                @relation(fields: [waMessageId], references: [id], onDelete: Cascade)
+  binding        BotAccountProfileBinding @relation(fields: [botBindingId], references: [id], onDelete: Cascade)
 
-  @@index([botProfileId, expiresAt])
-  @@index([botProfileId, storedAt])
-  @@index([botProfileId, redactedAt])
+  @@index([botBindingId, expiresAt])
+  @@index([botBindingId, storedAt])
+  @@index([botBindingId, redactedAt])
   @@index([waMessageId])
   @@index([sha256])
 }
 
 model WaChat {
   id              String                    @id @default(cuid())
-  botProfileId   String
+  botBindingId    String
   chatId          String
   context         ChatContext
   groupId         String?                   @unique
@@ -862,13 +883,13 @@ model WaChat {
   lastMessageAt   DateTime?
   createdAt       DateTime                  @default(now())
   updatedAt       DateTime                  @updatedAt
-  botProfile     BotProfile               @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  binding         BotAccountProfileBinding  @relation(fields: [botBindingId], references: [id], onDelete: Cascade)
   group           GroupRegistry?            @relation(fields: [groupId], references: [id], onDelete: SetNull)
   searchDocuments WaMessageSearchDocument[]
 
-  @@unique([botProfileId, chatId])
-  @@index([botProfileId, context])
-  @@index([botProfileId, lastMessageAt])
+  @@unique([botBindingId, chatId])
+  @@index([botBindingId, context])
+  @@index([botBindingId, lastMessageAt])
   @@index([context])
   @@index([lastMessageAt])
 }
@@ -876,7 +897,7 @@ model WaChat {
 model WaMessageSearchDocument {
   id           String             @id @default(cuid())
   waMessageId  String             @unique
-  botProfileId String
+  botBindingId String
   chatId       String
   authorWid    String?
   fromMe       Boolean            @default(false)
@@ -889,15 +910,15 @@ model WaMessageSearchDocument {
   storedAt     DateTime           @default(now())
   redactedAt   DateTime?
   message      WaMessage          @relation(fields: [waMessageId], references: [id], onDelete: Cascade)
-  chat         WaChat             @relation(fields: [botProfileId, chatId], references: [botProfileId, chatId], onDelete: Cascade)
+  chat         WaChat             @relation(fields: [botBindingId, chatId], references: [botBindingId, chatId], onDelete: Cascade)
   mentions     WaMessageMention[]
 
-  @@index([botProfileId, chatId, timestamp])
-  @@index([botProfileId, authorWid, timestamp])
-  @@index([botProfileId, messageType, timestamp])
-  @@index([botProfileId, expiresAt])
-  @@index([botProfileId, storedAt])
-  @@index([botProfileId, redactedAt])
+  @@index([botBindingId, chatId, timestamp])
+  @@index([botBindingId, authorWid, timestamp])
+  @@index([botBindingId, messageType, timestamp])
+  @@index([botBindingId, expiresAt])
+  @@index([botBindingId, storedAt])
+  @@index([botBindingId, redactedAt])
   @@index([chatId, timestamp])
   @@index([authorWid, timestamp])
   @@index([messageType, timestamp])
@@ -917,28 +938,28 @@ model WaMessageMention {
 }
 
 model FlowPrompt {
-  id                    String              @id @default(cuid())
-  flowSessionId         String?
-  stepId                String?
-  purpose               String
-  subjectType           String?
-  subjectId             String?
-  question              String
-  optionsJson           Json
-  eligibleVoterWidsJson Json?
-  selectionRule         PollSelectionRule   @default(SINGLE)
-  minSelections         Int                 @default(1)
-  maxSelections         Int?
-  status                FlowPromptStatus    @default(OPEN)
-  expiresAt             DateTime?
-  lockedOptionIdsJson   Json?
+  id                     String              @id @default(cuid())
+  flowSessionId          String?
+  stepId                 String?
+  purpose                String
+  subjectType            String?
+  subjectId              String?
+  question               String
+  optionsJson            Json
+  eligibleVoterWidsJson  Json?
+  selectionRule          PollSelectionRule   @default(SINGLE)
+  minSelections          Int                 @default(1)
+  maxSelections          Int?
+  status                 FlowPromptStatus    @default(OPEN)
+  expiresAt              DateTime?
+  lockedOptionIdsJson    Json?
   lockedOptionLabelsJson Json?
-  lockedByWid           String?
-  lockedAt              DateTime?
-  createdAt             DateTime            @default(now())
-  flowSession           FlowSession?        @relation(fields: [flowSessionId], references: [id], onDelete: Cascade)
-  messages              FlowPromptMessage[]
-  votes                 FlowPromptVote[]
+  lockedByWid            String?
+  lockedAt               DateTime?
+  createdAt              DateTime            @default(now())
+  flowSession            FlowSession?        @relation(fields: [flowSessionId], references: [id], onDelete: Cascade)
+  messages               FlowPromptMessage[]
+  votes                  FlowPromptVote[]
 
   @@index([flowSessionId, stepId, status])
   @@index([purpose, subjectId, status])
@@ -946,13 +967,13 @@ model FlowPrompt {
 }
 
 model FlowPromptMessage {
-  id           String      @id @default(cuid())
+  id           String           @id @default(cuid())
   flowPromptId String
   chatId       String
-  pollWaMsgId  String      @unique
-  messageKind  String      @default("poll")
-  createdAt    DateTime    @default(now())
-  flowPrompt   FlowPrompt  @relation(fields: [flowPromptId], references: [id], onDelete: Cascade)
+  pollWaMsgId  String           @unique
+  messageKind  String           @default("poll")
+  createdAt    DateTime         @default(now())
+  flowPrompt   FlowPrompt       @relation(fields: [flowPromptId], references: [id], onDelete: Cascade)
   votes        FlowPromptVote[]
 
   @@index([flowPromptId])
@@ -961,17 +982,17 @@ model FlowPromptMessage {
 }
 
 model FlowPromptVote {
-  id                         String             @id @default(cuid())
-  flowPromptId               String
-  flowPromptMessageId        String?
-  voterWid                   String
-  selectedOptionIdsJson      Json
-  selectedOptionNamesJson    Json
-  selectedOptionNumbersJson  Json
-  source                     String             @default("event")
-  observedAt                 DateTime           @default(now())
-  flowPrompt                 FlowPrompt         @relation(fields: [flowPromptId], references: [id], onDelete: Cascade)
-  flowPromptMessage          FlowPromptMessage? @relation(fields: [flowPromptMessageId], references: [id], onDelete: SetNull)
+  id                        String             @id @default(cuid())
+  flowPromptId              String
+  flowPromptMessageId       String?
+  voterWid                  String
+  selectedOptionIdsJson     Json
+  selectedOptionNamesJson   Json
+  selectedOptionNumbersJson Json
+  source                    String             @default("event")
+  observedAt                DateTime           @default(now())
+  flowPrompt                FlowPrompt         @relation(fields: [flowPromptId], references: [id], onDelete: Cascade)
+  flowPromptMessage         FlowPromptMessage? @relation(fields: [flowPromptMessageId], references: [id], onDelete: SetNull)
 
   @@unique([flowPromptMessageId, voterWid])
   @@index([flowPromptId, voterWid])
@@ -981,6 +1002,7 @@ model FlowPromptVote {
 
 model ActionRateLimit {
   id            String   @id @default(cuid())
+  botBindingId  String
   actorWid      String
   action        String
   scopeId       String?
@@ -989,22 +1011,24 @@ model ActionRateLimit {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  @@unique([actorWid, action, scopeKey])
+  @@unique([botBindingId, actorWid, action, scopeKey])
   @@index([lastAttemptAt])
-  @@index([actorWid, action, createdAt])
+  @@index([botBindingId, actorWid, action, createdAt])
 }
 
 model OutboxMessage {
-  id          String       @id @default(cuid())
-  dedupeKey   String       @unique
-  chatId      String
-  payloadJson Json
-  status      OutboxStatus @default(PENDING)
-  attempts    Int          @default(0)
-  lastError   String?
-  createdAt   DateTime     @default(now())
-  sentAt      DateTime?
+  id           String       @id @default(cuid())
+  botBindingId String
+  dedupeKey    String       @unique
+  chatId       String
+  payloadJson  Json
+  status       OutboxStatus @default(PENDING)
+  attempts     Int          @default(0)
+  lastError    String?
+  createdAt    DateTime     @default(now())
+  sentAt       DateTime?
 
+  @@index([botBindingId, status, createdAt])
   @@index([status, createdAt])
   @@index([chatId, createdAt])
 }

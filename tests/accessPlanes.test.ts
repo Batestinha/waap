@@ -92,7 +92,7 @@ describe('IdentityAccessService', () => {
     });
     expect(findAccessRecords).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        botProfileId: 'bot-1',
+        botBindingId: 'bot-1',
         identityId: { in: ['identity-1'] },
         active: true
       }),

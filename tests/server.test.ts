@@ -72,6 +72,7 @@ describe('app server runtime admin actions', () => {
       runtimeStatus: () => ({
         runtime: 'whatsapp-web.js',
         botAccountId: 'test-account',
+        botBindingId: 'test-binding',
         botProfileId: 'test-bot',
         whatsappEnabled: true,
         whatsappReady: false,
@@ -109,6 +110,7 @@ describe('app server runtime admin actions', () => {
       runtimeStatus: () => ({
         runtime: 'whatsapp-web.js',
         botAccountId: 'test-account',
+        botBindingId: 'test-binding',
         botProfileId: 'test-bot',
         whatsappEnabled: true,
         whatsappReady: false,
@@ -156,6 +158,7 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
     REDIS_URL: 'redis://localhost:6379',
     BOT_ACCOUNT_ID: 'test-account',
+    BOT_BINDING_ID: 'test-binding',
     BOT_PROFILE_ID: 'test-bot',
     WA_AUTH_STRATEGY: 'local',
     WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth',

@@ -29,6 +29,8 @@ export interface LauncherState {
   selectedEnvFile: string;
   selectedProfile?: BotProfileState;
   profiles: BotProfileState[];
+  accounts: BotAccountSummary[];
+  profileTemplates: BotProfileTemplateSummary[];
   launcher: {
     host: string;
     port: number;
@@ -39,14 +41,30 @@ export interface LauncherState {
   };
 }
 
-export interface BotProfileState {
-  envFile: string;
+export interface BotAccountSummary {
   botAccountId: string;
   botAccountDisplayName: string | null;
   botAccountBoundWid: string | null;
   botAccountFirstSeenAt: string | null;
   botAccountLastReadyAt: string | null;
+}
+
+export interface BotProfileTemplateSummary {
   botProfileId: string;
+  botProfileDisplayName: string | null;
+  bindingCount: number;
+}
+
+export interface BotProfileState {
+  envFile: string;
+  botAccountId: string;
+  botBindingId: string;
+  botAccountDisplayName: string | null;
+  botAccountBoundWid: string | null;
+  botAccountFirstSeenAt: string | null;
+  botAccountLastReadyAt: string | null;
+  botProfileId: string;
+  botBindingDisplayName?: string | null;
   botProfileDisplayName: string | null;
   appPort: number;
   appBaseUrl: string;
@@ -79,6 +97,7 @@ export interface WhatsappSessionState {
   authStrategy: 'local' | 'remote';
   owner: 'account';
   botAccountId: string;
+  botBindingId: string;
   botProfileId: string;
   clientId: string;
   legacyProfileClientId: string;
@@ -132,6 +151,7 @@ export interface TailscaleAccessState {
 export interface WhatsappConnectionState {
   envFile: string;
   botAccountId: string;
+  botBindingId: string;
   botProfileId: string;
   appBaseUrl: string;
   whatsappSession: WhatsappSessionState;
@@ -147,6 +167,9 @@ export interface WhatsappConnectionState {
   runtimeStatus: {
     ok: boolean;
     runtime: string;
+    botAccountId?: string;
+    botBindingId?: string;
+    botProfileId?: string;
     whatsappEnabled: boolean;
     whatsappReady: boolean;
     state: string;

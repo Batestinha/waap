@@ -218,6 +218,7 @@ describe('OutboxService', () => {
 function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {
   return {
     id: 'outbox-1',
+    botBindingId: 'test-binding',
     dedupeKey: 'dedupe-1',
     chatId: 'chat@c.us',
     payloadJson: { kind: 'text', text: 'hello' },

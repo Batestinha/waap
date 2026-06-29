@@ -2,25 +2,26 @@ import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import type { NormalizedMessage } from './transportTypes';
-import { ensureBotProfile, resolveBotProfileId } from '../tenancy/botProfileTenant';
+import { ensureBotBinding, resolveBotBindingId, resolveBotProfileId } from '../tenancy/botProfileTenant';
 
 export class MessageLedger {
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId()
+    private readonly botProfileId: string = resolveBotProfileId(),
+    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
   ) {}
 
   async remember(message: NormalizedMessage): Promise<void> {
-    await ensureBotProfile(this.db, this.botProfileId);
+    await ensureBotBinding(this.db, this.botBindingId, undefined, this.botProfileId);
     await this.db.waMessage.upsert({
       where: {
-        botProfileId_waMsgId: {
-          botProfileId: this.botProfileId,
+        botBindingId_waMsgId: {
+          botBindingId: this.botBindingId,
           waMsgId: message.id
         }
       },
       create: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         waMsgId: message.id,
         chatId: message.chatId,
         authorWid: message.authorWid,
@@ -49,7 +50,7 @@ export class MessageLedger {
   async isKnownBotMessage(input: { waMsgId: string; chatId: string }): Promise<boolean> {
     const row = await this.db.waMessage.findFirst({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         waMsgId: input.waMsgId,
         chatId: input.chatId,
         fromMe: true

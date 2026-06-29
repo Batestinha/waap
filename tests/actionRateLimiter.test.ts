@@ -6,9 +6,9 @@ describe('ActionRateLimiter', () => {
     const rows = new Map<string, { lastAttemptAt: Date }>();
     const db = {
       actionRateLimit: {
-        findUnique: vi.fn(async ({ where }) => rows.get(key(where.actorWid_action_scopeKey)) ?? null),
+        findUnique: vi.fn(async ({ where }) => rows.get(key(where.botBindingId_actorWid_action_scopeKey)) ?? null),
         upsert: vi.fn(async ({ where, create, update }) => {
-          rows.set(key(where.actorWid_action_scopeKey), {
+          rows.set(key(where.botBindingId_actorWid_action_scopeKey), {
             lastAttemptAt: update.lastAttemptAt ?? create.lastAttemptAt
           });
         })
@@ -35,6 +35,6 @@ describe('ActionRateLimiter', () => {
   });
 });
 
-function key(input: { actorWid: string; action: string; scopeKey: string }): string {
-  return `${input.actorWid}:${input.action}:${input.scopeKey}`;
+function key(input: { botBindingId: string; actorWid: string; action: string; scopeKey: string }): string {
+  return `${input.botBindingId}:${input.actorWid}:${input.action}:${input.scopeKey}`;
 }

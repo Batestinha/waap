@@ -12,9 +12,9 @@ describe('MessageLedger', () => {
     await ledger.remember(message());
 
     expect(upsert).toHaveBeenCalledWith({
-      where: { botProfileId_waMsgId: { botProfileId: 'test-bot', waMsgId: 'msg-1' } },
+      where: { botBindingId_waMsgId: { botBindingId: 'test-bot', waMsgId: 'msg-1' } },
       create: expect.objectContaining({
-        botProfileId: 'test-bot',
+        botBindingId: 'test-bot',
         waMsgId: 'msg-1',
         chatId: 'chat@g.us',
         authorWid: 'user@c.us',
@@ -41,7 +41,7 @@ describe('MessageLedger', () => {
 
     expect(findFirst).toHaveBeenCalledWith({
       where: {
-        botProfileId: 'test-bot',
+        botBindingId: 'test-bot',
         waMsgId: 'bot-message-1',
         chatId: 'chat@g.us',
         fromMe: true

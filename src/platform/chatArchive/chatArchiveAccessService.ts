@@ -6,7 +6,7 @@ import {
 import { prisma } from '../db/prisma';
 import { IdentityResolver } from '../identity/identityResolver';
 import { IdentityAccessService } from '../governance/authz/accessPlanes';
-import { resolveBotProfileId } from '../tenancy/botProfileTenant';
+import { resolveBotBindingId, resolveBotProfileId } from '../tenancy/botProfileTenant';
 
 export type ChatArchiveReadableChatSet =
   | { kind: 'all'; reason: 'bot-admin' }
@@ -27,10 +27,11 @@ export class ChatArchiveAccessService {
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    private readonly botProfileId: string = resolveBotProfileId()
+    private readonly botProfileId: string = resolveBotProfileId(),
+    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
   ) {
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, botProfileId);
+    this.access = new IdentityAccessService(db, botProfileId, this.botBindingId);
   }
 
   async readableChatsForActor(
@@ -48,13 +49,13 @@ export class ChatArchiveAccessService {
 
     const memberships = await this.db.identityAccessRecord.findMany({
       where: {
-        botProfileId: this.botProfileId,
+        botBindingId: this.botBindingId,
         identityId: identity.id,
         active: true,
         sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
         group: {
           is: {
-            botProfileId: this.botProfileId
+            botBindingId: this.botBindingId
           }
         }
       },
@@ -76,7 +77,7 @@ export class ChatArchiveAccessService {
     if (policy.communityMemberAccess !== false && directChatIds.length > 0) {
       const communityChildren = await this.db.groupRegistry.findMany({
         where: {
-          botProfileId: this.botProfileId,
+          botBindingId: this.botBindingId,
           enrollmentStatus: { in: [EnrollmentStatus.ENROLLED, EnrollmentStatus.LEFT] },
           communityMetadata: {
             is: {

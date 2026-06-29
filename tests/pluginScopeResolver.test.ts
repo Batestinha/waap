@@ -7,9 +7,9 @@ describe('PluginScopeResolver', () => {
     const db = {
       groupRegistry: {
         findUnique: vi.fn(async ({ where }: {
-          where: { botProfileId_chatId: { chatId: string } };
+          where: { botBindingId_chatId: { chatId: string } };
         }) => {
-          const chatId = where.botProfileId_chatId.chatId;
+          const chatId = where.botBindingId_chatId.chatId;
           if (chatId === 'child@g.us') {
             return {
               id: 'child-group',

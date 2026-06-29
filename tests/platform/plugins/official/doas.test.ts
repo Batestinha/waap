@@ -305,7 +305,7 @@ describe('official.doas', () => {
     ]);
     expect(db.groupRegistry.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        botProfileId: 'test-bot',
+        botBindingId: 'test-bot',
         enrollmentStatus: EnrollmentStatus.ENROLLED,
         communityMetadata: { is: { linkedParentChatId: 'community@g.us' } }
       })

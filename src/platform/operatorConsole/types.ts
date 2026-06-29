@@ -38,6 +38,7 @@ export interface WhatsappSessionState {
   authStrategy: 'local' | 'remote';
   owner: 'account';
   botAccountId: string;
+  botBindingId: string;
   botProfileId: string;
   clientId: string;
   legacyProfileClientId: string;
@@ -52,6 +53,8 @@ export interface WhatsappSessionState {
 export interface CreateBotProfileInput {
   botAccountId: string;
   botAccountDisplayName?: string | undefined;
+  botBindingId?: string | undefined;
+  botBindingDisplayName?: string | undefined;
   botProfileId: string;
   botProfileDisplayName?: string | undefined;
   envFile?: string | undefined;
@@ -90,7 +93,9 @@ export interface BotProfileMetadata {
   envFile: string;
   envPath: string;
   botAccountId: string;
+  botBindingId: string;
   botProfileId: string;
+  safeBindingId: string;
   safeProfileId: string;
   appPort: number;
   appBaseUrl: string;
@@ -103,6 +108,7 @@ export interface BotProfileState extends BotProfileMetadata {
   botAccountBoundWid: string | null;
   botAccountFirstSeenAt: string | null;
   botAccountLastReadyAt: string | null;
+  botBindingDisplayName: string | null;
   botProfileDisplayName: string | null;
   whatsappSession: WhatsappSessionState;
   settings: BotProfileSettings;
@@ -110,20 +116,32 @@ export interface BotProfileState extends BotProfileMetadata {
   logs: string;
 }
 
-export interface BotProfileNamesInput {
-  botAccountDisplayName?: string | null | undefined;
-  botProfileDisplayName?: string | null | undefined;
+export interface BotAccountSummary {
+  botAccountId: string;
+  botAccountDisplayName: string | null;
+  botAccountBoundWid: string | null;
+  botAccountFirstSeenAt: string | null;
+  botAccountLastReadyAt: string | null;
 }
 
-export interface BotProfileAccountAssignmentInput {
-  botAccountId: string;
+export interface BotProfileTemplateSummary {
+  botProfileId: string;
+  botProfileDisplayName: string | null;
+  bindingCount: number;
+}
+
+export interface BotProfileNamesInput {
   botAccountDisplayName?: string | null | undefined;
+  botBindingDisplayName?: string | null | undefined;
+  botProfileDisplayName?: string | null | undefined;
 }
 
 export interface LauncherState {
   selectedEnvFile: string;
   selectedProfile?: BotProfileState | undefined;
   profiles: BotProfileState[];
+  accounts: BotAccountSummary[];
+  profileTemplates: BotProfileTemplateSummary[];
   launcher: {
     host: string;
     port: number;
@@ -137,6 +155,7 @@ export interface LauncherState {
 export interface RuntimeBridgeStatus {
   envFile: string;
   botAccountId: string;
+  botBindingId: string;
   botProfileId: string;
   appBaseUrl: string;
   healthReachable: boolean;
@@ -162,6 +181,7 @@ export interface BotRuntimeConnectionStatus {
   ok: boolean;
   runtime: 'whatsapp-web.js' | 'mock';
   botAccountId: string;
+  botBindingId: string;
   botProfileId: string;
   whatsappEnabled: boolean;
   whatsappReady: boolean;
@@ -177,6 +197,7 @@ export interface BotRuntimeConnectionStatus {
 export interface WhatsappConnectionState {
   envFile: string;
   botAccountId: string;
+  botBindingId: string;
   botProfileId: string;
   appBaseUrl: string;
   whatsappSession: WhatsappSessionState;

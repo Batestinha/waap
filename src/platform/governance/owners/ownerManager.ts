@@ -10,7 +10,7 @@ import { formatUserLabel } from '../../identity/userLabel';
 import { actorIdentityWids, type ActorIdentityRef } from '../../identity/messageActor';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { I18nService } from '../../i18n';
-import { ensureBotAccount, ensureBotProfile } from '../../tenancy/botProfileTenant';
+import { ensureBotAccount, ensureBotBinding, ensureBotProfile } from '../../tenancy/botProfileTenant';
 
 const SESSION_MINUTES = 5;
 const NEW_OWNER_REQUEST_COOLDOWN_MINUTES = 15;
@@ -56,7 +56,7 @@ export class OwnerManager {
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, config.BOT_PROFILE_ID);
+    this.access = new IdentityAccessService(db, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
   }
 
   async handleBotReady(botWid: string): Promise<void> {
@@ -71,7 +71,7 @@ export class OwnerManager {
     await this.identities.ensureIdentity(botWid);
     await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });
     const now = new Date();
-    await ensureBotProfile(this.db, this.config.BOT_PROFILE_ID, this.config.BOT_ACCOUNT_ID);
+    await ensureBotBinding(this.db, this.config.BOT_BINDING_ID, this.config.BOT_ACCOUNT_ID, this.config.BOT_PROFILE_ID);
     const existing = await this.db.botAccount.findUnique({ where: { id: this.config.BOT_ACCOUNT_ID } });
 
     if (isMockRuntime) {
@@ -82,6 +82,10 @@ export class OwnerManager {
         }),
         this.db.botProfile.update({
           where: { id: this.config.BOT_PROFILE_ID },
+          data: { lastReadyAt: now }
+        }),
+        this.db.botAccountProfileBinding.update({
+          where: { id: this.config.BOT_BINDING_ID },
           data: { lastReadyAt: now }
         })
       ]);
@@ -232,7 +236,7 @@ export class OwnerManager {
   }
 
   async requestNewOwnerSession(requesterWid: string): Promise<NewOwnerSessionRequestResult> {
-    await ensureBotProfile(this.db, this.config.BOT_PROFILE_ID, this.config.BOT_ACCOUNT_ID);
+    await ensureBotBinding(this.db, this.config.BOT_BINDING_ID, this.config.BOT_ACCOUNT_ID, this.config.BOT_PROFILE_ID);
     const requester = await this.identities.ensureIdentity(requesterWid);
     const now = new Date();
 

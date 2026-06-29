@@ -16,8 +16,8 @@ export interface ChromiumProfileLockCleanupResult {
   skippedReason?: 'active-profile-process' | 'process-scan-unavailable' | undefined;
 }
 
-export function localAuthSessionDir(config: Pick<AppConfig, 'WA_LOCAL_AUTH_PATH' | 'BOT_PROFILE_ID'>): string {
-  return join(config.WA_LOCAL_AUTH_PATH, `session-${config.BOT_PROFILE_ID}`);
+export function localAuthSessionDir(config: Pick<AppConfig, 'WA_LOCAL_AUTH_PATH' | 'BOT_ACCOUNT_ID'>): string {
+  return join(config.WA_LOCAL_AUTH_PATH, `session-${config.BOT_ACCOUNT_ID}`);
 }
 
 export function isChromiumProfileLockError(error: unknown): boolean {
@@ -28,7 +28,7 @@ export function isChromiumProfileLockError(error: unknown): boolean {
 }
 
 export async function cleanupStaleChromiumProfileLocks(
-  config: Pick<AppConfig, 'WA_LOCAL_AUTH_PATH' | 'BOT_PROFILE_ID'>
+  config: Pick<AppConfig, 'WA_LOCAL_AUTH_PATH' | 'BOT_ACCOUNT_ID'>
 ): Promise<ChromiumProfileLockCleanupResult> {
   const profileDir = localAuthSessionDir(config);
   const activeProcessPids = await findProcessesUsingProfile(profileDir);

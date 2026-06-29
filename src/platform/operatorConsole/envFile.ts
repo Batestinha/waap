@@ -9,6 +9,7 @@ export const DEFAULT_BOT_PROFILE_ID = 'docker-local';
 export const EDITABLE_ENV_KEYS = [
   'BOT_ENV_FILE',
   'BOT_ACCOUNT_ID',
+  'BOT_BINDING_ID',
   'BOT_PROFILE_ID',
   'APP_PORT',
   'APP_BASE_URL',
@@ -121,22 +122,26 @@ export function resolveProfileMetadata(input: {
   const env = input.env ?? process.env;
   const envMap = input.envMap ?? {};
   const botProfileId = envMap.BOT_PROFILE_ID || env.BOT_PROFILE_ID || DEFAULT_BOT_PROFILE_ID;
-  const botAccountId = envMap.BOT_ACCOUNT_ID || env.BOT_ACCOUNT_ID || botProfileId;
+  const botBindingId = envMap.BOT_BINDING_ID || env.BOT_BINDING_ID || botProfileId;
+  const botAccountId = envMap.BOT_ACCOUNT_ID || env.BOT_ACCOUNT_ID || botBindingId;
+  const safeBindingId = safeFileComponent(botBindingId);
   const safeProfileId = safeFileComponent(botProfileId);
   const appPort = parsePort(envMap.APP_PORT ?? env.APP_PORT, 3000);
   return {
     envFile: selectedBotEnvFile(env),
     envPath: resolveEnvPath(input.repoRoot, env),
     botAccountId,
+    botBindingId,
     botProfileId,
+    safeBindingId,
     safeProfileId,
     appPort,
     appBaseUrl: envMap.APP_BASE_URL || env.APP_BASE_URL || `http://localhost:${appPort}`,
     logPath:
       env.BOT_PROFILE_LOG_PATH ||
       envMap.BOT_PROFILE_LOG_PATH ||
-      path.posix.join('/app/logs', `${safeProfileId}-bot-profile.log`),
-    pidPath: path.posix.join('/app/tmp', `${safeProfileId}.pid`)
+      path.posix.join('/app/logs', `${safeBindingId}-bot-profile.log`),
+    pidPath: path.posix.join('/app/tmp', `${safeBindingId}.pid`)
   };
 }
 
@@ -160,22 +165,32 @@ export function normalizeCreateProfileInput(input: unknown): CreateBotProfileInp
   const settings = normalizeSettings(value.settings);
   const botProfileId = String(value.botProfileId || '').trim();
   const botAccountId = String(value.botAccountId || botProfileId).trim();
+  const botBindingId = String(value.botBindingId || `${botAccountId}-${botProfileId}`).trim();
   const botAccountDisplayName = optionalDisplayName(value.botAccountDisplayName);
+  const botBindingDisplayName = optionalDisplayName(value.botBindingDisplayName);
   const botProfileDisplayName = optionalDisplayName(value.botProfileDisplayName);
   if (!botProfileId) {
     throw new Error('Bot profile ID is required.');
+  }
+  if (!botAccountId) {
+    throw new Error('Bot account ID is required.');
+  }
+  if (!botBindingId) {
+    throw new Error('Bot binding ID is required.');
   }
   const appPort = parsePort(value.appPort, 0);
   if (!appPort) {
     throw new Error('A valid app port is required.');
   }
-  const safeProfileId = safeFileComponent(botProfileId);
+  const safeBindingId = safeFileComponent(botBindingId);
   return {
     botAccountId,
     ...(botAccountDisplayName !== undefined ? { botAccountDisplayName } : {}),
+    botBindingId,
+    ...(botBindingDisplayName !== undefined ? { botBindingDisplayName } : {}),
     botProfileId,
     ...(botProfileDisplayName !== undefined ? { botProfileDisplayName } : {}),
-    envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeProfileId}`,
+    envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeBindingId}`,
     appPort,
     appBaseUrl: String(value.appBaseUrl || `http://host.docker.internal:${appPort}`).trim(),
     waLocalAuthPath: String(value.waLocalAuthPath || accountLocalAuthPath(botAccountId)).trim(),

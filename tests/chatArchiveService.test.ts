@@ -153,9 +153,9 @@ describe('ChatArchiveService', () => {
       scopeIds: ['scope-1']
     });
     expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { botProfileId_chatId: { botProfileId: 'test-bot', chatId: 'group@g.us' } },
+      where: { botBindingId_chatId: { botBindingId: 'test-bot', chatId: 'group@g.us' } },
       create: expect.objectContaining({
-        botProfileId: 'test-bot',
+        botBindingId: 'test-bot',
         chatId: 'group@g.us',
         groupId: 'group-1',
         lastMessageAt: new Date('2026-06-12T10:00:00.000Z')
@@ -163,7 +163,7 @@ describe('ChatArchiveService', () => {
     }));
     expect(tx.waMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({
-        botProfileId: 'test-bot',
+        botBindingId: 'test-bot',
         waMsgId: 'msg-1',
         bodyHash: expect.stringMatching(/^[a-f0-9]{64}$/)
       })
@@ -171,7 +171,7 @@ describe('ChatArchiveService', () => {
     expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({
         waMessageId: 'wa-message-row-1',
-        botProfileId: 'test-bot',
+        botBindingId: 'test-bot',
         bodyText: 'hello archive',
         bodyLength: 13,
         expiresAt: new Date('2026-06-19T10:00:00.000Z')

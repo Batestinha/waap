@@ -311,12 +311,12 @@ describe('group inspection commands', () => {
 
     await manager.listGroups('ignored');
     expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { botProfileId: 'test-bot', enrollmentStatus: EnrollmentStatus.IGNORED }
+      where: { botBindingId: 'test-bot', enrollmentStatus: EnrollmentStatus.IGNORED }
     }));
 
     await manager.listGroups('scope-1');
     expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { botProfileId: 'test-bot', scopes: { some: { scopeId: 'scope-1' } } }
+      where: { botBindingId: 'test-bot', scopes: { some: { scopeId: 'scope-1' } } }
     }));
 
     await expect(manager.listGroups('missing')).resolves.toEqual({
@@ -331,7 +331,7 @@ describe('group inspection commands', () => {
     const db = {
       groupRegistry: {
         upsert: vi.fn(async () => ({ id: 'group-1' })),
-        findUnique: vi.fn(async ({ where }: { where: { id?: string; botProfileId_chatId?: { chatId: string } } }) => {
+        findUnique: vi.fn(async ({ where }: { where: { id?: string; botBindingId_chatId?: { chatId: string } } }) => {
           if (where.id === 'group-1') {
             return {
               id: 'group-1',
@@ -396,8 +396,8 @@ describe('group inspection commands', () => {
     ]);
 
     expect(db.groupRegistry.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { botProfileId_chatId: { botProfileId: 'test-bot', chatId: GROUP_CHAT_ID } },
-      create: expect.objectContaining({ botProfileId: 'test-bot' }),
+      where: { botBindingId_chatId: { botBindingId: 'test-bot', chatId: GROUP_CHAT_ID } },
+      create: expect.objectContaining({ botBindingId: 'test-bot' }),
       select: { id: true }
     }));
     expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
@@ -427,7 +427,7 @@ describe('group inspection commands', () => {
         findUnique: vi.fn(async ({ where }: {
           where: {
             id?: string;
-            botProfileId_chatId?: { chatId: string };
+            botBindingId_chatId?: { chatId: string };
           };
         }) => {
           if (where.id === 'child-group') {
@@ -438,7 +438,7 @@ describe('group inspection commands', () => {
               managementMode: ManagementMode.OBSERVE
             };
           }
-          if (where.botProfileId_chatId?.chatId === communityChatId) {
+          if (where.botBindingId_chatId?.chatId === communityChatId) {
             return {
               id: 'community-group',
               chatId: communityChatId,
@@ -531,7 +531,7 @@ describe('group inspection commands', () => {
         findUnique: vi.fn(async ({ where }: {
           where: {
             id?: string;
-            botProfileId_chatId?: { chatId: string };
+            botBindingId_chatId?: { chatId: string };
           };
         }) => {
           if (where.id === 'child-from-parent') {
@@ -542,7 +542,7 @@ describe('group inspection commands', () => {
               managementMode: ManagementMode.OBSERVE
             };
           }
-          if (where.botProfileId_chatId?.chatId === communityChatId) {
+          if (where.botBindingId_chatId?.chatId === communityChatId) {
             return {
               id: 'community-group',
               chatId: communityChatId,
