@@ -1215,24 +1215,51 @@ function GroupsScopesPage(props: ActionPageProps): ReactElement {
   const scopes = usePageData<unknown[]>('/api/v1/scopes', props.refreshKey, props.onAuthLost);
   const tree = usePageData<JsonObject>('/api/v1/scopes/tree', props.refreshKey, props.onAuthLost);
   const policy = usePageData<JsonObject>('/api/v1/chat/archive-policy', props.refreshKey, props.onAuthLost);
+  const pluginStore = usePageData<JsonObject>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
+  const language = usePageData<JsonObject>('/api/v1/language-packs/control-panel', props.refreshKey, props.onAuthLost);
+  const permissions = usePageData<JsonObject>('/api/v1/permissions', props.refreshKey, props.onAuthLost);
+  const reloadAll = () => {
+    groups.reload();
+    scopes.reload();
+    tree.reload();
+    policy.reload();
+    pluginStore.reload();
+    language.reload();
+    permissions.reload();
+  };
   return (
     <div className="page-stack">
       <PageFrame state={scopes}>
         {(scopeRows) => (
           <PageFrame state={groups}>
             {(groupData) => (
-              <GroupsScopesDashboard
-                groups={asArray(groupData.groups)}
-                scopes={scopeRows}
-                database={groupData.database}
-                onChanged={() => {
-                  groups.reload();
-                  scopes.reload();
-                  tree.reload();
-                  policy.reload();
-                }}
-                onToast={props.onToast}
-              />
+              <PageFrame state={policy}>
+                {(policyData) => (
+                  <PageFrame state={pluginStore}>
+                    {(pluginData) => (
+                      <PageFrame state={language}>
+                        {(languageData) => (
+                          <PageFrame state={permissions}>
+                            {(permissionData) => (
+                              <GroupsScopesDashboard
+                                groups={asArray(groupData.groups)}
+                                scopes={scopeRows}
+                                database={groupData.database}
+                                archivePolicy={asRecord(policyData.policy ?? policyData)}
+                                pluginStore={pluginData}
+                                languageData={languageData}
+                                roleNames={permissionRoleNames(permissionData)}
+                                onChanged={reloadAll}
+                                onToast={props.onToast}
+                              />
+                            )}
+                          </PageFrame>
+                        )}
+                      </PageFrame>
+                    )}
+                  </PageFrame>
+                )}
+              </PageFrame>
             )}
           </PageFrame>
         )}
@@ -1260,6 +1287,10 @@ function GroupsScopesDashboard(props: {
   groups: unknown[];
   scopes: unknown[];
   database: unknown;
+  archivePolicy: JsonObject;
+  pluginStore: JsonObject;
+  languageData: JsonObject;
+  roleNames: string[];
   onChanged: () => void;
   onToast: (tone: ToastTone, message: string) => void;
 }): ReactElement {
@@ -1312,9 +1343,25 @@ function GroupsScopesDashboard(props: {
       <Panel title="Scope Inventory">
         <DataTable rows={scopeRows.map(scopeInventoryRow)} />
       </Panel>
+      <ScopeDeletePanel
+        scopes={scopeRows}
+        onChanged={props.onChanged}
+        onToast={props.onToast}
+      />
       <Panel title="Scope Details">
         <div className="scope-card-grid">
-          {scopeRows.map((scope, index) => <ScopeDetailCard key={String(scope.id || index)} scope={scope} />)}
+          {scopeRows.map((scope, index) => (
+            <ScopeDetailCard
+              key={String(scope.id || index)}
+              scope={scope}
+              archivePolicy={props.archivePolicy}
+              pluginStore={props.pluginStore}
+              languageData={props.languageData}
+              roleNames={props.roleNames}
+              onChanged={props.onChanged}
+              onToast={props.onToast}
+            />
+          ))}
         </div>
       </Panel>
     </>
@@ -1325,7 +1372,7 @@ function CreateScopeForm(props: {
   onChanged: () => void;
   onToast: (tone: ToastTone, message: string) => void;
 }): ReactElement {
-  const [kind, setKind] = useState('GROUP');
+  const [kind, setKind] = useState('SINGLE_GROUP');
   const [name, setName] = useState('');
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -1339,8 +1386,10 @@ function CreateScopeForm(props: {
   return (
     <form className="inline-form" onSubmit={(event) => void submit(event)}>
       <select value={kind} onChange={(event) => setKind(event.target.value)}>
-        <option value="GROUP">Group</option>
-        <option value="COMMUNITY">Community</option>
+        <option value="SINGLE_GROUP">Single group</option>
+        <option value="GROUP_BUNDLE">Group bundle</option>
+        <option value="COMMUNITY_LIKE">Community-like</option>
+        <option value="STANDALONE_GROUP">Standalone group</option>
         <option value="GLOBAL">Global</option>
       </select>
       <input value={name} placeholder="New scope name" onChange={(event) => setName(event.target.value)} />
@@ -1365,6 +1414,7 @@ function ScopeGroupRow(props: {
     await runGroupsScopesAction(actionId, { scopeId: props.currentScopeId, chatId }, attached ? 'Group removed from current scope.' : 'Group added to current scope.', props.onChanged, props.onToast);
   };
   const setMode = async (mode: string) => {
+    if (!window.confirm(`Set ${chatId} management mode to ${mode}?`)) return;
     await runGroupsScopesAction('group.mode', { chatId, mode }, 'Group mode updated.', props.onChanged, props.onToast);
   };
   return (
@@ -1376,10 +1426,10 @@ function ScopeGroupRow(props: {
       </div>
       <div className="scope-group-status">
         <StatusPill tone={props.group.enrollmentStatus === 'ENROLLED' ? 'ok' : 'warn'}>{String(props.group.enrollmentStatus || 'unknown')}</StatusPill>
-        <select value={String(props.group.managementMode || 'ASSIST')} onChange={(event) => void setMode(event.target.value)}>
+        <select value={String(props.group.managementMode || 'OBSERVE')} onChange={(event) => void setMode(event.target.value)}>
+          <option value="OBSERVE">OBSERVE</option>
           <option value="ASSIST">ASSIST</option>
-          <option value="READ_ONLY">READ_ONLY</option>
-          <option value="DISABLED">DISABLED</option>
+          <option value="MANAGE">MANAGE</option>
         </select>
       </div>
       <button className={attached ? 'danger-button' : 'secondary-button'} type="button" disabled={!props.currentScopeId || !chatId} onClick={() => void changeMembership()}>
@@ -1404,7 +1454,75 @@ function ScopeTreeNode(props: { node: JsonObject }): ReactElement {
   );
 }
 
-function ScopeDetailCard(props: { scope: JsonObject }): ReactElement {
+function ScopeDeletePanel(props: {
+  scopes: JsonObject[];
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement | null {
+  const deletable = props.scopes.filter((scope) => String(scope.kind || '') !== 'GLOBAL');
+  const [scopeId, setScopeId] = useState(String(deletable[0]?.id || ''));
+  const [options, setOptions] = useState({
+    detachGroups: false,
+    deleteChildren: false,
+    clearPluginConfig: false,
+    clearPermissions: false,
+    clearRuntimeData: false
+  });
+
+  useEffect(() => {
+    if (!scopeId && deletable[0]?.id) {
+      setScopeId(String(deletable[0].id));
+    }
+  }, [scopeId, deletable]);
+
+  if (!deletable.length) {
+    return null;
+  }
+
+  const update = (key: keyof typeof options, value: boolean) => setOptions((current) => ({ ...current, [key]: value }));
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const scope = deletable.find((candidate) => candidate.id === scopeId);
+    if (!scopeId || !scope) {
+      props.onToast('warn', 'Choose a scope to delete.');
+      return;
+    }
+    if (!window.confirm(`Delete scope ${String(scope.name || scopeId)}?`)) return;
+    await runGroupsScopesAction('scope.delete', { scopeId, ...options }, 'Scope deleted.', props.onChanged, props.onToast);
+  };
+
+  return (
+    <Panel title="Delete Scope">
+      <form className="form-grid compact" onSubmit={(event) => void submit(event)}>
+        <label className="span-2">
+          Scope
+          <select value={scopeId} onChange={(event) => setScopeId(event.target.value)}>
+            {deletable.map((scope) => <option key={String(scope.id)} value={String(scope.id)}>{scopeLabel(scope)}</option>)}
+          </select>
+        </label>
+        <label className="check"><input type="checkbox" checked={options.detachGroups} onChange={(event) => update('detachGroups', event.target.checked)} />Detach groups</label>
+        <label className="check"><input type="checkbox" checked={options.deleteChildren} onChange={(event) => update('deleteChildren', event.target.checked)} />Delete children</label>
+        <label className="check"><input type="checkbox" checked={options.clearPluginConfig} onChange={(event) => update('clearPluginConfig', event.target.checked)} />Clear plugin config</label>
+        <label className="check"><input type="checkbox" checked={options.clearPermissions} onChange={(event) => update('clearPermissions', event.target.checked)} />Clear permissions</label>
+        <label className="check"><input type="checkbox" checked={options.clearRuntimeData} onChange={(event) => update('clearRuntimeData', event.target.checked)} />Clear runtime data</label>
+        <div className="form-actions span-2">
+          <button className="danger-button" type="submit"><Trash2 size={16} aria-hidden />Delete Scope</button>
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+function ScopeDetailCard(props: {
+  scope: JsonObject;
+  archivePolicy: JsonObject;
+  pluginStore: JsonObject;
+  languageData: JsonObject;
+  roleNames: string[];
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const scopeId = String(props.scope.id || '');
   return (
     <section className="scope-card">
       <header className="scope-card-head">
@@ -1419,15 +1537,410 @@ function ScopeDetailCard(props: { scope: JsonObject }): ReactElement {
         </div>
       </header>
       <ScopeCardSection title="Groups" rows={asArray(props.scope.groups)} />
-      <ScopeCardSection title="Plugin Instances" rows={asArray(props.scope.pluginInstances)} />
-      <ScopeCardSection title="Roles" rows={asArray(props.scope.roleAssignments)} />
+      <details className="scope-card-section" open>
+        <summary>Plugins</summary>
+        <ScopePluginControls
+          scope={props.scope}
+          pluginStore={props.pluginStore}
+          onChanged={props.onChanged}
+          onToast={props.onToast}
+        />
+      </details>
+      <details className="scope-card-section">
+        <summary>Roles ({asArray(props.scope.roleAssignments).length})</summary>
+        <ScopeRoleControls
+          scopeId={scopeId}
+          assignments={asArray(props.scope.roleAssignments)}
+          roleNames={props.roleNames}
+          onChanged={props.onChanged}
+          onToast={props.onToast}
+        />
+      </details>
       <ScopeCardSection title="Permission Overrides" rows={asArray(props.scope.permissionOverrides)} />
-      <ScopeCardSection title="Language" rows={[...asArray(props.scope.languagePacks), ...asArray(props.scope.localePreferences)]} />
+      <details className="scope-card-section">
+        <summary>Language</summary>
+        <ScopeLanguageControl
+          scope={props.scope}
+          languageData={props.languageData}
+          onChanged={props.onChanged}
+          onToast={props.onToast}
+        />
+      </details>
+      <details className="scope-card-section">
+        <summary>Chat Archive</summary>
+        <ScopeArchiveControl
+          scope={props.scope}
+          archivePolicy={props.archivePolicy}
+          onChanged={props.onChanged}
+          onToast={props.onToast}
+        />
+      </details>
       <ScopeCardSection title="Flow Sessions" rows={asArray(props.scope.flowSessions)} />
       <ScopeCardSection title="Access Records" rows={asArray(props.scope.accessRecords)} />
       <ScopeCardSection title="Community Policies" rows={asArray(props.scope.communityPolicies)} />
       <ScopeCardSection title="Recent Audit" rows={asArray(props.scope.auditLogs)} />
     </section>
+  );
+}
+
+function ScopePluginControls(props: {
+  scope: JsonObject;
+  pluginStore: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const rows = scopePluginControlRows(props.scope, props.pluginStore);
+  if (!rows.length) {
+    return <p className="muted">No downloaded plugins are available.</p>;
+  }
+  return (
+    <div className="scope-plugin-list">
+      {rows.map((row) => (
+        <ScopePluginControlRow
+          key={row.pluginId}
+          scopeId={String(props.scope.id || '')}
+          plugin={row.plugin}
+          instance={row.instance}
+          onChanged={props.onChanged}
+          onToast={props.onToast}
+        />
+      ))}
+    </div>
+  );
+}
+
+function ScopePluginControlRow(props: {
+  scopeId: string;
+  plugin: JsonObject;
+  instance: JsonObject | null;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const pluginId = String(props.plugin.pluginId || props.instance?.pluginId || '');
+  const enabled = props.instance?.enabled === true;
+  const run = async (action: 'enable' | 'disable') => {
+    if (!pluginId || !props.scopeId) return;
+    if (!window.confirm(`${action === 'enable' ? 'Enable' : 'Disable'} ${pluginId} for ${props.scopeId}?`)) return;
+    try {
+      await api(`/api/v1/plugins/scopes/${action}`, {
+        method: 'POST',
+        bodyJson: { pluginId, scopeId: props.scopeId }
+      });
+      props.onToast('ok', `Plugin ${action}d for scope.`);
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <section className="scope-plugin-row">
+      <div className="scope-plugin-title">
+        <span>
+          <b>{pluginDisplayName(props.plugin)}</b>
+          <small>{pluginId}</small>
+        </span>
+        <StatusPill tone={enabled ? 'ok' : 'warn'}>{enabled ? 'Enabled' : 'Disabled'}</StatusPill>
+      </div>
+      <div className="button-row">
+        <button className="secondary-button" type="button" disabled={enabled} onClick={() => void run('enable')}>Enable</button>
+        <button className="danger-button" type="button" disabled={!enabled} onClick={() => void run('disable')}>Disable</button>
+      </div>
+      {props.instance ? (
+        <ScopePluginConfigEditor
+          pluginId={pluginId}
+          scopeId={props.scopeId}
+          config={props.instance.configJson}
+          onChanged={props.onChanged}
+          onToast={props.onToast}
+        />
+      ) : (
+        <p className="muted">Enable this plugin before editing its scope config.</p>
+      )}
+    </section>
+  );
+}
+
+function ScopePluginConfigEditor(props: {
+  pluginId: string;
+  scopeId: string;
+  config: unknown;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const [draft, setDraft] = useState(JSON.stringify(props.config ?? {}, null, 2));
+  const [status, setStatus] = useState('');
+
+  useEffect(() => {
+    setDraft(JSON.stringify(props.config ?? {}, null, 2));
+    setStatus('');
+  }, [props.config]);
+
+  const save = async () => {
+    let config: unknown;
+    try {
+      config = draft.trim() ? JSON.parse(draft) : {};
+    } catch (error) {
+      setStatus(`Invalid JSON: ${errorMessage(error)}`);
+      return;
+    }
+    setStatus('Saving');
+    try {
+      await api('/api/v1/plugins/scopes/config', {
+        method: 'POST',
+        bodyJson: { pluginId: props.pluginId, scopeId: props.scopeId, config }
+      });
+      setStatus('Saved');
+      props.onToast('ok', 'Scope plugin config saved.');
+      props.onChanged();
+    } catch (error) {
+      setStatus(errorMessage(error));
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <div className="scope-plugin-config">
+      <label>
+        Config JSON
+        <textarea rows={5} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={() => void save()} />
+      </label>
+      <div className="form-actions">
+        <button className="secondary-button" type="button" onClick={() => void save()}><Save size={16} aria-hidden />Save config</button>
+        {status ? <span className="saving">{status}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+function ScopeRoleControls(props: {
+  scopeId: string;
+  assignments: unknown[];
+  roleNames: string[];
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  if (!props.assignments.length) {
+    return <p className="muted">No role assignments.</p>;
+  }
+  return (
+    <div className="scope-role-list">
+      {props.assignments.map((assignment, index) => (
+        <ScopeRoleRow
+          key={rowKey(assignment, index)}
+          scopeId={props.scopeId}
+          assignment={asRecord(assignment)}
+          roleNames={props.roleNames}
+          onChanged={props.onChanged}
+          onToast={props.onToast}
+        />
+      ))}
+    </div>
+  );
+}
+
+function ScopeRoleRow(props: {
+  scopeId: string;
+  assignment: JsonObject;
+  roleNames: string[];
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const identity = asRecord(props.assignment.identity);
+  const targetWid = String(identity.wid || props.assignment.principalWid || props.assignment.targetWid || '');
+  const currentRole = String(props.assignment.roleName || '');
+  const roles = uniqueStrings([currentRole, ...props.roleNames].filter(Boolean));
+  const [value, setValue] = useState(currentRole || 'none');
+
+  useEffect(() => {
+    setValue(currentRole || 'none');
+  }, [currentRole]);
+
+  const save = async (nextRole: string) => {
+    if (!targetWid || !props.scopeId || nextRole === currentRole) return;
+    if (!window.confirm(`Change ${targetWid} from ${currentRole || 'none'} to ${nextRole}?`)) {
+      setValue(currentRole || 'none');
+      return;
+    }
+    try {
+      if (currentRole) {
+        await runOperatorAction('permission.revoke', {
+          targetWid,
+          roleName: currentRole,
+          scopeId: props.scopeId,
+          confirm: true
+        });
+      }
+      if (nextRole !== 'none') {
+        await runOperatorAction('permission.grant', {
+          targetWid,
+          roleName: nextRole,
+          scopeId: props.scopeId,
+          confirm: true
+        });
+      }
+      props.onToast('ok', 'Scope role saved.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+      setValue(currentRole || 'none');
+    }
+  };
+
+  return (
+    <div className="scope-role-row">
+      <span>
+        <b>{String(identity.displayName || props.assignment.principalDisplayName || targetWid || 'Unknown identity')}</b>
+        <small>{targetWid}</small>
+      </span>
+      <select disabled={!targetWid} value={value} onChange={(event) => {
+        setValue(event.target.value);
+        void save(event.target.value);
+      }}>
+        <option value="none">none</option>
+        {roles.map((roleName) => <option key={roleName} value={roleName}>{roleName}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function ScopeLanguageControl(props: {
+  scope: JsonObject;
+  languageData: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const scopeId = String(props.scope.id || '');
+  const currentLocale = scopeCurrentLocale(props.scope, props.languageData);
+  const choices = scopeLanguageChoices(props.scope, props.languageData, currentLocale);
+  if (!scopeId || !choices.length) {
+    return <p className="muted">No language locales are available.</p>;
+  }
+  const save = async (locale: string, sourcePath: string) => {
+    if (!locale || locale === currentLocale) return;
+    const verb = sourcePath ? `Install ${locale} for ${scopeId} and set it as scope language?` : `Set ${scopeId} language to ${locale}?`;
+    if (!window.confirm(verb)) return;
+    try {
+      if (sourcePath) {
+        await runOperatorAction('language.install', {
+          sourcePath,
+          scope: { kind: 'SCOPE', subjectId: scopeId },
+          confirm: true
+        });
+      }
+      await runOperatorAction('language.set', {
+        subjectKind: 'SCOPE',
+        subjectId: scopeId,
+        locale,
+        confirm: true
+      });
+      props.onToast('ok', sourcePath ? 'Scope language pack installed and selected.' : 'Scope language saved.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <div className="scope-language-form">
+      <label>
+        Scope language
+        <select defaultValue={currentLocale} onChange={(event) => void save(event.target.value, event.target.selectedOptions[0]?.dataset.sourcePath || '')}>
+          {choices.map((choice) => (
+            <option key={`${choice.locale}:${choice.sourcePath || 'installed'}`} value={choice.locale} data-source-path={choice.sourcePath || ''}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <DataTable rows={[...asArray(props.scope.languagePacks), ...asArray(props.scope.localePreferences)]} />
+    </div>
+  );
+}
+
+function ScopeArchiveControl(props: {
+  scope: JsonObject;
+  archivePolicy: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const scopeId = String(props.scope.id || '');
+  const policy = props.archivePolicy;
+  const automatic = policy.archiveAllManagedGroups !== false;
+  const scopeIds = new Set(asArray(policy.scopeIds).map(String));
+  const included = automatic || scopeIds.has(scopeId);
+  const scopePolicy = scopeArchivePolicy(policy, scopeId);
+  const retentionDays = Number(policy.retentionDays || 90);
+
+  const save = async (nextPolicy: JsonObject, message: string) => {
+    try {
+      await api('/api/v1/chat/archive-policy', {
+        method: 'POST',
+        bodyJson: nextPolicy
+      });
+      props.onToast('ok', message);
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  const toggleIncluded = async (checked: boolean) => {
+    const nextScopeIds = new Set(scopeIds);
+    if (checked) nextScopeIds.add(scopeId);
+    else nextScopeIds.delete(scopeId);
+    await save({ ...policy, scopeIds: [...nextScopeIds] }, 'Archive scope selection saved.');
+  };
+  const updatePolicyKey = async (key: string, value: unknown) => {
+    const dangerous = ['includeCommands', 'includeBotMessages', 'includePrivateChats'].includes(key);
+    if (dangerous && !window.confirm('This changes what chat content is captured into the archive. Continue?')) return;
+    if (key === 'retentionDays') {
+      await save({ ...policy, retentionDays: value }, 'Archive retention saved.');
+      return;
+    }
+    await save({
+      ...policy,
+      scopePolicies: {
+        ...asRecord(policy.scopePolicies),
+        [scopeId]: {
+          ...scopePolicy,
+          [key]: value
+        }
+      }
+    }, 'Archive scope policy saved.');
+  };
+
+  if (!scopeId) {
+    return <p className="muted">Scope id unavailable.</p>;
+  }
+
+  return (
+    <div className="scope-archive-form">
+      <label className="check">
+        <input type="checkbox" disabled={automatic} defaultChecked={included} onChange={(event) => void toggleIncluded(event.target.checked)} />
+        Archive this scope
+      </label>
+      <label>
+        Retention days
+        <input type="number" min="1" max="3650" defaultValue={retentionDays} onBlur={(event) => void updatePolicyKey('retentionDays', Number(event.target.value || retentionDays))} />
+      </label>
+      <label className="check">
+        <input type="checkbox" defaultChecked={Boolean(scopePolicy.includeCommands)} onChange={(event) => void updatePolicyKey('includeCommands', event.target.checked)} />
+        Include commands
+      </label>
+      <label className="check">
+        <input type="checkbox" defaultChecked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => void updatePolicyKey('includeBotMessages', event.target.checked)} />
+        Include bot messages
+      </label>
+      <label className="check">
+        <input type="checkbox" defaultChecked={Boolean(scopePolicy.includePrivateChats)} onChange={(event) => void updatePolicyKey('includePrivateChats', event.target.checked)} />
+        Include private chats
+      </label>
+      <div className="scope-inline-meta">
+        <StatusPill tone={automatic ? 'ok' : 'neutral'}>{automatic ? 'Automatic capture' : 'Manual capture'}</StatusPill>
+        <StatusPill tone={included ? 'ok' : 'warn'}>{included ? 'Scope archived' : 'Scope not archived'}</StatusPill>
+        <StatusPill>{retentionDays} retention days</StatusPill>
+      </div>
+    </div>
   );
 }
 
@@ -3748,6 +4261,83 @@ function scopeInventoryRow(scope: JsonObject): JsonObject {
     audit: asArray(scope.auditLogs).length,
     createdAt: scope.createdAt
   };
+}
+
+function scopePluginControlRows(scope: JsonObject, pluginStore: JsonObject): Array<{ pluginId: string; plugin: JsonObject; instance: JsonObject | null }> {
+  const instances = asArray(scope.pluginInstances).map(asRecord);
+  const byPluginId = new Map(instances.map((instance) => [String(instance.pluginId || ''), instance]));
+  const installed = asArray(pluginStore.plugins)
+    .map(asRecord)
+    .filter((plugin) => plugin.installed === true || byPluginId.has(String(plugin.pluginId || '')));
+  const pluginRows = installed.length
+    ? installed
+    : instances.map((instance) => ({ pluginId: instance.pluginId, name: instance.pluginId }));
+  return pluginRows
+    .map((plugin) => {
+      const pluginId = String(plugin.pluginId || '');
+      return { pluginId, plugin, instance: byPluginId.get(pluginId) ?? null };
+    })
+    .filter((row) => row.pluginId)
+    .sort((left, right) => pluginDisplayName(left.plugin).localeCompare(pluginDisplayName(right.plugin)));
+}
+
+function permissionRoleNames(data: JsonObject): string[] {
+  return uniqueStrings(asArray(data.roles).map((role) => String(asRecord(role).name || asRecord(role).roleName || asRecord(role).id || '')).filter(Boolean));
+}
+
+function scopeCurrentLocale(scope: JsonObject, languageData: JsonObject): string {
+  const preference = asArray(scope.localePreferences).map(asRecord)[0];
+  return String(
+    preference?.locale ||
+    languageData.defaultLocale ||
+    asArray(scope.languagePacks).map(asRecord)[0]?.locale ||
+    ''
+  );
+}
+
+function scopeLanguageChoices(scope: JsonObject, languageData: JsonObject, selectedLocale = ''): Array<{ locale: string; label: string; sourcePath?: string }> {
+  const choices = new Map<string, { locale: string; label: string; sourcePath?: string }>();
+  const defaultLocale = String(languageData.defaultLocale || '');
+  if (defaultLocale) {
+    choices.set(defaultLocale, { locale: defaultLocale, label: `${defaultLocale} - built-in` });
+  }
+  for (const pack of asArray(scope.languagePacks).map(asRecord)) {
+    const locale = String(pack.locale || '');
+    if (!locale || pack.enabled === false) continue;
+    choices.set(locale, { locale, label: `${locale} - ${String(pack.displayName || pack.packId || 'installed')}` });
+  }
+  const installedInScope = new Set(
+    asArray(scope.languagePacks)
+      .map(asRecord)
+      .filter((pack) => pack.enabled !== false)
+      .map((pack) => String(pack.locale || ''))
+  );
+  for (const sourcePack of asArray(languageData.sourcePacks).map(asRecord)) {
+    const locale = String(sourcePack.locale || '');
+    const sourcePath = String(sourcePack.sourcePath || '');
+    if (!locale || !sourcePath || sourcePack.valid === false || installedInScope.has(locale)) continue;
+    const alreadyInstalled = asArray(sourcePack.installedScopes)
+      .map(asRecord)
+      .some((row) => row.kind === 'SCOPE' && row.subjectId === scope.id && row.enabled !== false);
+    if (alreadyInstalled) continue;
+    choices.set(locale, {
+      locale,
+      sourcePath,
+      label: `${locale} - ${String(sourcePack.displayName || sourcePack.packId || sourcePack.directoryName || 'source pack')} (install)`
+    });
+  }
+  if (selectedLocale && !choices.has(selectedLocale)) {
+    choices.set(selectedLocale, { locale: selectedLocale, label: `${selectedLocale} - saved preference` });
+  }
+  return [...choices.values()].sort((left, right) => {
+    if (left.locale === defaultLocale) return -1;
+    if (right.locale === defaultLocale) return 1;
+    return left.locale.localeCompare(right.locale);
+  });
+}
+
+function scopeArchivePolicy(policy: JsonObject, scopeId: string): JsonObject {
+  return asRecord(asRecord(policy.scopePolicies)[scopeId]);
 }
 
 function enabledCount(rows: unknown[]): number {
