@@ -2776,6 +2776,11 @@ function AccessPermissionsDashboard(props: {
         onReload={reload}
         onToast={props.onToast}
       />
+      <PermissionToolsPanel
+        roles={roles.filter(Boolean)}
+        onReload={reload}
+        onToast={props.onToast}
+      />
       <div className="content-grid">
         <Panel title="Roles"><DataTable rows={asArray(props.data.roles)} /></Panel>
         <Panel title="Assignments"><DataTable rows={asArray(props.data.assignments)} /></Panel>
@@ -2990,6 +2995,173 @@ function KnownAccountRow(props: {
         </div>
       </td>
     </tr>
+  );
+}
+
+function PermissionToolsPanel(props: {
+  roles: string[];
+  onReload: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const [roleForm, setRoleForm] = useState({
+    targetWid: '',
+    roleName: props.roles[0] || '',
+    scopeId: ''
+  });
+  const [overrideForm, setOverrideForm] = useState({
+    targetWid: '',
+    action: '',
+    scopeId: '',
+    reason: ''
+  });
+  const [inspectForm, setInspectForm] = useState({
+    actorWid: '',
+    targetWid: '',
+    action: '',
+    scopeId: ''
+  });
+  const [result, setResult] = useState<unknown>(null);
+
+  useEffect(() => {
+    if (!roleForm.roleName && props.roles[0]) {
+      setRoleForm((current) => ({ ...current, roleName: props.roles[0] || '' }));
+    }
+  }, [roleForm.roleName, props.roles]);
+
+  const updateRole = (key: keyof typeof roleForm, value: string) => setRoleForm((current) => ({ ...current, [key]: value }));
+  const updateOverride = (key: keyof typeof overrideForm, value: string) => setOverrideForm((current) => ({ ...current, [key]: value }));
+  const updateInspect = (key: keyof typeof inspectForm, value: string) => setInspectForm((current) => ({ ...current, [key]: value }));
+
+  const runRole = async (actionId: 'permission.grant' | 'permission.revoke') => {
+    if (!roleForm.targetWid.trim() || !roleForm.roleName.trim()) {
+      props.onToast('warn', 'Target WID and role are required.');
+      return;
+    }
+    if (!window.confirm(`${actionId === 'permission.grant' ? 'Grant' : 'Revoke'} ${roleForm.roleName} for ${roleForm.targetWid}?`)) return;
+    try {
+      const payload = await runOperatorAction(actionId, {
+        targetWid: roleForm.targetWid.trim(),
+        roleName: roleForm.roleName.trim(),
+        ...(roleForm.scopeId.trim() ? { scopeId: roleForm.scopeId.trim() } : {}),
+        confirm: true
+      });
+      setResult(payload);
+      props.onToast('ok', 'Permission role action completed.');
+      props.onReload();
+    } catch (error) {
+      setResult({ error: errorMessage(error) });
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  const runOverride = async (actionId: 'permission.allow' | 'permission.deny' | 'permission.clearOverride') => {
+    if (!overrideForm.targetWid.trim() || !overrideForm.action.trim()) {
+      props.onToast('warn', 'Target WID and permission action are required.');
+      return;
+    }
+    if (!window.confirm(`${actionId.replace('permission.', '')} ${overrideForm.action} for ${overrideForm.targetWid}?`)) return;
+    try {
+      const payload = await runOperatorAction(actionId, {
+        targetWid: overrideForm.targetWid.trim(),
+        action: overrideForm.action.trim(),
+        ...(overrideForm.scopeId.trim() ? { scopeId: overrideForm.scopeId.trim() } : {}),
+        ...(overrideForm.reason.trim() && actionId !== 'permission.clearOverride' ? { reason: overrideForm.reason.trim() } : {}),
+        confirm: true
+      });
+      setResult(payload);
+      props.onToast('ok', 'Permission override action completed.');
+      props.onReload();
+    } catch (error) {
+      setResult({ error: errorMessage(error) });
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  const runInspect = async (actionId: 'permission.effective' | 'permission.whoCan' | 'permission.why' | 'permission.simulate') => {
+    const body: JsonObject = actionId === 'permission.effective'
+      ? {
+          targetWid: inspectForm.targetWid.trim(),
+          ...(inspectForm.scopeId.trim() ? { scopeId: inspectForm.scopeId.trim() } : {})
+        }
+      : actionId === 'permission.whoCan'
+        ? {
+            action: inspectForm.action.trim(),
+            ...(inspectForm.scopeId.trim() ? { scopeId: inspectForm.scopeId.trim() } : {})
+          }
+        : {
+            actorWid: inspectForm.actorWid.trim(),
+            action: inspectForm.action.trim(),
+            ...(inspectForm.scopeId.trim() ? { scopeId: inspectForm.scopeId.trim() } : {}),
+            ...(inspectForm.targetWid.trim() ? { targetWid: inspectForm.targetWid.trim() } : {})
+          };
+    if ((actionId === 'permission.effective' && !body.targetWid) || (actionId !== 'permission.effective' && !body.action)) {
+      props.onToast('warn', 'Fill the required fields for this permission lookup.');
+      return;
+    }
+    if ((actionId === 'permission.why' || actionId === 'permission.simulate') && !body.actorWid) {
+      props.onToast('warn', 'Actor WID is required for why/simulate.');
+      return;
+    }
+    try {
+      const payload = await runOperatorAction(actionId, body);
+      setResult(payload);
+      props.onToast('ok', 'Permission lookup completed.');
+    } catch (error) {
+      setResult({ error: errorMessage(error) });
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <Panel title="Permission Tools" actions={result !== null ? <StatusPill tone="ok">Result ready</StatusPill> : null}>
+      <div className="content-grid compact">
+        <section className="permission-tool-card">
+          <h3>Roles</h3>
+          <div className="form-grid compact">
+            <label>Target WID<input value={roleForm.targetWid} onChange={(event) => updateRole('targetWid', event.target.value)} placeholder="351...@c.us" /></label>
+            <label>Role<input list="permissionRoleOptions" value={roleForm.roleName} onChange={(event) => updateRole('roleName', event.target.value)} /></label>
+            <label className="span-2">Scope ID<input value={roleForm.scopeId} onChange={(event) => updateRole('scopeId', event.target.value)} placeholder="optional" /></label>
+          </div>
+          <datalist id="permissionRoleOptions">
+            {props.roles.map((role) => <option key={role} value={role} />)}
+          </datalist>
+          <div className="button-row">
+            <button className="primary-button" type="button" onClick={() => void runRole('permission.grant')}>Grant role</button>
+            <button className="danger-button" type="button" onClick={() => void runRole('permission.revoke')}>Revoke role</button>
+          </div>
+        </section>
+        <section className="permission-tool-card">
+          <h3>Overrides</h3>
+          <div className="form-grid compact">
+            <label>Target WID<input value={overrideForm.targetWid} onChange={(event) => updateOverride('targetWid', event.target.value)} /></label>
+            <label>Permission<input value={overrideForm.action} onChange={(event) => updateOverride('action', event.target.value)} placeholder="plugin.configure" /></label>
+            <label>Scope ID<input value={overrideForm.scopeId} onChange={(event) => updateOverride('scopeId', event.target.value)} placeholder="optional" /></label>
+            <label>Reason<input value={overrideForm.reason} onChange={(event) => updateOverride('reason', event.target.value)} placeholder="optional" /></label>
+          </div>
+          <div className="button-row">
+            <button className="primary-button" type="button" onClick={() => void runOverride('permission.allow')}>Allow</button>
+            <button className="danger-button" type="button" onClick={() => void runOverride('permission.deny')}>Deny</button>
+            <button className="secondary-button" type="button" onClick={() => void runOverride('permission.clearOverride')}>Clear</button>
+          </div>
+        </section>
+        <section className="permission-tool-card">
+          <h3>Inspect</h3>
+          <div className="form-grid compact">
+            <label>Actor WID<input value={inspectForm.actorWid} onChange={(event) => updateInspect('actorWid', event.target.value)} /></label>
+            <label>Target WID<input value={inspectForm.targetWid} onChange={(event) => updateInspect('targetWid', event.target.value)} /></label>
+            <label>Permission<input value={inspectForm.action} onChange={(event) => updateInspect('action', event.target.value)} /></label>
+            <label>Scope ID<input value={inspectForm.scopeId} onChange={(event) => updateInspect('scopeId', event.target.value)} /></label>
+          </div>
+          <div className="button-row">
+            <button className="secondary-button" type="button" onClick={() => void runInspect('permission.effective')}>Effective</button>
+            <button className="secondary-button" type="button" onClick={() => void runInspect('permission.whoCan')}>Who can</button>
+            <button className="secondary-button" type="button" onClick={() => void runInspect('permission.why')}>Why</button>
+            <button className="secondary-button" type="button" onClick={() => void runInspect('permission.simulate')}>Simulate</button>
+          </div>
+        </section>
+      </div>
+      {result !== null ? <JsonBlock value={result} /> : null}
+    </Panel>
   );
 }
 
