@@ -161,15 +161,16 @@ function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filte
 }
 
 function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters }): ReactElement {
-  const exportUrl = (format: string) => {
+  const exportUrl = (format: string, disposition = 'attachment') => {
     const params = new URLSearchParams({ chatId: props.chatId, format });
+    params.set('disposition', disposition);
     if (props.filters.since) params.set('since', props.filters.since);
     if (props.filters.until) params.set('until', props.filters.until);
     return `/api/v1/chat/archive-export?${params.toString()}`;
   };
   return (
     <Space size={4}>
-      <Button size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html'), '_blank', 'noopener,noreferrer')} />
+      <Button size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html', 'inline'), '_blank', 'noopener,noreferrer')} />
       <Button size="small" type="text" icon={<Download size={15} />} onClick={() => window.location.assign(exportUrl('html'))} />
       <Button size="small" type="text" icon={<FileText size={15} />} onClick={() => window.location.assign(exportUrl('txt'))}>TXT</Button>
       <Button size="small" type="text" icon={<FileJson size={15} />} onClick={() => window.location.assign(exportUrl('json'))}>JSON</Button>

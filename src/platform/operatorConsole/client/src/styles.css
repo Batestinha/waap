@@ -141,16 +141,14 @@ select {
 }
 
 .json-block,
-.log-block,
-.qr-matrix {
+.log-block {
   max-width: 100%;
   overflow: auto;
   margin: 0;
 }
 
 .json-block pre,
-.log-block,
-.qr-matrix {
+.log-block {
   padding: 12px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 6px;

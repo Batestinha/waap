@@ -140,7 +140,8 @@ const chatArchiveExportInputSchema = z.object({
   chatId: requiredArchiveQueryParam,
   format: optionalArchiveQueryParam,
   since: optionalArchiveQueryParam,
-  until: optionalArchiveQueryParam
+  until: optionalArchiveQueryParam,
+  disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
 }).strict();
 const chatArchiveMediaParamsSchema = z.object({
   mediaId: z.string().trim().min(1)
@@ -321,6 +322,7 @@ type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate>;
 
 interface RuntimeBridgeActionTarget {
   envFile?: string | undefined;
+  botAccountId: string;
   botProfileId: string;
   appBaseUrl: string;
   token: string;
@@ -1027,6 +1029,7 @@ export class OperatorConsoleOperationsService {
 
   private runtimeBridgeActionTarget(envFile?: string | undefined): RuntimeBridgeActionTarget {
     return this.deps.runtimeBridgeTarget?.(envFile) ?? {
+      botAccountId: this.config.BOT_ACCOUNT_ID,
       botProfileId: this.config.BOT_PROFILE_ID,
       appBaseUrl: this.config.APP_BASE_URL,
       token: this.config.BOT_INTERNAL_ADMIN_TOKEN ?? ''
@@ -1088,9 +1091,15 @@ export class OperatorConsoleOperationsService {
         `Bot runtime bridge is not reachable at ${target.appBaseUrl}: ${detail}. Start or restart the selected bot profile and try again.`
       );
     }
-    const payload = await response.json().catch(() => null) as { botProfileId?: unknown; error?: string } | null;
+    const payload = await response.json().catch(() => null) as { botAccountId?: unknown; botProfileId?: unknown; error?: string } | null;
     if (!response.ok) {
       throw httpError(response.status, payload?.error ?? `Bot runtime bridge status returned HTTP ${response.status}.`);
+    }
+    if (payload?.botAccountId !== target.botAccountId) {
+      throw httpError(
+        409,
+        `Bot runtime bridge account mismatch: expected ${target.botAccountId}, got ${String(payload?.botAccountId ?? 'unknown')}.`
+      );
     }
     if (payload?.botProfileId !== target.botProfileId) {
       throw httpError(
@@ -1331,7 +1340,7 @@ export class OperatorConsoleOperationsService {
   async chatArchiveExport(input: unknown) {
     const parsed: ChatArchiveExportInput = chatArchiveExportInputSchema.parse(input ?? {});
     const format = parseArchiveFormat(parsed.format);
-    return this.chatArchiveExporter.exportChat({
+    const document = await this.chatArchiveExporter.exportChat({
       actorWid: OPERATOR_CONSOLE_ACTOR_WID,
       chatId: parsed.chatId,
       format,
@@ -1339,6 +1348,10 @@ export class OperatorConsoleOperationsService {
       ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {}),
       skipAuthorization: true
     });
+    return {
+      ...document,
+      disposition: parsed.disposition === 'inline' && format === 'html' ? 'inline' : 'attachment'
+    };
   }
 
   async chatArchiveMediaDownload(input: unknown) {

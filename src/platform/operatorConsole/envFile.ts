@@ -144,7 +144,7 @@ export function loadProfileSettings(envMap: Record<string, string>, envPath: str
   return {
     enableWhatsappRuntime: parseBoolean(envMap.ENABLE_WHATSAPP_RUNTIME, false),
     startOnOperatorConsoleBoot: parseBoolean(envMap.START_ON_OPERATOR_CONSOLE_BOOT, false),
-    waLinkMethod: envMap.WA_LINK_METHOD === 'qr' ? 'qr' : 'pairing_code',
+    waLinkMethod: envMap.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' : 'qr',
     waPairingPhoneNumber: envMap.WA_PAIRING_PHONE_NUMBER || '',
     waPairingCodeShowNotification: parseBoolean(envMap.WA_PAIRING_CODE_SHOW_NOTIFICATION, true),
     waPairingCodeIntervalMs: parsePositiveInt(envMap.WA_PAIRING_CODE_INTERVAL_MS, 180000),
@@ -178,7 +178,7 @@ export function normalizeCreateProfileInput(input: unknown): CreateBotProfileInp
     envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeProfileId}`,
     appPort,
     appBaseUrl: String(value.appBaseUrl || `http://host.docker.internal:${appPort}`).trim(),
-    waLocalAuthPath: String(value.waLocalAuthPath || `/app/data/wwebjs_auth/${safeProfileId}`).trim(),
+    waLocalAuthPath: String(value.waLocalAuthPath || accountLocalAuthPath(botAccountId)).trim(),
     settings
   };
 }
@@ -196,7 +196,7 @@ export function normalizeSettings(input: unknown): Omit<BotProfileSettings, 'env
   const settings = {
     enableWhatsappRuntime: Boolean(value.enableWhatsappRuntime),
     startOnOperatorConsoleBoot: value.startOnOperatorConsoleBoot === true,
-    waLinkMethod: value.waLinkMethod === 'qr' ? 'qr' as const : 'pairing_code' as const,
+    waLinkMethod: value.waLinkMethod === 'pairing_code' ? 'pairing_code' as const : 'qr' as const,
     waPairingPhoneNumber: String(value.waPairingPhoneNumber || '').trim(),
     waPairingCodeShowNotification: value.waPairingCodeShowNotification !== false,
     waPairingCodeIntervalMs: parsePositiveInt(value.waPairingCodeIntervalMs, 180000)
@@ -260,15 +260,15 @@ export function unquoteEnvValue(value: string): string {
 }
 
 function validatePairingSettings(settings: Omit<BotProfileSettings, 'envExists'>): void {
-  if (
-    settings.enableWhatsappRuntime &&
-    settings.waLinkMethod === 'pairing_code' &&
-    !normalizePhoneNumber(settings.waPairingPhoneNumber)
-  ) {
-    throw new Error('WA_PAIRING_PHONE_NUMBER is required when WhatsApp runtime uses pairing code login.');
+  if (settings.waPairingPhoneNumber && !normalizePhoneNumber(settings.waPairingPhoneNumber)) {
+    throw new Error('WA_PAIRING_PHONE_NUMBER must include at least one digit.');
   }
 }
 
 function normalizePhoneNumber(raw: string): string {
   return raw.replace(/\D/g, '');
+}
+
+export function accountLocalAuthPath(botAccountId: string): string {
+  return `/app/data/wwebjs_auth/accounts/${safeFileComponent(botAccountId)}`;
 }

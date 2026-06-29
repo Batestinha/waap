@@ -35,7 +35,7 @@ export function createPuppeteerOptions(config: Pick<AppConfig, 'PUPPETEER_ARGS' 
 function createAuthStrategy(wwebjs: WhatsappWebJsModule, config: AppConfig): unknown {
   if (config.WA_AUTH_STRATEGY === 'local') {
     return new wwebjs.LocalAuth({
-      clientId: config.BOT_PROFILE_ID,
+      clientId: config.BOT_ACCOUNT_ID,
       dataPath: config.WA_LOCAL_AUTH_PATH
     });
   }
@@ -48,7 +48,7 @@ function createAuthStrategy(wwebjs: WhatsappWebJsModule, config: AppConfig): unk
   }
 
   return new wwebjs.RemoteAuth({
-    clientId: config.BOT_PROFILE_ID,
+    clientId: config.BOT_ACCOUNT_ID,
     store: loadRemoteAuthStore(config.WA_REMOTE_AUTH_STORE_MODULE),
     backupSyncIntervalMs: config.WA_REMOTE_AUTH_BACKUP_INTERVAL_MS
   });

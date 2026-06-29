@@ -89,7 +89,7 @@ describe('WhatsappWebJsAdapter', () => {
     fake.client.pupPage = undefined;
     fake.client.requestPairingCodeResult = 'ABCD1234';
     const adapter = new WhatsappWebJsAdapter({
-      WA_LINK_METHOD: 'pairing_code',
+      WA_LINK_METHOD: 'qr',
       WA_PAIRING_PHONE_NUMBER: '+351 912 345 678',
       WA_PAIRING_CODE_SHOW_NOTIFICATION: false,
       WA_PAIRING_CODE_INTERVAL_MS: 60000

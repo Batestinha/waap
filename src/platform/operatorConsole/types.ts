@@ -32,6 +32,23 @@ export interface BotProfileSettings {
   envExists: boolean;
 }
 
+export type WhatsappSessionStorageScope = 'account' | 'profile' | 'custom' | 'remote';
+
+export interface WhatsappSessionState {
+  authStrategy: 'local' | 'remote';
+  owner: 'account';
+  botAccountId: string;
+  botProfileId: string;
+  clientId: string;
+  legacyProfileClientId: string;
+  storageScope: WhatsappSessionStorageScope;
+  localAuthPath: string | null;
+  recommendedLocalAuthPath: string | null;
+  migrationRequired: boolean;
+  relinkRequired: boolean;
+  message: string | null;
+}
+
 export interface CreateBotProfileInput {
   botAccountId: string;
   botAccountDisplayName?: string | undefined;
@@ -83,7 +100,11 @@ export interface BotProfileMetadata {
 
 export interface BotProfileState extends BotProfileMetadata {
   botAccountDisplayName: string | null;
+  botAccountBoundWid: string | null;
+  botAccountFirstSeenAt: string | null;
+  botAccountLastReadyAt: string | null;
   botProfileDisplayName: string | null;
+  whatsappSession: WhatsappSessionState;
   settings: BotProfileSettings;
   bot: BotRuntimeState;
   logs: string;
@@ -158,6 +179,7 @@ export interface WhatsappConnectionState {
   botAccountId: string;
   botProfileId: string;
   appBaseUrl: string;
+  whatsappSession: WhatsappSessionState;
   settings: BotProfileSettings;
   bot: BotRuntimeState;
   bridge: RuntimeBridgeStatus;

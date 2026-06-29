@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { App, Button, Card, Checkbox, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
-import { CheckCircle2, Copy, Download, ExternalLink, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { CheckCircle2, Copy, Download, ExternalLink, Plus, RefreshCw, Settings, ShieldCheck, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -65,6 +65,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   const store = usePageData<Record<string, unknown>>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
   const scopes = usePageData<unknown[]>('/api/v1/scopes', props.refreshKey, props.onAuthLost);
   const [selectedPluginId, setSelectedPluginId] = useState('');
+  const [registriesOpen, setRegistriesOpen] = useState(false);
 
   return (
     <AsyncBoundary state={store}>
@@ -74,7 +75,10 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         const rows = props.mode === 'catalog' ? plugins : installed;
         return (
           <Space direction="vertical" size="large" className="full-width">
-            <Card title={props.mode === 'catalog' ? 'Plugin Catalog' : 'Installed Plugins'}>
+            <Card
+              title={props.mode === 'catalog' ? 'Plugin Catalog' : 'Installed Plugins'}
+              extra={props.mode === 'catalog' ? <Button icon={<Settings size={15} />} onClick={() => setRegistriesOpen(true)}>Registries</Button> : null}
+            >
               <ResourceTable
                 rows={rows}
                 preferredColumns={['pluginId', 'name', 'latestCompatibleVersion', 'installedVersion', 'installedTrustLevel', 'compatible', 'enabledScopeCount', 'updateAvailable']}
@@ -82,7 +86,9 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
                 onInspect={(row) => setSelectedPluginId(stringValue(asRecord(row).pluginId))}
               />
             </Card>
-            {props.mode === 'catalog' ? <RegistriesCard data={data} onChanged={store.reload} /> : null}
+            <Drawer title="Plugin Registries" open={registriesOpen} onClose={() => setRegistriesOpen(false)} width={760} destroyOnClose>
+              <RegistriesPanel data={data} onChanged={store.reload} />
+            </Drawer>
             <PluginDetailDrawer
               pluginId={selectedPluginId}
               open={Boolean(selectedPluginId)}
@@ -129,35 +135,33 @@ function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }):
   );
 }
 
-function RegistriesCard(props: { data: Record<string, unknown>; onChanged: () => void }): ReactElement {
+function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () => void }): ReactElement {
   const { message } = App.useApp();
   const registries = asArray(props.data.registries).map(asRecord);
   return (
-    <Card title="Registries">
-      <Space direction="vertical" size="large" className="full-width">
-        <Form
-          layout="inline"
-          onFinish={async (values) => {
-            try {
-              await api('/api/v1/plugin-store/registries', { method: 'POST', bodyJson: { ...values, enabled: true } });
-              message.success('Registry added.');
-              props.onChanged();
-            } catch (error) {
-              message.error(errorMessage(error));
-            }
-          }}
-        >
-          <Form.Item name="name"><Input placeholder="Name" /></Form.Item>
-          <Form.Item name="url" rules={[{ required: true }]}><Input placeholder="Registry URL" /></Form.Item>
-          <Form.Item name="trustLabel"><Input placeholder="Trust label" /></Form.Item>
-          <Button htmlType="submit">Add registry</Button>
-        </Form>
-        <Space direction="vertical" className="full-width">
-          {registries.map((registry, index) => <PluginRegistryCard key={stringValue(registry.id, String(index))} registry={registry} onChanged={props.onChanged} />)}
-          {!registries.length ? <Typography.Text type="secondary">No registries configured.</Typography.Text> : null}
-        </Space>
+    <Space direction="vertical" size="large" className="full-width">
+      <Form
+        layout="vertical"
+        onFinish={async (values) => {
+          try {
+            await api('/api/v1/plugin-store/registries', { method: 'POST', bodyJson: { ...values, enabled: true } });
+            message.success('Registry added.');
+            props.onChanged();
+          } catch (error) {
+            message.error(errorMessage(error));
+          }
+        }}
+      >
+        <Form.Item name="name" label="Name"><Input /></Form.Item>
+        <Form.Item name="url" label="Registry URL" rules={[{ required: true }]}><Input /></Form.Item>
+        <Form.Item name="trustLabel" label="Trust label"><Input /></Form.Item>
+        <Button htmlType="submit" icon={<Plus size={15} />}>Add registry</Button>
+      </Form>
+      <Space direction="vertical" className="full-width">
+        {registries.map((registry, index) => <PluginRegistryCard key={stringValue(registry.id, String(index))} registry={registry} onChanged={props.onChanged} />)}
+        {!registries.length ? <Typography.Text type="secondary">No registries configured.</Typography.Text> : null}
       </Space>
-    </Card>
+    </Space>
   );
 }
 

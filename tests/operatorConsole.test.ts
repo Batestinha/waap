@@ -12,7 +12,7 @@ import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/p
 import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
 import { PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
-import { loadProfileSettings, normalizeCreateProfileInput } from '../src/platform/operatorConsole/envFile';
+import { accountLocalAuthPath, loadProfileSettings, normalizeCreateProfileInput } from '../src/platform/operatorConsole/envFile';
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
@@ -98,7 +98,6 @@ describe('operator console', () => {
       'runtime-policy',
       'access-permissions',
       'plugin-catalog',
-      'plugin-management',
       'audit-ops',
       'command-parity',
       'advanced-catalog'
@@ -106,13 +105,11 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('platform-settings');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
       title: 'WABS',
+      description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
       apiPath: '/api/v1/plugin-store',
       navGroup: { label: 'Plugins' }
     });
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-management')).toMatchObject({
-      title: 'Downloaded Plugins',
-      navGroup: { label: 'Plugins' }
-    });
+    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('plugin-management');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-console-settings')).toMatchObject({
       title: 'Operator Console Settings',
       apiPath: '/api/v1/operator-console/controls',
@@ -138,7 +135,7 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'chatArchive.replay' })
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'wa-accounts-bot-profiles')).toMatchObject({
-      title: 'WA Accounts & Bot Profiles',
+      title: 'Accounts & Profiles',
       apiPath: '/api/v1/profiles',
       renderer: 'waAccountsBotProfiles',
       navGroup: { label: 'Bot Settings' }
@@ -403,6 +400,42 @@ describe('operator console', () => {
     expect(profiles.whatsappConnectionStatus).toHaveBeenCalledWith('.env.bot-a');
   });
 
+  it('serves chat archive HTML view inline and downloads as attachments', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const operations = {
+      chatArchiveExport: vi.fn(async (query: Record<string, string | undefined>) => ({
+        filename: 'archive.html',
+        mimeType: 'text/html; charset=utf-8',
+        buffer: Buffer.from('<html><body>archive</body></html>'),
+        disposition: query.disposition === 'inline' ? 'inline' : 'attachment'
+      }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      profiles: {} as never,
+      operations: operations as never
+    });
+
+    const headers = await authenticatedHeaders(server);
+    const [view, download] = await Promise.all([
+      server.inject({ method: 'GET', url: '/api/v1/chat/archive-export?chatId=123@g.us&format=html&disposition=inline', headers }),
+      server.inject({ method: 'GET', url: '/api/v1/chat/archive-export?chatId=123@g.us&format=html', headers })
+    ]);
+    await server.close();
+
+    expect(view.statusCode).toBe(200);
+    expect(view.headers['content-disposition']).toBe('inline; filename="archive.html"');
+    expect(download.statusCode).toBe(200);
+    expect(download.headers['content-disposition']).toBe('attachment; filename="archive.html"');
+    expect(operations.chatArchiveExport).toHaveBeenCalledWith(expect.objectContaining({ disposition: 'inline' }));
+  });
+
   it('serves non-empty static operator-console assets', async () => {
     const repoRoot = process.cwd();
     const config = loadOperatorConsoleConfig({
@@ -449,6 +482,7 @@ describe('operator console', () => {
     expect(app).toContain('ProfilesPage');
     expect(app).toContain("usePageData<LauncherState>('/api/v1/profiles'");
     expect(app).toContain('/wa-account-connection');
+    expect(app).toContain('Create Bot Account');
     expect(app).toContain('Create Bot Profile');
     expect(app).toContain('WhatsApp Linking');
     expect(app).toContain('Bot account ID');
@@ -457,14 +491,16 @@ describe('operator console', () => {
     expect(app).toContain("void run('stop')");
     expect(app).toContain('waPairingPhoneNumber');
     expect(app).toContain('waPairingCodeIntervalMs');
-    expect(app).toContain('qr-matrix');
+    expect(app).toContain('qr-canvas');
     expect(app).toContain('Pairing code');
+    expect(app).not.toContain('Link method');
     expect(app).not.toContain('public/operator-console/app.js');
   });
 
   it('defaults bot profiles to manual operator-console boot start', () => {
     const settings = loadProfileSettings({}, path.join(makeTempDir(), '.env.missing'));
     const input = normalizeCreateProfileInput({
+      botAccountId: 'account-a',
       botProfileId: 'bot-a',
       appPort: 3210,
       settings: {}
@@ -476,7 +512,10 @@ describe('operator console', () => {
     });
 
     expect(settings.startOnOperatorConsoleBoot).toBe(false);
+    expect(settings.waLinkMethod).toBe('qr');
     expect(input.settings.startOnOperatorConsoleBoot).toBe(false);
+    expect(input.settings.waLinkMethod).toBe('qr');
+    expect(input.waLocalAuthPath).toBe(accountLocalAuthPath('account-a'));
     expect(explicit.settings.startOnOperatorConsoleBoot).toBe(true);
   });
 
@@ -989,14 +1028,15 @@ describe('operator console', () => {
     expect(app).toContain('Plugin Catalog');
     expect(app).toContain('Installed Plugins');
     expect(app).toContain('Registries');
-    expect(app).toContain('function RegistriesCard');
+    expect(app).toContain('Plugin Registries');
+    expect(app).toContain('function RegistriesPanel');
     expect(app).toContain('/api/v1/plugin-store/registries');
     expect(app).toContain('Add registry');
     expect(app).toContain('function PluginSideloadPage');
     expect(app).toContain('/api/v1/plugins/sideload');
     expect(app).toContain('Install source');
     expect(app).toContain('/plugins/catalog');
-    expect(app).toContain('/plugins/installed');
+    expect(app).not.toContain('Downloaded Plugins');
     expect(app).not.toContain('plugin-settings');
     expect(app).toContain('/api/v1/plugins/install');
     expect(app).toContain('/api/v1/plugins/remove');
@@ -1077,7 +1117,8 @@ describe('operator console', () => {
     const css = operatorClientStyles();
 
     expect(app).toContain('/api/v1/chat/archive-export');
-    expect(app).toContain("window.open(exportUrl('html')");
+    expect(app).toContain("window.open(exportUrl('html', 'inline')");
+    expect(app).toContain("params.set('disposition', disposition)");
     expect(app).toContain("window.location.assign(exportUrl('html'))");
     expect(app).toContain("window.location.assign(exportUrl('txt'))");
     expect(app).toContain('function ArchivePolicy');
@@ -1406,7 +1447,7 @@ describe('operator console', () => {
     const fetchMock = vi.fn(async (url: URL) => {
       const urlText = String(url);
       const payload = urlText.includes('/internal/runtime/status')
-        ? { ok: true, botProfileId: 'docker-local' }
+        ? { ok: true, botAccountId: 'docker-local', botProfileId: 'docker-local' }
         : urlText.includes('/internal/admin/actions/group.attach')
           ? {
               ok: true,
@@ -1433,6 +1474,7 @@ describe('operator console', () => {
       }
     };
     const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
+      BOT_ACCOUNT_ID: 'docker-local',
       BOT_PROFILE_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
@@ -1477,7 +1519,7 @@ describe('operator console', () => {
   it('routes runtime actions to the selected bot profile bridge', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
-        ? { ok: true, botProfileId: 'bot-a' }
+        ? { ok: true, botAccountId: 'account-a', botProfileId: 'bot-a' }
         : { ok: true, actionId: 'whatsapp.pairing.request', result: { requested: true } }
     ), {
       status: 200,
@@ -1493,12 +1535,14 @@ describe('operator console', () => {
       }
     };
     const runtimeOperations = new OperatorConsoleOperationsService(db as never, {
+      BOT_ACCOUNT_ID: 'docker-local',
       BOT_PROFILE_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'default-token'
     } as never, process.cwd(), {
       runtimeBridgeTarget: (envFile) => ({
         envFile,
+        botAccountId: 'account-a',
         botProfileId: 'bot-a',
         appBaseUrl: 'http://host.docker.internal:3210',
         token: 'bot-a-token'

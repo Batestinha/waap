@@ -237,10 +237,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async requestPairingCode(): Promise<void> {
-    if (this.config.WA_LINK_METHOD !== 'pairing_code') {
-      return;
-    }
-
     if (this.pairingCodeRequest) {
       return this.pairingCodeRequest;
     }
@@ -248,7 +244,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const phoneNumber = normalizePairingPhoneNumber(this.config.WA_PAIRING_PHONE_NUMBER);
     if (!phoneNumber) {
       await this.reportPairingCodeRequestFailure(
-        new Error('WA_PAIRING_PHONE_NUMBER is required when WA_LINK_METHOD=pairing_code.')
+        new Error('WA_PAIRING_PHONE_NUMBER is required before requesting a WhatsApp pairing code.')
       );
       return;
     }

@@ -43,11 +43,15 @@ export interface BotProfileState {
   envFile: string;
   botAccountId: string;
   botAccountDisplayName: string | null;
+  botAccountBoundWid: string | null;
+  botAccountFirstSeenAt: string | null;
+  botAccountLastReadyAt: string | null;
   botProfileId: string;
   botProfileDisplayName: string | null;
   appPort: number;
   appBaseUrl: string;
   logPath: string;
+  whatsappSession: WhatsappSessionState;
   settings: BotProfileSettings;
   bot: {
     running: boolean;
@@ -69,6 +73,21 @@ export interface BotProfileSettings {
   waPairingCodeShowNotification: boolean;
   waPairingCodeIntervalMs: number;
   envExists: boolean;
+}
+
+export interface WhatsappSessionState {
+  authStrategy: 'local' | 'remote';
+  owner: 'account';
+  botAccountId: string;
+  botProfileId: string;
+  clientId: string;
+  legacyProfileClientId: string;
+  storageScope: 'account' | 'profile' | 'custom' | 'remote';
+  localAuthPath: string | null;
+  recommendedLocalAuthPath: string | null;
+  migrationRequired: boolean;
+  relinkRequired: boolean;
+  message: string | null;
 }
 
 export interface RemoteAccessState {
@@ -115,6 +134,7 @@ export interface WhatsappConnectionState {
   botAccountId: string;
   botProfileId: string;
   appBaseUrl: string;
+  whatsappSession: WhatsappSessionState;
   settings: BotProfileSettings;
   bot: BotProfileState['bot'];
   bridge: {

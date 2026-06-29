@@ -51,7 +51,7 @@ export const appConfigSchema = z.object({
   BOT_PROFILE_ID: z.string().min(1).default('docker-local'),
   WA_AUTH_STRATEGY: z.enum(['local', 'remote']).default('local'),
   WA_LOCAL_AUTH_PATH: z.string().min(1).default('/app/data/wwebjs_auth'),
-  WA_LINK_METHOD: z.enum(['pairing_code', 'qr']).default('pairing_code'),
+  WA_LINK_METHOD: z.enum(['pairing_code', 'qr']).default('qr'),
   WA_PAIRING_PHONE_NUMBER: z.string().optional().default(''),
   WA_PAIRING_CODE_SHOW_NOTIFICATION: booleanValue(true),
   WA_PAIRING_CODE_INTERVAL_MS: z.coerce.number().int().positive().default(180000),

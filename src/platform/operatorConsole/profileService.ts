@@ -17,9 +17,11 @@ import type {
   ManagedExitState,
   RemoteAccessSettingsState,
   RuntimeBridgeStatus,
-  WhatsappConnectionState
+  WhatsappConnectionState,
+  WhatsappSessionState
 } from './types';
 import {
+  accountLocalAuthPath,
   DEFAULT_BOT_ENV_FILE,
   EDITABLE_ENV_KEYS,
   listBotEnvFiles,
@@ -227,6 +229,7 @@ export class OperatorConsoleProfileService {
       botAccountId: target.botAccountId,
       botProfileId: target.botProfileId,
       appBaseUrl: target.appBaseUrl,
+      whatsappSession: instance.whatsappSession,
       settings: instance.settings,
       bot: instance.bot,
       bridge,
@@ -300,6 +303,7 @@ export class OperatorConsoleProfileService {
     return {
       ...metadata,
       ...names,
+      whatsappSession: this.whatsappSessionState(metadata, envMap, dbConfig),
       settings: this.profileSettings(envMap, metadata.envPath, dbConfig),
       bot: {
         running: Boolean(runtime?.process) || Boolean(external),
@@ -470,15 +474,19 @@ export class OperatorConsoleProfileService {
     });
     await this.upsertBotProfileConfig(state.botProfileId, targetBotAccountId, {
       BOT_ACCOUNT_ID: targetBotAccountId,
-      BOT_PROFILE_ID: state.botProfileId
+      BOT_PROFILE_ID: state.botProfileId,
+      WA_LOCAL_AUTH_PATH: accountLocalAuthPath(targetBotAccountId)
     });
     writeEnvFile(
       this.envPathForFile(envFile),
       this.readEnvText(envFile),
-      { BOT_ACCOUNT_ID: targetBotAccountId },
+      {
+        BOT_ACCOUNT_ID: targetBotAccountId,
+        WA_LOCAL_AUTH_PATH: accountLocalAuthPath(targetBotAccountId)
+      },
       EDITABLE_ENV_KEYS
     );
-    this.appendProfileLog(envFile, `Moved bot profile ${state.botProfileId} to bot account ${targetBotAccountId}.`);
+    this.appendProfileLog(envFile, `Moved bot profile ${state.botProfileId} to bot account ${targetBotAccountId}; WhatsApp auth storage now uses the account session path and may require relinking.`);
     return this.profileState(envFile);
   }
 
@@ -496,6 +504,18 @@ export class OperatorConsoleProfileService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
+    const accountDuplicate = await this.findRunningBotForAccount(metadata, envFile);
+    if (accountDuplicate) {
+      runtime.exit = {
+        task: 'account-session-check',
+        code: null,
+        signal: null,
+        exitedAt: new Date().toISOString(),
+        reason: accountDuplicate.message
+      };
+      this.appendProfileLog(envFile, accountDuplicate.message);
+      return;
+    }
     const duplicate = await this.findExternalBot(metadata, true, envFile);
     if (duplicate) {
       runtime.exit = {
@@ -602,7 +622,7 @@ export class OperatorConsoleProfileService {
   }
 
   private assertUniqueProfileConfig(input: CreateBotProfileInput): void {
-    const requestedAuthPath = input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botProfileId}`;
+    const requestedAuthPath = input.waLocalAuthPath ?? accountLocalAuthPath(input.botAccountId);
     const requestedAppBaseUrl = input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`;
     const requestedProjectName = composeProjectName(safeFileComponent(input.botProfileId));
     for (const envFile of this.listEnvFiles()) {
@@ -617,9 +637,9 @@ export class OperatorConsoleProfileService {
       if (metadata.appBaseUrl === requestedAppBaseUrl) {
         throw new Error(`APP_BASE_URL ${requestedAppBaseUrl} is already used by ${metadata.botProfileId} (${envFile}).`);
       }
-      const authPath = envMap.WA_LOCAL_AUTH_PATH || `/app/data/wwebjs_auth/${metadata.botProfileId}`;
-      if (authPath === requestedAuthPath) {
-        throw new Error(`WA_LOCAL_AUTH_PATH ${requestedAuthPath} is already used by ${metadata.botProfileId} (${envFile}).`);
+      const authPath = envMap.WA_LOCAL_AUTH_PATH || accountLocalAuthPath(metadata.botAccountId);
+      if (authPath === requestedAuthPath && metadata.botAccountId !== input.botAccountId) {
+        throw new Error(`WA_LOCAL_AUTH_PATH ${requestedAuthPath} is already used by bot account ${metadata.botAccountId} (${envFile}).`);
       }
       if (composeProjectName(metadata.safeProfileId) === requestedProjectName) {
         throw new Error(`Compose project ${requestedProjectName} is already used by ${metadata.botProfileId} (${envFile}).`);
@@ -642,14 +662,14 @@ export class OperatorConsoleProfileService {
       APP_PORT: String(input.appPort),
       APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
-      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botProfileId}`,
+      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? accountLocalAuthPath(input.botAccountId),
       ...settingsToEnvUpdates(input.settings)
     };
     await this.upsertBotProfileConfig(input.botProfileId, input.botAccountId, {
       BOT_ACCOUNT_ID: input.botAccountId,
       BOT_PROFILE_ID: input.botProfileId,
       WA_AUTH_STRATEGY: 'local',
-      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? `/app/data/wwebjs_auth/${input.botProfileId}`,
+      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? accountLocalAuthPath(input.botAccountId),
       ...settingsToEnvUpdates(input.settings),
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: input.settings.startOnOperatorConsoleBoot
     });
@@ -794,6 +814,40 @@ export class OperatorConsoleProfileService {
     return null;
   }
 
+  private async findRunningBotForAccount(metadata: BotProfileMetadata, envFile: string): Promise<ExternalBotState | null> {
+    for (const candidateEnvFile of this.listEnvFiles()) {
+      if (candidateEnvFile === envFile) {
+        continue;
+      }
+      const candidateEnv = this.envForFile(candidateEnvFile);
+      const candidateEnvMap = this.readEnvMap(candidateEnvFile);
+      const candidate = this.metadataFor(candidateEnvFile, candidateEnv, candidateEnvMap);
+      if (candidate.botAccountId !== metadata.botAccountId) {
+        continue;
+      }
+      const runtime = this.managed.get(candidateEnvFile);
+      if (runtime?.process) {
+        return {
+          source: 'health',
+          pid: runtime.process.pid ?? null,
+          port: candidate.appPort,
+          message: `Bot account ${metadata.botAccountId} already has profile ${candidate.botProfileId} running lifecycle command ${runtime.label ?? 'unknown'}. Wait for it to finish before starting another profile for the same WhatsApp account.`
+        };
+      }
+      const target = await this.findRespondingHealthTarget(candidate);
+      if (!target) {
+        continue;
+      }
+      return {
+        source: 'health',
+        pid: null,
+        port: target.port,
+        message: `Bot account ${metadata.botAccountId} already has running profile ${candidate.botProfileId} at ${target.label}. Stop it before starting another profile for the same WhatsApp account.`
+      };
+    }
+    return null;
+  }
+
   private async findRespondingHealthTarget(metadata: BotProfileMetadata): Promise<HealthProbeTarget | null> {
     for (const target of botHealthProbeTargets(metadata)) {
       try {
@@ -907,20 +961,31 @@ export class OperatorConsoleProfileService {
 
   private async profileNames(botAccountId: string, botProfileId: string): Promise<{
     botAccountDisplayName: string | null;
+    botAccountBoundWid: string | null;
+    botAccountFirstSeenAt: string | null;
+    botAccountLastReadyAt: string | null;
     botProfileDisplayName: string | null;
   }> {
     const botAccount = this.db.botAccount as unknown as {
-      findUnique?: (args: { where: { id: string }; select: { displayName: true } }) => Promise<{ displayName: string | null } | null>;
+      findUnique?: (args: { where: { id: string }; select: { displayName: true; boundWid: true; firstSeenAt: true; lastReadyAt: true } }) => Promise<{
+        displayName: string | null;
+        boundWid: string | null;
+        firstSeenAt: Date | string | null;
+        lastReadyAt: Date | string | null;
+      } | null>;
     };
     const botProfile = this.db.botProfile as unknown as {
       findUnique?: (args: { where: { id: string }; select: { displayName: true } }) => Promise<{ displayName: string | null } | null>;
     };
     const [account, profile] = await Promise.all([
-      botAccount.findUnique?.({ where: { id: botAccountId }, select: { displayName: true } }) ?? null,
+      botAccount.findUnique?.({ where: { id: botAccountId }, select: { displayName: true, boundWid: true, firstSeenAt: true, lastReadyAt: true } }) ?? null,
       botProfile.findUnique?.({ where: { id: botProfileId }, select: { displayName: true } }) ?? null
     ]);
     return {
       botAccountDisplayName: account?.displayName ?? null,
+      botAccountBoundWid: account?.boundWid ?? null,
+      botAccountFirstSeenAt: dateString(account?.firstSeenAt),
+      botAccountLastReadyAt: dateString(account?.lastReadyAt),
       botProfileDisplayName: profile?.displayName ?? null
     };
   }
@@ -956,6 +1021,59 @@ export class OperatorConsoleProfileService {
       ),
       waPairingCodeIntervalMs: positiveIntegerValue(dbConfig.WA_PAIRING_CODE_INTERVAL_MS, fallback.waPairingCodeIntervalMs),
       envExists: fallback.envExists
+    };
+  }
+
+  private whatsappSessionState(
+    metadata: BotProfileMetadata,
+    envMap: Record<string, string>,
+    dbConfig: Record<string, unknown> | undefined
+  ): WhatsappSessionState {
+    const authStrategy = dbConfig?.WA_AUTH_STRATEGY === 'remote' || envMap.WA_AUTH_STRATEGY === 'remote' ? 'remote' : 'local';
+    if (authStrategy === 'remote') {
+      return {
+        authStrategy,
+        owner: 'account',
+        botAccountId: metadata.botAccountId,
+        botProfileId: metadata.botProfileId,
+        clientId: metadata.botAccountId,
+        legacyProfileClientId: metadata.botProfileId,
+        storageScope: 'remote',
+        localAuthPath: null,
+        recommendedLocalAuthPath: null,
+        migrationRequired: false,
+        relinkRequired: false,
+        message: 'RemoteAuth sessions are keyed by bot account id.'
+      };
+    }
+
+    const localAuthPath = stringValue(dbConfig?.WA_LOCAL_AUTH_PATH, envMap.WA_LOCAL_AUTH_PATH || '/app/data/wwebjs_auth');
+    const recommendedLocalAuthPath = accountLocalAuthPath(metadata.botAccountId);
+    const legacyProfilePath = `/app/data/wwebjs_auth/${metadata.safeProfileId}`;
+    const sameAccountAndProfile = metadata.botAccountId === metadata.botProfileId;
+    const storageScope = localAuthPath === recommendedLocalAuthPath ||
+      (sameAccountAndProfile && (localAuthPath === '/app/data/wwebjs_auth' || localAuthPath === legacyProfilePath))
+      ? 'account'
+      : localAuthPath === legacyProfilePath ? 'profile' : 'custom';
+    const migrationRequired = storageScope === 'profile';
+
+    return {
+      authStrategy,
+      owner: 'account',
+      botAccountId: metadata.botAccountId,
+      botProfileId: metadata.botProfileId,
+      clientId: metadata.botAccountId,
+      legacyProfileClientId: metadata.botProfileId,
+      storageScope,
+      localAuthPath,
+      recommendedLocalAuthPath,
+      migrationRequired,
+      relinkRequired: migrationRequired,
+      message: migrationRequired
+        ? 'This profile still points at a profile-scoped LocalAuth path. Move it to the account session path and relink intentionally.'
+        : storageScope === 'custom'
+          ? 'This profile uses a custom LocalAuth path. The WhatsApp session is still keyed by bot account id.'
+          : 'WhatsApp session ownership is account-scoped.'
     };
   }
 
@@ -1006,6 +1124,13 @@ function parseDbBoolean(value: unknown, fallback: boolean): boolean {
 
 function stringValue(value: unknown, fallback: string): string {
   return value === undefined || value === null ? fallback : String(value);
+}
+
+function dateString(value: Date | string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  return value instanceof Date ? value.toISOString() : String(value);
 }
 
 function positiveIntegerValue(value: unknown, fallback: number): number {

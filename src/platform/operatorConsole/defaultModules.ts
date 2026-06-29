@@ -203,7 +203,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       server.get('/api/v1/chat/archive', async (request) => deps.operations.chatArchiveBrowse(request.query as Record<string, unknown>));
       server.get('/api/v1/chat/archive-export', async (request, reply) => {
         const document = await deps.operations.chatArchiveExport(request.query as Record<string, string | undefined>);
-        reply.header('Content-Disposition', `attachment; filename="${document.filename}"`);
+        reply.header('Content-Disposition', `${document.disposition}; filename="${document.filename}"`);
         reply.type(document.mimeType);
         return reply.send(document.buffer);
       });
@@ -260,8 +260,8 @@ function containerRuntimeModule(): OperatorConsoleModule {
 function waAccountsBotProfilesModule(): OperatorConsoleModule {
   return dataModule({
     id: 'wa-accounts-bot-profiles',
-    title: 'WA Accounts & Bot Profiles',
-    description: 'Pair WhatsApp accounts to bot accounts, manage bot profile lifecycle, and configure per-profile runtime settings.',
+    title: 'Accounts & Profiles',
+    description: 'Manage WhatsApp bot accounts, account-owned sessions, child bot profiles, and per-profile runtime settings.',
     navOrder: 35,
     apiPath: '/api/v1/profiles',
     renderer: 'waAccountsBotProfiles',
@@ -590,27 +590,13 @@ function pluginsModule(): OperatorConsoleModule {
           id: 'plugin-catalog',
           title: 'WABS',
           navLabel: 'WABS',
-          description: 'Discover, inspect, install, update, and manage plugin registry sources.',
+          description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
           path: '#plugin-catalog',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',
           order: 90,
           navGroup: NAV_GROUPS.plugins,
           mutation: 'durable',
-          permission: 'plugin.inspect'
-        },
-        {
-          id: 'plugin-management',
-          title: 'Downloaded Plugins',
-          navLabel: 'Downloaded Plugins',
-          description: 'Manage installed plugin packages, scope enablement, and per-plugin configuration.',
-          path: '#plugin-management',
-          apiPath: '/api/v1/plugin-store',
-          renderer: 'pluginManagement',
-          order: 91,
-          navGroup: NAV_GROUPS.plugins,
-          mutation: 'durable',
-          dangerous: true,
           permission: 'plugin.inspect'
         }
       ]
