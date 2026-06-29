@@ -6,9 +6,11 @@ import {
   Database,
   Download,
   ExternalLink,
+  GripVertical,
   LogOut,
   Menu,
   Play,
+  Plus,
   RefreshCw,
   Save,
   Search,
@@ -17,7 +19,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent, ReactElement, ReactNode } from 'react';
+import type { DragEvent, FormEvent, ReactElement, ReactNode } from 'react';
 import { ApiError, api } from './api';
 import type {
   AuthStatus,
@@ -60,6 +62,7 @@ type ChatArchiveExportFormat = 'html' | 'txt' | 'json';
 type ChatArchiveSearchFilters = { query: string; chatId: string; authorWid: string; since: string; until: string; limit: string };
 type EventQuestionType = 'text' | 'datetime';
 type PluginConfigFieldKind = 'boolean' | 'number' | 'json' | 'text';
+type EventsTemplateSegment = { type: 'token'; token: string } | { type: 'text'; text: string };
 
 interface EventsQuestionDraft {
   key: string;
@@ -3009,15 +3012,65 @@ function EventsTemplateBuilder(props: {
   onChange: (value: string, autoSave?: boolean) => void;
   onSave: () => void;
 }): ReactElement {
-  const appendToken = (token: string) => {
-    const separator = props.value && !props.value.endsWith(' ') ? ' ' : '';
-    props.onChange(`${props.value}${separator}{${token}}`, true);
+  const [segments, setSegments] = useState<EventsTemplateSegment[]>(() => parseEventsTemplateSegments(props.value));
+  const [dragOverIndex, setDragOverIndex] = useState<number | 'end' | null>(null);
+  const variableMap = useMemo(() => eventsTemplateVariableMap(props.variables), [props.variables]);
+
+  useEffect(() => {
+    setSegments(parseEventsTemplateSegments(props.value));
+  }, [props.value]);
+
+  const updateSegments = (nextSegments: EventsTemplateSegment[], autoSave = false) => {
+    setSegments(nextSegments);
+    props.onChange(serializeEventsTemplateSegments(nextSegments), autoSave);
+  };
+  const addText = () => updateSegments([...segments, { type: 'text', text: '' }]);
+  const addToken = (token: string, index = segments.length) => {
+    if (!variableMap.has(token)) return;
+    updateSegments(insertEventTemplateSegment(segments, index, { type: 'token', token }), true);
+  };
+  const removeSegment = (index: number) => updateSegments(segments.filter((_, segmentIndex) => segmentIndex !== index), true);
+  const updateText = (index: number, text: string) => {
+    updateSegments(segments.map((segment, segmentIndex) => segmentIndex === index ? { type: 'text', text: sanitizeEventsTemplateText(text) } : segment));
+  };
+  const moveSegment = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex || fromIndex < 0 || fromIndex >= segments.length) return;
+    const nextSegments = [...segments];
+    const [segment] = nextSegments.splice(fromIndex, 1);
+    if (!segment) return;
+    const insertionIndex = fromIndex < toIndex ? toIndex - 1 : toIndex;
+    nextSegments.splice(Math.max(0, Math.min(insertionIndex, nextSegments.length)), 0, segment);
+    updateSegments(nextSegments, true);
+  };
+  const dropAt = (event: DragEvent<HTMLElement>, index: number) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOverIndex(null);
+    const token = event.dataTransfer.getData('application/x-events-token');
+    if (token) {
+      addToken(token, index);
+      return;
+    }
+    const sourceIndex = Number(event.dataTransfer.getData('application/x-events-segment-index'));
+    if (Number.isFinite(sourceIndex)) {
+      moveSegment(sourceIndex, index);
+    }
+  };
+  const dragOver = (event: DragEvent<HTMLElement>, index: number | 'end') => {
+    if (!hasEventsTemplateDragData(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOverIndex(index);
   };
   return (
     <div className="events-template-builder span-2">
       <div className="events-template-head">
         <b>{props.label}</b>
         {props.optional ? <span className="muted">optional</span> : null}
+        <button className="secondary-button" type="button" onClick={addText}>
+          <Plus size={16} aria-hidden />
+          Add Text
+        </button>
       </div>
       <div className="events-template-palette">
         {props.variables.map((variable) => (
@@ -3025,15 +3078,62 @@ function EventsTemplateBuilder(props: {
             className="events-template-token-source"
             type="button"
             key={variable.token}
+            draggable
             title={variable.label}
-            onClick={() => appendToken(variable.token)}
+            onClick={() => addToken(variable.token)}
+            onDragStart={(event) => {
+              event.dataTransfer.effectAllowed = 'copy';
+              event.dataTransfer.setData('application/x-events-token', variable.token);
+            }}
           >
             <span>{`{${variable.token}}`}</span>
             <small>{variable.label}</small>
           </button>
         ))}
       </div>
-      <textarea rows={3} value={props.value} onChange={(event) => props.onChange(event.target.value)} onBlur={props.onSave} />
+      <div
+        className={dragOverIndex === 'end' ? 'events-template-segments drag-over' : 'events-template-segments'}
+        onDragOver={(event) => dragOver(event, 'end')}
+        onDragLeave={() => setDragOverIndex(null)}
+        onDrop={(event) => dropAt(event, segments.length)}
+      >
+        {segments.length ? segments.map((segment, index) => {
+          const variable = segment.type === 'token' ? variableMap.get(segment.token) : undefined;
+          return (
+            <div
+              className={`events-template-segment ${segment.type}${segment.type === 'token' && !variable ? ' invalid' : ''}${dragOverIndex === index ? ' drag-over' : ''}`}
+              draggable
+              key={`${segment.type}:${index}`}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('application/x-events-segment-index', String(index));
+              }}
+              onDragEnd={() => setDragOverIndex(null)}
+              onDragOver={(event) => dragOver(event, index)}
+              onDrop={(event) => dropAt(event, index)}
+            >
+              <GripVertical size={16} aria-hidden className="events-template-grip" />
+              {segment.type === 'token' ? (
+                <>
+                  <span className="events-template-token">{`{${segment.token}}`}</span>
+                  <span className="muted">{variable?.label || 'Unknown variable'}</span>
+                </>
+              ) : (
+                <input
+                  aria-label="Template text"
+                  value={segment.text}
+                  onChange={(event) => updateText(index, event.target.value)}
+                  onBlur={props.onSave}
+                />
+              )}
+              <button className="danger-button" type="button" onClick={() => removeSegment(index)}>
+                <Trash2 size={16} aria-hidden />
+                Remove
+              </button>
+            </div>
+          );
+        }) : <span className="muted">No template parts.</span>}
+      </div>
     </div>
   );
 }
@@ -5416,6 +5516,49 @@ function eventsTemplateVariables(profile: EventsProfileDraft): Array<{ token: st
     { token: 'hour', label: 'Hour' },
     { token: 'minute', label: 'Minute' }
   ];
+}
+
+function eventsTemplateVariableMap(variables: Array<{ token: string; label: string }>): Map<string, { token: string; label: string }> {
+  return new Map(variables.map((variable) => [variable.token, variable]));
+}
+
+function parseEventsTemplateSegments(template: unknown): EventsTemplateSegment[] {
+  const value = String(template || '');
+  const segments: EventsTemplateSegment[] = [];
+  const pattern = /\{([A-Za-z][A-Za-z0-9_-]*)\}/g;
+  let cursor = 0;
+  for (const match of value.matchAll(pattern)) {
+    if (match.index > cursor) {
+      segments.push({ type: 'text', text: value.slice(cursor, match.index) });
+    }
+    segments.push({ type: 'token', token: match[1] ?? '' });
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < value.length) {
+    segments.push({ type: 'text', text: value.slice(cursor) });
+  }
+  return segments.filter((segment) => segment.type === 'token' || segment.text.length > 0);
+}
+
+function serializeEventsTemplateSegments(segments: EventsTemplateSegment[]): string {
+  return segments.map((segment) => (
+    segment.type === 'token' ? `{${segment.token}}` : sanitizeEventsTemplateText(segment.text)
+  )).join('').trim();
+}
+
+function sanitizeEventsTemplateText(value: unknown): string {
+  return String(value || '').replace(/[{}]/g, '');
+}
+
+function insertEventTemplateSegment(segments: EventsTemplateSegment[], index: number, segment: EventsTemplateSegment): EventsTemplateSegment[] {
+  const nextSegments = [...segments];
+  nextSegments.splice(Math.max(0, Math.min(index, nextSegments.length)), 0, segment);
+  return nextSegments;
+}
+
+function hasEventsTemplateDragData(event: DragEvent<HTMLElement>): boolean {
+  const types = Array.from(event.dataTransfer.types);
+  return types.includes('application/x-events-token') || types.includes('application/x-events-segment-index');
 }
 
 function eventVariableKey(value: unknown): string {

@@ -1040,15 +1040,26 @@ describe('operator console', () => {
     expect(app).toContain('Poll title template');
     expect(app).toContain('Group title template');
     expect(app).toContain('Calendar description template');
+    expect(app).toContain('parseEventsTemplateSegments');
+    expect(app).toContain('serializeEventsTemplateSegments');
+    expect(app).toContain('insertEventTemplateSegment');
+    expect(app).toContain('moveSegment');
+    expect(app).toContain('removeSegment');
+    expect(app).toContain('application/x-events-token');
+    expect(app).toContain('application/x-events-segment-index');
     expect(app).toContain('Add Profile');
     expect(app).toContain('Add Question');
     expect(app).toContain('Add Option');
+    expect(app).toContain('Add Text');
     expect(app).toContain('Generate Token');
     expect(app).toContain('Rotate Token');
     expect(app).toContain('responseClasses');
     expect(app).toContain('responseClassId');
     expect(css).toContain('.events-settings-surface');
     expect(css).toContain('.events-template-token-source');
+    expect(css).toContain('.events-template-segments');
+    expect(css).toContain('.events-template-segment');
+    expect(css).toContain('.drag-over');
   });
 
   it('renders expanded scope dump data in the operator-console scopes page', () => {
