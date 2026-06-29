@@ -1193,6 +1193,10 @@ describe('operator console', () => {
     expect(app).toContain("case 'runtimePolicy'");
     expect(app).toContain("case 'audit'");
     expect(app).toContain("case 'outbox'");
+    expect(app).toContain('function OutboxRowActions');
+    expect(app).toContain("runOperatorAction('outbox.show'");
+    expect(app).toContain("runOperatorAction('outbox.retry'");
+    expect(app).toContain('Retry outbox message');
     expect(app).toContain('/api/v1/operator-console/actions/');
     expect(app).toContain('Confirm dangerous action');
     expect(app).toContain('function TailscalePanel');

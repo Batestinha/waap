@@ -3361,11 +3361,63 @@ function PermissionToolsPanel(props: {
 function AuditOpsPage(props: ActionPageProps): ReactElement {
   const audit = usePageData<unknown[]>('/api/v1/audit', props.refreshKey, props.onAuthLost);
   const outbox = usePageData<unknown[]>('/api/v1/outbox', props.refreshKey, props.onAuthLost);
+  const [result, setResult] = useState<unknown>(null);
   return (
     <div className="page-stack">
       <PageFrame state={audit}>{(data) => <Panel title="Recent Audit Events"><DataTable rows={data} /></Panel>}</PageFrame>
-      <PageFrame state={outbox}>{(data) => <Panel title="Outbox"><DataTable rows={data} /></Panel>}</PageFrame>
+      <PageFrame state={outbox}>{(data) => (
+        <Panel title="Outbox">
+          <DataTable rows={data} actions={(row) => (
+            <OutboxRowActions
+              row={row}
+              onResult={setResult}
+              onChanged={outbox.reload}
+              onToast={props.onToast}
+            />
+          )} />
+        </Panel>
+      )}</PageFrame>
+      {result !== null ? <Panel title="Outbox Action Result"><JsonBlock value={result} /></Panel> : null}
       <ActionRunner actions={props.actions} onToast={props.onToast} />
+    </div>
+  );
+}
+
+function OutboxRowActions(props: {
+  row: unknown;
+  onResult: (value: unknown) => void;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement | null {
+  const record = asRecord(props.row);
+  const id = String(record.id || '');
+  if (!id) return null;
+  const show = async () => {
+    try {
+      const payload = await runOperatorAction('outbox.show', { id });
+      props.onResult(payload);
+      props.onToast('ok', 'Outbox message loaded.');
+    } catch (error) {
+      props.onResult({ error: errorMessage(error) });
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  const retry = async () => {
+    if (!window.confirm(`Retry outbox message ${id}?`)) return;
+    try {
+      const payload = await runOperatorAction('outbox.retry', { id, confirm: true });
+      props.onResult(payload);
+      props.onToast('ok', 'Outbox message queued for retry.');
+      props.onChanged();
+    } catch (error) {
+      props.onResult({ error: errorMessage(error) });
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  return (
+    <div className="row-actions">
+      <button className="icon-button" type="button" title="Inspect outbox message" aria-label="Inspect outbox message" onClick={() => void show()}><Search size={15} aria-hidden /></button>
+      <button className="icon-button" type="button" title="Retry outbox message" aria-label="Retry outbox message" onClick={() => void retry()}><RefreshCw size={15} aria-hidden /></button>
     </div>
   );
 }
