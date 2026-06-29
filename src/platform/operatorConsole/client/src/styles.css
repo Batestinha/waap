@@ -176,6 +176,7 @@ a {
 }
 
 .mobile-only,
+.icon-button.mobile-only,
 .nav-backdrop {
   display: none;
 }
@@ -513,40 +514,65 @@ a:focus-visible {
 }
 
 .table-wrap {
-  overflow: auto;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border);
   border-radius: 8px;
 }
 
-table {
-  width: 100%;
+.table-wrap:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.table-wrap > table {
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
-  min-width: 640px;
+  table-layout: auto;
   background: var(--surface);
 }
 
-th,
-td {
+.table-wrap th,
+.table-wrap td {
   border-bottom: 1px solid var(--border);
   padding: 9px 10px;
   text-align: left;
   vertical-align: top;
 }
 
-th {
+.table-wrap th {
   color: var(--muted);
   font-size: 0.78rem;
   text-transform: uppercase;
+  white-space: nowrap;
   background: var(--surface-subtle);
 }
 
-tr:last-child td {
+.table-wrap tr:last-child td {
   border-bottom: 0;
 }
 
-td {
-  max-width: 320px;
-  overflow-wrap: anywhere;
+.table-wrap td {
+  min-width: 9rem;
+  max-width: 24rem;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.table-wrap .table-actions-cell {
+  width: 1%;
+  min-width: 96px;
+  max-width: none;
+  white-space: nowrap;
+}
+
+.table-wrap .table-actions-cell .row-actions {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
 }
 
 .key-values {
@@ -1278,7 +1304,8 @@ code {
   }
 
   .nav-open .nav-backdrop,
-  .mobile-only {
+  .mobile-only,
+  .icon-button.mobile-only {
     display: inline-flex;
   }
 

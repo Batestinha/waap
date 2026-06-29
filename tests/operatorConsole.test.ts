@@ -1004,7 +1004,6 @@ describe('operator console', () => {
     expect(app).toContain("mode: 'pluginCatalog' | 'pluginManagement'");
     expect(app).toContain('Available Plugins');
     expect(app).toContain('Installed Plugins');
-    expect(app).toContain('Enabled Instances');
     expect(app).toContain('Registries');
     expect(app).toContain('function PluginRegistriesPanel');
     expect(app).toContain('function PluginRegistryRow');
@@ -1022,6 +1021,11 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/plugins/install');
     expect(app).toContain('/api/v1/plugins/remove');
     expect(app).toContain('function PluginManagementSurface');
+    expect(app).toContain("props.mode === 'pluginCatalog' ? <ActionRunner actions={props.actions}");
+    expect(app).not.toContain('<DataTable rows={installations}');
+    expect(app).not.toContain('function PluginManagementRowActions');
+    expect(app).not.toContain('Raw Scope Config');
+    expect(app).not.toContain('Enabled Instances');
     expect(app).toContain('/api/v1/plugins/scopes/${action}');
     expect(app).toContain("action: 'enable' | 'disable'");
     expect(app).toContain('/api/v1/plugins/scopes/config');
@@ -1040,6 +1044,23 @@ describe('operator console', () => {
     expect(css).toContain('.profile-grid');
     expect(css).toContain('.row-actions');
     expect(css).toContain('.plugin-registry-row');
+  });
+
+  it('keeps operator-console data tables readable on mobile widths', () => {
+    const app = operatorClientSource();
+    const css = operatorClientStyles();
+
+    expect(app).toContain('aria-label="Scrollable data table"');
+    expect(app).toContain('className="data-table"');
+    expect(app).toContain('className="table-actions-cell"');
+    expect(css).toContain('overflow-x: auto;');
+    expect(css).toContain('-webkit-overflow-scrolling: touch;');
+    expect(css).toContain('.table-wrap > table');
+    expect(css).toContain('width: max-content;');
+    expect(css).toContain('white-space: nowrap;');
+    expect(css).toContain('overflow-wrap: break-word;');
+    expect(css).toContain('word-break: normal;');
+    expect(css).toContain('.icon-button.mobile-only');
   });
 
   it('restores the official events custom editor in plugin management', () => {

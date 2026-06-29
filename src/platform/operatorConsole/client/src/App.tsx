@@ -2124,7 +2124,7 @@ function PluginStorePage(props: ActionPageProps & { mode: 'pluginCatalog' | 'plu
               )}
             </PageFrame>
           )}
-          <ActionRunner actions={props.actions} onToast={props.onToast} />
+          {props.mode === 'pluginCatalog' ? <ActionRunner actions={props.actions} onToast={props.onToast} /> : null}
         </>
       )}
     </PageFrame>
@@ -2431,9 +2431,6 @@ function PluginManagementSurface(props: {
             </select>
           </label>
         </div>
-        <DataTable rows={installations} actions={(row) => (
-          <PluginManagementRowActions row={row} onChanged={props.onChanged} onToast={props.onToast} />
-        )} />
       </Panel>
       {selectedPlugin ? (
         <>
@@ -2488,19 +2485,9 @@ function PluginManagementSurface(props: {
               );
             }}
           </PageFrame>
-          <PluginScopeConfigPanel
-            pluginId={effectivePluginId}
-            scopeId={effectiveScopeId}
-            config={selectedInstance?.configJson}
-            onChanged={handleChanged}
-            onToast={props.onToast}
-          />
         </>
       ) : null}
       <div className="content-grid">
-        <Panel title="Enabled Instances">
-          <DataTable rows={instances} />
-        </Panel>
         <Panel title="Registries">
           <DataTable rows={asArray(props.data.registries)} />
         </Panel>
@@ -2518,7 +2505,7 @@ function PluginCatalogControlsPanel(props: {
   if (!props.controls.length) {
     return (
       <Panel title="Plugin Controls">
-        <p className="muted">No field-level controls are registered for this plugin. Use raw scope config only when the plugin does not expose catalog controls.</p>
+        <p className="muted">No field-level controls are registered for this plugin.</p>
       </Panel>
     );
   }
@@ -2600,35 +2587,6 @@ function NlAssistantModelProviderPanel(props: {
         {testResult ? <span className={testResult.includes('succeeded') ? 'saving' : 'warning'}>{testResult}</span> : null}
       </div>
     </Panel>
-  );
-}
-
-function PluginManagementRowActions(props: {
-  row: unknown;
-  onChanged: () => void;
-  onToast: (tone: ToastTone, message: string) => void;
-}): ReactElement | null {
-  const pluginId = stringFrom(props.row, ['pluginId', 'id', 'name']);
-  if (!pluginId) return null;
-  const run = async (path: string, bodyJson: unknown, dangerous = false) => {
-    if (dangerous && !window.confirm(`Apply plugin action to ${pluginId}?`)) return;
-    try {
-      await api(path, { method: 'POST', bodyJson });
-      props.onToast('ok', 'Plugin action completed.');
-      props.onChanged();
-    } catch (error) {
-      props.onToast('error', errorMessage(error));
-    }
-  };
-  return (
-    <div className="row-actions">
-      <a className="icon-button" href={`#${pluginManagementPageId(pluginId)}`} target="_blank" rel="noreferrer" title="Open plugin detail" aria-label="Open plugin detail">
-        <ExternalLink size={15} aria-hidden />
-      </a>
-      <button className="icon-button" type="button" title="Install" aria-label="Install plugin" onClick={() => void run('/api/v1/plugins/install', { pluginId })}><Download size={15} aria-hidden /></button>
-      <button className="icon-button" type="button" title="Verify" aria-label="Verify plugin" onClick={() => void run('/api/v1/plugins/verify', { pluginId })}><CheckCircle2 size={15} aria-hidden /></button>
-      <button className="icon-button danger" type="button" title="Remove" aria-label="Remove plugin" onClick={() => void run('/api/v1/plugins/remove', { pluginId, force: false, purgeData: false }, true)}><Trash2 size={15} aria-hidden /></button>
-    </div>
   );
 }
 
@@ -2844,53 +2802,6 @@ function PluginScopePanel(props: {
       <div className="button-row">
         <button className="secondary-button" type="button" disabled={enabled} onClick={() => void run('enable')}>Enable scope</button>
         <button className="danger-button" type="button" disabled={!enabled} onClick={() => void run('disable')}>Disable scope</button>
-      </div>
-    </Panel>
-  );
-}
-
-function PluginScopeConfigPanel(props: {
-  pluginId: string;
-  scopeId: string;
-  config: unknown;
-  onChanged: () => void;
-  onToast: (tone: ToastTone, message: string) => void;
-}): ReactElement {
-  const [draft, setDraft] = useState(JSON.stringify(props.config ?? {}, null, 2));
-  const [status, setStatus] = useState('');
-
-  useEffect(() => {
-    setDraft(JSON.stringify(props.config ?? {}, null, 2));
-  }, [props.config]);
-
-  const save = async () => {
-    let config: unknown;
-    try {
-      config = draft.trim() ? JSON.parse(draft) : {};
-    } catch (error) {
-      setStatus(`Config must be valid JSON: ${errorMessage(error)}`);
-      return;
-    }
-    setStatus('Saving');
-    try {
-      await api('/api/v1/plugins/scopes/config', {
-        method: 'POST',
-        bodyJson: { pluginId: props.pluginId, scopeId: props.scopeId, config }
-      });
-      setStatus('Saved');
-      props.onToast('ok', 'Plugin settings saved.');
-      props.onChanged();
-    } catch (error) {
-      setStatus(errorMessage(error));
-      props.onToast('error', errorMessage(error));
-    }
-  };
-
-  return (
-    <Panel title="Raw Scope Config" actions={status ? <span className="saving">{status}</span> : null}>
-      <textarea rows={10} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={() => void save()} />
-      <div className="form-actions">
-        <button className="secondary-button" type="button" onClick={() => void save()}><Save size={16} aria-hidden />Save now</button>
       </div>
     </Panel>
   );
@@ -4885,8 +4796,8 @@ function DataTable(props: { rows: unknown[]; actions?: (row: unknown) => ReactNo
   }
   const columns = tableColumns(props.rows);
   return (
-    <div className="table-wrap">
-      <table>
+    <div className="table-wrap" role="region" aria-label="Scrollable data table" tabIndex={0}>
+      <table className="data-table">
         <thead>
           <tr>
             {columns.map((column) => <th key={column}>{titleCase(column)}</th>)}
@@ -4897,7 +4808,7 @@ function DataTable(props: { rows: unknown[]; actions?: (row: unknown) => ReactNo
           {props.rows.map((row, index) => (
             <tr key={rowKey(row, index)}>
               {columns.map((column) => <td key={column}>{formatCell(asRecord(row)[column])}</td>)}
-              {props.actions ? <td>{props.actions(row)}</td> : null}
+              {props.actions ? <td className="table-actions-cell">{props.actions(row)}</td> : null}
             </tr>
           ))}
         </tbody>
