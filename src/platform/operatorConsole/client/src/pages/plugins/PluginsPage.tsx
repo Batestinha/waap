@@ -82,7 +82,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
                 onInspect={(row) => setSelectedPluginId(stringValue(asRecord(row).pluginId))}
               />
             </Card>
-            {props.mode === 'catalog' ? <RegistriesPanel data={data} onChanged={store.reload} /> : null}
+            {props.mode === 'catalog' ? <RegistriesCard data={data} onChanged={store.reload} /> : null}
             <PluginDetailDrawer
               pluginId={selectedPluginId}
               open={Boolean(selectedPluginId)}
@@ -129,7 +129,7 @@ function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }):
   );
 }
 
-function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () => void }): ReactElement {
+function RegistriesCard(props: { data: Record<string, unknown>; onChanged: () => void }): ReactElement {
   const { message } = App.useApp();
   const registries = asArray(props.data.registries).map(asRecord);
   return (
@@ -232,7 +232,7 @@ function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: (
               items={[
                 { key: 'package', label: 'Package', children: <PluginPackagePanel plugin={plugin} onChanged={props.onChanged} /> },
                 { key: 'health', label: 'Safety & Health', children: <PluginHealthPanels plugin={plugin} detail={data} /> },
-                { key: 'scopes', label: 'Scopes & Config', children: <PluginScopePanel pluginId={props.pluginId} detail={data} scopes={props.scopes} store={props.store} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> },
+                { key: 'scopes', label: 'Scopes & Config', children: <PluginScopeEnablement pluginId={props.pluginId} detail={data} scopes={props.scopes} store={props.store} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> },
                 { key: 'raw', label: 'Raw Detail', children: <JsonDeveloperPanel value={data} defaultOpen /> }
               ]}
             />
@@ -328,7 +328,7 @@ function PluginHealthPanels(props: { plugin: JsonRecord; detail: Record<string, 
   );
 }
 
-function PluginScopePanel(props: { pluginId: string; detail: Record<string, unknown>; scopes: unknown[]; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function PluginScopeEnablement(props: { pluginId: string; detail: Record<string, unknown>; scopes: unknown[]; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const scopeRows = props.scopes.map(asRecord);
   const [scopeId, setScopeId] = useState('');
   const effectiveScopeId = scopeId || stringValue(scopeRows[0]?.id);
@@ -342,7 +342,8 @@ function PluginScopePanel(props: { pluginId: string; detail: Record<string, unkn
   const { message } = App.useApp();
   const run = async (action: 'enable' | 'disable') => {
     try {
-      await api(`/api/v1/plugins/scopes/${action}`, { method: 'POST', bodyJson: { pluginId: props.pluginId, scopeId: effectiveScopeId } });
+      const endpoint = action === 'enable' ? '/api/v1/plugins/scopes/enable' : '/api/v1/plugins/scopes/disable';
+      await api(endpoint, { method: 'POST', bodyJson: { pluginId: props.pluginId, scopeId: effectiveScopeId } });
       message.success(`Plugin scope ${action}d.`);
       props.onChanged();
       controls.reload();
@@ -359,7 +360,6 @@ function PluginScopePanel(props: { pluginId: string; detail: Record<string, unkn
           <Button danger disabled={!enabled || !effectiveScopeId} onClick={() => void run('disable')}>Disable</Button>
         </Space>
       </Card>
-      {enabled ? <RawPluginScopeConfig pluginId={props.pluginId} scopeId={effectiveScopeId} instance={selectedInstance ?? {}} onChanged={props.onChanged} /> : null}
       {enabled && props.pluginId === 'official.events' ? (
         <OfficialEventsPanel
           scopeId={effectiveScopeId}
@@ -384,23 +384,6 @@ function PluginScopePanel(props: { pluginId: string; detail: Record<string, unkn
       </AsyncBoundary>
     </Space>
   );
-}
-
-function RawPluginScopeConfig(props: { pluginId: string; scopeId: string; instance: JsonRecord; onChanged: () => void }): ReactElement {
-  const { message } = App.useApp();
-  const [draft, setDraft] = useState(JSON.stringify(props.instance.configJson ?? {}, null, 2));
-  useEffect(() => setDraft(JSON.stringify(props.instance.configJson ?? {}, null, 2)), [props.instance]);
-  const save = async () => {
-    try {
-      const config = draft.trim() ? JSON.parse(draft) : {};
-      await api('/api/v1/plugins/scopes/config', { method: 'POST', bodyJson: { pluginId: props.pluginId, scopeId: props.scopeId, config } });
-      message.success('Scope plugin config saved.');
-      props.onChanged();
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  return <Card title="Raw Scope Config"><Input.TextArea rows={8} value={draft} onChange={(event) => setDraft(event.target.value)} /><Button onClick={() => void save()}>Save config</Button></Card>;
 }
 
 function NlAssistantProviderPanel(props: { controls: ControlValueResponse[]; scopeId: string; onChanged: () => void }): ReactElement {
