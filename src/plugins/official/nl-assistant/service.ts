@@ -8,6 +8,7 @@ import {
   commandInventoryForAssistant,
   createCoreAssistantTools,
   createAssistantModelFromSettings,
+  resolveAssistantModelProviderFromSettings,
   runAssistant,
   StaticAssistantToolRegistry,
   type AssistantConfig,
@@ -77,6 +78,16 @@ export interface AssistantConversationResult {
 }
 
 export async function askAssistant(input: AssistantConversationInput): Promise<AssistantConversationResult> {
+  const effectiveProvider = input.model
+    ? input.config.model.provider
+    : await resolveAssistantModelProviderFromSettings(input.config, input.runtime.config);
+  const assistantConfig: AssistantConfig = {
+    ...input.config,
+    model: {
+      ...input.config.model,
+      provider: effectiveProvider
+    }
+  };
   const permissionAction = input.plane === 'platform_admin' ? 'ops.read' : 'plugin.configure';
   const permission = await input.runtime.explainPermission?.({
     actorWid: input.actor.wid,
@@ -105,7 +116,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
   });
   const toolRegistry = new StaticAssistantToolRegistry([
     ...createCoreAssistantTools().filter((tool) =>
-      input.config.allowCommandExecution || tool.descriptor.name !== 'command.execute'
+      assistantConfig.allowCommandExecution || tool.descriptor.name !== 'command.execute'
     ),
     ...(input.runtime.assistantTools ?? [])
   ]);
@@ -117,7 +128,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     ...(input.plane === 'managed_group' && groupWid ? { groupWid } : {}),
     ...(input.managementMode ? { managementMode: input.managementMode } : {}),
     actorWid: input.actor.wid,
-    assistantConfig: input.config,
+    assistantConfig,
     permission,
     ...(input.runtime.catalog ? { catalog: input.runtime.catalog } : {}),
     botCapabilities,
@@ -131,10 +142,10 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
       : {}),
     summarizePluginConfig: summarizeOfficialPluginConfig
   });
-  const model = input.model ?? await createAssistantModelFromSettings(input.config, input.runtime.config);
+  const model = input.model ?? await createAssistantModelFromSettings(assistantConfig, input.runtime.config);
   const quota = await checkAssistantQuota({
     quotaKey: pluginId,
-    config: input.config,
+    config: assistantConfig,
     actorWid: input.actor.wid,
     scopeId: input.scopeId,
     source: input.source,
@@ -150,7 +161,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
 
   const toolContext: AssistantToolContext = {
     appConfig: input.runtime.config,
-    assistantConfig: input.config,
+    assistantConfig,
     plane: input.plane,
     source: input.source,
     message: input.message,
@@ -174,13 +185,13 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
   const result = await runAssistant({
     question: input.question,
     context: assistantContext,
-    config: input.config,
+    config: assistantConfig,
     tools,
     model,
     executeTool: async (call) => {
       const executed = await executeAssistantToolCall({
         call,
-        config: input.config,
+        config: assistantConfig,
         plane: input.plane,
         source: input.source,
         message: input.message,
@@ -208,7 +219,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
         source: input.source,
         decisionKind: result.kind,
         question: input.question,
-        config: input.config,
+        config: assistantConfig,
         proposedCommandCount: result.history.reduce((count, entry) =>
           count + (entry.turn.kind === 'tool_calls' ? entry.turn.calls.length : 0), 0)
       })),

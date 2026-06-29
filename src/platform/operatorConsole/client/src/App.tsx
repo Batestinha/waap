@@ -64,6 +64,14 @@ type EventQuestionType = 'text' | 'datetime';
 type PluginConfigFieldKind = 'boolean' | 'number' | 'json' | 'text';
 type EventsTemplateSegment = { type: 'token'; token: string } | { type: 'text'; text: string };
 
+const NL_ASSISTANT_PROVIDERS = ['deterministic', 'openai', 'anthropic', 'google', 'openrouter', 'ollama'] as const;
+type NlAssistantProvider = typeof NL_ASSISTANT_PROVIDERS[number];
+const NL_ASSISTANT_MODEL_CONTROL_IDS = new Set([
+  'plugin.official.nl-assistant.model.provider',
+  'plugin.official.nl-assistant.model.reasoningEffort',
+  'plugin.official.nl-assistant.model.endpoint'
+]);
+
 interface EventsQuestionDraft {
   key: string;
   prompt: string;
@@ -2454,14 +2462,31 @@ function PluginManagementSurface(props: {
             />
           ) : null}
           <PageFrame state={controls}>
-            {(controlData) => (
-              <PluginCatalogControlsPanel
-                controls={pluginScopeControls(asArray(controlData.controls), effectivePluginId)}
-                scopeId={effectiveScopeId}
-                onChanged={handleChanged}
-                onToast={props.onToast}
-              />
-            )}
+            {(controlData) => {
+              const allControls = asArray(controlData.controls) as ControlValueResponse[];
+              const pluginControls = pluginScopeControls(allControls, effectivePluginId);
+              const visiblePluginControls = effectivePluginId === 'official.nl-assistant'
+                ? pluginControls.filter((control) => !NL_ASSISTANT_MODEL_CONTROL_IDS.has(control.descriptor.id))
+                : pluginControls;
+              return (
+                <>
+                  {effectivePluginId === 'official.nl-assistant' ? (
+                    <NlAssistantModelProviderPanel
+                      controls={allControls}
+                      scopeId={effectiveScopeId}
+                      onChanged={handleChanged}
+                      onToast={props.onToast}
+                    />
+                  ) : null}
+                  <PluginCatalogControlsPanel
+                    controls={visiblePluginControls}
+                    scopeId={effectiveScopeId}
+                    onChanged={handleChanged}
+                    onToast={props.onToast}
+                  />
+                </>
+              );
+            }}
           </PageFrame>
           <PluginScopeConfigPanel
             pluginId={effectivePluginId}
@@ -2504,6 +2529,77 @@ function PluginCatalogControlsPanel(props: {
       onChanged={props.onChanged}
       onToast={props.onToast}
     />
+  );
+}
+
+function NlAssistantModelProviderPanel(props: {
+  controls: ControlValueResponse[];
+  scopeId: string;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const providerControl = controlById(props.controls, 'plugin.official.nl-assistant.model.provider');
+  const reasoningControl = controlById(props.controls, 'plugin.official.nl-assistant.model.reasoningEffort');
+  const endpointControl = controlById(props.controls, 'plugin.official.nl-assistant.model.endpoint');
+  const provider = nlAssistantProvider(providerControl?.effectiveValue);
+  const credentialControl = provider === 'deterministic' ? undefined : controlById(props.controls, nlAssistantCredentialControlId(provider));
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState('');
+
+  const testProvider = async () => {
+    setTesting(true);
+    setTestResult('');
+    try {
+      const result = await api<JsonObject>('/api/v1/plugins/official.nl-assistant/model-provider/test', {
+        method: 'POST',
+        bodyJson: {
+          provider,
+          ...(endpointControl?.effectiveValue ? { endpoint: String(endpointControl.effectiveValue) } : {})
+        }
+      });
+      const ok = result.ok === true;
+      setTestResult(ok
+        ? `Provider test succeeded: ${String(result.provider)} ${String(result.responseKind || '')}`.trim()
+        : `Provider test failed: ${String(result.error || 'unknown error')}`);
+      props.onToast(ok ? 'ok' : 'error', ok ? 'Provider test succeeded.' : 'Provider test failed.');
+    } catch (error) {
+      const message = errorMessage(error);
+      setTestResult(`Provider test failed: ${message}`);
+      props.onToast('error', message);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <Panel title="Model Provider">
+      <div className="provider-summary">
+        <PillList values={NL_ASSISTANT_PROVIDERS.map(providerLabel)} empty="No providers configured." />
+      </div>
+      <div className="control-list">
+        {providerControl ? <ControlField control={providerControl} scopeId={props.scopeId} onChanged={props.onChanged} onToast={props.onToast} /> : null}
+        {reasoningControl ? <ControlField control={reasoningControl} scopeId={props.scopeId} onChanged={props.onChanged} onToast={props.onToast} /> : null}
+        {endpointControl ? <ControlField control={endpointControl} scopeId={props.scopeId} onChanged={props.onChanged} onToast={props.onToast} /> : null}
+        {credentialControl ? <ControlField control={credentialControl} onChanged={props.onChanged} onToast={props.onToast} /> : (
+          <div className="control-field">
+            <div className="control-copy">
+              <label>Provider API key</label>
+              <p>Deterministic mode uses the local assistant and does not use an API key.</p>
+            </div>
+            <div className="control-input">
+              <StatusPill tone="ok">Local</StatusPill>
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="button-row">
+        <button className="secondary-button" type="button" disabled={testing} onClick={() => void testProvider()}>
+          <Play size={16} aria-hidden />
+          Test provider
+        </button>
+        {testResult ? <span className={testResult.includes('succeeded') ? 'saving' : 'warning'}>{testResult}</span> : null}
+      </div>
+    </Panel>
   );
 }
 
@@ -5351,6 +5447,37 @@ function pluginScopeControls(rows: unknown[], pluginId: string): ControlValueRes
       const storage = row.descriptor?.storage;
       return storage?.kind === 'plugin-scope-config' && storage.pluginId === pluginId;
     });
+}
+
+function controlById(rows: ControlValueResponse[], id: string): ControlValueResponse | undefined {
+  return rows.find((control) => control.descriptor.id === id);
+}
+
+function nlAssistantProvider(value: unknown): NlAssistantProvider {
+  return NL_ASSISTANT_PROVIDERS.includes(value as NlAssistantProvider)
+    ? value as NlAssistantProvider
+    : 'deterministic';
+}
+
+function nlAssistantCredentialControlId(provider: Exclude<NlAssistantProvider, 'deterministic'>): string {
+  return `botSetting.modelCredentials.${provider}.apiKey`;
+}
+
+function providerLabel(provider: NlAssistantProvider): string {
+  switch (provider) {
+    case 'openai':
+      return 'OpenAI';
+    case 'anthropic':
+      return 'Anthropic';
+    case 'google':
+      return 'Google Gemini';
+    case 'openrouter':
+      return 'OpenRouter';
+    case 'ollama':
+      return 'Ollama';
+    default:
+      return 'Deterministic';
+  }
 }
 
 function scopeLabel(scope: JsonObject): string {

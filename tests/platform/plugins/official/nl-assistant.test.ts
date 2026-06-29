@@ -11,8 +11,13 @@ import { nlAssistantPlugin } from '../../../../src/plugins/official/nl-assistant
 import { registerAssistantCommands } from '../../../../src/plugins/official/nl-assistant/commands';
 import { createAssistantHooks } from '../../../../src/plugins/official/nl-assistant/hooks';
 import {
+  AnthropicAssistantModel,
+  ASSISTANT_MODEL_PROVIDERS,
   DEFAULT_OPENAI_ASSISTANT_MODEL,
+  GoogleGeminiAssistantModel,
+  OllamaAssistantModel,
   OpenAiAssistantModel,
+  OpenRouterAssistantModel,
   buildAssistantContext,
   commandInventoryForAssistant,
   createAssistantModelWithApiKey,
@@ -47,9 +52,7 @@ describe('official.nl-assistant', () => {
       allowCommandExecution: true,
       model: {
         provider: 'deterministic',
-        name: 'deterministic-local',
-        reasoningEffort: 'medium',
-        credentialSetting: 'openai.apiKey'
+        reasoningEffort: 'medium'
       },
       quota: {
         enabled: true,
@@ -59,6 +62,7 @@ describe('official.nl-assistant', () => {
         scopeDailyLimit: 200
       }
     });
+    expect(ASSISTANT_MODEL_PROVIDERS).toEqual(['deterministic', 'openai', 'anthropic', 'google', 'openrouter', 'ollama']);
     expect(parseAssistantConfig({ advisoryOnly: false })).not.toHaveProperty('advisoryOnly');
   });
 
@@ -788,7 +792,7 @@ describe('official.nl-assistant', () => {
     ]);
   });
 
-  it('builds an OpenAI assistant model from scoped config and DB-backed key material', () => {
+  it('builds an OpenAI assistant model from provider-specific key material', () => {
     const model = createAssistantModelWithApiKey(parseAssistantConfig({
       model: {
         provider: 'openai'
@@ -854,6 +858,87 @@ describe('official.nl-assistant', () => {
         name: 'assistant_turn',
         strict: true
       }
+    });
+  });
+
+  it('parses Anthropic assistant responses', async () => {
+    let request: { url: string; init: RequestInit } | undefined;
+    const model = new AnthropicAssistantModel({
+      apiKey: 'test-key',
+      fetchFn: vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        request = { url: String(url), init: init ?? {} };
+        return new Response(JSON.stringify({
+          content: [{ type: 'text', text: JSON.stringify({ kind: 'final', text: 'anthropic answer' }) }]
+        }), { status: 200 });
+      }) as typeof fetch
+    });
+
+    await expect(model.decide(modelInput())).resolves.toEqual({ kind: 'final', text: 'anthropic answer' });
+    expect(request?.url).toBe('https://api.anthropic.com/v1/messages');
+    expect(request?.init.headers).toMatchObject({
+      'x-api-key': 'test-key',
+      'anthropic-version': '2023-06-01',
+      'Content-Type': 'application/json'
+    });
+  });
+
+  it('parses Google Gemini assistant responses', async () => {
+    let request: { url: string; init: RequestInit } | undefined;
+    const model = new GoogleGeminiAssistantModel({
+      apiKey: 'test-key',
+      fetchFn: vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        request = { url: String(url), init: init ?? {} };
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ kind: 'final', text: 'gemini answer' }) }] } }]
+        }), { status: 200 });
+      }) as typeof fetch
+    });
+
+    await expect(model.decide(modelInput())).resolves.toEqual({ kind: 'final', text: 'gemini answer' });
+    expect(request?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent');
+    expect(request?.init.headers).toMatchObject({
+      'x-goog-api-key': 'test-key',
+      'Content-Type': 'application/json'
+    });
+  });
+
+  it('parses OpenRouter assistant responses', async () => {
+    let request: { url: string; init: RequestInit } | undefined;
+    const model = new OpenRouterAssistantModel({
+      apiKey: 'test-key',
+      fetchFn: vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        request = { url: String(url), init: init ?? {} };
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ kind: 'final', text: 'openrouter answer' }) } }]
+        }), { status: 200 });
+      }) as typeof fetch
+    });
+
+    await expect(model.decide(modelInput())).resolves.toEqual({ kind: 'final', text: 'openrouter answer' });
+    expect(request?.url).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(request?.init.headers).toMatchObject({
+      Authorization: 'Bearer test-key',
+      'Content-Type': 'application/json'
+    });
+  });
+
+  it('parses Ollama assistant responses', async () => {
+    let request: { url: string; init: RequestInit } | undefined;
+    const model = new OllamaAssistantModel({
+      apiKey: 'test-key',
+      fetchFn: vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        request = { url: String(url), init: init ?? {} };
+        return new Response(JSON.stringify({
+          message: { content: JSON.stringify({ kind: 'final', text: 'ollama answer' }) }
+        }), { status: 200 });
+      }) as typeof fetch
+    });
+
+    await expect(model.decide(modelInput())).resolves.toEqual({ kind: 'final', text: 'ollama answer' });
+    expect(request?.url).toBe('http://localhost:11434/api/chat');
+    expect(request?.init.headers).toMatchObject({
+      Authorization: 'Bearer test-key',
+      'Content-Type': 'application/json'
     });
   });
 
@@ -1122,6 +1207,15 @@ function fakeModel(decision: unknown): AssistantModel {
       }
       return decision;
     })
+  };
+}
+
+function modelInput(): Parameters<AssistantModel['decide']>[0] {
+  return {
+    question: 'how should we handle spam?',
+    context: assistantContextForModel(),
+    tools: [],
+    history: []
   };
 }
 

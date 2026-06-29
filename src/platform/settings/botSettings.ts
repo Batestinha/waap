@@ -4,6 +4,13 @@ import { prisma } from '../db/prisma';
 import { SecretStore } from '../security/secretStore';
 
 export const OPENAI_API_KEY_SETTING_KEY = 'openai.apiKey';
+export const ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS = {
+  openai: 'modelCredentials.openai.apiKey',
+  anthropic: 'modelCredentials.anthropic.apiKey',
+  google: 'modelCredentials.google.apiKey',
+  openrouter: 'modelCredentials.openrouter.apiKey',
+  ollama: 'modelCredentials.ollama.apiKey'
+} as const;
 export const LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY = 'languagePack.translateOnSync';
 export const OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY = 'operatorConsole.startOnBoot';
 

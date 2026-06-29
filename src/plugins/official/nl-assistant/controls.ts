@@ -1,5 +1,6 @@
 import { defineControl } from '../../../platform/operatorConsole/controlCatalog/define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../platform/operatorConsole/controlCatalog/types';
+import { ASSISTANT_MODEL_PROVIDERS } from '../../../platform/nlAssistant';
 
 function optionValues(values: readonly string[]) {
   return values.map((value) => ({ value, label: value.replace(/-/g, ' ') }));
@@ -41,11 +42,9 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('respondToMentions', 'Respond to mentions', 'Respond when mentioned in group chat.', 20, { type: 'boolean' }, { widget: 'toggle' }),
   control('requireConfirmation', 'Require confirmation', 'Require explicit confirmation before elevated assistant tools execute.', 30, { type: 'boolean' }, { widget: 'toggle' }),
   control('allowCommandExecution', 'Allow command execution', 'Advertise command execution as an assistant capability for this scope.', 40, { type: 'boolean' }, { widget: 'toggle' }),
-  control('model.provider', 'Model provider', 'Assistant model provider.', 60, { type: 'enum', enum: optionValues(['deterministic', 'openai']) }, { widget: 'segmented' }),
-  control('model.name', 'Model name', 'Provider model name.', 70, { type: 'string' }, { widget: 'text' }),
+  control('model.provider', 'Model provider', 'Assistant model provider: deterministic, OpenAI, Anthropic, Google Gemini, OpenRouter, or Ollama.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, { widget: 'segmented' }),
   control('model.reasoningEffort', 'Reasoning effort', 'Reasoning effort hint for providers that support it.', 80, { type: 'enum', enum: optionValues(['minimal', 'low', 'medium', 'high']) }, { widget: 'select' }),
-  control('model.credentialSetting', 'Credential setting', 'BotSetting key containing the provider credential.', 90, { type: 'string' }, { widget: 'text' }),
-  control('model.endpoint', 'Endpoint', 'Provider API endpoint URL.', 100, { type: 'string', format: 'url' }, { widget: 'url' }),
+  control('model.endpoint', 'Endpoint', 'Optional provider endpoint override. Leave empty to use the built-in provider endpoint.', 100, { type: 'string', format: 'url' }, { widget: 'url' }),
   control('maxQuestionLength', 'Max question length', 'Maximum accepted question length.', 110, { type: 'number', unit: 'items', min: 1, max: 4000 }, { widget: 'number' }),
   control('quota.enabled', 'Quota enabled', 'Enable assistant quota controls.', 120, { type: 'boolean' }, { widget: 'toggle' }),
   control('quota.mode', 'Quota mode', 'Quota enforcement mode.', 130, { type: 'enum', enum: optionValues(['enforce', 'audit']) }, { widget: 'segmented' }),

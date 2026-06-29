@@ -1,10 +1,10 @@
 import type { AssistantModelTurn, AssistantTurnHistoryEntry } from './assistant';
 import { parseAssistantModelTurn } from './assistant';
-import type { AssistantConfig } from './config';
+import type { AssistantConfig, AssistantModelProvider } from './config';
 import type { AssistantContext, AssistantPluginSummary } from './context';
 import type { AssistantToolDescriptor } from './tools';
-import type { AppConfig } from '../config/runtimeConfig';
-import { BotSettingsService } from '../settings';
+import { loadConfig, type AppConfig } from '../config/runtimeConfig';
+import { ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS, BotSettingsService } from '../settings';
 
 export interface AssistantModelInput {
   question: string;
@@ -17,7 +17,32 @@ export interface AssistantModel {
   decide(input: AssistantModelInput): Promise<unknown>;
 }
 
-export const DEFAULT_OPENAI_ASSISTANT_MODEL = 'gpt-5.5';
+export type ExternalAssistantModelProvider = Exclude<AssistantModelProvider, 'deterministic'>;
+
+export const DEFAULT_ASSISTANT_MODEL_BY_PROVIDER: Record<ExternalAssistantModelProvider, string> = {
+  openai: 'gpt-5.5',
+  anthropic: 'claude-sonnet-4-5',
+  google: 'gemini-2.5-pro',
+  openrouter: 'openai/gpt-5.5',
+  ollama: 'llama3.1'
+};
+
+export const DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER: Record<ExternalAssistantModelProvider, string> = {
+  openai: 'https://api.openai.com/v1/responses',
+  anthropic: 'https://api.anthropic.com/v1/messages',
+  google: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent',
+  openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+  ollama: 'http://localhost:11434/api/chat'
+};
+
+export const DEFAULT_OPENAI_ASSISTANT_MODEL = DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.openai;
+
+export interface ProviderAssistantModelOptions {
+  apiKey: string;
+  endpoint?: string | undefined;
+  reasoningEffort?: AssistantConfig['model']['reasoningEffort'] | undefined;
+  fetchFn?: typeof fetch | undefined;
+}
 
 export interface OpenAiAssistantModelOptions {
   apiKey: string;
@@ -28,7 +53,7 @@ export interface OpenAiAssistantModelOptions {
 }
 
 export function createAssistantModel(config: AssistantConfig): AssistantModel {
-  return createAssistantModelWithApiKey(config);
+  return new DeterministicAssistantModel();
 }
 
 export async function createAssistantModelFromSettings(
@@ -36,28 +61,100 @@ export async function createAssistantModelFromSettings(
   appConfig: AppConfig,
   settings = new BotSettingsService()
 ): Promise<AssistantModel> {
-  if (config.model.provider !== 'openai') {
+  const provider = await resolveAssistantModelProviderFromSettings(config, appConfig, settings);
+  if (provider === 'deterministic') {
     return new DeterministicAssistantModel();
   }
-  const apiKey = await settings.getSecret(config.model.credentialSetting, appConfig);
-  return createAssistantModelWithApiKey(config, apiKey);
+  const apiKey = await settings.getSecret(providerCredentialSettingKey(provider), appConfig);
+  return createAssistantModelWithApiKey(config, apiKey, provider);
 }
 
-export function createAssistantModelWithApiKey(config: AssistantConfig, apiKey = ''): AssistantModel {
-  if (config.model.provider !== 'openai') {
+export async function resolveAssistantModelProviderFromSettings(
+  config: AssistantConfig,
+  appConfig: AppConfig,
+  settings = new BotSettingsService()
+): Promise<AssistantModelProvider> {
+  const provider = config.model.provider;
+  if (provider !== 'deterministic') {
+    const apiKey = await settings.getSecret(providerCredentialSettingKey(provider), appConfig);
+    return apiKey?.trim() ? provider : 'deterministic';
+  }
+  return 'deterministic';
+}
+
+export function createAssistantModelWithApiKey(
+  config: AssistantConfig,
+  apiKey = '',
+  provider: AssistantModelProvider = config.model.provider
+): AssistantModel {
+  if (provider === 'deterministic' || !apiKey.trim()) {
     return new DeterministicAssistantModel();
   }
 
-  const model = config.model.name === 'deterministic-local'
-    ? DEFAULT_OPENAI_ASSISTANT_MODEL
-    : config.model.name;
-
-  return new OpenAiAssistantModel({
+  return createExternalAssistantModel(provider, {
     apiKey,
-    model,
     endpoint: config.model.endpoint,
     reasoningEffort: config.model.reasoningEffort
   });
+}
+
+export async function testAssistantModelProvider(input: {
+  provider: AssistantModelProvider;
+  endpoint?: string | undefined;
+  appConfig?: AppConfig | undefined;
+  settings?: BotSettingsService | undefined;
+  fetchFn?: typeof fetch | undefined;
+}): Promise<{ ok: true; provider: AssistantModelProvider; model: string; endpoint: string; responseKind: AssistantModelTurn['kind'] } | { ok: false; provider: AssistantModelProvider; error: string }> {
+  if (input.provider === 'deterministic') {
+    return { ok: true, provider: 'deterministic', model: 'deterministic-local', endpoint: 'local', responseKind: 'final' };
+  }
+  try {
+    const settings = input.settings ?? new BotSettingsService();
+    const appConfig = input.appConfig ?? loadConfig();
+    const apiKey = await settings.getSecret(providerCredentialSettingKey(input.provider), appConfig);
+    if (!apiKey?.trim()) {
+      return { ok: false, provider: input.provider, error: `${providerCredentialSettingKey(input.provider)} is not configured.` };
+    }
+    const model = createExternalAssistantModel(input.provider, {
+      apiKey,
+      endpoint: input.endpoint,
+      fetchFn: input.fetchFn
+    });
+    const turn = parseAssistantModelTurn(await model.decide({
+      question: 'Return a short provider connectivity check.',
+      context: providerTestContext(input.provider),
+      tools: [],
+      history: []
+    }));
+    return {
+      ok: true,
+      provider: input.provider,
+      model: DEFAULT_ASSISTANT_MODEL_BY_PROVIDER[input.provider],
+      endpoint: input.endpoint ?? DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER[input.provider],
+      responseKind: turn.kind
+    };
+  } catch (error) {
+    return { ok: false, provider: input.provider, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export function providerCredentialSettingKey(provider: ExternalAssistantModelProvider): string {
+  return ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS[provider];
+}
+
+function createExternalAssistantModel(provider: ExternalAssistantModelProvider, options: ProviderAssistantModelOptions): AssistantModel {
+  switch (provider) {
+    case 'openai':
+      return new OpenAiAssistantModel(options);
+    case 'anthropic':
+      return new AnthropicAssistantModel(options);
+    case 'google':
+      return new GoogleGeminiAssistantModel(options);
+    case 'openrouter':
+      return new OpenRouterAssistantModel(options);
+    case 'ollama':
+      return new OllamaAssistantModel(options);
+  }
 }
 
 export class OpenAiAssistantModel implements AssistantModel {
@@ -73,7 +170,7 @@ export class OpenAiAssistantModel implements AssistantModel {
     }
     this.apiKey = options.apiKey;
     this.model = options.model ?? DEFAULT_OPENAI_ASSISTANT_MODEL;
-    this.endpoint = options.endpoint ?? 'https://api.openai.com/v1/responses';
+    this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.openai;
     this.reasoningEffort = options.reasoningEffort ?? 'medium';
     this.fetchFn = options.fetchFn ?? fetch;
   }
@@ -120,7 +217,171 @@ export class OpenAiAssistantModel implements AssistantModel {
     }
 
     const body = await response.json() as unknown;
-    return parseAssistantModelTurn(JSON.parse(extractOutputText(body)) as unknown);
+    return parseProviderAssistantTurn('OpenAI', extractOpenAiOutputText(body));
+  }
+}
+
+export class AnthropicAssistantModel implements AssistantModel {
+  readonly model = DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.anthropic;
+  private readonly endpoint: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly apiKey: string;
+
+  constructor(options: ProviderAssistantModelOptions) {
+    if (!options.apiKey.trim()) {
+      throw new Error('Anthropic assistant model requires an API key.');
+    }
+    this.apiKey = options.apiKey;
+    this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.anthropic;
+    this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
+    const response = await this.fetchFn(this.endpoint, {
+      method: 'POST',
+      headers: {
+        'x-api-key': this.apiKey,
+        'anthropic-version': '2023-06-01',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: this.model,
+        max_tokens: 4096,
+        system: assistantDeveloperPrompt(),
+        messages: [{ role: 'user', content: providerUserPrompt(input) }]
+      })
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(`Anthropic assistant request failed with ${response.status}: ${body}`);
+    }
+    const body = await response.json() as unknown;
+    return parseProviderAssistantTurn('Anthropic', extractAnthropicText(body));
+  }
+}
+
+export class GoogleGeminiAssistantModel implements AssistantModel {
+  readonly model = DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.google;
+  private readonly endpoint: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly apiKey: string;
+
+  constructor(options: ProviderAssistantModelOptions) {
+    if (!options.apiKey.trim()) {
+      throw new Error('Google Gemini assistant model requires an API key.');
+    }
+    this.apiKey = options.apiKey;
+    this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.google;
+    this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
+    const response = await this.fetchFn(this.endpoint, {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': this.apiKey,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: assistantDeveloperPrompt() }] },
+        contents: [{ role: 'user', parts: [{ text: providerUserPrompt(input) }] }],
+        generationConfig: { responseMimeType: 'application/json' }
+      })
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(`Google Gemini assistant request failed with ${response.status}: ${body}`);
+    }
+    const body = await response.json() as unknown;
+    return parseProviderAssistantTurn('Google Gemini', extractGeminiText(body));
+  }
+}
+
+export class OpenRouterAssistantModel implements AssistantModel {
+  readonly model = DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.openrouter;
+  private readonly endpoint: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly apiKey: string;
+
+  constructor(options: ProviderAssistantModelOptions) {
+    if (!options.apiKey.trim()) {
+      throw new Error('OpenRouter assistant model requires an API key.');
+    }
+    this.apiKey = options.apiKey;
+    this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.openrouter;
+    this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
+    const response = await this.fetchFn(this.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: this.model,
+        messages: [
+          { role: 'system', content: assistantDeveloperPrompt() },
+          { role: 'user', content: providerUserPrompt(input) }
+        ],
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'assistant_turn',
+            strict: true,
+            schema: assistantTurnJsonSchema
+          }
+        }
+      })
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(`OpenRouter assistant request failed with ${response.status}: ${body}`);
+    }
+    const body = await response.json() as unknown;
+    return parseProviderAssistantTurn('OpenRouter', extractChatCompletionText(body));
+  }
+}
+
+export class OllamaAssistantModel implements AssistantModel {
+  readonly model = DEFAULT_ASSISTANT_MODEL_BY_PROVIDER.ollama;
+  private readonly endpoint: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly apiKey: string;
+
+  constructor(options: ProviderAssistantModelOptions) {
+    if (!options.apiKey.trim()) {
+      throw new Error('Ollama assistant model requires an API key.');
+    }
+    this.apiKey = options.apiKey;
+    this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.ollama;
+    this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
+    const response = await this.fetchFn(this.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: this.model,
+        stream: false,
+        format: assistantTurnJsonSchema,
+        messages: [
+          { role: 'system', content: assistantDeveloperPrompt() },
+          { role: 'user', content: providerUserPrompt(input) }
+        ]
+      })
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(`Ollama assistant request failed with ${response.status}: ${body}`);
+    }
+    const body = await response.json() as unknown;
+    return parseProviderAssistantTurn('Ollama', extractOllamaText(body));
   }
 }
 
@@ -459,7 +720,24 @@ function nullableString(maxLength: number) {
   };
 }
 
-function extractOutputText(body: unknown): string {
+function providerUserPrompt(input: AssistantModelInput): string {
+  return JSON.stringify({
+    question: input.question,
+    context: input.context,
+    tools: input.tools,
+    history: input.history
+  });
+}
+
+function parseProviderAssistantTurn(provider: string, text: string): AssistantModelTurn {
+  try {
+    return parseAssistantModelTurn(JSON.parse(text) as unknown);
+  } catch (error) {
+    throw new Error(`${provider} assistant response did not include a valid assistant turn: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function extractOpenAiOutputText(body: unknown): string {
   if (body && typeof body === 'object' && !Array.isArray(body)) {
     const record = body as Record<string, unknown>;
     if (typeof record.output_text === 'string') {
@@ -475,6 +753,60 @@ function extractOutputText(body: unknown): string {
     }
   }
   throw new Error('OpenAI assistant response did not include text output.');
+}
+
+function extractAnthropicText(body: unknown): string {
+  if (!isRecord(body) || !Array.isArray(body.content)) {
+    throw new Error('Anthropic assistant response did not include content.');
+  }
+  for (const item of body.content) {
+    if (isRecord(item) && item.type === 'text' && typeof item.text === 'string') {
+      return item.text;
+    }
+  }
+  throw new Error('Anthropic assistant response did not include text output.');
+}
+
+function extractGeminiText(body: unknown): string {
+  if (!isRecord(body) || !Array.isArray(body.candidates)) {
+    throw new Error('Google Gemini assistant response did not include candidates.');
+  }
+  for (const candidate of body.candidates) {
+    const content = isRecord(candidate) ? candidate.content : undefined;
+    const parts = isRecord(content) && Array.isArray(content.parts) ? content.parts : [];
+    for (const part of parts) {
+      if (isRecord(part) && typeof part.text === 'string') {
+        return part.text;
+      }
+    }
+  }
+  throw new Error('Google Gemini assistant response did not include text output.');
+}
+
+function extractChatCompletionText(body: unknown): string {
+  if (!isRecord(body) || !Array.isArray(body.choices)) {
+    throw new Error('OpenRouter assistant response did not include choices.');
+  }
+  for (const choice of body.choices) {
+    const message = isRecord(choice) ? choice.message : undefined;
+    if (isRecord(message) && typeof message.content === 'string') {
+      return message.content;
+    }
+  }
+  throw new Error('OpenRouter assistant response did not include message content.');
+}
+
+function extractOllamaText(body: unknown): string {
+  if (!isRecord(body)) {
+    throw new Error('Ollama assistant response did not include a response body.');
+  }
+  if (typeof body.response === 'string') {
+    return body.response;
+  }
+  if (isRecord(body.message) && typeof body.message.content === 'string') {
+    return body.message.content;
+  }
+  throw new Error('Ollama assistant response did not include message content.');
 }
 
 function extractTextFromOutputItem(outputItem: unknown): string | undefined {
@@ -499,4 +831,40 @@ function extractTextFromOutputItem(outputItem: unknown): string | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function providerTestContext(provider: AssistantModelProvider): AssistantContext {
+  return {
+    plane: 'platform_admin',
+    scope: {
+      scopeId: 'provider-test',
+      managementMode: 'UNKNOWN'
+    },
+    caller: {
+      actorWid: 'operator-console',
+      permission: {
+        allowed: true,
+        reasons: ['Provider connectivity test.']
+      }
+    },
+    assistant: {
+      config: {
+        enabled: true,
+        respondToMentions: false,
+        requireConfirmation: true,
+        allowCommandExecution: false
+      },
+      model: {
+        provider,
+        reasoningEffort: 'medium',
+        endpoint: ''
+      }
+    },
+    platform: {
+      summaries: ['provider connectivity test']
+    },
+    tools: [],
+    plugins: [],
+    commands: []
+  };
 }

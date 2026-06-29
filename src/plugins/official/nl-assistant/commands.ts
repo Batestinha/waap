@@ -4,6 +4,7 @@ import { commandText, groupPluginCommand, parseBoolean, parseUserReference, requ
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import {
   assistantQuotaConfigSchema,
+  ASSISTANT_MODEL_PROVIDERS,
   buildAssistantContext,
   commandInventoryForAssistant,
   createCoreAssistantTools,
@@ -285,7 +286,7 @@ function statusPlaceholders(config: AssistantConfig): Record<string, string> {
     requireConfirmation: String(config.requireConfirmation),
     allowCommandExecution: String(config.allowCommandExecution),
     provider: config.model.provider,
-    model: config.model.name
+    endpoint: config.model.endpoint || 'provider default'
   };
 }
 
@@ -380,10 +381,8 @@ function formatAssistantConfig(config: AssistantConfig): string {
     `requireConfirmation=${config.requireConfirmation}`,
     `allowCommandExecution=${config.allowCommandExecution}`,
     `model.provider=${config.model.provider}`,
-    `model.name=${config.model.name}`,
     `model.reasoningEffort=${config.model.reasoningEffort}`,
-    `model.credentialSetting=${config.model.credentialSetting}`,
-    `model.endpoint=${config.model.endpoint}`,
+    `model.endpoint=${config.model.endpoint || 'provider default'}`,
     `maxQuestionLength=${config.maxQuestionLength}`,
     `quota.enabled=${config.quota.enabled}`,
     `quota.mode=${config.quota.mode}`,
@@ -420,19 +419,16 @@ function configPatch(args: string[], current: AssistantConfig): Record<string, u
         break;
       }
       case 'model.provider':
+        if (!ASSISTANT_MODEL_PROVIDERS.includes(value as typeof ASSISTANT_MODEL_PROVIDERS[number])) {
+          return undefined;
+        }
         modelPatch = { ...(modelPatch ?? {}), provider: value };
-        break;
-      case 'model.name':
-        modelPatch = { ...(modelPatch ?? {}), name: value };
         break;
       case 'model.reasoningEffort':
         if (!['minimal', 'low', 'medium', 'high'].includes(value)) {
           return undefined;
         }
         modelPatch = { ...(modelPatch ?? {}), reasoningEffort: value };
-        break;
-      case 'model.credentialSetting':
-        modelPatch = { ...(modelPatch ?? {}), credentialSetting: value };
         break;
       case 'model.endpoint':
         modelPatch = { ...(modelPatch ?? {}), endpoint: value };

@@ -3,6 +3,7 @@ import { OutboxStatus } from '@prisma/client';
 import type { OperatorConsoleModule } from './moduleRegistry';
 import type { OperatorConsoleNavGroup } from './types';
 import { operatorConsoleActionsForDomain } from './actionDefinitions';
+import { ASSISTANT_MODEL_PROVIDERS, testAssistantModelProvider } from '../nlAssistant';
 
 const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
@@ -81,6 +82,11 @@ const pluginScopeConfigBodySchema = pluginScopeBodySchema.extend({
 
 const eventCalendarScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
+});
+
+const assistantProviderTestSchema = z.object({
+  provider: z.enum(ASSISTANT_MODEL_PROVIDERS),
+  endpoint: z.string().url().optional()
 });
 
 const NAV_GROUPS = {
@@ -691,6 +697,13 @@ function pluginsModule(): OperatorConsoleModule {
       server.post('/api/v1/plugins/scopes/config', async (request) =>
         deps.operations.configurePluginScope(pluginScopeConfigBodySchema.parse(request.body))
       );
+      server.post('/api/v1/plugins/official.nl-assistant/model-provider/test', async (request) => {
+        const body = assistantProviderTestSchema.parse(request.body ?? {});
+        return testAssistantModelProvider({
+          provider: body.provider,
+          endpoint: body.endpoint
+        });
+      });
     }
   };
 }

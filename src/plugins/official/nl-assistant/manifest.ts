@@ -34,7 +34,7 @@ export const assistantManifest: PluginManifest = {
     ],
     prerequisites: [
       'enabled=true in the target scope.',
-      'OpenAI natural-language behavior requires model.provider=openai and the configured credential setting.',
+      'External natural-language behavior supports OpenAI, Anthropic, Google Gemini, OpenRouter, and Ollama through provider-specific encrypted modelCredentials.*.apiKey settings.',
       'Elevated tool execution still goes through confirmation, permissions, capability checks, and audit.'
     ],
     limitations: [

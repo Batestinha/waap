@@ -253,7 +253,7 @@ Dangerous actions: none
 
 Jobs: none
 
-Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, confirmation required for elevated tool calls, deterministic local model. Set `model.provider=openai` to use the OpenAI Responses API with structured output; `openai.apiKey` is the default encrypted DB-backed credential setting. The deterministic provider is unmetered. Any non-deterministic provider is governed by request-count quotas by default: mode `enforce`, per-account daily `20`, per-account monthly `500`, and per-account per-scope daily `200`.
+Safety defaults: `enabled=false`, mention replies enabled only after the plugin and config are enabled for a scope, confirmation required for elevated tool calls, deterministic local model. Supported providers are `deterministic`, `openai`, `anthropic`, `google`, `openrouter`, and `ollama`. External providers use provider-specific encrypted DB-backed credentials: `modelCredentials.openai.apiKey`, `modelCredentials.anthropic.apiKey`, `modelCredentials.google.apiKey`, `modelCredentials.openrouter.apiKey`, and `modelCredentials.ollama.apiKey`. If the selected external provider has no configured key, the assistant falls back to deterministic mode. The deterministic provider is unmetered. External providers, including Ollama, are governed by request-count quotas by default: mode `enforce`, per-account daily `20`, per-account monthly `500`, and per-account per-scope daily `200`.
 
 Commands:
 
@@ -276,7 +276,7 @@ Per-account quota overrides use the existing identity config layer and are inten
 
 ## Known Limitations
 
-- The natural-language assistant can use the deterministic local model or an OpenAI reasoning model through the Responses API. It validates output as structured turns and executes only registered tools through the runtime authority and approval system.
+- The natural-language assistant can use the deterministic local model or external OpenAI, Anthropic, Google Gemini, OpenRouter, and Ollama providers. It validates output as structured turns and executes only registered tools through the runtime authority and approval system.
 - These plugins do not include a dashboard or external runtime services.
 - Scheduler local time parsing follows the server timezone unless an ISO 8601 timestamp is provided.
 - Moderation policies are deterministic substring/domain checks; no regex or NLP matching is used.

@@ -722,6 +722,10 @@ td {
   margin-top: 14px;
 }
 
+.provider-summary {
+  margin-bottom: 14px;
+}
+
 .plugin-detail-section h3,
 .plugin-detail-section summary {
   margin: 0 0 8px;

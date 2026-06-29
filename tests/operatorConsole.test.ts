@@ -274,7 +274,14 @@ describe('operator console', () => {
 
     expect(catalog.statusCode).toBe(200);
     expect(catalog.json()).toMatchObject({
-      controls: expect.arrayContaining([expect.objectContaining({ id: 'bootstrap.DATABASE_URL' })]),
+      controls: expect.arrayContaining([
+        expect.objectContaining({ id: 'bootstrap.DATABASE_URL' }),
+        expect.objectContaining({ id: 'botSetting.modelCredentials.openai.apiKey' }),
+        expect.objectContaining({ id: 'botSetting.modelCredentials.anthropic.apiKey' }),
+        expect.objectContaining({ id: 'botSetting.modelCredentials.google.apiKey' }),
+        expect.objectContaining({ id: 'botSetting.modelCredentials.openrouter.apiKey' }),
+        expect.objectContaining({ id: 'botSetting.modelCredentials.ollama.apiKey' })
+      ]),
       actions: expect.arrayContaining([expect.objectContaining({ id: 'compose.bot.restart' })])
     });
     expect(search.statusCode).toBe(200);
@@ -1020,7 +1027,13 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/plugins/scopes/config');
     expect(app).toContain("`/api/v1/operator-console/controls${effectiveScopeId ? `?scopeId=${encodeURIComponent(effectiveScopeId)}` : ''}`");
     expect(app).toContain('function PluginCatalogControlsPanel');
-    expect(app).toContain('pluginScopeControls(asArray(controlData.controls), effectivePluginId)');
+    expect(app).toContain('function NlAssistantModelProviderPanel');
+    expect(app).toContain("effectivePluginId === 'official.nl-assistant'");
+    expect(app).toContain('pluginScopeControls(allControls, effectivePluginId)');
+    expect(app).toContain('NL_ASSISTANT_PROVIDERS');
+    expect(app).toContain('botSetting.modelCredentials.${provider}.apiKey');
+    expect(app).toContain('/api/v1/plugins/official.nl-assistant/model-provider/test');
+    expect(app).toContain('Test provider');
     expect(app).toContain("storage?.kind === 'plugin-scope-config'");
     expect(app).toContain('bodyJson: {');
     expect(app).toContain('...(props.scopeId ? { scopeId: props.scopeId } : {})');
