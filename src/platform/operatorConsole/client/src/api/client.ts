@@ -56,6 +56,39 @@ export async function download(path: string): Promise<void> {
   window.location.assign(path);
 }
 
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+export async function checkSession(authRequired: boolean): Promise<boolean> {
+  if (!authRequired) {
+    return true;
+  }
+  try {
+    await api('/api/v1/operator-console/catalog', { authOptional: true });
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+export async function runOperatorAction<T = unknown>(actionId: string, bodyJson: Record<string, unknown> = {}): Promise<T> {
+  const payload = await api<Record<string, unknown>>(`/api/v1/operator-console/actions/${encodeURIComponent(actionId)}`, {
+    method: 'POST',
+    bodyJson
+  });
+  return (Object.hasOwn(payload, 'result') ? payload.result : payload) as T;
+}
+
 async function readPayload(response: Response): Promise<unknown> {
   const text = await response.text();
   if (!text) {

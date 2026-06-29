@@ -1,0 +1,46 @@
+import type { ReactElement } from 'react';
+import { Card, Col, Row, Statistic, Typography } from 'antd';
+import type { RoutedPageProps } from '../../app/routes';
+import { usePageData } from '../../app/hooks';
+import { AsyncBoundary } from '../../components/AsyncState';
+import { ResourceView } from '../../components/ResourceView';
+import { asRecord, numberValue } from '../../components/value';
+
+export function HomePage(props: RoutedPageProps): ReactElement {
+  const state = usePageData<Record<string, unknown>>(props.page.apiPath, props.refreshKey, props.onAuthLost);
+  return (
+    <AsyncBoundary state={state}>
+      {(data) => {
+        const profiles = asRecord(data.profiles);
+        const groups = asRecord(data.groups);
+        const plugins = asRecord(data.plugins);
+        const outbox = asRecord(data.outbox);
+        return (
+          <div className="page-stack">
+            <Row gutter={[16, 16]}>
+              <Col xs={24} sm={12} lg={6}>
+                <Card><Statistic title="Profiles" value={numberValue(profiles.total)} suffix={`${numberValue(profiles.running)} running`} /></Card>
+              </Col>
+              <Col xs={24} sm={12} lg={6}>
+                <Card><Statistic title="Groups" value={numberValue(groups.total)} /></Card>
+              </Col>
+              <Col xs={24} sm={12} lg={6}>
+                <Card><Statistic title="Plugins" value={numberValue(plugins.installed)} suffix={`${numberValue(plugins.enabledInstances)} enabled`} /></Card>
+              </Col>
+              <Col xs={24} sm={12} lg={6}>
+                <Card><Statistic title="Recent Audit" value={numberValue(data.recentAuditCount)} /></Card>
+              </Col>
+            </Row>
+            <Card title="Outbox">
+              <ResourceView value={outbox} />
+            </Card>
+            <Card title="Health Snapshot">
+              <Typography.Text type="secondary">Generated {String(data.generatedAt ?? '')}</Typography.Text>
+              <ResourceView value={data} />
+            </Card>
+          </div>
+        );
+      }}
+    </AsyncBoundary>
+  );
+}
