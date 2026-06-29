@@ -1455,6 +1455,7 @@ function PluginStorePage(props: ActionPageProps & { mode: 'pluginCatalog' | 'plu
                 <PluginManagementSurface
                   data={data}
                   scopes={scopeRows}
+                  refreshKey={props.refreshKey}
                   onChanged={() => {
                     store.reload();
                     scopes.reload();
@@ -1500,6 +1501,7 @@ function PluginCatalogSurface(props: {
 function PluginManagementSurface(props: {
   data: JsonObject;
   scopes: unknown[];
+  refreshKey: number;
   onChanged: () => void;
   onAuthLost: () => void;
   onToast: (tone: ToastTone, message: string) => void;
@@ -1518,6 +1520,15 @@ function PluginManagementSurface(props: {
   const effectiveScopeId = selectedScope ? String(selectedScope.id) : '';
   const instances = asArray(props.data.instances).map(asRecord);
   const selectedInstance = instances.find((instance) => instance.pluginId === effectivePluginId && instance.scopeId === effectiveScopeId);
+  const controls = usePageData<JsonObject>(
+    `/api/v1/operator-console/controls${effectiveScopeId ? `?scopeId=${encodeURIComponent(effectiveScopeId)}` : ''}`,
+    props.refreshKey,
+    props.onAuthLost
+  );
+  const handleChanged = () => {
+    props.onChanged();
+    controls.reload();
+  };
 
   useEffect(() => {
     if (!pluginId && selectablePlugins[0]?.pluginId) {
@@ -1557,7 +1568,7 @@ function PluginManagementSurface(props: {
         )} />
       </Panel>
       {selectedPlugin ? (
-        <PluginPackagePanel plugin={selectedPlugin} onChanged={props.onChanged} onToast={props.onToast} />
+        <PluginPackagePanel plugin={selectedPlugin} onChanged={handleChanged} onToast={props.onToast} />
       ) : (
         <EmptyState title="No plugins" description="No plugins are available to manage." />
       )}
@@ -1567,23 +1578,33 @@ function PluginManagementSurface(props: {
             pluginId={effectivePluginId}
             scopeId={effectiveScopeId}
             instance={selectedInstance}
-            onChanged={props.onChanged}
+            onChanged={handleChanged}
             onToast={props.onToast}
           />
           {effectivePluginId === 'official.events' ? (
             <OfficialEventsEditor
               scopeId={effectiveScopeId}
               config={asRecord(selectedInstance?.configJson)}
-              onChanged={props.onChanged}
+              onChanged={handleChanged}
               onAuthLost={props.onAuthLost}
               onToast={props.onToast}
             />
           ) : null}
+          <PageFrame state={controls}>
+            {(controlData) => (
+              <PluginCatalogControlsPanel
+                controls={pluginScopeControls(asArray(controlData.controls), effectivePluginId)}
+                scopeId={effectiveScopeId}
+                onChanged={handleChanged}
+                onToast={props.onToast}
+              />
+            )}
+          </PageFrame>
           <PluginScopeConfigPanel
             pluginId={effectivePluginId}
             scopeId={effectiveScopeId}
             config={selectedInstance?.configJson}
-            onChanged={props.onChanged}
+            onChanged={handleChanged}
             onToast={props.onToast}
           />
         </>
@@ -1597,6 +1618,29 @@ function PluginManagementSurface(props: {
         </Panel>
       </div>
     </div>
+  );
+}
+
+function PluginCatalogControlsPanel(props: {
+  controls: ControlValueResponse[];
+  scopeId: string;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  if (!props.controls.length) {
+    return (
+      <Panel title="Plugin Controls">
+        <p className="muted">No field-level controls are registered for this plugin. Use raw scope config only when the plugin does not expose catalog controls.</p>
+      </Panel>
+    );
+  }
+  return (
+    <ControlSections
+      controls={props.controls}
+      scopeId={props.scopeId}
+      onChanged={props.onChanged}
+      onToast={props.onToast}
+    />
   );
 }
 
@@ -2651,6 +2695,7 @@ function Metric(props: { title: string; value: string; tone?: 'ok' | 'warn' | 'e
 
 function ControlSections(props: {
   controls: ControlValueResponse[];
+  scopeId?: string | undefined;
   onToast: (tone: ToastTone, message: string) => void;
   onChanged: () => void;
 }): ReactElement {
@@ -2674,7 +2719,7 @@ function ControlSections(props: {
         <Panel key={section} title={section}>
           <div className="control-list">
             {controls.map((control) => (
-              <ControlField key={control.descriptor.id} control={control} onChanged={props.onChanged} onToast={props.onToast} />
+              <ControlField key={control.descriptor.id} control={control} scopeId={props.scopeId} onChanged={props.onChanged} onToast={props.onToast} />
             ))}
           </div>
         </Panel>
@@ -2685,6 +2730,7 @@ function ControlSections(props: {
 
 function ControlField(props: {
   control: ControlValueResponse;
+  scopeId?: string | undefined;
   onChanged: () => void;
   onToast: (tone: ToastTone, message: string) => void;
 }): ReactElement {
@@ -2712,7 +2758,10 @@ function ControlField(props: {
     try {
       await api(`/api/v1/operator-console/controls/${encodeURIComponent(descriptor.id)}`, {
         method: 'PATCH',
-        bodyJson: { value: parseControlValue(raw, descriptor.schema.type) }
+        bodyJson: {
+          value: parseControlValue(raw, descriptor.schema.type),
+          ...(props.scopeId ? { scopeId: props.scopeId } : {})
+        }
       });
       props.onToast('ok', `Saved ${descriptor.label}.`);
       props.onChanged();
@@ -3788,6 +3837,15 @@ async function assignProfileToAccount(
 
 function pluginDisplayName(plugin: JsonObject): string {
   return String(plugin.name || plugin.displayName || plugin.pluginId || 'Unknown plugin');
+}
+
+function pluginScopeControls(rows: unknown[], pluginId: string): ControlValueResponse[] {
+  return rows
+    .map((row) => row as ControlValueResponse)
+    .filter((row) => {
+      const storage = row.descriptor?.storage;
+      return storage?.kind === 'plugin-scope-config' && storage.pluginId === pluginId;
+    });
 }
 
 function scopeLabel(scope: JsonObject): string {

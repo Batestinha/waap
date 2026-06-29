@@ -992,6 +992,12 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/plugins/scopes/${action}');
     expect(app).toContain("action: 'enable' | 'disable'");
     expect(app).toContain('/api/v1/plugins/scopes/config');
+    expect(app).toContain("`/api/v1/operator-console/controls${effectiveScopeId ? `?scopeId=${encodeURIComponent(effectiveScopeId)}` : ''}`");
+    expect(app).toContain('function PluginCatalogControlsPanel');
+    expect(app).toContain('pluginScopeControls(asArray(controlData.controls), effectivePluginId)');
+    expect(app).toContain("storage?.kind === 'plugin-scope-config'");
+    expect(app).toContain('bodyJson: {');
+    expect(app).toContain('...(props.scopeId ? { scopeId: props.scopeId } : {})');
     expect(css).toContain('.profile-grid');
     expect(css).toContain('.row-actions');
   });
