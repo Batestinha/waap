@@ -277,6 +277,10 @@ function waAccountsBotProfilesModule(): OperatorConsoleModule {
         await deps.profiles.createAccount(request.body);
         return deps.profiles.launcherState();
       });
+      server.post('/api/v1/profiles/templates', async (request) => {
+        await deps.profiles.createProfileTemplate(request.body);
+        return deps.profiles.launcherState();
+      });
       server.post('/api/v1/profiles', async (request) => {
         await deps.profiles.createProfile(request.body);
         return deps.profiles.launcherState();

@@ -13,6 +13,7 @@ import type {
   BotProfileNamesInput,
   OperatorConsoleConfig,
   CreateBotProfileInput,
+  CreateBotProfileTemplateInput,
   ExternalBotState,
   LauncherState,
   ManagedExitState,
@@ -337,6 +338,24 @@ export class OperatorConsoleProfileService {
     await this.createNormalizedProfile(input);
   }
 
+  async createProfileTemplate(rawInput: unknown): Promise<void> {
+    const input = normalizeCreateProfileTemplateInput(rawInput);
+    const existing = await this.db.botProfile.findUnique({
+      where: { id: input.botProfileId },
+      select: { id: true }
+    });
+    if (existing) {
+      throw new Error(`Reusable bot profile ${input.botProfileId} already exists.`);
+    }
+    await this.db.botProfile.create({
+      data: {
+        id: input.botProfileId,
+        displayName: input.botProfileDisplayName ?? null
+      }
+    });
+    this.appendLauncherLog(`[operator-console] Created reusable bot profile ${input.botProfileId}.`);
+  }
+
   async createAccount(rawInput: unknown): Promise<void> {
     const body = isRecord(rawInput) ? rawInput : {};
     const botAccountId = String(body.botAccountId || '').trim();
@@ -646,6 +665,13 @@ export class OperatorConsoleProfileService {
 
   private async createNormalizedProfile(input: CreateBotProfileInput): Promise<void> {
     const botBindingId = input.botBindingId ?? input.botProfileId;
+    const existingProfile = await this.db.botProfile.findUnique({
+      where: { id: input.botProfileId },
+      select: { id: true }
+    });
+    if (!existingProfile) {
+      throw new Error(`Reusable bot profile ${input.botProfileId} does not exist. Create it before attaching it to an account.`);
+    }
     if (!input.envFile?.startsWith('.env.')) {
       throw new Error('New bot env files must use the .env.<name> format.');
     }
@@ -1244,6 +1270,22 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
 function positiveIntegerValue(value: unknown, fallback: number): number {
   const parsed = Number.parseInt(String(value ?? ''), 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function normalizeCreateProfileTemplateInput(input: unknown): CreateBotProfileTemplateInput {
+  if (!input || typeof input !== 'object') {
+    throw new Error('Create reusable profile input must be an object.');
+  }
+  const value = input as Record<string, unknown>;
+  const botProfileId = String(value.botProfileId || '').trim();
+  if (!botProfileId) {
+    throw new Error('Reusable bot profile ID is required.');
+  }
+  const botProfileDisplayName = optionalDisplayName(value.botProfileDisplayName);
+  return {
+    botProfileId,
+    ...(botProfileDisplayName !== undefined ? { botProfileDisplayName } : {})
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -37,7 +37,8 @@ interface BotAccountGroup {
 export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const state = usePageData<LauncherState>('/api/v1/profiles', props.refreshKey, props.onAuthLost);
   const [selectedAccountId, setSelectedAccountId] = useState('');
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createAccountOpen, setCreateAccountOpen] = useState(false);
+  const [createProfileTemplateOpen, setCreateProfileTemplateOpen] = useState(false);
   const actions = useOperatorActionRunner(state.reload);
 
   return (
@@ -48,7 +49,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
         return (
           <>
             <Space direction="vertical" size="large" className="full-width">
-              <Card title="Bot Accounts" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateOpen(true)}>New account</Button>}>
+              <Card title="Bot Accounts" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateAccountOpen(true)}>New account</Button>}>
                 <ResourceTable
                   rows={accounts}
                   preferredColumns={['botAccountDisplayName', 'botAccountId', 'boundWid', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
@@ -57,16 +58,29 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                   actions={(row) => <StatusTag value={Number(asRecord(row).runningProfiles ?? 0) > 0 ? 'running' : 'stopped'} />}
                 />
               </Card>
+              <Card title="Reusable Bot Profiles" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateProfileTemplateOpen(true)}>New profile</Button>}>
+                <ResourceTable
+                  rows={data.profileTemplates ?? []}
+                  preferredColumns={['botProfileDisplayName', 'botProfileId', 'bindingCount']}
+                />
+              </Card>
               <Card title="Launcher Logs">
                 <pre className="log-block">{data.launcher.logs || 'No launcher logs.'}</pre>
               </Card>
             </Space>
-            <CreateProfileDrawer
-              open={createOpen}
-              profileTemplates={data.profileTemplates ?? []}
-              onClose={() => setCreateOpen(false)}
+            <CreateBotAccountDrawer
+              open={createAccountOpen}
+              onClose={() => setCreateAccountOpen(false)}
               onCreated={() => {
-                setCreateOpen(false);
+                setCreateAccountOpen(false);
+                state.reload();
+              }}
+            />
+            <CreateProfileTemplateDrawer
+              open={createProfileTemplateOpen}
+              onClose={() => setCreateProfileTemplateOpen(false)}
+              onCreated={() => {
+                setCreateProfileTemplateOpen(false);
                 state.reload();
               }}
             />
@@ -213,7 +227,7 @@ function AccountDrawer(props: {
           ]}
         />
       </Drawer>
-      <CreateProfileDrawer
+      <AttachProfileDrawer
         account={account}
         profileTemplates={props.profileTemplates}
         open={createProfileOpen}
@@ -285,54 +299,86 @@ function AccountLinkingPanel(props: {
   );
 }
 
-function CreateProfileDrawer(props: {
-  account?: BotAccountGroup | undefined;
+function CreateBotAccountDrawer(props: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: () => void;
+}): ReactElement {
+  const { message } = App.useApp();
+  return (
+    <Drawer title="Create Bot Account" open={props.open} onClose={props.onClose} width={520} destroyOnClose>
+      <Form
+        layout="vertical"
+        initialValues={{ botAccountId: '', botAccountDisplayName: '' }}
+        onFinish={async (values) => {
+          try {
+            await api('/api/v1/profiles/accounts', {
+              method: 'POST',
+              bodyJson: values
+            });
+            message.success('Account created.');
+            props.onCreated();
+          } catch (error) {
+            message.error(errorMessage(error));
+          }
+        }}
+      >
+        <Form.Item name="botAccountId" label="Bot account ID" rules={[{ required: true }]}><Input /></Form.Item>
+        <Form.Item name="botAccountDisplayName" label="Account display name"><Input /></Form.Item>
+        <Button type="primary" htmlType="submit">Create account</Button>
+      </Form>
+    </Drawer>
+  );
+}
+
+function CreateProfileTemplateDrawer(props: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: () => void;
+}): ReactElement {
+  const { message } = App.useApp();
+  return (
+    <Drawer title="Create Reusable Bot Profile" open={props.open} onClose={props.onClose} width={520} destroyOnClose>
+      <Form
+        layout="vertical"
+        initialValues={{ botProfileId: '', botProfileDisplayName: '' }}
+        onFinish={async (values) => {
+          try {
+            await api('/api/v1/profiles/templates', {
+              method: 'POST',
+              bodyJson: values
+            });
+            message.success('Reusable profile created.');
+            props.onCreated();
+          } catch (error) {
+            message.error(errorMessage(error));
+          }
+        }}
+      >
+        <Form.Item name="botProfileId" label="Reusable profile ID" rules={[{ required: true }]}><Input /></Form.Item>
+        <Form.Item name="botProfileDisplayName" label="Reusable profile display name"><Input /></Form.Item>
+        <Button type="primary" htmlType="submit">Create profile</Button>
+      </Form>
+    </Drawer>
+  );
+}
+
+function AttachProfileDrawer(props: {
+  account: BotAccountGroup;
   profileTemplates: BotProfileTemplateSummary[];
   open: boolean;
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
   const { message } = App.useApp();
-  const account = props.account;
-  const [profileMode, setProfileMode] = useState<'existing' | 'new'>(props.profileTemplates.length ? 'existing' : 'new');
-  useEffect(() => {
-    if (props.open) {
-      setProfileMode(props.profileTemplates.length ? 'existing' : 'new');
-    }
-  }, [props.open, props.profileTemplates.length]);
-  if (!account) {
-    return (
-      <Drawer title="Create Bot Account" open={props.open} onClose={props.onClose} width={520} destroyOnClose>
-        <Form
-          layout="vertical"
-          initialValues={{ botAccountId: '', botAccountDisplayName: '' }}
-          onFinish={async (values) => {
-            try {
-              await api('/api/v1/profiles/accounts', {
-                method: 'POST',
-                bodyJson: values
-              });
-              message.success('Account created.');
-              props.onCreated();
-            } catch (error) {
-              message.error(errorMessage(error));
-            }
-          }}
-        >
-          <Form.Item name="botAccountId" label="Bot account ID" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="botAccountDisplayName" label="Bot account display name"><Input /></Form.Item>
-          <Button type="primary" htmlType="submit">Create account</Button>
-        </Form>
-      </Drawer>
-    );
-  }
+  const hasProfiles = props.profileTemplates.length > 0;
   return (
     <Drawer title="Attach Profile" open={props.open} onClose={props.onClose} width={640} destroyOnClose>
       <Form
         layout="vertical"
         initialValues={{
-          botAccountId: account.botAccountId,
-          botAccountDisplayName: account.botAccountDisplayName ?? '',
+          botAccountId: props.account.botAccountId,
+          botProfileId: props.profileTemplates[0]?.botProfileId,
           appPort: 3200,
           settings: {
             enableWhatsappRuntime: true,
@@ -348,8 +394,7 @@ function CreateProfileDrawer(props: {
               method: 'POST',
               bodyJson: {
                 ...values,
-                botAccountId: account.botAccountId,
-                botAccountDisplayName: account.botAccountDisplayName,
+                botAccountId: props.account.botAccountId,
                 settings: {
                   ...values.settings,
                   waLinkMethod: 'qr'
@@ -364,33 +409,27 @@ function CreateProfileDrawer(props: {
         }}
       >
         <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Bot account">{account.botAccountDisplayName ?? account.botAccountId}</Descriptions.Item>
+          <Descriptions.Item label="Bot account">{props.account.botAccountDisplayName ?? props.account.botAccountId}</Descriptions.Item>
         </Descriptions>
-        <Tabs
-          activeKey={profileMode}
-          onChange={(key) => setProfileMode(key as 'existing' | 'new')}
-          items={[
-            { key: 'existing', label: 'Existing profile', disabled: props.profileTemplates.length === 0 },
-            { key: 'new', label: 'New profile' }
-          ]}
-        />
-        {profileMode === 'existing' ? (
-          <Form.Item name="botProfileId" label="Bot profile" rules={[{ required: true }]}>
-            <Select
-              showSearch
-              options={props.profileTemplates.map((profile) => ({
-                value: profile.botProfileId,
-                label: `${profile.botProfileDisplayName ?? profile.botProfileId} (${profile.bindingCount} binding${profile.bindingCount === 1 ? '' : 's'})`
-              }))}
-              optionFilterProp="label"
-            />
-          </Form.Item>
-        ) : (
-          <>
-            <Form.Item name="botProfileId" label="Bot profile ID" rules={[{ required: true }]}><Input /></Form.Item>
-            <Form.Item name="botProfileDisplayName" label="Bot profile display name"><Input /></Form.Item>
-          </>
-        )}
+        {!hasProfiles ? (
+          <Alert
+            type="info"
+            showIcon
+            message="Create a reusable bot profile before attaching one to this account."
+          />
+        ) : null}
+        <Form.Item name="botProfileId" label="Reusable bot profile" rules={[{ required: true }]}>
+          <Select
+            showSearch
+            disabled={!hasProfiles}
+            placeholder="Select a reusable profile"
+            options={props.profileTemplates.map((profile) => ({
+              value: profile.botProfileId,
+              label: `${profile.botProfileDisplayName ?? profile.botProfileId} (${profile.bindingCount} binding${profile.bindingCount === 1 ? '' : 's'})`
+            }))}
+            optionFilterProp="label"
+          />
+        </Form.Item>
         <Form.Item name="botBindingId" label="Binding ID"><Input /></Form.Item>
         <Form.Item name="botBindingDisplayName" label="Binding display name"><Input /></Form.Item>
         <Form.Item name="appPort" label="App port" rules={[{ required: true }]}><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
@@ -399,7 +438,7 @@ function CreateProfileDrawer(props: {
         <Form.Item name={['settings', 'waPairingPhoneNumber']} label="Pairing phone number"><Input /></Form.Item>
         <Form.Item name={['settings', 'waPairingCodeIntervalMs']} label="Pairing interval ms"><InputNumber min={1000} className="full-width" /></Form.Item>
         <Form.Item name={['settings', 'waPairingCodeShowNotification']} label="Show pairing notification" valuePropName="checked"><Switch /></Form.Item>
-        <Button type="primary" htmlType="submit">Attach profile</Button>
+        <Button type="primary" htmlType="submit" disabled={!hasProfiles}>Attach profile</Button>
       </Form>
     </Drawer>
   );
@@ -432,9 +471,9 @@ function ProfileIdentityForm(props: { profile: BotProfileState; onChanged: () =>
         }
       }}
     >
-      <Form.Item name="botAccountDisplayName" label="Bot account display name"><Input /></Form.Item>
+      <Form.Item name="botAccountDisplayName" label="Account display name"><Input /></Form.Item>
       <Form.Item name="botBindingDisplayName" label="Binding display name"><Input /></Form.Item>
-      <Form.Item name="botProfileDisplayName" label="Bot profile display name"><Input /></Form.Item>
+      <Form.Item name="botProfileDisplayName" label="Reusable profile display name"><Input /></Form.Item>
       <Button type="primary" htmlType="submit">Save names</Button>
     </Form>
   );

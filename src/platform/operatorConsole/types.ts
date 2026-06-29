@@ -64,6 +64,11 @@ export interface CreateBotProfileInput {
   settings: Omit<BotProfileSettings, 'envExists'>;
 }
 
+export interface CreateBotProfileTemplateInput {
+  botProfileId: string;
+  botProfileDisplayName?: string | undefined;
+}
+
 export interface BotRuntimeState {
   running: boolean;
   managed: boolean;

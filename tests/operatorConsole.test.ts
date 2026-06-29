@@ -483,8 +483,11 @@ describe('operator console', () => {
     expect(app).toContain("usePageData<LauncherState>('/api/v1/profiles'");
     expect(app).toContain('/wa-account-connection');
     expect(app).toContain('Create Bot Account');
+    expect(app).toContain('Create Reusable Bot Profile');
+    expect(app).toContain('/api/v1/profiles/templates');
+    expect(app).toContain('Reusable Bot Profiles');
     expect(app).toContain('Attach Profile');
-    expect(app).toContain('Existing profile');
+    expect(app).toContain('Reusable bot profile');
     expect(app).toContain('WhatsApp Linking');
     expect(app).toContain('Bot account ID');
     expect(app).toContain("void run('restart')");
@@ -495,6 +498,7 @@ describe('operator console', () => {
     expect(app).toContain('qr-canvas');
     expect(app).toContain('Pairing code');
     expect(app).not.toContain('Link method');
+    expect(app).not.toContain("label: 'New profile'");
     expect(app).not.toContain('public/operator-console/app.js');
   });
 
@@ -1298,6 +1302,55 @@ describe('operator console', () => {
       chatId: '123@g.us',
       confirm: true
     });
+  });
+
+  it('routes reusable profile template creation through the profile service', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const profiles = {
+      createProfileTemplate: vi.fn(async () => undefined),
+      launcherState: vi.fn(async () => ({
+        selectedEnvFile: '.env',
+        profiles: [],
+        accounts: [],
+        profileTemplates: [{ botProfileId: 'support', botProfileDisplayName: 'Support', bindingCount: 0 }],
+        launcher: {
+          host: '127.0.0.1',
+          port: 3100,
+          publicOrigin: 'http://localhost:3100',
+          remoteEnabled: true,
+          requireAuth: true,
+          logs: ''
+        }
+      }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      profiles: profiles as never,
+      operations: {} as never
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/profiles/templates',
+      headers: await authenticatedHeaders(server),
+      payload: { botProfileId: 'support', botProfileDisplayName: 'Support' }
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(profiles.createProfileTemplate).toHaveBeenCalledWith({
+      botProfileId: 'support',
+      botProfileDisplayName: 'Support'
+    });
+    expect(response.json().profileTemplates).toEqual([
+      { botProfileId: 'support', botProfileDisplayName: 'Support', bindingCount: 0 }
+    ]);
   });
 
   it('routes bot lifecycle catalog actions through the instance service', async () => {

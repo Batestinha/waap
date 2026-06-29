@@ -285,6 +285,45 @@ describe('operator console container runtime catalog', () => {
     expect(db.state.botProfileBindings).toEqual([]);
   });
 
+  it('creates reusable bot profiles without creating account bindings', async () => {
+    const db = fakeDb();
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      db
+    });
+
+    await expect(profiles.createProfileTemplate({
+      botProfileId: 'support',
+      botProfileDisplayName: 'Support'
+    })).resolves.toBeUndefined();
+
+    expect(db.state.botProfiles).toEqual([
+      { id: 'support', displayName: 'Support' }
+    ]);
+    expect(db.state.botProfileBindings).toEqual([]);
+  });
+
+  it('rejects account bindings for missing reusable bot profiles', async () => {
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      db: fakeDb()
+    });
+
+    await expect(profiles.createProfile({
+      botAccountId: 'account-b',
+      botProfileId: 'missing-profile',
+      appPort: 3210,
+      settings: {
+        enableWhatsappRuntime: false,
+        startOnOperatorConsoleBoot: true,
+        waLinkMethod: 'qr',
+        waPairingPhoneNumber: '',
+        waPairingCodeShowNotification: true,
+        waPairingCodeIntervalMs: 180000
+      }
+    })).rejects.toThrow('Reusable bot profile missing-profile does not exist');
+  });
+
   it('rejects duplicate instance ports, base URLs, auth paths, and Compose projects', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nWA_LOCAL_AUTH_PATH=/app/data/wwebjs_auth/docker-local\n', 'utf8');
@@ -293,7 +332,16 @@ describe('operator console container runtime catalog', () => {
       repoRoot,
       env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
     });
-    const profiles = new OperatorConsoleProfileService(config, { db: fakeDb() as never });
+    const profiles = new OperatorConsoleProfileService(config, {
+      db: fakeDb({
+        botProfiles: [
+          { id: 'bot-b', displayName: null },
+          { id: 'bot-c', displayName: null },
+          { id: 'bot-d', displayName: null },
+          { id: 'bot a', displayName: null }
+        ]
+      }) as never
+    });
 
     await expect(profiles.createProfile({
       botProfileId: 'bot-b',
@@ -404,6 +452,7 @@ function fixtureInstances(input: {
 function fakeDb(seed: {
   botProfileConfig?: { configJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   runtimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
+  botProfiles?: Array<{ id: string; displayName: string | null }> | undefined;
   scopes?: Array<{ id: string; botProfileId: string | null }> | undefined;
   pluginInstances?: Array<{
     pluginId: string;
@@ -418,6 +467,7 @@ function fakeDb(seed: {
     runtimeSetting: typeof seed.runtimeSetting;
     botSetting?: { valueJson: unknown; updatedAt: Date } | undefined;
     botAccounts: Array<{ id: string; displayName: string | null }>;
+    botProfiles: Array<{ id: string; displayName: string | null }>;
     botProfileBindings: Array<{ id: string; botAccountId: string; botProfileId: string }>;
     deletedBotBindingIds: string[];
     scopes: Array<{ id: string; botProfileId: string | null }>;
@@ -432,6 +482,7 @@ function fakeDb(seed: {
     botProfileConfig: seed.botProfileConfig ?? null,
     runtimeSetting: seed.runtimeSetting ?? null,
     botAccounts: [],
+    botProfiles: seed.botProfiles ?? [],
     botProfileBindings: [],
     deletedBotBindingIds: [],
     scopes: seed.scopes ?? [],
@@ -456,6 +507,19 @@ function fakeDb(seed: {
         state.botAccounts.push(created);
         return created;
       },
+      update: async (input: {
+        where: { id: string };
+        data: { displayName?: string | null };
+      }) => {
+        const existing = state.botAccounts.find((account) => account.id === input.where.id);
+        if (!existing) {
+          throw new Error(`Missing bot account ${input.where.id}`);
+        }
+        if (Object.hasOwn(input.data, 'displayName')) {
+          existing.displayName = input.data.displayName ?? null;
+        }
+        return existing;
+      },
       findMany: async () => state.botAccounts.map((account) => ({
         id: account.id,
         displayName: account.displayName,
@@ -465,8 +529,49 @@ function fakeDb(seed: {
       }))
     },
     botProfile: {
-      upsert: async () => ({}),
-      findMany: async () => []
+      upsert: async (input: {
+        where: { id: string };
+        create: { id: string; displayName?: string | null };
+        update: { displayName?: string | null };
+      }) => {
+        const existing = state.botProfiles.find((profile) => profile.id === input.where.id);
+        if (existing) {
+          if (Object.hasOwn(input.update, 'displayName')) {
+            existing.displayName = input.update.displayName ?? null;
+          }
+          return existing;
+        }
+        const created = { id: input.create.id, displayName: input.create.displayName ?? null };
+        state.botProfiles.push(created);
+        return created;
+      },
+      create: async (input: { data: { id: string; displayName?: string | null } }) => {
+        const created = { id: input.data.id, displayName: input.data.displayName ?? null };
+        state.botProfiles.push(created);
+        return created;
+      },
+      update: async (input: {
+        where: { id: string };
+        data: { displayName?: string | null };
+      }) => {
+        const existing = state.botProfiles.find((profile) => profile.id === input.where.id);
+        if (!existing) {
+          throw new Error(`Missing bot profile ${input.where.id}`);
+        }
+        if (Object.hasOwn(input.data, 'displayName')) {
+          existing.displayName = input.data.displayName ?? null;
+        }
+        return existing;
+      },
+      findUnique: async (input: { where: { id: string } }) =>
+        state.botProfiles.find((profile) => profile.id === input.where.id) ?? null,
+      findMany: async () => state.botProfiles.map((profile) => ({
+        id: profile.id,
+        displayName: profile.displayName,
+        _count: {
+          bindings: state.botProfileBindings.filter((binding) => binding.botProfileId === profile.id).length
+        }
+      }))
     },
     botAccountProfileBinding: {
       upsert: async (input: {
@@ -486,6 +591,17 @@ function fakeDb(seed: {
         };
         state.botProfileBindings.push(created);
         return created;
+      },
+      update: async (input: {
+        where: { id: string };
+        data: { displayName?: string | null };
+      }) => {
+        const existing = state.botProfileBindings.find((binding) => binding.id === input.where.id);
+        if (!existing) {
+          throw new Error(`Missing bot profile binding ${input.where.id}`);
+        }
+        Object.assign(existing, input.data);
+        return existing;
       },
       deleteMany: async (input: { where: { id: string } }) => {
         state.deletedBotBindingIds.push(input.where.id);
