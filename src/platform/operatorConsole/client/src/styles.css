@@ -594,6 +594,27 @@ td {
   line-height: 1;
 }
 
+.qr-display {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.qr-display summary {
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.qr-canvas {
+  display: block;
+  max-width: min(280px, 100%);
+  height: auto;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
 .pairing-code {
   display: inline-block;
   margin: 10px 0;

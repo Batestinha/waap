@@ -448,6 +448,10 @@ describe('operator console', () => {
     expect(app).toContain('Request pairing code');
     expect(app).toContain('whatsapp.pairing.request');
     expect(app).toContain('whatsapp.session.unpair');
+    expect(app).toContain('function QrMatrixCanvas');
+    expect(app).toContain('canvas.width = moduleCount * cellSize');
+    expect(app).toContain('aria-label="WhatsApp QR code"');
+    expect(app).toContain('QR matrix text');
     expect(app).toContain('Unpair');
     expect(app).toContain('type="tel"');
     expect(app).toContain('inputMode="tel"');

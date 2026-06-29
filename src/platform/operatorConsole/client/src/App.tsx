@@ -4577,7 +4577,7 @@ function ProfileCard(props: {
         </div>
         {props.connection?.runtimeStatusError ? <p className="warning">{props.connection.runtimeStatusError.message}</p> : null}
         {props.connection?.runtimeStatus?.pairingCode ? <p className="pairing-code">{props.connection.runtimeStatus.pairingCode.code}</p> : null}
-        {props.connection?.runtimeStatus?.qrCode ? <pre className="qr-block">{props.connection.runtimeStatus.qrCode.matrix.join('\n')}</pre> : null}
+        {props.connection?.runtimeStatus?.qrCode ? <QrMatrixCanvas matrix={props.connection.runtimeStatus.qrCode.matrix} /> : null}
         <div className="button-row">
           <button className="secondary-button" type="button" onClick={() => void runWaAction('whatsapp.pairing.request')}>Request pairing code</button>
           <button className="danger-button" type="button" onClick={() => void runWaAction('whatsapp.session.unpair', true)}>Unpair</button>
@@ -4585,6 +4585,49 @@ function ProfileCard(props: {
       </div>
       <pre className="log-block">{profile.logs || 'No profile logs.'}</pre>
     </section>
+  );
+}
+
+function QrMatrixCanvas(props: { matrix: string[] }): ReactElement | null {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rows = useMemo(() => props.matrix.filter((row) => row.length > 0), [props.matrix]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !rows.length) return;
+    const quietZone = 4;
+    const cellSize = 8;
+    const moduleCount = rows.length + quietZone * 2;
+    canvas.width = moduleCount * cellSize;
+    canvas.height = moduleCount * cellSize;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#000000';
+    rows.forEach((row, rowIndex) => {
+      for (let columnIndex = 0; columnIndex < row.length; columnIndex += 1) {
+        if (row[columnIndex] === '1') {
+          context.fillRect(
+            (columnIndex + quietZone) * cellSize,
+            (rowIndex + quietZone) * cellSize,
+            cellSize,
+            cellSize
+          );
+        }
+      }
+    });
+  }, [rows]);
+
+  if (!rows.length) return null;
+  return (
+    <div className="qr-display">
+      <canvas ref={canvasRef} className="qr-canvas" role="img" aria-label="WhatsApp QR code" />
+      <details>
+        <summary>QR matrix text</summary>
+        <pre className="qr-block">{rows.join('\n')}</pre>
+      </details>
+    </div>
   );
 }
 
