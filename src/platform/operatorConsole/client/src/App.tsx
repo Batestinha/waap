@@ -165,7 +165,7 @@ export function App(): ReactElement {
   }, [authenticated, pageId]);
 
   const pages = useMemo(() => allPages(manifest), [manifest]);
-  const page = pages.find((candidate) => candidate.id === pageId) ?? pages[0] ?? null;
+  const page = pageForRoute(pages, pageId);
   const actions = page && manifest ? actionsForPage(manifest, page) : [];
 
   const handleLogout = async () => {
@@ -226,6 +226,7 @@ export function App(): ReactElement {
 
         <PageView
           page={page}
+          routePageId={pageId}
           actions={actions}
           refreshKey={refreshKey}
           onAuthLost={() => setAuthenticated(false)}
@@ -343,6 +344,7 @@ function Navigation(props: { pages: OperatorConsolePageDescriptor[]; activePageI
 
 function PageView(props: {
   page: OperatorConsolePageDescriptor | null;
+  routePageId: string;
   actions: OperatorConsoleActionDescriptor[];
   refreshKey: number;
   onAuthLost: () => void;
@@ -373,7 +375,16 @@ function PageView(props: {
       return <GroupsScopesPage refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onToast={props.onToast} actions={props.actions} />;
     case 'pluginCatalog':
     case 'pluginManagement':
-      return <PluginStorePage mode={props.page.renderer} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onToast={props.onToast} actions={props.actions} />;
+      return (
+        <PluginStorePage
+          mode={props.page.renderer}
+          selectedPluginId={props.page.renderer === 'pluginManagement' ? pluginManagementRoutePluginId(props.routePageId) : ''}
+          refreshKey={props.refreshKey}
+          onAuthLost={props.onAuthLost}
+          onToast={props.onToast}
+          actions={props.actions}
+        />
+      );
     case 'permissions':
       return <PermissionsPage page={props.page} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onToast={props.onToast} actions={props.actions} />;
     case 'auditOps':
@@ -1953,7 +1964,7 @@ function ScopeCardSection(props: { title: string; rows: unknown[] }): ReactEleme
   );
 }
 
-function PluginStorePage(props: ActionPageProps & { mode: 'pluginCatalog' | 'pluginManagement' }): ReactElement {
+function PluginStorePage(props: ActionPageProps & { mode: 'pluginCatalog' | 'pluginManagement'; selectedPluginId?: string | undefined }): ReactElement {
   const store = usePageData<JsonObject>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
   const scopes = usePageData<unknown[]>('/api/v1/scopes', props.refreshKey, props.onAuthLost);
   return (
@@ -1968,6 +1979,7 @@ function PluginStorePage(props: ActionPageProps & { mode: 'pluginCatalog' | 'plu
                 <PluginManagementSurface
                   data={data}
                   scopes={scopeRows}
+                  selectedPluginId={props.selectedPluginId ?? ''}
                   refreshKey={props.refreshKey}
                   onChanged={() => {
                     store.reload();
@@ -2207,6 +2219,7 @@ function PluginSideloadPanel(props: {
 function PluginManagementSurface(props: {
   data: JsonObject;
   scopes: unknown[];
+  selectedPluginId: string;
   refreshKey: number;
   onChanged: () => void;
   onAuthLost: () => void;
@@ -2218,7 +2231,7 @@ function PluginManagementSurface(props: {
   const installedPlugins = pluginRows.filter((plugin) => plugin.installed === true || installedIds.has(String(plugin.pluginId || '')));
   const selectablePlugins = installedPlugins.length ? installedPlugins : pluginRows;
   const scopeRows = props.scopes.map(asRecord);
-  const [pluginId, setPluginId] = useState('');
+  const [pluginId, setPluginId] = useState(props.selectedPluginId);
   const [scopeId, setScopeId] = useState('');
   const selectedPlugin = selectablePlugins.find((plugin) => plugin.pluginId === pluginId) ?? selectablePlugins[0] ?? null;
   const selectedScope = scopeRows.find((scope) => scope.id === scopeId) ?? scopeRows[0] ?? null;
@@ -2231,16 +2244,32 @@ function PluginManagementSurface(props: {
     props.refreshKey,
     props.onAuthLost
   );
+  const detail = useOptionalPageData<JsonObject>(
+    effectivePluginId ? `/api/v1/plugin-store/${encodeURIComponent(effectivePluginId)}` : null,
+    props.refreshKey,
+    props.onAuthLost
+  );
   const handleChanged = () => {
     props.onChanged();
     controls.reload();
+    detail.reload();
+  };
+  const selectPlugin = (nextPluginId: string) => {
+    setPluginId(nextPluginId);
+    if (nextPluginId) {
+      history.replaceState({}, '', `#${pluginManagementPageId(nextPluginId)}`);
+    }
   };
 
   useEffect(() => {
+    if (props.selectedPluginId && props.selectedPluginId !== pluginId) {
+      setPluginId(props.selectedPluginId);
+      return;
+    }
     if (!pluginId && selectablePlugins[0]?.pluginId) {
       setPluginId(String(selectablePlugins[0].pluginId));
     }
-  }, [pluginId, selectablePlugins]);
+  }, [pluginId, props.selectedPluginId, selectablePlugins]);
 
   useEffect(() => {
     if (!scopeId && scopeRows[0]?.id) {
@@ -2254,7 +2283,7 @@ function PluginManagementSurface(props: {
         <div className="form-grid">
           <label>
             Plugin
-            <select value={effectivePluginId} onChange={(event) => setPluginId(event.target.value)}>
+            <select value={effectivePluginId} onChange={(event) => selectPlugin(event.target.value)}>
               {selectablePlugins.map((plugin) => (
                 <option key={String(plugin.pluginId)} value={String(plugin.pluginId)}>{pluginDisplayName(plugin)}</option>
               ))}
@@ -2270,11 +2299,14 @@ function PluginManagementSurface(props: {
           </label>
         </div>
         <DataTable rows={installations} actions={(row) => (
-          <PluginQuickActions row={row} onChanged={props.onChanged} onToast={props.onToast} />
+          <PluginManagementRowActions row={row} onChanged={props.onChanged} onToast={props.onToast} />
         )} />
       </Panel>
       {selectedPlugin ? (
-        <PluginPackagePanel plugin={selectedPlugin} onChanged={handleChanged} onToast={props.onToast} />
+        <>
+          <PluginPackagePanel plugin={selectedPlugin} onChanged={handleChanged} onToast={props.onToast} />
+          <PluginDetailPanels plugin={selectedPlugin} detail={detail} />
+        </>
       ) : (
         <EmptyState title="No plugins" description="No plugins are available to manage." />
       )}
@@ -2347,6 +2379,129 @@ function PluginCatalogControlsPanel(props: {
       onChanged={props.onChanged}
       onToast={props.onToast}
     />
+  );
+}
+
+function PluginManagementRowActions(props: {
+  row: unknown;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement | null {
+  const pluginId = stringFrom(props.row, ['pluginId', 'id', 'name']);
+  if (!pluginId) return null;
+  const run = async (path: string, bodyJson: unknown, dangerous = false) => {
+    if (dangerous && !window.confirm(`Apply plugin action to ${pluginId}?`)) return;
+    try {
+      await api(path, { method: 'POST', bodyJson });
+      props.onToast('ok', 'Plugin action completed.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  return (
+    <div className="row-actions">
+      <a className="icon-button" href={`#${pluginManagementPageId(pluginId)}`} target="_blank" rel="noreferrer" title="Open plugin detail" aria-label="Open plugin detail">
+        <ExternalLink size={15} aria-hidden />
+      </a>
+      <button className="icon-button" type="button" title="Install" aria-label="Install plugin" onClick={() => void run('/api/v1/plugins/install', { pluginId })}><Download size={15} aria-hidden /></button>
+      <button className="icon-button" type="button" title="Verify" aria-label="Verify plugin" onClick={() => void run('/api/v1/plugins/verify', { pluginId })}><CheckCircle2 size={15} aria-hidden /></button>
+      <button className="icon-button danger" type="button" title="Remove" aria-label="Remove plugin" onClick={() => void run('/api/v1/plugins/remove', { pluginId, force: false, purgeData: false }, true)}><Trash2 size={15} aria-hidden /></button>
+    </div>
+  );
+}
+
+function PluginDetailPanels(props: {
+  plugin: JsonObject;
+  detail: AsyncState<JsonObject>;
+}): ReactElement {
+  return (
+    <PageFrame state={props.detail}>
+      {(detail) => {
+        const plugin = { ...asRecord(detail.plugin), ...props.plugin };
+        const safety = asRecord(detail.safetyReview);
+        const skipped = asArray(detail.skippedRuntimePlugins);
+        const enabledScopes = asArray(detail.enabledScopes).map(String).filter(Boolean);
+        return (
+          <div className="content-grid">
+            <Panel title="Safety">
+              <KeyValueTable value={{
+                pluginId: plugin.pluginId,
+                source: plugin.sourceSummary || plugin.installedSourceKind || '',
+                trustLevel: safety.trustLevel || plugin.installedTrustLevel || plugin.trust || '',
+                hasChecksum: safety.hasChecksum ?? plugin.hasChecksum,
+                hasSignature: safety.hasSignature ?? plugin.hasSignature,
+                compatible: plugin.compatible
+              }} />
+              <section className="plugin-detail-section">
+                <h3>Dangerous Actions</h3>
+                <PillList values={stringList(safety.dangerousActions ?? plugin.dangerousActions)} empty="No dangerous actions reported." />
+              </section>
+              <section className="plugin-detail-section">
+                <h3>Required Permissions</h3>
+                <PillList values={stringList(safety.requiredPermissions ?? plugin.requiredPermissions)} empty="No required permissions reported." />
+              </section>
+              <section className="plugin-detail-section">
+                <h3>Required Capabilities</h3>
+                <PillList values={stringList(safety.requiredBotCapabilities ?? plugin.requiredBotCapabilities)} empty="No required capabilities reported." />
+              </section>
+              {asArray(detail.registryVersions).length ? (
+                <section className="plugin-detail-section">
+                  <h3>Registry Versions</h3>
+                  <DataTable rows={asArray(detail.registryVersions)} />
+                </section>
+              ) : null}
+              {Object.keys(safety).length ? (
+                <section className="plugin-detail-section">
+                  <h3>Safety Review</h3>
+                  <JsonBlock value={safety} />
+                </section>
+              ) : null}
+            </Panel>
+            <Panel title="Health">
+              <div className="status-row">
+                <StatusPill tone={plugin.installed ? 'ok' : 'warn'}>{plugin.installed ? 'Installed' : 'Not installed'}</StatusPill>
+                <StatusPill tone={plugin.lastVerifiedAt ? 'ok' : 'warn'}>{plugin.lastVerifiedAt ? `Verified ${String(plugin.lastVerifiedAt)}` : 'Not recently verified'}</StatusPill>
+                <StatusPill tone={skipped.length ? 'warn' : 'ok'}>{skipped.length ? 'Runtime skipped' : 'Runtime load not skipped'}</StatusPill>
+              </div>
+              <KeyValueTable value={{
+                installedVersion: plugin.installedVersion || '',
+                latestVersion: plugin.latestCompatibleVersion || plugin.latestVersion || '',
+                enabledScopes: enabledScopes.length,
+                generatedAt: detail.generatedAt,
+                coreApiVersion: detail.coreApiVersion
+              }} />
+              <section className="plugin-detail-section">
+                <h3>Enabled Scopes</h3>
+                <PillList values={enabledScopes} empty="No enabled scopes reported." />
+              </section>
+              <section className="plugin-detail-section">
+                <h3>Runtime Skip Reasons</h3>
+                <DataTable rows={skipped} />
+              </section>
+              {asArray(detail.dependencyStatus).length ? (
+                <section className="plugin-detail-section">
+                  <h3>Dependencies</h3>
+                  <DataTable rows={asArray(detail.dependencyStatus)} />
+                </section>
+              ) : null}
+              {asArray(detail.databases).length ? (
+                <section className="plugin-detail-section">
+                  <h3>Databases</h3>
+                  <DataTable rows={asArray(detail.databases)} />
+                </section>
+              ) : null}
+              {Object.keys(asRecord(detail.packageManifest)).length ? (
+                <details className="plugin-detail-section">
+                  <summary>Package Manifest</summary>
+                  <JsonBlock value={detail.packageManifest} />
+                </details>
+              ) : null}
+            </Panel>
+          </div>
+        );
+      }}
+    </PageFrame>
   );
 }
 
@@ -3571,6 +3726,49 @@ function usePageData<T>(path: string, refreshKey: number, onAuthLost: () => void
   };
 }
 
+function useOptionalPageData<T>(path: string | null, refreshKey: number, onAuthLost: () => void): AsyncState<T> {
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(Boolean(path));
+  const [error, setError] = useState('');
+  const [localRefresh, setLocalRefresh] = useState(0);
+
+  useEffect(() => {
+    if (!path) {
+      setData(null);
+      setLoading(false);
+      setError('');
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    void api<T>(path)
+      .then((payload) => {
+        if (!cancelled) setData(payload);
+      })
+      .catch((error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          onAuthLost();
+          return;
+        }
+        if (!cancelled) setError(errorMessage(error));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, refreshKey, localRefresh, onAuthLost]);
+
+  return {
+    data,
+    loading,
+    error,
+    reload: () => setLocalRefresh((value) => value + 1)
+  };
+}
+
 function PageFrame<T>(props: { state: AsyncState<T>; children: (data: T) => ReactNode }): ReactElement {
   if (props.state.loading && props.state.data === null) {
     return <LoadingPanel />;
@@ -4406,6 +4604,10 @@ function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+function stringList(value: unknown): string[] {
+  return asArray(value).map(String).filter(Boolean);
+}
+
 function stringFrom(row: unknown, keys: string[]): string {
   const record = asRecord(row);
   for (const key of keys) {
@@ -5164,6 +5366,13 @@ function allPages(manifest: OperatorConsoleManifest | null): OperatorConsolePage
     .sort((left, right) => left.order - right.order || left.title.localeCompare(right.title));
 }
 
+function pageForRoute(pages: OperatorConsolePageDescriptor[], routePageId: string): OperatorConsolePageDescriptor | null {
+  return pages.find((candidate) => candidate.id === routePageId)
+    ?? (pluginManagementRoutePluginId(routePageId) ? pages.find((candidate) => candidate.id === 'plugin-management') : null)
+    ?? pages[0]
+    ?? null;
+}
+
 function actionsForPage(manifest: OperatorConsoleManifest, page: OperatorConsolePageDescriptor): OperatorConsoleActionDescriptor[] {
   return manifest.modules.find((module) => module.pages.some((candidate) => candidate.id === page.id))?.actions ?? [];
 }
@@ -5183,6 +5392,20 @@ function groupNavPages(pages: OperatorConsolePageDescriptor[]): Array<{ id: stri
 
 function currentHashPage(): string {
   return location.hash.replace(/^#/, '') || 'overview';
+}
+
+function pluginManagementPageId(pluginId: string): string {
+  return `plugin-management:${encodeURIComponent(pluginId)}`;
+}
+
+function pluginManagementRoutePluginId(pageId: string): string {
+  if (!pageId.startsWith('plugin-management:')) return '';
+  const encoded = pageId.replace(/^plugin-management:/, '');
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return encoded;
+  }
 }
 
 function safeNextPath(value: string | null): string {

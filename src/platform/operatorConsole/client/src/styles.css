@@ -668,6 +668,7 @@ td {
 .plugin-action-stack,
 .plugin-registry-list,
 .plugin-registry-row,
+.plugin-detail-section,
 .events-settings-surface,
 .events-profile-list,
 .events-profile,
@@ -694,6 +695,17 @@ td {
   display: grid;
   gap: 2px;
   min-width: 0;
+}
+
+.plugin-detail-section {
+  margin-top: 14px;
+}
+
+.plugin-detail-section h3,
+.plugin-detail-section summary {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+  font-weight: 800;
 }
 
 .events-calendar-tools,
