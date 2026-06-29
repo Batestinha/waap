@@ -1,20 +1,23 @@
 import type { ReactElement } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { App, Button, Card, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Switch, Tabs } from 'antd';
 import { Play, RefreshCw, Square, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
+import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
+import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { ResourceTable } from '../../components/ResourceTable';
 import { StatusTag } from '../../components/StatusTag';
-import { asRecord, stringValue } from '../../components/value';
+import { asArray, asRecord, stringValue } from '../../components/value';
 import type { BotProfileState, LauncherState, WhatsappConnectionState } from '../../types';
 import { api, errorMessage } from '../../api/client';
 
 export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const state = usePageData<LauncherState>('/api/v1/profiles', props.refreshKey, props.onAuthLost);
   const [selectedEnvFile, setSelectedEnvFile] = useState('');
+  const actions = useOperatorActionRunner(state.reload);
 
   return (
     <AsyncBoundary state={state}>
@@ -24,6 +27,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
           <div className="page-grid two-column">
             <Space direction="vertical" size="large" className="full-width">
               <CreateProfileCard onCreated={state.reload} />
+              <AccountManager profiles={data.profiles} onChanged={state.reload} />
               <Card title="Accounts & Profiles">
                 <ResourceTable
                   rows={data.profiles}
@@ -43,11 +47,67 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
               onChanged={state.reload}
               refreshKey={props.refreshKey}
               onAuthLost={props.onAuthLost}
+              runAction={actions.runAction}
             />
+            <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
           </div>
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+function AccountManager(props: { profiles: BotProfileState[]; onChanged: () => void }): ReactElement {
+  const accounts = botAccountGroups(props.profiles);
+  return (
+    <Card title="WhatsApp Accounts">
+      <Space direction="vertical" size="middle" className="full-width">
+        {accounts.map((account) => (
+          <Card size="small" key={account.botAccountId} title={account.botAccountDisplayName ?? account.botAccountId}>
+            <ResourceTable
+              rows={account.profiles}
+              preferredColumns={['botProfileDisplayName', 'botProfileId', 'envFile', 'appPort']}
+              actions={(row) => <ProfileAccountAssignment profile={row as BotProfileState} accounts={accounts} onChanged={props.onChanged} />}
+            />
+          </Card>
+        ))}
+        {!accounts.length ? <span>No accounts configured.</span> : null}
+      </Space>
+    </Card>
+  );
+}
+
+function ProfileAccountAssignment(props: { profile: BotProfileState; accounts: Array<{ botAccountId: string; botAccountDisplayName: string | null }>; onChanged: () => void }): ReactElement {
+  const { message } = App.useApp();
+  const [accountId, setAccountId] = useState(props.profile.botAccountId);
+  useEffect(() => setAccountId(props.profile.botAccountId), [props.profile.botAccountId]);
+  const save = async (nextAccountId: string) => {
+    const account = props.accounts.find((candidate) => candidate.botAccountId === nextAccountId);
+    try {
+      await api(`/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/account`, {
+        method: 'PATCH',
+        bodyJson: {
+          botAccountId: nextAccountId,
+          botAccountDisplayName: account?.botAccountDisplayName ?? null
+        }
+      });
+      message.success('Profile account assignment saved.');
+      props.onChanged();
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+  };
+  return (
+    <Select
+      size="small"
+      value={accountId}
+      style={{ minWidth: 180 }}
+      options={props.accounts.map((account) => ({ value: account.botAccountId, label: account.botAccountDisplayName ?? account.botAccountId }))}
+      onChange={(value) => {
+        setAccountId(value);
+        void save(value);
+      }}
+    />
   );
 }
 
@@ -100,6 +160,7 @@ function ProfileDrawer(props: {
   onChanged: () => void;
   refreshKey: number;
   onAuthLost: () => void;
+  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
 }): ReactElement | null {
   const { message } = App.useApp();
   const profile = props.profile;
@@ -157,18 +218,41 @@ function ProfileDrawer(props: {
             )
           },
           {
+            key: 'identity',
+            label: 'Names & Account',
+            children: <ProfileIdentityForm profile={profile} onChanged={props.onChanged} />
+          },
+          {
             key: 'linking',
             label: 'WhatsApp Linking',
             children: (
               <AsyncBoundary state={connection}>
                 {(data) => (
                   <Space direction="vertical" size="large" className="full-width">
+                    <Space wrap>
+                      <Button onClick={() => void props.runAction({
+                        actionId: 'whatsapp.pairing.request',
+                        body: { envFile: profile.envFile },
+                        successMessage: 'Pairing code requested.',
+                        onSuccess: connection.reload
+                      })}>Request pairing code</Button>
+                      <Button danger onClick={() => void props.runAction({
+                        actionId: 'whatsapp.session.unpair',
+                        body: { envFile: profile.envFile },
+                        confirm: true,
+                        confirmTitle: 'Unpair WhatsApp',
+                        confirmContent: `Unpair WhatsApp session for ${profile.envFile}?`,
+                        successMessage: 'WhatsApp session unpaired.',
+                        onSuccess: connection.reload
+                      })}>Unpair</Button>
+                    </Space>
                     <Descriptions bordered size="small" column={1}>
                       <Descriptions.Item label="State"><StatusTag value={data.runtimeStatus?.state ?? 'unknown'} /></Descriptions.Item>
                       <Descriptions.Item label="Ready"><StatusTag value={data.runtimeStatus?.whatsappReady ? 'ready' : 'not ready'} /></Descriptions.Item>
                       <Descriptions.Item label="Bot WID">{data.runtimeStatus?.botWid ?? 'Unset'}</Descriptions.Item>
                       <Descriptions.Item label="Pairing code">{data.runtimeStatus?.pairingCode?.code ?? 'Unset'}</Descriptions.Item>
                     </Descriptions>
+                    {data.runtimeStatus?.qrCode?.matrix?.length ? <QrMatrixCanvas matrix={data.runtimeStatus.qrCode.matrix} /> : null}
                     {data.runtimeStatus?.qrCode?.matrix?.length ? <pre className="qr-matrix">{data.runtimeStatus.qrCode.matrix.join('\n')}</pre> : null}
                     {data.runtimeStatusError ? <JsonDeveloperPanel title="Runtime Error" value={data.runtimeStatusError} defaultOpen /> : null}
                   </Space>
@@ -190,6 +274,75 @@ function ProfileDrawer(props: {
       />
     </Drawer>
   );
+}
+
+function ProfileIdentityForm(props: { profile: BotProfileState; onChanged: () => void }): ReactElement {
+  const { message } = App.useApp();
+  return (
+    <Form
+      layout="vertical"
+      initialValues={{
+        botAccountDisplayName: props.profile.botAccountDisplayName ?? '',
+        botProfileDisplayName: props.profile.botProfileDisplayName ?? '',
+        botAccountId: props.profile.botAccountId
+      }}
+      onFinish={async (values) => {
+        try {
+          await api(`/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/names`, {
+            method: 'PATCH',
+            bodyJson: {
+              botAccountDisplayName: values.botAccountDisplayName || null,
+              botProfileDisplayName: values.botProfileDisplayName || null
+            }
+          });
+          if (values.botAccountId && values.botAccountId !== props.profile.botAccountId) {
+            await api(`/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/account`, {
+              method: 'PATCH',
+              bodyJson: {
+                botAccountId: values.botAccountId,
+                botAccountDisplayName: values.botAccountDisplayName || null
+              }
+            });
+          }
+          message.success('Profile identity saved.');
+          props.onChanged();
+        } catch (error) {
+          message.error(errorMessage(error));
+        }
+      }}
+    >
+      <Form.Item name="botAccountDisplayName" label="Bot account display name"><Input /></Form.Item>
+      <Form.Item name="botProfileDisplayName" label="Bot profile display name"><Input /></Form.Item>
+      <Form.Item name="botAccountId" label="Bot account ID"><Input /></Form.Item>
+      <Button type="primary" htmlType="submit">Save identity</Button>
+    </Form>
+  );
+}
+
+function QrMatrixCanvas(props: { matrix: string[] }): ReactElement | null {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !props.matrix.length) return;
+    const moduleCount = props.matrix.length;
+    const cellSize = Math.max(3, Math.floor(220 / moduleCount));
+    canvas.width = moduleCount * cellSize;
+    canvas.height = moduleCount * cellSize;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#000000';
+    props.matrix.forEach((row, y) => {
+      [...row].forEach((cell, x) => {
+        if (cell !== ' ' && cell !== '0') {
+          context.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
+        }
+      });
+    });
+  }, [props.matrix]);
+  if (!props.matrix.length) return null;
+  return <canvas ref={canvasRef} className="qr-canvas" aria-label="WhatsApp QR code" />;
 }
 
 function ProfileSettingsForm(props: { profile: BotProfileState; onChanged: () => void }): ReactElement {
@@ -215,4 +368,16 @@ function ProfileSettingsForm(props: { profile: BotProfileState; onChanged: () =>
       <Form.Item name="waPairingCodeShowNotification" label="Show pairing notification" valuePropName="checked"><Switch /></Form.Item>
     </Form>
   );
+}
+
+function botAccountGroups(profiles: BotProfileState[]): Array<{ botAccountId: string; botAccountDisplayName: string | null; profiles: BotProfileState[] }> {
+  const groups = new Map<string, { botAccountId: string; botAccountDisplayName: string | null; profiles: BotProfileState[] }>();
+  for (const profile of profiles) {
+    const id = profile.botAccountId || profile.envFile;
+    const group = groups.get(id) ?? { botAccountId: id, botAccountDisplayName: profile.botAccountDisplayName, profiles: [] };
+    group.botAccountDisplayName = group.botAccountDisplayName ?? profile.botAccountDisplayName;
+    group.profiles.push(profile);
+    groups.set(id, group);
+  }
+  return [...groups.values()];
 }

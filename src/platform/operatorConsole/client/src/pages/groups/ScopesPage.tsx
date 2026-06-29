@@ -1,28 +1,57 @@
 import type { ReactElement } from 'react';
-import { Card, Col, Drawer, Row, Space, Tree } from 'antd';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, Select, Space, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
+import { Save, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
+import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
+import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { ResourceTable } from '../../components/ResourceTable';
-import { asArray, asRecord, stringValue } from '../../components/value';
+import { StatusTag } from '../../components/StatusTag';
+import { api, errorMessage, runOperatorAction } from '../../api/client';
+import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
+
+const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
   const scopes = usePageData<unknown[]>('/api/v1/scopes', props.refreshKey, props.onAuthLost);
   const tree = usePageData<Record<string, unknown>>('/api/v1/scopes/tree', props.refreshKey, props.onAuthLost);
+  const pluginStore = usePageData<JsonRecord>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
+  const language = usePageData<JsonRecord>('/api/v1/language-packs/control-panel', props.refreshKey, props.onAuthLost);
+  const archivePolicy = usePageData<JsonRecord>('/api/v1/chat/archive-policy', props.refreshKey, props.onAuthLost);
+  const permissions = usePageData<JsonRecord>('/api/v1/permissions', props.refreshKey, props.onAuthLost);
   const [selected, setSelected] = useState<unknown | null>(null);
+  const reloadAll = () => {
+    scopes.reload();
+    tree.reload();
+    pluginStore.reload();
+    language.reload();
+    archivePolicy.reload();
+    permissions.reload();
+  };
+  const actions = useOperatorActionRunner(reloadAll);
+  const scopeRows = asArray(scopes.data).map(asRecord);
+  const selectedScope = asRecord(selected);
+  const roles = roleNames(permissions.data ?? {});
+
   return (
-    <Row gutter={[16, 16]}>
-      <Col xs={24} xl={8}>
-        <Card title="Scope Tree">
-          <AsyncBoundary state={tree}>
-            {(data) => <Tree treeData={asArray(data.roots).map(scopeNode)} defaultExpandAll />}
-          </AsyncBoundary>
-        </Card>
-      </Col>
-      <Col xs={24} xl={16}>
+    <>
+      <Space direction="vertical" size="large" className="full-width">
+        <div className="page-grid two-column">
+          <CreateScopeCard runAction={actions.runAction} />
+          <DeleteScopeCard scopes={scopeRows} runAction={actions.runAction} />
+        </div>
+        <div className="page-grid two-column">
+          <Card title="Scope Tree">
+            <AsyncBoundary state={tree}>{(data) => <Tree treeData={asArray(data.roots).map(scopeNode)} defaultExpandAll />}</AsyncBoundary>
+          </Card>
+          <Card title="Archive Policy Snapshot">
+            <JsonDeveloperPanel value={archivePolicy.data ?? {}} />
+          </Card>
+        </div>
         <Card title="Scopes">
           <AsyncBoundary state={scopes}>
             {(data) => (
@@ -34,21 +63,316 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
             )}
           </AsyncBoundary>
         </Card>
-      </Col>
-      <Drawer title={String(asRecord(selected).name ?? asRecord(selected).id ?? 'Scope')} open={selected !== null} onClose={() => setSelected(null)} width={720}>
-        <Space direction="vertical" className="full-width">
-          <JsonDeveloperPanel value={selected} defaultOpen />
-        </Space>
+      </Space>
+      <Drawer title={scopeLabel(selectedScope)} open={selected !== null} onClose={() => setSelected(null)} width={980}>
+        <ScopeDetail
+          scope={selectedScope}
+          pluginStore={pluginStore.data ?? {}}
+          languageData={language.data ?? {}}
+          archivePolicy={asRecord((archivePolicy.data ?? {}).policy ?? archivePolicy.data)}
+          roles={roles}
+          runAction={actions.runAction}
+          onChanged={reloadAll}
+        />
       </Drawer>
-    </Row>
+      <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
+    </>
+  );
+}
+
+function CreateScopeCard(props: { runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+  const [form] = Form.useForm();
+  return (
+    <Card title="Create Scope">
+      <Form layout="vertical" form={form} initialValues={{ kind: 'SINGLE_GROUP' }} onFinish={(values) => void props.runAction({ actionId: 'group.newScope', body: values, successMessage: 'Scope created.', onSuccess: () => form.resetFields() })}>
+        <Form.Item name="kind" label="Kind" rules={[{ required: true }]}><Select options={SCOPE_KINDS.map((value) => ({ value, label: value }))} /></Form.Item>
+        <Form.Item name="name" label="Name" rules={[{ required: true }]}><Input /></Form.Item>
+        <Button type="primary" htmlType="submit">Create scope</Button>
+      </Form>
+    </Card>
+  );
+}
+
+function DeleteScopeCard(props: { scopes: JsonRecord[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+  const [form] = Form.useForm();
+  const deletable = props.scopes.filter((scope) => stringValue(scope.kind) !== 'GLOBAL');
+  useEffect(() => {
+    if (deletable[0]?.id && !form.getFieldValue('scopeId')) {
+      form.setFieldValue('scopeId', stringValue(deletable[0].id));
+    }
+  }, [deletable, form]);
+  return (
+    <Card title="Delete Scope">
+      <Form layout="vertical" form={form} onFinish={(values) => void props.runAction({
+        actionId: 'scope.delete',
+        body: values,
+        confirm: true,
+        confirmTitle: 'Delete scope',
+        confirmContent: `Delete ${values.scopeId}?`,
+        successMessage: 'Scope deleted.'
+      })}>
+        <Form.Item name="scopeId" label="Scope" rules={[{ required: true }]}><Select options={deletable.map((scope) => ({ value: stringValue(scope.id), label: scopeLabel(scope) }))} /></Form.Item>
+        <div className="checkbox-grid">
+          <Form.Item name="detachGroups" valuePropName="checked"><Checkbox>Detach groups</Checkbox></Form.Item>
+          <Form.Item name="deleteChildren" valuePropName="checked"><Checkbox>Delete children</Checkbox></Form.Item>
+          <Form.Item name="clearPluginConfig" valuePropName="checked"><Checkbox>Clear plugin config</Checkbox></Form.Item>
+          <Form.Item name="clearPermissions" valuePropName="checked"><Checkbox>Clear permissions</Checkbox></Form.Item>
+          <Form.Item name="clearRuntimeData" valuePropName="checked"><Checkbox>Clear runtime data</Checkbox></Form.Item>
+        </div>
+        <Button danger htmlType="submit" icon={<Trash2 size={16} />}>Delete Scope</Button>
+      </Form>
+    </Card>
+  );
+}
+
+function ScopeDetail(props: {
+  scope: JsonRecord;
+  pluginStore: JsonRecord;
+  languageData: JsonRecord;
+  archivePolicy: JsonRecord;
+  roles: string[];
+  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
+  onChanged: () => void;
+}): ReactElement {
+  return (
+    <Space direction="vertical" size="large" className="full-width">
+      <Card title="Summary">
+        <Space wrap>
+          <StatusTag value={props.scope.kind} />
+          <Typography.Text>{stringValue(props.scope.id)}</Typography.Text>
+          <Typography.Text type="secondary">{asArray(props.scope.groups).length} groups</Typography.Text>
+          <Typography.Text type="secondary">{asArray(props.scope.pluginInstances).length} plugin instances</Typography.Text>
+        </Space>
+      </Card>
+      <ScopePluginPanel scope={props.scope} pluginStore={props.pluginStore} runAction={props.runAction} onChanged={props.onChanged} />
+      <ScopeRolesPanel scope={props.scope} roles={props.roles} runAction={props.runAction} />
+      <ScopeLanguagePanel scope={props.scope} languageData={props.languageData} runAction={props.runAction} />
+      <ScopeArchivePanel scope={props.scope} policy={props.archivePolicy} onChanged={props.onChanged} />
+      <Card title="Raw Scope"><JsonDeveloperPanel value={props.scope} /></Card>
+    </Space>
+  );
+}
+
+function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; onChanged: () => void }): ReactElement {
+  const pluginRows = installedPlugins(props.pluginStore);
+  const instances = asArray(props.scope.pluginInstances).map(asRecord);
+  const scopeId = stringValue(props.scope.id);
+  return (
+    <Card title="Plugins">
+      <Space direction="vertical" size="middle" className="full-width">
+        {pluginRows.map((plugin, index) => {
+          const pluginId = stringValue(plugin.pluginId);
+          const instance = instances.find((candidate) => stringValue(candidate.pluginId) === pluginId);
+          const enabled = instance?.enabled === true;
+          return (
+            <Card size="small" key={pluginId || index} title={stringValue(plugin.name ?? pluginId, 'Plugin')} extra={<StatusTag value={enabled ? 'enabled' : 'disabled'} />}>
+              <Space direction="vertical" className="full-width">
+                <Space wrap>
+                  <Button disabled={enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.enable', body: { pluginId, scopeId }, successMessage: 'Plugin enabled for scope.' })}>Enable</Button>
+                  <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
+                </Space>
+                {instance ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} config={instance.configJson} onChanged={props.onChanged} /> : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
+                <ResourceTable rows={pluginQuotaRows(props.scope, pluginId)} preferredColumns={['provider', 'periodKind', 'periodKey', 'identity', 'requestCount', 'count']} />
+              </Space>
+            </Card>
+          );
+        })}
+        {!pluginRows.length ? <Typography.Text type="secondary">No downloaded plugins are available.</Typography.Text> : null}
+      </Space>
+    </Card>
+  );
+}
+
+function PluginConfigEditor(props: { pluginId: string; scopeId: string; config: unknown; onChanged: () => void }): ReactElement {
+  const { message } = App.useApp();
+  const [draft, setDraft] = useState(JSON.stringify(props.config ?? {}, null, 2));
+  useEffect(() => setDraft(JSON.stringify(props.config ?? {}, null, 2)), [props.config]);
+  const save = async () => {
+    try {
+      const config = draft.trim() ? JSON.parse(draft) : {};
+      await api('/api/v1/plugins/scopes/config', { method: 'POST', bodyJson: { pluginId: props.pluginId, scopeId: props.scopeId, config } });
+      message.success('Scope plugin config saved.');
+      props.onChanged();
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+  };
+  return (
+    <Space direction="vertical" className="full-width">
+      <Input.TextArea rows={5} value={draft} onChange={(event) => setDraft(event.target.value)} />
+      <Button icon={<Save size={15} />} onClick={() => void save()}>Save config</Button>
+    </Space>
+  );
+}
+
+function ScopeRolesPanel(props: { scope: JsonRecord; roles: string[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+  const scopeId = stringValue(props.scope.id);
+  const assignments = asArray(props.scope.roleAssignments).map(asRecord);
+  return (
+    <Card title="Roles">
+      <Space direction="vertical" className="full-width">
+        {assignments.map((assignment, index) => {
+          const identity = asRecord(assignment.identity);
+          const targetWid = stringValue(identity.wid ?? assignment.principalWid ?? assignment.targetWid);
+          const currentRole = stringValue(assignment.roleName);
+          const choices = uniqueStrings([currentRole, ...props.roles].filter(Boolean));
+          return (
+            <Space key={rowKey(assignment, index)} wrap>
+              <Typography.Text>{stringValue(identity.displayName ?? assignment.principalDisplayName ?? targetWid, 'Unknown identity')}</Typography.Text>
+              <Typography.Text code>{targetWid}</Typography.Text>
+              <Select
+                disabled={!targetWid || !scopeId}
+                value={currentRole || 'none'}
+                style={{ minWidth: 180 }}
+                options={[{ value: 'none', label: 'none' }, ...choices.map((role) => ({ value: role, label: role }))]}
+                onChange={(nextRole) => void saveScopeRole({ runAction: props.runAction, targetWid, scopeId, currentRole, nextRole })}
+              />
+            </Space>
+          );
+        })}
+        {!assignments.length ? <Typography.Text type="secondary">No role assignments.</Typography.Text> : null}
+      </Space>
+    </Card>
+  );
+}
+
+async function saveScopeRole(input: { runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; targetWid: string; scopeId: string; currentRole: string; nextRole: string }): Promise<void> {
+  if (input.currentRole) {
+    await input.runAction({ actionId: 'permission.revoke', body: { targetWid: input.targetWid, scopeId: input.scopeId, roleName: input.currentRole }, confirm: true, successMessage: 'Previous scope role revoked.' });
+  }
+  if (input.nextRole !== 'none') {
+    await input.runAction({ actionId: 'permission.grant', body: { targetWid: input.targetWid, scopeId: input.scopeId, roleName: input.nextRole }, confirm: true, successMessage: 'Scope role granted.' });
+  }
+}
+
+function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+  const scopeId = stringValue(props.scope.id);
+  const choices = languageChoices(props.languageData);
+  const currentLocale = scopeCurrentLocale(props.scope, props.languageData);
+  const sourcePacks = asArray(props.languageData.sourcePacks).map(asRecord);
+  return (
+    <Card title="Language">
+      <Space direction="vertical" className="full-width">
+        <Select
+          disabled={!scopeId || !choices.length}
+          value={currentLocale || undefined}
+          style={{ minWidth: 280 }}
+          options={choices.map((choice) => ({ value: choice.locale, label: choice.label }))}
+          onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'SCOPE', subjectId: scopeId, locale }, confirm: true, successMessage: 'Scope language saved.' })}
+        />
+        <ResourceTable
+          rows={sourcePacks}
+          preferredColumns={['displayName', 'locale', 'packId', 'version', 'valid', 'relativePath']}
+          actions={(row) => {
+            const pack = asRecord(row);
+            return (
+              <Button
+                size="small"
+                disabled={!scopeId || pack.valid === false}
+                onClick={() => void props.runAction({
+                  actionId: 'language.install',
+                  body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'SCOPE', subjectId: scopeId } },
+                  confirm: true,
+                  successMessage: 'Language pack installed for scope.'
+                })}
+              >
+                Install
+              </Button>
+            );
+          }}
+        />
+        <ResourceTable rows={[...asArray(props.scope.languagePacks), ...asArray(props.scope.localePreferences)]} />
+      </Space>
+    </Card>
+  );
+}
+
+function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; onChanged: () => void }): ReactElement {
+  const { message, modal } = App.useApp();
+  const scopeId = stringValue(props.scope.id);
+  const automatic = props.policy.archiveAllManagedGroups !== false;
+  const scopeIds = new Set(asArray(props.policy.scopeIds).map(String));
+  const included = automatic || scopeIds.has(scopeId);
+  const scopePolicy = asRecord(asRecord(props.policy.scopePolicies)[scopeId]);
+  const save = async (nextPolicy: JsonRecord) => {
+    try {
+      await api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: nextPolicy });
+      message.success('Archive policy saved.');
+      props.onChanged();
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+  };
+  const saveScopeKey = (key: string, value: unknown) => {
+    const nextPolicy = { ...props.policy, scopePolicies: { ...asRecord(props.policy.scopePolicies), [scopeId]: { ...scopePolicy, [key]: value } } };
+    if (['includeCommands', 'includeBotMessages', 'includePrivateChats'].includes(key)) {
+      modal.confirm({ title: 'Change archive capture', content: 'This changes what content is captured into the archive.', okButtonProps: { danger: true }, onOk: () => void save(nextPolicy) });
+      return;
+    }
+    void save(nextPolicy);
+  };
+  return (
+    <Card title="Chat Archive">
+      <Space direction="vertical" className="full-width">
+        <Checkbox disabled={automatic} checked={included} onChange={(event) => {
+          const nextScopeIds = new Set(scopeIds);
+          if (event.target.checked) nextScopeIds.add(scopeId);
+          else nextScopeIds.delete(scopeId);
+          void save({ ...props.policy, scopeIds: [...nextScopeIds] });
+        }}>Archive this scope</Checkbox>
+        <InputNumber min={1} max={3650} value={Number(props.policy.retentionDays || 90)} onChange={(value) => value ? void save({ ...props.policy, retentionDays: value }) : undefined} addonAfter="retention days" />
+        <Checkbox checked={Boolean(scopePolicy.includeCommands)} onChange={(event) => saveScopeKey('includeCommands', event.target.checked)}>Include commands</Checkbox>
+        <Checkbox checked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => saveScopeKey('includeBotMessages', event.target.checked)}>Include bot messages</Checkbox>
+        <Checkbox checked={Boolean(scopePolicy.includePrivateChats)} onChange={(event) => saveScopeKey('includePrivateChats', event.target.checked)}>Include private chats</Checkbox>
+      </Space>
+    </Card>
   );
 }
 
 function scopeNode(value: unknown): DataNode {
   const record = asRecord(value);
-  return {
-    key: stringValue(record.id, Math.random().toString(36)),
-    title: stringValue(record.name ?? record.id, 'Scope'),
-    children: asArray(record.children).map(scopeNode)
-  };
+  return { key: stringValue(record.id, Math.random().toString(36)), title: scopeLabel(record), children: asArray(record.children).map(scopeNode) };
+}
+
+function scopeLabel(scope: JsonRecord): string {
+  return [scope.name ?? scope.id ?? 'Scope', scope.kind, scope.id].filter(Boolean).map(String).join(' / ');
+}
+
+function installedPlugins(store: JsonRecord): JsonRecord[] {
+  const installedIds = new Set(asArray(store.installations).map((row) => stringValue(asRecord(row).pluginId)).filter(Boolean));
+  return asArray(store.plugins).map(asRecord).filter((plugin) => plugin.installed === true || installedIds.has(stringValue(plugin.pluginId)));
+}
+
+function pluginQuotaRows(scope: JsonRecord, pluginId: string): unknown[] {
+  return [...asArray(scope.pluginQuotaUsages), ...asArray(scope.quotaUsages)].filter((row) => stringValue(asRecord(row).pluginId) === pluginId || stringValue(asRecord(row).provider).includes(pluginId));
+}
+
+function roleNames(data: JsonRecord): string[] {
+  return uniqueStrings(asArray(data.roles).map((role) => stringValue(asRecord(role).name)).filter(Boolean));
+}
+
+function languageChoices(data: JsonRecord): Array<{ locale: string; label: string }> {
+  const installed = asArray(data.installedPacks).map(asRecord).map((pack) => ({ locale: stringValue(pack.locale), label: stringValue(pack.displayName ?? pack.locale) })).filter((choice) => choice.locale);
+  const sources = asArray(data.sourcePacks).map(asRecord).map((pack) => ({ locale: stringValue(pack.locale), label: `${stringValue(pack.displayName ?? pack.locale)} (source)` })).filter((choice) => choice.locale);
+  return uniqueByLocale([...installed, ...sources]);
+}
+
+function scopeCurrentLocale(scope: JsonRecord, languageData: JsonRecord): string {
+  const scopeId = stringValue(scope.id);
+  const preference = asArray(scope.localePreferences).map(asRecord).find((row) => stringValue(row.subjectId) === scopeId || stringValue(row.scopeId) === scopeId)
+    ?? asArray(languageData.preferences).map(asRecord).find((row) => stringValue(row.subjectKind) === 'SCOPE' && stringValue(row.subjectId) === scopeId);
+  return stringValue(preference?.locale ?? languageData.defaultLocale);
+}
+
+function uniqueByLocale(values: Array<{ locale: string; label: string }>): Array<{ locale: string; label: string }> {
+  const seen = new Set<string>();
+  return values.filter((value) => {
+    if (seen.has(value.locale)) return false;
+    seen.add(value.locale);
+    return true;
+  });
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.filter(Boolean))];
 }

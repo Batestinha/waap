@@ -6,6 +6,8 @@ import { pageIdForPath } from './paths';
 import { HomePage } from '../pages/home/HomePage';
 import { ResourcePage } from '../pages/runtime/ResourcePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
+import { RemoteAccessPage } from '../pages/runtime/RemoteAccessPage';
+import { LanguagePage } from '../pages/runtime/LanguagePage';
 import { ProfilesPage } from '../pages/accounts/ProfilesPage';
 import { GroupsPage } from '../pages/groups/GroupsPage';
 import { ScopesPage } from '../pages/groups/ScopesPage';
@@ -53,6 +55,12 @@ export function PageRouter(props: {
   }
   if (location.pathname === '/developer/plugin-sideload') {
     return <PluginSideloadPage {...routedProps} />;
+  }
+  if (page.id === 'platform-remote-access') {
+    return <RemoteAccessPage {...routedProps} />;
+  }
+  if (page.id === 'platform-language') {
+    return <LanguagePage {...routedProps} />;
   }
 
   switch (page.renderer) {
