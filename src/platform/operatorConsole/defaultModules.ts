@@ -100,11 +100,18 @@ const NAV_GROUPS = {
 export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
   return [
     overviewModule(),
+    databaseModule(),
     platformSettingsModule(),
+    containerRuntimeModule(),
+    runtimePolicyModule(),
     waAccountsBotProfilesModule(),
-    groupsScopesModule(),
+    groupsModule(),
+    scopesModule(),
     accessPermissionsModule(),
-    pluginsModule()
+    pluginsModule(),
+    auditOpsModule(),
+    commandParityModule(),
+    advancedCatalogModule()
   ];
 }
 
@@ -246,45 +253,6 @@ function containerRuntimeModule(): OperatorConsoleModule {
     },
     registerRoutes(server, deps) {
       server.get('/api/v1/container-runtime', async () => deps.profiles.containerRuntimeState());
-      server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
-      server.post('/api/v1/profiles', async (request) => {
-        await deps.profiles.createProfile(request.body);
-        return deps.profiles.launcherState();
-      });
-      server.get('/api/v1/profiles/:envFile', async (request) => {
-        const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.profiles.profileState(decodeURIComponent(envFile));
-      });
-      server.post('/api/v1/profiles/:envFile/settings', async (request) => {
-        const { envFile } = envFileParamsSchema.parse(request.params);
-        await deps.profiles.saveSettings(decodeURIComponent(envFile), request.body);
-        return deps.profiles.profileState(decodeURIComponent(envFile));
-      });
-      server.post('/api/v1/profiles/:envFile/start', async (request) => {
-        const { envFile } = envFileParamsSchema.parse(request.params);
-        const body = profileActionBodySchema.parse(request.body ?? {});
-        await deps.profiles.startBot(decodeURIComponent(envFile), body.settings);
-        return deps.profiles.profileState(decodeURIComponent(envFile));
-      });
-      server.post('/api/v1/profiles/:envFile/stop', async (request) => {
-        const { envFile } = envFileParamsSchema.parse(request.params);
-        await deps.profiles.stopBot(decodeURIComponent(envFile));
-        return deps.profiles.profileState(decodeURIComponent(envFile));
-      });
-      server.post('/api/v1/profiles/:envFile/restart', async (request) => {
-        const { envFile } = envFileParamsSchema.parse(request.params);
-        await deps.profiles.restartBot(decodeURIComponent(envFile));
-        return deps.profiles.profileState(decodeURIComponent(envFile));
-      });
-      server.delete('/api/v1/profiles/:envFile', async (request) => {
-        const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.profiles.deleteProfile(decodeURIComponent(envFile));
-      });
-      server.get('/api/v1/profiles/:envFile/logs', async (request) => {
-        const { envFile } = envFileParamsSchema.parse(request.params);
-        const state = await deps.profiles.profileState(decodeURIComponent(envFile));
-        return { envFile: state.envFile, logs: state.logs, logPath: state.logPath };
-      });
     }
   };
 }
