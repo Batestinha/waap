@@ -933,6 +933,9 @@ td {
 .scope-plugin-list,
 .scope-plugin-row,
 .scope-plugin-config,
+.scope-plugin-config-fields,
+.scope-plugin-raw-config,
+.scope-quota-list,
 .scope-role-list,
 .scope-role-row,
 .scope-language-form,
@@ -1018,10 +1021,43 @@ td {
 }
 
 .scope-plugin-title span,
-.scope-role-row span {
+.scope-role-row span,
+.scope-quota-row span {
   display: grid;
   gap: 2px;
   min-width: 0;
+}
+
+.scope-plugin-config-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.scope-plugin-config-fields label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.scope-plugin-raw-config summary {
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.scope-quota-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+}
+
+.scope-quota-row small {
+  color: var(--muted);
 }
 
 .scope-tree-node {

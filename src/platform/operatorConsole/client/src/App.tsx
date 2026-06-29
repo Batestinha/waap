@@ -59,6 +59,7 @@ type Toast = { tone: ToastTone; message: string } | null;
 type ChatArchiveExportFormat = 'html' | 'txt' | 'json';
 type ChatArchiveSearchFilters = { query: string; chatId: string; authorWid: string; since: string; until: string; limit: string };
 type EventQuestionType = 'text' | 'datetime';
+type PluginConfigFieldKind = 'boolean' | 'number' | 'json' | 'text';
 
 interface EventsQuestionDraft {
   key: string;
@@ -1612,6 +1613,7 @@ function ScopePluginControls(props: {
           scopeId={String(props.scope.id || '')}
           plugin={row.plugin}
           instance={row.instance}
+          quotaUsages={scopePluginQuotaUsages(props.scope, row.pluginId)}
           onChanged={props.onChanged}
           onToast={props.onToast}
         />
@@ -1624,6 +1626,7 @@ function ScopePluginControlRow(props: {
   scopeId: string;
   plugin: JsonObject;
   instance: JsonObject | null;
+  quotaUsages: unknown[];
   onChanged: () => void;
   onToast: (tone: ToastTone, message: string) => void;
 }): ReactElement {
@@ -1668,6 +1671,7 @@ function ScopePluginControlRow(props: {
       ) : (
         <p className="muted">Enable this plugin before editing its scope config.</p>
       )}
+      <ScopePluginQuotaList rows={props.quotaUsages} />
     </section>
   );
 }
@@ -1679,22 +1683,17 @@ function ScopePluginConfigEditor(props: {
   onChanged: () => void;
   onToast: (tone: ToastTone, message: string) => void;
 }): ReactElement {
-  const [draft, setDraft] = useState(JSON.stringify(props.config ?? {}, null, 2));
-  const [status, setStatus] = useState('');
+  const [draft, setDraft] = useState<JsonObject>({ ...asRecord(props.config) });
+  const [rawDraft, setRawDraft] = useState(JSON.stringify(props.config ?? {}, null, 2));
+  const [status, setStatus] = useState('Auto-save on blur/change');
 
   useEffect(() => {
-    setDraft(JSON.stringify(props.config ?? {}, null, 2));
-    setStatus('');
+    setDraft({ ...asRecord(props.config) });
+    setRawDraft(JSON.stringify(props.config ?? {}, null, 2));
+    setStatus('Auto-save on blur/change');
   }, [props.config]);
 
-  const save = async () => {
-    let config: unknown;
-    try {
-      config = draft.trim() ? JSON.parse(draft) : {};
-    } catch (error) {
-      setStatus(`Invalid JSON: ${errorMessage(error)}`);
-      return;
-    }
+  const saveConfig = async (config: unknown, message = 'Scope plugin config saved.') => {
     setStatus('Saving');
     try {
       await api('/api/v1/plugins/scopes/config', {
@@ -1702,24 +1701,147 @@ function ScopePluginConfigEditor(props: {
         bodyJson: { pluginId: props.pluginId, scopeId: props.scopeId, config }
       });
       setStatus('Saved');
-      props.onToast('ok', 'Scope plugin config saved.');
+      setDraft({ ...asRecord(config) });
+      setRawDraft(JSON.stringify(config ?? {}, null, 2));
+      props.onToast('ok', message);
       props.onChanged();
     } catch (error) {
       setStatus(errorMessage(error));
       props.onToast('error', errorMessage(error));
     }
   };
+  const saveField = async (key: string, value: unknown) => {
+    const nextConfig = { ...draft, [key]: value };
+    setDraft(nextConfig);
+    await saveConfig(nextConfig, `${key} saved.`);
+  };
+  const saveRaw = async () => {
+    let config: unknown;
+    try {
+      config = rawDraft.trim() ? JSON.parse(rawDraft) : {};
+    } catch (error) {
+      setStatus(`Invalid JSON: ${errorMessage(error)}`);
+      return;
+    }
+    await saveConfig(config);
+  };
+  const entries = Object.entries(draft);
 
   return (
     <div className="scope-plugin-config">
-      <label>
-        Config JSON
-        <textarea rows={5} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={() => void save()} />
+      {entries.length ? (
+        <div className="scope-plugin-config-fields">
+          {entries.map(([key, value]) => (
+            <ScopePluginConfigField
+              key={key}
+              name={key}
+              value={value}
+              onChange={(nextValue) => setDraft((current) => ({ ...current, [key]: nextValue }))}
+              onSave={(nextValue) => void saveField(key, nextValue)}
+            />
+          ))}
+        </div>
+      ) : (
+        <p className="muted">No configurable quota/config fields reported.</p>
+      )}
+      <details className="scope-plugin-raw-config">
+        <summary>Advanced Raw JSON</summary>
+        <label>
+          Config JSON
+          <textarea rows={5} value={rawDraft} onChange={(event) => setRawDraft(event.target.value)} onBlur={() => void saveRaw()} />
+        </label>
+        <div className="form-actions">
+          <button className="secondary-button" type="button" onClick={() => void saveRaw()}><Save size={16} aria-hidden />Save config</button>
+        </div>
+      </details>
+      {status ? <span className="saving">{status}</span> : null}
+    </div>
+  );
+}
+
+function ScopePluginConfigField(props: {
+  name: string;
+  value: unknown;
+  onChange: (value: unknown) => void;
+  onSave: (value: unknown) => void;
+}): ReactElement {
+  const kind = useRef<PluginConfigFieldKind>(pluginConfigInputKind(props.name, props.value)).current;
+  const [jsonError, setJsonError] = useState('');
+
+  useEffect(() => {
+    setJsonError('');
+  }, [props.name]);
+
+  if (kind === 'boolean') {
+    return (
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={Boolean(props.value)}
+          onChange={(event) => {
+            props.onChange(event.target.checked);
+            props.onSave(event.target.checked);
+          }}
+        />
+        {props.name}
       </label>
-      <div className="form-actions">
-        <button className="secondary-button" type="button" onClick={() => void save()}><Save size={16} aria-hidden />Save config</button>
-        {status ? <span className="saving">{status}</span> : null}
-      </div>
+    );
+  }
+  if (kind === 'json') {
+    return (
+      <label className="span-all">
+        {props.name}
+        <textarea
+          rows={3}
+          value={formatPluginConfigDraft(props.value, 'json')}
+          onChange={(event) => props.onChange(event.target.value)}
+          onBlur={(event) => {
+            try {
+              const parsed = event.target.value.trim() ? JSON.parse(event.target.value) : null;
+              setJsonError('');
+              props.onSave(parsed);
+            } catch (error) {
+              setJsonError(`Invalid JSON: ${errorMessage(error)}`);
+            }
+          }}
+        />
+        {jsonError ? <span className="form-error">{jsonError}</span> : null}
+      </label>
+    );
+  }
+  return (
+    <label>
+      {props.name}
+      <input
+        type={kind === 'number' ? 'number' : 'text'}
+        value={formatPluginConfigDraft(props.value, kind)}
+        onChange={(event) => props.onChange(event.target.value)}
+        onBlur={(event) => props.onSave(kind === 'number' ? Number(event.target.value || 0) : event.target.value)}
+      />
+    </label>
+  );
+}
+
+function ScopePluginQuotaList(props: { rows: unknown[] }): ReactElement {
+  if (!props.rows.length) {
+    return <p className="muted">No Plugin Quotas usage reported.</p>;
+  }
+  return (
+    <div className="scope-quota-list" aria-label="Plugin Quotas">
+      {props.rows.map((row, index) => {
+        const quota = asRecord(row);
+        return (
+          <div className="scope-quota-row" key={rowKey(row, index)}>
+            <span>
+              <b>{String(quota.provider || quota.quotaProvider || 'quota')}</b>
+              <small>
+                {[quota.periodKind, quota.periodKey, scopeQuotaIdentity(quota.identity)].filter(Boolean).map(String).join(' / ')}
+              </small>
+            </span>
+            <StatusPill>{String(quota.requestCount ?? quota.count ?? 0)} requests</StatusPill>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -4898,6 +5020,37 @@ function scopePluginControlRows(scope: JsonObject, pluginStore: JsonObject): Arr
     })
     .filter((row) => row.pluginId)
     .sort((left, right) => pluginDisplayName(left.plugin).localeCompare(pluginDisplayName(right.plugin)));
+}
+
+function scopePluginQuotaUsages(scope: JsonObject, pluginId: string): unknown[] {
+  return asArray(scope.pluginQuotaUsages).filter((usage) => asRecord(usage).pluginId === pluginId);
+}
+
+function pluginConfigInputKind(key: string, value: unknown): PluginConfigFieldKind {
+  if (typeof value === 'boolean') return 'boolean';
+  if (typeof value === 'number') return 'number';
+  if (value && typeof value === 'object') return 'json';
+  return /quota|limit|max|min|count|ttl|retention|timeout|days|seconds/i.test(key) ? 'number' : 'text';
+}
+
+function formatPluginConfigDraft(value: unknown, kind: PluginConfigFieldKind): string {
+  if (value === null || value === undefined) return '';
+  if (kind === 'json') {
+    return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  }
+  return String(value);
+}
+
+function scopeQuotaIdentity(value: unknown): string {
+  const identity = asRecord(value);
+  return String(
+    identity.displayName ||
+    identity.wid ||
+    identity.lid ||
+    identity.scopeId ||
+    identity.groupWid ||
+    primitiveLabel(value)
+  );
 }
 
 function permissionRoleNames(data: JsonObject): string[] {
