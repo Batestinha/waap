@@ -36,8 +36,13 @@
     "language-pack:completeness": "tsx src/tools/checkLanguagePackCompleteness.ts"
   },
   "dependencies": {
+    "@ant-design/pro-components": "^2.8.10",
     "@fastify/cors": "^11.0.0",
     "@prisma/client": "^6.9.0",
+    "@refinedev/antd": "^6.0.3",
+    "@refinedev/core": "^5.0.12",
+    "@refinedev/react-router": "^2.0.4",
+    "antd": "^5.29.3",
     "bullmq": "^5.56.0",
     "chrono-node": "^2.9.1",
     "dotenv": "^17.4.2",
@@ -45,6 +50,7 @@
     "ioredis": "^5.6.1",
     "pino": "^9.7.0",
     "qrcode-terminal": "^0.12.0",
+    "react-router-dom": "^7.18.0",
     "whatsapp-web.js": "^1.31.0",
     "zod": "^3.25.0"
   },
