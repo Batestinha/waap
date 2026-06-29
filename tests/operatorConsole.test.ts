@@ -995,6 +995,16 @@ describe('operator console', () => {
     expect(app).toContain('Installed Plugins');
     expect(app).toContain('Enabled Instances');
     expect(app).toContain('Registries');
+    expect(app).toContain('function PluginRegistriesPanel');
+    expect(app).toContain('function PluginRegistryRow');
+    expect(app).toContain('/api/v1/plugin-store/registries');
+    expect(app).toContain("method: 'PATCH'");
+    expect(app).toContain("method: 'DELETE'");
+    expect(app).toContain('/check');
+    expect(app).toContain('Add registry');
+    expect(app).toContain('function PluginSideloadPanel');
+    expect(app).toContain('/api/v1/plugins/sideload');
+    expect(app).toContain('Install source');
     expect(app).toContain('Policy');
     expect(app).toContain('plugin-management');
     expect(app).not.toContain('plugin-settings');
@@ -1012,6 +1022,7 @@ describe('operator console', () => {
     expect(app).toContain('...(props.scopeId ? { scopeId: props.scopeId } : {})');
     expect(css).toContain('.profile-grid');
     expect(css).toContain('.row-actions');
+    expect(css).toContain('.plugin-registry-row');
   });
 
   it('restores the official events custom editor in plugin management', () => {

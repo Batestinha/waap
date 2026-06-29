@@ -1998,9 +1998,8 @@ function PluginCatalogSurface(props: {
           <PluginQuickActions row={row} onChanged={props.onChanged} onToast={props.onToast} />
         )} />
       </Panel>
-      <Panel title="Registries">
-        <DataTable rows={asArray(props.data.registries)} />
-      </Panel>
+      <PluginRegistriesPanel data={props.data} onChanged={props.onChanged} onToast={props.onToast} />
+      <PluginSideloadPanel data={props.data} onChanged={props.onChanged} onToast={props.onToast} />
       <Panel title="Policy">
         <KeyValueTable value={props.data.policy} />
       </Panel>
@@ -2008,6 +2007,200 @@ function PluginCatalogSurface(props: {
         <DataTable rows={asArray(props.data.skippedRuntimePlugins)} />
       </Panel>
     </div>
+  );
+}
+
+function PluginRegistriesPanel(props: {
+  data: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const registries = asArray(props.data.registries).map(asRecord);
+  const [form, setForm] = useState({ name: '', url: '', trustLabel: '', enabled: true });
+  const update = (key: keyof typeof form, value: string | boolean) => setForm((current) => ({ ...current, [key]: value }));
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!form.url.trim()) {
+      props.onToast('warn', 'Registry URL is required.');
+      return;
+    }
+    try {
+      await api('/api/v1/plugin-store/registries', {
+        method: 'POST',
+        bodyJson: {
+          url: form.url.trim(),
+          enabled: form.enabled,
+          ...(form.name.trim() ? { name: form.name.trim() } : {}),
+          ...(form.trustLabel.trim() ? { trustLabel: form.trustLabel.trim() } : {})
+        }
+      });
+      setForm({ name: '', url: '', trustLabel: '', enabled: true });
+      props.onToast('ok', 'Plugin registry added.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <Panel title="Registries">
+      <form className="form-grid compact" onSubmit={(event) => void add(event)}>
+        <label>Name<input value={form.name} onChange={(event) => update('name', event.target.value)} placeholder="optional" /></label>
+        <label>URL<input type="url" value={form.url} onChange={(event) => update('url', event.target.value)} placeholder="https://example.test/plugins.json" /></label>
+        <label>Trust label<input value={form.trustLabel} onChange={(event) => update('trustLabel', event.target.value)} placeholder="optional" /></label>
+        <label className="check"><input type="checkbox" checked={form.enabled} onChange={(event) => update('enabled', event.target.checked)} />Enabled</label>
+        <div className="form-actions span-2">
+          <button className="primary-button" type="submit">Add registry</button>
+        </div>
+      </form>
+      <div className="plugin-registry-list">
+        {registries.map((registry, index) => (
+          <PluginRegistryRow
+            key={String(registry.id || index)}
+            registry={registry}
+            onChanged={props.onChanged}
+            onToast={props.onToast}
+          />
+        ))}
+        {!registries.length ? <p className="muted">No registries configured.</p> : null}
+      </div>
+    </Panel>
+  );
+}
+
+function PluginRegistryRow(props: {
+  registry: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const id = String(props.registry.id || '');
+  const mutable = props.registry.mutable !== false;
+  const [name, setName] = useState(String(props.registry.name || ''));
+  const [url, setUrl] = useState(String(props.registry.url || ''));
+  const [trustLabel, setTrustLabel] = useState(String(props.registry.trustLabel || ''));
+
+  useEffect(() => {
+    setName(String(props.registry.name || ''));
+    setUrl(String(props.registry.url || ''));
+    setTrustLabel(String(props.registry.trustLabel || ''));
+  }, [props.registry]);
+
+  const patch = async (bodyJson: JsonObject) => {
+    if (!id || !mutable) return;
+    try {
+      await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        bodyJson
+      });
+      props.onToast('ok', 'Plugin registry saved.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  const check = async () => {
+    if (!id) return;
+    try {
+      await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}/check`, { method: 'POST' });
+      props.onToast('ok', 'Plugin registry checked.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+  const remove = async () => {
+    if (!id || !mutable) return;
+    if (!window.confirm(`Delete plugin registry ${name || url || id}?`)) return;
+    try {
+      await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      props.onToast('ok', 'Plugin registry deleted.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <section className="plugin-registry-row">
+      <div className="plugin-registry-head">
+        <span>
+          <b>{String(props.registry.registryName || props.registry.name || props.registry.url || id)}</b>
+          <small>{String(props.registry.type || '')} / {id}</small>
+        </span>
+        <StatusPill tone={props.registry.ok ? 'ok' : 'warn'}>{props.registry.ok ? 'OK' : String(props.registry.lastStatus || 'not checked')}</StatusPill>
+      </div>
+      <div className="form-grid compact">
+        <label>Name<input disabled={!mutable} value={name} onChange={(event) => setName(event.target.value)} onBlur={() => void patch({ name: name.trim() || null })} /></label>
+        <label>URL<input disabled={!mutable} type="url" value={url} onChange={(event) => setUrl(event.target.value)} onBlur={() => url.trim() ? void patch({ url: url.trim() }) : undefined} /></label>
+        <label>Trust label<input disabled={!mutable} value={trustLabel} onChange={(event) => setTrustLabel(event.target.value)} onBlur={() => void patch({ trustLabel: trustLabel.trim() || null })} /></label>
+        <label className="check"><input disabled={!mutable} type="checkbox" defaultChecked={props.registry.enabled !== false} onChange={(event) => void patch({ enabled: event.target.checked })} />Enabled</label>
+      </div>
+      {props.registry.lastError ? <p className="warning">{String(props.registry.lastError)}</p> : null}
+      <div className="button-row">
+        <button className="secondary-button" type="button" onClick={() => void check()}>Check</button>
+        <button className="danger-button" type="button" disabled={!mutable} onClick={() => void remove()}>Delete</button>
+      </div>
+    </section>
+  );
+}
+
+function PluginSideloadPanel(props: {
+  data: JsonObject;
+  onChanged: () => void;
+  onToast: (tone: ToastTone, message: string) => void;
+}): ReactElement {
+  const policy = asRecord(props.data.policy);
+  const [form, setForm] = useState({
+    sourceKind: 'directory',
+    sourceUri: '',
+    trustLevel: 'UNSAFE'
+  });
+  const update = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
+  const run = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!form.sourceUri.trim()) {
+      props.onToast('warn', 'Plugin source URI is required.');
+      return;
+    }
+    if (!window.confirm(`Install plugin from ${form.sourceUri}?`)) return;
+    try {
+      await api('/api/v1/plugins/sideload', {
+        method: 'POST',
+        bodyJson: {
+          sourceKind: form.sourceKind,
+          sourceUri: form.sourceUri.trim(),
+          trustLevel: form.trustLevel
+        }
+      });
+      setForm({ sourceKind: 'directory', sourceUri: '', trustLevel: 'UNSAFE' });
+      props.onToast('ok', 'Plugin sideload completed.');
+      props.onChanged();
+    } catch (error) {
+      props.onToast('error', errorMessage(error));
+    }
+  };
+
+  return (
+    <Panel title="Sideload Plugin" actions={<StatusPill tone={policy.allowSideload ? 'ok' : 'warn'}>{policy.allowSideload ? 'Allowed' : 'Disabled'}</StatusPill>}>
+      <form className="form-grid compact" onSubmit={(event) => void run(event)}>
+        <label>Source kind<select value={form.sourceKind} onChange={(event) => update('sourceKind', event.target.value)}>
+          <option value="directory">Directory</option>
+          <option value="archive">Archive</option>
+          <option value="signed_bundle">Signed bundle</option>
+          <option value="npm">npm</option>
+          <option value="git">Git</option>
+        </select></label>
+        <label>Trust<select value={form.trustLevel} onChange={(event) => update('trustLevel', event.target.value)}>
+          <option value="UNSAFE">Unsafe</option>
+          <option value="VERIFIED">Verified</option>
+          <option value="LOCAL_DEV">Local dev</option>
+        </select></label>
+        <label className="span-2">Source URI<input value={form.sourceUri} onChange={(event) => update('sourceUri', event.target.value)} placeholder="/app/plugin-installations/example" /></label>
+        <div className="form-actions span-2">
+          <button className="primary-button" type="submit" disabled={!policy.allowSideload}>Install source</button>
+        </div>
+      </form>
+    </Panel>
   );
 }
 

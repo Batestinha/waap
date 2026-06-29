@@ -666,12 +666,34 @@ td {
 }
 
 .plugin-action-stack,
+.plugin-registry-list,
+.plugin-registry-row,
 .events-settings-surface,
 .events-profile-list,
 .events-profile,
 .events-subtable {
   display: grid;
   gap: 14px;
+}
+
+.plugin-registry-row {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.plugin-registry-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.plugin-registry-head span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
 .events-calendar-tools,
