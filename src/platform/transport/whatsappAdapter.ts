@@ -9,7 +9,9 @@ import { qrCodeMatrix } from './qrCodeMatrix';
 import type {
   ChatMessageFetchOptions,
   CommunityLinkedGroup,
+  CreateCommunityOptions,
   CreateGroupOptions,
+  CreatedCommunity,
   CreatedGroup,
   CreatedGroupParticipantResult,
   DownloadedMedia,
@@ -90,6 +92,13 @@ interface CommunityLinkedGroupPageResult {
   chatId: string;
   displayName?: string | undefined;
   participantCount?: number | undefined;
+}
+
+interface CreatedCommunityPageResult {
+  chatId: string;
+  title?: string | undefined;
+  description?: string | undefined;
+  announcementGroupChatId?: string | undefined;
 }
 
 interface WhatsappWebJsAdapterOptions {
@@ -660,6 +669,139 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       chatId,
       title: typeof result?.title === 'string' ? result.title : title,
       participants: normalizeCreateGroupParticipants(result?.participants)
+    };
+  }
+
+  async createCommunity(title: string, options: CreateCommunityOptions = {}): Promise<CreatedCommunity> {
+    const client = this.requireClient();
+    const page = client.pupPage;
+    if (!page?.evaluate) {
+      throw new Error('Transport method not supported by current whatsapp-web.js Client: createCommunity');
+    }
+
+    const result = await page.evaluate<CommunityIqPageResult<CreatedCommunityPageResult>>(
+      async (communityTitle: string, communityOptions: { description?: string | undefined }) => {
+        const serializeError = (error: any): SerializedPageError => ({
+          name: typeof error?.name === 'string' ? error.name : undefined,
+          message: typeof error?.message === 'string' ? error.message : undefined,
+          string: String(error),
+          typeName: typeof error?.type?.name === 'string' ? error.type.name : undefined,
+          typeText: typeof error?.type?.value?.text === 'string' ? error.type.value.text : undefined,
+          typeCode: typeof error?.type?.value?.code === 'number' || typeof error?.type?.value?.code === 'string'
+            ? error.type.value.code
+            : undefined
+        });
+
+        try {
+          const runtime = globalThis as Record<string, any>;
+          const requireModule = runtime.require;
+          if (typeof requireModule !== 'function') {
+            throw new Error('WhatsApp runtime module loader is unavailable.');
+          }
+
+          const candidates = [
+            { moduleName: 'WAWebCommunityCreateJob', methodNames: ['createCommunity', 'create'] },
+            { moduleName: 'WAWebCommunityCreateUtils', methodNames: ['createCommunity', 'create'] },
+            { moduleName: 'WAWebCommunityCreateStore', methodNames: ['createCommunity', 'create'] }
+          ];
+          let lastError: any;
+          for (const candidate of candidates) {
+            let moduleValue: any;
+            try {
+              moduleValue = requireModule(candidate.moduleName);
+            } catch (error) {
+              lastError = error;
+              continue;
+            }
+            for (const methodName of candidate.methodNames) {
+              const create = moduleValue?.[methodName];
+              if (typeof create !== 'function') {
+                continue;
+              }
+              try {
+                const raw = await create.call(moduleValue, {
+                  title: communityTitle,
+                  subject: communityTitle,
+                  name: communityTitle,
+                  description: communityOptions.description ?? ''
+                });
+                const normalized = normalizeCreatedCommunity(raw, communityTitle, communityOptions.description);
+                if (!normalized.chatId) {
+                  throw new Error('WhatsApp private createCommunity returned no community chat id.');
+                }
+                return { ok: true, value: normalized };
+              } catch (error) {
+                lastError = error;
+              }
+            }
+          }
+          throw new Error(
+            'WhatsApp Web community creation modules are unavailable or rejected the request.' +
+            (lastError ? ' Last error: ' + String(lastError?.message ?? lastError) : '')
+          );
+        } catch (error) {
+          return { ok: false, error: serializeError(error) };
+        }
+
+        function normalizeCreatedCommunity(raw: any, fallbackTitle: string, fallbackDescription: string | undefined): CreatedCommunityPageResult {
+          const chatId = normalizeWid(
+            raw?.wid ??
+            raw?.communityWid ??
+            raw?.communityJid ??
+            raw?.jid ??
+            raw?.id ??
+            raw?.gid
+          );
+          const announcementGroupChatId = normalizeWid(
+            raw?.announcementGroupWid ??
+            raw?.announcementGroupJid ??
+            raw?.defaultSubGroupWid ??
+            raw?.defaultSubGroupJid ??
+            raw?.default_sub_group
+          );
+          return {
+            chatId,
+            title: typeof raw?.title === 'string'
+              ? raw.title
+              : typeof raw?.subject === 'string'
+                ? raw.subject
+                : fallbackTitle,
+            ...(typeof raw?.description === 'string'
+              ? { description: raw.description }
+              : fallbackDescription
+                ? { description: fallbackDescription }
+                : {}),
+            ...(announcementGroupChatId ? { announcementGroupChatId } : {})
+          };
+        }
+
+        function normalizeWid(value: any): string {
+          if (typeof value === 'string') {
+            return value.endsWith('@g.us') ? value : value.includes('@') ? value : `${value}@g.us`;
+          }
+          if (typeof value?._serialized === 'string') {
+            return value._serialized;
+          }
+          if (typeof value?.user === 'string' && typeof value?.server === 'string') {
+            return `${value.user}@${value.server}`;
+          }
+          if (typeof value?.id === 'string') {
+            return value.id.endsWith('@g.us') ? value.id : `${value.id}@g.us`;
+          }
+          return '';
+        }
+      },
+      title,
+      options
+    );
+    if (!result.ok) {
+      throw new Error('WhatsApp community creation failed: ' + formatPageError(result.error));
+    }
+    return {
+      chatId: result.value.chatId,
+      title: result.value.title?.trim() || title,
+      ...(result.value.description ? { description: result.value.description } : {}),
+      ...(result.value.announcementGroupChatId ? { announcementGroupChatId: result.value.announcementGroupChatId } : {})
     };
   }
 

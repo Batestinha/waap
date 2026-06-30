@@ -392,7 +392,6 @@ export type OperatorConsolePageRenderer =
   | 'runtimeBridge'
   | 'whatsappConnection'
   | 'runtimePolicy'
-  | 'groupsScopes'
   | 'groups'
   | 'scopes'
   | 'plugins'

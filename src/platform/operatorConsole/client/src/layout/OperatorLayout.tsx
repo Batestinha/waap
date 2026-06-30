@@ -121,7 +121,7 @@ function pageGroup(page: OperatorConsolePageDescriptor): { key: string; label: s
     return { key: 'runtime', label: 'Runtime', order: 20 };
   }
   if (id === 'wa-accounts-bot-profiles') return { key: 'accounts', label: 'Accounts', order: 30 };
-  if (['groups-scopes', 'groups', 'scopes'].includes(id)) return { key: 'groups', label: 'Groups', order: 40 };
+  if (['groups', 'scopes'].includes(id)) return { key: 'groups', label: 'Groups & Communities', order: 40 };
   if (['plugin-catalog', 'plugin-management', 'plugins'].includes(id)) return { key: 'plugins', label: 'Plugins', order: 50 };
   if (['access-permissions', 'permissions'].includes(id)) return { key: 'access', label: 'Access', order: 60 };
   if (id === 'chat-archive') return { key: 'archive', label: 'Archive', order: 70 };

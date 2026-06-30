@@ -64,6 +64,13 @@ export interface CreatedGroup {
   participants: Record<string, CreatedGroupParticipantResult>;
 }
 
+export interface CreatedCommunity {
+  chatId: string;
+  title: string;
+  description?: string | undefined;
+  announcementGroupChatId?: string | undefined;
+}
+
 export interface CreateGroupOptions {
   parentGroupId?: string | undefined;
   messageTimer?: number | undefined;
@@ -73,6 +80,10 @@ export interface CreateGroupOptions {
   membershipApprovalMode?: boolean | undefined;
   isRestrict?: boolean | undefined;
   isAnnounce?: boolean | undefined;
+}
+
+export interface CreateCommunityOptions {
+  description?: string | undefined;
 }
 
 export type JsonValue =
@@ -247,6 +258,7 @@ export interface TransportAdapter {
   getKnownContacts(): Promise<KnownContact[]>;
   isKnownContact(wid: string): Promise<boolean>;
   createGroup(title: string, participantWids: string[], options?: CreateGroupOptions): Promise<CreatedGroup>;
+  createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
@@ -407,6 +419,24 @@ export class MockTransportAdapter implements TransportAdapter {
           isInviteV4Sent: false
         }
       ]))
+    };
+  }
+
+  async createCommunity(title: string, options: CreateCommunityOptions = {}): Promise<CreatedCommunity> {
+    this.createdGroupCounter += 1;
+    const chatId = `mock-created-community-${this.createdGroupCounter}@g.us`;
+    this.groups.push({ chatId, displayName: title });
+    this.groupMetadataSnapshots[chatId] = {
+      chatId,
+      isCommunity: true,
+      metadataKeys: ['mock'],
+      source: 'chat.groupMetadata'
+    };
+    this.sent.push({ chatId, kind: 'createCommunity', payload: { title, options } });
+    return {
+      chatId,
+      title,
+      ...(options.description ? { description: options.description } : {})
     };
   }
 

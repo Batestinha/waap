@@ -145,6 +145,11 @@ describe('operator console', () => {
       renderer: 'waAccountsBotProfiles',
       navGroup: { label: 'Bot Settings' }
     });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'groups')).toMatchObject({
+      title: 'Groups & Communities',
+      apiPath: '/api/v1/groups/tree',
+      renderer: 'groups'
+    });
     expect(manifest.modules.find((module) => module.id === 'wa-accounts-bot-profiles')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
       expect.objectContaining({ id: 'whatsapp.session.unpair' })
@@ -1161,7 +1166,8 @@ describe('operator console', () => {
 
     expect(app).toContain('function GroupsPage');
     expect(app).toContain('function ScopesPage');
-    expect(app).toContain("/api/v1/groups");
+    expect(app).toContain("/api/v1/groups/tree");
+    expect(app).toContain('Groups & Communities');
     expect(app).toContain("/api/v1/scopes");
     expect(app).toContain("/api/v1/scopes/tree");
     expect(app).toContain('function GroupsPage');

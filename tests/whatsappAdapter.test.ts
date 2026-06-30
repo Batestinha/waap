@@ -498,6 +498,38 @@ describe('WhatsappWebJsAdapter', () => {
     ]);
   });
 
+  it('creates communities through private WhatsApp Web community modules when exposed', async () => {
+    fake.client = new FakeWhatsappClient();
+    const createCommunity = vi.fn(async () => ({
+      wid: { _serialized: 'community@g.us' },
+      title: 'Launch Community',
+      description: 'Launch coordination',
+      defaultSubGroupWid: { _serialized: 'announce@g.us' }
+    }));
+    const requireModule = vi.fn((moduleName: string) => {
+      if (moduleName === 'WAWebCommunityCreateJob') return { createCommunity };
+      throw new Error();
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({ require: requireModule }, async () => {
+      await adapter.start({});
+      await expect(adapter.createCommunity('Launch Community', { description: 'Launch coordination' })).resolves.toEqual({
+        chatId: 'community@g.us',
+        title: 'Launch Community',
+        description: 'Launch coordination',
+        announcementGroupChatId: 'announce@g.us'
+      });
+    });
+
+    expect(createCommunity).toHaveBeenCalledWith({
+      title: 'Launch Community',
+      subject: 'Launch Community',
+      name: 'Launch Community',
+      description: 'Launch coordination'
+    });
+  });
+
   it('leaves groups through the group chat', async () => {
     const leave = vi.fn(async () => undefined);
     fake.client = new FakeWhatsappClient();

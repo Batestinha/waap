@@ -22,7 +22,6 @@ const PAGE_REFRESH_INTERVALS_MS: Record<string, number> = {
   'wa-accounts-bot-profiles': 5000,
   groups: 15000,
   scopes: 15000,
-  'groups-scopes': 15000,
   'access-permissions': 20000,
   permissions: 20000,
   'chat-archive': 15000,

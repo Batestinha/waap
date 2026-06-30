@@ -216,6 +216,38 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
+  it('executes recursive community delete actions through the shared lifecycle helper', async () => {
+    const transport = new MockTransportAdapter(
+      'bot@mock',
+      [{ chatId: 'child@g.us', displayName: 'Child' }],
+      [],
+      {},
+      {},
+      {
+        'community@g.us': { chatId: 'community@g.us', isCommunity: true, metadataKeys: [], source: 'chat.groupMetadata' },
+        'child@g.us': { chatId: 'child@g.us', linkedParent: 'community@g.us', metadataKeys: [], source: 'chat.groupMetadata' }
+      }
+    );
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['community.deleteWithChildren']),
+      managementMode: 'MANAGE',
+      action: {
+        type: 'community.deleteWithChildren',
+        groupWid: 'community@g.us',
+        reason: 'cleanup'
+      }
+    });
+
+    expect(transport.sentMessages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ chatId: 'child@g.us', kind: 'leaveGroup' }),
+      expect.objectContaining({ chatId: 'community@g.us', kind: 'leaveGroup' })
+    ]));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
   it('rejects dangerous actions not declared by the manifest', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

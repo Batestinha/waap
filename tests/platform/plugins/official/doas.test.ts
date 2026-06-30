@@ -59,6 +59,30 @@ describe('official.doas', () => {
     ]);
   });
 
+  it('plans group and community lifecycle actions through command actions', async () => {
+    const harness = commandHarness(doasPlugin, { enabled: true });
+
+    await expect(harness.run('/doas leave')).resolves.toMatchObject({
+      text: 'official.doas.confirmRequired'
+    });
+    await expect(harness.run('/doas leave --confirm')).resolves.toMatchObject({
+      text: 'official.doas.planned',
+      pluginActions: [expect.objectContaining({ type: 'group.leave', groupWid: 'group@g.us' })]
+    });
+    await expect(harness.run('/doas delete-group --confirm')).resolves.toMatchObject({
+      text: 'official.doas.planned',
+      pluginActions: [expect.objectContaining({ type: 'group.deleteForEveryone', groupWid: 'group@g.us' })]
+    });
+    await expect(harness.run('/doas delete-community --confirm')).resolves.toMatchObject({
+      text: 'official.doas.planned',
+      pluginActions: [expect.objectContaining({ type: 'community.delete', groupWid: 'group@g.us' })]
+    });
+    await expect(harness.run('/doas delete-community-children --confirm')).resolves.toMatchObject({
+      text: 'official.doas.planned',
+      pluginActions: [expect.objectContaining({ type: 'community.deleteWithChildren', groupWid: 'group@g.us' })]
+    });
+  });
+
   it('requires confirmation for high-risk admin actions', async () => {
     const harness = commandHarness(doasPlugin, { enabled: true });
 

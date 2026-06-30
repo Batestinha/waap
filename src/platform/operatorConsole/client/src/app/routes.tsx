@@ -73,7 +73,6 @@ export function PageRouter(props: {
       return <ContainerRuntimePage {...routedProps} />;
     case 'waAccountsBotProfiles':
       return <ProfilesPage {...routedProps} />;
-    case 'groupsScopes':
     case 'groups':
       return <GroupsPage {...routedProps} />;
     case 'scopes':

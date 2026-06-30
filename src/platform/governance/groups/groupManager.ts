@@ -105,6 +105,22 @@ export interface GroupInspectionSummary {
   latestCapability?: GroupCapabilitySummary | undefined;
 }
 
+export interface GroupCommunityTreeNode {
+  community: GroupInspectionSummary;
+  announcementGroups: GroupInspectionSummary[];
+  childGroups: GroupInspectionSummary[];
+}
+
+export type GroupCommunityTreeResult =
+  | {
+      ok: true;
+      groups: GroupInspectionSummary[];
+      communities: GroupCommunityTreeNode[];
+      standaloneGroups: GroupInspectionSummary[];
+      orphanChildGroups: GroupInspectionSummary[];
+    }
+  | { ok: false; filter: string; statuses: string[] };
+
 export type GroupStateMutationResult =
   | { kind: 'not-found'; chatId: string }
   | {
@@ -165,6 +181,70 @@ export class GroupManager {
       include: groupInspectionInclude
     });
     return { ok: true, groups: groups.map(toGroupInspectionSummary).sort(compareGroups) };
+  }
+
+  async communityTree(filterInput?: string | undefined): Promise<GroupCommunityTreeResult> {
+    const listed = await this.listGroups(filterInput);
+    if (!listed.ok) {
+      return listed;
+    }
+    const groups = listed.groups;
+    const byChatId = new Map(groups.map((group) => [group.chatId, group]));
+    const childrenByParent = new Map<string, GroupInspectionSummary[]>();
+    for (const group of groups) {
+      const parentChatId = group.communityMetadata?.linkedParentChatId;
+      if (!parentChatId || parentChatId === group.chatId) {
+        continue;
+      }
+      const children = childrenByParent.get(parentChatId) ?? [];
+      children.push(group);
+      childrenByParent.set(parentChatId, children);
+    }
+
+    const communityChatIds = new Set<string>();
+    for (const group of groups) {
+      if (group.communityMetadata?.isCommunity || childrenByParent.has(group.chatId)) {
+        communityChatIds.add(group.chatId);
+      }
+    }
+
+    const communities = [...communityChatIds]
+      .map((chatId) => byChatId.get(chatId))
+      .filter((group): group is GroupInspectionSummary => Boolean(group))
+      .map((community) => {
+        const children = [...(childrenByParent.get(community.chatId) ?? [])].sort(compareGroups);
+        return {
+          community,
+          announcementGroups: children.filter((group) => group.communityMetadata?.isCommunityAnnounce).sort(compareGroups),
+          childGroups: children.filter((group) => !group.communityMetadata?.isCommunityAnnounce).sort(compareGroups)
+        };
+      })
+      .sort((left, right) => compareGroups(left.community, right.community));
+
+    const communityChildChatIds = new Set(
+      communities.flatMap((node) => [...node.announcementGroups, ...node.childGroups].map((group) => group.chatId))
+    );
+    const orphanChildGroups = groups
+      .filter((group) => {
+        const parentChatId = group.communityMetadata?.linkedParentChatId;
+        return Boolean(parentChatId && parentChatId !== group.chatId && !byChatId.has(parentChatId));
+      })
+      .sort(compareGroups);
+    const standaloneGroups = groups
+      .filter((group) => (
+        !communityChatIds.has(group.chatId) &&
+        !communityChildChatIds.has(group.chatId) &&
+        !orphanChildGroups.some((orphan) => orphan.chatId === group.chatId)
+      ))
+      .sort(compareGroups);
+
+    return {
+      ok: true,
+      groups,
+      communities,
+      standaloneGroups,
+      orphanChildGroups
+    };
   }
 
   async getGroupStatus(chatId: string): Promise<GroupInspectionSummary | null> {
@@ -484,6 +564,37 @@ export class GroupManager {
       targetJson: { chatId }
     });
     return scope.id;
+  }
+
+  async registerManagedGroup(chatId: string, actorWid: string, displayName?: string | undefined): Promise<GroupInspectionSummary> {
+    await ensureBotBinding(this.db, this.botBindingId, undefined, this.botProfileId);
+    const actor = await this.identities.ensureIdentity(actorWid);
+    const existing = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      select: { displayName: true }
+    });
+    const effectiveDisplayName = displayName?.trim() || existing?.displayName || chatId;
+    const group = await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(chatId),
+      create: {
+        botBindingId: this.botBindingId,
+        chatId,
+        displayName: effectiveDisplayName,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      update: {
+        displayName: effectiveDisplayName,
+        enrollmentStatus: EnrollmentStatus.ENROLLED
+      },
+      include: groupInspectionInclude
+    });
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      groupId: group.id,
+      action: 'group.registered',
+      targetJson: { chatId, displayName: effectiveDisplayName }
+    });
+    return toGroupInspectionSummary(group);
   }
 
   async syncGroupCommunityMetadata(

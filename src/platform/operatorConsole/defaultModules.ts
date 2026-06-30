@@ -416,38 +416,6 @@ function runtimePolicyModule(): OperatorConsoleModule {
   });
 }
 
-function groupsScopesModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'groups-scopes',
-    title: 'Groups & Scopes',
-    description: 'Managed group inventory, group capability state, and scope hierarchy.',
-    navOrder: 70,
-    apiPath: '/api/v1/groups',
-    renderer: 'groupsScopes',
-    navGroup: NAV_GROUPS.botSettings,
-    permissions: ['operator_console.read'],
-    actions: [
-      ...operatorConsoleActionsForDomain('groups'),
-      ...operatorConsoleActionsForDomain('scopes'),
-      ...operatorConsoleActionsForDomain('plugins').filter((action) => ['plugin.enable', 'plugin.disable', 'plugin.config'].includes(action.id)),
-      ...operatorConsoleActionsForDomain('permissions').filter((action) => ['permission.roles', 'permission.grant', 'permission.revoke'].includes(action.id))
-    ],
-    register(server, deps) {
-      server.get('/api/v1/groups', async (request) => {
-        const query = request.query as { filter?: string | undefined };
-        return deps.operations.groupsList(query.filter);
-      });
-      server.get('/api/v1/scopes', async () => deps.operations.scopesDump());
-      server.get('/api/v1/scopes/tree', async (request) => {
-        const query = request.query as { rootScopeId?: string | undefined };
-        return deps.operations.scopeTree(query.rootScopeId);
-      });
-      server.get('/api/v1/chat/archive-policy', async () => deps.operations.chatArchivePolicy());
-      server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
-    }
-  });
-}
-
 function accessPermissionsModule(): OperatorConsoleModule {
   return dataModule({
     id: 'access-permissions',
@@ -606,17 +574,91 @@ function overviewModule(): OperatorConsoleModule {
 function groupsModule(): OperatorConsoleModule {
   return dataModule({
     id: 'groups',
-    title: 'Groups',
-    description: 'Managed group inventory and latest capability snapshots.',
+    title: 'Groups & Communities',
+    description: 'WhatsApp group and community inventory, parent-child relationships, live settings, and member operations.',
     navOrder: 30,
-    apiPath: '/api/v1/groups',
+    apiPath: '/api/v1/groups/tree',
     renderer: 'groups',
     actions: operatorConsoleActionsForDomain('groups'),
     register(server, deps) {
-      server.get('/api/v1/groups', async (request) => {
-        const query = request.query as { filter?: string | undefined };
-        return deps.operations.groupsList(query.filter);
-      });
+      server.get('/api/v1/groups/tree', async (request) => deps.operations.groupCommunityTree(request.query ?? {}));
+      server.post('/api/v1/groups/discover', async (request) => deps.operations.discoverGroupsForBinding(request.body ?? {}));
+      server.post('/api/v1/groups', async (request) => deps.operations.createWhatsappGroup(request.body ?? {}));
+      server.post('/api/v1/communities', async (request) => deps.operations.createWhatsappCommunity(request.body ?? {}));
+      server.get('/api/v1/groups/:chatId/live', async (request) =>
+        deps.operations.groupLiveDetail({
+          ...(request.params as { chatId: string }),
+          ...(request.query as { envFile?: string | undefined })
+        })
+      );
+      server.patch('/api/v1/groups/:chatId/settings', async (request) =>
+        deps.operations.updateWhatsappGroupSettings({
+          ...(request.params as { chatId: string }),
+          ...(request.body as Record<string, unknown> | undefined)
+        })
+      );
+      server.post('/api/v1/groups/:chatId/revoke-invite', async (request) =>
+        deps.operations.revokeWhatsappGroupInvite({
+          ...(request.params as { chatId: string }),
+          ...(request.body as Record<string, unknown> | undefined)
+        })
+      );
+      server.post('/api/v1/groups/:chatId/participants', async (request) =>
+        deps.operations.addWhatsappGroupParticipants({
+          ...(request.params as { chatId: string }),
+          ...(request.body as Record<string, unknown> | undefined)
+        })
+      );
+      server.delete('/api/v1/groups/:chatId/participants/:participantWid', async (request) =>
+        deps.operations.removeWhatsappGroupParticipant({
+          ...(request.params as { chatId: string; participantWid: string }),
+          ...(request.query as { envFile?: string | undefined })
+        })
+      );
+      server.post('/api/v1/groups/:chatId/participants/:participantWid/promote', async (request) =>
+        deps.operations.setWhatsappGroupParticipantAdmin({
+          ...(request.params as { chatId: string; participantWid: string }),
+          ...(request.body as Record<string, unknown> | undefined),
+          admin: true
+        })
+      );
+      server.post('/api/v1/groups/:chatId/participants/:participantWid/demote', async (request) =>
+        deps.operations.setWhatsappGroupParticipantAdmin({
+          ...(request.params as { chatId: string; participantWid: string }),
+          ...(request.body as Record<string, unknown> | undefined),
+          admin: false
+        })
+      );
+      server.post('/api/v1/groups/:chatId/leave', async (request) =>
+        deps.operations.leaveWhatsappGroup({
+          ...(request.params as { chatId: string }),
+          ...(request.body as Record<string, unknown> | undefined)
+        })
+      );
+      server.post('/api/v1/groups/:chatId/delete-for-everyone', async (request) =>
+        deps.operations.deleteWhatsappGroupForEveryone({
+          ...(request.params as { chatId: string }),
+          ...(request.body as Record<string, unknown> | undefined)
+        })
+      );
+      server.post('/api/v1/communities/:chatId/groups', async (request) =>
+        deps.operations.createWhatsappCommunityChildGroup({
+          ...(request.params as { chatId: string }),
+          body: request.body ?? {}
+        })
+      );
+      server.delete('/api/v1/communities/:communityChatId/groups/:childChatId', async (request) =>
+        deps.operations.unlinkWhatsappCommunityChild({
+          ...(request.params as { communityChatId: string; childChatId: string }),
+          ...(request.query as { envFile?: string | undefined })
+        })
+      );
+      server.post('/api/v1/communities/:chatId/delete', async (request) =>
+        deps.operations.deleteWhatsappCommunity({
+          ...(request.params as { chatId: string }),
+          ...(request.body as Record<string, unknown> | undefined)
+        })
+      );
     }
   });
 }

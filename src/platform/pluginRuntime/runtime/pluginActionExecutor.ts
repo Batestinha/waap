@@ -5,6 +5,7 @@ import type { BotJobQueue } from '../../jobs/queue';
 import { enqueueJob, enqueuePluginJob } from '../../jobs/queue';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
 import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
+import { deleteGroupForEveryone } from '../../governance/groups/groupLifecycle';
 import type { PluginManifest } from '../manifest';
 import {
   isDangerousPluginActionType,
@@ -159,6 +160,10 @@ export class PluginActionExecutor {
       case 'group.approveMembershipRequest':
       case 'group.rejectMembershipRequest':
         return capabilities.canApproveMembers ? undefined : 'canApproveMembers';
+      case 'group.deleteForEveryone':
+      case 'community.delete':
+      case 'community.deleteWithChildren':
+        return capabilities.canRemoveMembers ? undefined : 'canRemoveMembers';
       default:
         return undefined;
     }
@@ -256,6 +261,16 @@ export class PluginActionExecutor {
         return;
       case 'community.unlinkGroup':
         await this.deps.transport.unlinkCommunityGroup(action.groupWid, action.parentCommunityWid);
+        return;
+      case 'group.leave':
+        await this.deps.transport.leaveGroup(action.groupWid);
+        return;
+      case 'group.deleteForEveryone':
+      case 'community.delete':
+        await deleteGroupForEveryone({ transport: this.deps.transport, chatId: action.groupWid });
+        return;
+      case 'community.deleteWithChildren':
+        await deleteGroupForEveryone({ transport: this.deps.transport, chatId: action.groupWid, deleteChildren: true });
         return;
       case 'plugin.enqueueJob':
         if (action.pluginId !== input.pluginId) {

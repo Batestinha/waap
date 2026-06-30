@@ -382,6 +382,80 @@ select {
   border-radius: 6px;
 }
 
+.groups-communities-page section {
+  min-width: 0;
+}
+
+.community-card .ant-card-extra {
+  max-width: 100%;
+}
+
+.group-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.group-card {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.group-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.group-card-header .ant-space,
+.group-card-meta,
+.group-card-meta .ant-typography {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.group-card-meta .ant-typography {
+  overflow-wrap: anywhere;
+}
+
+.member-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+}
+
+.member-row > div:first-child {
+  display: grid;
+  min-width: 0;
+}
+
+.member-row .ant-typography {
+  overflow-wrap: anywhere;
+}
+
+.scope-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 @media (min-width: 1200px) {
   .page-grid.two-column {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -481,5 +555,15 @@ select {
 
   .events-row-grid {
     grid-template-columns: 1fr;
+  }
+
+  .group-card-grid,
+  .member-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .member-row {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }

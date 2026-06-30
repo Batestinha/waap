@@ -16,7 +16,11 @@ export type DoasActionName =
   | 'info-lock'
   | 'info-unlock'
   | 'revoke-invite'
-  | 'unlink-community';
+  | 'unlink-community'
+  | 'leave'
+  | 'delete-group'
+  | 'delete-community'
+  | 'delete-community-children';
 
 export interface DoasExecutionTarget {
   groupWid: string;
@@ -56,13 +60,19 @@ const HIGH_RISK_ACTIONS = new Set<DoasActionName>([
   'promote',
   'demote',
   'revoke-invite',
-  'unlink-community'
+  'unlink-community',
+  'leave',
+  'delete-group',
+  'delete-community',
+  'delete-community-children'
 ]);
 
 const FANOUT_UNSUPPORTED_ACTIONS = new Set<DoasActionName>([
   'delete',
   'approve',
-  'reject'
+  'reject',
+  'delete-community',
+  'delete-community-children'
 ]);
 
 const DESTRUCTIVE_BOT_TARGET_ACTIONS = new Set<DoasActionName>([
@@ -115,6 +125,9 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
         return { ok: false, reason: 'linked-parent-required' };
       }
       return planGroupActions(input, (target) => communityUnlinkAction(input, target, input.parentCommunityWid!));
+    case 'delete-community':
+    case 'delete-community-children':
+      return planGroupActions(input, (target) => communityDeleteAction(input, target));
     default:
       return planGroupActions(input, (target) => groupAction(input, target));
   }
@@ -158,6 +171,10 @@ function groupAction(input: DoasPlanInput, target: DoasExecutionTarget): PluginA
       return { type: 'group.unlockInfo', groupWid: target.groupWid, reason };
     case 'revoke-invite':
       return { type: 'group.revokeInvite', groupWid: target.groupWid, reason };
+    case 'leave':
+      return { type: 'group.leave', groupWid: target.groupWid, reason };
+    case 'delete-group':
+      return { type: 'group.deleteForEveryone', groupWid: target.groupWid, reason };
     default:
       throw new Error(`Unsupported doas group action: ${input.actionName}`);
   }
@@ -174,6 +191,18 @@ function communityUnlinkAction(
     parentCommunityWid,
     reason: input.text || 'doas unlink-community'
   };
+}
+
+function communityDeleteAction(input: DoasPlanInput, target: DoasExecutionTarget): PluginAction {
+  const reason = input.text || `doas ${input.actionName}`;
+  switch (input.actionName) {
+    case 'delete-community':
+      return { type: 'community.delete', groupWid: target.groupWid, reason };
+    case 'delete-community-children':
+      return { type: 'community.deleteWithChildren', groupWid: target.groupWid, reason };
+    default:
+      throw new Error(`Unsupported doas community delete action: ${input.actionName}`);
+  }
 }
 
 function membershipAction(input: DoasPlanInput, target: DoasExecutionTarget, userWid: string): PluginAction {

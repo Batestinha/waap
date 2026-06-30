@@ -11,7 +11,6 @@ const EXPLICIT_PAGE_PATHS: Record<string, string> = {
   'database-settings': '/runtime/database-settings',
   'platform-language': '/runtime/language',
   'wa-accounts-bot-profiles': '/accounts/profiles',
-  'groups-scopes': '/groups',
   groups: '/groups',
   scopes: '/groups/scopes',
   'access-permissions': '/access',

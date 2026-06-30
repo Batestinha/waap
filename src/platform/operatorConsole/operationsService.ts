@@ -318,7 +318,58 @@ const actionSchemas = {
   })
 };
 
+const groupTreeInputSchema = z.object({
+  botBindingId: z.string().trim().min(1).optional(),
+  envFile: z.string().trim().min(1).optional(),
+  filter: z.string().trim().min(1).optional()
+}).strict();
+
+const groupRuntimeInputSchema = z.object({
+  envFile: z.string().trim().min(1).optional()
+}).strict();
+
+const groupCreateInputSchema = groupRuntimeInputSchema.extend({
+  title: z.string().trim().min(1),
+  participantWids: z.array(z.string().trim().min(1)).default([]),
+  parentCommunityChatId: groupChatIdSchema.optional(),
+  scopeId: z.string().trim().min(1).optional(),
+  autoSendInviteV4: z.boolean().optional()
+}).strict();
+
+const communityCreateInputSchema = groupRuntimeInputSchema.extend({
+  title: z.string().trim().min(1),
+  description: z.string().trim().optional()
+}).strict();
+
+const groupSettingsInputSchema = groupRuntimeInputSchema.extend({
+  subject: z.string().trim().min(1).optional(),
+  description: z.string().optional(),
+  messagesAdminsOnly: z.boolean().optional(),
+  infoAdminsOnly: z.boolean().optional()
+}).strict();
+
+const groupParticipantInputSchema = groupRuntimeInputSchema.extend({
+  participantWids: z.array(z.string().trim().min(1)).min(1)
+}).strict();
+
+const communityChildCreateInputSchema = groupCreateInputSchema.omit({ parentCommunityChatId: true });
+
+const communityDeleteInputSchema = groupRuntimeInputSchema.extend({
+  deleteChildren: z.boolean().optional()
+}).strict();
+
 type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate>;
+
+interface GroupBindingOption {
+  botBindingId: string;
+  botAccountId: string;
+  botProfileId: string;
+  envFile?: string | undefined;
+  label: string;
+  botAccountDisplayName?: string | null | undefined;
+  botProfileDisplayName?: string | null | undefined;
+  botBindingDisplayName?: string | null | undefined;
+}
 
 interface RuntimeBridgeActionTarget {
   envFile?: string | undefined;
@@ -499,6 +550,142 @@ export class OperatorConsoleOperationsService {
       return { ok: true, groups: [], database };
     }
     return this.groups.listGroups(filter);
+  }
+
+  async groupCommunityTree(input: unknown = {}) {
+    const parsed = groupTreeInputSchema.parse(input ?? {});
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      const selectedBinding = this.defaultGroupBindingOption();
+      const bindings = [selectedBinding];
+      return { ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings, selectedBinding, database };
+    }
+    const bindings = await this.groupBindingOptions();
+    const selectedBinding = await this.resolveGroupBinding(parsed, bindings);
+    const tree = await this.groupManagerForBinding(selectedBinding).communityTree(parsed.filter);
+    return {
+      ...tree,
+      bindings,
+      selectedBinding,
+      database
+    };
+  }
+
+  async groupLiveDetail(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeAction('group.liveDetail', { chatId: parsed.chatId }, parsed.envFile);
+  }
+
+  async discoverGroupsForBinding(input: unknown = {}) {
+    const parsed = groupRuntimeInputSchema.parse(input ?? {});
+    return this.executeRuntimeBridgeAction('group.discover', {}, parsed.envFile);
+  }
+
+  async createWhatsappGroup(input: unknown = {}) {
+    const parsed = groupCreateInputSchema.parse(input ?? {});
+    return this.executeRuntimeBridgeAction('group.create', {
+      title: parsed.title,
+      participantWids: uniqueStrings(parsed.participantWids),
+      ...(parsed.parentCommunityChatId ? { parentCommunityChatId: parsed.parentCommunityChatId } : {}),
+      ...(parsed.scopeId ? { scopeId: parsed.scopeId } : {}),
+      ...(parsed.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.autoSendInviteV4 } : {})
+    }, parsed.envFile);
+  }
+
+  async createWhatsappCommunity(input: unknown = {}) {
+    const parsed = communityCreateInputSchema.parse(input ?? {});
+    return this.executeRuntimeBridgeAction('community.create', {
+      title: parsed.title,
+      ...(parsed.description ? { description: parsed.description } : {})
+    }, parsed.envFile);
+  }
+
+  async updateWhatsappGroupSettings(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.merge(groupSettingsInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeAction('group.settings.update', {
+      chatId: parsed.chatId,
+      ...(parsed.subject !== undefined ? { subject: parsed.subject } : {}),
+      ...(parsed.description !== undefined ? { description: parsed.description } : {}),
+      ...(parsed.messagesAdminsOnly !== undefined ? { messagesAdminsOnly: parsed.messagesAdminsOnly } : {}),
+      ...(parsed.infoAdminsOnly !== undefined ? { infoAdminsOnly: parsed.infoAdminsOnly } : {})
+    }, parsed.envFile);
+  }
+
+  async revokeWhatsappGroupInvite(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeAction('group.invite.revoke', { chatId: parsed.chatId }, parsed.envFile);
+  }
+
+  async addWhatsappGroupParticipants(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.merge(groupParticipantInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeAction('group.participants.add', {
+      chatId: parsed.chatId,
+      participantWids: uniqueStrings(parsed.participantWids)
+    }, parsed.envFile);
+  }
+
+  async removeWhatsappGroupParticipant(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.extend({
+      participantWid: z.string().trim().min(1)
+    }).merge(groupRuntimeInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeAction('group.participants.remove', {
+      chatId: parsed.chatId,
+      participantWid: parsed.participantWid
+    }, parsed.envFile);
+  }
+
+  async setWhatsappGroupParticipantAdmin(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.extend({
+      participantWid: z.string().trim().min(1),
+      admin: z.boolean()
+    }).merge(groupRuntimeInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeAction(parsed.admin ? 'group.participants.promote' : 'group.participants.demote', {
+      chatId: parsed.chatId,
+      participantWid: parsed.participantWid
+    }, parsed.envFile);
+  }
+
+  async leaveWhatsappGroup(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeAction('group.leaveLive', { chatId: parsed.chatId }, parsed.envFile);
+  }
+
+  async deleteWhatsappGroupForEveryone(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeAction('group.deleteForEveryone', { chatId: parsed.chatId }, parsed.envFile);
+  }
+
+  async createWhatsappCommunityChildGroup(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.extend({
+      body: communityChildCreateInputSchema
+    }).parse(input ?? {});
+    return this.executeRuntimeBridgeAction('group.create', {
+      title: parsed.body.title,
+      participantWids: uniqueStrings(parsed.body.participantWids),
+      parentCommunityChatId: parsed.chatId,
+      ...(parsed.body.scopeId ? { scopeId: parsed.body.scopeId } : {}),
+      ...(parsed.body.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.body.autoSendInviteV4 } : {})
+    }, parsed.body.envFile);
+  }
+
+  async unlinkWhatsappCommunityChild(input: unknown = {}) {
+    const parsed = z.object({
+      communityChatId: groupChatIdSchema,
+      childChatId: groupChatIdSchema,
+      envFile: z.string().trim().min(1).optional()
+    }).strict().parse(input ?? {});
+    return this.executeRuntimeBridgeAction('community.unlinkGroup', {
+      communityChatId: parsed.communityChatId,
+      childChatId: parsed.childChatId
+    }, parsed.envFile);
+  }
+
+  async deleteWhatsappCommunity(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.merge(communityDeleteInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeAction('community.delete', {
+      chatId: parsed.chatId,
+      deleteChildren: parsed.deleteChildren === true
+    }, parsed.envFile);
   }
 
   async scopesList() {
@@ -1037,6 +1224,71 @@ export class OperatorConsoleOperationsService {
       appBaseUrl: this.config.APP_BASE_URL,
       token: this.config.BOT_INTERNAL_ADMIN_TOKEN ?? ''
     };
+  }
+
+  private groupManagerForBinding(binding: GroupBindingOption): GroupManager {
+    return new GroupManager(this.db, new PrismaAuditLogger(this.db), binding.botProfileId, binding.botBindingId);
+  }
+
+  private async groupBindingOptions(): Promise<GroupBindingOption[]> {
+    const bindings = await this.db.botAccountProfileBinding.findMany({
+      include: {
+        botAccount: { select: { id: true, displayName: true, boundWid: true } },
+        botProfile: { select: { id: true, displayName: true } }
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }]
+    });
+    const rows = bindings.map((binding) => {
+      const accountName = binding.botAccount.displayName?.trim() || binding.botAccount.id;
+      const profileName = binding.botProfile.displayName?.trim() || binding.botProfile.id;
+      const label = binding.displayName?.trim()
+        || `${accountName} / ${profileName}`;
+      return {
+        botBindingId: binding.id,
+        botAccountId: binding.botAccountId,
+        botProfileId: binding.botProfileId,
+        ...(binding.envFile ? { envFile: binding.envFile } : {}),
+        label,
+        botAccountDisplayName: binding.botAccount.displayName,
+        botProfileDisplayName: binding.botProfile.displayName,
+        botBindingDisplayName: binding.displayName
+      };
+    });
+    if (rows.some((row) => row.botBindingId === this.config.BOT_BINDING_ID)) {
+      return rows;
+    }
+    return [this.defaultGroupBindingOption(), ...rows];
+  }
+
+  private defaultGroupBindingOption(): GroupBindingOption {
+    return {
+      botBindingId: this.config.BOT_BINDING_ID,
+      botAccountId: this.config.BOT_ACCOUNT_ID,
+      botProfileId: this.config.BOT_PROFILE_ID,
+      label: `${this.config.BOT_ACCOUNT_ID} / ${this.config.BOT_PROFILE_ID}`
+    };
+  }
+
+  private async resolveGroupBinding(input: {
+    botBindingId?: string | undefined;
+    envFile?: string | undefined;
+  }, existingBindings?: GroupBindingOption[] | undefined): Promise<GroupBindingOption> {
+    const bindings = existingBindings ?? await this.groupBindingOptions();
+    const matched = input.envFile
+      ? bindings.find((binding) => binding.envFile === input.envFile)
+      : input.botBindingId
+        ? bindings.find((binding) => binding.botBindingId === input.botBindingId)
+        : bindings.find((binding) => binding.botBindingId === this.config.BOT_BINDING_ID) ?? bindings[0];
+    if (!matched) {
+      throw httpError(404, 'No bot account/profile bindings are available.');
+    }
+    if (input.envFile && matched.envFile !== input.envFile) {
+      throw httpError(404, `Unknown bot profile env file: ${input.envFile}`);
+    }
+    if (input.botBindingId && matched.botBindingId !== input.botBindingId) {
+      throw httpError(404, `Unknown bot binding: ${input.botBindingId}`);
+    }
+    return matched;
   }
 
   private async executeRuntimeBridgeAction(actionId: string, body: unknown, envFile?: string | undefined): Promise<unknown> {

@@ -23,6 +23,7 @@ import { registerPermissionCommands } from '../../adminBot/commands/permissionCo
 import { AccountManager } from '../../platform/governance/accounts/accountManager';
 import { registerAccountCommands } from '../../adminBot/commands/accountCommands';
 import { GroupManager } from '../../platform/governance/groups/groupManager';
+import { deleteGroupForEveryone, type DeleteGroupForEveryoneResult } from '../../platform/governance/groups/groupLifecycle';
 import { registerGroupCommands } from '../../adminBot/commands/groupCommands';
 import { ScopeManager } from '../../platform/governance/scopes/scopeManager';
 import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
@@ -981,21 +982,56 @@ function isWhatsappWebNavigationRace(error: unknown): boolean {
 }
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
+const runtimeGroupChatIdSchema = z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase());
 const runtimeActionSchemas = {
   groupChat: z.object({
-    chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase())
+    chatId: runtimeGroupChatIdSchema
   }),
   groupAdd: z.object({
-    chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase()),
+    chatId: runtimeGroupChatIdSchema,
     displayName: z.string().trim().min(1).optional()
   }),
+  groupCreate: z.object({
+    title: z.string().trim().min(1),
+    participantWids: z.array(z.string().trim().min(1)).default([]),
+    parentCommunityChatId: runtimeGroupChatIdSchema.optional(),
+    scopeId: z.string().trim().min(1).optional(),
+    autoSendInviteV4: z.boolean().optional()
+  }).strict(),
+  communityCreate: z.object({
+    title: z.string().trim().min(1),
+    description: z.string().trim().optional()
+  }).strict(),
+  groupSettings: z.object({
+    chatId: runtimeGroupChatIdSchema,
+    subject: z.string().trim().min(1).optional(),
+    description: z.string().optional(),
+    messagesAdminsOnly: z.boolean().optional(),
+    infoAdminsOnly: z.boolean().optional()
+  }).strict(),
+  groupParticipants: z.object({
+    chatId: runtimeGroupChatIdSchema,
+    participantWids: z.array(z.string().trim().min(1)).min(1)
+  }).strict(),
+  groupParticipant: z.object({
+    chatId: runtimeGroupChatIdSchema,
+    participantWid: z.string().trim().min(1)
+  }).strict(),
+  communityLink: z.object({
+    communityChatId: runtimeGroupChatIdSchema,
+    childChatId: runtimeGroupChatIdSchema
+  }).strict(),
+  communityDelete: z.object({
+    chatId: runtimeGroupChatIdSchema,
+    deleteChildren: z.boolean().optional()
+  }).strict(),
   groupScopeLink: z.object({
     scopeId: z.string().trim().min(1),
-    chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase())
+    chatId: runtimeGroupChatIdSchema
   }),
   chatArchiveReplay: z.object({
-    chatId: z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase()).optional(),
-    chatIds: z.array(z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase())).optional(),
+    chatId: runtimeGroupChatIdSchema.optional(),
+    chatIds: z.array(runtimeGroupChatIdSchema).optional(),
     limit: z.number().int().positive().max(5_000).optional(),
     since: z.string().trim().datetime().optional(),
     until: z.string().trim().datetime().optional(),
@@ -1026,6 +1062,39 @@ function createRuntimeAdminActions(input: {
       switch (actionId) {
         case 'group.discover':
           return input.groups.discover(input.transport);
+        case 'group.liveDetail': {
+          const parsed = runtimeActionSchemas.groupChat.parse(body);
+          const [status, metadata, participants, capabilities, contacts] = await Promise.all([
+            input.groups.getGroupStatus(parsed.chatId),
+            input.transport.getGroupMetadataSnapshot(parsed.chatId),
+            input.transport.getGroupParticipants(parsed.chatId),
+            input.transport.getGroupCapabilities(parsed.chatId),
+            input.transport.getKnownContacts()
+          ]);
+          return { status, metadata, participants, capabilities, contacts };
+        }
+        case 'group.create': {
+          const parsed = runtimeActionSchemas.groupCreate.parse(body);
+          const created = await input.transport.createGroup(parsed.title, parsed.participantWids, {
+            ...(parsed.parentCommunityChatId ? { parentGroupId: parsed.parentCommunityChatId } : {}),
+            ...(parsed.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.autoSendInviteV4 } : {})
+          });
+          await input.groups.syncGroupCommunityMetadata(created.chatId, input.transport, created.title);
+          const group = parsed.scopeId
+            ? (await input.groups.attach(parsed.scopeId, created.chatId, created.title), await input.groups.getGroupStatus(created.chatId))
+            : await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
+          const participantCount = await input.groups.syncCurrentGroupMembers(created.chatId, input.transport).catch(() => undefined);
+          return { created, group, participantCount };
+        }
+        case 'community.create': {
+          const parsed = runtimeActionSchemas.communityCreate.parse(body);
+          const created = await input.transport.createCommunity(parsed.title, {
+            ...(parsed.description ? { description: parsed.description } : {})
+          });
+          await input.groups.syncGroupCommunityMetadata(created.chatId, input.transport, created.title);
+          const group = await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
+          return { created, group };
+        }
         case 'group.addGroup': {
           const parsed = runtimeActionSchemas.groupAdd.parse(body);
           const scopeId = await input.groups.addCurrentGroup(OPERATOR_CONSOLE_ACTOR_WID, parsed.chatId, parsed.displayName);
@@ -1046,6 +1115,87 @@ function createRuntimeAdminActions(input: {
         }
         case 'group.health':
           return { text: await input.groups.health(runtimeActionSchemas.groupChat.parse(body).chatId, input.transport) };
+        case 'group.settings.update': {
+          const parsed = runtimeActionSchemas.groupSettings.parse(body);
+          if (parsed.subject !== undefined) {
+            await input.transport.setGroupSubject(parsed.chatId, parsed.subject);
+          }
+          if (parsed.description !== undefined) {
+            await input.transport.setGroupDescription(parsed.chatId, parsed.description);
+          }
+          if (parsed.messagesAdminsOnly !== undefined) {
+            await input.transport.setGroupMessagesAdminsOnly(parsed.chatId, parsed.messagesAdminsOnly);
+          }
+          if (parsed.infoAdminsOnly !== undefined) {
+            await input.transport.setGroupInfoAdminsOnly(parsed.chatId, parsed.infoAdminsOnly);
+          }
+          const [metadata, status] = await Promise.all([
+            input.groups.syncGroupCommunityMetadata(parsed.chatId, input.transport),
+            input.groups.getGroupStatus(parsed.chatId)
+          ]);
+          return { chatId: parsed.chatId, metadata, status };
+        }
+        case 'group.invite.revoke': {
+          const parsed = runtimeActionSchemas.groupChat.parse(body);
+          const inviteCode = await input.transport.revokeGroupInvite(parsed.chatId);
+          return { chatId: parsed.chatId, inviteCode };
+        }
+        case 'group.participants.add': {
+          const parsed = runtimeActionSchemas.groupParticipants.parse(body);
+          const results = [];
+          for (const participantWid of parsed.participantWids) {
+            await input.transport.addParticipant(parsed.chatId, participantWid);
+            results.push({ participantWid, added: true });
+          }
+          const participantCount = await input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport).catch(() => undefined);
+          return { chatId: parsed.chatId, results, participantCount };
+        }
+        case 'group.participants.remove': {
+          const parsed = runtimeActionSchemas.groupParticipant.parse(body);
+          await input.transport.removeParticipant(parsed.chatId, parsed.participantWid);
+          const participantCount = await input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport).catch(() => undefined);
+          return { chatId: parsed.chatId, participantWid: parsed.participantWid, removed: true, participantCount };
+        }
+        case 'group.participants.promote': {
+          const parsed = runtimeActionSchemas.groupParticipant.parse(body);
+          await input.transport.promoteParticipant(parsed.chatId, parsed.participantWid);
+          const participantCount = await input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport).catch(() => undefined);
+          return { chatId: parsed.chatId, participantWid: parsed.participantWid, promoted: true, participantCount };
+        }
+        case 'group.participants.demote': {
+          const parsed = runtimeActionSchemas.groupParticipant.parse(body);
+          await input.transport.demoteParticipant(parsed.chatId, parsed.participantWid);
+          const participantCount = await input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport).catch(() => undefined);
+          return { chatId: parsed.chatId, participantWid: parsed.participantWid, demoted: true, participantCount };
+        }
+        case 'community.unlinkGroup': {
+          const parsed = runtimeActionSchemas.communityLink.parse(body);
+          await input.transport.unlinkCommunityGroup(parsed.childChatId, parsed.communityChatId);
+          const metadata = await input.groups.syncGroupCommunityMetadata(parsed.childChatId, input.transport);
+          return { communityChatId: parsed.communityChatId, childChatId: parsed.childChatId, unlinked: true, metadata };
+        }
+        case 'group.leaveLive': {
+          const parsed = runtimeActionSchemas.groupChat.parse(body);
+          await input.transport.leaveGroup(parsed.chatId);
+          await input.groups.markLeft(parsed.chatId);
+          return { chatId: parsed.chatId, left: true };
+        }
+        case 'group.deleteForEveryone': {
+          const parsed = runtimeActionSchemas.groupChat.parse(body);
+          const result = await deleteGroupForEveryone({ transport: input.transport, chatId: parsed.chatId });
+          await markDeletedGroupsLeft(input.groups, result);
+          return result;
+        }
+        case 'community.delete': {
+          const parsed = runtimeActionSchemas.communityDelete.parse(body);
+          const result = await deleteGroupForEveryone({
+            transport: input.transport,
+            chatId: parsed.chatId,
+            deleteChildren: parsed.deleteChildren === true
+          });
+          await markDeletedGroupsLeft(input.groups, result);
+          return result;
+        }
         case 'chatArchive.replayNow': {
           const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
           const chatIds = await replayTargetChatIds(input.groups, parsed.chatId, parsed.chatIds);
@@ -1152,6 +1302,13 @@ async function replayTargetChatIds(
     throw httpError(400, `Unable to list enrolled archive groups for filter "${listed.filter}".`);
   }
   return uniqueRuntimeChatIds(listed.groups.map((group) => group.chatId));
+}
+
+async function markDeletedGroupsLeft(groups: GroupManager, result: DeleteGroupForEveryoneResult): Promise<void> {
+  await groups.markLeft(result.chatId);
+  for (const child of result.childResults ?? []) {
+    await markDeletedGroupsLeft(groups, child);
+  }
 }
 
 function summarizeChatArchiveReplay(
