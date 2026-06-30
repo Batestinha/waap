@@ -416,6 +416,52 @@ describe('operator console', () => {
     ]));
   });
 
+  it('serves container runtime action ownership from runtime metadata', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const runtimeState = {
+      runtime: 'docker-compose',
+      platformActions: ['compose.logs'],
+      actions: ['compose.logs', 'compose.bot.start'],
+      services: [
+        { service: 'bot', actions: ['compose.bot.start'] },
+        { service: 'worker', actions: [] }
+      ],
+      volumes: []
+    };
+    const profiles = {
+      containerRuntimeState: vi.fn(async () => runtimeState)
+    };
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      profiles: profiles as never,
+      operations: {} as never
+    });
+
+    const response = await server.inject({
+      method: 'GET',
+      url: '/api/v1/container-runtime',
+      headers: await authenticatedHeaders(server)
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      platformActions: ['compose.logs'],
+      services: [
+        expect.objectContaining({ service: 'bot', actions: ['compose.bot.start'] }),
+        expect.objectContaining({ service: 'worker', actions: [] })
+      ]
+    });
+    expect(profiles.containerRuntimeState).toHaveBeenCalledOnce();
+  });
+
   it('serves Tailscale access state and connect actions through the module route', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -1194,10 +1240,13 @@ describe('operator console', () => {
     expect(app).toContain("case 'containerRuntime'");
     expect(app).toContain('Platform Actions');
     expect(app).toContain('Persistent Volumes');
-    expect(app).toContain('function actionIdsForService');
-    expect(app).toContain('compose.bot.start');
-    expect(app).toContain('compose.worker.start');
-    expect(app).toContain('compose.operator-console.restart');
+    expect(app).toContain('data.platformActions');
+    expect(app).toContain('props.service.actions');
+    expect(app).not.toContain('function actionIdsForService');
+    expect(app).not.toContain('function platformActionIds');
+    expect(app).not.toContain("'compose.bot.start'");
+    expect(app).not.toContain("'compose.worker.start'");
+    expect(app).not.toContain("'compose.operator-console.restart'");
     expect(app).toContain('runOperatorAction(props.action.id');
   });
 

@@ -17,7 +17,7 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
         <Space direction="vertical" size="large" className="full-width">
           <Alert type="warning" showIcon message={stringValue(data.adminWarning, 'Container runtime actions can change platform services.')} />
           <Card title="Platform Actions">
-            <ActionGrid actions={props.actions} actionIds={platformActionIds(asArray(data.actions).map(String))} onDone={state.reload} />
+            <ActionGrid actions={props.actions} actionIds={asArray(data.platformActions).map(String)} onDone={state.reload} />
           </Card>
           <Card title="Start Sequence">
             <Space wrap>{asArray(data.startSequence).map((step, index) => <Tag key={`${index}-${String(step)}`}>{String(step)}</Tag>)}</Space>
@@ -28,7 +28,6 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
                 key={`${stringValue(asRecord(service).service)}-${index}`}
                 service={asRecord(service)}
                 actions={props.actions}
-                actionIds={asArray(data.actions).map(String)}
                 onDone={state.reload}
               />
             ))}
@@ -44,24 +43,10 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
   );
 }
 
-function platformActionIds(actionIds: string[]): string[] {
-  const serviceActions = new Set([
-    'compose.infrastructure.start',
-    'compose.bot.start',
-    'compose.bot.stop',
-    'compose.bot.restart',
-    'compose.worker.start',
-    'compose.worker.stop',
-    'compose.operator-console.restart',
-    'compose.migrate'
-  ]);
-  return actionIds.filter((actionId) => !serviceActions.has(actionId));
-}
-
 function ActionGrid(props: { actions: OperatorConsoleActionDescriptor[]; actionIds: string[]; onDone: () => void }): ReactElement {
   const visible = props.actions.filter((action) =>
     action.status === 'implemented' &&
-    (props.actionIds.length === 0 || props.actionIds.includes(action.id))
+    props.actionIds.includes(action.id)
   );
   if (!visible.length) {
     return <Typography.Text type="secondary">No lifecycle actions available.</Typography.Text>;
@@ -108,12 +93,11 @@ function RuntimeActionButton(props: { action: OperatorConsoleActionDescriptor; o
 function ServiceCard(props: {
   service: JsonRecord;
   actions: OperatorConsoleActionDescriptor[];
-  actionIds: string[];
   onDone: () => void;
 }): ReactElement {
   const ports = asArray(props.service.publishedPorts);
   const pending = asArray(props.service.pendingRestart);
-  const serviceActionIds = actionIdsForService(stringValue(props.service.service), props.actionIds);
+  const serviceActionIds = asArray(props.service.actions).map(String);
   return (
     <Card
       size="small"
@@ -134,19 +118,6 @@ function ServiceCard(props: {
       </Space>
     </Card>
   );
-}
-
-function actionIdsForService(service: string, availableActionIds: string[]): string[] {
-  const map: Record<string, string[]> = {
-    postgres: ['compose.infrastructure.start'],
-    redis: ['compose.infrastructure.start'],
-    bot: ['compose.bot.start', 'compose.bot.stop', 'compose.bot.restart'],
-    worker: ['compose.worker.start', 'compose.worker.stop'],
-    'operator-console': ['compose.operator-console.restart'],
-    migrate: ['compose.migrate']
-  };
-  const allowed = new Set(map[service] ?? []);
-  return availableActionIds.filter((actionId) => allowed.has(actionId));
 }
 
 function VolumeCard(props: { volume: JsonRecord }): ReactElement {

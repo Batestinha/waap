@@ -146,6 +146,14 @@ export class OperatorConsoleProfileService {
           selected.settings.enableWhatsappRuntime ? 'bot service restart applies WhatsApp runtime config changes' : null
         ].filter(Boolean)
       : [];
+    const serviceSpecs = [
+      { service: 'postgres', actions: ['compose.infrastructure.start'] },
+      { service: 'redis', actions: ['compose.infrastructure.start'] },
+      { service: 'bot', actions: ['compose.bot.start', 'compose.bot.stop', 'compose.bot.restart'] },
+      { service: 'operator-console', actions: ['compose.operator-console.restart'] },
+      { service: 'worker', actions: ['compose.worker.start', 'compose.worker.stop'] },
+      { service: 'migrate', actions: ['compose.migrate'] }
+    ];
     return {
       runtime: 'docker-compose',
       adminWarning: 'operator-console mounts /var/run/docker.sock and is host/runtime admin level.',
@@ -156,8 +164,9 @@ export class OperatorConsoleProfileService {
         'Wait for /health.',
         'Show logs.'
       ],
-      services: ['postgres', 'redis', 'bot', 'operator-console', 'worker', 'migrate'].map((service) => ({
+      services: serviceSpecs.map(({ service, actions }) => ({
         service,
+        actions,
         composeStatus: service === 'bot' && selected?.bot.running ? 'running-or-health-responding' : 'unknown',
         health: service === 'bot' && selected?.bot.external ? 'healthy' : 'unknown',
         containerId: null,
@@ -179,6 +188,12 @@ export class OperatorConsoleProfileService {
         { name: 'app-logs', warning: 'Logs can include operational metadata.' },
         { name: 'app-tmp', warning: 'Temporary runtime data.' },
         { name: 'backups', warning: 'Backups may include secrets/auth material.' }
+      ],
+      platformActions: [
+        'compose.build',
+        'compose.logs',
+        'compose.backup.now',
+        'compose.dependencies.check'
       ],
       actions: [
         'compose.build',
