@@ -140,9 +140,9 @@ describe('operator console', () => {
       renderer: 'waAccountsBotProfiles',
       navGroup: { label: 'Bot Settings' }
     });
-    expect(manifest.modules.find((module) => module.id === 'wa-accounts-bot-profiles')?.actions).toEqual(expect.arrayContaining([
+    expect(manifest.modules.find((module) => module.id === 'wa-accounts-bot-profiles')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
-      expect.objectContaining({ id: 'whatsapp.session.unpair', dangerous: true })
+      expect.objectContaining({ id: 'whatsapp.session.unpair' })
     ]));
     expect(manifest.modules.find((module) => module.id === 'access-permissions')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'subowner.list' }),
@@ -1626,7 +1626,7 @@ describe('operator console', () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
         ? { ok: true, botAccountId: 'account-a', botBindingId: 'binding-a', botProfileId: 'bot-a' }
-        : { ok: true, actionId: 'whatsapp.pairing.request', result: { requested: true } }
+        : { ok: true, actionId: 'group.discover', result: [{ chatId: '123@g.us', displayName: 'Group' }] }
     ), {
       status: 200,
       headers: { 'content-type': 'application/json' }
@@ -1657,18 +1657,37 @@ describe('operator console', () => {
       })
     });
 
-    await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.pairing.request', { envFile: '.env.bot-a' }))
+    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { envFile: '.env.bot-a' }))
       .resolves.toMatchObject({
         ok: true,
-        result: { requested: true }
+        result: [{ chatId: '123@g.us' }]
       });
 
     expect(fetchMock).toHaveBeenNthCalledWith(1, new URL('http://host.docker.internal:3210/internal/runtime/status'), expect.objectContaining({
       headers: expect.objectContaining({ 'x-wa-bot-admin-token': 'bot-a-token' })
     }));
-    expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/whatsapp.pairing.request'), expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/group.discover'), expect.objectContaining({
       body: JSON.stringify({ envFile: '.env.bot-a' })
     }));
+  });
+
+  it('rejects retired runtime WhatsApp linking actions from the operator-console action surface', async () => {
+    const runtimeOperations = new OperatorConsoleOperationsService({} as never, {
+      BOT_PROFILE_ID: 'docker-local',
+      APP_BASE_URL: 'http://localhost:3000',
+      BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
+    } as never);
+
+    await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.pairing.request', {}))
+      .rejects.toMatchObject({
+        statusCode: 404,
+        message: expect.stringContaining('Unknown operator-console action')
+      });
+    await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.session.unpair', { confirm: true }))
+      .rejects.toMatchObject({
+        statusCode: 404,
+        message: expect.stringContaining('Unknown operator-console action')
+      });
   });
 
   it('reports actionable runtime bridge fetch failures', async () => {
@@ -1682,12 +1701,12 @@ describe('operator console', () => {
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
     } as never);
 
-    await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.session.unpair', { confirm: true }))
+    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', {}))
       .rejects.toMatchObject({
         statusCode: 502,
         message: expect.stringContaining('Start or restart the selected bot profile')
       });
-    await expect(runtimeOperations.executeOperatorConsoleAction('whatsapp.session.unpair', { confirm: true }))
+    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', {}))
       .rejects.toMatchObject({
         message: expect.stringContaining('http://localhost:3000')
       });

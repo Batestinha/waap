@@ -124,28 +124,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented'
   }),
   action({
-    id: 'whatsapp.pairing.request',
-    title: 'Request pairing code',
-    description: 'Request a one-time WhatsApp pairing code from the running bot runtime.',
-    domain: 'wa-accounts-bot-profiles',
-    commands: [],
-    mutation: 'cache',
-    runtime: 'bot',
-    status: 'implemented'
-  }),
-  action({
-    id: 'whatsapp.session.unpair',
-    title: 'Unpair WhatsApp',
-    description: 'Log out the linked WhatsApp Web session and clear the bot-profile binding.',
-    domain: 'wa-accounts-bot-profiles',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'bot',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
     id: 'group.leave',
     title: 'Mark group left',
     description: 'Mark a group as left in persisted management state.',
