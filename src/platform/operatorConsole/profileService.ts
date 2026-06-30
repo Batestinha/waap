@@ -309,6 +309,18 @@ export class OperatorConsoleProfileService {
     return listBotEnvFiles(this.config.repoRoot);
   }
 
+  private envFilesForBotProfile(botProfileId: string): string[] {
+    const envFiles: string[] = [];
+    for (const envFile of this.listEnvFiles()) {
+      const envMap = this.readEnvMap(envFile);
+      const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
+      if (metadata.botProfileId === botProfileId) {
+        envFiles.push(envFile);
+      }
+    }
+    return envFiles;
+  }
+
   async profileState(envFile: string): Promise<BotProfileState> {
     this.assertKnownEnvFile(envFile);
     const env = this.envForFile(envFile);
@@ -359,6 +371,34 @@ export class OperatorConsoleProfileService {
       }
     });
     this.appendLauncherLog(`[operator-console] Created reusable bot profile ${input.botProfileId}.`);
+  }
+
+  async deleteProfileTemplate(botProfileId: string): Promise<{ botProfileId: string; deletedBindings: number; deleted: true }> {
+    const id = botProfileId.trim();
+    if (!id) {
+      throw new Error('Reusable bot profile ID is required.');
+    }
+    const template = (await this.profileTemplateSummaries()).find((profile) => profile.botProfileId === id);
+    if (!template) {
+      throw new Error(`Reusable bot profile ${id} does not exist.`);
+    }
+    const envFiles = this.envFilesForBotProfile(id);
+    if (envFiles.includes(DEFAULT_BOT_ENV_FILE)) {
+      throw new Error(`Reusable bot profile ${id} is attached to the default .env binding, which cannot be deleted.`);
+    }
+    const states = await Promise.all(envFiles.map((envFile) => this.profileState(envFile)));
+    const running = states.find((state) => state.bot.running || this.managed.get(state.envFile)?.process);
+    if (running) {
+      throw new Error(`Stop account/profile binding ${running.botBindingId} before deleting reusable bot profile ${id}.`);
+    }
+    for (const state of states) {
+      await this.deleteProfile(state.envFile);
+    }
+    const removedBindings = await this.db.botAccountProfileBinding.deleteMany({ where: { botProfileId: id } });
+    await this.db.botProfile.delete({ where: { id } });
+    const deletedBindings = states.length + removedBindings.count;
+    this.appendLauncherLog(`[operator-console] Deleted reusable bot profile ${id} and ${deletedBindings} account/profile binding${deletedBindings === 1 ? '' : 's'}.`);
+    return { botProfileId: id, deletedBindings, deleted: true };
   }
 
   async createAccount(rawInput: unknown): Promise<void> {

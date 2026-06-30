@@ -176,7 +176,11 @@ export class OperatorConsoleWhatsAppLinkService {
     }
     const runtime = await this.profiles.runningRuntimeForAccount(accountId);
     if (runtime) {
-      throw new Error(`Bot runtime ${runtime.botBindingId} is running for this account. Stop it in Container Runtime before unlinking.`);
+      if (input.stopRunningRuntime !== true) {
+        throw new Error(`Bot runtime ${runtime.botBindingId} is running for this account. Confirm runtime stop before unlinking.`);
+      }
+      await this.profiles.stopBot(runtime.envFile);
+      await this.waitForAccountRuntimeStopped(accountId, runtime.botBindingId);
     }
     const session = await this.db.whatsAppLinkSession.create({
       data: {
@@ -267,6 +271,18 @@ export class OperatorConsoleWhatsAppLinkService {
     child.on('exit', (code, signal) => {
       void this.handleExit(managed, code, signal);
     });
+  }
+
+  private async waitForAccountRuntimeStopped(accountId: string, botBindingId: string): Promise<void> {
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const runtime = await this.profiles.runningRuntimeForAccount(accountId);
+      if (!runtime) {
+        return;
+      }
+      await sleep(500);
+    }
+    throw new Error(`Timed out stopping bot runtime ${botBindingId} before unlinking.`);
   }
 
   private spawnLinker(accountId: string, mode: 'link' | 'unlink'): ChildProcess {
@@ -577,4 +593,8 @@ function boundedLog(log: string): string {
 
 function redactedPhone(phoneNumber: string): string {
   return phoneNumber.length <= 4 ? '****' : `${'*'.repeat(Math.max(0, phoneNumber.length - 4))}${phoneNumber.slice(-4)}`;
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
 }

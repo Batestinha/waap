@@ -493,6 +493,8 @@ describe('operator console', () => {
     expect(app).toContain('Create Reusable Bot Profile');
     expect(app).toContain('/api/v1/profiles/templates');
     expect(app).toContain('Reusable Bot Profiles');
+    expect(app).toContain('Unbind and delete profile');
+    expect(app).toContain('Unbind and delete reusable profile');
     expect(app).toContain('Attach Profile');
     expect(app).toContain('Reusable bot profile');
     expect(app).toContain('WhatsApp Linking');
@@ -503,7 +505,8 @@ describe('operator console', () => {
     expect(app).toContain('This link session is not running.');
     expect(app).toContain('Manual Pairing Code');
     expect(app).toContain('Unlink WhatsApp account');
-    expect(app).toContain('Open Container Runtime');
+    expect(app).toContain('Stop runtime and unlink WhatsApp account');
+    expect(app).toContain('stopRunningRuntime: runtimeRunning');
     expect(app).toContain("setAccountDrawerTab('linking')");
     expect(app).toContain('qr-canvas');
     expect(app).toContain('Pairing code');
@@ -1378,6 +1381,49 @@ describe('operator console', () => {
     expect(response.json().profileTemplates).toEqual([
       { botProfileId: 'support', botProfileDisplayName: 'Support', bindingCount: 0 }
     ]);
+  });
+
+  it('routes reusable profile template unbind and deletion through the profile service', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const profiles = {
+      deleteProfileTemplate: vi.fn(async () => ({ botProfileId: 'support', deletedBindings: 2, deleted: true })),
+      launcherState: vi.fn(async () => ({
+        selectedEnvFile: '.env',
+        profiles: [],
+        accounts: [],
+        profileTemplates: [],
+        launcher: {
+          host: '127.0.0.1',
+          port: 3100,
+          publicOrigin: 'http://localhost:3100',
+          remoteEnabled: true,
+          requireAuth: true,
+          logs: ''
+        }
+      }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      profiles: profiles as never,
+      operations: {} as never
+    });
+
+    const response = await server.inject({
+      method: 'DELETE',
+      url: '/api/v1/profiles/templates/support',
+      headers: await authenticatedHeaders(server)
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(profiles.deleteProfileTemplate).toHaveBeenCalledWith('support');
+    expect(response.json().profileTemplates).toEqual([]);
   });
 
   it('routes account-owned WhatsApp linking operations through the link service', async () => {

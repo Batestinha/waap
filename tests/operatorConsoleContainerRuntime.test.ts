@@ -322,6 +322,50 @@ describe('operator console container runtime catalog', () => {
     expect(db.state.botProfileBindings).toEqual([]);
   });
 
+  it('unbinds and deletes reusable bot profiles', async () => {
+    const repoRoot = makeTempDir();
+    const envPath = path.join(repoRoot, '.env.support');
+    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n', 'utf8');
+    writeFileSync(envPath, 'BOT_ACCOUNT_ID=account-1\nBOT_BINDING_ID=binding-1\nBOT_PROFILE_ID=support\nAPP_PORT=3210\nAPP_BASE_URL=http://host.docker.internal:3210\n', 'utf8');
+    const db = fakeDb({ botProfiles: [{ id: 'support', displayName: 'Support' }] });
+    db.state.botProfileBindings.push({ id: 'binding-1', botAccountId: 'account-1', botProfileId: 'support', envFile: '.env.support' });
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv
+    });
+    const profiles = new OperatorConsoleProfileService(config, { db: db as never });
+
+    await expect(profiles.deleteProfileTemplate('support')).resolves.toEqual({
+      botProfileId: 'support',
+      deletedBindings: 1,
+      deleted: true
+    });
+
+    expect(existsSync(envPath)).toBe(false);
+    expect(db.state.botProfiles).toEqual([]);
+    expect(db.state.botProfileBindings).toEqual([]);
+    expect(db.state.deletedBotBindingIds).toEqual(['binding-1']);
+  });
+
+  it('unbinds database-only account bindings when deleting reusable bot profiles', async () => {
+    const db = fakeDb({ botProfiles: [{ id: 'support', displayName: 'Support' }] });
+    db.state.botProfileBindings.push({ id: 'binding-1', botAccountId: 'account-1', botProfileId: 'support' });
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      db
+    });
+
+    await expect(profiles.deleteProfileTemplate('support')).resolves.toEqual({
+      botProfileId: 'support',
+      deletedBindings: 1,
+      deleted: true
+    });
+
+    expect(db.state.botProfiles).toEqual([]);
+    expect(db.state.botProfileBindings).toEqual([]);
+    expect(db.state.deletedBotBindingIds).toEqual(['binding-1']);
+  });
+
   it('rejects account bindings for missing reusable bot profiles', async () => {
     const { profiles } = fixtureInstances({
       envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
@@ -487,7 +531,7 @@ function fakeDb(seed: {
     botSetting?: { valueJson: unknown; updatedAt: Date } | undefined;
     botAccounts: Array<{ id: string; displayName: string | null }>;
     botProfiles: Array<{ id: string; displayName: string | null }>;
-    botProfileBindings: Array<{ id: string; botAccountId: string; botProfileId: string }>;
+    botProfileBindings: Array<{ id: string; botAccountId: string; botProfileId: string; envFile?: string | null | undefined }>;
     deletedBotBindingIds: string[];
     scopes: Array<{ id: string; botProfileId: string | null }>;
     pluginInstances: Array<{
@@ -590,12 +634,20 @@ function fakeDb(seed: {
         _count: {
           bindings: state.botProfileBindings.filter((binding) => binding.botProfileId === profile.id).length
         }
-      }))
+      })),
+      delete: async (input: { where: { id: string } }) => {
+        const index = state.botProfiles.findIndex((profile) => profile.id === input.where.id);
+        if (index < 0) {
+          throw new Error(`Missing bot profile ${input.where.id}`);
+        }
+        const [deleted] = state.botProfiles.splice(index, 1);
+        return deleted;
+      }
     },
     botAccountProfileBinding: {
       upsert: async (input: {
         where: { id: string };
-        create: { id: string; botAccountId: string; botProfileId: string };
+        create: { id: string; botAccountId: string; botProfileId: string; envFile?: string | null };
         update: { botAccountId?: string; botProfileId?: string };
       }) => {
         const existing = state.botProfileBindings.find((binding) => binding.id === input.where.id);
@@ -606,7 +658,8 @@ function fakeDb(seed: {
         const created = {
           id: input.create.id,
           botAccountId: input.create.botAccountId,
-          botProfileId: input.create.botProfileId
+          botProfileId: input.create.botProfileId,
+          envFile: input.create.envFile ?? null
         };
         state.botProfileBindings.push(created);
         return created;
@@ -622,9 +675,18 @@ function fakeDb(seed: {
         Object.assign(existing, input.data);
         return existing;
       },
-      deleteMany: async (input: { where: { id: string } }) => {
-        state.deletedBotBindingIds.push(input.where.id);
-        return { count: 0 };
+      deleteMany: async (input: { where: { id?: string; botProfileId?: string } }) => {
+        const deleted = state.botProfileBindings.filter((binding) =>
+          (input.where.id === undefined || binding.id === input.where.id) &&
+          (input.where.botProfileId === undefined || binding.botProfileId === input.where.botProfileId)
+        );
+        if (deleted.length) {
+          state.deletedBotBindingIds.push(...deleted.map((binding) => binding.id));
+        } else if (input.where.id) {
+          state.deletedBotBindingIds.push(input.where.id);
+        }
+        state.botProfileBindings = state.botProfileBindings.filter((binding) => !deleted.includes(binding));
+        return { count: deleted.length };
       },
       findUnique: async () => null
     },

@@ -25,6 +25,10 @@ const profileNamesBodySchema = z.object({
   botProfileDisplayName: z.string().trim().nullable().optional()
 });
 
+const botProfileIdParamsSchema = z.object({
+  botProfileId: z.string().min(1)
+});
+
 const tailscaleStartOnBootSchema = z.object({
   enabled: z.boolean()
 });
@@ -334,6 +338,11 @@ function waAccountsBotProfilesModule(): OperatorConsoleModule {
       });
       server.post('/api/v1/profiles/templates', async (request) => {
         await deps.profiles.createProfileTemplate(request.body);
+        return deps.profiles.launcherState();
+      });
+      server.delete('/api/v1/profiles/templates/:botProfileId', async (request) => {
+        const { botProfileId } = botProfileIdParamsSchema.parse(request.params);
+        await deps.profiles.deleteProfileTemplate(decodeURIComponent(botProfileId));
         return deps.profiles.launcherState();
       });
       server.post('/api/v1/profiles', async (request) => {

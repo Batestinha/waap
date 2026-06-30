@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { App, Alert, Button, Card, Descriptions, Drawer, Empty, Form, Input, InputNumber, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { App, Alert, Button, Card, Descriptions, Drawer, Empty, Form, Input, InputNumber, Select, Space, Switch, Tabs, Tooltip, Typography } from 'antd';
 import { Plus, RefreshCw, Trash2, Unlink } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
@@ -32,11 +32,30 @@ interface BotAccountGroup {
 }
 
 export function ProfilesPage(props: RoutedPageProps): ReactElement {
+  const { message, modal } = App.useApp();
   const state = usePageData<LauncherState>('/api/v1/profiles', props.refreshKey, props.onAuthLost);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [accountDrawerTab, setAccountDrawerTab] = useState('overview');
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [createProfileTemplateOpen, setCreateProfileTemplateOpen] = useState(false);
+  const deleteProfileTemplate = (profile: BotProfileTemplateSummary) => {
+    const bindingText = `${profile.bindingCount} account/profile binding${profile.bindingCount === 1 ? '' : 's'}`;
+    modal.confirm({
+      title: 'Delete reusable bot profile',
+      content: `Unbind and delete ${profile.botProfileDisplayName ?? profile.botProfileId}? This deletes the reusable profile and ${bindingText}. Stop any running bindings first.`,
+      okText: 'Unbind and delete profile',
+      okType: 'danger',
+      async onOk() {
+        try {
+          await api(`/api/v1/profiles/templates/${encodeURIComponent(profile.botProfileId)}`, { method: 'DELETE' });
+          message.success('Reusable bot profile deleted.');
+          state.reload();
+        } catch (error) {
+          message.error(errorMessage(error));
+        }
+      }
+    });
+  };
 
   return (
     <AsyncBoundary state={state}>
@@ -62,6 +81,28 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                 <ResourceTable
                   rows={data.profileTemplates ?? []}
                   preferredColumns={['botProfileDisplayName', 'botProfileId', 'bindingCount']}
+                  actions={(row) => {
+                    const record = asRecord(row);
+                    const profile: BotProfileTemplateSummary = {
+                      botProfileId: stringValue(record.botProfileId),
+                      botProfileDisplayName: record.botProfileDisplayName === null || record.botProfileDisplayName === undefined
+                        ? null
+                        : String(record.botProfileDisplayName),
+                      bindingCount: Number(record.bindingCount ?? 0)
+                    };
+                    return (
+                      <Tooltip title="Unbind accounts and delete reusable profile">
+                        <Button
+                          danger
+                          type="text"
+                          size="small"
+                          icon={<Trash2 size={15} />}
+                          aria-label="Unbind and delete reusable profile"
+                          onClick={() => deleteProfileTemplate(profile)}
+                        />
+                      </Tooltip>
+                    );
+                  }}
                 />
               </Card>
               <Card title="Launcher Logs">
@@ -664,13 +705,15 @@ function DangerZone(props: {
   const unlinkAccount = () => {
     modal.confirm({
       title: 'Unlink WhatsApp account',
-      content: `Unlink ${props.account.botAccountDisplayName ?? props.account.botAccountId} from WhatsApp? Stop any active runtime binding first.`,
+      content: runtimeRunning
+        ? `Unlink ${props.account.botAccountDisplayName ?? props.account.botAccountId} from WhatsApp? This account has ${props.account.runningProfiles} running bot binding${props.account.runningProfiles === 1 ? '' : 's'}; the console will stop them before unlinking.`
+        : `Unlink ${props.account.botAccountDisplayName ?? props.account.botAccountId} from WhatsApp?`,
       okText: 'Unlink account',
       okType: 'danger',
       async onOk() {
         await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}/unlink`, {
           method: 'POST',
-          bodyJson: { confirm: true }
+          bodyJson: { confirm: true, stopRunningRuntime: runtimeRunning }
         });
         message.success('WhatsApp account unlink requested.');
         props.onChanged();
@@ -684,15 +727,14 @@ function DangerZone(props: {
       {!linked ? <Alert type="info" showIcon message="This account is not linked to WhatsApp." /> : null}
       {linked && runtimeRunning ? (
         <Alert
-          type="info"
+          type="warning"
           showIcon
-          message="Stop running profile bindings before unlinking this WhatsApp account."
-          action={<Button size="small" href="/runtime/services">Open Container Runtime</Button>}
+          message="Unlinking will stop running bot bindings for this WhatsApp account."
         />
       ) : null}
       <Space wrap>
-        <Button danger icon={<Unlink size={15} />} disabled={!linked || runtimeRunning} onClick={unlinkAccount}>
-          {linked && runtimeRunning ? 'Stop runtime before unlinking' : 'Unlink WhatsApp account'}
+        <Button danger icon={<Unlink size={15} />} disabled={!linked} onClick={unlinkAccount}>
+          {linked && runtimeRunning ? 'Stop runtime and unlink WhatsApp account' : 'Unlink WhatsApp account'}
         </Button>
         {selectedProfile ? (
           <Button danger icon={<Trash2 size={15} />} onClick={async () => {

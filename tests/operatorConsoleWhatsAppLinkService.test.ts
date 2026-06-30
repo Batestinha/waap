@@ -1,6 +1,16 @@
+import { EventEmitter } from 'node:events';
+import { fork } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { WhatsAppLinkSessionStatus } from '@prisma/client';
 import { OperatorConsoleWhatsAppLinkService } from '../src/platform/operatorConsole/whatsappLinkService';
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return {
+    ...actual,
+    fork: vi.fn(() => new EventEmitter())
+  };
+});
 
 describe('OperatorConsoleWhatsAppLinkService', () => {
   it('marks orphaned active link sessions stopped during startup recovery', async () => {
@@ -35,4 +45,97 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(rows.get('active')?.logs).toContain('Marked stale link session stopped during operator console startup.');
     expect(rows.get('ready')?.status).toBe(WhatsAppLinkSessionStatus.READY);
   });
+
+  it('requires explicit runtime stop confirmation before unlinking a running account', async () => {
+    const db = linkDbFixture();
+    const profiles = {
+      runningRuntimeForAccount: vi.fn(async () => ({ envFile: '.env.account-a', botBindingId: 'binding-a', botProfileId: 'profile-a' })),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.unlinkAccount('account-a', { confirm: true })).rejects.toThrow('Confirm runtime stop before unlinking');
+
+    expect(profiles.stopBot).not.toHaveBeenCalled();
+  });
+
+  it('stops a running account runtime before starting unlink', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture();
+    const profiles = {
+      runningRuntimeForAccount: vi.fn()
+        .mockResolvedValueOnce({ envFile: '.env.account-a', botBindingId: 'binding-a', botProfileId: 'profile-a' })
+        .mockResolvedValueOnce(null),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.unlinkAccount('account-a', { confirm: true, stopRunningRuntime: true })).resolves.toMatchObject({
+      account: { botAccountId: 'account-a', boundWid: '351111111111@c.us' },
+      session: { status: WhatsAppLinkSessionStatus.UNLINKING, active: true }
+    });
+
+    expect(profiles.stopBot).toHaveBeenCalledWith('.env.account-a');
+    expect(vi.mocked(fork)).toHaveBeenCalled();
+  });
 });
+
+function linkDbFixture() {
+  const sessions: Array<{
+    id: string;
+    botAccountId: string;
+    status: WhatsAppLinkSessionStatus;
+    qrCodeJson: null;
+    pairingCodeJson: null;
+    startedAt: Date;
+    lastQrAt: null;
+    readyAt: null;
+    stoppedAt: null;
+    expiresAt: null;
+    lastError: null;
+    logs: string;
+  }> = [];
+  return {
+    botAccount: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => where.id === 'account-a'
+        ? {
+            id: 'account-a',
+            displayName: 'Account A',
+            boundWid: '351111111111@c.us',
+            createdAt: new Date('2026-06-30T00:00:00Z'),
+            lastReadyAt: new Date('2026-06-30T00:01:00Z')
+          }
+        : null)
+    },
+    whatsAppLinkSession: {
+      create: vi.fn(async ({ data }: { data: { botAccountId: string; status: WhatsAppLinkSessionStatus } }) => {
+        const session = {
+          id: `session-${sessions.length + 1}`,
+          botAccountId: data.botAccountId,
+          status: data.status,
+          qrCodeJson: null,
+          pairingCodeJson: null,
+          startedAt: new Date('2026-06-30T00:02:00Z'),
+          lastQrAt: null,
+          readyAt: null,
+          stoppedAt: null,
+          expiresAt: null,
+          lastError: null,
+          logs: ''
+        };
+        sessions.push(session);
+        return session;
+      }),
+      findFirst: vi.fn(async ({ where }: { where: { botAccountId: string } }) =>
+        [...sessions].reverse().find((session) => session.botAccountId === where.botAccountId) ?? null),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+        sessions.find((session) => session.id === where.id) ?? null),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<{ logs: string }> }) => {
+        const session = sessions.find((candidate) => candidate.id === where.id);
+        if (!session) throw new Error(`Missing session ${where.id}`);
+        Object.assign(session, data);
+        return session;
+      })
+    }
+  };
+}
