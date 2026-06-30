@@ -1,18 +1,20 @@
 import type { ReactElement } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, Select, Space, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { Save, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { usePageData } from '../../app/hooks';
+import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { ResourceList } from '../../components/ResourceList';
+import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
-import { api, errorMessage, runOperatorAction } from '../../api/client';
+import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
+import type { ControlValueResponse } from '../../types';
 
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
 
@@ -72,6 +74,8 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
           archivePolicy={asRecord((archivePolicy.data ?? {}).policy ?? archivePolicy.data)}
           roles={roles}
           runAction={actions.runAction}
+          refreshKey={props.refreshKey}
+          onAuthLost={props.onAuthLost}
           onChanged={reloadAll}
         />
       </Drawer>
@@ -132,6 +136,8 @@ function ScopeDetail(props: {
   archivePolicy: JsonRecord;
   roles: string[];
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
+  refreshKey: number;
+  onAuthLost: () => void;
   onChanged: () => void;
 }): ReactElement {
   return (
@@ -144,7 +150,7 @@ function ScopeDetail(props: {
           <Typography.Text type="secondary">{asArray(props.scope.pluginInstances).length} plugin instances</Typography.Text>
         </Space>
       </Card>
-      <ScopePluginPanel scope={props.scope} pluginStore={props.pluginStore} runAction={props.runAction} onChanged={props.onChanged} />
+      <ScopePluginPanel scope={props.scope} pluginStore={props.pluginStore} runAction={props.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />
       <ScopeRolesPanel scope={props.scope} roles={props.roles} runAction={props.runAction} />
       <ScopeLanguagePanel scope={props.scope} languageData={props.languageData} runAction={props.runAction} />
       <ScopeArchivePanel scope={props.scope} policy={props.archivePolicy} onChanged={props.onChanged} />
@@ -153,7 +159,7 @@ function ScopeDetail(props: {
   );
 }
 
-function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; onChanged: () => void }): ReactElement {
+function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   const scopeId = stringValue(props.scope.id);
@@ -171,7 +177,7 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
                   <Button disabled={enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.enable', body: { pluginId, scopeId }, successMessage: 'Plugin enabled for scope.' })}>Enable</Button>
                   <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
                 </Space>
-                {instance ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} config={instance.configJson} onChanged={props.onChanged} /> : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
+                {instance ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
                 <ResourceList rows={pluginQuotaRows(props.scope, pluginId)} preferredColumns={['provider', 'periodKind', 'periodKey', 'identity', 'requestCount', 'count']} />
               </Space>
             </Card>
@@ -183,26 +189,41 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
   );
 }
 
-function PluginConfigEditor(props: { pluginId: string; scopeId: string; config: unknown; onChanged: () => void }): ReactElement {
+function PluginConfigEditor(props: { pluginId: string; scopeId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const { message } = App.useApp();
-  const [draft, setDraft] = useState(JSON.stringify(props.config ?? {}, null, 2));
-  useEffect(() => setDraft(JSON.stringify(props.config ?? {}, null, 2)), [props.config]);
-  const save = async () => {
-    try {
-      const config = draft.trim() ? JSON.parse(draft) : {};
-      await api('/api/v1/plugins/scopes/config', { method: 'POST', bodyJson: { pluginId: props.pluginId, scopeId: props.scopeId, config } });
-      message.success('Scope plugin config saved.');
-      props.onChanged();
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  return (
-    <Space direction="vertical" className="full-width">
-      <Input.TextArea rows={5} value={draft} onChange={(event) => setDraft(event.target.value)} />
-      <Button icon={<Save size={15} />} onClick={() => void save()}>Save config</Button>
-    </Space>
+  const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(
+    props.scopeId ? `/api/v1/operator-console/controls?scopeId=${encodeURIComponent(props.scopeId)}` : null,
+    props.refreshKey,
+    props.onAuthLost
   );
+  return (
+    <AsyncBoundary state={controls}>
+      {(data) => {
+        const pluginControls = pluginScopeControls(data.controls, props.pluginId);
+        if (!pluginControls.length) {
+          return <Typography.Text type="secondary">No UI controls are registered for this plugin scope.</Typography.Text>;
+        }
+        return (
+          <SchemaForm
+            controls={pluginControls}
+            scopeId={props.scopeId}
+            onChanged={() => {
+              controls.reload();
+              props.onChanged();
+            }}
+            onMessage={(type, content) => void message[type](content)}
+          />
+        );
+      }}
+    </AsyncBoundary>
+  );
+}
+
+function pluginScopeControls(controls: ControlValueResponse[], pluginId: string): ControlValueResponse[] {
+  return controls.filter((control) => {
+    const storage = asRecord(control.descriptor.storage);
+    return stringValue(storage.pluginId) === pluginId || control.descriptor.id.includes(pluginId);
+  });
 }
 
 function ScopeRolesPanel(props: { scope: JsonRecord; roles: string[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {

@@ -1078,9 +1078,14 @@ describe('operator console', () => {
     expect(app).toContain('function PluginScopeEnablement');
     expect(app).toContain('/api/v1/plugins/scopes/enable');
     expect(app).toContain('/api/v1/plugins/scopes/disable');
+    expect(app).toContain('function PluginConfigEditor');
+    expect(app).toContain('/api/v1/operator-console/controls?scopeId=');
+    expect(app).toContain('SchemaForm');
+    expect(app).toContain('No UI controls are registered for this plugin scope.');
     expect(app).not.toContain('<DataTable rows={installations}');
     expect(app).not.toContain('function PluginManagementRowActions');
     expect(app).not.toContain('Raw Scope Config');
+    expect(app).not.toContain('Save config');
     expect(app).not.toContain('Enabled Instances');
     expect(css).toContain('.operator-sider');
     expect(css).toContain('.json-panel');
