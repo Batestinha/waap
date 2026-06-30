@@ -1,12 +1,12 @@
 import type { ReactElement } from 'react';
 import { Descriptions, Empty, Space } from 'antd';
 import { JsonDeveloperPanel } from './JsonDeveloperPanel';
-import { ResourceTable } from './ResourceTable';
+import { ResourceList } from './ResourceList';
 import { asArray, asRecord, formatCell, titleCase } from './value';
 
 export function ResourceView(props: { value: unknown; title?: string }): ReactElement {
   if (Array.isArray(props.value)) {
-    return <ResourceTable rows={props.value} />;
+    return <ResourceList rows={props.value} />;
   }
   const record = asRecord(props.value);
   const entries = Object.entries(record);
@@ -31,7 +31,7 @@ export function ResourceView(props: { value: unknown; title?: string }): ReactEl
       {arrays.map(([key, value]) => (
         <section key={key}>
           <h3>{titleCase(key)}</h3>
-          <ResourceTable rows={asArray(value)} />
+          <ResourceList rows={asArray(value)} />
         </section>
       ))}
       {objects.map(([key, value]) => (

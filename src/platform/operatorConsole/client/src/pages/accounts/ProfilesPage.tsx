@@ -5,7 +5,7 @@ import { Plus, RefreshCw, Trash2, Unlink } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
-import { ResourceTable } from '../../components/ResourceTable';
+import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { asRecord, stringValue } from '../../components/value';
 import type {
@@ -66,7 +66,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
           <>
             <Space direction="vertical" size="large" className="full-width">
               <Card title="Bot Accounts" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateAccountOpen(true)}>Link New WhatsApp Account</Button>}>
-                <ResourceTable
+                <ResourceList
                   rows={accounts}
                   preferredColumns={['botAccountDisplayName', 'botAccountId', 'boundWid', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
                   hiddenColumns={['id', 'profiles']}
@@ -78,7 +78,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                 />
               </Card>
               <Card title="Reusable Bot Profiles" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateProfileTemplateOpen(true)}>New profile</Button>}>
-                <ResourceTable
+                <ResourceList
                   rows={data.profileTemplates ?? []}
                   preferredColumns={['botProfileDisplayName', 'botProfileId', 'bindingCount']}
                   actions={(row) => {
@@ -233,7 +233,7 @@ function AccountDrawer(props: {
               children: (
                 <Space direction="vertical" size="large" className="full-width">
                   <Button icon={<Plus size={15} />} onClick={() => setCreateProfileOpen(true)}>Attach profile</Button>
-                  <ResourceTable
+                  <ResourceList
                     rows={account.profiles}
                     preferredColumns={['botBindingDisplayName', 'botBindingId', 'botProfileDisplayName', 'botProfileId', 'envFile', 'appPort', 'appBaseUrl']}
                     actions={(row) => (

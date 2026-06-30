@@ -8,7 +8,7 @@ import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
-import { ResourceTable } from '../../components/ResourceTable';
+import { ResourceList } from '../../components/ResourceList';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 
 const GROUP_MODES = ['OBSERVE', 'ASSIST', 'MANAGE'];
@@ -54,7 +54,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
         <Card title="Groups">
           <AsyncBoundary state={groups}>
             {(data) => (
-              <ResourceTable
+              <ResourceList
                 rows={asArray(data.groups)}
                 preferredColumns={['displayName', 'name', 'chatId', 'enrollmentStatus', 'managementMode', 'scopeIds', 'communityName', 'lastSyncedAt']}
                 onInspect={setSelected}

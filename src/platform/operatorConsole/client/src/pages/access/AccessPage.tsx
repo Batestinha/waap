@@ -9,7 +9,7 @@ import { ApiError, errorMessage, runOperatorAction } from '../../api/client';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
-import { ResourceTable } from '../../components/ResourceTable';
+import { ResourceList } from '../../components/ResourceList';
 import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
 
 export function AccessPage(props: RoutedPageProps): ReactElement {
@@ -164,8 +164,8 @@ function SubownerPanel(props: {
   return (
     <div className="page-stack">
       <div className="page-grid two-column">
-        <Card title="Active Subowners"><ResourceTable rows={props.rows} preferredColumns={['displayName', 'wid', 'lid', 'createdAt']} /></Card>
-        <Card title="Recent Subowner Audit"><ResourceTable rows={props.auditRows} preferredColumns={['action', 'targetWid', 'actorWid', 'createdAt']} /></Card>
+        <Card title="Active Subowners"><ResourceList rows={props.rows} preferredColumns={['displayName', 'wid', 'lid', 'createdAt']} /></Card>
+        <Card title="Recent Subowner Audit"><ResourceList rows={props.auditRows} preferredColumns={['action', 'targetWid', 'actorWid', 'createdAt']} /></Card>
       </div>
       <Card title="Account Picker">
         <Space direction="vertical" size="middle" className="full-width">
@@ -326,10 +326,10 @@ function PermissionToolsPanel(props: { roles: string[]; runAction: ReturnType<ty
 function InventoryTabs(props: { data: Record<string, unknown>; inventory: JsonRecord }): ReactElement {
   return (
     <Tabs items={[
-      { key: 'roles', label: 'Roles', children: <Card><ResourceTable rows={asArray(props.data.roles)} /></Card> },
-      { key: 'assignments', label: 'Assignments', children: <Card><ResourceTable rows={asArray(props.data.assignments)} /></Card> },
-      { key: 'overrides', label: 'Overrides', children: <Card><ResourceTable rows={asArray(props.data.overrides)} /></Card> },
-      { key: 'accounts', label: 'Raw Accounts', children: <Card><ResourceTable rows={asArray(props.inventory.rows)} /></Card> },
+      { key: 'roles', label: 'Roles', children: <Card><ResourceList rows={asArray(props.data.roles)} /></Card> },
+      { key: 'assignments', label: 'Assignments', children: <Card><ResourceList rows={asArray(props.data.assignments)} /></Card> },
+      { key: 'overrides', label: 'Overrides', children: <Card><ResourceList rows={asArray(props.data.overrides)} /></Card> },
+      { key: 'accounts', label: 'Raw Accounts', children: <Card><ResourceList rows={asArray(props.inventory.rows)} /></Card> },
       { key: 'raw', label: 'Raw Inventory', children: <Card><JsonDeveloperPanel value={{ permissions: props.data, accounts: props.inventory }} defaultOpen /></Card> }
     ]} />
   );

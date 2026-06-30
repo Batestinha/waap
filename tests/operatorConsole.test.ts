@@ -1086,16 +1086,25 @@ describe('operator console', () => {
     expect(css).toContain('.json-panel');
   });
 
-  it('keeps operator-console data tables readable on mobile widths', () => {
+  it('renders normal operator arrays as responsive lists instead of tables', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
 
+    expect(app).toContain('function ResourceList');
+    expect(app).toContain('<ResourceList');
     expect(app).toContain('function ResourceTable');
-    expect(app).toContain("scroll={{ x: 'max-content' }}");
-    expect(app).toContain("pagination={{ pageSize: 25, showSizeChanger: true }}");
+    expect(app).toContain('ResourceTable rows={data.controls}');
+    expect(app).not.toContain('ResourceTable rows={results}');
+    expect(app).not.toContain('ResourceTable rows={asArray(data.preferences)}');
+    expect(app).not.toContain('ResourceTable rows={props.rows}');
+    expect(app).not.toContain('ResourceTable rows={props.auditRows}');
+    expect(app).toContain('MetricCard title="Profiles"');
+    expect(app).toContain('bots running');
+    expect(app).not.toContain('suffix={`${numberValue(profiles.running)} running`}');
     expect(css).toContain('@media (max-width: 767px)');
     expect(css).toContain('.operator-content');
     expect(css).toContain('.json-block');
+    expect(css).toContain('.resource-list');
     expect(app).not.toContain('className="data-table"');
   });
 

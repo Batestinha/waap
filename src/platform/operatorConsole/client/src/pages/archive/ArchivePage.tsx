@@ -6,7 +6,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
-import { ResourceTable } from '../../components/ResourceTable';
+import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import type { ChatArchiveState } from '../../types';
@@ -38,10 +38,10 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                         <ArchiveChatGroups chats={chats} filters={filters} onSelectChat={(chatId) => setFilters((current) => ({ ...current, chatId }))} />
                       </Card>
                       <Card title="Transcript Results">
-                        <ResourceTable rows={results} onInspect={setSelectedMessage} />
+                        <ResourceList rows={results} onInspect={setSelectedMessage} />
                       </Card>
                       <Card title="Community Grouping">
-                        <ResourceTable rows={communityRows(chats)} preferredColumns={['communityName', 'scopeId', 'chatCount', 'archivedMessageCount']} />
+                        <ResourceList rows={communityRows(chats)} preferredColumns={['communityName', 'scopeId', 'chatCount', 'archivedMessageCount']} />
                       </Card>
                     </Space>
                   )
@@ -141,7 +141,7 @@ function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filte
       {Array.from(groups.entries()).map(([community, chats]) => (
         <section className="archive-community" key={community}>
           <Typography.Title level={5}>{community}</Typography.Title>
-          <ResourceTable
+          <ResourceList
             rows={chats}
             preferredColumns={['name', 'chatId', 'archivedMessageCount', 'firstMessageAt', 'lastMessageAt', 'scopeId', 'retired']}
             actions={(row) => {

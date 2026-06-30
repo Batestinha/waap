@@ -9,7 +9,7 @@ import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
-import { ResourceTable } from '../../components/ResourceTable';
+import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { api, errorMessage, runOperatorAction } from '../../api/client';
 import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
@@ -55,7 +55,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
         <Card title="Scopes">
           <AsyncBoundary state={scopes}>
             {(data) => (
-              <ResourceTable
+              <ResourceList
                 rows={data}
                 preferredColumns={['id', 'kind', 'name', 'parentId', 'botProfileId', 'createdAt']}
                 onInspect={setSelected}
@@ -172,7 +172,7 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
                   <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
                 </Space>
                 {instance ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} config={instance.configJson} onChanged={props.onChanged} /> : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
-                <ResourceTable rows={pluginQuotaRows(props.scope, pluginId)} preferredColumns={['provider', 'periodKind', 'periodKey', 'identity', 'requestCount', 'count']} />
+                <ResourceList rows={pluginQuotaRows(props.scope, pluginId)} preferredColumns={['provider', 'periodKind', 'periodKey', 'identity', 'requestCount', 'count']} />
               </Space>
             </Card>
           );
@@ -260,7 +260,7 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
           options={choices.map((choice) => ({ value: choice.locale, label: choice.label }))}
           onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'SCOPE', subjectId: scopeId, locale }, confirm: true, successMessage: 'Scope language saved.' })}
         />
-        <ResourceTable
+        <ResourceList
           rows={sourcePacks}
           preferredColumns={['displayName', 'locale', 'packId', 'version', 'valid', 'relativePath']}
           actions={(row) => {
@@ -281,7 +281,7 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
             );
           }}
         />
-        <ResourceTable rows={[...asArray(props.scope.languagePacks), ...asArray(props.scope.localePreferences)]} />
+        <ResourceList rows={[...asArray(props.scope.languagePacks), ...asArray(props.scope.localePreferences)]} />
       </Space>
     </Card>
   );

@@ -6,7 +6,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
-import { ResourceTable } from '../../components/ResourceTable';
+import { ResourceList } from '../../components/ResourceList';
 import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
@@ -79,7 +79,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
               title={props.mode === 'catalog' ? 'Plugin Catalog' : 'Installed Plugins'}
               extra={props.mode === 'catalog' ? <Button icon={<Settings size={15} />} onClick={() => setRegistriesOpen(true)}>Registries</Button> : null}
             >
-              <ResourceTable
+              <ResourceList
                 rows={rows}
                 preferredColumns={['pluginId', 'name', 'latestCompatibleVersion', 'installedVersion', 'installedTrustLevel', 'compatible', 'enabledScopeCount', 'updateAvailable']}
                 actions={(row) => <PluginRowActions plugin={asRecord(row)} onChanged={store.reload} />}
@@ -324,9 +324,9 @@ function PluginHealthPanels(props: { plugin: JsonRecord; detail: Record<string, 
           <Descriptions.Item label="Enabled scopes">{asArray(props.detail.enabledScopes).length}</Descriptions.Item>
           <Descriptions.Item label="Core API version">{stringValue(props.detail.coreApiVersion)}</Descriptions.Item>
         </Descriptions>
-        <ResourceTable rows={skipped} />
-        <ResourceTable rows={asArray(props.detail.dependencyStatus)} />
-        <ResourceTable rows={asArray(props.detail.databases)} />
+        <ResourceList rows={skipped} />
+        <ResourceList rows={asArray(props.detail.dependencyStatus)} />
+        <ResourceList rows={asArray(props.detail.databases)} />
       </Card>
     </div>
   );

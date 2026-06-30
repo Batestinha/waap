@@ -6,7 +6,7 @@ import { usePageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { ResourceTable } from '../../components/ResourceTable';
+import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 
@@ -24,7 +24,7 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
               <SourcePacksCard data={data} runAction={actions.runAction} />
               <InstalledPacksCard data={data} runAction={actions.runAction} />
             </div>
-            <Card title="Locale Preferences"><ResourceTable rows={asArray(data.preferences)} /></Card>
+            <Card title="Locale Preferences"><ResourceList rows={asArray(data.preferences)} /></Card>
           </Space>
         )}
       </AsyncBoundary>
@@ -104,7 +104,7 @@ function LanguageGenerateCard(props: { runAction: ReturnType<typeof useOperatorA
 function SourcePacksCard(props: { data: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
   return (
     <Card title="Source Packs">
-      <ResourceTable
+      <ResourceList
         rows={asArray(props.data.sourcePacks)}
         preferredColumns={['displayName', 'locale', 'packId', 'version', 'valid', 'relativePath', 'installedCount']}
         actions={(row) => {
@@ -125,7 +125,7 @@ function InstalledPacksCard(props: { data: JsonRecord; runAction: ReturnType<typ
   });
   return (
     <Card title="Installed Packs">
-      <ResourceTable
+      <ResourceList
         rows={asArray(props.data.installedPacks)}
         preferredColumns={['displayName', 'locale', 'scopeKind', 'scopeId', 'packId', 'version', 'enabled']}
         actions={(row) => {

@@ -5,7 +5,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
-import { ResourceTable } from '../../components/ResourceTable';
+import { ResourceList } from '../../components/ResourceList';
 import { asRecord } from '../../components/value';
 import { errorMessage, runOperatorAction } from '../../api/client';
 
@@ -22,7 +22,7 @@ export function ObservabilityPage(props: RoutedPageProps): ReactElement {
           label: 'Audit',
           children: (
             <Card title="Recent Audit Events">
-              <AsyncBoundary state={audit}>{(data) => <ResourceTable rows={data} />}</AsyncBoundary>
+              <AsyncBoundary state={audit}>{(data) => <ResourceList rows={data} />}</AsyncBoundary>
             </Card>
           )
         },
@@ -33,7 +33,7 @@ export function ObservabilityPage(props: RoutedPageProps): ReactElement {
             <Card title="Outbox">
               <AsyncBoundary state={outbox}>
                 {(data) => (
-                  <ResourceTable
+                  <ResourceList
                     rows={data}
                     actions={(row) => {
                       const id = String(asRecord(row).id ?? '');

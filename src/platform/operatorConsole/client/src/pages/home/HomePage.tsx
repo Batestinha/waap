@@ -19,7 +19,7 @@ export function HomePage(props: RoutedPageProps): ReactElement {
           <div className="page-stack">
             <Row gutter={[16, 16]}>
               <Col xs={24} sm={12} lg={6}>
-                <Card><Statistic title="Profiles" value={numberValue(profiles.total)} suffix={`${numberValue(profiles.running)} running`} /></Card>
+                <MetricCard title="Profiles" value={numberValue(profiles.total)} detail={`${numberValue(profiles.running)} bots running`} />
               </Col>
               <Col xs={24} sm={12} lg={6}>
                 <Card><Statistic title="Groups" value={numberValue(groups.total)} /></Card>
@@ -42,5 +42,14 @@ export function HomePage(props: RoutedPageProps): ReactElement {
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+function MetricCard(props: { title: string; value: number; detail?: string | undefined }): ReactElement {
+  return (
+    <Card>
+      <Statistic title={props.title} value={props.value} />
+      {props.detail ? <Typography.Text type="secondary">{props.detail}</Typography.Text> : null}
+    </Card>
   );
 }
