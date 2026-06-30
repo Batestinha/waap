@@ -603,6 +603,43 @@ export class GroupManager {
     return toGroupInspectionSummary(group);
   }
 
+  async unenrollManagedGroup(chatId: string, actorWid: string): Promise<GroupInspectionSummary | null> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      include: groupInspectionInclude
+    });
+    if (!group) {
+      return null;
+    }
+
+    const actor = await this.identities.ensureIdentity(actorWid);
+    const previousStatus = group.enrollmentStatus;
+    const previousScopeIds = group.scopes.map((link) => link.scopeId);
+    await this.db.scopeGroup.deleteMany({
+      where: { groupId: group.id }
+    });
+    const updated = await this.db.groupRegistry.update({
+      where: { id: group.id },
+      data: {
+        enrollmentStatus: EnrollmentStatus.DISCOVERED,
+        managementMode: ManagementMode.OBSERVE
+      },
+      include: groupInspectionInclude
+    });
+    await this.audit.record({
+      actorIdentityId: actor.id,
+      groupId: group.id,
+      action: 'group.unenrolled',
+      targetJson: {
+        chatId,
+        previousStatus,
+        newStatus: updated.enrollmentStatus,
+        detachedScopeIds: previousScopeIds
+      }
+    });
+    return toGroupInspectionSummary(updated);
+  }
+
   async syncGroupCommunityMetadata(
     chatId: string,
     transport: TransportAdapter,

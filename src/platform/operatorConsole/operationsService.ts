@@ -329,6 +329,26 @@ const groupRuntimeInputSchema = z.object({
   envFile: z.string().trim().min(1).optional()
 }).strict();
 
+const groupManagementTargetSchema = z.object({
+  chatId: groupChatIdSchema,
+  botBindingId: z.string().trim().min(1).optional(),
+  envFile: z.string().trim().min(1).optional()
+}).strict();
+
+const groupEnrollmentMutationSchema = groupManagementTargetSchema.extend({
+  action: z.enum(['enroll', 'unenroll', 'ignore', 'unignore', 'restore', 'markLeft']),
+  displayName: z.string().trim().min(1).optional()
+}).strict();
+
+const groupModeMutationSchema = groupManagementTargetSchema.extend({
+  mode: z.nativeEnum(ManagementMode)
+}).strict();
+
+const groupScopeMutationSchema = groupManagementTargetSchema.extend({
+  scopeId: z.string().trim().min(1),
+  displayName: z.string().trim().min(1).optional()
+}).strict();
+
 const groupCreateInputSchema = groupRuntimeInputSchema.extend({
   title: z.string().trim().min(1),
   participantWids: z.array(z.string().trim().min(1)).default([]),
@@ -577,7 +597,19 @@ export class OperatorConsoleOperationsService {
 
   async groupLiveDetail(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeAction('group.liveDetail', { chatId: parsed.chatId }, parsed.envFile);
+    try {
+      return await this.executeRuntimeBridgeAction('group.liveDetail', { chatId: parsed.chatId }, parsed.envFile);
+    } catch (error) {
+      const binding = await this.resolveGroupBinding({ envFile: parsed.envFile });
+      return {
+        status: await this.groupManagerForBinding(binding).getGroupStatus(parsed.chatId),
+        metadata: undefined,
+        participants: [],
+        capabilities: undefined,
+        contacts: [],
+        liveError: error instanceof Error ? error.message : String(error)
+      };
+    }
   }
 
   async discoverGroupsForBinding(input: unknown = {}) {
@@ -690,6 +722,55 @@ export class OperatorConsoleOperationsService {
       chatId: parsed.chatId,
       deleteChildren: parsed.deleteChildren === true
     }, parsed.envFile);
+  }
+
+  async updateGroupEnrollment(input: unknown = {}) {
+    const parsed = groupEnrollmentMutationSchema.parse(input ?? {});
+    const groups = await this.groupManagerForManagementTarget(parsed);
+    switch (parsed.action) {
+      case 'enroll':
+        return groups.registerManagedGroup(parsed.chatId, OPERATOR_CONSOLE_ACTOR_WID, parsed.displayName);
+      case 'unenroll': {
+        const group = await groups.unenrollManagedGroup(parsed.chatId, OPERATOR_CONSOLE_ACTOR_WID);
+        if (!group) {
+          throw httpError(404, `Unknown group: ${parsed.chatId}`);
+        }
+        return group;
+      }
+      case 'ignore':
+        return groupStateMutationOrThrow(await groups.ignoreGroup(parsed.chatId, OPERATOR_CONSOLE_ACTOR_WID));
+      case 'unignore':
+        return groupStateMutationOrThrow(await groups.unignoreGroup(parsed.chatId, OPERATOR_CONSOLE_ACTOR_WID));
+      case 'restore':
+        return groupStateMutationOrThrow(await groups.restoreGroup(parsed.chatId, OPERATOR_CONSOLE_ACTOR_WID));
+      case 'markLeft':
+        await groups.markLeft(parsed.chatId);
+        return groups.getGroupStatus(parsed.chatId);
+    }
+  }
+
+  async updateGroupManagementMode(input: unknown = {}) {
+    const parsed = groupModeMutationSchema.parse(input ?? {});
+    const groups = await this.groupManagerForManagementTarget(parsed);
+    await groups.setMode(parsed.chatId, parsed.mode);
+    return groups.getGroupStatus(parsed.chatId);
+  }
+
+  async attachGroupScope(input: unknown = {}) {
+    const parsed = groupScopeMutationSchema.parse(input ?? {});
+    const groups = await this.groupManagerForManagementTarget(parsed);
+    await groups.attach(parsed.scopeId, parsed.chatId, parsed.displayName);
+    return groups.getGroupStatus(parsed.chatId);
+  }
+
+  async detachGroupScope(input: unknown = {}) {
+    const parsed = groupScopeMutationSchema.parse(input ?? {});
+    const groups = await this.groupManagerForManagementTarget(parsed);
+    const count = await groups.detach(parsed.scopeId, parsed.chatId);
+    return {
+      count,
+      group: await groups.getGroupStatus(parsed.chatId)
+    };
   }
 
   async scopesList() {
@@ -1232,6 +1313,13 @@ export class OperatorConsoleOperationsService {
 
   private groupManagerForBinding(binding: GroupBindingOption): GroupManager {
     return new GroupManager(this.db, new PrismaAuditLogger(this.db), binding.botProfileId, binding.botBindingId);
+  }
+
+  private async groupManagerForManagementTarget(input: {
+    botBindingId?: string | undefined;
+    envFile?: string | undefined;
+  }): Promise<GroupManager> {
+    return this.groupManagerForBinding(await this.resolveGroupBinding(input));
   }
 
   private async groupBindingOptions(): Promise<GroupBindingOption[]> {
@@ -1931,6 +2019,17 @@ function constantTimeEqual(left: string, right: string): boolean {
 
 function safeFilename(value: string): string {
   return value.trim().replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^\.+/, '') || 'calendar';
+}
+
+function groupStateMutationOrThrow<T extends { kind: string; chatId?: string }>(result: T): T {
+  if (result.kind === 'not-found') {
+    throw httpError(404, `Unknown group: ${result.chatId ?? 'unknown'}`);
+  }
+  if (result.kind === 'rejected') {
+    const reason = 'reason' in result ? String(result.reason) : 'state-transition-rejected';
+    throw httpError(409, `Group state transition rejected: ${reason}.`);
+  }
+  return result;
 }
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {

@@ -1222,7 +1222,15 @@ describe('operator console', () => {
     expect(app).toContain('function GroupsPage');
     expect(app).toContain('function ScopesPage');
     expect(app).toContain("/api/v1/groups/tree");
+    expect(app).toContain('function ManagementTab');
+    expect(app).toContain('Remove from management');
+    expect(app).toContain('Enroll in management');
+    expect(app).toContain('/management-mode');
+    expect(app).toContain('Live WhatsApp details are unavailable');
+    expect(app).toContain('Attach scope');
     expect(modules).toContain('Groups & Communities');
+    expect(modules).toContain('/api/v1/groups/:chatId/enrollment');
+    expect(modules).toContain('/api/v1/groups/:chatId/scopes/:scopeId');
     expect(app).toContain("/api/v1/scopes");
     expect(app).toContain("/api/v1/scopes/tree");
     expect(app).toContain('function GroupsPage');
@@ -1234,6 +1242,7 @@ describe('operator console', () => {
     expect(app).not.toContain('data-policy-key="requireManagedGroup"');
     expect(app).not.toContain('data-policy-key="requireScope"');
     expect(app).not.toContain('<ActionRunner actions={props.actions}');
+    expect(app).not.toContain("runAction({ actionId: 'group.attach'");
     expect(css).toContain('.page-stack');
     expect(css).toContain('grid-template-columns: minmax(0, 1fr);');
   });
@@ -1440,6 +1449,74 @@ describe('operator console', () => {
     expect(operations.executeOperatorConsoleAction).toHaveBeenCalledWith('group.restore', {
       chatId: '123@g.us',
       confirm: true
+    });
+  });
+
+  it('routes group management controls through dedicated domain endpoints', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const operations = {
+      updateGroupEnrollment: vi.fn(async (body: unknown) => ({ ok: true, body })),
+      updateGroupManagementMode: vi.fn(async (body: unknown) => ({ ok: true, body })),
+      attachGroupScope: vi.fn(async (body: unknown) => ({ ok: true, body })),
+      detachGroupScope: vi.fn(async (body: unknown) => ({ ok: true, body }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      profiles: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+    const headers = await authenticatedHeaders(server);
+
+    await server.inject({
+      method: 'PATCH',
+      url: '/api/v1/groups/123%40g.us/enrollment',
+      headers,
+      payload: { action: 'enroll', botBindingId: 'binding-1' }
+    });
+    await server.inject({
+      method: 'PATCH',
+      url: '/api/v1/groups/123%40g.us/management-mode',
+      headers,
+      payload: { mode: 'MANAGE', botBindingId: 'binding-1' }
+    });
+    await server.inject({
+      method: 'POST',
+      url: '/api/v1/groups/123%40g.us/scopes/scope-1',
+      headers,
+      payload: { botBindingId: 'binding-1' }
+    });
+    await server.inject({
+      method: 'DELETE',
+      url: '/api/v1/groups/123%40g.us/scopes/scope-1?botBindingId=binding-1',
+      headers
+    });
+    await server.close();
+
+    expect(operations.updateGroupEnrollment).toHaveBeenCalledWith({
+      chatId: '123@g.us',
+      action: 'enroll',
+      botBindingId: 'binding-1'
+    });
+    expect(operations.updateGroupManagementMode).toHaveBeenCalledWith({
+      chatId: '123@g.us',
+      mode: 'MANAGE',
+      botBindingId: 'binding-1'
+    });
+    expect(operations.attachGroupScope).toHaveBeenCalledWith({
+      chatId: '123@g.us',
+      scopeId: 'scope-1',
+      botBindingId: 'binding-1'
+    });
+    expect(operations.detachGroupScope).toHaveBeenCalledWith({
+      chatId: '123@g.us',
+      scopeId: 'scope-1',
+      botBindingId: 'binding-1'
     });
   });
 

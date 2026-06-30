@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
-import { useEffect, useState } from 'react';
-import { Alert, App, Badge, Button, Card, Descriptions, Drawer, Empty, Form, Input, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, App, Badge, Button, Card, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { GitBranch, Plus, RefreshCw, Settings, ShieldAlert, Trash2, UserMinus, UserPlus } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
@@ -56,12 +56,31 @@ interface GroupTreeState {
   selectedBinding: GroupBindingOption;
 }
 
+interface ScopeNode {
+  id: string;
+  kind: string;
+  name: string;
+  groupCount: number;
+  children?: ScopeNode[] | undefined;
+}
+
+interface ScopeTreeState {
+  roots: ScopeNode[];
+}
+
+interface ScopeOption {
+  value: string;
+  label: string;
+  kind: string;
+}
+
 interface LiveDetail {
   status?: GroupSummary | null | undefined;
   metadata?: JsonRecord | undefined;
   participants?: Array<{ wid: string; displayName?: string; isAdmin: boolean; isSuperAdmin: boolean }> | undefined;
   capabilities?: JsonRecord | undefined;
   contacts?: Array<{ wid: string; displayName?: string }> | undefined;
+  liveError?: string | undefined;
 }
 
 export function GroupsPage(props: RoutedPageProps): ReactElement {
@@ -74,6 +93,8 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
   if (selectedBindingId) query.set('botBindingId', selectedBindingId);
   const queryString = query.toString();
   const tree = usePageData<GroupTreeState>(`/api/v1/groups/tree${queryString ? `?${queryString}` : ''}`, props.refreshKey, props.onAuthLost);
+  const scopes = usePageData<ScopeTreeState>('/api/v1/scopes/tree', props.refreshKey, props.onAuthLost);
+  const scopeChoices = useMemo(() => flattenScopeOptions(scopes.data?.roots ?? []), [scopes.data?.roots]);
   const selectedBinding = tree.data?.bindings.find((binding) => binding.botBindingId === selectedBindingId)
     ?? tree.data?.selectedBinding;
   const envFile = selectedBinding?.envFile;
@@ -83,6 +104,16 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
       setSelectedBindingId(tree.data.selectedBinding.botBindingId);
     }
   }, [selectedBindingId, tree.data?.selectedBinding?.botBindingId]);
+
+  useEffect(() => {
+    if (!selected || !tree.data) {
+      return;
+    }
+    const next = groupSelectionForChatId(tree.data, selected.group.chatId);
+    if (next && (next.group !== selected.group || next.kind !== selected.kind)) {
+      setSelected(next);
+    }
+  }, [selected?.group.chatId, selected?.group, selected?.kind, tree.data]);
 
   const run = async (work: () => Promise<unknown>, success: string) => {
     try {
@@ -160,7 +191,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
         open={createGroupOpen.open}
         parentCommunityChatId={createGroupOpen.parentCommunityChatId}
         communities={tree.data?.communities.map((node) => node.community) ?? []}
-        scopes={scopeOptions(tree.data?.groups ?? [])}
+        scopes={scopeChoices}
         envFile={envFile}
         onClose={() => setCreateGroupOpen({ open: false })}
         onCreated={() => {
@@ -180,6 +211,8 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
       <GroupDetailDrawer
         selected={selected}
         envFile={envFile}
+        botBindingId={selectedBinding?.botBindingId}
+        scopes={scopeChoices}
         modal={modal}
         onClose={() => setSelected(null)}
         onChanged={tree.reload}
@@ -291,6 +324,8 @@ function GroupMeta(props: { group: GroupSummary }): ReactElement {
 function GroupDetailDrawer(props: {
   selected: { group: GroupSummary; kind: GroupKind } | null;
   envFile?: string | undefined;
+  botBindingId?: string | undefined;
+  scopes: ScopeOption[];
   modal: ReturnType<typeof App.useApp>['modal'];
   onClose: () => void;
   onChanged: () => void;
@@ -308,7 +343,7 @@ function GroupDetailDrawer(props: {
       if (props.envFile) params.set('envFile', props.envFile);
       setLive(await api<LiveDetail>(`/api/v1/groups/${encodeURIComponent(group.chatId)}/live?${params.toString()}`));
     } catch (error) {
-      message.error(errorMessage(error));
+      setLive({ status: group, participants: [], liveError: errorMessage(error) });
     } finally {
       setLoading(false);
     }
@@ -347,6 +382,11 @@ function GroupDetailDrawer(props: {
               children: <OverviewTab group={group} kind={props.selected?.kind ?? 'standalone'} live={live} loading={loading} onRefresh={loadLive} />
             },
             {
+              key: 'management',
+              label: 'Management',
+              children: <ManagementTab group={group} envFile={props.envFile} botBindingId={props.botBindingId} run={run} />
+            },
+            {
               key: 'members',
               label: 'Members',
               children: <MembersTab group={group} envFile={props.envFile} live={live} loading={loading} run={run} />
@@ -364,7 +404,7 @@ function GroupDetailDrawer(props: {
             {
               key: 'scopes',
               label: 'Scopes',
-              children: <ScopesTab group={group} />
+              children: <ScopesTab group={group} scopes={props.scopes} envFile={props.envFile} botBindingId={props.botBindingId} run={run} />
             },
             {
               key: 'danger',
@@ -388,6 +428,9 @@ function OverviewTab(props: {
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Button loading={props.loading} icon={<RefreshCw size={15} />} onClick={() => void props.onRefresh()}>Refresh live details</Button>
+      {props.live?.liveError ? (
+        <Alert type="warning" showIcon message="Live WhatsApp details are unavailable" description={props.live.liveError} />
+      ) : null}
       <Descriptions bordered column={1} size="small">
         <Descriptions.Item label="Type">{kindLabel(props.kind)}</Descriptions.Item>
         <Descriptions.Item label="Chat ID">{props.group.chatId}</Descriptions.Item>
@@ -402,6 +445,80 @@ function OverviewTab(props: {
       <Card title="Live Metadata">
         <ResourceView value={props.live?.metadata ?? props.group.communityMetadata ?? {}} />
       </Card>
+    </Space>
+  );
+}
+
+function ManagementTab(props: {
+  group: GroupSummary;
+  envFile?: string | undefined;
+  botBindingId?: string | undefined;
+  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+}): ReactElement {
+  const target = groupManagementBody(props.envFile, props.botBindingId);
+  const patchEnrollment = (action: 'enroll' | 'unenroll' | 'ignore' | 'unignore' | 'restore' | 'markLeft', success: string) =>
+    props.run(
+      () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/enrollment`, {
+        method: 'PATCH',
+        bodyJson: {
+          ...target,
+          action,
+          displayName: props.group.displayName || props.group.chatId
+        }
+      }),
+      success
+    );
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      <Descriptions bordered column={1} size="small">
+        <Descriptions.Item label="Enrollment">{props.group.enrollmentStatus}</Descriptions.Item>
+        <Descriptions.Item label="Management mode">
+          <Select
+            value={props.group.managementMode}
+            style={{ minWidth: 180 }}
+            options={['OBSERVE', 'ASSIST', 'MANAGE'].map((mode) => ({ value: mode, label: mode }))}
+            onChange={(mode) => void props.run(
+              () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/management-mode`, {
+                method: 'PATCH',
+                bodyJson: { ...target, mode }
+              }),
+              'Management mode updated.'
+            )}
+          />
+        </Descriptions.Item>
+      </Descriptions>
+      <Space wrap>
+        {props.group.enrollmentStatus === 'ENROLLED' ? (
+          <Popconfirm
+            title="Remove from bot management?"
+            description="This detaches scope links and returns the group to discovered state without leaving WhatsApp."
+            okText="Remove"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => void patchEnrollment('unenroll', 'Group removed from bot management.')}
+          >
+            <Button danger>Remove from management</Button>
+          </Popconfirm>
+        ) : (
+          <Button type="primary" onClick={() => void patchEnrollment('enroll', 'Group enrolled in bot management.')}>Enroll in management</Button>
+        )}
+        {props.group.enrollmentStatus === 'IGNORED' ? (
+          <Button onClick={() => void patchEnrollment('unignore', 'Group restored from ignored state.')}>Unignore</Button>
+        ) : (
+          <Button onClick={() => void patchEnrollment('ignore', 'Group ignored.')}>Ignore</Button>
+        )}
+        {props.group.enrollmentStatus === 'LEFT' ? (
+          <Button onClick={() => void patchEnrollment('restore', 'Group restored to discovered state.')}>Restore</Button>
+        ) : null}
+        <Popconfirm
+          title="Mark group left?"
+          description="This only changes platform state. It does not make the bot leave WhatsApp."
+          okText="Mark left"
+          okButtonProps={{ danger: true }}
+          onConfirm={() => void patchEnrollment('markLeft', 'Group marked left.')}
+        >
+          <Button danger>Mark left</Button>
+        </Popconfirm>
+      </Space>
     </Space>
   );
 }
@@ -513,14 +630,67 @@ function CommunityLinksTab(props: {
   );
 }
 
-function ScopesTab(props: { group: GroupSummary }): ReactElement {
-  return (props.group.scopes?.length ?? 0) > 0 ? (
-    <div className="scope-chip-list">
-      {props.group.scopes?.map((scope) => (
-        <Tag key={scope.id}>{scope.name} / {scope.kind}</Tag>
-      ))}
-    </div>
-  ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No scopes attached" />;
+function ScopesTab(props: {
+  group: GroupSummary;
+  scopes: ScopeOption[];
+  envFile?: string | undefined;
+  botBindingId?: string | undefined;
+  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+}): ReactElement {
+  const [form] = Form.useForm<{ scopeId: string }>();
+  const attached = props.group.scopes ?? [];
+  const attachedIds = new Set(attached.map((scope) => scope.id));
+  const available = props.scopes.filter((scope) => !attachedIds.has(scope.value));
+  const target = groupManagementBody(props.envFile, props.botBindingId);
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={(values) => void props.run(async () => {
+          await api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(values.scopeId)}`, {
+            method: 'POST',
+            bodyJson: {
+              ...target,
+              displayName: props.group.displayName || props.group.chatId
+            }
+          });
+          form.resetFields();
+        }, 'Scope attached.')}
+      >
+        <Form.Item name="scopeId" label="Attach scope" rules={[{ required: true, message: 'Choose a scope.' }]}>
+          <Select
+            showSearch
+            options={available}
+            optionFilterProp="label"
+            placeholder={available.length ? 'Choose a scope' : 'No unattached scopes'}
+          />
+        </Form.Item>
+        <Button type="primary" htmlType="submit" disabled={!available.length}>Attach scope</Button>
+      </Form>
+      {attached.length ? (
+        <div className="scope-chip-list">
+          {attached.map((scope) => (
+            <Space key={scope.id} wrap>
+              <Tag>{scope.name} / {scope.kind}</Tag>
+              <Popconfirm
+                title="Detach scope?"
+                description="The group remains known, but this scope will no longer target it."
+                okText="Detach"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => void props.run(
+                  () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(scope.id)}?${managementQuery(props.envFile, props.botBindingId)}`, { method: 'DELETE' }),
+                  'Scope detached.'
+                )}
+              >
+                <Button size="small" danger>Detach</Button>
+              </Popconfirm>
+            </Space>
+          ))}
+        </div>
+      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No scopes attached" />}
+    </Space>
+  );
 }
 
 function DangerTab(props: {
@@ -660,14 +830,62 @@ function CreateCommunityDrawer(props: {
   );
 }
 
-function scopeOptions(groups: GroupSummary[]): Array<{ value: string; label: string }> {
-  const scopes = new Map<string, { value: string; label: string }>();
-  for (const group of groups) {
-    for (const scope of group.scopes ?? []) {
-      scopes.set(scope.id, { value: scope.id, label: `${scope.name || scope.id} / ${scope.kind}` });
+function flattenScopeOptions(nodes: ScopeNode[]): ScopeOption[] {
+  const options: ScopeOption[] = [];
+  const visit = (node: ScopeNode) => {
+    options.push({
+      value: node.id,
+      label: `${node.name || node.id} / ${node.kind}`,
+      kind: node.kind
+    });
+    for (const child of node.children ?? []) {
+      visit(child);
+    }
+  };
+  for (const node of nodes) {
+    visit(node);
+  }
+  return options.sort((left, right) => left.label.localeCompare(right.label));
+}
+
+function groupSelectionForChatId(tree: GroupTreeState, chatId: string): { group: GroupSummary; kind: GroupKind } | null {
+  for (const node of tree.communities) {
+    if (node.community.chatId === chatId) {
+      return { group: node.community, kind: 'community' };
+    }
+    const announcement = node.announcementGroups.find((group) => group.chatId === chatId);
+    if (announcement) {
+      return { group: announcement, kind: 'announcement' };
+    }
+    const child = node.childGroups.find((group) => group.chatId === chatId);
+    if (child) {
+      return { group: child, kind: 'child' };
     }
   }
-  return [...scopes.values()].sort((left, right) => left.label.localeCompare(right.label));
+  const orphan = tree.orphanChildGroups.find((group) => group.chatId === chatId);
+  if (orphan) {
+    return { group: orphan, kind: 'orphan' };
+  }
+  const standalone = tree.standaloneGroups.find((group) => group.chatId === chatId);
+  if (standalone) {
+    return { group: standalone, kind: 'standalone' };
+  }
+  const group = tree.groups.find((candidate) => candidate.chatId === chatId);
+  return group ? { group, kind: 'standalone' } : null;
+}
+
+function groupManagementBody(envFile: string | undefined, botBindingId: string | undefined): Record<string, string> {
+  return Object.fromEntries([
+    envFile ? ['envFile', envFile] : undefined,
+    botBindingId ? ['botBindingId', botBindingId] : undefined
+  ].filter((entry): entry is [string, string] => Boolean(entry)));
+}
+
+function managementQuery(envFile: string | undefined, botBindingId: string | undefined): string {
+  const params = new URLSearchParams();
+  if (envFile) params.set('envFile', envFile);
+  if (botBindingId) params.set('botBindingId', botBindingId);
+  return params.toString();
 }
 
 function envQuery(envFile: string | undefined): string {
