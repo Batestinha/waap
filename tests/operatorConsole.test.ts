@@ -1294,6 +1294,13 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/plugins/install');
     expect(app).toContain('/api/v1/plugins/remove');
     expect(app).toContain('function PluginScopeEnablement');
+    expect(pluginsPage).toContain('function PluginScopeWorkspace');
+    expect(pluginsPage).toContain('WorkbenchLayout');
+    expect(pluginsPage).toContain('EntityWorkspace');
+    expect(pluginsPage).toContain('Package & health');
+    expect(pluginsPage).toContain("label: 'Package'");
+    expect(pluginsPage).toContain("label: 'Safety & Health'");
+    expect(pluginsPage).not.toContain("key: 'scopes'");
     expect(app).toContain('/api/v1/plugins/scopes/enable');
     expect(app).toContain('/api/v1/plugins/scopes/disable');
     expect(app).toContain('function PluginConfigEditor');

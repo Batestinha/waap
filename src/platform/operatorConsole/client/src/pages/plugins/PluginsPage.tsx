@@ -9,7 +9,8 @@ import { OperatorControlBuilderHost, builderControlsFor } from '../../builders/O
 import { ResourceList } from '../../components/ResourceList';
 import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
-import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
+import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
+import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse } from '../../types';
 import { api, errorMessage } from '../../api/client';
 
@@ -19,6 +20,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   const store = usePageData<Record<string, unknown>>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
   const scopes = usePageData<unknown[]>('/api/v1/scopes', props.refreshKey, props.onAuthLost);
   const [selectedPluginId, setSelectedPluginId] = useState('');
+  const [detailPluginId, setDetailPluginId] = useState('');
   const [registriesOpen, setRegistriesOpen] = useState(false);
 
   return (
@@ -27,27 +29,57 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         const plugins = asArray(data.plugins).map(asRecord);
         const installed = plugins.filter((plugin) => plugin.installed === true);
         const rows = props.mode === 'catalog' ? plugins : installed;
+        const visibleSelection = rows.some((plugin) => stringValue(plugin.pluginId) === selectedPluginId);
+        const activePluginId = visibleSelection ? selectedPluginId : stringValue(rows[0]?.pluginId);
+        const activePlugin = pluginFromRows(rows, activePluginId);
         return (
           <Space direction="vertical" size="large" className="full-width">
-            <Card
-              title={props.mode === 'catalog' ? 'Plugin Catalog' : 'Installed Plugins'}
-              extra={props.mode === 'catalog' ? <Button icon={<Settings size={15} />} onClick={() => setRegistriesOpen(true)}>Registries</Button> : null}
-            >
-              <ResourceList
-                rows={rows}
-                preferredColumns={['pluginId', 'name', 'latestCompatibleVersion', 'installedVersion', 'installedTrustLevel', 'compatible', 'enabledScopeCount', 'updateAvailable']}
-                actions={(row) => <PluginRowActions plugin={asRecord(row)} onChanged={store.reload} />}
-                onInspect={(row) => setSelectedPluginId(stringValue(asRecord(row).pluginId))}
-              />
-            </Card>
+            <WorkbenchLayout
+              rail={(
+                <EntityRail
+                  title={props.mode === 'catalog' ? 'Plugin Catalog' : 'Installed Plugins'}
+                  extra={props.mode === 'catalog' ? <Button icon={<Settings size={15} />} onClick={() => setRegistriesOpen(true)}>Registries</Button> : null}
+                >
+                  <ResourceList
+                    rows={rows}
+                    preferredColumns={['pluginId', 'name', 'latestCompatibleVersion', 'installedVersion', 'installedTrustLevel', 'compatible', 'enabledScopeCount', 'updateAvailable']}
+                    actions={(row) => {
+                      const plugin = asRecord(row);
+                      return (
+                        <PluginRowActions
+                          plugin={plugin}
+                          onInspectDetail={() => setDetailPluginId(stringValue(plugin.pluginId))}
+                          onChanged={store.reload}
+                        />
+                      );
+                    }}
+                    onInspect={(row) => setSelectedPluginId(stringValue(asRecord(row).pluginId))}
+                  />
+                </EntityRail>
+              )}
+              workspace={(
+                <PluginScopeWorkspace
+                  pluginId={activePluginId}
+                  plugin={activePlugin}
+                  scopes={scopes.data ?? []}
+                  store={data}
+                  refreshKey={props.refreshKey}
+                  onAuthLost={props.onAuthLost}
+                  onInspectDetail={setDetailPluginId}
+                  onChanged={() => {
+                    store.reload();
+                    scopes.reload();
+                  }}
+                />
+              )}
+            />
             <Drawer title="Plugin Registries" open={registriesOpen} onClose={() => setRegistriesOpen(false)} width={760} destroyOnClose>
               <RegistriesPanel data={data} onChanged={store.reload} />
             </Drawer>
             <PluginDetailDrawer
-              pluginId={selectedPluginId}
-              open={Boolean(selectedPluginId)}
-              onClose={() => setSelectedPluginId('')}
-              scopes={scopes.data ?? []}
+              pluginId={detailPluginId}
+              open={Boolean(detailPluginId)}
+              onClose={() => setDetailPluginId('')}
               store={data}
               refreshKey={props.refreshKey}
               onAuthLost={props.onAuthLost}
@@ -63,7 +95,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   );
 }
 
-function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }): ReactElement {
+function PluginRowActions(props: { plugin: JsonRecord; onInspectDetail: () => void; onChanged: () => void }): ReactElement {
   const { message } = App.useApp();
   const pluginId = stringValue(props.plugin.pluginId);
   const run = async (path: string, body: Record<string, unknown>) => {
@@ -77,6 +109,7 @@ function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }):
   };
   return (
     <Space size={4}>
+      <Button size="small" type="text" icon={<Settings size={15} />} aria-label="Inspect package and health" onClick={props.onInspectDetail} />
       {!props.plugin.installed ? <Button size="small" type="text" icon={<Download size={15} />} onClick={() => void run('/api/v1/plugins/install', { pluginId })} /> : null}
       {props.plugin.updateAvailable ? <Button size="small" type="text" icon={<RefreshCw size={15} />} onClick={() => void run('/api/v1/plugins/update', { pluginId })} /> : null}
       {props.plugin.installed ? (
@@ -178,7 +211,44 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
   );
 }
 
-function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: () => void; scopes: unknown[]; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function PluginScopeWorkspace(props: {
+  pluginId: string;
+  plugin: JsonRecord;
+  scopes: unknown[];
+  store: Record<string, unknown>;
+  refreshKey: number;
+  onAuthLost: () => void;
+  onInspectDetail: (pluginId: string) => void;
+  onChanged: () => void;
+}): ReactElement {
+  const detail = useOptionalPageData<Record<string, unknown>>(props.pluginId ? `/api/v1/plugin-store/${encodeURIComponent(props.pluginId)}` : null, props.refreshKey, props.onAuthLost);
+  return (
+    <EntityWorkspace
+      title={stringValue(props.plugin.name ?? props.plugin.pluginId ?? props.pluginId, 'Scopes & Config')}
+      description={props.pluginId ? `Scopes & Config / ${props.pluginId}` : undefined}
+      emptyDescription="Select a plugin to manage scope enablement and plugin configuration."
+      extra={props.pluginId ? <Button icon={<Settings size={15} />} onClick={() => props.onInspectDetail(props.pluginId)}>Package & health</Button> : null}
+    >
+      {props.pluginId ? (
+        <AsyncBoundary state={detail}>
+          {(data) => (
+            <PluginScopeEnablement
+              pluginId={props.pluginId}
+              detail={data}
+              scopes={props.scopes}
+              store={props.store}
+              refreshKey={props.refreshKey}
+              onAuthLost={props.onAuthLost}
+              onChanged={props.onChanged}
+            />
+          )}
+        </AsyncBoundary>
+      ) : null}
+    </EntityWorkspace>
+  );
+}
+
+function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: () => void; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const detail = useOptionalPageData<Record<string, unknown>>(props.pluginId ? `/api/v1/plugin-store/${encodeURIComponent(props.pluginId)}` : null, props.refreshKey, props.onAuthLost);
   return (
     <Drawer title={props.pluginId || 'Plugin'} open={props.open} onClose={props.onClose} width={980}>
@@ -189,8 +259,7 @@ function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: (
             <Tabs
               items={[
                 { key: 'package', label: 'Package', children: <PluginPackagePanel plugin={plugin} onChanged={props.onChanged} /> },
-                { key: 'health', label: 'Safety & Health', children: <PluginHealthPanels plugin={plugin} detail={data} /> },
-                { key: 'scopes', label: 'Scopes & Config', children: <PluginScopeEnablement pluginId={props.pluginId} detail={data} scopes={props.scopes} store={props.store} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> }
+                { key: 'health', label: 'Safety & Health', children: <PluginHealthPanels plugin={plugin} detail={data} /> }
               ]}
             />
           );
@@ -372,6 +441,10 @@ function pluginScopeControls(controls: ControlValueResponse[], pluginId: string)
 
 function pluginFromStore(store: Record<string, unknown>, pluginId: string): JsonRecord {
   return asArray(store.plugins).map(asRecord).find((plugin) => stringValue(plugin.pluginId) === pluginId) ?? {};
+}
+
+function pluginFromRows(rows: JsonRecord[], pluginId: string): JsonRecord {
+  return rows.find((plugin) => stringValue(plugin.pluginId) === pluginId) ?? {};
 }
 
 function scopeLabel(scope: JsonRecord): string {
