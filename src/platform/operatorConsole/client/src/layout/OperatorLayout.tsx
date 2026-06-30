@@ -2,7 +2,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
 import { Button, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
 import type { MenuProps } from 'antd';
-import { Database, LogOut, Menu as MenuIcon, RefreshCw, Shield } from 'lucide-react';
+import { Database, LogOut, Menu as MenuIcon, RefreshCw, Server, Shield } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor } from '../types';
 import { pageIdForPath, routeForPage } from '../app/paths';
@@ -117,6 +117,22 @@ function navigationItems(pages: OperatorConsolePageDescriptor[]): NonNullable<Me
   return compact([
     pageItem('overview'),
     {
+      key: 'runtime',
+      label: 'Runtime',
+      icon: groupIcon('runtime'),
+      children: compact([
+        pageItem('database'),
+        pageItem('operator-console-settings'),
+        pageItem('platform-remote-access'),
+        pageItem('platform-language'),
+        pageItem('secret-resolution'),
+        pageItem('app-bootstrap'),
+        pageItem('database-settings'),
+        pageItem('container-runtime'),
+        pageItem('runtime-policy')
+      ])
+    },
+    {
       key: 'whatsapp',
       label: 'WhatsApp',
       icon: groupIcon('whatsapp'),
@@ -158,12 +174,26 @@ function navigationItems(pages: OperatorConsolePageDescriptor[]): NonNullable<Me
 }
 
 function groupIcon(key: string): ReactNode {
+  if (key === 'runtime') return <Server size={16} />;
   if (key === 'whatsapp') return <Shield size={16} />;
   if (key === 'bot') return <Database size={16} />;
   return undefined;
 }
 
 function defaultOpenKeys(activePageId: string): string[] {
+  if ([
+    'database',
+    'operator-console-settings',
+    'platform-remote-access',
+    'platform-language',
+    'secret-resolution',
+    'app-bootstrap',
+    'database-settings',
+    'container-runtime',
+    'runtime-policy'
+  ].includes(activePageId)) {
+    return ['runtime'];
+  }
   if (['bot-accounts', 'groups', 'chat-archive'].includes(activePageId)) {
     return ['whatsapp'];
   }

@@ -1171,11 +1171,21 @@ describe('operator console', () => {
     expect(css).toContain('.login-card');
   });
 
-  it('uses the split WhatsApp/Bot navigation and omits page-title remote badges', () => {
+  it('uses Runtime/WhatsApp/Bot navigation and omits page-title remote badges', () => {
     const layout = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/OperatorLayout.tsx'), 'utf8');
     const topContextBar = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/TopContextBar.tsx'), 'utf8');
     const paths = readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/paths.ts'), 'utf8');
 
+    expect(layout).toContain("label: 'Runtime'");
+    expect(layout).toContain("pageItem('database')");
+    expect(layout).toContain("pageItem('operator-console-settings')");
+    expect(layout).toContain("pageItem('platform-remote-access')");
+    expect(layout).toContain("pageItem('platform-language')");
+    expect(layout).toContain("pageItem('secret-resolution')");
+    expect(layout).toContain("pageItem('app-bootstrap')");
+    expect(layout).toContain("pageItem('database-settings')");
+    expect(layout).toContain("pageItem('container-runtime')");
+    expect(layout).toContain("pageItem('runtime-policy')");
     expect(layout).toContain("label: 'WhatsApp'");
     expect(layout).toContain("pageItem('bot-accounts')");
     expect(layout).toContain("pageItem('groups')");
