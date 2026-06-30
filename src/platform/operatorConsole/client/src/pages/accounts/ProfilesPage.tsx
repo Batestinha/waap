@@ -7,6 +7,7 @@ import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
+import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
 import { asRecord, stringValue } from '../../components/value';
 import type {
   BotAccountSummary,
@@ -38,7 +39,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const mode = accountProfileMode(props.page.rendererOptions);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [selectedProfileId, setSelectedProfileId] = useState('');
-  const [accountDrawerTab, setAccountDrawerTab] = useState('overview');
+  const [accountWorkspaceTab, setAccountWorkspaceTab] = useState('overview');
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [createProfileTemplateOpen, setCreateProfileTemplateOpen] = useState(false);
   const deleteProfileTemplate = (profile: BotProfileTemplateSummary) => {
@@ -64,70 +65,111 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
     <AsyncBoundary state={state}>
       {(data) => {
         const accounts = botAccountGroups(data.profiles, data.accounts ?? []);
-        const selectedAccount = accounts.find((account) => account.botAccountId === selectedAccountId) ?? null;
+        const selectedAccount = accounts.find((account) => account.botAccountId === selectedAccountId) ?? accounts[0] ?? null;
+        const profileTemplates = data.profileTemplates ?? [];
+        const selectedProfileTemplate = profileTemplates.find((profile) => profile.botProfileId === selectedProfileId) ?? profileTemplates[0] ?? null;
         return (
           <>
-            <Space direction="vertical" size="large" className="full-width">
+            <WorkspaceStack>
               {mode === 'accounts' ? (
-                <Card title="Bot Accounts" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateAccountOpen(true)}>Link New WhatsApp Account</Button>}>
-                  <ResourceList
-                    rows={accounts}
-                    preferredColumns={['botAccountDisplayName', 'botAccountId', 'boundWid', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
-                    hiddenColumns={['id', 'profiles']}
-                    onInspect={(row) => {
-                      setSelectedAccountId(stringValue(asRecord(row).botAccountId));
-                      setAccountDrawerTab('overview');
-                    }}
-                    actions={(row) => <StatusTag value={Number(asRecord(row).runningProfiles ?? 0) > 0 ? 'running' : 'stopped'} />}
-                  />
-                </Card>
+                <WorkbenchLayout
+                  rail={(
+                    <EntityRail
+                      title="Bot Accounts"
+                      extra={<Button icon={<Plus size={15} />} onClick={() => setCreateAccountOpen(true)}>Link New WhatsApp Account</Button>}
+                    >
+                      <ResourceList
+                        rows={accounts}
+                        preferredColumns={['botAccountDisplayName', 'botAccountId', 'boundWid', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
+                        hiddenColumns={['id', 'profiles']}
+                        onInspect={(row) => {
+                          setSelectedAccountId(stringValue(asRecord(row).botAccountId));
+                          setAccountWorkspaceTab('overview');
+                        }}
+                        actions={(row) => <StatusTag value={Number(asRecord(row).runningProfiles ?? 0) > 0 ? 'running' : 'stopped'} />}
+                      />
+                    </EntityRail>
+                  )}
+                  workspace={(
+                    <AccountWorkspace
+                      account={selectedAccount}
+                      allProfiles={data.profiles}
+                      profileTemplates={profileTemplates}
+                      activeTab={accountWorkspaceTab}
+                      onTabChange={setAccountWorkspaceTab}
+                      onClose={() => {
+                        setSelectedAccountId('');
+                        setAccountWorkspaceTab('overview');
+                      }}
+                      onChanged={state.reload}
+                      refreshKey={props.refreshKey}
+                      onAuthLost={props.onAuthLost}
+                    />
+                  )}
+                />
               ) : null}
               {mode === 'profiles' ? (
-                <>
-                  <Card title="Reusable Bot Profiles" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateProfileTemplateOpen(true)}>New profile</Button>}>
-                    <ResourceList
-                      rows={data.profileTemplates ?? []}
-                      preferredColumns={['botProfileDisplayName', 'botProfileId', 'bindingCount']}
-                      onInspect={(row) => setSelectedProfileId(stringValue(asRecord(row).botProfileId))}
-                      actions={(row) => {
-                        const record = asRecord(row);
-                        const profile: BotProfileTemplateSummary = {
-                          botProfileId: stringValue(record.botProfileId),
-                          botProfileDisplayName: record.botProfileDisplayName === null || record.botProfileDisplayName === undefined
-                            ? null
-                            : String(record.botProfileDisplayName),
-                          bindingCount: Number(record.bindingCount ?? 0)
-                        };
-                        return (
-                          <Tooltip title="Unbind accounts and delete reusable profile">
-                            <Button
-                              danger
-                              type="text"
-                              size="small"
-                              icon={<Trash2 size={15} />}
-                              aria-label="Unbind and delete reusable profile"
-                              onClick={() => deleteProfileTemplate(profile)}
-                            />
-                          </Tooltip>
-                        );
-                      }}
+                <WorkbenchLayout
+                  rail={(
+                    <EntityRail
+                      title="Reusable Bot Profiles"
+                      extra={<Button icon={<Plus size={15} />} onClick={() => setCreateProfileTemplateOpen(true)}>New profile</Button>}
+                    >
+                      <ResourceList
+                        rows={profileTemplates}
+                        preferredColumns={['botProfileDisplayName', 'botProfileId', 'bindingCount']}
+                        onInspect={(row) => setSelectedProfileId(stringValue(asRecord(row).botProfileId))}
+                        actions={(row) => {
+                          const record = asRecord(row);
+                          const profile: BotProfileTemplateSummary = {
+                            botProfileId: stringValue(record.botProfileId),
+                            botProfileDisplayName: record.botProfileDisplayName === null || record.botProfileDisplayName === undefined
+                              ? null
+                              : String(record.botProfileDisplayName),
+                            bindingCount: Number(record.bindingCount ?? 0)
+                          };
+                          return (
+                            <Tooltip title="Unbind accounts and delete reusable profile">
+                              <Button
+                                danger
+                                type="text"
+                                size="small"
+                                icon={<Trash2 size={15} />}
+                                aria-label="Unbind and delete reusable profile"
+                                onClick={() => deleteProfileTemplate(profile)}
+                              />
+                            </Tooltip>
+                          );
+                        }}
+                      />
+                    </EntityRail>
+                  )}
+                  workspace={(
+                    <BotProfileWorkspace
+                      botProfileId={selectedProfileTemplate?.botProfileId ?? ''}
+                      accounts={data.accounts ?? []}
+                      profiles={data.profiles}
+                      onDeleted={() => setSelectedProfileId('')}
+                      onChanged={state.reload}
+                      refreshKey={props.refreshKey}
+                      onAuthLost={props.onAuthLost}
                     />
-                  </Card>
-                </>
+                  )}
+                />
               ) : null}
               <Card title="Launcher Logs">
                 <pre className="log-block">{data.launcher.logs || 'No launcher logs.'}</pre>
               </Card>
-            </Space>
+            </WorkspaceStack>
             <LinkNewWhatsAppAccountDrawer
               open={createAccountOpen}
               profiles={data.profiles}
-              profileTemplates={data.profileTemplates ?? []}
+              profileTemplates={profileTemplates}
               onClose={() => setCreateAccountOpen(false)}
               onCreated={(accountId) => {
                 setCreateAccountOpen(false);
                 setSelectedAccountId(accountId);
-                setAccountDrawerTab('linking');
+                setAccountWorkspaceTab('linking');
                 state.reload();
               }}
             />
@@ -141,31 +183,6 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                 state.reload();
               }}
             />
-            <BotProfileDrawer
-              botProfileId={selectedProfileId}
-              open={Boolean(selectedProfileId)}
-              accounts={data.accounts ?? []}
-              profiles={data.profiles}
-              onClose={() => setSelectedProfileId('')}
-              onChanged={state.reload}
-              refreshKey={props.refreshKey}
-              onAuthLost={props.onAuthLost}
-            />
-            <AccountDrawer
-              account={selectedAccount}
-              allProfiles={data.profiles}
-              profileTemplates={data.profileTemplates ?? []}
-              open={Boolean(selectedAccount)}
-              activeTab={accountDrawerTab}
-              onTabChange={setAccountDrawerTab}
-              onClose={() => {
-                setSelectedAccountId('');
-                setAccountDrawerTab('overview');
-              }}
-              onChanged={state.reload}
-              refreshKey={props.refreshKey}
-              onAuthLost={props.onAuthLost}
-            />
           </>
         );
       }}
@@ -177,18 +194,17 @@ function accountProfileMode(options: Record<string, unknown> | undefined): 'acco
   return options?.mode === 'profiles' ? 'profiles' : 'accounts';
 }
 
-function BotProfileDrawer(props: {
+function BotProfileWorkspace(props: {
   botProfileId: string;
-  open: boolean;
   accounts: BotAccountSummary[];
   profiles: BotProfileState[];
-  onClose: () => void;
+  onDeleted: () => void;
   onChanged: () => void;
   refreshKey: number;
   onAuthLost: () => void;
 }): ReactElement | null {
   const detailState = useOptionalPageData<BotProfileDetail>(
-    props.open && props.botProfileId ? `/api/v1/profiles/templates/${encodeURIComponent(props.botProfileId)}` : null,
+    props.botProfileId ? `/api/v1/profiles/templates/${encodeURIComponent(props.botProfileId)}` : null,
     props.refreshKey,
     props.onAuthLost
   );
@@ -198,14 +214,20 @@ function BotProfileDrawer(props: {
     props.onChanged();
   };
 
+  if (!props.botProfileId) {
+    return (
+      <EntityWorkspace
+        title="Reusable Bot Profile"
+        emptyDescription="Select a reusable bot profile to manage its config and account bindings."
+      />
+    );
+  }
+
   return (
     <>
-      <Drawer
+      <EntityWorkspace
         title={props.botProfileId || 'Reusable Bot Profile'}
-        open={props.open}
-        onClose={props.onClose}
-        width={900}
-        destroyOnClose
+        emptyDescription="Select a reusable bot profile to manage its config and account bindings."
       >
         <AsyncBoundary state={detailState}>
           {(detail) => (
@@ -240,7 +262,7 @@ function BotProfileDrawer(props: {
                       profile={detail.profile}
                       onChanged={() => {
                         reload();
-                        props.onClose();
+                        props.onDeleted();
                       }}
                     />
                   )
@@ -249,7 +271,7 @@ function BotProfileDrawer(props: {
             />
           )}
         </AsyncBoundary>
-      </Drawer>
+      </EntityWorkspace>
       <AttachAccountToProfileDrawer
         profile={detailState.data ?? null}
         account={attachAccount}
@@ -419,11 +441,10 @@ function BotProfileDangerZone(props: {
   );
 }
 
-function AccountDrawer(props: {
+function AccountWorkspace(props: {
   account: BotAccountGroup | null;
   allProfiles: BotProfileState[];
   profileTemplates: BotProfileTemplateSummary[];
-  open: boolean;
   activeTab: string;
   onTabChange: (tab: string) => void;
   onClose: () => void;
@@ -452,16 +473,20 @@ function AccountDrawer(props: {
     props.onAuthLost
   );
 
-  if (!account) return null;
+  if (!account) {
+    return (
+      <EntityWorkspace
+        title="Bot Account"
+        emptyDescription="Select or link a WhatsApp bot account to manage linking and profile bindings."
+      />
+    );
+  }
 
   return (
     <>
-      <Drawer
+      <EntityWorkspace
         title={account.botAccountDisplayName ?? account.botAccountId}
-        open={props.open}
-        onClose={props.onClose}
-        width={860}
-        destroyOnClose
+        description={account.boundWid ?? 'Unbound'}
       >
         <Tabs
           activeKey={props.activeTab}
@@ -550,7 +575,7 @@ function AccountDrawer(props: {
             }
           ]}
         />
-      </Drawer>
+      </EntityWorkspace>
       <AttachProfileDrawer
         account={account}
         profiles={props.allProfiles}

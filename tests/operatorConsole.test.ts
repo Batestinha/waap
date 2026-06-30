@@ -655,7 +655,12 @@ describe('operator console', () => {
     expect(app).toContain('Create Reusable Bot Profile');
     expect(app).toContain('/api/v1/profiles/templates');
     expect(app).toContain('Reusable Bot Profiles');
-    expect(app).toContain('function BotProfileDrawer');
+    expect(app).toContain('WorkbenchLayout');
+    expect(app).toContain('EntityWorkspace');
+    expect(app).toContain('function BotProfileWorkspace');
+    expect(app).toContain('function AccountWorkspace');
+    expect(app).not.toContain('function BotProfileDrawer');
+    expect(app).not.toContain('function AccountDrawer');
     expect(app).toContain('function useOptionalPageData');
     expect(app).toContain('lastPathRef');
     expect(app).toContain('loading || pathChanged');
@@ -689,8 +694,8 @@ describe('operator console', () => {
     expect(app).toContain('Stop runtime and forget account');
     expect(app).toContain('Forgetting this account will unlink WhatsApp first');
     expect(app).toContain('stopRunningRuntime: runtimeRunning');
-    expect(app).toContain("setAccountDrawerTab('linking')");
-    expect(app).not.toContain("setAccountDrawerTab('profiles')");
+    expect(app).toContain("setAccountWorkspaceTab('linking')");
+    expect(app).not.toContain("setAccountWorkspaceTab('profiles')");
     expect(app).toContain('qr-canvas');
     expect(app).toContain('Pairing code');
     expect(app).not.toContain('This account is not linked to WhatsApp.');
