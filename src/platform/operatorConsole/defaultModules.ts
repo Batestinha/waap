@@ -204,20 +204,26 @@ function platformSettingsModule(): OperatorConsoleModule {
       id: 'operator-console-settings',
       title: 'Operator Console Settings',
       description: 'Operator-console host, port, auth, origin, and boot settings.',
-      order: 20
+      order: 20,
+      controlFilter: {
+        sections: ['Operator Console Settings'],
+        ids: ['botSetting.operatorConsole.startOnBoot']
+      }
     },
     {
       id: 'platform-remote-access',
       title: 'Remote Access',
       description: 'Remote operator-console access and private Tailscale exposure.',
       order: 21,
-      navParentId: 'operator-console-settings'
+      navParentId: 'operator-console-settings',
+      renderer: 'remoteAccess' as const
     },
     {
       id: 'platform-language',
       title: 'Language',
       description: 'Platform language pack installation, generation, and default locale.',
-      order: 22
+      order: 22,
+      renderer: 'language' as const
     },
     {
       id: 'chat-archive',
@@ -230,19 +236,22 @@ function platformSettingsModule(): OperatorConsoleModule {
       id: 'secret-resolution',
       title: 'Secret Resolution',
       description: 'Secret provider and encryption bootstrap settings.',
-      order: 23
+      order: 23,
+      controlFilter: { sections: ['Secret Resolution'] }
     },
     {
       id: 'app-bootstrap',
       title: 'App Bootstrap',
       description: 'Application bootstrap environment settings.',
-      order: 24
+      order: 24,
+      controlFilter: { sections: ['App Bootstrap'] }
     },
     {
       id: 'database-settings',
       title: 'Database Settings',
       description: 'Database and Redis bootstrap settings.',
-      order: 25
+      order: 25,
+      controlFilter: { sections: ['Database Settings'] }
     }
   ];
   return {
@@ -264,6 +273,7 @@ function platformSettingsModule(): OperatorConsoleModule {
         path: pageRoute(page.id),
         apiPath: page.id === 'chat-archive' ? '/api/v1/chat/archive' : '/api/v1/operator-console/controls',
         renderer: page.renderer ?? 'platformSettings',
+        ...(page.controlFilter ? { controlFilter: page.controlFilter } : {}),
         order: page.order,
         navGroup: page.id === 'chat-archive' ? NAV_GROUPS.whatsapp : NAV_GROUPS.platformSettings,
         ...(page.navParentId ? { navParentId: page.navParentId } : {}),
@@ -367,6 +377,7 @@ function botAccountsProfilesModule(): OperatorConsoleModule {
           path: pageRoute('bot-accounts'),
           apiPath: '/api/v1/profiles',
           renderer: 'botAccountsProfiles',
+          rendererOptions: { mode: 'accounts' },
           order: 35,
           navGroup: NAV_GROUPS.whatsapp,
           ...(pageRefreshIntervalMs('bot-accounts') ? { refreshIntervalMs: pageRefreshIntervalMs('bot-accounts') } : {}),
@@ -381,6 +392,7 @@ function botAccountsProfilesModule(): OperatorConsoleModule {
           path: pageRoute('bot-profiles'),
           apiPath: '/api/v1/profiles',
           renderer: 'botAccountsProfiles',
+          rendererOptions: { mode: 'profiles' },
           order: 45,
           navGroup: NAV_GROUPS.bot,
           ...(pageRefreshIntervalMs('bot-profiles') ? { refreshIntervalMs: pageRefreshIntervalMs('bot-profiles') } : {}),

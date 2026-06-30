@@ -35,7 +35,7 @@ interface BotAccountGroup {
 export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const { message, modal } = App.useApp();
   const state = usePageData<LauncherState>('/api/v1/profiles', props.refreshKey, props.onAuthLost);
-  const mode = props.page.id === 'bot-profiles' ? 'profiles' : 'accounts';
+  const mode = accountProfileMode(props.page.rendererOptions);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [selectedProfileId, setSelectedProfileId] = useState('');
   const [accountDrawerTab, setAccountDrawerTab] = useState('overview');
@@ -171,6 +171,10 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
       }}
     </AsyncBoundary>
   );
+}
+
+function accountProfileMode(options: Record<string, unknown> | undefined): 'accounts' | 'profiles' {
+  return options?.mode === 'profiles' ? 'profiles' : 'accounts';
 }
 
 function BotProfileDrawer(props: {

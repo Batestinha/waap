@@ -393,6 +393,8 @@ export interface OperatorConsolePageDescriptor {
   path: string;
   apiPath: string;
   renderer: OperatorConsolePageRenderer;
+  rendererOptions?: Record<string, unknown> | undefined;
+  controlFilter?: OperatorConsoleControlFilter | undefined;
   order: number;
   navGroup?: OperatorConsoleNavGroup | undefined;
   navSection?: OperatorConsoleNavSection | undefined;
@@ -401,6 +403,12 @@ export interface OperatorConsolePageDescriptor {
   mutation?: 'none' | 'cache' | 'durable' | undefined;
   dangerous?: boolean | undefined;
   permission?: string | undefined;
+}
+
+export interface OperatorConsoleControlFilter {
+  domains?: string[] | undefined;
+  sections?: string[] | undefined;
+  ids?: string[] | undefined;
 }
 
 export interface OperatorConsoleNavGroup {
@@ -423,6 +431,7 @@ export type OperatorConsolePageRenderer =
   | 'overview'
   | 'database'
   | 'platformSettings'
+  | 'remoteAccess'
   | 'botAccountsProfiles'
   | 'containerRuntime'
   | 'runtimePolicy'

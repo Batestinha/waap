@@ -1,5 +1,6 @@
 import type {
   OperatorConsoleActionDescriptor,
+  OperatorConsoleControlFilter,
   OperatorConsoleManifest,
   OperatorConsoleNavIcon,
   OperatorConsoleNavSection,
@@ -22,6 +23,7 @@ export type {
   ControlUiHint,
   ControlValueResponse,
   OperatorConsoleActionDescriptor,
+  OperatorConsoleControlFilter,
   OperatorConsoleManifest,
   OperatorConsoleNavIcon,
   OperatorConsoleNavSection,

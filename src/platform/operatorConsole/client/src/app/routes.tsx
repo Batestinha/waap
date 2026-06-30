@@ -51,18 +51,13 @@ export function PageRouter(props: {
     onAuthLost: props.onAuthLost
   };
 
-  if (page.id === 'platform-remote-access') {
-    return <RemoteAccessPage {...routedProps} />;
-  }
-  if (page.id === 'platform-language') {
-    return <LanguagePage {...routedProps} />;
-  }
-
   switch (page.renderer) {
     case 'overview':
       return <HomePage {...routedProps} />;
     case 'platformSettings':
       return <ControlsPage {...routedProps} />;
+    case 'remoteAccess':
+      return <RemoteAccessPage {...routedProps} />;
     case 'containerRuntime':
       return <ContainerRuntimePage {...routedProps} />;
     case 'botAccountsProfiles':
@@ -81,6 +76,8 @@ export function PageRouter(props: {
       return <AccessPage {...routedProps} />;
     case 'auditOps':
       return <ObservabilityPage {...routedProps} />;
+    case 'language':
+      return <LanguagePage {...routedProps} />;
     case 'advancedCatalog':
       return <DeveloperToolsPage {...routedProps} mode="catalog" />;
     case 'developerActions':

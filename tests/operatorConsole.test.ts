@@ -120,12 +120,21 @@ describe('operator console', () => {
       apiPath: '/api/v1/operator-console/controls',
       renderer: 'platformSettings',
       path: '/runtime/console',
-      navGroup: { label: 'Runtime' }
+      navGroup: { label: 'Runtime' },
+      controlFilter: {
+        sections: ['Operator Console Settings'],
+        ids: ['botSetting.operatorConsole.startOnBoot']
+      }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toMatchObject({
       title: 'Remote Access',
+      renderer: 'remoteAccess',
       navParentId: 'operator-console-settings',
       navGroup: { label: 'Runtime' }
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
+      title: 'Language',
+      renderer: 'language'
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Runtime').map((page) => page.title)).toEqual([
       'Database',
@@ -155,6 +164,7 @@ describe('operator console', () => {
       title: 'Bot Accounts',
       apiPath: '/api/v1/profiles',
       renderer: 'botAccountsProfiles',
+      rendererOptions: { mode: 'accounts' },
       path: '/whatsapp/accounts',
       navGroup: { label: 'WhatsApp' },
       refreshIntervalMs: 5000
@@ -163,6 +173,7 @@ describe('operator console', () => {
       title: 'Bot Profiles',
       apiPath: '/api/v1/profiles',
       renderer: 'botAccountsProfiles',
+      rendererOptions: { mode: 'profiles' },
       path: '/bot/profiles',
       navGroup: { label: 'Bot' },
       refreshIntervalMs: 5000
@@ -1166,6 +1177,14 @@ describe('operator console', () => {
     expect(app).not.toContain('hashPageId()');
     expect(app).not.toContain('location.hash = id;');
     expect(app).not.toContain('currentHashPage()');
+    expect(app).toContain("case 'remoteAccess'");
+    expect(app).toContain("case 'language'");
+    expect(app).toContain('props.page.rendererOptions');
+    expect(app).toContain('props.page.controlFilter');
+    expect(app).not.toContain("page.id === 'platform-remote-access'");
+    expect(app).not.toContain("page.id === 'platform-language'");
+    expect(app).not.toContain("page.id === 'bot-profiles'");
+    expect(app).not.toContain('CONTROL_PAGE_FILTERS');
   });
 
   it('routes Container Runtime to a dedicated lifecycle UI', () => {
@@ -1446,12 +1465,12 @@ describe('operator console', () => {
     expect(app).toContain('SchemaValueInput');
     expect(app).not.toContain('Raw Action Runner');
     expect(app).not.toContain('JSON body');
-    expect(app).toContain('operator-console-settings');
-    expect(app).toContain('platform-language');
-    expect(app).toContain('platform-remote-access');
-    expect(app).toContain('secret-resolution');
-    expect(app).toContain('app-bootstrap');
-    expect(app).toContain('database-settings');
+    expect(modules).toContain('operator-console-settings');
+    expect(modules).toContain('platform-language');
+    expect(modules).toContain('platform-remote-access');
+    expect(modules).toContain('secret-resolution');
+    expect(modules).toContain('app-bootstrap');
+    expect(modules).toContain('database-settings');
     expect(app).not.toContain("page === 'platform-settings'");
     expect(app).not.toContain("page === 'language'");
     expect(app).toContain('DeveloperToolsPage');
