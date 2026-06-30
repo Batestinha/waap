@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AsyncState } from '../components/AsyncState';
 import { ApiError, api, errorMessage } from '../api/client';
 
@@ -48,11 +48,13 @@ export function useOptionalPageData<T>(path: string | null, refreshKey: number, 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
+  const lastPathRef = useRef<string | null>(null);
 
   const reload = useCallback(() => setLocalRefresh((value) => value + 1), []);
 
   useEffect(() => {
     if (!path) {
+      lastPathRef.current = null;
       setData(null);
       setLoading(false);
       setError('');
@@ -60,9 +62,13 @@ export function useOptionalPageData<T>(path: string | null, refreshKey: number, 
     }
 
     let cancelled = false;
+    const pathChanged = lastPathRef.current !== path;
+    lastPathRef.current = path;
     setLoading(true);
     setError('');
-    setData(null);
+    if (pathChanged) {
+      setData(null);
+    }
     void api<T>(path)
       .then((payload) => {
         if (!cancelled) {
@@ -92,5 +98,11 @@ export function useOptionalPageData<T>(path: string | null, refreshKey: number, 
   if (!path) {
     return { data: null, loading: false, error: '', reload: () => undefined };
   }
-  return { data, loading, error, reload };
+  const pathChanged = lastPathRef.current !== path;
+  return {
+    data: pathChanged ? null : data,
+    loading: loading || pathChanged,
+    error: pathChanged ? '' : error,
+    reload
+  };
 }
