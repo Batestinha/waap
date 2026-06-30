@@ -63,6 +63,7 @@ export interface ControlUiHint {
   affectedService?: string | undefined;
   options?: SchemaEnumOption[] | undefined;
   builderId?: string | undefined;
+  builderEndpoints?: Record<string, string> | undefined;
 }
 
 export interface ConfirmationMetadata {

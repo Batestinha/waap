@@ -75,7 +75,8 @@ const operatorConsoleUiHintSchema = z.object({
   helpText: z.string().min(1).optional(),
   affectedService: z.string().min(1).optional(),
   options: z.array(schemaEnumOptionSchema).optional(),
-  builderId: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\.v[0-9]+$/).optional()
+  builderId: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\.v[0-9]+$/).optional(),
+  builderEndpoints: z.record(z.string().min(1), z.string().min(1)).optional()
 }).strict();
 
 const operatorConsoleConfirmationSchema = z.object({

@@ -95,13 +95,14 @@ const OPERATOR_CONTROL_BUILDERS: Record<string, OperatorControlBuilderRenderer> 
   ),
   'official.events.calendar-subscription.v1': (props) => (
     <EventsCalendarCard
+      control={props.control}
       scopeId={builderContextValue(props.context, 'scopeId')}
       refreshKey={props.refreshKey}
       onAuthLost={props.onAuthLost}
     />
   ),
   'official.nl-assistant.model-provider-test.v1': (props) => (
-    <NlAssistantProviderPanel controls={props.controls} />
+    <NlAssistantProviderPanel control={props.control} controls={props.controls} />
   )
 };
 
@@ -162,14 +163,14 @@ function builderContextValue(context: JsonRecord, key: string): string {
   return stringValue(context[key]);
 }
 
-function NlAssistantProviderPanel(props: { controls: ControlValueResponse[] }): ReactElement {
+function NlAssistantProviderPanel(props: { control: ControlValueResponse; controls: ControlValueResponse[] }): ReactElement {
   const { message } = App.useApp();
   const providerControl = controlById(props.controls, 'plugin.official.nl-assistant.model.provider');
   const endpointControl = controlById(props.controls, 'plugin.official.nl-assistant.model.endpoint');
   const provider = stringValue(providerControl?.effectiveValue, 'deterministic');
   const testProvider = async () => {
     try {
-      const result = await api<JsonRecord>('/api/v1/plugins/official.nl-assistant/model-provider/test', {
+      const result = await api<JsonRecord>(builderEndpoint(props.control, 'test'), {
         method: 'POST',
         bodyJson: { provider, ...(endpointControl?.effectiveValue ? { endpoint: String(endpointControl.effectiveValue) } : {}) }
       });
@@ -181,16 +182,17 @@ function NlAssistantProviderPanel(props: { controls: ControlValueResponse[] }): 
   return <Card title="Model Provider"><Button onClick={() => void testProvider()}>Test provider</Button></Card>;
 }
 
-function EventsCalendarCard(props: { scopeId: string; refreshKey: number; onAuthLost: () => void }): ReactElement {
+function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: string; refreshKey: number; onAuthLost: () => void }): ReactElement {
   const { message } = App.useApp();
+  const statePath = props.scopeId ? builderEndpoint(props.control, 'state', { scopeId: props.scopeId }) : null;
   const info = useOptionalPageData<JsonRecord>(
-    props.scopeId ? `/api/v1/plugins/official.events/calendar/${encodeURIComponent(props.scopeId)}` : null,
+    statePath,
     props.refreshKey,
     props.onAuthLost
   );
   const rotate = async () => {
     try {
-      await api(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(props.scopeId)}/token`, { method: 'POST' });
+      await api(builderEndpoint(props.control, 'rotateToken', { scopeId: props.scopeId }), { method: 'POST' });
       message.success('Calendar token rotated.');
       info.reload();
     } catch (error) {
@@ -218,6 +220,17 @@ function EventsCalendarCard(props: { scopeId: string; refreshKey: number; onAuth
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+function builderEndpoint(control: ControlValueResponse, key: string, params: Record<string, string> = {}): string {
+  const template = control.descriptor.ui.builderEndpoints?.[key];
+  if (!template) {
+    throw new Error(`Builder endpoint ${key} is not configured for ${control.descriptor.id}.`);
+  }
+  return Object.entries(params).reduce(
+    (current, [name, value]) => current.replaceAll(`:${name}`, encodeURIComponent(value)),
+    template
   );
 }
 

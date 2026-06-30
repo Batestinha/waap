@@ -1312,7 +1312,13 @@ describe('operator console', () => {
     expect(app).not.toContain("props.pluginId === 'official.nl-assistant'");
     expect(eventsControls).toContain("builderId: 'official.events.event-profiles.v1'");
     expect(eventsControls).toContain("builderId: 'official.events.calendar-subscription.v1'");
+    expect(eventsControls).toContain("state: '/api/v1/plugins/official.events/calendar/:scopeId'");
+    expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.events/calendar/:scopeId/token'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
+    expect(assistantControls).toContain("test: '/api/v1/plugins/official.nl-assistant/model-provider/test'");
+    expect(builderHost).toContain('builderEndpoint(props.control');
+    expect(builderHost).not.toContain('/api/v1/plugins/official.events/calendar/');
+    expect(builderHost).not.toContain('/api/v1/plugins/official.nl-assistant/model-provider/test');
     expect(schemaForm).toContain("descriptor.ui.widget === 'builder'");
     expect(schemaForm).toContain('dedicated builder');
     expect(agents).toContain('custom builder selection must be declared through backend/plugin/operator metadata');
