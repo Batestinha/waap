@@ -11,6 +11,7 @@ export function HomePage(props: RoutedPageProps): ReactElement {
   return (
     <AsyncBoundary state={state}>
       {(data) => {
+        const bots = asRecord(data.bots);
         const profiles = asRecord(data.profiles);
         const groups = asRecord(data.groups);
         const plugins = asRecord(data.plugins);
@@ -19,7 +20,7 @@ export function HomePage(props: RoutedPageProps): ReactElement {
           <div className="page-stack">
             <Row gutter={[16, 16]}>
               <Col xs={24} sm={12} lg={6}>
-                <MetricCard title="Profiles" value={numberValue(profiles.total)} detail={`${numberValue(profiles.running)} bots running`} />
+                <MetricCard title="Bots Running" value={numberValue(bots.running)} detail={`${numberValue(bots.total)} bot accounts, ${numberValue(profiles.total)} profile bindings`} />
               </Col>
               <Col xs={24} sm={12} lg={6}>
                 <Card><Statistic title="Groups" value={numberValue(groups.total)} /></Card>

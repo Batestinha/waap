@@ -575,8 +575,23 @@ function overviewModule(): OperatorConsoleModule {
           deps.operations.overview(),
           deps.profiles.launcherState()
         ]);
+        const runningBotAccountIds = new Set(
+          state.profiles
+            .filter((profile) => profile.bot.running)
+            .map((profile) => profile.botAccountId)
+        );
         return {
           ...overview,
+          bots: {
+            total: state.accounts.length,
+            running: runningBotAccountIds.size,
+            linked: state.accounts.filter((account) => account.botAccountBoundWid).length,
+            whatsappRuntimeEnabled: new Set(
+              state.profiles
+                .filter((profile) => profile.settings.enableWhatsappRuntime)
+                .map((profile) => profile.botAccountId)
+            ).size
+          },
           profiles: {
             total: state.profiles.length,
             running: state.profiles.filter((profile) => profile.bot.running).length,

@@ -181,11 +181,90 @@ export type EventProfile = z.infer<typeof eventProfileSchema>;
 export type EventsConfig = z.infer<typeof eventsConfigSchema>;
 
 export function parseEventsConfig(input: unknown): EventsConfig {
-  return eventsConfigSchema.parse(input);
+  return eventsConfigSchema.parse(normalizeEventsConfigInput(input));
 }
 
 export function eventProfilePermission(profile: EventProfile): string {
   return profile.permission?.trim() || `events.create.${profile.id}`;
+}
+
+function normalizeEventsConfigInput(input: unknown): unknown {
+  if (!isRecord(input) || !Array.isArray(input.eventProfiles)) {
+    return input;
+  }
+  return {
+    ...input,
+    eventProfiles: input.eventProfiles.map((profile) => normalizeEventProfileInput(profile))
+  };
+}
+
+function normalizeEventProfileInput(profile: unknown): unknown {
+  if (!isRecord(profile) || !isRecord(profile.poll)) {
+    return profile;
+  }
+  const rawResponseClasses = Array.isArray(profile.poll.responseClasses)
+    ? profile.poll.responseClasses.filter(isRecord)
+    : [];
+  const rawOptions = Array.isArray(profile.poll.options)
+    ? profile.poll.options
+    : [];
+  const responseClasses = rawResponseClasses.map((responseClass) => ({ ...responseClass }));
+  const responseClassIds = new Set(responseClasses.map((responseClass) => String(responseClass.id ?? '')).filter(Boolean));
+  const options = rawOptions.map((option) => {
+    if (!isRecord(option)) {
+      return option;
+    }
+    const hasResponseClassId = typeof option.responseClassId === 'string' && option.responseClassId.trim();
+    const legacyCountsAsAttendee = option.countsAsAttendee === true;
+    const responseClassId = hasResponseClassId
+      ? String(option.responseClassId).trim()
+      : legacyResponseClassId(legacyCountsAsAttendee, responseClasses);
+    if (!hasResponseClassId && responseClassId && !responseClassIds.has(responseClassId)) {
+      responseClasses.push(legacyResponseClass(responseClassId, legacyCountsAsAttendee));
+      responseClassIds.add(responseClassId);
+    }
+    const { countsAsAttendee: _removed, ...nextOption } = option;
+    return {
+      ...nextOption,
+      ...(responseClassId ? { responseClassId } : {})
+    };
+  });
+  return {
+    ...profile,
+    poll: {
+      ...profile.poll,
+      responseClasses,
+      options
+    }
+  };
+}
+
+function legacyResponseClassId(countsAsAttendee: boolean, responseClasses: Array<Record<string, unknown>>): string {
+  const matching = responseClasses.find((responseClass) =>
+    Boolean(responseClass.includeInAttendanceCount) === countsAsAttendee ||
+    Boolean(responseClass.includeInEventGroup) === countsAsAttendee
+  );
+  if (typeof matching?.id === 'string' && matching.id.trim()) {
+    return matching.id.trim();
+  }
+  return countsAsAttendee ? 'event_group_member' : 'non_event_group_member';
+}
+
+function legacyResponseClass(id: string, countsAsAttendee: boolean): Record<string, unknown> {
+  return {
+    id,
+    label: id === 'event_group_member'
+      ? 'Event group member'
+      : id === 'non_event_group_member'
+        ? 'Non event group member'
+        : id,
+    includeInEventGroup: countsAsAttendee,
+    includeInAttendanceCount: countsAsAttendee
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
 function validateEventTemplate(

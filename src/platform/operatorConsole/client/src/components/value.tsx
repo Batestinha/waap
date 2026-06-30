@@ -58,7 +58,7 @@ export function formatCell(value: unknown): ReactNode {
     );
   }
   if (typeof value === 'object') {
-    return <Typography.Text code>{JSON.stringify(value)}</Typography.Text>;
+    return <Typography.Text code className="resource-cell-code">{JSON.stringify(value)}</Typography.Text>;
   }
   const text = String(value);
   return text.length > 120 ? `${text.slice(0, 117)}...` : text;

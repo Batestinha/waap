@@ -117,15 +117,27 @@ describe('official.events', () => {
       }]
     })).toThrow(/responseClassId must reference a response class/);
 
-    expect(() => parseEventsConfig({
+    const legacyConfig = parseEventsConfig({
       eventProfiles: [{
         ...profile,
         poll: {
           ...profile.poll,
-          options: [{ id: 'old', label: 'Old shape', responseClassId: 'event_group_member', [removedAttendeeFlag]: true }]
+          responseClasses: undefined,
+          options: [
+            { id: 'old', label: 'Old shape', [removedAttendeeFlag]: true },
+            { id: 'not_going', label: 'Not going', [removedAttendeeFlag]: false }
+          ]
         }
       }]
-    })).toThrow(/Unrecognized key/);
+    });
+    expect(legacyConfig.eventProfiles[0]?.poll.responseClasses).toEqual([
+      { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true },
+      { id: 'non_event_group_member', label: 'Non event group member', includeInEventGroup: false, includeInAttendanceCount: false }
+    ]);
+    expect(legacyConfig.eventProfiles[0]?.poll.options).toEqual([
+      { id: 'old', label: 'Old shape', responseClassId: 'event_group_member' },
+      { id: 'not_going', label: 'Not going', responseClassId: 'non_event_group_member' }
+    ]);
   });
 
   it('asks for a time when a natural datetime answer only resolves a date', () => {

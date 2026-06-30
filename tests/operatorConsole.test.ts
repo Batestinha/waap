@@ -1042,9 +1042,12 @@ describe('operator console', () => {
 
     expect(app).toContain('function ContainerRuntimePage');
     expect(app).toContain("case 'containerRuntime'");
-    expect(app).toContain('Lifecycle Actions');
+    expect(app).toContain('Platform Actions');
     expect(app).toContain('Persistent Volumes');
-    expect(app).toContain('actionIds={asArray(data.actions).map(String)}');
+    expect(app).toContain('function actionIdsForService');
+    expect(app).toContain('compose.bot.start');
+    expect(app).toContain('compose.worker.start');
+    expect(app).toContain('compose.operator-console.restart');
     expect(app).toContain('runOperatorAction(props.action.id');
   });
 
@@ -1118,13 +1121,19 @@ describe('operator console', () => {
     expect(app).not.toContain('ResourceTable rows={asArray(data.preferences)}');
     expect(app).not.toContain('ResourceTable rows={props.rows}');
     expect(app).not.toContain('ResourceTable rows={props.auditRows}');
-    expect(app).toContain('MetricCard title="Profiles"');
-    expect(app).toContain('bots running');
-    expect(app).not.toContain('suffix={`${numberValue(profiles.running)} running`}');
+    expect(app).toContain('MetricCard title="Bots Running"');
+    expect(app).toContain('bot accounts');
+    expect(app).not.toContain('MetricCard title="Profiles"');
+    expect(app).not.toContain('bots running');
+    expect(app).not.toContain('numberValue(profiles.running)');
     expect(css).toContain('@media (max-width: 767px)');
     expect(css).toContain('.operator-content');
     expect(css).toContain('.json-block');
     expect(css).toContain('.resource-list');
+    expect(css).toContain('.resource-cell-code');
+    expect(css).toContain('overflow-wrap: anywhere;');
+    expect(css).toContain('.ant-drawer-content-wrapper');
+    expect(css).toContain('grid-template-columns: minmax(0, 1fr);');
     expect(css).toContain('background: #000 !important;');
     expect(css).toContain('.ant-drawer-content');
     expect(css).toContain('.ant-menu-dark');

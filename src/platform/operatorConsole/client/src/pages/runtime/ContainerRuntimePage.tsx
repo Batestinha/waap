@@ -16,14 +16,22 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
       {(data) => (
         <Space direction="vertical" size="large" className="full-width">
           <Alert type="warning" showIcon message={stringValue(data.adminWarning, 'Container runtime actions can change platform services.')} />
-          <Card title="Lifecycle Actions">
-            <ActionGrid actions={props.actions} actionIds={asArray(data.actions).map(String)} onDone={state.reload} />
+          <Card title="Platform Actions">
+            <ActionGrid actions={props.actions} actionIds={platformActionIds(asArray(data.actions).map(String))} onDone={state.reload} />
           </Card>
           <Card title="Start Sequence">
             <Space wrap>{asArray(data.startSequence).map((step, index) => <Tag key={`${index}-${String(step)}`}>{String(step)}</Tag>)}</Space>
           </Card>
           <div className="entity-card-grid">
-            {asArray(data.services).map((service, index) => <ServiceCard key={`${stringValue(asRecord(service).service)}-${index}`} service={asRecord(service)} />)}
+            {asArray(data.services).map((service, index) => (
+              <ServiceCard
+                key={`${stringValue(asRecord(service).service)}-${index}`}
+                service={asRecord(service)}
+                actions={props.actions}
+                actionIds={asArray(data.actions).map(String)}
+                onDone={state.reload}
+              />
+            ))}
           </div>
           <Card title="Persistent Volumes">
             <div className="entity-card-grid compact">
@@ -34,6 +42,20 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
       )}
     </AsyncBoundary>
   );
+}
+
+function platformActionIds(actionIds: string[]): string[] {
+  const serviceActions = new Set([
+    'compose.infrastructure.start',
+    'compose.bot.start',
+    'compose.bot.stop',
+    'compose.bot.restart',
+    'compose.worker.start',
+    'compose.worker.stop',
+    'compose.operator-console.restart',
+    'compose.migrate'
+  ]);
+  return actionIds.filter((actionId) => !serviceActions.has(actionId));
 }
 
 function ActionGrid(props: { actions: OperatorConsoleActionDescriptor[]; actionIds: string[]; onDone: () => void }): ReactElement {
@@ -83,9 +105,15 @@ function RuntimeActionButton(props: { action: OperatorConsoleActionDescriptor; o
   );
 }
 
-function ServiceCard(props: { service: JsonRecord }): ReactElement {
+function ServiceCard(props: {
+  service: JsonRecord;
+  actions: OperatorConsoleActionDescriptor[];
+  actionIds: string[];
+  onDone: () => void;
+}): ReactElement {
   const ports = asArray(props.service.publishedPorts);
   const pending = asArray(props.service.pendingRestart);
+  const serviceActionIds = actionIdsForService(stringValue(props.service.service), props.actionIds);
   return (
     <Card
       size="small"
@@ -93,6 +121,7 @@ function ServiceCard(props: { service: JsonRecord }): ReactElement {
       extra={<StatusTag value={props.service.composeStatus ?? props.service.health ?? 'unknown'} />}
     >
       <Space direction="vertical" className="full-width">
+        {serviceActionIds.length ? <ActionGrid actions={props.actions} actionIds={serviceActionIds} onDone={props.onDone} /> : null}
         <Descriptions bordered size="small" column={1}>
           <Descriptions.Item label="Health"><StatusTag value={props.service.health ?? 'unknown'} /></Descriptions.Item>
           <Descriptions.Item label="Image">{stringValue(props.service.image, 'unknown')}</Descriptions.Item>
@@ -105,6 +134,19 @@ function ServiceCard(props: { service: JsonRecord }): ReactElement {
       </Space>
     </Card>
   );
+}
+
+function actionIdsForService(service: string, availableActionIds: string[]): string[] {
+  const map: Record<string, string[]> = {
+    postgres: ['compose.infrastructure.start'],
+    redis: ['compose.infrastructure.start'],
+    bot: ['compose.bot.start', 'compose.bot.stop', 'compose.bot.restart'],
+    worker: ['compose.worker.start', 'compose.worker.stop'],
+    'operator-console': ['compose.operator-console.restart'],
+    migrate: ['compose.migrate']
+  };
+  const allowed = new Set(map[service] ?? []);
+  return availableActionIds.filter((actionId) => allowed.has(actionId));
 }
 
 function VolumeCard(props: { volume: JsonRecord }): ReactElement {

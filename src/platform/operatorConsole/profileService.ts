@@ -166,7 +166,7 @@ export class OperatorConsoleProfileService {
           : service === 'bot' && selected ? [`${selected.appPort}:${selected.appPort}`] : [],
         lastStartOrRestart: service === 'bot' ? selected?.bot.startedAt ?? null : null,
         recentLogs: service === 'bot' ? selected?.logs ?? '' : '',
-        pendingRestart
+        pendingRestart: service === 'bot' ? pendingRestart : []
       })),
       volumes: [
         { name: 'postgres-data', warning: 'Database persistence. Back up before destructive maintenance.' },
