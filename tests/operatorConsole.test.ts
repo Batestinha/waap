@@ -131,6 +131,11 @@ describe('operator console', () => {
       'Database Settings',
       'Container Runtime'
     ]);
+    expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'compose.bot.start', runtime: 'docker-compose' }),
+      expect.objectContaining({ id: 'compose.bot.stop', runtime: 'docker-compose' }),
+      expect.objectContaining({ id: 'compose.bot.restart', runtime: 'docker-compose', dangerous: true })
+    ]));
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'chatArchive.replay' })
     ]));
@@ -1023,6 +1028,17 @@ describe('operator console', () => {
     expect(app).toContain('hashPageId()');
     expect(app).not.toContain('location.hash = id;');
     expect(app).not.toContain('currentHashPage()');
+  });
+
+  it('routes Container Runtime to a dedicated lifecycle UI', () => {
+    const app = operatorClientSource();
+
+    expect(app).toContain('function ContainerRuntimePage');
+    expect(app).toContain("case 'containerRuntime'");
+    expect(app).toContain('Lifecycle Actions');
+    expect(app).toContain('Persistent Volumes');
+    expect(app).toContain('actionIds={asArray(data.actions).map(String)}');
+    expect(app).toContain('runOperatorAction(props.action.id');
   });
 
   it('does not keep legacy browser-launch wrapper paths', () => {

@@ -6,6 +6,7 @@ import { pageIdForPath } from './paths';
 import { HomePage } from '../pages/home/HomePage';
 import { ResourcePage } from '../pages/runtime/ResourcePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
+import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
 import { RemoteAccessPage } from '../pages/runtime/RemoteAccessPage';
 import { LanguagePage } from '../pages/runtime/LanguagePage';
 import { ProfilesPage } from '../pages/accounts/ProfilesPage';
@@ -68,6 +69,8 @@ export function PageRouter(props: {
       return <HomePage {...routedProps} />;
     case 'platformSettings':
       return <ControlsPage {...routedProps} />;
+    case 'containerRuntime':
+      return <ContainerRuntimePage {...routedProps} />;
     case 'waAccountsBotProfiles':
       return <ProfilesPage {...routedProps} />;
     case 'groupsScopes':

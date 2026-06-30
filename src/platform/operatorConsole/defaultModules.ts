@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { OutboxStatus } from '@prisma/client';
 import type { OperatorConsoleModule } from './moduleRegistry';
-import type { OperatorConsoleNavGroup } from './types';
+import type { OperatorConsoleActionDescriptor, OperatorConsoleNavGroup } from './types';
 import { operatorConsoleActionsForDomain } from './actionDefinitions';
+import { dockerLifecycleActions } from './controlCatalog/builtinActions';
+import type { ActionDescriptor } from './controlCatalog/types';
 import { ASSISTANT_MODEL_PROVIDERS, testAssistantModelProvider } from '../nlAssistant';
 
 const envFileParamsSchema = z.object({
@@ -96,6 +98,34 @@ const NAV_GROUPS = {
   plugins: { id: 'plugins', label: 'Plugins', order: 40 },
   operationsData: { id: 'operations-data', label: 'Operations & Data', order: 50 }
 } satisfies Record<string, OperatorConsoleNavGroup>;
+
+function dockerLifecycleManifestActions(): OperatorConsoleActionDescriptor[] {
+  return dockerLifecycleActions.map((action) => actionDescriptorFromCatalogAction(action));
+}
+
+function actionDescriptorFromCatalogAction(action: ActionDescriptor): OperatorConsoleActionDescriptor {
+  return {
+    id: action.id,
+    title: action.label,
+    description: action.description,
+    domain: action.domain,
+    apiPath: `/api/v1/operator-console/actions/${action.id}`,
+    method: 'POST',
+    commands: action.composeCommand ? [`docker compose ${action.composeCommand.join(' ')}`] : action.relatedCommandIds,
+    mutation: action.id === 'compose.logs' || action.id === 'compose.dependencies.check' ? 'none' : 'durable',
+    dangerous: action.dangerous,
+    permission: action.permission,
+    runtime: 'docker-compose',
+    status: 'implemented',
+    requiresReauth: action.requiresReauth,
+    confirmation: action.confirmation
+      ? {
+          required: action.confirmation.required,
+          phrase: action.confirmation.phrase
+        }
+      : undefined
+  };
+}
 
 export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
   return [
@@ -235,7 +265,7 @@ function containerRuntimeModule(): OperatorConsoleModule {
       description: 'Docker Compose services, lifecycle actions, migrations, logs, image/build status, and named volumes.',
       navOrder: 30,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
-      actions: operatorConsoleActionsForDomain('container-runtime'),
+      actions: dockerLifecycleManifestActions(),
       pages: [{
         id: 'container-runtime',
         title: 'Container Runtime',
