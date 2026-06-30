@@ -509,6 +509,16 @@ describe('operator console', () => {
     expect(app).toContain('Create Reusable Bot Profile');
     expect(app).toContain('/api/v1/profiles/templates');
     expect(app).toContain('Reusable Bot Profiles');
+    expect(app).toContain('function BotProfileDrawer');
+    expect(app).toContain('Account Bindings');
+    expect(app).toContain('Attached Accounts');
+    expect(app).toContain('Available Accounts');
+    expect(app).toContain('Save profile config');
+    expect(app).toContain('Attach Account');
+    expect(app).toContain('/api/v1/profiles/templates/${encodeURIComponent(props.detail.profile.botProfileId)}/config');
+    expect(app).toContain('stopRunningRuntime: profile.bot.running');
+    expect(app).toContain('Create Reusable Bot Profile');
+    expect(app).toContain('Attach existing accounts');
     expect(app).toContain('Unbind and delete profile');
     expect(app).toContain('Unbind and delete reusable profile');
     expect(app).toContain('Attach Profile');
@@ -525,6 +535,7 @@ describe('operator console', () => {
     expect(app).toContain('Forgetting this account will unlink WhatsApp first');
     expect(app).toContain('stopRunningRuntime: runtimeRunning');
     expect(app).toContain("setAccountDrawerTab('linking')");
+    expect(app).not.toContain("setAccountDrawerTab('profiles')");
     expect(app).toContain('qr-canvas');
     expect(app).toContain('Pairing code');
     expect(app).not.toContain('This account is not linked to WhatsApp.');
@@ -1481,6 +1492,79 @@ describe('operator console', () => {
     ]);
   });
 
+  it('routes reusable profile detail and config editing through the profile service', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const detail = {
+      profile: { botProfileId: 'support', botProfileDisplayName: 'Support', bindingCount: 1 },
+      config: {
+        botProfileDisplayName: 'Support',
+        settings: {
+          enableWhatsappRuntime: true,
+          startOnOperatorConsoleBoot: false,
+          waLinkMethod: 'qr',
+          waPairingPhoneNumber: '',
+          waPairingCodeShowNotification: true,
+          waPairingCodeIntervalMs: 180000
+        }
+      },
+      attachedProfiles: [],
+      availableAccounts: []
+    };
+    const profiles = {
+      profileTemplateDetail: vi.fn(async () => detail),
+      saveProfileTemplateConfig: vi.fn(async () => ({ ...detail, config: { ...detail.config, botProfileDisplayName: 'Support Ops' } })),
+      launcherState: vi.fn(async () => ({
+        selectedEnvFile: '.env',
+        profiles: [],
+        accounts: [],
+        profileTemplates: [detail.profile],
+        launcher: {
+          host: '127.0.0.1',
+          port: 3100,
+          publicOrigin: 'http://localhost:3100',
+          remoteEnabled: true,
+          requireAuth: true,
+          logs: ''
+        }
+      }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      profiles: profiles as never,
+      operations: {} as never
+    });
+
+    const headers = await authenticatedHeaders(server);
+    const [getResponse, patchResponse] = await Promise.all([
+      server.inject({ method: 'GET', url: '/api/v1/profiles/templates/support', headers }),
+      server.inject({
+        method: 'PATCH',
+        url: '/api/v1/profiles/templates/support/config',
+        headers,
+        payload: {
+          botProfileDisplayName: 'Support Ops',
+          settings: { enableWhatsappRuntime: true, startOnOperatorConsoleBoot: true }
+        }
+      })
+    ]);
+    await server.close();
+
+    expect(getResponse.statusCode).toBe(200);
+    expect(patchResponse.statusCode).toBe(200);
+    expect(profiles.profileTemplateDetail).toHaveBeenCalledWith('support');
+    expect(profiles.saveProfileTemplateConfig).toHaveBeenCalledWith('support', {
+      botProfileDisplayName: 'Support Ops',
+      settings: { enableWhatsappRuntime: true, startOnOperatorConsoleBoot: true }
+    });
+    expect(patchResponse.json().config.botProfileDisplayName).toBe('Support Ops');
+  });
+
   it('routes reusable profile template unbind and deletion through the profile service', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -1631,7 +1715,8 @@ describe('operator console', () => {
     const deleteResponse = await server.inject({
       method: 'DELETE',
       url: '/api/v1/profiles/.env.bot-a',
-      headers: await authenticatedHeaders(server)
+      headers: await authenticatedHeaders(server),
+      payload: { stopRunningRuntime: true }
     });
     const assignResponse = await server.inject({
       method: 'PATCH',
@@ -1652,7 +1737,7 @@ describe('operator console', () => {
     expect(profiles.restartBot).toHaveBeenCalledWith('.env.bot-a');
     expect(deleteResponse.statusCode).toBe(200);
     expect(deleteResponse.json()).toEqual({ envFile: '.env.bot-a', botProfileId: 'bot-a', deleted: true });
-    expect(profiles.deleteProfile).toHaveBeenCalledWith('.env.bot-a');
+    expect(profiles.deleteProfile).toHaveBeenCalledWith('.env.bot-a', { stopRunningRuntime: true });
     expect(assignResponse.statusCode).toBe(404);
     expect(operations.executeOperatorConsoleAction).not.toHaveBeenCalled();
   });

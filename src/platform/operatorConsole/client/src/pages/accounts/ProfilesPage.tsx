@@ -10,6 +10,7 @@ import { StatusTag } from '../../components/StatusTag';
 import { asRecord, stringValue } from '../../components/value';
 import type {
   BotAccountSummary,
+  BotProfileDetail,
   BotProfileState,
   BotProfileTemplateSummary,
   LauncherState,
@@ -36,6 +37,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const state = usePageData<LauncherState>('/api/v1/profiles', props.refreshKey, props.onAuthLost);
   const mode = props.page.id === 'bot-profiles' ? 'profiles' : 'accounts';
   const [selectedAccountId, setSelectedAccountId] = useState('');
+  const [selectedProfileId, setSelectedProfileId] = useState('');
   const [accountDrawerTab, setAccountDrawerTab] = useState('overview');
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [createProfileTemplateOpen, setCreateProfileTemplateOpen] = useState(false);
@@ -86,6 +88,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                     <ResourceList
                       rows={data.profileTemplates ?? []}
                       preferredColumns={['botProfileDisplayName', 'botProfileId', 'bindingCount']}
+                      onInspect={(row) => setSelectedProfileId(stringValue(asRecord(row).botProfileId))}
                       actions={(row) => {
                         const record = asRecord(row);
                         const profile: BotProfileTemplateSummary = {
@@ -110,18 +113,6 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                       }}
                     />
                   </Card>
-                  <Card title="Profile Bindings">
-                    <ResourceList
-                      rows={data.profiles}
-                      preferredColumns={['botProfileDisplayName', 'botProfileId', 'botAccountDisplayName', 'botAccountId', 'botBindingDisplayName', 'appPort']}
-                      hiddenColumns={['logs', 'settings', 'whatsappSession', 'runtimeStatus', 'runtimeStatusError']}
-                      onInspect={(row) => {
-                        setSelectedAccountId(stringValue(asRecord(row).botAccountId));
-                        setAccountDrawerTab('profiles');
-                      }}
-                      actions={(row) => <StatusTag value={asRecord(row).bot && asRecord(asRecord(row).bot).running ? 'running' : 'stopped'} />}
-                    />
-                  </Card>
                 </>
               ) : null}
               <Card title="Launcher Logs">
@@ -142,11 +133,23 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
             />
             <CreateProfileTemplateDrawer
               open={createProfileTemplateOpen}
+              accounts={data.accounts ?? []}
+              profiles={data.profiles}
               onClose={() => setCreateProfileTemplateOpen(false)}
               onCreated={() => {
                 setCreateProfileTemplateOpen(false);
                 state.reload();
               }}
+            />
+            <BotProfileDrawer
+              botProfileId={selectedProfileId}
+              open={Boolean(selectedProfileId)}
+              accounts={data.accounts ?? []}
+              profiles={data.profiles}
+              onClose={() => setSelectedProfileId('')}
+              onChanged={state.reload}
+              refreshKey={props.refreshKey}
+              onAuthLost={props.onAuthLost}
             />
             <AccountDrawer
               account={selectedAccount}
@@ -167,6 +170,248 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+function BotProfileDrawer(props: {
+  botProfileId: string;
+  open: boolean;
+  accounts: BotAccountSummary[];
+  profiles: BotProfileState[];
+  onClose: () => void;
+  onChanged: () => void;
+  refreshKey: number;
+  onAuthLost: () => void;
+}): ReactElement | null {
+  const detailState = useOptionalPageData<BotProfileDetail>(
+    props.open && props.botProfileId ? `/api/v1/profiles/templates/${encodeURIComponent(props.botProfileId)}` : null,
+    props.refreshKey,
+    props.onAuthLost
+  );
+  const [attachAccount, setAttachAccount] = useState<BotAccountSummary | null>(null);
+  const reload = () => {
+    detailState.reload();
+    props.onChanged();
+  };
+
+  return (
+    <>
+      <Drawer
+        title={props.botProfileId || 'Reusable Bot Profile'}
+        open={props.open}
+        onClose={props.onClose}
+        width={900}
+        destroyOnClose
+      >
+        <AsyncBoundary state={detailState}>
+          {(detail) => (
+            <Tabs
+              items={[
+                {
+                  key: 'overview',
+                  label: 'Overview',
+                  children: <BotProfileOverview detail={detail} />
+                },
+                {
+                  key: 'config',
+                  label: 'Configuration',
+                  children: <BotProfileConfigForm detail={detail} onChanged={reload} />
+                },
+                {
+                  key: 'accounts',
+                  label: 'Account Bindings',
+                  children: (
+                    <BotProfileAccountsPanel
+                      detail={detail}
+                      onAttach={setAttachAccount}
+                      onChanged={reload}
+                    />
+                  )
+                },
+                {
+                  key: 'danger',
+                  label: 'Danger Zone',
+                  children: (
+                    <BotProfileDangerZone
+                      profile={detail.profile}
+                      onChanged={() => {
+                        reload();
+                        props.onClose();
+                      }}
+                    />
+                  )
+                }
+              ]}
+            />
+          )}
+        </AsyncBoundary>
+      </Drawer>
+      <AttachAccountToProfileDrawer
+        profile={detailState.data ?? null}
+        account={attachAccount}
+        profiles={props.profiles}
+        open={Boolean(attachAccount)}
+        onClose={() => setAttachAccount(null)}
+        onCreated={() => {
+          setAttachAccount(null);
+          reload();
+        }}
+      />
+    </>
+  );
+}
+
+function BotProfileOverview(props: { detail: BotProfileDetail }): ReactElement {
+  const { profile, attachedProfiles, availableAccounts } = props.detail;
+  return (
+    <Space direction="vertical" size="large" className="full-width">
+      <Alert
+        type="info"
+        showIcon
+        message="Reusable profile config is shared by every attached account."
+      />
+      <Descriptions bordered size="small" column={1}>
+        <Descriptions.Item label="Profile">{profile.botProfileDisplayName ?? profile.botProfileId}</Descriptions.Item>
+        <Descriptions.Item label="Profile ID">{profile.botProfileId}</Descriptions.Item>
+        <Descriptions.Item label="Attached accounts">{attachedProfiles.length}</Descriptions.Item>
+        <Descriptions.Item label="Available accounts">{availableAccounts.length}</Descriptions.Item>
+      </Descriptions>
+    </Space>
+  );
+}
+
+function BotProfileConfigForm(props: { detail: BotProfileDetail; onChanged: () => void }): ReactElement {
+  const { message } = App.useApp();
+  const [form] = Form.useForm();
+  useEffect(() => {
+    form.setFieldsValue({
+      botProfileDisplayName: props.detail.config.botProfileDisplayName ?? '',
+      settings: props.detail.config.settings
+    });
+  }, [form, props.detail]);
+  return (
+    <Form
+      form={form}
+      layout="vertical"
+      onFinish={async (values) => {
+        try {
+          await api(`/api/v1/profiles/templates/${encodeURIComponent(props.detail.profile.botProfileId)}/config`, {
+            method: 'PATCH',
+            bodyJson: {
+              botProfileDisplayName: values.botProfileDisplayName || null,
+              settings: normalizedSharedSettings(values.settings)
+            }
+          });
+          message.success('Reusable profile config saved.');
+          props.onChanged();
+        } catch (error) {
+          message.error(errorMessage(error));
+        }
+      }}
+    >
+      <Alert
+        type="warning"
+        showIcon
+        message="Changes apply to every account attached to this reusable profile."
+      />
+      <Form.Item name="botProfileDisplayName" label="Reusable profile display name"><Input /></Form.Item>
+      <SharedProfileSettingsFields />
+      <Button type="primary" htmlType="submit">Save profile config</Button>
+    </Form>
+  );
+}
+
+function BotProfileAccountsPanel(props: {
+  detail: BotProfileDetail;
+  onAttach: (account: BotAccountSummary) => void;
+  onChanged: () => void;
+}): ReactElement {
+  const { message, modal } = App.useApp();
+  const detach = (profile: BotProfileState) => {
+    const accountName = profile.botAccountDisplayName ?? profile.botAccountId;
+    modal.confirm({
+      title: profile.bot.running ? 'Stop and detach account' : 'Detach account',
+      content: profile.bot.running
+        ? `Detach ${accountName} from ${props.detail.profile.botProfileDisplayName ?? props.detail.profile.botProfileId}? This binding is running, so the console will stop it before deleting the binding.`
+        : `Detach ${accountName} from ${props.detail.profile.botProfileDisplayName ?? props.detail.profile.botProfileId}? This deletes only the account/profile binding.`,
+      okText: profile.bot.running ? 'Stop and detach' : 'Detach account',
+      okType: 'danger',
+      async onOk() {
+        try {
+          await api(`/api/v1/profiles/${encodeURIComponent(profile.envFile)}`, {
+            method: 'DELETE',
+            bodyJson: { stopRunningRuntime: profile.bot.running }
+          });
+          message.success('Account detached from profile.');
+          props.onChanged();
+        } catch (error) {
+          message.error(errorMessage(error));
+        }
+      }
+    });
+  };
+
+  return (
+    <Space direction="vertical" size="large" className="full-width">
+      <Card title="Attached Accounts">
+        <ResourceList
+          rows={props.detail.attachedProfiles}
+          preferredColumns={['botAccountDisplayName', 'botAccountId', 'botAccountBoundWid', 'botBindingDisplayName', 'botBindingId', 'envFile', 'appPort']}
+          hiddenColumns={['logs', 'settings', 'whatsappSession', 'runtimeStatus', 'runtimeStatusError']}
+          actions={(row) => {
+            const profile = row as BotProfileState;
+            return (
+              <Space size={4}>
+                <StatusTag value={profile.bot.running ? 'running' : 'stopped'} />
+                <Button danger size="small" onClick={() => detach(profile)}>{profile.bot.running ? 'Stop and detach' : 'Detach'}</Button>
+              </Space>
+            );
+          }}
+        />
+        {!props.detail.attachedProfiles.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No accounts use this profile" /> : null}
+      </Card>
+      <Card title="Available Accounts">
+        <ResourceList
+          rows={props.detail.availableAccounts}
+          preferredColumns={['botAccountDisplayName', 'botAccountId', 'botAccountBoundWid', 'botAccountLastReadyAt']}
+          actions={(row) => (
+            <Button size="small" type="primary" onClick={() => props.onAttach(row as BotAccountSummary)}>Attach</Button>
+          )}
+        />
+        {!props.detail.availableAccounts.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No unattached accounts" /> : null}
+      </Card>
+    </Space>
+  );
+}
+
+function BotProfileDangerZone(props: {
+  profile: BotProfileTemplateSummary;
+  onChanged: () => void;
+}): ReactElement {
+  const { message, modal } = App.useApp();
+  const deleteProfile = () => {
+    const bindingText = `${props.profile.bindingCount} account/profile binding${props.profile.bindingCount === 1 ? '' : 's'}`;
+    modal.confirm({
+      title: 'Delete reusable bot profile',
+      content: `Unbind and delete ${props.profile.botProfileDisplayName ?? props.profile.botProfileId}? This deletes the reusable profile and ${bindingText}. Stop any running bindings first.`,
+      okText: 'Unbind and delete profile',
+      okType: 'danger',
+      async onOk() {
+        try {
+          await api(`/api/v1/profiles/templates/${encodeURIComponent(props.profile.botProfileId)}`, { method: 'DELETE' });
+          message.success('Reusable bot profile deleted.');
+          props.onChanged();
+        } catch (error) {
+          message.error(errorMessage(error));
+        }
+      }
+    });
+  };
+  return (
+    <Space direction="vertical" size="large" className="full-width">
+      <Alert type="warning" showIcon message="Deleting a reusable profile removes the profile and its account/profile bindings." />
+      <Button danger icon={<Trash2 size={15} />} onClick={deleteProfile}>Unbind and delete profile</Button>
+    </Space>
   );
 }
 
@@ -538,21 +783,52 @@ function LinkNewWhatsAppAccountDrawer(props: {
 
 function CreateProfileTemplateDrawer(props: {
   open: boolean;
+  accounts: BotAccountSummary[];
+  profiles: BotProfileState[];
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
   const { message } = App.useApp();
+  const [form] = Form.useForm();
+  const selectedAccountIds = Form.useWatch('accountIds', form) as string[] | undefined;
+  const nextPort = nextAvailablePort(props.profiles);
   return (
-    <Drawer title="Create Reusable Bot Profile" open={props.open} onClose={props.onClose} width={520} destroyOnClose>
+    <Drawer title="Create Reusable Bot Profile" open={props.open} onClose={props.onClose} width={720} destroyOnClose>
       <Form
+        form={form}
         layout="vertical"
-        initialValues={{ botProfileId: '', botProfileDisplayName: '' }}
+        initialValues={{
+          botProfileId: '',
+          botProfileDisplayName: '',
+          settings: defaultSharedSettings(),
+          accountIds: [],
+          firstAppPort: nextPort
+        }}
         onFinish={async (values) => {
           try {
             await api('/api/v1/profiles/templates', {
               method: 'POST',
-              bodyJson: values
+              bodyJson: {
+                botProfileId: values.botProfileId,
+                botProfileDisplayName: values.botProfileDisplayName || undefined,
+                settings: normalizedSharedSettings(values.settings)
+              }
             });
+            const accountIds = Array.isArray(values.accountIds) ? values.accountIds as string[] : [];
+            const ports = nextAvailablePorts(props.profiles, accountIds.length, Number(values.firstAppPort ?? nextPort));
+            await Promise.all(accountIds.map((accountId, index) => {
+              const account = props.accounts.find((candidate) => candidate.botAccountId === accountId);
+              return api('/api/v1/profiles', {
+                method: 'POST',
+                bodyJson: {
+                  botAccountId: accountId,
+                  botProfileId: values.botProfileId,
+                  botBindingDisplayName: account?.botAccountDisplayName ?? values.botProfileDisplayName ?? values.botProfileId,
+                  appPort: ports[index] ?? nextPort,
+                  settings: normalizedSharedSettings(values.settings)
+                }
+              });
+            }));
             message.success('Reusable profile created.');
             props.onCreated();
           } catch (error) {
@@ -562,8 +838,91 @@ function CreateProfileTemplateDrawer(props: {
       >
         <Form.Item name="botProfileId" label="Reusable profile ID" rules={[{ required: true }]}><Input /></Form.Item>
         <Form.Item name="botProfileDisplayName" label="Reusable profile display name"><Input /></Form.Item>
+        <SharedProfileSettingsFields />
+        <Form.Item name="accountIds" label="Attach existing accounts">
+          <Select
+            mode="multiple"
+            allowClear
+            showSearch
+            placeholder="Optionally attach accounts now"
+            options={props.accounts.map((account) => ({
+              value: account.botAccountId,
+              label: `${account.botAccountDisplayName ?? account.botAccountId}${account.botAccountBoundWid ? ` (${account.botAccountBoundWid})` : ''}`
+            }))}
+            optionFilterProp="label"
+          />
+        </Form.Item>
+        {selectedAccountIds?.length ? (
+          <Form.Item name="firstAppPort" label="First app port" rules={[{ required: true }]}>
+            <InputNumber min={1} max={65535} className="full-width" />
+          </Form.Item>
+        ) : null}
         <Button type="primary" htmlType="submit">Create profile</Button>
       </Form>
+    </Drawer>
+  );
+}
+
+function AttachAccountToProfileDrawer(props: {
+  profile: BotProfileDetail | null;
+  account: BotAccountSummary | null;
+  profiles: BotProfileState[];
+  open: boolean;
+  onClose: () => void;
+  onCreated: () => void;
+}): ReactElement {
+  const { message } = App.useApp();
+  const nextPort = nextAvailablePort(props.profiles);
+  const profile = props.profile;
+  const account = props.account;
+  return (
+    <Drawer
+      title="Attach Account"
+      open={props.open}
+      onClose={props.onClose}
+      width={640}
+      destroyOnClose
+    >
+      {profile && account ? (
+        <Form
+          layout="vertical"
+          initialValues={{
+            botBindingDisplayName: account.botAccountDisplayName ?? profile.profile.botProfileDisplayName ?? profile.profile.botProfileId,
+            appPort: nextPort,
+            settings: profile.config.settings
+          }}
+          onFinish={async (values) => {
+            try {
+              await api('/api/v1/profiles', {
+                method: 'POST',
+                bodyJson: {
+                  botAccountId: account.botAccountId,
+                  botProfileId: profile.profile.botProfileId,
+                  botBindingId: values.botBindingId || undefined,
+                  botBindingDisplayName: values.botBindingDisplayName || undefined,
+                  appPort: values.appPort,
+                  settings: normalizedSharedSettings(values.settings)
+                }
+              });
+              message.success('Account attached to profile.');
+              props.onCreated();
+            } catch (error) {
+              message.error(errorMessage(error));
+            }
+          }}
+        >
+          <Descriptions bordered size="small" column={1}>
+            <Descriptions.Item label="Reusable profile">{profile.profile.botProfileDisplayName ?? profile.profile.botProfileId}</Descriptions.Item>
+            <Descriptions.Item label="Account">{account.botAccountDisplayName ?? account.botAccountId}</Descriptions.Item>
+            <Descriptions.Item label="WhatsApp WID">{account.botAccountBoundWid ?? 'Unlinked'}</Descriptions.Item>
+          </Descriptions>
+          <Form.Item name="botBindingId" label="Binding ID"><Input /></Form.Item>
+          <Form.Item name="botBindingDisplayName" label="Binding display name"><Input /></Form.Item>
+          <Form.Item name="appPort" label="App port" rules={[{ required: true }]}><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
+          <SharedProfileSettingsFields />
+          <Button type="primary" htmlType="submit">Attach account</Button>
+        </Form>
+      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No account selected" />}
     </Drawer>
   );
 }
@@ -709,6 +1068,44 @@ function ProfileSettingsForm(props: { profile: BotProfileState; onChanged: () =>
       <Form.Item name="startOnOperatorConsoleBoot" label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
     </Form>
   );
+}
+
+function SharedProfileSettingsFields(): ReactElement {
+  return (
+    <>
+      <Form.Item name={['settings', 'enableWhatsappRuntime']} label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
+      <Form.Item name={['settings', 'startOnOperatorConsoleBoot']} label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
+      <Form.Item name={['settings', 'waPairingCodeShowNotification']} label="Show pairing-code notification" valuePropName="checked"><Switch /></Form.Item>
+      <Form.Item name={['settings', 'waPairingCodeIntervalMs']} label="Pairing-code interval ms">
+        <InputNumber min={30000} max={600000} step={30000} className="full-width" />
+      </Form.Item>
+    </>
+  );
+}
+
+function defaultSharedSettings(): Omit<BotProfileState['settings'], 'envExists'> {
+  return {
+    enableWhatsappRuntime: true,
+    startOnOperatorConsoleBoot: false,
+    waLinkMethod: 'qr',
+    waPairingPhoneNumber: '',
+    waPairingCodeShowNotification: true,
+    waPairingCodeIntervalMs: 180000
+  };
+}
+
+function normalizedSharedSettings(settings: Partial<BotProfileState['settings']> | undefined): Omit<BotProfileState['settings'], 'envExists'> {
+  const fallback = defaultSharedSettings();
+  return {
+    enableWhatsappRuntime: settings?.enableWhatsappRuntime === true,
+    startOnOperatorConsoleBoot: settings?.startOnOperatorConsoleBoot === true,
+    waLinkMethod: 'qr',
+    waPairingPhoneNumber: '',
+    waPairingCodeShowNotification: settings?.waPairingCodeShowNotification !== false,
+    waPairingCodeIntervalMs: Number(settings?.waPairingCodeIntervalMs) > 0
+      ? Number(settings?.waPairingCodeIntervalMs)
+      : fallback.waPairingCodeIntervalMs
+  };
 }
 
 function DangerZone(props: {
@@ -890,11 +1287,16 @@ function isStaleLinkSession(session: WhatsAppLinkSessionState['session']): boole
 }
 
 function nextAvailablePort(profiles: BotProfileState[]): number {
+  return nextAvailablePorts(profiles, 1)[0] ?? 3200;
+}
+
+function nextAvailablePorts(profiles: BotProfileState[], count: number, startPort = 3200): number[] {
   const used = new Set(profiles.map((profile) => profile.appPort));
-  for (let port = 3200; port <= 65535; port++) {
+  const ports: number[] = [];
+  for (let port = Math.max(1, startPort); port <= 65535 && ports.length < count; port++) {
     if (!used.has(port)) {
-      return port;
+      ports.push(port);
     }
   }
-  return 3200;
+  return ports;
 }

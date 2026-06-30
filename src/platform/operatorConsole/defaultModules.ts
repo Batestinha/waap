@@ -366,6 +366,14 @@ function botAccountsProfilesModule(): OperatorConsoleModule {
         await deps.profiles.createProfileTemplate(request.body);
         return deps.profiles.launcherState();
       });
+      server.get('/api/v1/profiles/templates/:botProfileId', async (request) => {
+        const { botProfileId } = botProfileIdParamsSchema.parse(request.params);
+        return deps.profiles.profileTemplateDetail(decodeURIComponent(botProfileId));
+      });
+      server.patch('/api/v1/profiles/templates/:botProfileId/config', async (request) => {
+        const { botProfileId } = botProfileIdParamsSchema.parse(request.params);
+        return deps.profiles.saveProfileTemplateConfig(decodeURIComponent(botProfileId), request.body);
+      });
       server.delete('/api/v1/profiles/templates/:botProfileId', async (request) => {
         const { botProfileId } = botProfileIdParamsSchema.parse(request.params);
         await deps.profiles.deleteProfileTemplate(decodeURIComponent(botProfileId));
@@ -402,7 +410,7 @@ function botAccountsProfilesModule(): OperatorConsoleModule {
       });
       server.delete('/api/v1/profiles/:envFile', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
-        return deps.profiles.deleteProfile(decodeURIComponent(envFile));
+        return deps.profiles.deleteProfile(decodeURIComponent(envFile), request.body);
       });
       server.get('/api/v1/profiles/:envFile/logs', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);

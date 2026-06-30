@@ -67,6 +67,7 @@ export interface CreateBotProfileInput {
 export interface CreateBotProfileTemplateInput {
   botProfileId: string;
   botProfileDisplayName?: string | undefined;
+  settings?: Omit<BotProfileSettings, 'envExists'> | undefined;
 }
 
 export interface BotRuntimeState {
@@ -133,6 +134,18 @@ export interface BotProfileTemplateSummary {
   botProfileId: string;
   botProfileDisplayName: string | null;
   bindingCount: number;
+}
+
+export interface BotProfileTemplateConfig {
+  botProfileDisplayName: string | null;
+  settings: Omit<BotProfileSettings, 'envExists'>;
+}
+
+export interface BotProfileDetail {
+  profile: BotProfileTemplateSummary;
+  config: BotProfileTemplateConfig;
+  attachedProfiles: BotProfileState[];
+  availableAccounts: BotAccountSummary[];
 }
 
 export interface BotProfileNamesInput {

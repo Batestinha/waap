@@ -61,6 +61,18 @@ export interface BotProfileTemplateSummary {
   bindingCount: number;
 }
 
+export interface BotProfileTemplateConfig {
+  botProfileDisplayName: string | null;
+  settings: Omit<BotProfileSettings, 'envExists'>;
+}
+
+export interface BotProfileDetail {
+  profile: BotProfileTemplateSummary;
+  config: BotProfileTemplateConfig;
+  attachedProfiles: BotProfileState[];
+  availableAccounts: BotAccountSummary[];
+}
+
 export interface BotProfileState {
   envFile: string;
   botAccountId: string;

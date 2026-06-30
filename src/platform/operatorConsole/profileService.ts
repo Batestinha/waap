@@ -6,7 +6,9 @@ import type {
   BotProfileMetadata,
   BotProfileSettings,
   BotProfileState,
+  BotProfileDetail,
   BotAccountSummary,
+  BotProfileTemplateConfig,
   BotProfileTemplateSummary,
   BotRuntimeState,
   BotRuntimeConnectionStatus,
@@ -370,7 +372,70 @@ export class OperatorConsoleProfileService {
         displayName: input.botProfileDisplayName ?? null
       }
     });
+    if (input.settings) {
+      await this.upsertProfileConfig(input.botProfileId, {
+        ...settingsToEnvUpdates(input.settings),
+        [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: input.settings.startOnOperatorConsoleBoot
+      });
+    }
     this.appendLauncherLog(`[operator-console] Created reusable bot profile ${input.botProfileId}.`);
+  }
+
+  async profileTemplateDetail(botProfileId: string): Promise<BotProfileDetail> {
+    const id = botProfileId.trim();
+    if (!id) {
+      throw new Error('Reusable bot profile ID is required.');
+    }
+    const profile = (await this.profileTemplateSummaries()).find((candidate) => candidate.botProfileId === id);
+    if (!profile) {
+      throw new Error(`Reusable bot profile ${id} does not exist.`);
+    }
+    const allProfiles = await Promise.all(this.listEnvFiles().map((envFile) => this.profileState(envFile)));
+    const attachedProfiles = allProfiles
+      .filter((state) => state.botProfileId === id)
+      .sort((left, right) =>
+        (left.botAccountDisplayName ?? left.botAccountId).localeCompare(right.botAccountDisplayName ?? right.botAccountId) ||
+        left.botBindingId.localeCompare(right.botBindingId)
+      );
+    const attachedAccountIds = new Set(attachedProfiles.map((state) => state.botAccountId));
+    const availableAccounts = (await this.accountSummaries(allProfiles))
+      .filter((account) => !attachedAccountIds.has(account.botAccountId));
+    return {
+      profile,
+      config: await this.profileTemplateConfig(id, profile.botProfileDisplayName),
+      attachedProfiles,
+      availableAccounts
+    };
+  }
+
+  async saveProfileTemplateConfig(botProfileId: string, rawInput: unknown): Promise<BotProfileDetail> {
+    const id = botProfileId.trim();
+    if (!id) {
+      throw new Error('Reusable bot profile ID is required.');
+    }
+    const input = isRecord(rawInput) ? rawInput : {};
+    const profile = await this.db.botProfile.findUnique({
+      where: { id },
+      select: { id: true }
+    });
+    if (!profile) {
+      throw new Error(`Reusable bot profile ${id} does not exist.`);
+    }
+    if (Object.hasOwn(input, 'botProfileDisplayName')) {
+      await this.db.botProfile.update({
+        where: { id },
+        data: { displayName: optionalDisplayName(input.botProfileDisplayName) ?? null }
+      });
+    }
+    if (Object.hasOwn(input, 'settings')) {
+      const settings = normalizeSettings(input.settings);
+      await this.upsertProfileConfig(id, {
+        ...settingsToEnvUpdates(settings),
+        [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: settings.startOnOperatorConsoleBoot
+      });
+    }
+    this.appendLauncherLog(`[operator-console] Saved reusable bot profile ${id} config.`);
+    return this.profileTemplateDetail(id);
   }
 
   async deleteProfileTemplate(botProfileId: string): Promise<{ botProfileId: string; deletedBindings: number; deleted: true }> {
@@ -714,7 +779,7 @@ export class OperatorConsoleProfileService {
     };
   }
 
-  async deleteProfile(envFile: string): Promise<{ envFile: string; botProfileId: string; deleted: true }> {
+  async deleteProfile(envFile: string, rawInput?: unknown): Promise<{ envFile: string; botProfileId: string; deleted: true }> {
     this.assertKnownEnvFile(envFile);
     if (envFile === DEFAULT_BOT_ENV_FILE) {
       throw new Error('The default .env bot profile cannot be deleted. Delete a named bot profile instead.');
@@ -722,7 +787,12 @@ export class OperatorConsoleProfileService {
     const state = await this.profileState(envFile);
     const runtime = this.ensureRuntime(envFile);
     if (state.bot.running || runtime.process) {
-      throw new Error('Stop the bot profile before deleting it.');
+      const input = isRecord(rawInput) ? rawInput : {};
+      if (input.stopRunningRuntime !== true) {
+        throw new Error('Stop the bot profile before deleting it.');
+      }
+      await this.stopBot(envFile);
+      await this.waitForRuntimeStopped(envFile, state.botBindingId);
     }
     await this.db.botAccountProfileBinding.deleteMany({
       where: { id: state.botBindingId }
@@ -734,6 +804,19 @@ export class OperatorConsoleProfileService {
     this.managed.delete(envFile);
     this.appendLauncherLog(`[operator-console] Deleted account/profile binding ${state.botBindingId} (${envFile}).`);
     return { envFile, botProfileId: state.botProfileId, deleted: true };
+  }
+
+  private async waitForRuntimeStopped(envFile: string, botBindingId: string): Promise<void> {
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const state = await this.profileState(envFile);
+      const runtime = this.managed.get(envFile);
+      if (!state.bot.running && !runtime?.process) {
+        return;
+      }
+      await sleep(500);
+    }
+    throw new Error(`Timed out stopping bot runtime ${botBindingId}.`);
   }
 
   async shutdown(): Promise<void> {
@@ -1214,6 +1297,38 @@ export class OperatorConsoleProfileService {
     return isRecord(row?.configJson) ? row.configJson : undefined;
   }
 
+  private async profileTemplateConfig(
+    botProfileId: string,
+    botProfileDisplayName: string | null
+  ): Promise<BotProfileTemplateConfig> {
+    const dbConfig = await this.botProfileConfig(botProfileId);
+    return {
+      botProfileDisplayName,
+      settings: this.profileSettingsFromConfig(dbConfig)
+    };
+  }
+
+  private profileSettingsFromConfig(dbConfig: Record<string, unknown> | undefined): Omit<BotProfileSettings, 'envExists'> {
+    const fallback = defaultProfileSettings();
+    if (!dbConfig) {
+      return fallback;
+    }
+    return {
+      enableWhatsappRuntime: parseDbBoolean(dbConfig.ENABLE_WHATSAPP_RUNTIME, fallback.enableWhatsappRuntime),
+      startOnOperatorConsoleBoot: parseDbBoolean(
+        dbConfig[START_ON_OPERATOR_CONSOLE_BOOT_KEY],
+        fallback.startOnOperatorConsoleBoot
+      ),
+      waLinkMethod: dbConfig.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' : 'qr',
+      waPairingPhoneNumber: stringValue(dbConfig.WA_PAIRING_PHONE_NUMBER, fallback.waPairingPhoneNumber),
+      waPairingCodeShowNotification: parseDbBoolean(
+        dbConfig.WA_PAIRING_CODE_SHOW_NOTIFICATION,
+        fallback.waPairingCodeShowNotification
+      ),
+      waPairingCodeIntervalMs: positiveIntegerValue(dbConfig.WA_PAIRING_CODE_INTERVAL_MS, fallback.waPairingCodeIntervalMs)
+    };
+  }
+
   private profileSettings(
     envMap: Record<string, string>,
     envPath: string,
@@ -1349,6 +1464,31 @@ export class OperatorConsoleProfileService {
       }
     });
   }
+
+  private async upsertProfileConfig(botProfileId: string, updates: Record<string, unknown>): Promise<void> {
+    await this.db.botProfile.upsert({
+      where: { id: botProfileId },
+      create: { id: botProfileId },
+      update: {}
+    });
+    const existing = await this.botProfileConfig(botProfileId);
+    const configJson = {
+      ...(existing ?? {}),
+      ...updates
+    } as Prisma.InputJsonObject;
+    await this.db.botProfileConfig.upsert({
+      where: { botProfileId },
+      create: {
+        botProfileId,
+        configJson,
+        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
+      },
+      update: {
+        configJson,
+        restartRequirement: ConfigRestartRequirement.BOT_PROFILE_RESTART
+      }
+    });
+  }
 }
 
 function normalizeLogLine(message: string): string {
@@ -1397,10 +1537,27 @@ function normalizeCreateProfileTemplateInput(input: unknown): CreateBotProfileTe
     throw new Error('Reusable bot profile ID is required.');
   }
   const botProfileDisplayName = optionalDisplayName(value.botProfileDisplayName);
+  const settings = Object.hasOwn(value, 'settings') ? normalizeSettings(value.settings) : undefined;
   return {
     botProfileId,
-    ...(botProfileDisplayName !== undefined ? { botProfileDisplayName } : {})
+    ...(botProfileDisplayName !== undefined ? { botProfileDisplayName } : {}),
+    ...(settings ? { settings } : {})
   };
+}
+
+function defaultProfileSettings(): Omit<BotProfileSettings, 'envExists'> {
+  return {
+    enableWhatsappRuntime: true,
+    startOnOperatorConsoleBoot: false,
+    waLinkMethod: 'qr',
+    waPairingPhoneNumber: '',
+    waPairingCodeShowNotification: true,
+    waPairingCodeIntervalMs: 180000
+  };
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
