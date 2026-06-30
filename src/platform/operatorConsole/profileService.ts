@@ -657,6 +657,11 @@ export class OperatorConsoleProfileService {
   }
 
   async runningRuntimeForAccount(botAccountId: string): Promise<{ envFile: string; botBindingId: string; botProfileId: string } | null> {
+    return (await this.runningRuntimesForAccount(botAccountId))[0] ?? null;
+  }
+
+  async runningRuntimesForAccount(botAccountId: string): Promise<Array<{ envFile: string; botBindingId: string; botProfileId: string }>> {
+    const runtimes: Array<{ envFile: string; botBindingId: string; botProfileId: string }> = [];
     for (const envFile of this.listEnvFiles()) {
       const envMap = this.readEnvMap(envFile);
       const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
@@ -665,14 +670,48 @@ export class OperatorConsoleProfileService {
       }
       const runtime = this.managed.get(envFile);
       if (runtime?.process) {
-        return { envFile, botBindingId: metadata.botBindingId, botProfileId: metadata.botProfileId };
+        runtimes.push({ envFile, botBindingId: metadata.botBindingId, botProfileId: metadata.botProfileId });
+        continue;
       }
       const target = await this.findRespondingHealthTarget(metadata);
       if (target) {
-        return { envFile, botBindingId: metadata.botBindingId, botProfileId: metadata.botProfileId };
+        runtimes.push({ envFile, botBindingId: metadata.botBindingId, botProfileId: metadata.botProfileId });
       }
     }
-    return null;
+    return runtimes;
+  }
+
+  envFilesForBotAccount(botAccountId: string): string[] {
+    const envFiles: string[] = [];
+    for (const envFile of this.listEnvFiles()) {
+      const envMap = this.readEnvMap(envFile);
+      const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
+      if (metadata.botAccountId === botAccountId) {
+        envFiles.push(envFile);
+      }
+    }
+    return envFiles;
+  }
+
+  async deleteAccountBindings(botAccountId: string): Promise<{ botAccountId: string; deletedBindings: number; deletedEnvFiles: string[] }> {
+    const envFiles = this.envFilesForBotAccount(botAccountId);
+    if (envFiles.includes(DEFAULT_BOT_ENV_FILE)) {
+      throw new Error(`Bot account ${botAccountId} is attached to the default .env binding, which cannot be deleted.`);
+    }
+    const states = await Promise.all(envFiles.map((envFile) => this.profileState(envFile)));
+    const running = states.find((state) => state.bot.running || this.managed.get(state.envFile)?.process);
+    if (running) {
+      throw new Error(`Stop account/profile binding ${running.botBindingId} before deleting bot account ${botAccountId}.`);
+    }
+    for (const state of states) {
+      await this.deleteProfile(state.envFile);
+    }
+    const removedBindings = await this.db.botAccountProfileBinding.deleteMany({ where: { botAccountId } });
+    return {
+      botAccountId,
+      deletedBindings: states.length + removedBindings.count,
+      deletedEnvFiles: states.map((state) => state.envFile)
+    };
   }
 
   async deleteProfile(envFile: string): Promise<{ envFile: string; botProfileId: string; deleted: true }> {

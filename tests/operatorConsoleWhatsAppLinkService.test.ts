@@ -46,41 +46,77 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(rows.get('ready')?.status).toBe(WhatsAppLinkSessionStatus.READY);
   });
 
-  it('requires explicit runtime stop confirmation before unlinking a running account', async () => {
+  it('requires explicit runtime stop confirmation before forgetting a running account', async () => {
     const db = linkDbFixture();
     const profiles = {
-      runningRuntimeForAccount: vi.fn(async () => ({ envFile: '.env.account-a', botBindingId: 'binding-a', botProfileId: 'profile-a' })),
-      stopBot: vi.fn(async () => undefined)
+      runningRuntimesForAccount: vi.fn(async () => [{ envFile: '.env.account-a', botBindingId: 'binding-a', botProfileId: 'profile-a' }]),
+      stopBot: vi.fn(async () => undefined),
+      deleteAccountBindings: vi.fn(async () => ({ botAccountId: 'account-a', deletedBindings: 0, deletedEnvFiles: [] }))
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await expect(service.unlinkAccount('account-a', { confirm: true })).rejects.toThrow('Confirm runtime stop before unlinking');
+    await expect(service.forgetAccount('account-a', { confirm: true })).rejects.toThrow('Confirm runtime stop before forgetting');
 
     expect(profiles.stopBot).not.toHaveBeenCalled();
   });
 
-  it('stops a running account runtime before starting unlink', async () => {
+  it('stops running account runtimes before starting linked account forget', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture();
     const profiles = {
-      runningRuntimeForAccount: vi.fn()
-        .mockResolvedValueOnce({ envFile: '.env.account-a', botBindingId: 'binding-a', botProfileId: 'profile-a' })
-        .mockResolvedValueOnce(null),
-      stopBot: vi.fn(async () => undefined)
+      runningRuntimesForAccount: vi.fn()
+        .mockResolvedValueOnce([{ envFile: '.env.account-a', botBindingId: 'binding-a', botProfileId: 'profile-a' }])
+        .mockResolvedValueOnce([]),
+      stopBot: vi.fn(async () => undefined),
+      deleteAccountBindings: vi.fn(async () => ({ botAccountId: 'account-a', deletedBindings: 0, deletedEnvFiles: [] }))
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await expect(service.unlinkAccount('account-a', { confirm: true, stopRunningRuntime: true })).resolves.toMatchObject({
+    await expect(service.forgetAccount('account-a', { confirm: true, stopRunningRuntime: true })).resolves.toMatchObject({
+      accountId: 'account-a',
+      deletePending: true,
       account: { botAccountId: 'account-a', boundWid: '351111111111@c.us' },
       session: { status: WhatsAppLinkSessionStatus.UNLINKING, active: true }
     });
 
     expect(profiles.stopBot).toHaveBeenCalledWith('.env.account-a');
+    expect(profiles.deleteAccountBindings).not.toHaveBeenCalled();
     expect(vi.mocked(fork)).toHaveBeenCalled();
+  });
+
+  it('deletes an already unlinked account immediately', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({ boundWid: null });
+    const profiles = {
+      runningRuntimesForAccount: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      deleteAccountBindings: vi.fn(async () => ({ botAccountId: 'account-a', deletedBindings: 2, deletedEnvFiles: ['.env.account-a'] }))
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.forgetAccount('account-a', { confirm: true })).resolves.toMatchObject({
+      accountId: 'account-a',
+      deleted: true,
+      deletedBindings: 2,
+      deletedEnvFiles: ['.env.account-a']
+    });
+
+    expect(profiles.deleteAccountBindings).toHaveBeenCalledWith('account-a');
+    expect(db.botAccount.delete).toHaveBeenCalledWith({ where: { id: 'account-a' } });
+    expect(vi.mocked(fork)).not.toHaveBeenCalled();
   });
 });
 
-function linkDbFixture() {
+function linkDbFixture(options: { boundWid?: string | null } = {}) {
+  const accounts = new Map([
+    ['account-a', {
+      id: 'account-a',
+      displayName: 'Account A',
+      boundWid: options.boundWid === undefined ? '351111111111@c.us' : options.boundWid,
+      createdAt: new Date('2026-06-30T00:00:00Z'),
+      lastReadyAt: new Date('2026-06-30T00:01:00Z')
+    }]
+  ]);
   const sessions: Array<{
     id: string;
     botAccountId: string;
@@ -97,15 +133,13 @@ function linkDbFixture() {
   }> = [];
   return {
     botAccount: {
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => where.id === 'account-a'
-        ? {
-            id: 'account-a',
-            displayName: 'Account A',
-            boundWid: '351111111111@c.us',
-            createdAt: new Date('2026-06-30T00:00:00Z'),
-            lastReadyAt: new Date('2026-06-30T00:01:00Z')
-          }
-        : null)
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => accounts.get(where.id) ?? null),
+      delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const account = accounts.get(where.id);
+        if (!account) throw new Error(`Missing account ${where.id}`);
+        accounts.delete(where.id);
+        return account;
+      })
     },
     whatsAppLinkSession: {
       create: vi.fn(async ({ data }: { data: { botAccountId: string; status: WhatsAppLinkSessionStatus } }) => {

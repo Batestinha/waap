@@ -46,6 +46,7 @@ interface ManagedLinkSession {
   child: ChildProcess;
   mode: 'link' | 'unlink';
   stopping: boolean;
+  forgetAccountOnUnlinked?: boolean;
 }
 
 interface LinkNewAccountInput {
@@ -156,13 +157,13 @@ export class OperatorConsoleWhatsAppLinkService {
     return this.linkSessionState(accountId);
   }
 
-  async unlinkAccount(accountId: string, rawInput: unknown): Promise<unknown> {
+  async forgetAccount(accountId: string, rawInput: unknown): Promise<unknown> {
     const input = isRecord(rawInput) ? rawInput : {};
     if (input.confirm !== true) {
-      throw new Error('Confirm is required to unlink a WhatsApp account.');
+      throw new Error('Confirm is required to forget a WhatsApp account.');
     }
     if (this.managed.has(accountId)) {
-      throw new Error('This account already has an active WhatsApp linking/unlinking session.');
+      throw new Error('This account already has an active WhatsApp linking, unlinking, or forget session.');
     }
     const account = await this.db.botAccount.findUnique({
       where: { id: accountId },
@@ -171,16 +172,13 @@ export class OperatorConsoleWhatsAppLinkService {
     if (!account) {
       throw Object.assign(new Error(`Unknown bot account ${accountId}.`), { statusCode: 404 });
     }
+    const stoppedRuntimes = await this.stopAccountRuntimes(accountId, input, 'forgetting');
     if (!account.boundWid) {
-      return this.linkSessionState(accountId);
-    }
-    const runtime = await this.profiles.runningRuntimeForAccount(accountId);
-    if (runtime) {
-      if (input.stopRunningRuntime !== true) {
-        throw new Error(`Bot runtime ${runtime.botBindingId} is running for this account. Confirm runtime stop before unlinking.`);
-      }
-      await this.profiles.stopBot(runtime.envFile);
-      await this.waitForAccountRuntimeStopped(accountId, runtime.botBindingId);
+      const deleted = await this.deleteAccountRecord(accountId);
+      return {
+        ...deleted,
+        stoppedRuntimes
+      };
     }
     const session = await this.db.whatsAppLinkSession.create({
       data: {
@@ -194,11 +192,17 @@ export class OperatorConsoleWhatsAppLinkService {
       sessionId: session.id,
       child,
       mode: 'unlink',
-      stopping: false
+      stopping: false,
+      forgetAccountOnUnlinked: true
     };
     this.registerChild(managed);
-    await this.appendLog(session.id, `Started WhatsApp account unlinker for ${accountId}.`);
-    return this.linkSessionState(accountId);
+    await this.appendLog(session.id, `Started WhatsApp account unlinker before forgetting ${accountId}.`);
+    return {
+      accountId,
+      deletePending: true,
+      stoppedRuntimes,
+      ...(await this.linkSessionState(accountId) as Record<string, unknown>)
+    };
   }
 
   isAccountLinking(accountId: string): boolean {
@@ -273,16 +277,41 @@ export class OperatorConsoleWhatsAppLinkService {
     });
   }
 
-  private async waitForAccountRuntimeStopped(accountId: string, botBindingId: string): Promise<void> {
+  private async stopAccountRuntimes(accountId: string, input: Record<string, unknown>, action: string): Promise<Array<{ envFile: string; botBindingId: string; botProfileId: string }>> {
+    const runtimes = await this.profiles.runningRuntimesForAccount(accountId);
+    if (!runtimes.length) {
+      return [];
+    }
+    if (input.stopRunningRuntime !== true) {
+      const bindingText = runtimes.map((runtime) => runtime.botBindingId).join(', ');
+      throw new Error(`Bot runtime ${bindingText} is running for this account. Confirm runtime stop before ${action}.`);
+    }
+    await Promise.all(runtimes.map((runtime) => this.profiles.stopBot(runtime.envFile)));
+    await this.waitForAccountRuntimesStopped(accountId, runtimes.map((runtime) => runtime.botBindingId));
+    return runtimes;
+  }
+
+  private async waitForAccountRuntimesStopped(accountId: string, botBindingIds: string[]): Promise<void> {
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
-      const runtime = await this.profiles.runningRuntimeForAccount(accountId);
-      if (!runtime) {
+      const runtimes = await this.profiles.runningRuntimesForAccount(accountId);
+      if (!runtimes.length) {
         return;
       }
       await sleep(500);
     }
-    throw new Error(`Timed out stopping bot runtime ${botBindingId} before unlinking.`);
+    throw new Error(`Timed out stopping bot runtime ${botBindingIds.join(', ')}.`);
+  }
+
+  private async deleteAccountRecord(accountId: string): Promise<{ accountId: string; deletedBindings: number; deletedEnvFiles: string[]; deleted: true }> {
+    const cleanup = await this.profiles.deleteAccountBindings(accountId);
+    await this.db.botAccount.delete({ where: { id: accountId } });
+    return {
+      accountId,
+      deletedBindings: cleanup.deletedBindings,
+      deletedEnvFiles: cleanup.deletedEnvFiles,
+      deleted: true
+    };
   }
 
   private spawnLinker(accountId: string, mode: 'link' | 'unlink'): ChildProcess {
@@ -389,6 +418,18 @@ export class OperatorConsoleWhatsAppLinkService {
           })
         ]);
         await this.appendLog(managed.sessionId, `WhatsApp account unlinked from ${message.previousWid}.`);
+        if (managed.forgetAccountOnUnlinked) {
+          try {
+            await this.deleteAccountRecord(managed.accountId);
+          } catch (error) {
+            const failure = error instanceof Error ? error.message : String(error);
+            await this.appendLog(managed.sessionId, `Failed to forget account after WhatsApp unlink: ${failure}`);
+            await this.db.whatsAppLinkSession.update({
+              where: { id: managed.sessionId },
+              data: { lastError: failure }
+            });
+          }
+        }
         return;
       }
       case 'disconnected':

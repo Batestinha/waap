@@ -328,9 +328,9 @@ function waAccountsBotProfilesModule(): OperatorConsoleModule {
         const { accountId } = accountIdParamsSchema.parse(request.params);
         return deps.whatsappLinks.stopLinkSession(decodeURIComponent(accountId));
       });
-      server.post('/api/v1/wa-accounts/:accountId/unlink', async (request) => {
+      server.delete('/api/v1/wa-accounts/:accountId', async (request) => {
         const { accountId } = accountIdParamsSchema.parse(request.params);
-        return deps.whatsappLinks.unlinkAccount(decodeURIComponent(accountId), request.body);
+        return deps.whatsappLinks.forgetAccount(decodeURIComponent(accountId), request.body);
       });
       server.post('/api/v1/profiles/accounts', async (request) => {
         await deps.profiles.createAccount(request.body);

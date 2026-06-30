@@ -481,14 +481,14 @@ describe('operator console', () => {
     expect(routeFallback.body).toBe(html.body);
   });
 
-  it('renders account-owned WhatsApp linking and unlink controls', () => {
+  it('renders account-owned WhatsApp linking and account forget controls', () => {
     const app = operatorClientSource();
 
     expect(app).toContain('ProfilesPage');
     expect(app).toContain("usePageData<LauncherState>('/api/v1/profiles'");
     expect(app).toContain('/api/v1/wa-accounts/link-sessions');
     expect(app).toContain('/link-session/pairing-code');
-    expect(app).toContain('/unlink');
+    expect(app).toContain("method: 'DELETE'");
     expect(app).toContain('Link New WhatsApp Account');
     expect(app).toContain('Create Reusable Bot Profile');
     expect(app).toContain('/api/v1/profiles/templates');
@@ -504,13 +504,17 @@ describe('operator console', () => {
     expect(app).toContain('Restart linking');
     expect(app).toContain('This link session is not running.');
     expect(app).toContain('Manual Pairing Code');
-    expect(app).toContain('Unlink WhatsApp account');
-    expect(app).toContain('Stop runtime and unlink WhatsApp account');
+    expect(app).toContain('Forget account');
+    expect(app).toContain('Stop runtime and forget account');
+    expect(app).toContain('Forgetting this account will unlink WhatsApp first');
     expect(app).toContain('stopRunningRuntime: runtimeRunning');
     expect(app).toContain("setAccountDrawerTab('linking')");
     expect(app).toContain('qr-canvas');
     expect(app).toContain('Pairing code');
+    expect(app).not.toContain('This account is not linked to WhatsApp.');
+    expect(app).not.toContain('Unlink WhatsApp account');
     expect(app).not.toContain('/wa-account-connection');
+    expect(app).not.toContain('/unlink');
     expect(app).not.toContain('Create Bot Account');
     expect(app).not.toContain("void run('restart')");
     expect(app).not.toContain("void run('start')");
@@ -1467,7 +1471,7 @@ describe('operator console', () => {
       linkSessionState: vi.fn(async (accountId: string) => ({ accountId, session: null })),
       requestPairingCode: vi.fn(async (accountId: string, body: unknown) => ({ accountId, body })),
       stopLinkSession: vi.fn(async (accountId: string) => ({ accountId, stopped: true })),
-      unlinkAccount: vi.fn(async (accountId: string, body: unknown) => ({ accountId, body, unlinked: true })),
+      forgetAccount: vi.fn(async (accountId: string, body: unknown) => ({ accountId, body, deleted: true })),
       isAccountLinking: vi.fn(() => false)
     };
     const server = createOperatorConsoleServer({
@@ -1480,7 +1484,7 @@ describe('operator console', () => {
     });
     const headers = await authenticatedHeaders(server);
 
-    const [create, state, start, pairing, stop, unlink] = await Promise.all([
+    const [create, state, start, pairing, stop, forget] = await Promise.all([
       server.inject({ method: 'POST', url: '/api/v1/wa-accounts/link-sessions', headers, payload: { displayName: 'Support WA' } }),
       server.inject({ method: 'GET', url: '/api/v1/wa-accounts/account-a/link-session', headers }),
       server.inject({ method: 'POST', url: '/api/v1/wa-accounts/account-a/link-session', headers }),
@@ -1491,7 +1495,7 @@ describe('operator console', () => {
         payload: { phoneNumber: '+351 999 000 111' }
       }),
       server.inject({ method: 'DELETE', url: '/api/v1/wa-accounts/account-a/link-session', headers }),
-      server.inject({ method: 'POST', url: '/api/v1/wa-accounts/account-a/unlink', headers, payload: { confirm: true } })
+      server.inject({ method: 'DELETE', url: '/api/v1/wa-accounts/account-a', headers, payload: { confirm: true } })
     ]);
     await server.close();
 
@@ -1500,13 +1504,13 @@ describe('operator console', () => {
     expect(start.statusCode).toBe(200);
     expect(pairing.statusCode).toBe(200);
     expect(stop.statusCode).toBe(200);
-    expect(unlink.statusCode).toBe(200);
+    expect(forget.statusCode).toBe(200);
     expect(whatsappLinks.linkNewAccount).toHaveBeenCalledWith({ displayName: 'Support WA' });
     expect(whatsappLinks.linkSessionState).toHaveBeenCalledWith('account-a');
     expect(whatsappLinks.startAccountLinkSession).toHaveBeenCalledWith('account-a');
     expect(whatsappLinks.requestPairingCode).toHaveBeenCalledWith('account-a', { phoneNumber: '+351 999 000 111' });
     expect(whatsappLinks.stopLinkSession).toHaveBeenCalledWith('account-a');
-    expect(whatsappLinks.unlinkAccount).toHaveBeenCalledWith('account-a', { confirm: true });
+    expect(whatsappLinks.forgetAccount).toHaveBeenCalledWith('account-a', { confirm: true });
   });
 
   it('routes bot lifecycle catalog actions through the instance service', async () => {

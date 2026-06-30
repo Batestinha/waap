@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { App, Alert, Button, Card, Descriptions, Drawer, Empty, Form, Input, InputNumber, Select, Space, Switch, Tabs, Tooltip, Typography } from 'antd';
-import { Plus, RefreshCw, Trash2, Unlink } from 'lucide-react';
+import { Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
@@ -702,21 +702,26 @@ function DangerZone(props: {
   const linked = Boolean(props.account.boundWid);
   const runtimeRunning = props.account.runningProfiles > 0;
   const selectedProfile = props.profile;
-  const unlinkAccount = () => {
+  const forgetAccount = () => {
+    const accountName = props.account.botAccountDisplayName ?? props.account.botAccountId;
+    const bindingText = `${props.account.profileCount} account/profile binding${props.account.profileCount === 1 ? '' : 's'}`;
     modal.confirm({
-      title: 'Unlink WhatsApp account',
+      title: 'Forget bot account',
       content: runtimeRunning
-        ? `Unlink ${props.account.botAccountDisplayName ?? props.account.botAccountId} from WhatsApp? This account has ${props.account.runningProfiles} running bot binding${props.account.runningProfiles === 1 ? '' : 's'}; the console will stop them before unlinking.`
-        : `Unlink ${props.account.botAccountDisplayName ?? props.account.botAccountId} from WhatsApp?`,
-      okText: 'Unlink account',
+        ? `Forget ${accountName}? This deletes the bot account and ${bindingText}. It has ${props.account.runningProfiles} running bot binding${props.account.runningProfiles === 1 ? '' : 's'}; the console will stop them first. ${linked ? 'WhatsApp will be unlinked before the account is deleted.' : 'The account is already unlinked, so deletion happens immediately.'}`
+        : `Forget ${accountName}? This deletes the bot account and ${bindingText}. ${linked ? 'WhatsApp will be unlinked before the account is deleted.' : 'The account is already unlinked, so deletion happens immediately.'}`,
+      okText: 'Forget account',
       okType: 'danger',
       async onOk() {
-        await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}/unlink`, {
-          method: 'POST',
+        await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}`, {
+          method: 'DELETE',
           bodyJson: { confirm: true, stopRunningRuntime: runtimeRunning }
         });
-        message.success('WhatsApp account unlink requested.');
+        message.success(linked ? 'Account forget requested.' : 'Account forgotten.');
         props.onChanged();
+        if (!linked) {
+          props.onClose();
+        }
       }
     });
   };
@@ -724,17 +729,23 @@ function DangerZone(props: {
   return (
     <Space direction="vertical" size="large" className="full-width">
       <Alert type="warning" showIcon message="Dangerous account and profile operations" />
-      {!linked ? <Alert type="info" showIcon message="This account is not linked to WhatsApp." /> : null}
-      {linked && runtimeRunning ? (
+      {linked ? (
         <Alert
           type="warning"
           showIcon
-          message="Unlinking will stop running bot bindings for this WhatsApp account."
+          message="Forgetting this account will unlink WhatsApp first, then delete the bot account and its account/profile bindings."
+        />
+      ) : null}
+      {runtimeRunning ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="Forgetting this account will stop running bot bindings first."
         />
       ) : null}
       <Space wrap>
-        <Button danger icon={<Unlink size={15} />} disabled={!linked} onClick={unlinkAccount}>
-          {linked && runtimeRunning ? 'Stop runtime and unlink WhatsApp account' : 'Unlink WhatsApp account'}
+        <Button danger icon={<Trash2 size={15} />} onClick={forgetAccount}>
+          {runtimeRunning ? 'Stop runtime and forget account' : 'Forget account'}
         </Button>
         {selectedProfile ? (
           <Button danger icon={<Trash2 size={15} />} onClick={async () => {
