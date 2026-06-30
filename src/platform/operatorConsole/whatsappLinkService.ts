@@ -162,9 +162,6 @@ export class OperatorConsoleWhatsAppLinkService {
     if (input.confirm !== true) {
       throw new Error('Confirm is required to forget a WhatsApp account.');
     }
-    if (this.managed.has(accountId)) {
-      throw new Error('This account already has an active WhatsApp linking, unlinking, or forget session.');
-    }
     const account = await this.db.botAccount.findUnique({
       where: { id: accountId },
       select: { id: true, boundWid: true }
@@ -173,6 +170,7 @@ export class OperatorConsoleWhatsAppLinkService {
       throw Object.assign(new Error(`Unknown bot account ${accountId}.`), { statusCode: 404 });
     }
     const stoppedRuntimes = await this.stopAccountRuntimes(accountId, input, 'forgetting');
+    await this.stopManagedLinkerBeforeForget(accountId);
     if (!account.boundWid) {
       const deleted = await this.deleteAccountRecord(accountId);
       return {
@@ -312,6 +310,25 @@ export class OperatorConsoleWhatsAppLinkService {
       deletedEnvFiles: cleanup.deletedEnvFiles,
       deleted: true
     };
+  }
+
+  private async stopManagedLinkerBeforeForget(accountId: string): Promise<void> {
+    const managed = this.managed.get(accountId);
+    if (!managed) {
+      return;
+    }
+    if (managed.mode === 'unlink') {
+      throw new Error('This account already has an active WhatsApp unlinking or forget session.');
+    }
+    managed.stopping = true;
+    managed.child.send?.({ type: 'stop' });
+    await this.setStatus(managed.sessionId, WhatsAppLinkSessionStatus.STOPPED, {
+      stoppedAt: new Date(),
+      lastError: null
+    });
+    await this.appendLog(managed.sessionId, 'Stopped active WhatsApp linker before forgetting account.');
+    await this.waitForExit(managed.child, 5000);
+    this.managed.delete(accountId);
   }
 
   private spawnLinker(accountId: string, mode: 'link' | 'unlink'): ChildProcess {

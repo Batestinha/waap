@@ -535,6 +535,7 @@ function AccountDrawer(props: {
                 <DangerZone
                   account={account}
                   profile={selectedProfile}
+                  linkState={linkState.data}
                   onChanged={() => {
                     linkState.reload();
                     props.onChanged();
@@ -617,13 +618,15 @@ function AccountLinkingPanel(props: {
   return (
     <AsyncBoundary state={props.linkState}>
       {(data) => {
-        const stale = isStaleLinkSession(data.session);
-        const canStart = !data.account.boundWid && !data.session?.active;
+        const linked = Boolean(data.account.boundWid);
+        const stale = !linked && isStaleLinkSession(data.session);
+        const canStart = !linked && !data.session?.active;
+        const canCancel = !linked && data.session?.active;
         return (
           <Space direction="vertical" size="large" className="full-width">
             <Descriptions bordered size="small" column={1}>
               <Descriptions.Item label="Account">{data.account.botAccountDisplayName ?? data.account.botAccountId}</Descriptions.Item>
-              <Descriptions.Item label="Linked WhatsApp">{data.account.boundWid ?? 'Unlinked'}</Descriptions.Item>
+              <Descriptions.Item label="WhatsApp account">{linked ? data.account.boundWid : 'Not linked'}</Descriptions.Item>
               <Descriptions.Item label="Link status"><StatusTag value={linkStatusLabel(data)} /></Descriptions.Item>
               <Descriptions.Item label="Last QR">{data.session?.lastQrAt ?? 'Unset'}</Descriptions.Item>
               <Descriptions.Item label="Pairing code expires">{data.session?.pairingCode?.expiresAt ?? 'Unset'}</Descriptions.Item>
@@ -640,37 +643,41 @@ function AccountLinkingPanel(props: {
               {canStart ? (
                 <Button type="primary" icon={<RefreshCw size={15} />} onClick={() => void startLinking()}>{data.session ? 'Restart linking' : 'Start linking'}</Button>
               ) : null}
-              {data.session?.active ? (
+              {canCancel ? (
                 <Button onClick={() => void cancelLinking()}>Cancel linking</Button>
               ) : null}
               <Button icon={<RefreshCw size={15} />} onClick={refresh}>Refresh</Button>
             </Space>
-            {data.account.boundWid ? (
-              <Alert type="success" showIcon message="This WhatsApp account is linked." />
+            {linked ? (
+              <Alert type="success" showIcon message="This WhatsApp account is linked." description="Linking-session QR state is ignored while this account has a bound WhatsApp WID." />
             ) : null}
-            <Card title="QR Code" size="small">
-              {data.session?.qrCode?.matrix?.length && !stale
-                ? <QrMatrixCanvas matrix={data.session.qrCode.matrix} />
-                : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={data.session?.active ? 'Waiting for WhatsApp QR update' : 'No active linking session'} />}
-            </Card>
-            <Card title="Manual Pairing Code" size="small">
-              <Space direction="vertical" className="full-width">
-                <Space.Compact className="full-width">
-                  <Input
-                    value={phoneNumber}
-                    onChange={(event) => setPhoneNumber(event.target.value)}
-                    placeholder="Phone number with country code"
-                    disabled={!data.session?.active}
-                  />
-                  <Button onClick={() => void requestPairingCode()} disabled={!data.session?.active || !phoneNumber.trim()}>Request code</Button>
-                </Space.Compact>
-                <Descriptions bordered size="small" column={1}>
-                  <Descriptions.Item label="Pairing code">{data.session?.pairingCode?.code ?? 'Unset'}</Descriptions.Item>
-                  <Descriptions.Item label="Received">{data.session?.pairingCode?.receivedAt ?? 'Unset'}</Descriptions.Item>
-                </Descriptions>
-              </Space>
-            </Card>
-            {data.session?.lastError && !stale ? <Alert type="error" showIcon message={data.session.lastError} /> : null}
+            {!linked ? (
+              <Card title="QR Code" size="small">
+                {data.session?.qrCode?.matrix?.length && !stale
+                  ? <QrMatrixCanvas matrix={data.session.qrCode.matrix} />
+                  : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={data.session?.active ? 'Waiting for WhatsApp QR update' : 'No active linking session'} />}
+              </Card>
+            ) : null}
+            {!linked ? (
+              <Card title="Manual Pairing Code" size="small">
+                <Space direction="vertical" className="full-width">
+                  <Space.Compact className="full-width">
+                    <Input
+                      value={phoneNumber}
+                      onChange={(event) => setPhoneNumber(event.target.value)}
+                      placeholder="Phone number with country code"
+                      disabled={!data.session?.active}
+                    />
+                    <Button onClick={() => void requestPairingCode()} disabled={!data.session?.active || !phoneNumber.trim()}>Request code</Button>
+                  </Space.Compact>
+                  <Descriptions bordered size="small" column={1}>
+                    <Descriptions.Item label="Pairing code">{data.session?.pairingCode?.code ?? 'Unset'}</Descriptions.Item>
+                    <Descriptions.Item label="Received">{data.session?.pairingCode?.receivedAt ?? 'Unset'}</Descriptions.Item>
+                  </Descriptions>
+                </Space>
+              </Card>
+            ) : null}
+            {data.session?.lastError && !stale && !linked ? <Alert type="error" showIcon message={data.session.lastError} /> : null}
             <Card title="Linker Logs" size="small">
               <pre className="log-block">{data.session?.logs || 'No linker logs.'}</pre>
             </Card>
@@ -1111,21 +1118,28 @@ function normalizedSharedSettings(settings: Partial<BotProfileState['settings']>
 function DangerZone(props: {
   account: BotAccountGroup;
   profile: BotProfileState | null;
+  linkState?: WhatsAppLinkSessionState | null;
   onChanged: () => void;
   onClose: () => void;
 }): ReactElement {
   const { message, modal } = App.useApp();
   const linked = Boolean(props.account.boundWid);
+  const activeLinking = Boolean(props.linkState?.session?.active && props.linkState.session.status !== 'UNLINKING');
   const runtimeRunning = props.account.runningProfiles > 0;
   const selectedProfile = props.profile;
   const forgetAccount = () => {
     const accountName = props.account.botAccountDisplayName ?? props.account.botAccountId;
     const bindingText = `${props.account.profileCount} account/profile binding${props.account.profileCount === 1 ? '' : 's'}`;
+    const linkEffect = linked
+      ? 'WhatsApp will be unlinked before the account is deleted.'
+      : activeLinking
+        ? 'The active account linker will be stopped first; because no WhatsApp WID is bound, deletion then happens immediately.'
+        : 'No WhatsApp WID is bound, so deletion happens immediately.';
     modal.confirm({
       title: 'Forget bot account',
       content: runtimeRunning
-        ? `Forget ${accountName}? This deletes the bot account and ${bindingText}. It has ${props.account.runningProfiles} running bot binding${props.account.runningProfiles === 1 ? '' : 's'}; the console will stop them first. ${linked ? 'WhatsApp will be unlinked before the account is deleted.' : 'The account is already unlinked, so deletion happens immediately.'}`
-        : `Forget ${accountName}? This deletes the bot account and ${bindingText}. ${linked ? 'WhatsApp will be unlinked before the account is deleted.' : 'The account is already unlinked, so deletion happens immediately.'}`,
+        ? `Forget ${accountName}? This deletes the bot account and ${bindingText}. It has ${props.account.runningProfiles} running bot binding${props.account.runningProfiles === 1 ? '' : 's'}; the console will stop them first. ${linkEffect}`
+        : `Forget ${accountName}? This deletes the bot account and ${bindingText}. ${linkEffect}`,
       okText: 'Forget account',
       okType: 'danger',
       async onOk() {
@@ -1133,7 +1147,7 @@ function DangerZone(props: {
           method: 'DELETE',
           bodyJson: { confirm: true, stopRunningRuntime: runtimeRunning }
         });
-        message.success(linked ? 'Account forget requested.' : 'Account forgotten.');
+        message.success(linked ? 'Account unlink and forget requested.' : 'Account forgotten.');
         props.onChanged();
         if (!linked) {
           props.onClose();
@@ -1150,6 +1164,13 @@ function DangerZone(props: {
           type="warning"
           showIcon
           message="Forgetting this account will unlink WhatsApp first, then delete the bot account and its account/profile bindings."
+        />
+      ) : null}
+      {!linked && activeLinking ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="Forgetting this account will stop the active linker, then delete the account because no WhatsApp WID is bound."
         />
       ) : null}
       {runtimeRunning ? (
@@ -1275,8 +1296,13 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
 }
 
 function linkStatusLabel(data: WhatsAppLinkSessionState): string {
-  if (data.account.boundWid) return data.session?.active ? 'linked busy' : 'linked';
+  if (data.account.boundWid) {
+    return data.session?.active && data.session.status === 'UNLINKING' ? 'unlinking' : 'linked';
+  }
   if (!data.session) return 'not linked';
+  if (data.session.status === 'UNLINKED') return 'not linked';
+  if (data.session.status === 'QR_WAITING') return 'waiting for scan';
+  if (data.session.status === 'PAIRING_CODE_WAITING') return 'waiting for pairing code';
   if (isStaleLinkSession(data.session)) return `${data.session.status.toLowerCase()} stale`;
   return data.session.status;
 }

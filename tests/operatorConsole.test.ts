@@ -529,6 +529,10 @@ describe('operator console', () => {
     expect(app).toContain('Cancel linking');
     expect(app).toContain('Restart linking');
     expect(app).toContain('This link session is not running.');
+    expect(app).toContain('Linking-session QR state is ignored while this account has a bound WhatsApp WID.');
+    expect(app).toContain('No WhatsApp WID is bound, so deletion happens immediately.');
+    expect(app).toContain('waiting for scan');
+    expect(app).not.toContain("data.account.boundWid ?? 'Unlinked'");
     expect(app).toContain('Manual Pairing Code');
     expect(app).toContain('Forget account');
     expect(app).toContain('Stop runtime and forget account');

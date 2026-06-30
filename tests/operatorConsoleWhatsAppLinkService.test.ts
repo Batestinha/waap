@@ -105,6 +105,41 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.botAccount.delete).toHaveBeenCalledWith({ where: { id: 'account-a' } });
     expect(vi.mocked(fork)).not.toHaveBeenCalled();
   });
+
+  it('stops an active linker before forgetting an unbound account', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = 0;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ boundWid: null });
+    const profiles = {
+      runningRuntimeForAccount: vi.fn(async () => null),
+      runningRuntimesForAccount: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      deleteAccountBindings: vi.fn(async () => ({ botAccountId: 'account-a', deletedBindings: 1, deletedEnvFiles: ['.env.account-a'] }))
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await service.startAccountLinkSession('account-a');
+    await expect(service.forgetAccount('account-a', { confirm: true })).resolves.toMatchObject({
+      accountId: 'account-a',
+      deleted: true,
+      deletedBindings: 1,
+      deletedEnvFiles: ['.env.account-a']
+    });
+
+    expect(child.send).toHaveBeenCalledWith({ type: 'stop' });
+    expect(db.whatsAppLinkSession.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: WhatsAppLinkSessionStatus.STOPPED })
+    }));
+    expect(db.botAccount.delete).toHaveBeenCalledWith({ where: { id: 'account-a' } });
+  });
 });
 
 function linkDbFixture(options: { boundWid?: string | null } = {}) {
