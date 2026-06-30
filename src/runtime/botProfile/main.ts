@@ -65,6 +65,9 @@ import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 
+const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
+const GROUP_PARTICIPANT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+
 async function main(): Promise<void> {
   assertContainerRuntime('Bot instance runtime', 'docker compose up bot operator-console');
   const config = await loadConfigWithDbOverrides();
@@ -304,6 +307,8 @@ async function main(): Promise<void> {
     process.exit(1);
   });
   let worker: ReturnType<typeof createBotJobWorker> | undefined;
+  let capabilityRefreshTimer: ReturnType<typeof setInterval> | undefined;
+  let capabilityRefreshInFlight = false;
   let participantRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let participantRefreshInFlight = false;
   const server = createServer({
@@ -327,6 +332,7 @@ async function main(): Promise<void> {
         delete runtimeStatus.botWid;
         delete runtimeStatus.pairingCode;
         delete runtimeStatus.qrCode;
+        stopCapabilityRefreshTimer();
         stopParticipantRefreshTimer();
       }
     })
@@ -345,6 +351,33 @@ async function main(): Promise<void> {
       pluginEvents: pluginEventDispatcher
     });
     logger.info('Embedded job worker started');
+  };
+
+  const refreshKnownGroupCapabilities = async (reason: string): Promise<void> => {
+    if (capabilityRefreshInFlight) {
+      logger.debug({ reason }, 'Skipping group capability refresh already in flight');
+      return;
+    }
+    capabilityRefreshInFlight = true;
+    try {
+      const result = await groupManager.refreshCapabilitySnapshots(transport);
+      logger.info(
+        {
+          reason,
+          groupCount: result.groupCount,
+          snapshotCount: result.snapshotCount,
+          failureCount: result.failures.length
+        },
+        'Refreshed active group capability snapshots'
+      );
+      if (result.failures.length) {
+        logger.debug({ failures: result.failures }, 'Some group capability snapshots failed');
+      }
+    } catch (error) {
+      logger.warn({ reason, error }, 'Group capability refresh failed');
+    } finally {
+      capabilityRefreshInFlight = false;
+    }
   };
 
   const refreshEnrolledGroupParticipants = async (reason: string): Promise<void> => {
@@ -372,6 +405,24 @@ async function main(): Promise<void> {
     }
   };
 
+  const startCapabilityRefreshTimer = (): void => {
+    if (capabilityRefreshTimer) {
+      return;
+    }
+    void refreshKnownGroupCapabilities('ready');
+    capabilityRefreshTimer = setInterval(() => {
+      void refreshKnownGroupCapabilities('interval');
+    }, GROUP_CAPABILITY_REFRESH_INTERVAL_MS);
+  };
+
+  const stopCapabilityRefreshTimer = (): void => {
+    if (!capabilityRefreshTimer) {
+      return;
+    }
+    clearInterval(capabilityRefreshTimer);
+    capabilityRefreshTimer = undefined;
+  };
+
   const startParticipantRefreshTimer = (): void => {
     if (participantRefreshTimer) {
       return;
@@ -379,7 +430,7 @@ async function main(): Promise<void> {
     void refreshEnrolledGroupParticipants('ready');
     participantRefreshTimer = setInterval(() => {
       void refreshEnrolledGroupParticipants('interval');
-    }, 15 * 60 * 1000);
+    }, GROUP_PARTICIPANT_REFRESH_INTERVAL_MS);
   };
 
   const stopParticipantRefreshTimer = (): void => {
@@ -816,6 +867,7 @@ async function main(): Promise<void> {
         await pluginManager.syncDefinitions();
         await scheduleContactRefresh(queue);
         startEmbeddedWorker();
+        startCapabilityRefreshTimer();
         startParticipantRefreshTimer();
       },
       onDisconnected: async (reason) => {
@@ -825,6 +877,7 @@ async function main(): Promise<void> {
         runtimeStatus.lastDisconnectedAt = new Date().toISOString();
         runtimeStatus.lastError = reason;
         delete runtimeStatus.botWid;
+        stopCapabilityRefreshTimer();
         stopParticipantRefreshTimer();
       },
       onMessage: async (message) => {

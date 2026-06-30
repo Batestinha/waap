@@ -326,6 +326,53 @@ describe('group inspection commands', () => {
     });
   });
 
+  it('refreshes capability snapshots for active groups without blocking on failures', async () => {
+    const activeChatId = '120363000000000001@g.us';
+    const failingChatId = '120363000000000002@g.us';
+    const ignoredChatId = '120363000000000003@g.us';
+    const createSnapshot = vi.fn(async () => ({}));
+    const db = {
+      groupRegistry: {
+        findMany: vi.fn(async () => [
+          groupRecord({ displayName: 'Active Group', chatId: activeChatId, enrollmentStatus: EnrollmentStatus.DISCOVERED }),
+          groupRecord({ displayName: 'Failing Group', chatId: failingChatId, enrollmentStatus: EnrollmentStatus.ENROLLED }),
+          groupRecord({ displayName: 'Ignored Group', chatId: ignoredChatId, enrollmentStatus: EnrollmentStatus.IGNORED })
+        ]),
+        findUnique: vi.fn(async ({ where }: { where: { botBindingId_chatId?: { chatId: string } } }) => (
+          where.botBindingId_chatId ? { id: `db-${where.botBindingId_chatId.chatId}` } : null
+        ))
+      },
+      groupCapabilitySnapshot: {
+        create: createSnapshot
+      }
+    };
+    const transport = {
+      getGroupCapabilities: vi.fn(async (chatId: string) => {
+        if (chatId === failingChatId) {
+          throw new Error('capability unavailable');
+        }
+        return groupCapabilities({ botIsAdmin: false });
+      })
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot');
+
+    await expect(manager.refreshCapabilitySnapshots(transport as never)).resolves.toEqual({
+      groupCount: 2,
+      snapshotCount: 1,
+      failures: [{ chatId: failingChatId, message: 'capability unavailable' }]
+    });
+    expect(transport.getGroupCapabilities).toHaveBeenCalledWith(activeChatId);
+    expect(transport.getGroupCapabilities).toHaveBeenCalledWith(failingChatId);
+    expect(transport.getGroupCapabilities).not.toHaveBeenCalledWith(ignoredChatId);
+    expect(createSnapshot).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        groupId: `db-${activeChatId}`,
+        botIsMember: true,
+        botIsAdmin: false
+      })
+    });
+  });
+
   it('persists community metadata while discovering known groups', async () => {
     const upsertedMetadata: unknown[] = [];
     const db = {
@@ -683,6 +730,30 @@ function groupRecord(input: {
     ],
     communityMetadata: null,
     capabilitySnapshots: []
+  };
+}
+
+function groupCapabilities(input: Partial<ReturnType<typeof fullGroupCapabilities>> = {}) {
+  return {
+    ...fullGroupCapabilities(),
+    ...input
+  };
+}
+
+function fullGroupCapabilities() {
+  return {
+    botIsMember: true,
+    botIsAdmin: true,
+    canSend: true,
+    canChangeInfo: true,
+    canAddMembers: true,
+    canRemoveMembers: true,
+    canPromoteDemote: true,
+    canDeleteMessages: true,
+    canApproveMembers: true,
+    canManageInvite: true,
+    canSetSubject: true,
+    canSetDescription: true
   };
 }
 

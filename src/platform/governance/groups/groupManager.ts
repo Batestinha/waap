@@ -111,6 +111,12 @@ export interface GroupCommunityTreeNode {
   childGroups: GroupInspectionSummary[];
 }
 
+export interface GroupCapabilityRefreshResult {
+  groupCount: number;
+  snapshotCount: number;
+  failures: Array<{ chatId: string; message: string }>;
+}
+
 export type GroupCommunityTreeResult =
   | {
       ok: true;
@@ -694,13 +700,44 @@ export class GroupManager {
   async snapshotCapabilities(chatId: string, transport: TransportAdapter): Promise<GroupCapabilities> {
     const capabilities = await transport.getGroupCapabilities(chatId);
     await this.syncCurrentGroupMembers(chatId, transport);
+    await this.recordCapabilitySnapshot(chatId, capabilities);
+    return capabilities;
+  }
+
+  async refreshCapabilitySnapshots(transport: TransportAdapter): Promise<GroupCapabilityRefreshResult> {
+    const listed = await this.listGroups();
+    if (!listed.ok) {
+      return { groupCount: 0, snapshotCount: 0, failures: [{ chatId: listed.filter, message: 'Unable to resolve group filter.' }] };
+    }
+
+    const activeGroups = listed.groups.filter((group) =>
+      group.enrollmentStatus === EnrollmentStatus.DISCOVERED ||
+      group.enrollmentStatus === EnrollmentStatus.ENROLLED
+    );
+    const failures: GroupCapabilityRefreshResult['failures'] = [];
+    let snapshotCount = 0;
+    for (const group of activeGroups) {
+      try {
+        await this.recordCapabilitySnapshot(group.chatId, await transport.getGroupCapabilities(group.chatId));
+        snapshotCount += 1;
+      } catch (error) {
+        failures.push({
+          chatId: group.chatId,
+          message: error instanceof Error ? error.message : String(error)
+        });
+      }
+    }
+
+    return { groupCount: activeGroups.length, snapshotCount, failures };
+  }
+
+  private async recordCapabilitySnapshot(chatId: string, capabilities: GroupCapabilities): Promise<void> {
     const group = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
     if (group) {
       await this.db.groupCapabilitySnapshot.create({
         data: { groupId: group.id, ...capabilities }
       });
     }
-    return capabilities;
   }
 
   async markLeft(chatId: string): Promise<void> {
