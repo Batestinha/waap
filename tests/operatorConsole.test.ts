@@ -476,27 +476,34 @@ describe('operator console', () => {
     expect(routeFallback.body).toBe(html.body);
   });
 
-  it('renders WhatsApp pairing flow controls on the connection tab', () => {
+  it('renders account-owned WhatsApp linking and unlink controls', () => {
     const app = operatorClientSource();
 
     expect(app).toContain('ProfilesPage');
     expect(app).toContain("usePageData<LauncherState>('/api/v1/profiles'");
-    expect(app).toContain('/wa-account-connection');
-    expect(app).toContain('Create Bot Account');
+    expect(app).toContain('/api/v1/wa-accounts/link-sessions');
+    expect(app).toContain('/link-session/pairing-code');
+    expect(app).toContain('/unlink');
+    expect(app).toContain('Link New WhatsApp Account');
     expect(app).toContain('Create Reusable Bot Profile');
     expect(app).toContain('/api/v1/profiles/templates');
     expect(app).toContain('Reusable Bot Profiles');
     expect(app).toContain('Attach Profile');
     expect(app).toContain('Reusable bot profile');
     expect(app).toContain('WhatsApp Linking');
-    expect(app).toContain('Bot account ID');
-    expect(app).toContain("void run('restart')");
-    expect(app).toContain("void run('start')");
-    expect(app).toContain("void run('stop')");
-    expect(app).toContain('waPairingPhoneNumber');
-    expect(app).toContain('waPairingCodeIntervalMs');
+    expect(app).toContain('WhatsApp account name');
+    expect(app).toContain('Start linking');
+    expect(app).toContain('Cancel linking');
+    expect(app).toContain('Manual Pairing Code');
+    expect(app).toContain('Unlink WhatsApp account');
     expect(app).toContain('qr-canvas');
     expect(app).toContain('Pairing code');
+    expect(app).not.toContain('/wa-account-connection');
+    expect(app).not.toContain('Create Bot Account');
+    expect(app).not.toContain("void run('restart')");
+    expect(app).not.toContain("void run('start')");
+    expect(app).not.toContain("void run('stop')");
+    expect(app).not.toContain('whatsapp.session.unpair');
     expect(app).not.toContain('Link method');
     expect(app).not.toContain("label: 'New profile'");
     expect(app).not.toContain('public/operator-console/app.js');
@@ -1361,6 +1368,7 @@ describe('operator console', () => {
     });
     const whatsappLinks = {
       linkNewAccount: vi.fn(async (body: unknown) => ({ ok: true, body })),
+      startAccountLinkSession: vi.fn(async (accountId: string) => ({ accountId, started: true })),
       linkSessionState: vi.fn(async (accountId: string) => ({ accountId, session: null })),
       requestPairingCode: vi.fn(async (accountId: string, body: unknown) => ({ accountId, body })),
       stopLinkSession: vi.fn(async (accountId: string) => ({ accountId, stopped: true })),
@@ -1377,9 +1385,10 @@ describe('operator console', () => {
     });
     const headers = await authenticatedHeaders(server);
 
-    const [create, state, pairing, stop, unlink] = await Promise.all([
+    const [create, state, start, pairing, stop, unlink] = await Promise.all([
       server.inject({ method: 'POST', url: '/api/v1/wa-accounts/link-sessions', headers, payload: { displayName: 'Support WA' } }),
       server.inject({ method: 'GET', url: '/api/v1/wa-accounts/account-a/link-session', headers }),
+      server.inject({ method: 'POST', url: '/api/v1/wa-accounts/account-a/link-session', headers }),
       server.inject({
         method: 'POST',
         url: '/api/v1/wa-accounts/account-a/link-session/pairing-code',
@@ -1393,11 +1402,13 @@ describe('operator console', () => {
 
     expect(create.statusCode).toBe(200);
     expect(state.statusCode).toBe(200);
+    expect(start.statusCode).toBe(200);
     expect(pairing.statusCode).toBe(200);
     expect(stop.statusCode).toBe(200);
     expect(unlink.statusCode).toBe(200);
     expect(whatsappLinks.linkNewAccount).toHaveBeenCalledWith({ displayName: 'Support WA' });
     expect(whatsappLinks.linkSessionState).toHaveBeenCalledWith('account-a');
+    expect(whatsappLinks.startAccountLinkSession).toHaveBeenCalledWith('account-a');
     expect(whatsappLinks.requestPairingCode).toHaveBeenCalledWith('account-a', { phoneNumber: '+351 999 000 111' });
     expect(whatsappLinks.stopLinkSession).toHaveBeenCalledWith('account-a');
     expect(whatsappLinks.unlinkAccount).toHaveBeenCalledWith('account-a', { confirm: true });

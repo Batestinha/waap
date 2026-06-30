@@ -1,13 +1,10 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { App, Alert, Button, Card, Descriptions, Drawer, Empty, Form, Input, InputNumber, Select, Space, Switch, Tabs, Typography } from 'antd';
-import { Play, Plus, RefreshCw, Square, Trash2, Unlink } from 'lucide-react';
+import { Plus, RefreshCw, Trash2, Unlink } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
-import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
-import { ActionResultDrawer } from '../../components/ActionResultDrawer';
-import { AsyncBoundary } from '../../components/AsyncState';
-import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
+import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import { ResourceTable } from '../../components/ResourceTable';
 import { StatusTag } from '../../components/StatusTag';
 import { asRecord, stringValue } from '../../components/value';
@@ -16,7 +13,7 @@ import type {
   BotProfileState,
   BotProfileTemplateSummary,
   LauncherState,
-  WhatsappConnectionState,
+  WhatsAppLinkSessionState,
   WhatsappSessionState
 } from '../../types';
 import { api, errorMessage } from '../../api/client';
@@ -39,7 +36,6 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [createProfileTemplateOpen, setCreateProfileTemplateOpen] = useState(false);
-  const actions = useOperatorActionRunner(state.reload);
 
   return (
     <AsyncBoundary state={state}>
@@ -49,7 +45,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
         return (
           <>
             <Space direction="vertical" size="large" className="full-width">
-              <Card title="Bot Accounts" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateAccountOpen(true)}>New account</Button>}>
+              <Card title="Bot Accounts" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateAccountOpen(true)}>Link New WhatsApp Account</Button>}>
                 <ResourceTable
                   rows={accounts}
                   preferredColumns={['botAccountDisplayName', 'botAccountId', 'boundWid', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
@@ -68,8 +64,10 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                 <pre className="log-block">{data.launcher.logs || 'No launcher logs.'}</pre>
               </Card>
             </Space>
-            <CreateBotAccountDrawer
+            <LinkNewWhatsAppAccountDrawer
               open={createAccountOpen}
+              profiles={data.profiles}
+              profileTemplates={data.profileTemplates ?? []}
               onClose={() => setCreateAccountOpen(false)}
               onCreated={() => {
                 setCreateAccountOpen(false);
@@ -86,16 +84,14 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
             />
             <AccountDrawer
               account={selectedAccount}
-              accounts={accounts}
+              allProfiles={data.profiles}
               profileTemplates={data.profileTemplates ?? []}
               open={Boolean(selectedAccount)}
               onClose={() => setSelectedAccountId('')}
               onChanged={state.reload}
               refreshKey={props.refreshKey}
               onAuthLost={props.onAuthLost}
-              runAction={actions.runAction}
             />
-            <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
           </>
         );
       }}
@@ -105,14 +101,13 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
 
 function AccountDrawer(props: {
   account: BotAccountGroup | null;
-  accounts: BotAccountGroup[];
+  allProfiles: BotProfileState[];
   profileTemplates: BotProfileTemplateSummary[];
   open: boolean;
   onClose: () => void;
   onChanged: () => void;
   refreshKey: number;
   onAuthLost: () => void;
-  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
 }): ReactElement | null {
   const account = props.account;
   const [selectedEnvFile, setSelectedEnvFile] = useState('');
@@ -129,8 +124,8 @@ function AccountDrawer(props: {
     setSelectedEnvFile('');
   }, [account?.botAccountId]);
 
-  const connection = useOptionalPageData<WhatsappConnectionState>(
-    selectedProfile ? `/api/v1/profiles/${encodeURIComponent(selectedProfile.envFile)}/wa-account-connection` : null,
+  const linkState = useOptionalPageData<WhatsAppLinkSessionState>(
+    account ? `/api/v1/wa-accounts/${encodeURIComponent(account.botAccountId)}/link-session` : null,
     props.refreshKey,
     props.onAuthLost
   );
@@ -168,17 +163,13 @@ function AccountDrawer(props: {
             {
               key: 'linking',
               label: 'WhatsApp Linking',
-              children: selectedProfile ? (
+              children: (
                 <AccountLinkingPanel
-                  profile={selectedProfile}
-                  profiles={account.profiles}
-                  connection={connection}
-                  selectedEnvFile={selectedProfile.envFile}
-                  onSelectProfile={setSelectedEnvFile}
+                  account={account}
+                  linkState={linkState}
                   onChanged={props.onChanged}
-                  runAction={props.runAction}
                 />
-              ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No profile binding attached to this account" />
+              )
             },
             {
               key: 'profiles',
@@ -220,15 +211,24 @@ function AccountDrawer(props: {
             {
               key: 'danger',
               label: 'Danger Zone',
-              children: selectedProfile
-                ? <DangerZone profile={selectedProfile} onChanged={props.onChanged} onClose={props.onClose} runAction={props.runAction} connectionReload={connection.reload} />
-                : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No profile selected" />
+              children: (
+                <DangerZone
+                  account={account}
+                  profile={selectedProfile}
+                  onChanged={() => {
+                    linkState.reload();
+                    props.onChanged();
+                  }}
+                  onClose={props.onClose}
+                />
+              )
             }
           ]}
         />
       </Drawer>
       <AttachProfileDrawer
         account={account}
+        profiles={props.allProfiles}
         profileTemplates={props.profileTemplates}
         open={createProfileOpen}
         onClose={() => setCreateProfileOpen(false)}
@@ -242,90 +242,208 @@ function AccountDrawer(props: {
 }
 
 function AccountLinkingPanel(props: {
-  profile: BotProfileState;
-  profiles: BotProfileState[];
-  connection: ReturnType<typeof useOptionalPageData<WhatsappConnectionState>>;
-  selectedEnvFile: string;
-  onSelectProfile: (envFile: string) => void;
+  account: BotAccountGroup;
+  linkState: AsyncState<WhatsAppLinkSessionState>;
   onChanged: () => void;
-  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
 }): ReactElement {
   const { message } = App.useApp();
-  const run = async (kind: 'start' | 'stop' | 'restart') => {
+  const [phoneNumber, setPhoneNumber] = useState('');
+
+  useEffect(() => {
+    const active = props.linkState.data?.session?.active;
+    if (!active) return;
+    const timer = window.setInterval(() => props.linkState.reload(), 2500);
+    return () => window.clearInterval(timer);
+  }, [props.linkState, props.linkState.data?.session?.active]);
+
+  const refresh = () => {
+    props.linkState.reload();
+    props.onChanged();
+  };
+
+  const startLinking = async () => {
     try {
-      await api(`/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/${kind}`, { method: 'POST' });
-      message.success(`${kind} requested.`);
-      props.onChanged();
-      props.connection.reload();
+      await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}/link-session`, { method: 'POST' });
+      message.success('WhatsApp linking started.');
+      refresh();
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+  };
+
+  const cancelLinking = async () => {
+    try {
+      await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}/link-session`, { method: 'DELETE' });
+      message.success('WhatsApp linking canceled.');
+      refresh();
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+  };
+
+  const requestPairingCode = async () => {
+    try {
+      await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}/link-session/pairing-code`, {
+        method: 'POST',
+        bodyJson: { phoneNumber }
+      });
+      message.success('Pairing code requested.');
+      props.linkState.reload();
     } catch (error) {
       message.error(errorMessage(error));
     }
   };
 
   return (
-    <AsyncBoundary state={props.connection}>
+    <AsyncBoundary state={props.linkState}>
       {(data) => (
         <Space direction="vertical" size="large" className="full-width">
-          <Space wrap>
-            <Select
-              value={props.selectedEnvFile}
-              style={{ minWidth: 280 }}
-              options={props.profiles.map((profile) => ({ value: profile.envFile, label: profileLabel(profile) }))}
-              onChange={props.onSelectProfile}
-            />
-            <Button type="primary" icon={<Play size={15} />} onClick={() => void run('start')}>Start</Button>
-            <Button icon={<Square size={15} />} onClick={() => void run('stop')}>Stop</Button>
-            <Button icon={<RefreshCw size={15} />} onClick={() => void run('restart')}>Restart</Button>
-            <Button onClick={() => void props.runAction({
-              actionId: 'whatsapp.pairing.request',
-              body: { envFile: props.profile.envFile },
-              successMessage: 'Pairing code requested.',
-              onSuccess: props.connection.reload
-            })}>Request pairing code</Button>
-          </Space>
-          <SessionStatusPanel session={data.whatsappSession} />
           <Descriptions bordered size="small" column={1}>
-            <Descriptions.Item label="Runtime"><StatusTag value={data.runtimeStatus?.state ?? 'unknown'} /></Descriptions.Item>
-            <Descriptions.Item label="Ready"><StatusTag value={data.runtimeStatus?.whatsappReady ? 'ready' : 'not ready'} /></Descriptions.Item>
-            <Descriptions.Item label="Bot WID">{data.runtimeStatus?.botWid ?? 'Unset'}</Descriptions.Item>
-            <Descriptions.Item label="Pairing code">{data.runtimeStatus?.pairingCode?.code ?? 'Unset'}</Descriptions.Item>
-            <Descriptions.Item label="Pairing code expires">{data.runtimeStatus?.pairingCode?.expiresAt ?? 'Unset'}</Descriptions.Item>
+            <Descriptions.Item label="Account">{data.account.botAccountDisplayName ?? data.account.botAccountId}</Descriptions.Item>
+            <Descriptions.Item label="Linked WhatsApp">{data.account.boundWid ?? 'Unlinked'}</Descriptions.Item>
+            <Descriptions.Item label="Link status"><StatusTag value={data.session?.status ?? (data.account.boundWid ? 'linked' : 'not linked')} /></Descriptions.Item>
+            <Descriptions.Item label="Last QR">{data.session?.lastQrAt ?? 'Unset'}</Descriptions.Item>
+            <Descriptions.Item label="Pairing code expires">{data.session?.pairingCode?.expiresAt ?? 'Unset'}</Descriptions.Item>
           </Descriptions>
-          {data.runtimeStatus?.qrCode?.matrix?.length ? <QrMatrixCanvas matrix={data.runtimeStatus.qrCode.matrix} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No QR from runtime" />}
-          {data.runtimeStatusError ? <JsonDeveloperPanel title="Runtime Error" value={data.runtimeStatusError} defaultOpen /> : null}
+          <Space wrap>
+            {!data.account.boundWid && !data.session?.active ? (
+              <Button type="primary" icon={<RefreshCw size={15} />} onClick={() => void startLinking()}>Start linking</Button>
+            ) : null}
+            {data.session?.active ? (
+              <Button onClick={() => void cancelLinking()}>Cancel linking</Button>
+            ) : null}
+            <Button icon={<RefreshCw size={15} />} onClick={refresh}>Refresh</Button>
+          </Space>
+          {data.account.boundWid ? (
+            <Alert type="success" showIcon message="This WhatsApp account is linked." />
+          ) : null}
+          <Card title="QR Code" size="small">
+            {data.session?.qrCode?.matrix?.length
+              ? <QrMatrixCanvas matrix={data.session.qrCode.matrix} />
+              : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={data.session?.active ? 'Waiting for WhatsApp QR update' : 'No active linking session'} />}
+          </Card>
+          <Card title="Manual Pairing Code" size="small">
+            <Space direction="vertical" className="full-width">
+              <Space.Compact className="full-width">
+                <Input
+                  value={phoneNumber}
+                  onChange={(event) => setPhoneNumber(event.target.value)}
+                  placeholder="Phone number with country code"
+                  disabled={!data.session?.active}
+                />
+                <Button onClick={() => void requestPairingCode()} disabled={!data.session?.active || !phoneNumber.trim()}>Request code</Button>
+              </Space.Compact>
+              <Descriptions bordered size="small" column={1}>
+                <Descriptions.Item label="Pairing code">{data.session?.pairingCode?.code ?? 'Unset'}</Descriptions.Item>
+                <Descriptions.Item label="Received">{data.session?.pairingCode?.receivedAt ?? 'Unset'}</Descriptions.Item>
+              </Descriptions>
+            </Space>
+          </Card>
+          {data.session?.lastError ? <Alert type="error" showIcon message={data.session.lastError} /> : null}
+          <Card title="Linker Logs" size="small">
+            <pre className="log-block">{data.session?.logs || 'No linker logs.'}</pre>
+          </Card>
         </Space>
       )}
     </AsyncBoundary>
   );
 }
 
-function CreateBotAccountDrawer(props: {
+function LinkNewWhatsAppAccountDrawer(props: {
   open: boolean;
+  profiles: BotProfileState[];
+  profileTemplates: BotProfileTemplateSummary[];
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
   const { message } = App.useApp();
+  const [form] = Form.useForm();
+  const selectedProfileId = Form.useWatch('botProfileId', form);
+  const nextPort = nextAvailablePort(props.profiles);
+  const hasProfiles = props.profileTemplates.length > 0;
+
   return (
-    <Drawer title="Create Bot Account" open={props.open} onClose={props.onClose} width={520} destroyOnClose>
+    <Drawer title="Link New WhatsApp Account" open={props.open} onClose={props.onClose} width={640} destroyOnClose>
       <Form
+        form={form}
         layout="vertical"
-        initialValues={{ botAccountId: '', botAccountDisplayName: '' }}
+        initialValues={{
+          displayName: '',
+          botProfileId: undefined,
+          appPort: nextPort,
+          settings: {
+            enableWhatsappRuntime: true,
+            startOnOperatorConsoleBoot: false,
+            waLinkMethod: 'qr',
+            waPairingPhoneNumber: '',
+            waPairingCodeIntervalMs: 180000,
+            waPairingCodeShowNotification: true
+          }
+        }}
         onFinish={async (values) => {
+          let linked: WhatsAppLinkSessionState | null = null;
           try {
-            await api('/api/v1/profiles/accounts', {
+            linked = await api<WhatsAppLinkSessionState>('/api/v1/wa-accounts/link-sessions', {
               method: 'POST',
-              bodyJson: values
+              bodyJson: { displayName: values.displayName }
             });
-            message.success('Account created.');
+
+            if (values.botProfileId) {
+              await api('/api/v1/profiles', {
+                method: 'POST',
+                bodyJson: {
+                  botAccountId: linked.account.botAccountId,
+                  botProfileId: values.botProfileId,
+                  botBindingId: values.botBindingId || undefined,
+                  botBindingDisplayName: values.botBindingDisplayName || values.displayName,
+                  appPort: values.appPort,
+                  settings: {
+                    ...values.settings,
+                    waLinkMethod: 'qr',
+                    waPairingPhoneNumber: '',
+                    waPairingCodeIntervalMs: 180000,
+                    waPairingCodeShowNotification: true
+                  }
+                }
+              });
+            }
+
+            message.success(values.botProfileId ? 'WhatsApp linking started and profile attached.' : 'WhatsApp linking started.');
             props.onCreated();
           } catch (error) {
+            if (linked) {
+              message.error(`WhatsApp linking started, but profile attachment failed: ${errorMessage(error)}`);
+              props.onCreated();
+              return;
+            }
             message.error(errorMessage(error));
           }
         }}
       >
-        <Form.Item name="botAccountId" label="Bot account ID" rules={[{ required: true }]}><Input /></Form.Item>
-        <Form.Item name="botAccountDisplayName" label="Account display name"><Input /></Form.Item>
-        <Button type="primary" htmlType="submit">Create account</Button>
+        <Form.Item name="displayName" label="WhatsApp account name" rules={[{ required: true }]}><Input /></Form.Item>
+        <Form.Item name="botProfileId" label="Reusable bot profile">
+          <Select
+            allowClear
+            showSearch
+            disabled={!hasProfiles}
+            placeholder={hasProfiles ? 'Attach an existing reusable profile later or select one now' : 'No reusable profiles yet'}
+            options={props.profileTemplates.map((profile) => ({
+              value: profile.botProfileId,
+              label: `${profile.botProfileDisplayName ?? profile.botProfileId} (${profile.bindingCount} binding${profile.bindingCount === 1 ? '' : 's'})`
+            }))}
+            optionFilterProp="label"
+          />
+        </Form.Item>
+        {selectedProfileId ? (
+          <>
+            <Form.Item name="botBindingId" label="Binding ID"><Input /></Form.Item>
+            <Form.Item name="botBindingDisplayName" label="Binding display name"><Input /></Form.Item>
+            <Form.Item name="appPort" label="App port" rules={[{ required: true }]}><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
+            <Form.Item name={['settings', 'enableWhatsappRuntime']} label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
+            <Form.Item name={['settings', 'startOnOperatorConsoleBoot']} label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
+          </>
+        ) : null}
+        <Button type="primary" htmlType="submit">Start linking</Button>
       </Form>
     </Drawer>
   );
@@ -365,6 +483,7 @@ function CreateProfileTemplateDrawer(props: {
 
 function AttachProfileDrawer(props: {
   account: BotAccountGroup;
+  profiles: BotProfileState[];
   profileTemplates: BotProfileTemplateSummary[];
   open: boolean;
   onClose: () => void;
@@ -379,12 +498,13 @@ function AttachProfileDrawer(props: {
         initialValues={{
           botAccountId: props.account.botAccountId,
           botProfileId: props.profileTemplates[0]?.botProfileId,
-          appPort: 3200,
+          appPort: nextAvailablePort(props.profiles),
           settings: {
             enableWhatsappRuntime: true,
-            startOnOperatorConsoleBoot: true,
+            startOnOperatorConsoleBoot: false,
             waLinkMethod: 'qr',
-            waPairingCodeIntervalMs: 60000,
+            waPairingPhoneNumber: '',
+            waPairingCodeIntervalMs: 180000,
             waPairingCodeShowNotification: true
           }
         }}
@@ -435,9 +555,6 @@ function AttachProfileDrawer(props: {
         <Form.Item name="appPort" label="App port" rules={[{ required: true }]}><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
         <Form.Item name={['settings', 'enableWhatsappRuntime']} label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
         <Form.Item name={['settings', 'startOnOperatorConsoleBoot']} label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
-        <Form.Item name={['settings', 'waPairingPhoneNumber']} label="Pairing phone number"><Input /></Form.Item>
-        <Form.Item name={['settings', 'waPairingCodeIntervalMs']} label="Pairing interval ms"><InputNumber min={1000} className="full-width" /></Form.Item>
-        <Form.Item name={['settings', 'waPairingCodeShowNotification']} label="Show pairing notification" valuePropName="checked"><Switch /></Form.Item>
         <Button type="primary" htmlType="submit" disabled={!hasProfiles}>Attach profile</Button>
       </Form>
     </Drawer>
@@ -503,44 +620,57 @@ function ProfileSettingsForm(props: { profile: BotProfileState; onChanged: () =>
     >
       <Form.Item name="enableWhatsappRuntime" label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
       <Form.Item name="startOnOperatorConsoleBoot" label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
-      <Form.Item name="waPairingPhoneNumber" label="Pairing phone number"><Input /></Form.Item>
-      <Form.Item name="waPairingCodeIntervalMs" label="Pairing interval ms"><InputNumber min={1000} /></Form.Item>
-      <Form.Item name="waPairingCodeShowNotification" label="Show pairing notification" valuePropName="checked"><Switch /></Form.Item>
     </Form>
   );
 }
 
 function DangerZone(props: {
-  profile: BotProfileState;
+  account: BotAccountGroup;
+  profile: BotProfileState | null;
   onChanged: () => void;
   onClose: () => void;
-  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
-  connectionReload: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
+  const linked = Boolean(props.account.boundWid);
+  const runtimeRunning = props.account.runningProfiles > 0;
+  const selectedProfile = props.profile;
+  const unlinkAccount = () => {
+    modal.confirm({
+      title: 'Unlink WhatsApp account',
+      content: `Unlink ${props.account.botAccountDisplayName ?? props.account.botAccountId} from WhatsApp? Stop any active runtime binding first.`,
+      okText: 'Unlink account',
+      okType: 'danger',
+      async onOk() {
+        await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}/unlink`, {
+          method: 'POST',
+          bodyJson: { confirm: true }
+        });
+        message.success('WhatsApp account unlink requested.');
+        props.onChanged();
+      }
+    });
+  };
+
   return (
     <Space direction="vertical" size="large" className="full-width">
       <Alert type="warning" showIcon message="Dangerous account and profile operations" />
+      {runtimeRunning ? (
+        <Alert type="info" showIcon message="Stop running profile bindings in Container Runtime before unlinking this WhatsApp account." />
+      ) : null}
       <Space wrap>
-        <Button danger icon={<Unlink size={15} />} onClick={() => void props.runAction({
-          actionId: 'whatsapp.session.unpair',
-          body: { envFile: props.profile.envFile },
-          confirm: true,
-          confirmTitle: 'Unpair WhatsApp',
-          confirmContent: `Unpair WhatsApp session for account ${props.profile.botAccountId}?`,
-          successMessage: 'WhatsApp session unpaired.',
-          onSuccess: props.connectionReload
-        })}>Unpair WhatsApp</Button>
-        <Button danger icon={<Trash2 size={15} />} onClick={async () => {
+        <Button danger icon={<Unlink size={15} />} disabled={!linked || runtimeRunning} onClick={unlinkAccount}>Unlink WhatsApp account</Button>
+        {selectedProfile ? (
+          <Button danger icon={<Trash2 size={15} />} onClick={async () => {
           try {
-            await api(`/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}`, { method: 'DELETE' });
-            message.success('Profile deleted.');
+            await api(`/api/v1/profiles/${encodeURIComponent(selectedProfile.envFile)}`, { method: 'DELETE' });
+            message.success('Profile binding deleted.');
             props.onChanged();
             props.onClose();
           } catch (error) {
             message.error(errorMessage(error));
           }
-        }}>Delete selected profile</Button>
+        }}>Delete selected profile binding</Button>
+        ) : null}
       </Space>
     </Space>
   );
@@ -640,6 +770,12 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
   return right > left ? right : left;
 }
 
-function profileLabel(profile: BotProfileState): string {
-  return [profile.botBindingDisplayName ?? profile.botProfileDisplayName ?? profile.botProfileId, profile.envFile].filter(Boolean).join(' / ');
+function nextAvailablePort(profiles: BotProfileState[]): number {
+  const used = new Set(profiles.map((profile) => profile.appPort));
+  for (let port = 3200; port <= 65535; port++) {
+    if (!used.has(port)) {
+      return port;
+    }
+  }
+  return 3200;
 }

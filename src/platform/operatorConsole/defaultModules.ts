@@ -282,6 +282,10 @@ function waAccountsBotProfilesModule(): OperatorConsoleModule {
         const { accountId } = accountIdParamsSchema.parse(request.params);
         return deps.whatsappLinks.linkSessionState(decodeURIComponent(accountId));
       });
+      server.post('/api/v1/wa-accounts/:accountId/link-session', async (request) => {
+        const { accountId } = accountIdParamsSchema.parse(request.params);
+        return deps.whatsappLinks.startAccountLinkSession(decodeURIComponent(accountId));
+      });
       server.post('/api/v1/wa-accounts/:accountId/link-session/pairing-code', async (request) => {
         const { accountId } = accountIdParamsSchema.parse(request.params);
         return deps.whatsappLinks.requestPairingCode(decodeURIComponent(accountId), request.body);

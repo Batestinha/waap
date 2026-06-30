@@ -109,6 +109,39 @@ export interface WhatsappSessionState {
   message: string | null;
 }
 
+export interface WhatsAppLinkSessionState {
+  account: {
+    botAccountId: string;
+    botAccountDisplayName: string | null;
+    boundWid: string | null;
+    createdAt: string;
+    lastReadyAt: string | null;
+  };
+  session: {
+    id: string;
+    botAccountId: string;
+    status: string;
+    active: boolean;
+    qrCode: {
+      value?: string | undefined;
+      receivedAt?: string | undefined;
+      matrix?: string[] | undefined;
+    } | null;
+    pairingCode: {
+      code?: string | undefined;
+      receivedAt?: string | undefined;
+      expiresAt?: string | undefined;
+    } | null;
+    startedAt: string;
+    lastQrAt: string | null;
+    readyAt: string | null;
+    stoppedAt: string | null;
+    expiresAt: string | null;
+    lastError: string | null;
+    logs: string;
+  } | null;
+}
+
 export interface RemoteAccessState {
   envFile: string;
   envPath: string;

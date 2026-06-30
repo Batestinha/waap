@@ -72,6 +72,10 @@ export class OperatorConsoleWhatsAppLinkService {
     return this.startLinkSession(accountId);
   }
 
+  async startAccountLinkSession(accountId: string): Promise<unknown> {
+    return this.startLinkSession(accountId);
+  }
+
   async linkSessionState(accountId: string): Promise<unknown> {
     const [account, session] = await Promise.all([
       this.db.botAccount.findUnique({
