@@ -21,6 +21,7 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-we
 - Operator console rebuilds must preserve user data. Do not use `docker compose down -v`, remove named volumes, change the Compose project name, or otherwise reset PostgreSQL, Redis, WhatsApp auth, media storage, plugin installation, log, tmp, backup, or Tailscale volumes unless the user explicitly requests a data reset.
 - Treat changes under `src/platform/operatorConsole`, `public/operator-console`, operator-console action/control catalogs, and plugin controls surfaced in the console as operator-console-affecting changes.
 - After rebuilding, verify the relevant operator-console page or API reflects the change before reporting completion.
+- Raw JSON editing must never be an operator-console UI path. Replace raw JSON editors with proper UI paths such as forms, selectors, lists, builders, toggles, and validated schema-driven controls.
 
 ## Chat Archive Changes
 
