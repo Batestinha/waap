@@ -4,8 +4,8 @@ import { RefreshCw, Search } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { ResourceList } from '../../components/ResourceList';
+import { ResourceView } from '../../components/ResourceView';
 import { asRecord } from '../../components/value';
 import { errorMessage, runOperatorAction } from '../../api/client';
 
@@ -46,7 +46,7 @@ export function ObservabilityPage(props: RoutedPageProps): ReactElement {
                             onClick={async () => {
                               try {
                                 const result = await runOperatorAction('outbox.show', { id });
-                                modal.info({ title: 'Outbox Message', width: 760, content: <JsonDeveloperPanel value={result} defaultOpen /> });
+                                modal.info({ title: 'Outbox Message', width: 760, content: <ResourceView value={result} /> });
                               } catch (error) {
                                 message.error(errorMessage(error));
                               }

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { Drawer } from 'antd';
-import { JsonDeveloperPanel } from './JsonDeveloperPanel';
+import { ResourceView } from './ResourceView';
 
 export function ActionResultDrawer(props: {
   title?: string;
@@ -14,7 +14,7 @@ export function ActionResultDrawer(props: {
       onClose={props.onClose}
       width={760}
     >
-      <JsonDeveloperPanel value={props.result} defaultOpen />
+      <ResourceView value={props.result} />
     </Drawer>
   );
 }

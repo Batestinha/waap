@@ -8,8 +8,8 @@ import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { ResourceList } from '../../components/ResourceList';
+import { ResourceView } from '../../components/ResourceView';
 import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { api, errorMessage } from '../../api/client';
@@ -51,7 +51,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
             <AsyncBoundary state={tree}>{(data) => <Tree treeData={asArray(data.roots).map(scopeNode)} defaultExpandAll />}</AsyncBoundary>
           </Card>
           <Card title="Archive Policy Snapshot">
-            <JsonDeveloperPanel value={archivePolicy.data ?? {}} />
+            <ResourceView value={archivePolicy.data ?? {}} />
           </Card>
         </div>
         <Card title="Scopes">
@@ -154,7 +154,6 @@ function ScopeDetail(props: {
       <ScopeRolesPanel scope={props.scope} roles={props.roles} runAction={props.runAction} />
       <ScopeLanguagePanel scope={props.scope} languageData={props.languageData} runAction={props.runAction} />
       <ScopeArchivePanel scope={props.scope} policy={props.archivePolicy} onChanged={props.onChanged} />
-      <Card title="Raw Scope"><JsonDeveloperPanel value={props.scope} /></Card>
     </Space>
   );
 }

@@ -1,6 +1,5 @@
 import type { ReactElement } from 'react';
 import { Descriptions, Empty, Space } from 'antd';
-import { JsonDeveloperPanel } from './JsonDeveloperPanel';
 import { ResourceList } from './ResourceList';
 import { asArray, asRecord, formatCell, titleCase } from './value';
 
@@ -35,9 +34,11 @@ export function ResourceView(props: { value: unknown; title?: string }): ReactEl
         </section>
       ))}
       {objects.map(([key, value]) => (
-        <JsonDeveloperPanel key={key} title={titleCase(key)} value={value} />
+        <section key={key}>
+          <h3>{titleCase(key)}</h3>
+          <ResourceView value={value} />
+        </section>
       ))}
-      <JsonDeveloperPanel value={props.value} />
     </Space>
   );
 }

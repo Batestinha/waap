@@ -58,7 +58,8 @@ export function formatCell(value: unknown): ReactNode {
     );
   }
   if (typeof value === 'object') {
-    return <Typography.Text code className="resource-cell-code">{JSON.stringify(value)}</Typography.Text>;
+    const keys = Object.keys(value as JsonRecord).length;
+    return <Typography.Text type="secondary" className="resource-cell-code">{keys ? `${keys} fields` : 'Structured value'}</Typography.Text>;
   }
   const text = String(value);
   return text.length > 120 ? `${text.slice(0, 117)}...` : text;
@@ -69,7 +70,7 @@ export function shortCell(value: unknown): string {
     return 'unset';
   }
   if (typeof value === 'object') {
-    return JSON.stringify(value).slice(0, 48);
+    return 'structured value';
   }
   const text = String(value);
   return text.length > 48 ? `${text.slice(0, 45)}...` : text;

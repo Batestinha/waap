@@ -556,7 +556,8 @@ describe('operator console', () => {
     expect(app).toContain("key: 'roles'");
     expect(app).toContain("key: 'assignments'");
     expect(app).toContain("key: 'overrides'");
-    expect(app).toContain('Raw Inventory');
+    expect(app).toContain('Known Accounts');
+    expect(app).not.toContain('Raw Inventory');
     expect(app).not.toContain('<ActionRunner actions={props.actions}');
     expect(actions).toContain("id: 'subowner.list'");
     expect(actions).toContain("id: 'subowner.grant'");
@@ -1104,7 +1105,7 @@ describe('operator console', () => {
     expect(app).not.toContain('Save config');
     expect(app).not.toContain('Enabled Instances');
     expect(css).toContain('.operator-sider');
-    expect(css).toContain('.json-panel');
+    expect(css).toContain('.events-token-palette');
     expect(css).toContain('.events-token-palette');
     expect(css).toContain('.events-row-grid');
   });
@@ -1128,7 +1129,8 @@ describe('operator console', () => {
     expect(app).not.toContain('numberValue(profiles.running)');
     expect(css).toContain('@media (max-width: 767px)');
     expect(css).toContain('.operator-content');
-    expect(css).toContain('.json-block');
+    expect(css).toContain('.schema-object-grid');
+    expect(css).toContain('.schema-key-value-row');
     expect(css).toContain('.resource-list');
     expect(css).toContain('.resource-cell-code');
     expect(css).toContain('overflow-wrap: anywhere;');
@@ -1147,7 +1149,7 @@ describe('operator console', () => {
 
     expect(app).toContain('Plugin Sideload');
     expect(app).toContain('/developer/plugin-sideload');
-    expect(app).toContain('Raw Action Runner');
+    expect(app).toContain('Action Runner');
     expect(app).toContain('/developer/actions');
     expect(app).not.toContain("props.mode === 'pluginCatalog' ? <ActionRunner");
     expect(css).toContain('.login-card');
@@ -1205,7 +1207,6 @@ describe('operator console', () => {
     expect(app).toContain('Manual scope IDs');
     expect(app).not.toContain('data-chat-archive-download-open');
     expect(app).not.toContain('downloadAndOpenChatArchive');
-    expect(css).toContain('.json-panel');
     expect(css).toContain('.log-block');
   });
 
@@ -1255,7 +1256,10 @@ describe('operator console', () => {
     expect(app).toContain("runOperatorAction('outbox.show'");
     expect(app).toContain("runOperatorAction('outbox.retry'");
     expect(app).toContain('/api/v1/operator-console/actions/');
-    expect(app).toContain('Raw Action Runner');
+    expect(app).toContain('Action Runner');
+    expect(app).toContain('SchemaValueInput');
+    expect(app).not.toContain('Raw Action Runner');
+    expect(app).not.toContain('JSON body');
     expect(app).toContain('operator-console-settings');
     expect(app).toContain('platform-language');
     expect(app).toContain('platform-remote-access');
@@ -1274,8 +1278,9 @@ describe('operator console', () => {
     const app = operatorClientSource();
 
     expect(app).toContain('function ControlField');
-    expect(app).toContain('onBlur={() => void input.save()}');
-    expect(app).toContain('void input.save(checked)');
+    expect(app).toContain('onCommit={(value) => void input.save(value)}');
+    expect(app).toContain('props.onCommit(checked)');
+    expect(app).toContain('function SchemaValueInput');
     expect(app).toContain('window.confirm');
     expect(app).toContain('descriptor.dangerous');
     expect(app).not.toContain('window.location.reload');

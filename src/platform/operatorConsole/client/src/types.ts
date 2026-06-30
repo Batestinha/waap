@@ -4,14 +4,20 @@ import type {
   OperatorConsolePageDescriptor
 } from '../../types';
 import type {
+  ActionDescriptor,
   CatalogResponse,
   ControlDescriptor,
+  ControlSchemaMetadata,
+  ControlUiHint,
   ControlValueResponse
 } from '../../controlCatalog/types';
 
 export type {
+  ActionDescriptor,
   CatalogResponse,
   ControlDescriptor,
+  ControlSchemaMetadata,
+  ControlUiHint,
   ControlValueResponse,
   OperatorConsoleActionDescriptor,
   OperatorConsoleManifest,

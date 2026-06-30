@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Form, Input, InputNumber, Select, Space, Switch, Typography } from 'antd';
-import type { ControlValueResponse } from '../types';
+import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, Typography } from 'antd';
+import { Plus, Trash2 } from 'lucide-react';
+import type { ControlSchemaMetadata, ControlUiHint, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
 
 export function SchemaForm(props: {
@@ -77,7 +78,7 @@ function ControlField(props: {
       await api(`/api/v1/operator-console/controls/${encodeURIComponent(descriptor.id)}`, {
         method: 'PATCH',
         bodyJson: {
-          value: parseControlValue(value, descriptor.schema.type),
+          value: parseControlValue(value, descriptor.schema),
           ...(props.scopeId ? { scopeId: props.scopeId } : {})
         }
       });
@@ -118,90 +119,383 @@ function renderControlInput(input: {
   save: (value?: unknown) => Promise<void>;
 }): ReactElement {
   const descriptor = input.control.descriptor;
-  const options = descriptor.ui.options ?? descriptor.schema.enum ?? [];
-  if (descriptor.schema.type === 'boolean' || descriptor.ui.widget === 'toggle') {
+  return (
+    <SchemaValueInput
+      schema={descriptor.schema}
+      ui={descriptor.ui}
+      value={input.draft}
+      disabled={Boolean(input.disabled)}
+      redacted={input.control.redacted}
+      onChange={input.setDraft}
+      onCommit={(value) => void input.save(value)}
+    />
+  );
+}
+
+export function SchemaValueInput(props: {
+  schema: ControlSchemaMetadata;
+  ui?: ControlUiHint | undefined;
+  value: unknown;
+  disabled?: boolean | undefined;
+  redacted?: boolean | undefined;
+  onChange: (value: unknown) => void;
+  onCommit: (value: unknown) => void;
+}): ReactElement {
+  const options = props.ui?.options ?? props.schema.enum ?? [];
+  if (props.schema.type === 'secret' && props.schema.format === 'json') {
+    return (
+      <StringListInput
+        value={jsonStringArray(props.value)}
+        disabled={Boolean(props.disabled)}
+        placeholder={props.redacted ? 'Configured; add replacement values' : 'Add values'}
+        onChange={(value) => props.onChange(value)}
+        onCommit={(value) => props.onCommit(value)}
+      />
+    );
+  }
+  if (props.schema.type === 'array' || props.ui?.widget === 'tags') {
+    if (props.ui?.widget === 'tags' || props.schema.items?.type === 'string' || !props.schema.items) {
+      return (
+        <StringListInput
+          value={arrayDraft(props.value).map(String)}
+          disabled={Boolean(props.disabled)}
+          onChange={(value) => props.onChange(value)}
+          onCommit={(value) => props.onCommit(value)}
+        />
+      );
+    }
+    return (
+      <ArrayInput
+        schema={props.schema}
+        ui={props.ui}
+        value={arrayDraft(props.value)}
+        disabled={Boolean(props.disabled)}
+        onChange={props.onChange}
+        onCommit={props.onCommit}
+      />
+    );
+  }
+  if (props.schema.type === 'object') {
+    return (
+      <ObjectInput
+        schema={props.schema}
+        value={recordDraft(props.value)}
+        disabled={Boolean(props.disabled)}
+        onChange={props.onChange}
+        onCommit={props.onCommit}
+      />
+    );
+  }
+  if (props.schema.type === 'boolean' || props.ui?.widget === 'toggle') {
     return (
       <Switch
-        disabled={input.disabled}
-        checked={input.draft === true || input.draft === 'true'}
+        disabled={Boolean(props.disabled)}
+        checked={props.value === true || props.value === 'true'}
         onChange={(checked) => {
-          input.setDraft(checked);
-          void input.save(checked);
+          props.onChange(checked);
+          props.onCommit(checked);
         }}
       />
     );
   }
-  if (descriptor.ui.widget === 'select' || descriptor.ui.widget === 'segmented' || descriptor.schema.type === 'enum') {
+  if (props.ui?.widget === 'select' || props.ui?.widget === 'segmented' || props.schema.type === 'enum') {
     return (
       <Select
-        disabled={input.disabled}
-        value={input.draft === '' ? undefined : String(input.draft)}
+        disabled={Boolean(props.disabled)}
+        value={props.value === '' ? undefined : String(props.value)}
         placeholder="Unset"
         options={options.map((option) => ({ value: option.value, label: option.label }))}
         onChange={(value) => {
-          input.setDraft(value);
-          void input.save(value);
+          props.onChange(value);
+          props.onCommit(value);
         }}
       />
     );
   }
-  if (descriptor.schema.type === 'number' || descriptor.ui.widget === 'number' || descriptor.ui.widget === 'port' || descriptor.ui.widget === 'duration') {
+  if (props.schema.type === 'number' || props.ui?.widget === 'number' || props.ui?.widget === 'port' || props.ui?.widget === 'duration') {
     return (
       <InputNumber
-        disabled={input.disabled}
-        value={typeof input.draft === 'number' ? input.draft : Number(input.draft)}
-        onChange={(value) => input.setDraft(value)}
-        onBlur={() => void input.save()}
-        {...(descriptor.schema.min !== undefined ? { min: descriptor.schema.min } : {})}
-        {...(descriptor.schema.max !== undefined ? { max: descriptor.schema.max } : {})}
-      />
-    );
-  }
-  if (descriptor.schema.type === 'object' || descriptor.schema.type === 'array' || descriptor.ui.widget === 'json' || descriptor.ui.widget === 'tags') {
-    return (
-      <Input.TextArea
-        disabled={input.disabled}
-        rows={descriptor.schema.type === 'array' ? 3 : 6}
-        value={String(input.draft)}
-        onChange={(event) => input.setDraft(event.target.value)}
-        onBlur={() => void input.save()}
+        disabled={Boolean(props.disabled)}
+        value={typeof props.value === 'number' ? props.value : Number(props.value)}
+        onChange={(value) => props.onChange(value)}
+        onBlur={() => props.onCommit(props.value)}
+        {...(props.schema.min !== undefined ? { min: props.schema.min } : {})}
+        {...(props.schema.max !== undefined ? { max: props.schema.max } : {})}
       />
     );
   }
   return (
     <Input
-      disabled={input.disabled}
-      value={String(input.draft)}
-      onChange={(event) => input.setDraft(event.target.value)}
-      onBlur={() => void input.save()}
-      {...(descriptor.schema.type === 'secret' || descriptor.ui.widget === 'secret' ? { type: 'password' } : {})}
-      {...(input.control.redacted ? { placeholder: 'Configured; enter a new value to replace' } : {})}
+      disabled={Boolean(props.disabled)}
+      value={String(props.value ?? '')}
+      onChange={(event) => props.onChange(event.target.value)}
+      onBlur={() => props.onCommit(props.value)}
+      {...(props.schema.type === 'secret' || props.ui?.widget === 'secret' ? { type: 'password' } : {})}
+      {...(props.redacted ? { placeholder: 'Configured; enter a new value to replace' } : {})}
     />
+  );
+}
+
+function StringListInput(props: {
+  value: string[];
+  disabled?: boolean | undefined;
+  placeholder?: string | undefined;
+  onChange: (value: string[]) => void;
+  onCommit: (value: string[]) => void;
+}): ReactElement {
+  return (
+    <Select
+      mode="tags"
+      disabled={Boolean(props.disabled)}
+      value={props.value}
+      tokenSeparators={[',', '\n']}
+      placeholder={props.placeholder ?? 'Add values'}
+      className="full-width"
+      onChange={(value) => {
+        const next = value.map((item) => item.trim()).filter(Boolean);
+        props.onChange(next);
+        props.onCommit(next);
+      }}
+    />
+  );
+}
+
+function ArrayInput(props: {
+  schema: ControlSchemaMetadata;
+  ui?: ControlUiHint | undefined;
+  value: unknown[];
+  disabled?: boolean | undefined;
+  onChange: (value: unknown[]) => void;
+  onCommit: (value: unknown[]) => void;
+}): ReactElement {
+  const itemSchema = props.schema.items ?? { type: 'string' as const };
+  const update = (index: number, value: unknown, commit = false) => {
+    const next = props.value.map((entry, entryIndex) => entryIndex === index ? value : entry);
+    props.onChange(next);
+    if (commit) props.onCommit(next);
+  };
+  const add = () => {
+    const next = [...props.value, defaultForSchema(itemSchema)];
+    props.onChange(next);
+    props.onCommit(next);
+  };
+  const remove = (index: number) => {
+    const next = props.value.filter((_, entryIndex) => entryIndex !== index);
+    props.onChange(next);
+    props.onCommit(next);
+  };
+  return (
+    <Space direction="vertical" size="small" className="full-width">
+      {props.value.map((entry, index) => (
+        <Card
+          size="small"
+          key={index}
+          className="schema-array-item"
+          extra={<Button disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />}
+        >
+          <SchemaValueInput
+            schema={itemSchema}
+            ui={props.ui}
+            value={entry}
+            disabled={Boolean(props.disabled)}
+            onChange={(value) => update(index, value)}
+            onCommit={(value) => update(index, value, true)}
+          />
+        </Card>
+      ))}
+      {!props.value.length ? <Typography.Text type="secondary">No entries.</Typography.Text> : null}
+      <Button disabled={Boolean(props.disabled)} icon={<Plus size={15} />} onClick={add}>Add entry</Button>
+    </Space>
+  );
+}
+
+function ObjectInput(props: {
+  schema: ControlSchemaMetadata;
+  value: Record<string, unknown>;
+  disabled?: boolean | undefined;
+  onChange: (value: Record<string, unknown>) => void;
+  onCommit: (value: Record<string, unknown>) => void;
+}): ReactElement {
+  const properties = props.schema.properties ?? {};
+  const propertyEntries = Object.entries(properties);
+  if (!propertyEntries.length) {
+    return <KeyValueObjectInput value={props.value} disabled={Boolean(props.disabled)} onChange={props.onChange} onCommit={props.onCommit} />;
+  }
+  const update = (key: string, value: unknown, commit = false) => {
+    const next = { ...props.value, [key]: value };
+    props.onChange(next);
+    if (commit) props.onCommit(next);
+  };
+  return (
+    <div className="schema-object-grid">
+      {propertyEntries.map(([key, schema]) => (
+        <label className="events-field" key={key}>
+          <span>{key}</span>
+          <SchemaValueInput
+            schema={schema}
+            value={props.value[key] ?? defaultForSchema(schema)}
+            disabled={Boolean(props.disabled)}
+            onChange={(value) => update(key, value)}
+            onCommit={(value) => update(key, value, true)}
+          />
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function KeyValueObjectInput(props: {
+  value: Record<string, unknown>;
+  disabled?: boolean | undefined;
+  onChange: (value: Record<string, unknown>) => void;
+  onCommit: (value: Record<string, unknown>) => void;
+}): ReactElement {
+  const rows = Object.entries(props.value).map(([key, value]) => ({ key, value: scalarText(value) }));
+  const update = (index: number, patch: Partial<{ key: string; value: string }>, commit = false) => {
+    const nextRows = rows.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch } : row);
+    const next = objectFromRows(nextRows);
+    props.onChange(next);
+    if (commit) props.onCommit(next);
+  };
+  const add = () => {
+    const next = { ...props.value, [`key${rows.length + 1}`]: '' };
+    props.onChange(next);
+    props.onCommit(next);
+  };
+  const remove = (index: number) => {
+    const next = objectFromRows(rows.filter((_, rowIndex) => rowIndex !== index));
+    props.onChange(next);
+    props.onCommit(next);
+  };
+  return (
+    <Space direction="vertical" size="small" className="full-width">
+      {rows.map((row, index) => (
+        <div className="schema-key-value-row" key={`${row.key}-${index}`}>
+          <Input
+            disabled={Boolean(props.disabled)}
+            value={row.key}
+            placeholder="Key"
+            onChange={(event) => update(index, { key: event.target.value })}
+            onBlur={() => update(index, {}, true)}
+          />
+          <Input
+            disabled={Boolean(props.disabled)}
+            value={row.value}
+            placeholder="Value"
+            onChange={(event) => update(index, { value: event.target.value })}
+            onBlur={() => update(index, {}, true)}
+          />
+          <Button disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />
+        </div>
+      ))}
+      {!rows.length ? <Typography.Text type="secondary">No fields.</Typography.Text> : null}
+      <Button disabled={Boolean(props.disabled)} icon={<Plus size={15} />} onClick={add}>Add field</Button>
+    </Space>
   );
 }
 
 function controlDraft(control: ControlValueResponse): unknown {
   if (control.redacted) {
-    return '';
+    return control.descriptor.schema.type === 'array' || control.descriptor.schema.format === 'json' ? [] : '';
   }
-  if (control.descriptor.schema.type === 'object' || control.descriptor.schema.type === 'array') {
-    return JSON.stringify(control.effectiveValue ?? control.defaultValue ?? (control.descriptor.schema.type === 'array' ? [] : {}), null, 2);
-  }
-  return control.effectiveValue ?? control.defaultValue ?? '';
+  return normalizeForSchema(control.effectiveValue ?? control.defaultValue ?? defaultForSchema(control.descriptor.schema), control.descriptor.schema);
 }
 
-function parseControlValue(value: unknown, type: ControlValueResponse['descriptor']['schema']['type']): unknown {
-  if (type === 'number') {
+function parseControlValue(value: unknown, schema: ControlSchemaMetadata): unknown {
+  if (schema.type === 'number') {
     return Number(value);
   }
-  if (type === 'boolean') {
+  if (schema.type === 'boolean') {
     return value === true || value === 'true';
   }
-  if (type === 'object' || type === 'array') {
-    if (typeof value !== 'string') {
-      return value;
-    }
-    return value.trim() ? JSON.parse(value) : type === 'array' ? [] : {};
+  if (schema.type === 'array') {
+    return normalizeForSchema(value, schema);
+  }
+  if (schema.type === 'object') {
+    return normalizeForSchema(value, schema);
+  }
+  if (schema.type === 'secret' && schema.format === 'json' && Array.isArray(value)) {
+    return JSON.stringify(value);
   }
   return value;
+}
+
+function normalizeForSchema(value: unknown, schema: ControlSchemaMetadata): unknown {
+  if (schema.type === 'array') {
+    const itemSchema = schema.items ?? { type: 'string' as const };
+    return arrayDraft(value).map((entry) => normalizeForSchema(entry, itemSchema));
+  }
+  if (schema.type === 'object') {
+    const record = recordDraft(value);
+    const properties = schema.properties ?? {};
+    if (!Object.keys(properties).length) {
+      return record;
+    }
+    return Object.fromEntries(Object.entries(properties).map(([key, propertySchema]) => [
+      key,
+      normalizeForSchema(record[key] ?? defaultForSchema(propertySchema), propertySchema)
+    ]));
+  }
+  if (schema.type === 'number') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (schema.type === 'boolean') {
+    return value === true || value === 'true';
+  }
+  if (schema.type === 'enum') {
+    return String(value ?? '');
+  }
+  return value ?? '';
+}
+
+function defaultForSchema(schema: ControlSchemaMetadata): unknown {
+  if (schema.type === 'array') return [];
+  if (schema.type === 'object') {
+    return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([key, propertySchema]) => [key, defaultForSchema(propertySchema)]));
+  }
+  if (schema.type === 'boolean') return false;
+  if (schema.type === 'number') return schema.min ?? 0;
+  if (schema.type === 'enum') return schema.enum?.[0]?.value ?? '';
+  return '';
+}
+
+function arrayDraft(value: unknown): unknown[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.split(/\r?\n|,/).map((entry) => entry.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function recordDraft(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function scalarText(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return '';
+}
+
+function objectFromRows(rows: Array<{ key: string; value: string }>): Record<string, unknown> {
+  return Object.fromEntries(rows.map((row) => [row.key.trim(), row.value]).filter(([key]) => key));
+}
+
+function jsonStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map(String);
+  }
+  if (typeof value !== 'string' || !value.trim()) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
 }

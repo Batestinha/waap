@@ -1,12 +1,11 @@
 import type { ReactElement } from 'react';
 import { useEffect } from 'react';
-import { App, Button, Card, Checkbox, Form, Input, InputNumber, Space, Switch, Typography } from 'antd';
+import { App, Button, Card, Checkbox, Descriptions, Form, Input, InputNumber, Space, Switch, Typography } from 'antd';
 import { Copy, Link2, Link2Off } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { api, errorMessage } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { StatusTag } from '../../components/StatusTag';
 import type { RemoteAccessState, TailscaleAccessState } from '../../types';
 
@@ -53,8 +52,21 @@ function RemoteAccessForm(props: { data: RemoteAccessState; onSaved: () => void 
         </Space>
         <Button type="primary" htmlType="submit">Save remote access</Button>
       </Form>
-      <JsonDeveloperPanel title="Effective Settings" value={props.data.effective} />
+      <EffectiveRemoteAccessSettings settings={props.data.effective} />
     </Card>
+  );
+}
+
+function EffectiveRemoteAccessSettings(props: { settings: RemoteAccessState['effective'] }): ReactElement {
+  return (
+    <Descriptions bordered size="small" column={1}>
+      <Descriptions.Item label="Host">{props.settings.host}</Descriptions.Item>
+      <Descriptions.Item label="Port">{props.settings.port}</Descriptions.Item>
+      <Descriptions.Item label="Public origin">{props.settings.publicOrigin || 'Unset'}</Descriptions.Item>
+      <Descriptions.Item label="Remote"><StatusTag value={props.settings.remoteEnabled ? 'enabled' : 'disabled'} /></Descriptions.Item>
+      <Descriptions.Item label="Auth"><StatusTag value={props.settings.requireAuth ? 'required' : 'optional'} /></Descriptions.Item>
+      <Descriptions.Item label="Allowed origins">{props.settings.effectiveAllowedOrigins.length ? props.settings.effectiveAllowedOrigins.join(', ') : 'Default origin only'}</Descriptions.Item>
+    </Descriptions>
   );
 }
 function TailscalePanel(props: { data: TailscaleAccessState; onChanged: () => void }): ReactElement {

@@ -7,8 +7,8 @@ import { usePageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { ResourceList } from '../../components/ResourceList';
+import { ResourceView } from '../../components/ResourceView';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 
 const GROUP_MODES = ['OBSERVE', 'ASSIST', 'MANAGE'];
@@ -71,7 +71,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
         </Card>
       </Space>
       <Drawer title={String(asRecord(selected).displayName ?? asRecord(selected).name ?? 'Group')} open={selected !== null} onClose={() => setSelected(null)} width={760}>
-        <JsonDeveloperPanel value={selected} defaultOpen />
+        <ResourceView value={selected} />
       </Drawer>
       <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
     </>

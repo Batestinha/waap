@@ -8,7 +8,6 @@ import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ApiError, errorMessage, runOperatorAction } from '../../api/client';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { ResourceList } from '../../components/ResourceList';
 import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
 
@@ -329,8 +328,7 @@ function InventoryTabs(props: { data: Record<string, unknown>; inventory: JsonRe
       { key: 'roles', label: 'Roles', children: <Card><ResourceList rows={asArray(props.data.roles)} /></Card> },
       { key: 'assignments', label: 'Assignments', children: <Card><ResourceList rows={asArray(props.data.assignments)} /></Card> },
       { key: 'overrides', label: 'Overrides', children: <Card><ResourceList rows={asArray(props.data.overrides)} /></Card> },
-      { key: 'accounts', label: 'Raw Accounts', children: <Card><ResourceList rows={asArray(props.inventory.rows)} /></Card> },
-      { key: 'raw', label: 'Raw Inventory', children: <Card><JsonDeveloperPanel value={{ permissions: props.data, accounts: props.inventory }} defaultOpen /></Card> }
+      { key: 'accounts', label: 'Known Accounts', children: <Card><ResourceList rows={asArray(props.inventory.rows)} /></Card> }
     ]} />
   );
 }

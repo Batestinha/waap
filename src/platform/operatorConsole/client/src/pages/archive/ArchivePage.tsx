@@ -5,8 +5,8 @@ import { Download, Eye, FileJson, FileText } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { ResourceList } from '../../components/ResourceList';
+import { ResourceView } from '../../components/ResourceView';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import type { ChatArchiveState } from '../../types';
@@ -50,18 +50,13 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                   key: 'policy',
                   label: 'Retention & Capture Policy',
                   children: <ArchivePolicy policy={data.policy} onChanged={archive.reload} />
-                },
-                {
-                  key: 'raw',
-                  label: 'Raw Archive State',
-                  children: <JsonDeveloperPanel value={data} defaultOpen />
                 }
               ]}
             />
             <Drawer title="Message Detail" open={selectedMessage !== null} onClose={() => setSelectedMessage(null)} width={720}>
               <Space direction="vertical" size="large" className="full-width">
                 <MessageMediaLinks message={selectedMessage} />
-                <JsonDeveloperPanel value={selectedMessage} defaultOpen />
+                <ResourceView value={selectedMessage} />
               </Space>
             </Drawer>
           </>
@@ -189,7 +184,7 @@ function ArchivePolicy(props: { policy: unknown; onChanged: () => void }): React
           archiveAllManagedGroups: record.archiveAllManagedGroups !== false,
           communityMemberAccess: record.communityMemberAccess === true,
           retentionDays: record.retentionDays ?? '',
-          scopeIds: asArray(record.scopeIds).join('\n')
+          scopeIds: asArray(record.scopeIds).map(String)
         }}
         onValuesChange={async (_changed, values) => {
           try {
@@ -199,7 +194,7 @@ function ArchivePolicy(props: { policy: unknown; onChanged: () => void }): React
                 archiveAllManagedGroups: values.archiveAllManagedGroups,
                 communityMemberAccess: values.communityMemberAccess,
                 retentionDays: values.retentionDays ? Number(values.retentionDays) : null,
-                scopeIds: String(values.scopeIds ?? '').split(/\s+/).filter(Boolean)
+                scopeIds: Array.isArray(values.scopeIds) ? values.scopeIds : []
               }
             });
             props.onChanged();
@@ -211,7 +206,7 @@ function ArchivePolicy(props: { policy: unknown; onChanged: () => void }): React
         <Form.Item name="archiveAllManagedGroups" label="Archive all managed groups" valuePropName="checked"><Switch /></Form.Item>
         <Form.Item name="communityMemberAccess" label="Community member access" valuePropName="checked"><Switch /></Form.Item>
         <Form.Item name="retentionDays" label="Retention days"><Input type="number" /></Form.Item>
-        <Form.Item name="scopeIds" label="Manual scope IDs"><Input.TextArea rows={6} /></Form.Item>
+        <Form.Item name="scopeIds" label="Manual scope IDs"><Select mode="tags" tokenSeparators={[',', '\n']} /></Form.Item>
       </Form>
     </Card>
   );

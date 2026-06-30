@@ -5,7 +5,6 @@ import { CheckCircle2, Copy, Download, ExternalLink, Plus, RefreshCw, Settings, 
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { JsonDeveloperPanel } from '../../components/JsonDeveloperPanel';
 import { ResourceList } from '../../components/ResourceList';
 import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
@@ -256,8 +255,7 @@ function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: (
               items={[
                 { key: 'package', label: 'Package', children: <PluginPackagePanel plugin={plugin} onChanged={props.onChanged} /> },
                 { key: 'health', label: 'Safety & Health', children: <PluginHealthPanels plugin={plugin} detail={data} /> },
-                { key: 'scopes', label: 'Scopes & Config', children: <PluginScopeEnablement pluginId={props.pluginId} detail={data} scopes={props.scopes} store={props.store} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> },
-                { key: 'raw', label: 'Raw Detail', children: <JsonDeveloperPanel value={data} defaultOpen /> }
+                { key: 'scopes', label: 'Scopes & Config', children: <PluginScopeEnablement pluginId={props.pluginId} detail={data} scopes={props.scopes} store={props.store} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> }
               ]}
             />
           );
@@ -334,7 +332,6 @@ function PluginHealthPanels(props: { plugin: JsonRecord; detail: Record<string, 
           <Descriptions.Item label="Dangerous actions">{stringList(safety.dangerousActions ?? props.plugin.dangerousActions).map((item) => <Tag key={item}>{item}</Tag>)}</Descriptions.Item>
           <Descriptions.Item label="Required permissions">{stringList(safety.requiredPermissions ?? props.plugin.requiredPermissions).map((item) => <Tag key={item}>{item}</Tag>)}</Descriptions.Item>
         </Descriptions>
-        <JsonDeveloperPanel value={safety} />
       </Card>
       <Card title="Health">
         <Descriptions bordered size="small" column={1}>
@@ -396,12 +393,15 @@ function PluginScopeEnablement(props: { pluginId: string; detail: Record<string,
       <AsyncBoundary state={controls}>
         {(data) => {
           const pluginControls = pluginScopeControls(data.controls, props.pluginId);
+          const schemaControls = props.pluginId === 'official.events' ? [] : pluginControls;
           return (
             <Space direction="vertical" size="large" className="full-width">
               {props.pluginId === 'official.nl-assistant' ? <NlAssistantProviderPanel controls={data.controls} scopeId={effectiveScopeId} onChanged={controls.reload} /> : null}
-              <Card title="Plugin Controls">
-                <SchemaForm controls={pluginControls} scopeId={effectiveScopeId} onChanged={controls.reload} onMessage={(type, content) => void message[type](content)} />
-              </Card>
+              {schemaControls.length ? (
+                <Card title="Plugin Controls">
+                  <SchemaForm controls={schemaControls} scopeId={effectiveScopeId} onChanged={controls.reload} onMessage={(type, content) => void message[type](content)} />
+                </Card>
+              ) : null}
             </Space>
           );
         }}
@@ -476,6 +476,10 @@ function OfficialEventsPanel(props: {
           </div>
         </Form>
       </Card>
+      <EventsCleanupCard config={draft} onChange={(nextConfig) => {
+        setDraft(nextConfig);
+        void save(nextConfig, 'Cleanup schedule saved.');
+      }} />
       <EventsCalendarCard scopeId={props.scopeId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />
       <EventsProfileEditor config={draft} scopeId={props.scopeId} onSaved={(nextConfig) => {
         setDraft(nextConfig);
@@ -522,6 +526,53 @@ function EventsCalendarCard(props: { scopeId: string; refreshKey: number; onAuth
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+function EventsCleanupCard(props: { config: JsonRecord; onChange: (nextConfig: JsonRecord) => void }): ReactElement {
+  const cleanup = asRecord(props.config.cleanup);
+  const delays = asArray(cleanup.retryDelaysMinutes).map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0);
+  const lastFailureMessage = stringValue(cleanup.lastFailureMessage);
+  const lastFailureAt = stringValue(cleanup.lastFailureAt);
+  const update = (nextDelays: number[]) => {
+    props.onChange({
+      ...props.config,
+      cleanup: {
+        ...cleanup,
+        retryDelaysMinutes: nextDelays
+      }
+    });
+  };
+  return (
+    <Card title="Cleanup">
+      <Space direction="vertical" className="full-width">
+        <div className="events-row-list">
+          {delays.map((delay, index) => (
+            <div className="schema-key-value-row" key={`${delay}-${index}`}>
+              <InputNumber
+                min={1}
+                max={43200}
+                value={delay}
+                addonAfter="minutes"
+                className="full-width"
+                onChange={(value) => {
+                  const next = delays.map((entry, entryIndex) => entryIndex === index ? Number(value ?? 1) : entry);
+                  update(next);
+                }}
+              />
+              <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => update(delays.filter((_, entryIndex) => entryIndex !== index))} />
+            </div>
+          ))}
+        </div>
+        <Button icon={<Plus size={15} />} onClick={() => update([...delays, 60])}>Add retry delay</Button>
+        {lastFailureMessage || lastFailureAt ? (
+          <Descriptions bordered size="small" column={1}>
+            <Descriptions.Item label="Last failure">{lastFailureMessage || 'No message'}</Descriptions.Item>
+            <Descriptions.Item label="Last failure time">{lastFailureAt || 'Unknown'}</Descriptions.Item>
+          </Descriptions>
+        ) : null}
+      </Space>
+    </Card>
   );
 }
 

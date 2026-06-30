@@ -221,6 +221,25 @@ select {
   overflow-wrap: anywhere;
 }
 
+.schema-object-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.schema-array-item,
+.schema-key-value-row {
+  min-width: 0;
+}
+
+.schema-key-value-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.8fr) minmax(160px, 1.2fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
 .events-profile-builder,
 .events-row-section,
 .events-row-list,
@@ -337,19 +356,12 @@ select {
   gap: 4px;
 }
 
-.json-panel {
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
-}
-
-.json-block,
 .log-block {
   max-width: 100%;
   overflow: auto;
   margin: 0;
 }
 
-.json-block pre,
 .log-block {
   padding: 12px;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -410,7 +422,6 @@ select {
   .resource-list-item,
   .events-row-card,
   .events-template-builder,
-  .json-block pre,
   .log-block {
     background: #000 !important;
   }
@@ -448,6 +459,11 @@ select {
   }
 
   .resource-list-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .schema-object-grid,
+  .schema-key-value-row {
     grid-template-columns: minmax(0, 1fr);
   }
 
