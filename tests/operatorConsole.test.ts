@@ -1418,6 +1418,9 @@ describe('operator console', () => {
 
     expect(app).toContain('function GroupsPage');
     expect(app).toContain('function ScopesPage');
+    expect(app).toContain('function GroupHierarchy');
+    expect(app).toContain('function GroupDetailWorkspace');
+    expect(app).not.toContain('function GroupDetailDrawer');
     expect(app).toContain("/api/v1/groups/tree");
     expect(app).toContain('function ManagementTab');
     expect(app).toContain('Remove from management');
@@ -1431,9 +1434,13 @@ describe('operator console', () => {
     expect(app).toContain("/api/v1/scopes");
     expect(app).toContain("/api/v1/scopes/tree");
     expect(app).toContain('function GroupsPage');
+    expect(app).toContain('WorkbenchLayout');
+    expect(app).toContain('EntityWorkspace');
+    expect(app).toContain('function ScopeDetail');
     expect(app).toContain('Scope Tree');
     expect(app).toContain("preferredColumns={['id', 'kind', 'name'");
     expect(app).toContain('Scope Tree');
+    expect(app).not.toContain('<Drawer title={scopeLabel');
     expect(app).not.toContain('Require managed groups');
     expect(app).not.toContain('Require scoped groups');
     expect(app).not.toContain('data-policy-key="requireManagedGroup"');

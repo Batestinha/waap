@@ -7,6 +7,7 @@ import { usePageData } from '../../app/hooks';
 import { api, errorMessage } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceView } from '../../components/ResourceView';
+import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
 import type { JsonRecord } from '../../components/value';
 
 type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
@@ -127,7 +128,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
 
   return (
     <>
-      <Space direction="vertical" size="large" className="full-width groups-communities-page">
+      <WorkspaceStack>
         <Card>
           <Space wrap className="operator-toolbar">
             <Select
@@ -150,42 +151,35 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
         </Card>
 
         <AsyncBoundary state={tree}>
-          {(data) => (
-            <>
-              {data.communities.length ? (
-                <section>
-                  <Typography.Title level={4}>Communities</Typography.Title>
-                  <Space direction="vertical" size="middle" className="full-width">
-                    {data.communities.map((community) => (
-                      <CommunityCard
-                        key={community.community.chatId}
-                        node={community}
-                        onInspect={setSelected}
-                        onCreateChild={(parentCommunityChatId) => setCreateGroupOpen({ open: true, parentCommunityChatId })}
-                      />
-                    ))}
-                  </Space>
-                </section>
-              ) : null}
-
-              <GroupSection
-                title="Standalone Groups"
-                empty="No standalone groups"
-                groups={data.standaloneGroups}
-                kind="standalone"
-                onInspect={setSelected}
+          {(data) => {
+            const effectiveSelected = selected ?? firstGroupSelection(data);
+            return (
+              <WorkbenchLayout
+                className="groups-communities-page"
+                rail={(
+                  <EntityRail title="Groups & Communities">
+                    <GroupHierarchy
+                      data={data}
+                      onInspect={setSelected}
+                      onCreateChild={(parentCommunityChatId) => setCreateGroupOpen({ open: true, parentCommunityChatId })}
+                    />
+                  </EntityRail>
+                )}
+                workspace={(
+                  <GroupDetailWorkspace
+                    selected={effectiveSelected}
+                    envFile={envFile}
+                    botBindingId={selectedBinding?.botBindingId}
+                    scopes={scopeChoices}
+                    modal={modal}
+                    onChanged={tree.reload}
+                  />
+                )}
               />
-              <GroupSection
-                title="Orphaned Community Children"
-                empty="No orphaned child groups"
-                groups={data.orphanChildGroups}
-                kind="orphan"
-                onInspect={setSelected}
-              />
-            </>
-          )}
+            );
+          }}
         </AsyncBoundary>
-      </Space>
+      </WorkspaceStack>
 
       <CreateGroupDrawer
         open={createGroupOpen.open}
@@ -208,16 +202,48 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
           tree.reload();
         }}
       />
-      <GroupDetailDrawer
-        selected={selected}
-        envFile={envFile}
-        botBindingId={selectedBinding?.botBindingId}
-        scopes={scopeChoices}
-        modal={modal}
-        onClose={() => setSelected(null)}
-        onChanged={tree.reload}
-      />
     </>
+  );
+}
+
+function GroupHierarchy(props: {
+  data: GroupTreeState;
+  onInspect: (selection: { group: GroupSummary; kind: GroupKind }) => void;
+  onCreateChild: (parentCommunityChatId: string) => void;
+}): ReactElement {
+  return (
+    <Space direction="vertical" size="large" className="full-width">
+      {props.data.communities.length ? (
+        <section>
+          <Typography.Title level={4}>Communities</Typography.Title>
+          <Space direction="vertical" size="middle" className="full-width">
+            {props.data.communities.map((community) => (
+              <CommunityCard
+                key={community.community.chatId}
+                node={community}
+                onInspect={props.onInspect}
+                onCreateChild={props.onCreateChild}
+              />
+            ))}
+          </Space>
+        </section>
+      ) : null}
+
+      <GroupSection
+        title="Standalone Groups"
+        empty="No standalone groups"
+        groups={props.data.standaloneGroups}
+        kind="standalone"
+        onInspect={props.onInspect}
+      />
+      <GroupSection
+        title="Orphaned Community Children"
+        empty="No orphaned child groups"
+        groups={props.data.orphanChildGroups}
+        kind="orphan"
+        onInspect={props.onInspect}
+      />
+    </Space>
   );
 }
 
@@ -321,13 +347,12 @@ function GroupMeta(props: { group: GroupSummary }): ReactElement {
   );
 }
 
-function GroupDetailDrawer(props: {
+function GroupDetailWorkspace(props: {
   selected: { group: GroupSummary; kind: GroupKind } | null;
   envFile?: string | undefined;
   botBindingId?: string | undefined;
   scopes: ScopeOption[];
   modal: ReturnType<typeof App.useApp>['modal'];
-  onClose: () => void;
   onChanged: () => void;
 }): ReactElement {
   const { message } = App.useApp();
@@ -366,12 +391,10 @@ function GroupDetailDrawer(props: {
   };
 
   return (
-    <Drawer
+    <EntityWorkspace
       title={group?.displayName ?? 'Group'}
-      open={Boolean(group)}
-      onClose={props.onClose}
-      width={820}
-      destroyOnClose
+      description={group?.chatId}
+      emptyDescription="Select a group or community to manage WhatsApp settings, members, scopes, and lifecycle."
     >
       {group ? (
         <Tabs
@@ -414,7 +437,7 @@ function GroupDetailDrawer(props: {
           ]}
         />
       ) : null}
-    </Drawer>
+    </EntityWorkspace>
   );
 }
 
@@ -871,6 +894,23 @@ function groupSelectionForChatId(tree: GroupTreeState, chatId: string): { group:
     return { group: standalone, kind: 'standalone' };
   }
   const group = tree.groups.find((candidate) => candidate.chatId === chatId);
+  return group ? { group, kind: 'standalone' } : null;
+}
+
+function firstGroupSelection(tree: GroupTreeState): { group: GroupSummary; kind: GroupKind } | null {
+  const community = tree.communities[0];
+  if (community) {
+    return { group: community.community, kind: 'community' };
+  }
+  const standalone = tree.standaloneGroups[0];
+  if (standalone) {
+    return { group: standalone, kind: 'standalone' };
+  }
+  const orphan = tree.orphanChildGroups[0];
+  if (orphan) {
+    return { group: orphan, kind: 'orphan' };
+  }
+  const group = tree.groups[0];
   return group ? { group, kind: 'standalone' } : null;
 }
 

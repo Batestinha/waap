@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, Select, Space, Tree, Typography } from 'antd';
+import { App, Button, Card, Checkbox, Form, Input, InputNumber, Select, Space, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import { Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -9,9 +9,9 @@ import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
-import { ResourceView } from '../../components/ResourceView';
 import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
+import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
 import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse } from '../../types';
@@ -36,7 +36,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   };
   const actions = useOperatorActionRunner(reloadAll);
   const scopeRows = asArray(scopes.data).map(asRecord);
-  const selectedScope = asRecord(selected);
+  const selectedScope = selected ? asRecord(selected) : scopeRows[0] ?? {};
   const roles = roleNames(permissions.data ?? {});
 
   return (
@@ -46,39 +46,48 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
           <CreateScopeCard runAction={actions.runAction} />
           <DeleteScopeCard scopes={scopeRows} runAction={actions.runAction} />
         </div>
-        <div className="page-grid two-column">
-          <Card title="Scope Tree">
-            <AsyncBoundary state={tree}>{(data) => <Tree treeData={asArray(data.roots).map(scopeNode)} defaultExpandAll />}</AsyncBoundary>
-          </Card>
-          <Card title="Archive Policy Snapshot">
-            <ResourceView value={archivePolicy.data ?? {}} />
-          </Card>
-        </div>
-        <Card title="Scopes">
-          <AsyncBoundary state={scopes}>
-            {(data) => (
-              <ResourceList
-                rows={data}
-                preferredColumns={['id', 'kind', 'name', 'parentId', 'botProfileId', 'createdAt']}
-                onInspect={setSelected}
-              />
-            )}
-          </AsyncBoundary>
-        </Card>
-      </Space>
-      <Drawer title={scopeLabel(selectedScope)} open={selected !== null} onClose={() => setSelected(null)} width={980}>
-        <ScopeDetail
-          scope={selectedScope}
-          pluginStore={pluginStore.data ?? {}}
-          languageData={language.data ?? {}}
-          archivePolicy={asRecord((archivePolicy.data ?? {}).policy ?? archivePolicy.data)}
-          roles={roles}
-          runAction={actions.runAction}
-          refreshKey={props.refreshKey}
-          onAuthLost={props.onAuthLost}
-          onChanged={reloadAll}
+        <WorkbenchLayout
+          rail={(
+            <EntityRail title="Scopes">
+              <Space direction="vertical" size="large" className="full-width">
+                <Card title="Scope Tree">
+                  <AsyncBoundary state={tree}>{(data) => <Tree treeData={asArray(data.roots).map(scopeNode)} defaultExpandAll />}</AsyncBoundary>
+                </Card>
+                <AsyncBoundary state={scopes}>
+                  {(data) => (
+                    <ResourceList
+                      rows={data}
+                      preferredColumns={['id', 'kind', 'name', 'parentId', 'botProfileId', 'createdAt']}
+                      onInspect={setSelected}
+                    />
+                  )}
+                </AsyncBoundary>
+              </Space>
+            </EntityRail>
+          )}
+          workspace={(
+            <EntityWorkspace
+              title={scopeLabel(selectedScope) || 'Scope'}
+              description={stringValue(selectedScope.id)}
+              emptyDescription="Select a scope to manage plugins, language, archive policy, and roles."
+            >
+              {selectedScope.id ? (
+                <ScopeDetail
+                  scope={selectedScope}
+                  pluginStore={pluginStore.data ?? {}}
+                  languageData={language.data ?? {}}
+                  archivePolicy={asRecord((archivePolicy.data ?? {}).policy ?? archivePolicy.data)}
+                  roles={roles}
+                  runAction={actions.runAction}
+                  refreshKey={props.refreshKey}
+                  onAuthLost={props.onAuthLost}
+                  onChanged={reloadAll}
+                />
+              ) : null}
+            </EntityWorkspace>
+          )}
         />
-      </Drawer>
+      </Space>
       <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
     </>
   );
