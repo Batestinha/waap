@@ -19,6 +19,7 @@ async function main(): Promise<void> {
   const auth = new OperatorConsoleAuth(config);
   const profiles = new OperatorConsoleProfileService(config);
   const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, profiles);
+  const recoveredLinks = await whatsappLinks.recoverOrphanedSessions();
   profiles.setAccountLinkActiveChecker((accountId) => whatsappLinks.isAccountLinking(accountId));
   const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
     runtimeBridgeTarget: (envFile) => profiles.runtimeBridgeTarget(envFile),
@@ -31,6 +32,9 @@ async function main(): Promise<void> {
   await server.listen({ host: config.host, port: config.port });
   const url = auth.loginUrl();
   profiles.appendLauncherLog(`Operator console: ${url}`);
+  if (recoveredLinks) {
+    profiles.appendLauncherLog(`[operator-console] Recovered ${recoveredLinks} stale WhatsApp link session${recoveredLinks === 1 ? '' : 's'}.`);
+  }
   console.log(`Operator console: ${url}`);
   await profiles.startConfiguredProfilesOnBoot();
   const tailscaleBoot = await tailscale.startOnBootIfEnabled();

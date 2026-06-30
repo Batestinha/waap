@@ -494,8 +494,12 @@ describe('operator console', () => {
     expect(app).toContain('WhatsApp account name');
     expect(app).toContain('Start linking');
     expect(app).toContain('Cancel linking');
+    expect(app).toContain('Restart linking');
+    expect(app).toContain('This link session is not running.');
     expect(app).toContain('Manual Pairing Code');
     expect(app).toContain('Unlink WhatsApp account');
+    expect(app).toContain('Open Container Runtime');
+    expect(app).toContain("setAccountDrawerTab('linking')");
     expect(app).toContain('qr-canvas');
     expect(app).toContain('Pairing code');
     expect(app).not.toContain('/wa-account-connection');

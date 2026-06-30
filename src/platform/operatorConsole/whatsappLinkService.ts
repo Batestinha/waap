@@ -76,6 +76,24 @@ export class OperatorConsoleWhatsAppLinkService {
     return this.startLinkSession(accountId);
   }
 
+  async recoverOrphanedSessions(): Promise<number> {
+    const sessions = await this.db.whatsAppLinkSession.findMany({
+      where: {
+        status: { in: activeStatuses() }
+      },
+      select: { id: true }
+    });
+    const now = new Date();
+    await Promise.all(sessions.map(async (session) => {
+      await this.setStatus(session.id, WhatsAppLinkSessionStatus.STOPPED, {
+        stoppedAt: now,
+        lastError: 'Linker process was not active after operator console startup. Start linking again.'
+      });
+      await this.appendLog(session.id, 'Marked stale link session stopped during operator console startup.');
+    }));
+    return sessions.length;
+  }
+
   async linkSessionState(accountId: string): Promise<unknown> {
     const [account, session] = await Promise.all([
       this.db.botAccount.findUnique({
@@ -532,11 +550,17 @@ function linkSessionView(session: {
 }
 
 function isActiveStatus(status: WhatsAppLinkSessionStatus): boolean {
-    return status === WhatsAppLinkSessionStatus.STARTING ||
-    status === WhatsAppLinkSessionStatus.UNLINKING ||
-    status === WhatsAppLinkSessionStatus.QR_WAITING ||
-    status === WhatsAppLinkSessionStatus.PAIRING_CODE_WAITING ||
-    status === WhatsAppLinkSessionStatus.DISCONNECTED;
+  return activeStatuses().includes(status);
+}
+
+function activeStatuses(): WhatsAppLinkSessionStatus[] {
+  return [
+    WhatsAppLinkSessionStatus.STARTING,
+    WhatsAppLinkSessionStatus.UNLINKING,
+    WhatsAppLinkSessionStatus.QR_WAITING,
+    WhatsAppLinkSessionStatus.PAIRING_CODE_WAITING,
+    WhatsAppLinkSessionStatus.DISCONNECTED
+  ];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
