@@ -2161,6 +2161,37 @@ describe('operator console', () => {
     }));
   });
 
+  it('returns live group detail warning payloads when both runtime and cached status fail', async () => {
+    const operations = new OperatorConsoleOperationsService({} as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }));
+    const operationHooks = operations as unknown as {
+      executeRuntimeBridgeAction: ReturnType<typeof vi.fn>;
+      resolveGroupBinding: ReturnType<typeof vi.fn>;
+      groupManagerForBinding: ReturnType<typeof vi.fn>;
+    };
+    operationHooks.executeRuntimeBridgeAction = vi.fn(async () => {
+      throw new Error('bridge offline');
+    });
+    operationHooks.resolveGroupBinding = vi.fn(async () => ({
+      botBindingId: 'docker-local',
+      botAccountId: 'docker-local',
+      botProfileId: 'docker-local',
+      envFile: '.env',
+      label: 'docker-local'
+    }));
+    operationHooks.groupManagerForBinding = vi.fn(() => ({
+      getGroupStatus: vi.fn(async () => {
+        throw new Error('cached group missing');
+      })
+    }));
+
+    await expect(operations.groupLiveDetail({ chatId: '120363427548927966@g.us' })).resolves.toMatchObject({
+      status: null,
+      participants: [],
+      contacts: [],
+      liveError: 'bridge offline Cached group status is also unavailable: cached group missing'
+    });
+  });
+
   it('routes runtime actions to the selected bot profile bridge', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')

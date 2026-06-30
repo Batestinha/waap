@@ -607,14 +607,23 @@ export class OperatorConsoleOperationsService {
     try {
       return await this.executeRuntimeBridgeAction('group.liveDetail', { chatId: parsed.chatId }, parsed.envFile);
     } catch (error) {
-      const binding = await this.resolveGroupBinding({ envFile: parsed.envFile });
+      let status = null;
+      let fallbackError: unknown;
+      try {
+        const binding = await this.resolveGroupBinding({ envFile: parsed.envFile });
+        status = await this.groupManagerForBinding(binding).getGroupStatus(parsed.chatId);
+      } catch (cacheError) {
+        fallbackError = cacheError;
+      }
       return {
-        status: await this.groupManagerForBinding(binding).getGroupStatus(parsed.chatId),
+        status,
         metadata: undefined,
         participants: [],
         capabilities: undefined,
         contacts: [],
-        liveError: error instanceof Error ? error.message : String(error)
+        liveError: fallbackError
+          ? `${errorMessageText(error)} Cached group status is also unavailable: ${errorMessageText(fallbackError)}`
+          : errorMessageText(error)
       };
     }
   }
@@ -1994,6 +2003,10 @@ function isPathInside(root: string, candidate: string): boolean {
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && 'code' in error;
+}
+
+function errorMessageText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function parseKnownType(value: string | undefined): KnownTypeFilter | undefined {
