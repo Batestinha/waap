@@ -24,7 +24,7 @@ export const eventResponseClassSchema = z.object({
   includeInAttendanceCount: z.boolean().default(false)
 }).strict();
 
-export const eventProfileSchema = z.object({
+const eventProfileObjectSchema = z.object({
   id: z.string().trim().regex(/^[a-z][a-z0-9-]*$/),
   label: z.string().trim().min(1),
   permission: z.string().trim().min(1).optional(),
@@ -119,6 +119,8 @@ export const eventProfileSchema = z.object({
     validateEventTemplate(profile.calendar.descriptionTemplate, templateTokens, ['calendar', 'descriptionTemplate'], ctx);
   }
 });
+
+export const eventProfileSchema = z.preprocess(normalizeEventProfileInput, eventProfileObjectSchema);
 
 export const defaultClimbingEventProfile: EventProfile = {
   id: 'climbing',

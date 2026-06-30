@@ -138,6 +138,24 @@ describe('official.events', () => {
       { id: 'old', label: 'Old shape', responseClassId: 'event_group_member' },
       { id: 'not_going', label: 'Not going', responseClassId: 'non_event_group_member' }
     ]);
+
+    const manifestConfig = eventsManifest.configSchema.parse({
+      eventProfiles: [{
+        ...profile,
+        poll: {
+          ...profile.poll,
+          responseClasses: undefined,
+          options: [
+            { id: 'old', label: 'Old shape', [removedAttendeeFlag]: true },
+            { id: 'not_going', label: 'Not going', [removedAttendeeFlag]: false }
+          ]
+        }
+      }]
+    });
+    expect(manifestConfig.eventProfiles[0]?.poll.options).toEqual([
+      { id: 'old', label: 'Old shape', responseClassId: 'event_group_member' },
+      { id: 'not_going', label: 'Not going', responseClassId: 'non_event_group_member' }
+    ]);
   });
 
   it('asks for a time when a natural datetime answer only resolves a date', () => {
