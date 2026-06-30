@@ -96,11 +96,10 @@ const assistantProviderTestSchema = z.object({
 });
 
 const NAV_GROUPS = {
+  whatsapp: { id: 'whatsapp', label: 'WhatsApp', order: 20 },
+  bot: { id: 'bot', label: 'Bot', order: 30 },
   platformSettings: { id: 'platform-settings', label: 'Platform Settings', order: 20 },
-  botSettings: { id: 'bot-settings', label: 'Bot Settings', order: 30 },
-  policyGovernance: { id: 'policy-governance', label: 'Policy & Governance', order: 35 },
-  plugins: { id: 'plugins', label: 'Plugins', order: 40 },
-  operationsData: { id: 'operations-data', label: 'Operations & Data', order: 50 }
+  policyGovernance: { id: 'policy-governance', label: 'Policy & Governance', order: 35 }
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 function dockerLifecycleManifestActions(): OperatorConsoleActionDescriptor[] {
@@ -138,7 +137,7 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     platformSettingsModule(),
     containerRuntimeModule(),
     runtimePolicyModule(),
-    waAccountsBotProfilesModule(),
+    botAccountsProfilesModule(),
     groupsModule(),
     scopesModule(),
     accessPermissionsModule(),
@@ -216,7 +215,7 @@ function platformSettingsModule(): OperatorConsoleModule {
         apiPath: page.id === 'chat-archive' ? '/api/v1/chat/archive' : '/api/v1/operator-console/controls',
         renderer: page.renderer ?? 'platformSettings',
         order: page.order,
-        navGroup: NAV_GROUPS.platformSettings,
+        navGroup: page.id === 'chat-archive' ? NAV_GROUPS.whatsapp : NAV_GROUPS.platformSettings,
         ...(page.navParentId ? { navParentId: page.navParentId } : {}),
         mutation: 'none'
       }))
@@ -291,25 +290,52 @@ function containerRuntimeModule(): OperatorConsoleModule {
   };
 }
 
-function waAccountsBotProfilesModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'wa-accounts-bot-profiles',
-    title: 'Accounts & Profiles',
-    description: 'Manage WhatsApp bot accounts, account-owned sessions, reusable bot profiles, and account/profile runtime bindings.',
-    navOrder: 35,
-    apiPath: '/api/v1/profiles',
-    renderer: 'waAccountsBotProfiles',
-    navGroup: NAV_GROUPS.botSettings,
-    permissions: ['operator_console.read', 'bot.runtime.manage'],
-    actions: [
-      ...operatorConsoleActionsForDomain('container-runtime').filter((action) =>
-        action.id === 'compose.bot.start' ||
-        action.id === 'compose.bot.stop' ||
-        action.id === 'compose.bot.restart'
-      ),
-      ...operatorConsoleActionsForDomain('wa-accounts-bot-profiles')
-    ],
-    register(server, deps) {
+function botAccountsProfilesModule(): OperatorConsoleModule {
+  const actions = [
+    ...operatorConsoleActionsForDomain('container-runtime').filter((action) =>
+      action.id === 'compose.bot.start' ||
+      action.id === 'compose.bot.stop' ||
+      action.id === 'compose.bot.restart'
+    ),
+  ];
+  return {
+    manifest: {
+      id: 'bot-accounts-profiles',
+      title: 'Account/Profile Runtime Bindings',
+      description: 'Manage WhatsApp-owned bot accounts, bot-owned reusable profiles, and account/profile runtime bindings.',
+      navOrder: 35,
+      permissions: ['operator_console.read', 'bot.runtime.manage'],
+      actions,
+      pages: [
+        {
+          id: 'bot-accounts',
+          title: 'Bot Accounts',
+          navLabel: 'Bot Accounts',
+          description: 'Create and manage WhatsApp-owned bot accounts, account-owned sessions, linking state, and runtime bindings.',
+          path: '#bot-accounts',
+          apiPath: '/api/v1/profiles',
+          renderer: 'botAccountsProfiles',
+          order: 35,
+          navGroup: NAV_GROUPS.whatsapp,
+          mutation: 'durable',
+          permission: 'bot.runtime.manage'
+        },
+        {
+          id: 'bot-profiles',
+          title: 'Bot Profiles',
+          navLabel: 'Bot Profiles',
+          description: 'Create and manage reusable bot behavior/config profiles and profile bindings.',
+          path: '#bot-profiles',
+          apiPath: '/api/v1/profiles',
+          renderer: 'botAccountsProfiles',
+          order: 45,
+          navGroup: NAV_GROUPS.bot,
+          mutation: 'durable',
+          permission: 'bot.runtime.manage'
+        }
+      ]
+    },
+    registerRoutes(server, deps) {
       server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
       server.post('/api/v1/wa-accounts/link-sessions', async (request) => deps.whatsappLinks.linkNewAccount(request.body));
       server.get('/api/v1/wa-accounts/:accountId/link-session', async (request) => {
@@ -392,13 +418,13 @@ function waAccountsBotProfilesModule(): OperatorConsoleModule {
         const { envFile } = envFileParamsSchema.parse(request.params);
         return deps.profiles.runtimeBridgeStatus(decodeURIComponent(envFile));
       });
-      server.get('/api/v1/wa-accounts-bot-profiles/connection', async () => deps.profiles.whatsappConnectionStatus());
+      server.get('/api/v1/wa-accounts/connection', async () => deps.profiles.whatsappConnectionStatus());
       server.get('/api/v1/profiles/:envFile/wa-account-connection', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
         return deps.profiles.whatsappConnectionStatus(decodeURIComponent(envFile));
       });
     }
-  });
+  };
 }
 
 function runtimePolicyModule(): OperatorConsoleModule {
@@ -424,7 +450,7 @@ function accessPermissionsModule(): OperatorConsoleModule {
     navOrder: 80,
     apiPath: '/api/v1/permissions',
     renderer: 'permissions',
-    navGroup: NAV_GROUPS.botSettings,
+    navGroup: NAV_GROUPS.bot,
     permissions: ['operator_console.read', 'permission.inspect'],
     actions: [
       ...operatorConsoleActionsForDomain('permissions'),
@@ -449,7 +475,7 @@ function auditOpsModule(): OperatorConsoleModule {
     navOrder: 120,
     apiPath: '/api/v1/audit',
     renderer: 'auditOps',
-    navGroup: NAV_GROUPS.operationsData,
+    navGroup: NAV_GROUPS.bot,
     permissions: ['operator_console.read', 'audit.inspect', 'ops.inspect'],
     actions: [
       ...operatorConsoleActionsForDomain('audit'),
@@ -479,7 +505,7 @@ function commandParityModule(): OperatorConsoleModule {
     navOrder: 140,
     apiPath: '/api/v1/commands',
     renderer: 'commandParity',
-    navGroup: NAV_GROUPS.operationsData,
+    navGroup: NAV_GROUPS.bot,
     actions: [
       ...operatorConsoleActionsForDomain('owners'),
       ...operatorConsoleActionsForDomain('subowners'),
@@ -498,7 +524,7 @@ function advancedCatalogModule(): OperatorConsoleModule {
     description: 'Searchable raw control/action catalog, advanced JSON fallbacks, and internal classifications.',
     navOrder: 150,
     renderer: 'advancedCatalog',
-    navGroup: NAV_GROUPS.operationsData
+    navGroup: NAV_GROUPS.bot
   });
 }
 
@@ -579,6 +605,7 @@ function groupsModule(): OperatorConsoleModule {
     navOrder: 30,
     apiPath: '/api/v1/groups/tree',
     renderer: 'groups',
+    navGroup: NAV_GROUPS.whatsapp,
     actions: operatorConsoleActionsForDomain('groups'),
     register(server, deps) {
       server.get('/api/v1/groups/tree', async (request) => deps.operations.groupCommunityTree(request.query ?? {}));
@@ -681,6 +708,7 @@ function scopesModule(): OperatorConsoleModule {
         apiPath: '/api/v1/scopes',
         renderer: 'scopes',
         order: 40,
+        navGroup: NAV_GROUPS.bot,
         mutation: 'none'
       }]
     },
@@ -713,7 +741,7 @@ function pluginsModule(): OperatorConsoleModule {
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',
           order: 90,
-          navGroup: NAV_GROUPS.plugins,
+          navGroup: NAV_GROUPS.bot,
           mutation: 'durable',
           permission: 'plugin.inspect'
         }
@@ -778,99 +806,6 @@ function pluginsModule(): OperatorConsoleModule {
       });
     }
   };
-}
-
-function permissionsModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'permissions',
-    title: 'Permissions',
-    description: 'Roles, assignments, overrides, and access control inventory.',
-    navOrder: 60,
-    apiPath: '/api/v1/permissions',
-    renderer: 'permissions',
-    permissions: ['operator_console.read', 'permission.inspect'],
-    actions: operatorConsoleActionsForDomain('permissions'),
-    register(server, deps) {
-      server.get('/api/v1/permissions', async (request) => {
-        const query = request.query as { filter?: string | undefined };
-        return deps.operations.permissionsView(query.filter);
-      });
-    }
-  });
-}
-
-function auditModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'audit',
-    title: 'Audit',
-    description: 'Recent administrative and dangerous action audit trail.',
-    navOrder: 70,
-    apiPath: '/api/v1/audit',
-    renderer: 'audit',
-    permissions: ['operator_console.read', 'audit.inspect'],
-    actions: operatorConsoleActionsForDomain('audit'),
-    register(server, deps) {
-      server.get('/api/v1/audit', async (request) => {
-        const query = request.query as { action?: string | undefined; limit?: string | undefined };
-        return deps.operations.auditRecent({ action: query.action, limit: parseOptionalInt(query.limit) });
-      });
-    }
-  });
-}
-
-function outboxModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'outbox',
-    title: 'Outbox',
-    description: 'Queued, sent, retrying, and failed outbound messages.',
-    navOrder: 80,
-    apiPath: '/api/v1/outbox',
-    renderer: 'outbox',
-    permissions: ['operator_console.read', 'ops.inspect'],
-    actions: operatorConsoleActionsForDomain('outbox'),
-    register(server, deps) {
-      server.get('/api/v1/outbox', async (request) => {
-        const query = request.query as { status?: string | undefined; limit?: string | undefined };
-        return deps.operations.outbox({
-          status: parseOutboxStatus(query.status),
-          limit: parseOptionalInt(query.limit)
-        });
-      });
-    }
-  });
-}
-
-function settingsModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'settings',
-    title: 'Runtime Policy',
-    description: 'Backend alias for DB-backed runtime policy and bot settings.',
-    navOrder: 90,
-    apiPath: '/api/v1/settings',
-    renderer: 'settings',
-    register(server, deps) {
-      server.get('/api/v1/settings', async () => deps.operations.botSettings());
-    }
-  });
-}
-
-function commandsModule(): OperatorConsoleModule {
-  return dataModule({
-    id: 'commands',
-    title: 'Command Parity',
-    description: 'Backend alias for command parity metadata generated from the bot router.',
-    navOrder: 110,
-    apiPath: '/api/v1/commands',
-    renderer: 'commands',
-    actions: [
-      ...operatorConsoleActionsForDomain('owners'),
-      ...operatorConsoleActionsForDomain('subowners'),
-      ...operatorConsoleActionsForDomain('accounts')
-    ],
-    register(server, deps) {
-      server.get('/api/v1/commands', async () => deps.operations.commandInventory());
-    }
-  });
 }
 
 function catalogPageModule(input: {

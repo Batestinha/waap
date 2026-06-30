@@ -93,7 +93,8 @@ describe('operator console', () => {
       'database-settings',
       'container-runtime',
       'groups',
-      'wa-accounts-bot-profiles',
+      'bot-accounts',
+      'bot-profiles',
       'scopes',
       'runtime-policy',
       'access-permissions',
@@ -107,7 +108,7 @@ describe('operator console', () => {
       title: 'WABS',
       description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
       apiPath: '/api/v1/plugin-store',
-      navGroup: { label: 'Plugins' }
+      navGroup: { label: 'Bot' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('plugin-management');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-console-settings')).toMatchObject({
@@ -125,12 +126,16 @@ describe('operator console', () => {
       'Operator Console Settings',
       'Remote Access',
       'Language',
-      'Chat Archive',
       'Secret Resolution',
       'App Bootstrap',
       'Database Settings',
       'Container Runtime'
     ]);
+    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'WhatsApp').map((page) => page.title)).toEqual(expect.arrayContaining([
+      'Bot Accounts',
+      'Groups & Communities',
+      'Chat Archive'
+    ]));
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'compose.bot.start', runtime: 'docker-compose' }),
       expect.objectContaining({ id: 'compose.bot.stop', runtime: 'docker-compose' }),
@@ -139,18 +144,24 @@ describe('operator console', () => {
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'chatArchive.replay' })
     ]));
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'wa-accounts-bot-profiles')).toMatchObject({
-      title: 'Accounts & Profiles',
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'bot-accounts')).toMatchObject({
+      title: 'Bot Accounts',
       apiPath: '/api/v1/profiles',
-      renderer: 'waAccountsBotProfiles',
-      navGroup: { label: 'Bot Settings' }
+      renderer: 'botAccountsProfiles',
+      navGroup: { label: 'WhatsApp' }
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'bot-profiles')).toMatchObject({
+      title: 'Bot Profiles',
+      apiPath: '/api/v1/profiles',
+      renderer: 'botAccountsProfiles',
+      navGroup: { label: 'Bot' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'groups')).toMatchObject({
       title: 'Groups & Communities',
       apiPath: '/api/v1/groups/tree',
       renderer: 'groups'
     });
-    expect(manifest.modules.find((module) => module.id === 'wa-accounts-bot-profiles')?.actions).not.toEqual(expect.arrayContaining([
+    expect(manifest.modules.find((module) => module.id === 'bot-accounts-profiles')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
       expect.objectContaining({ id: 'whatsapp.session.unpair' })
     ]));
@@ -226,7 +237,7 @@ describe('operator console', () => {
     expect(response.json()).toMatchObject({
       product: { name: 'WA Bot Operator Console' },
       modules: expect.arrayContaining([
-        expect.objectContaining({ id: 'wa-accounts-bot-profiles' })
+        expect.objectContaining({ id: 'bot-accounts-profiles' })
       ])
     });
     expect(response.json().modules.map((module: { id: string }) => module.id)).toEqual(expect.arrayContaining([
@@ -383,7 +394,7 @@ describe('operator console', () => {
 
     const headers = await authenticatedHeaders(server);
     const [response, instanceResponse] = await Promise.all([
-      server.inject({ method: 'GET', url: '/api/v1/wa-accounts-bot-profiles/connection', headers }),
+      server.inject({ method: 'GET', url: '/api/v1/wa-accounts/connection', headers }),
       server.inject({ method: 'GET', url: '/api/v1/profiles/.env.bot-a/wa-account-connection', headers })
     ]);
     await server.close();
@@ -469,7 +480,7 @@ describe('operator console', () => {
     const [js, css, routeFallback] = await Promise.all([
       server.inject({ method: 'GET', url: jsAsset ?? '/missing.js' }),
       server.inject({ method: 'GET', url: cssAsset ?? '/missing.css' }),
-      server.inject({ method: 'GET', url: '/plugin-management' })
+      server.inject({ method: 'GET', url: '/bot/plugins/wabs' })
     ]);
     await server.close();
 
@@ -1038,7 +1049,7 @@ describe('operator console', () => {
     expect(app).toContain('BrowserRouter');
     expect(app).toContain('routeForPage(page)');
     expect(app).toContain('pageIdForPath(location.pathname');
-    expect(app).toContain('hashPageId()');
+    expect(app).not.toContain('hashPageId()');
     expect(app).not.toContain('location.hash = id;');
     expect(app).not.toContain('currentHashPage()');
   });
@@ -1083,7 +1094,7 @@ describe('operator console', () => {
     expect(app).toContain('function PluginSideloadPage');
     expect(app).toContain('/api/v1/plugins/sideload');
     expect(app).toContain('Install source');
-    expect(app).toContain('/plugins/catalog');
+    expect(app).toContain('/bot/plugins/wabs');
     expect(app).not.toContain('Downloaded Plugins');
     expect(app).not.toContain('plugin-settings');
     expect(app).toContain('/api/v1/plugins/install');
@@ -1153,21 +1164,44 @@ describe('operator console', () => {
     const css = operatorClientStyles();
 
     expect(app).toContain('Plugin Sideload');
-    expect(app).toContain('/developer/plugin-sideload');
+    expect(app).toContain('/bot/plugins/sideload');
     expect(app).toContain('Action Runner');
-    expect(app).toContain('/developer/actions');
+    expect(app).toContain('/bot/developer/actions');
     expect(app).not.toContain("props.mode === 'pluginCatalog' ? <ActionRunner");
     expect(css).toContain('.login-card');
+  });
+
+  it('uses the split WhatsApp/Bot navigation and omits page-title remote badges', () => {
+    const layout = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/OperatorLayout.tsx'), 'utf8');
+    const topContextBar = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/TopContextBar.tsx'), 'utf8');
+    const paths = readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/paths.ts'), 'utf8');
+
+    expect(layout).toContain("label: 'WhatsApp'");
+    expect(layout).toContain("pageItem('bot-accounts')");
+    expect(layout).toContain("pageItem('groups')");
+    expect(layout).toContain("pageItem('chat-archive')");
+    expect(layout).toContain("label: 'Bot'");
+    expect(layout).toContain("pageItem('bot-profiles')");
+    expect(layout).toContain("pageItem('scopes')");
+    expect(layout).toContain("pageItem('access-permissions', 'Access and Permissions')");
+    expect(layout).toContain("label: 'Developer Tools'");
+    expect(layout).toContain('operator-mobile-nav');
+    expect(paths).toContain("'bot-accounts': '/whatsapp/accounts'");
+    expect(paths).toContain("'bot-profiles': '/bot/profiles'");
+    expect(paths).toContain("'plugin-sideload': '/bot/plugins/sideload'");
+    expect(topContextBar).not.toContain('<Tag');
+    expect(topContextBar).not.toContain('props.manifest.remote.mode');
   });
 
   it('renders expanded scope dump data in the operator-console scopes page', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain('function GroupsPage');
     expect(app).toContain('function ScopesPage');
     expect(app).toContain("/api/v1/groups/tree");
-    expect(app).toContain('Groups & Communities');
+    expect(modules).toContain('Groups & Communities');
     expect(app).toContain("/api/v1/scopes");
     expect(app).toContain("/api/v1/scopes/tree");
     expect(app).toContain('function GroupsPage');
@@ -1256,8 +1290,9 @@ describe('operator console', () => {
     expect(app).toContain('function QuickActions');
     expect(app).toContain("case 'commandParity'");
     expect(app).toContain('runtime-policy');
-    expect(app).toContain("case 'audit'");
-    expect(app).toContain("case 'outbox'");
+    expect(app).toContain("case 'auditOps'");
+    expect(app).not.toContain("case 'audit'");
+    expect(app).not.toContain("case 'outbox'");
     expect(app).toContain('function ObservabilityPage');
     expect(app).toContain("runOperatorAction('outbox.show'");
     expect(app).toContain("runOperatorAction('outbox.retry'");

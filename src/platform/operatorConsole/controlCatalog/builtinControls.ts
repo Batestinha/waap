@@ -62,7 +62,7 @@ function botProfile(input: {
     label: input.label ?? input.key,
     description: input.description,
     plane: 'db-bot-profile-config',
-    domain: input.domain ?? 'wa-accounts-bot-profiles',
+    domain: input.domain ?? 'bot-accounts-profiles',
     section: input.section ?? 'Bot Accounts',
     order: input.order,
     storage: { kind: 'bot-profile-config', key: input.key },

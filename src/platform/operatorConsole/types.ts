@@ -267,6 +267,7 @@ export interface OperatorConsoleOverview {
   };
   plugins: {
     installed: number;
+    installationRows?: number | undefined;
     enabledInstances: number;
     trust: Partial<Record<PluginTrustLevel, number>>;
   };
@@ -383,31 +384,15 @@ export type OperatorConsolePageRenderer =
   | 'overview'
   | 'database'
   | 'platformSettings'
-  | 'profiles'
-  | 'waAccountsBotProfiles'
-  | 'remoteAccess'
-  | 'tailscaleAccess'
+  | 'botAccountsProfiles'
   | 'containerRuntime'
-  | 'bootstrapRecovery'
-  | 'runtimeBridge'
-  | 'whatsappConnection'
   | 'runtimePolicy'
   | 'groups'
   | 'scopes'
-  | 'plugins'
   | 'pluginCatalog'
-  | 'pluginManagement'
-  | 'pluginSettings'
-  | 'officialPluginSettings'
   | 'permissions'
   | 'auditOps'
-  | 'audit'
-  | 'outbox'
-  | 'settings'
   | 'language'
-  | 'commands'
-  | 'chat'
   | 'commandParity'
   | 'chatArchive'
-  | 'advancedCatalog'
-  | 'catalog';
+  | 'advancedCatalog';

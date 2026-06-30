@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Space, Tag, Typography } from 'antd';
+import { Space, Typography } from 'antd';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor } from '../types';
 
 export function TopContextBar(props: {
@@ -11,10 +11,9 @@ export function TopContextBar(props: {
   return (
     <Space direction="vertical" size={0} className="top-context">
       <Space size="small" wrap>
-        <Typography.Title level={4}>{page?.title ?? 'Operator Console'}</Typography.Title>
-        <Tag color={props.manifest.remote.mode === 'private' ? 'purple' : 'blue'}>{props.manifest.remote.mode}</Tag>
+        <Typography.Title level={4} className="top-context-title">{page?.title ?? 'Operator Console'}</Typography.Title>
       </Space>
-      <Typography.Text type="secondary">{page?.description ?? props.manifest.product.version}</Typography.Text>
+      <Typography.Text type="secondary" className="top-context-description">{page?.description ?? props.manifest.product.version}</Typography.Text>
     </Space>
   );
 }

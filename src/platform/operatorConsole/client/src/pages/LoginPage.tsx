@@ -50,7 +50,7 @@ export function LoginPage(props: {
               <Typography.Text type="secondary">Host/runtime administrator access</Typography.Text>
             </div>
           </Space>
-          <Form layout="vertical" onFinish={() => void submitToken(token)}>
+          <Form layout="vertical" className="login-form" onFinish={() => void submitToken(token)}>
             <Form.Item label="Operator token" required>
               <Input.Password
                 autoFocus

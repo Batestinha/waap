@@ -26,6 +26,11 @@ select {
   border-right: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.operator-sider .ant-layout-sider-children {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
 .operator-brand {
   display: flex;
   align-items: center;
@@ -59,6 +64,38 @@ select {
 
 .operator-header .ant-typography {
   margin: 0;
+}
+
+.operator-header-main,
+.operator-header-actions,
+.top-context,
+.top-context-title,
+.top-context-description {
+  min-width: 0;
+}
+
+.operator-header-main {
+  flex: 1 1 auto;
+  max-width: calc(100% - 88px);
+}
+
+.operator-header-actions {
+  flex: 0 0 auto;
+}
+
+.top-context-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top-context-description {
+  display: block;
+  max-width: min(920px, 72vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .operator-content {
@@ -350,6 +387,15 @@ select {
   width: min(460px, 100%);
 }
 
+.login-form {
+  display: grid;
+  gap: 14px;
+}
+
+.login-form .ant-btn {
+  justify-self: start;
+}
+
 .tag-list {
   display: inline-flex;
   flex-wrap: wrap;
@@ -376,6 +422,25 @@ select {
 .ant-drawer-content,
 .ant-modal-content {
   box-shadow: none;
+}
+
+.ant-card-head {
+  min-width: 0;
+}
+
+.ant-card-head-wrapper {
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ant-card-head-title,
+.ant-card-extra {
+  min-width: 0;
+}
+
+.ant-card-extra {
+  white-space: normal;
 }
 
 .ant-table-wrapper .ant-table {
@@ -489,6 +554,16 @@ select {
   .ant-drawer-body,
   .ant-modal-content,
   .ant-modal-header,
+  .ant-dropdown,
+  .ant-dropdown-menu,
+  .ant-select-dropdown,
+  .ant-picker-dropdown,
+  .ant-picker-panel-container,
+  .ant-popover-inner,
+  .ant-tooltip-inner,
+  .ant-notification-notice,
+  .ant-message-notice-content,
+  .ant-tabs-nav,
   .ant-table,
   .ant-table-container,
   .ant-table-thead > tr > th,
@@ -511,7 +586,8 @@ select {
   }
 
   .operator-header,
-  .operator-header > .ant-space {
+  .operator-header-main,
+  .operator-header-actions {
     min-width: 0;
   }
 
@@ -519,8 +595,77 @@ select {
     flex-wrap: wrap;
   }
 
+  .operator-header-main {
+    align-items: flex-start;
+    flex: 1 1 calc(100% - 88px);
+    max-width: calc(100vw - 92px);
+  }
+
+  .operator-header-actions {
+    margin-left: auto;
+  }
+
   .operator-header .top-context {
-    max-width: calc(100vw - 112px);
+    max-width: calc(100vw - 128px);
+  }
+
+  .top-context-title {
+    max-width: calc(100vw - 172px);
+    font-size: 17px !important;
+    line-height: 1.25 !important;
+  }
+
+  .top-context-description {
+    max-width: calc(100vw - 128px);
+    font-size: 12px;
+  }
+
+  .operator-mobile-nav .ant-drawer-content,
+  .operator-mobile-nav .ant-drawer-body,
+  .operator-mobile-nav .ant-menu,
+  .operator-mobile-nav .ant-menu-sub {
+    background: #000 !important;
+  }
+
+  .operator-mobile-nav .operator-brand {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .ant-card-head-wrapper,
+  .community-card .ant-card-head-wrapper {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .ant-card-extra,
+  .community-card .ant-card-extra {
+    margin-inline-start: 0;
+    width: 100%;
+  }
+
+  .ant-card-extra .ant-space {
+    width: 100%;
+  }
+
+  .ant-card-extra .ant-btn {
+    white-space: normal;
+  }
+
+  .ant-tabs-nav {
+    max-width: 100%;
+  }
+
+  .ant-tabs-tab {
+    padding-inline: 8px;
+  }
+
+  .ant-select-dropdown {
+    max-width: calc(100vw - 24px);
+  }
+
+  .ant-select-selection-overflow {
+    max-height: 35vh;
+    overflow-y: auto;
   }
 
   .ant-drawer-content-wrapper {

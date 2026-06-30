@@ -26,7 +26,11 @@ export function HomePage(props: RoutedPageProps): ReactElement {
                 <Card><Statistic title="Groups" value={numberValue(groups.total)} /></Card>
               </Col>
               <Col xs={24} sm={12} lg={6}>
-                <Card><Statistic title="Plugins" value={numberValue(plugins.installed)} suffix={`${numberValue(plugins.enabledInstances)} enabled`} /></Card>
+                <MetricCard
+                  title="Installed Plugins"
+                  value={numberValue(plugins.installed)}
+                  detail={`${numberValue(plugins.enabledInstances)} enabled scope instances, ${numberValue(plugins.installationRows ?? plugins.installed)} install rows`}
+                />
               </Col>
               <Col xs={24} sm={12} lg={6}>
                 <Card><Statistic title="Recent Audit" value={numberValue(data.recentAuditCount)} /></Card>

@@ -34,6 +34,7 @@ interface BotAccountGroup {
 export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const { message, modal } = App.useApp();
   const state = usePageData<LauncherState>('/api/v1/profiles', props.refreshKey, props.onAuthLost);
+  const mode = props.page.id === 'bot-profiles' ? 'profiles' : 'accounts';
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [accountDrawerTab, setAccountDrawerTab] = useState('overview');
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
@@ -65,46 +66,64 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
         return (
           <>
             <Space direction="vertical" size="large" className="full-width">
-              <Card title="Bot Accounts" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateAccountOpen(true)}>Link New WhatsApp Account</Button>}>
-                <ResourceList
-                  rows={accounts}
-                  preferredColumns={['botAccountDisplayName', 'botAccountId', 'boundWid', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
-                  hiddenColumns={['id', 'profiles']}
-                  onInspect={(row) => {
-                    setSelectedAccountId(stringValue(asRecord(row).botAccountId));
-                    setAccountDrawerTab('overview');
-                  }}
-                  actions={(row) => <StatusTag value={Number(asRecord(row).runningProfiles ?? 0) > 0 ? 'running' : 'stopped'} />}
-                />
-              </Card>
-              <Card title="Reusable Bot Profiles" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateProfileTemplateOpen(true)}>New profile</Button>}>
-                <ResourceList
-                  rows={data.profileTemplates ?? []}
-                  preferredColumns={['botProfileDisplayName', 'botProfileId', 'bindingCount']}
-                  actions={(row) => {
-                    const record = asRecord(row);
-                    const profile: BotProfileTemplateSummary = {
-                      botProfileId: stringValue(record.botProfileId),
-                      botProfileDisplayName: record.botProfileDisplayName === null || record.botProfileDisplayName === undefined
-                        ? null
-                        : String(record.botProfileDisplayName),
-                      bindingCount: Number(record.bindingCount ?? 0)
-                    };
-                    return (
-                      <Tooltip title="Unbind accounts and delete reusable profile">
-                        <Button
-                          danger
-                          type="text"
-                          size="small"
-                          icon={<Trash2 size={15} />}
-                          aria-label="Unbind and delete reusable profile"
-                          onClick={() => deleteProfileTemplate(profile)}
-                        />
-                      </Tooltip>
-                    );
-                  }}
-                />
-              </Card>
+              {mode === 'accounts' ? (
+                <Card title="Bot Accounts" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateAccountOpen(true)}>Link New WhatsApp Account</Button>}>
+                  <ResourceList
+                    rows={accounts}
+                    preferredColumns={['botAccountDisplayName', 'botAccountId', 'boundWid', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
+                    hiddenColumns={['id', 'profiles']}
+                    onInspect={(row) => {
+                      setSelectedAccountId(stringValue(asRecord(row).botAccountId));
+                      setAccountDrawerTab('overview');
+                    }}
+                    actions={(row) => <StatusTag value={Number(asRecord(row).runningProfiles ?? 0) > 0 ? 'running' : 'stopped'} />}
+                  />
+                </Card>
+              ) : null}
+              {mode === 'profiles' ? (
+                <>
+                  <Card title="Reusable Bot Profiles" extra={<Button icon={<Plus size={15} />} onClick={() => setCreateProfileTemplateOpen(true)}>New profile</Button>}>
+                    <ResourceList
+                      rows={data.profileTemplates ?? []}
+                      preferredColumns={['botProfileDisplayName', 'botProfileId', 'bindingCount']}
+                      actions={(row) => {
+                        const record = asRecord(row);
+                        const profile: BotProfileTemplateSummary = {
+                          botProfileId: stringValue(record.botProfileId),
+                          botProfileDisplayName: record.botProfileDisplayName === null || record.botProfileDisplayName === undefined
+                            ? null
+                            : String(record.botProfileDisplayName),
+                          bindingCount: Number(record.bindingCount ?? 0)
+                        };
+                        return (
+                          <Tooltip title="Unbind accounts and delete reusable profile">
+                            <Button
+                              danger
+                              type="text"
+                              size="small"
+                              icon={<Trash2 size={15} />}
+                              aria-label="Unbind and delete reusable profile"
+                              onClick={() => deleteProfileTemplate(profile)}
+                            />
+                          </Tooltip>
+                        );
+                      }}
+                    />
+                  </Card>
+                  <Card title="Profile Bindings">
+                    <ResourceList
+                      rows={data.profiles}
+                      preferredColumns={['botProfileDisplayName', 'botProfileId', 'botAccountDisplayName', 'botAccountId', 'botBindingDisplayName', 'appPort']}
+                      hiddenColumns={['logs', 'settings', 'whatsappSession', 'runtimeStatus', 'runtimeStatusError']}
+                      onInspect={(row) => {
+                        setSelectedAccountId(stringValue(asRecord(row).botAccountId));
+                        setAccountDrawerTab('profiles');
+                      }}
+                      actions={(row) => <StatusTag value={asRecord(row).bot && asRecord(asRecord(row).bot).running ? 'running' : 'stopped'} />}
+                    />
+                  </Card>
+                </>
+              ) : null}
               <Card title="Launcher Logs">
                 <pre className="log-block">{data.launcher.logs || 'No launcher logs.'}</pre>
               </Card>

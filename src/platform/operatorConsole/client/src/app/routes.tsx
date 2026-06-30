@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { Result } from 'antd';
 import { useLocation } from 'react-router-dom';
 import type { OperatorConsoleActionDescriptor, OperatorConsoleManifest, OperatorConsolePageDescriptor } from '../types';
-import { pageIdForPath } from './paths';
+import { pageIdForPath, routeForPage } from './paths';
 import { HomePage } from '../pages/home/HomePage';
 import { ResourcePage } from '../pages/runtime/ResourcePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
@@ -51,10 +51,10 @@ export function PageRouter(props: {
     onAuthLost: props.onAuthLost
   };
 
-  if (location.pathname === '/developer/actions') {
+  if (location.pathname === routeForPage('developer-actions')) {
     return <DeveloperToolsPage {...routedProps} mode="actions" />;
   }
-  if (location.pathname === '/developer/plugin-sideload') {
+  if (location.pathname === routeForPage('plugin-sideload')) {
     return <PluginSideloadPage {...routedProps} />;
   }
   if (page.id === 'platform-remote-access') {
@@ -71,7 +71,7 @@ export function PageRouter(props: {
       return <ControlsPage {...routedProps} />;
     case 'containerRuntime':
       return <ContainerRuntimePage {...routedProps} />;
-    case 'waAccountsBotProfiles':
+    case 'botAccountsProfiles':
       return <ProfilesPage {...routedProps} />;
     case 'groups':
       return <GroupsPage {...routedProps} />;
@@ -79,22 +79,16 @@ export function PageRouter(props: {
       return <ScopesPage {...routedProps} />;
     case 'pluginCatalog':
       return <PluginsPage {...routedProps} mode="catalog" />;
-    case 'pluginManagement':
-    case 'plugins':
-      return <PluginsPage {...routedProps} mode="installed" />;
     case 'chatArchive':
       return <ArchivePage {...routedProps} />;
     case 'permissions':
       return <AccessPage {...routedProps} />;
     case 'auditOps':
-    case 'audit':
-    case 'outbox':
       return <ObservabilityPage {...routedProps} />;
     case 'advancedCatalog':
-    case 'catalog':
+      return <DeveloperToolsPage {...routedProps} mode="catalog" />;
     case 'commandParity':
-    case 'commands':
-      return <DeveloperToolsPage {...routedProps} mode={page.renderer === 'commandParity' || page.renderer === 'commands' ? 'commands' : 'catalog'} />;
+      return <DeveloperToolsPage {...routedProps} mode="commands" />;
     default:
       return <ResourcePage {...routedProps} />;
   }

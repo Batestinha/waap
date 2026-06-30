@@ -13,21 +13,19 @@ import { operatorNotificationProvider } from '../api/notificationProvider';
 import { OperatorLayout } from '../layout/OperatorLayout';
 import { LoginPage } from '../pages/LoginPage';
 import { resourcesFromManifest } from './resources';
-import { hashPageId, pageIdForPath, routeForPage } from './paths';
+import { pageIdForPath, routeForPage } from './paths';
 import { PageRouter } from './routes';
 
 const PAGE_REFRESH_INTERVALS_MS: Record<string, number> = {
   overview: 15000,
   database: 30000,
-  'wa-accounts-bot-profiles': 5000,
+  'bot-accounts': 5000,
+  'bot-profiles': 5000,
   groups: 15000,
   scopes: 15000,
   'access-permissions': 20000,
-  permissions: 20000,
   'chat-archive': 15000,
-  'audit-ops': 20000,
-  audit: 20000,
-  outbox: 20000
+  'audit-ops': 20000
 };
 
 export function App(): ReactElement {
@@ -96,16 +94,6 @@ function OperatorConsoleApp(): ReactElement {
   const activePageId = pageIdForPath(location.pathname, pages) || 'overview';
 
   useEffect(() => {
-    const legacyPageId = hashPageId();
-    if (legacyPageId && pages.length) {
-      const page = pageForId(pages, legacyPageId);
-      if (page) {
-        navigate(routeForPage(page), { replace: true });
-      }
-    }
-  }, [navigate, pages]);
-
-  useEffect(() => {
     const interval = PAGE_REFRESH_INTERVALS_MS[activePageId];
     if (!interval || authenticated !== true) {
       return;
@@ -163,10 +151,6 @@ function allPages(manifest: OperatorConsoleManifest | null): OperatorConsolePage
   return (manifest?.modules ?? [])
     .flatMap((module) => module.pages.map((page) => ({ ...page })))
     .sort((left, right) => left.order - right.order || left.title.localeCompare(right.title));
-}
-
-function pageForId(pages: OperatorConsolePageDescriptor[], id: string): OperatorConsolePageDescriptor | null {
-  return pages.find((page) => page.id === id) ?? null;
 }
 
 function safeNextPath(value: string | null): string {

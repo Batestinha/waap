@@ -12,6 +12,7 @@ import {
   PermissionEffect,
   PluginInstallationStatus,
   ScopeKind,
+  type PluginTrustLevel,
   type PrismaClient
 } from '@prisma/client';
 import { z } from 'zod';
@@ -490,15 +491,15 @@ export class OperatorConsoleOperationsService {
       auditCount
     ] = await Promise.all([
       this.db.groupRegistry.findMany({
-        where: { botBindingId: this.config.BOT_BINDING_ID },
         select: { enrollmentStatus: true, managementMode: true }
       }),
       this.db.pluginInstance.count({
-        where: { enabled: true, scope: { botProfileId: this.config.BOT_PROFILE_ID } }
+        where: { enabled: true }
       }),
       this.db.pluginInstallation.findMany({
         where: { status: PluginInstallationStatus.INSTALLED },
-        select: { trustLevel: true }
+        select: { pluginId: true, trustLevel: true, installedAt: true },
+        orderBy: { installedAt: 'desc' }
       }),
       this.db.outboxMessage.groupBy({
         by: ['status'],
@@ -512,6 +513,8 @@ export class OperatorConsoleOperationsService {
         }
       })
     ]);
+
+    const installedPlugins = uniqueInstalledPlugins(pluginInstallations);
 
     return {
       generatedAt: new Date().toISOString(),
@@ -527,9 +530,10 @@ export class OperatorConsoleOperationsService {
         byManagementMode: enumCounts(ManagementMode, groups.map((group) => group.managementMode))
       },
       plugins: {
-        installed: pluginInstallations.length,
+        installed: installedPlugins.length,
+        installationRows: pluginInstallations.length,
         enabledInstances: enabledPluginInstances,
-        trust: pluginInstallations.reduce<Record<string, number>>((counts, installation) => {
+        trust: installedPlugins.reduce<Record<string, number>>((counts, installation) => {
           counts[installation.trustLevel] = (counts[installation.trustLevel] ?? 0) + 1;
           return counts;
         }, {})
@@ -1951,6 +1955,7 @@ function emptyOverview(database: OperatorConsoleDatabaseStatus): OperatorConsole
     },
     plugins: {
       installed: 0,
+      installationRows: 0,
       enabledInstances: 0,
       trust: {}
     },
@@ -1967,6 +1972,16 @@ function enumCounts<T extends string>(values: Record<string, T>, entries: T[]): 
     counts[entry] = (counts[entry] ?? 0) + 1;
   }
   return counts;
+}
+
+function uniqueInstalledPlugins<T extends { pluginId: string; trustLevel: PluginTrustLevel }>(installations: T[]): T[] {
+  const byPluginId = new Map<string, T>();
+  for (const installation of installations) {
+    if (!byPluginId.has(installation.pluginId)) {
+      byPluginId.set(installation.pluginId, installation);
+    }
+  }
+  return [...byPluginId.values()];
 }
 
 function boundedLimit(value: number | undefined, fallback: number, max: number): number {

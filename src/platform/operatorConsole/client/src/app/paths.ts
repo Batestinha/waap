@@ -10,26 +10,19 @@ const EXPLICIT_PAGE_PATHS: Record<string, string> = {
   'secret-resolution': '/runtime/secrets',
   'database-settings': '/runtime/database-settings',
   'platform-language': '/runtime/language',
-  'wa-accounts-bot-profiles': '/accounts/profiles',
-  groups: '/groups',
-  scopes: '/groups/scopes',
-  'access-permissions': '/access',
-  permissions: '/access',
-  'plugin-catalog': '/plugins/catalog',
-  'plugin-management': '/plugins/installed',
-  plugins: '/plugins/installed',
-  'chat-archive': '/archive',
+  'bot-accounts': '/whatsapp/accounts',
+  'bot-profiles': '/bot/profiles',
+  groups: '/whatsapp/groups',
+  scopes: '/bot/scopes',
+  'access-permissions': '/bot/access',
+  'plugin-catalog': '/bot/plugins/wabs',
+  'chat-archive': '/whatsapp/archive',
   'runtime-policy': '/runtime/policy',
-  settings: '/runtime/policy',
-  'audit-ops': '/observability',
-  audit: '/observability/audit',
-  outbox: '/observability/outbox',
-  'command-parity': '/developer/command-parity',
-  commands: '/developer/command-parity',
-  'advanced-catalog': '/developer/catalog',
-  catalog: '/developer/catalog',
-  'developer-actions': '/developer/actions',
-  'plugin-sideload': '/developer/plugin-sideload'
+  'audit-ops': '/bot/developer/audit-ops',
+  'command-parity': '/bot/developer/command-parity',
+  'advanced-catalog': '/bot/developer/catalog',
+  'developer-actions': '/bot/developer/actions',
+  'plugin-sideload': '/bot/plugins/sideload'
 };
 
 export function routeForPage(page: OperatorConsolePageDescriptor | string): string {
@@ -51,8 +44,4 @@ export function pageIdForPath(pathname: string, pages: OperatorConsolePageDescri
   }
   const explicit = Object.entries(EXPLICIT_PAGE_PATHS).find(([, path]) => path === normalized);
   return explicit?.[0] ?? '';
-}
-
-export function hashPageId(): string {
-  return window.location.hash.replace(/^#/, '').trim();
 }
