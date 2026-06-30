@@ -126,6 +126,53 @@ select {
   gap: 16px;
 }
 
+.operator-workbench {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.6fr);
+  align-items: start;
+  gap: 16px;
+  width: 100%;
+}
+
+.operator-workbench-rail,
+.operator-workbench-main,
+.entity-rail,
+.entity-workspace {
+  min-width: 0;
+}
+
+.operator-workbench-rail,
+.entity-workspace {
+  display: grid;
+  gap: 16px;
+}
+
+.entity-workspace {
+  align-content: start;
+}
+
+.entity-workspace-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.entity-workspace-title {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.entity-workspace-header .ant-typography {
+  margin: 0;
+}
+
+.entity-workspace-actions {
+  flex: 0 0 auto;
+}
+
 .account-picker-list {
   display: grid;
   gap: 8px;
@@ -697,6 +744,15 @@ select {
 
   .resource-list {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .operator-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .entity-workspace-header {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .resource-list-fields {
