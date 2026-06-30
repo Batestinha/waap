@@ -191,6 +191,104 @@ select {
   overflow-wrap: anywhere;
 }
 
+.events-profile-builder,
+.events-row-section,
+.events-row-list,
+.events-template-builder,
+.events-field {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.events-row-section {
+  padding-top: 4px;
+}
+
+.events-row-section-head,
+.events-template-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.events-row-section-head .ant-typography,
+.events-template-head .ant-typography {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.events-field span {
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.events-row-card {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.events-row-grid {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.8fr) minmax(180px, 1.2fr) minmax(150px, 0.9fr) auto auto;
+  align-items: end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.events-template-builder {
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.events-template-builder:focus-within {
+  border-color: rgba(64, 128, 255, 0.48);
+}
+
+.events-token-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.events-token-button.ant-btn {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  height: auto;
+  min-height: 34px;
+  padding: 5px 8px;
+  cursor: grab;
+  text-align: left;
+}
+
+.events-token-button span,
+.events-token-button small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.events-token-button small {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
 .splash,
 .login-screen {
   display: grid;
@@ -261,5 +359,15 @@ select {
     align-items: flex-start;
     gap: 8px;
     padding: 10px 12px;
+  }
+
+  .events-row-section-head,
+  .events-template-head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .events-row-grid {
+    grid-template-columns: 1fr;
   }
 }

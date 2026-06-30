@@ -1082,6 +1082,15 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/operator-console/controls?scopeId=');
     expect(app).toContain('SchemaForm');
     expect(app).toContain('No UI controls are registered for this plugin scope.');
+    expect(app).toContain('function EventsQuestionBuilder');
+    expect(app).toContain('function EventsTemplateBuilder');
+    expect(app).toContain('data-events-template-builder');
+    expect(app).toContain('EVENTS_TEMPLATE_TOKEN_MIME');
+    expect(app).toContain('Response Classes');
+    expect(app).toContain('Poll Options');
+    expect(app).not.toContain('questionsJson');
+    expect(app).not.toContain('responseClassesJson');
+    expect(app).not.toContain('optionsJson');
     expect(app).not.toContain('<DataTable rows={installations}');
     expect(app).not.toContain('function PluginManagementRowActions');
     expect(app).not.toContain('Raw Scope Config');
@@ -1089,6 +1098,8 @@ describe('operator console', () => {
     expect(app).not.toContain('Enabled Instances');
     expect(css).toContain('.operator-sider');
     expect(css).toContain('.json-panel');
+    expect(css).toContain('.events-token-palette');
+    expect(css).toContain('.events-row-grid');
   });
 
   it('renders normal operator arrays as responsive lists instead of tables', () => {
