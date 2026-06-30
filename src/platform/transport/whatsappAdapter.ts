@@ -236,20 +236,20 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
-  async requestPairingCode(): Promise<void> {
+  async requestPairingCode(phoneNumberInput?: string, showNotification?: boolean, intervalMs?: number): Promise<void> {
     if (this.pairingCodeRequest) {
       return this.pairingCodeRequest;
     }
 
-    const phoneNumber = normalizePairingPhoneNumber(this.config.WA_PAIRING_PHONE_NUMBER);
+    const phoneNumber = normalizePairingPhoneNumber(phoneNumberInput ?? this.config.WA_PAIRING_PHONE_NUMBER);
     if (!phoneNumber) {
       await this.reportPairingCodeRequestFailure(
-        new Error('WA_PAIRING_PHONE_NUMBER is required before requesting a WhatsApp pairing code.')
+        new Error('A pairing phone number is required before requesting a WhatsApp pairing code.')
       );
       return;
     }
 
-    const cooldownMs = pairingCodeCooldownMs(this.config.WA_PAIRING_CODE_INTERVAL_MS);
+    const cooldownMs = pairingCodeCooldownMs(intervalMs ?? this.config.WA_PAIRING_CODE_INTERVAL_MS);
     const nextAllowedAt = this.lastPairingCodeRequestAt + cooldownMs;
     const now = Date.now();
     if (this.lastPairingCodeRequestAt > 0 && now < nextAllowedAt) {
@@ -260,27 +260,27 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
 
     this.lastPairingCodeRequestAt = now;
-    this.pairingCodeRequest = this.requestPairingCodeOnce(phoneNumber, cooldownMs)
+    this.pairingCodeRequest = this.requestPairingCodeOnce(phoneNumber, showNotification ?? this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION, cooldownMs)
       .finally(() => {
         this.pairingCodeRequest = undefined;
       });
     return this.pairingCodeRequest;
   }
 
-  private async requestPairingCodeOnce(phoneNumber: string, intervalMs: number): Promise<void> {
+  private async requestPairingCodeOnce(phoneNumber: string, showNotification: boolean, intervalMs: number): Promise<void> {
     const client = this.requireClient();
     try {
       if (client.requestPairingCode) {
         await client.requestPairingCode(
           phoneNumber,
-          this.config.WA_PAIRING_CODE_SHOW_NOTIFICATION,
+          showNotification,
           intervalMs
         );
         return;
       }
 
       if (client.pupPage?.evaluate) {
-        const code = await this.requestPairingCodeFromPage(client, phoneNumber);
+        const code = await this.requestPairingCodeFromPage(client, phoneNumber, showNotification);
         logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated bot account linked-devices screen.');
         await this.handlers.onPairingCode?.(code);
         return;
@@ -294,7 +294,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
-  private async requestPairingCodeFromPage(client: WhatsappClientLike, phoneNumber: string): Promise<string> {
+  private async requestPairingCodeFromPage(client: WhatsappClientLike, phoneNumber: string, showNotification: boolean): Promise<string> {
     const result = await client.pupPage!.evaluate<PairingCodePageResult>(
       async (phoneNumber: string, showNotification: boolean) => {
         const serializeError = (error: any): SerializedPageError => ({

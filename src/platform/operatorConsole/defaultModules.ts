@@ -9,6 +9,10 @@ const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
 });
 
+const accountIdParamsSchema = z.object({
+  accountId: z.string().min(1)
+});
+
 const profileActionBodySchema = z.object({
   settings: z.unknown().optional()
 });
@@ -273,6 +277,23 @@ function waAccountsBotProfilesModule(): OperatorConsoleModule {
     ],
     register(server, deps) {
       server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
+      server.post('/api/v1/wa-accounts/link-sessions', async (request) => deps.whatsappLinks.linkNewAccount(request.body));
+      server.get('/api/v1/wa-accounts/:accountId/link-session', async (request) => {
+        const { accountId } = accountIdParamsSchema.parse(request.params);
+        return deps.whatsappLinks.linkSessionState(decodeURIComponent(accountId));
+      });
+      server.post('/api/v1/wa-accounts/:accountId/link-session/pairing-code', async (request) => {
+        const { accountId } = accountIdParamsSchema.parse(request.params);
+        return deps.whatsappLinks.requestPairingCode(decodeURIComponent(accountId), request.body);
+      });
+      server.delete('/api/v1/wa-accounts/:accountId/link-session', async (request) => {
+        const { accountId } = accountIdParamsSchema.parse(request.params);
+        return deps.whatsappLinks.stopLinkSession(decodeURIComponent(accountId));
+      });
+      server.post('/api/v1/wa-accounts/:accountId/unlink', async (request) => {
+        const { accountId } = accountIdParamsSchema.parse(request.params);
+        return deps.whatsappLinks.unlinkAccount(decodeURIComponent(accountId), request.body);
+      });
       server.post('/api/v1/profiles/accounts', async (request) => {
         await deps.profiles.createAccount(request.body);
         return deps.profiles.launcherState();

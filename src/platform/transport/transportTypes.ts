@@ -225,7 +225,7 @@ export interface TransportQrCode {
 export interface TransportAdapter {
   start(handlers: TransportEventHandlers): Promise<void>;
   stop(): Promise<void>;
-  requestPairingCode?(): Promise<void>;
+  requestPairingCode?(phoneNumber?: string, showNotification?: boolean, intervalMs?: number): Promise<void>;
   unpair?(): Promise<void>;
   sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult>;
   sendPoll(

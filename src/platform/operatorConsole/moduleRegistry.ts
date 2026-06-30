@@ -7,12 +7,14 @@ import type {
 import type { OperatorConsoleProfileService } from './profileService';
 import type { OperatorConsoleOperationsService } from './operationsService';
 import type { TailscaleAccessService } from './tailscaleAccess';
+import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 
 export interface OperatorConsoleModuleRouteDeps {
   config: OperatorConsoleConfig;
   profiles: OperatorConsoleProfileService;
   operations: OperatorConsoleOperationsService;
   tailscale: TailscaleAccessService;
+  whatsappLinks: OperatorConsoleWhatsAppLinkService;
 }
 
 export interface OperatorConsoleModule {

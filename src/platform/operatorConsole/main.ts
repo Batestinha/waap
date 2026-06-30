@@ -7,6 +7,7 @@ import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { loadSelectedEnv } from './envFile';
 import { TailscaleAccessService } from './tailscaleAccess';
+import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { prisma } from '../db/prisma';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
 
@@ -17,13 +18,15 @@ async function main(): Promise<void> {
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
   const auth = new OperatorConsoleAuth(config);
   const profiles = new OperatorConsoleProfileService(config);
+  const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, profiles);
+  profiles.setAccountLinkActiveChecker((accountId) => whatsappLinks.isAccountLinking(accountId));
   const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
     runtimeBridgeTarget: (envFile) => profiles.runtimeBridgeTarget(envFile),
     publicOrigin: config.publicOrigin
   });
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
   const tailscale = new TailscaleAccessService(config);
-  const server = createOperatorConsoleServer({ config, auth, profiles, operations, registry, tailscale });
+  const server = createOperatorConsoleServer({ config, auth, profiles, operations, registry, tailscale, whatsappLinks });
 
   await server.listen({ host: config.host, port: config.port });
   const url = auth.loginUrl();
@@ -44,6 +47,7 @@ async function main(): Promise<void> {
       return;
     }
     shuttingDown = true;
+    await whatsappLinks.shutdown();
     await profiles.shutdown();
     await server.close();
     await prisma.$disconnect();

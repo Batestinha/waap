@@ -9,6 +9,7 @@ import { OperatorConsoleOperationsService } from './operationsService';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { ControlCatalogService } from './controlCatalog';
 import { TailscaleAccessService } from './tailscaleAccess';
+import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 
 const authSessionSchema = z.object({
   token: z.string().min(1)
@@ -36,6 +37,7 @@ export interface OperatorConsoleServerDeps {
   profiles: OperatorConsoleProfileService;
   operations: OperatorConsoleOperationsService;
   registry: OperatorConsoleModuleRegistry;
+  whatsappLinks?: OperatorConsoleWhatsAppLinkService | undefined;
   tailscale?: TailscaleAccessService | undefined;
   controlCatalog?: ControlCatalogService | undefined;
 }
@@ -48,6 +50,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   const staticRoot = path.join(deps.config.repoRoot, 'dist', 'operator-console-client');
   const catalog = deps.controlCatalog ?? new ControlCatalogService(deps.config);
   const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
+  const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.profiles);
 
   server.addHook('onRequest', async (request, reply) => {
     assertTrustedOrigin(request, deps.config);
@@ -143,7 +146,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     config: deps.config,
     profiles: deps.profiles,
     operations: deps.operations,
-    tailscale
+    tailscale,
+    whatsappLinks
   });
 
   server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html', { spaFallback: false }));

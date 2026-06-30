@@ -1353,6 +1353,56 @@ describe('operator console', () => {
     ]);
   });
 
+  it('routes account-owned WhatsApp linking operations through the link service', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const whatsappLinks = {
+      linkNewAccount: vi.fn(async (body: unknown) => ({ ok: true, body })),
+      linkSessionState: vi.fn(async (accountId: string) => ({ accountId, session: null })),
+      requestPairingCode: vi.fn(async (accountId: string, body: unknown) => ({ accountId, body })),
+      stopLinkSession: vi.fn(async (accountId: string) => ({ accountId, stopped: true })),
+      unlinkAccount: vi.fn(async (accountId: string, body: unknown) => ({ accountId, body, unlinked: true })),
+      isAccountLinking: vi.fn(() => false)
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      profiles: { launcherState: vi.fn() } as never,
+      operations: {} as never,
+      whatsappLinks: whatsappLinks as never
+    });
+    const headers = await authenticatedHeaders(server);
+
+    const [create, state, pairing, stop, unlink] = await Promise.all([
+      server.inject({ method: 'POST', url: '/api/v1/wa-accounts/link-sessions', headers, payload: { displayName: 'Support WA' } }),
+      server.inject({ method: 'GET', url: '/api/v1/wa-accounts/account-a/link-session', headers }),
+      server.inject({
+        method: 'POST',
+        url: '/api/v1/wa-accounts/account-a/link-session/pairing-code',
+        headers,
+        payload: { phoneNumber: '+351 999 000 111' }
+      }),
+      server.inject({ method: 'DELETE', url: '/api/v1/wa-accounts/account-a/link-session', headers }),
+      server.inject({ method: 'POST', url: '/api/v1/wa-accounts/account-a/unlink', headers, payload: { confirm: true } })
+    ]);
+    await server.close();
+
+    expect(create.statusCode).toBe(200);
+    expect(state.statusCode).toBe(200);
+    expect(pairing.statusCode).toBe(200);
+    expect(stop.statusCode).toBe(200);
+    expect(unlink.statusCode).toBe(200);
+    expect(whatsappLinks.linkNewAccount).toHaveBeenCalledWith({ displayName: 'Support WA' });
+    expect(whatsappLinks.linkSessionState).toHaveBeenCalledWith('account-a');
+    expect(whatsappLinks.requestPairingCode).toHaveBeenCalledWith('account-a', { phoneNumber: '+351 999 000 111' });
+    expect(whatsappLinks.stopLinkSession).toHaveBeenCalledWith('account-a');
+    expect(whatsappLinks.unlinkAccount).toHaveBeenCalledWith('account-a', { confirm: true });
+  });
+
   it('routes bot lifecycle catalog actions through the instance service', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({

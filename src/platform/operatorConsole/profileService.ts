@@ -98,12 +98,17 @@ export class OperatorConsoleProfileService {
   private readonly db: PrismaClient;
   private readonly settings: BotSettingsService;
   private readonly healthResponding: typeof isAppHealthResponding;
+  private accountLinkActive: (botAccountId: string) => boolean = () => false;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleProfileServiceDeps = {}) {
     this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
     this.db = deps.db ?? prisma;
     this.settings = new BotSettingsService(this.db);
     this.healthResponding = deps.healthResponding ?? isAppHealthResponding;
+  }
+
+  setAccountLinkActiveChecker(checker: (botAccountId: string) => boolean): void {
+    this.accountLinkActive = checker;
   }
 
   async launcherState(): Promise<LauncherState> {
@@ -519,6 +524,18 @@ export class OperatorConsoleProfileService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
+    if (this.accountLinkActive(metadata.botAccountId)) {
+      const message = `Bot account ${metadata.botAccountId} is currently being linked. Stop the WhatsApp linker before starting a bot runtime for this account.`;
+      runtime.exit = {
+        task: 'account-link-check',
+        code: null,
+        signal: null,
+        exitedAt: new Date().toISOString(),
+        reason: message
+      };
+      this.appendProfileLog(envFile, message);
+      return;
+    }
     const accountDuplicate = await this.findRunningBotForAccount(metadata, envFile);
     if (accountDuplicate) {
       runtime.exit = {
@@ -597,6 +614,25 @@ export class OperatorConsoleProfileService {
       this.composeProcessEnv(envFile),
       generation
     );
+  }
+
+  async runningRuntimeForAccount(botAccountId: string): Promise<{ envFile: string; botBindingId: string; botProfileId: string } | null> {
+    for (const envFile of this.listEnvFiles()) {
+      const envMap = this.readEnvMap(envFile);
+      const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
+      if (metadata.botAccountId !== botAccountId) {
+        continue;
+      }
+      const runtime = this.managed.get(envFile);
+      if (runtime?.process) {
+        return { envFile, botBindingId: metadata.botBindingId, botProfileId: metadata.botProfileId };
+      }
+      const target = await this.findRespondingHealthTarget(metadata);
+      if (target) {
+        return { envFile, botBindingId: metadata.botBindingId, botProfileId: metadata.botProfileId };
+      }
+    }
+    return null;
   }
 
   async deleteProfile(envFile: string): Promise<{ envFile: string; botProfileId: string; deleted: true }> {

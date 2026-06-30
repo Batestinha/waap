@@ -148,6 +148,18 @@ enum ConfigRestartRequirement {
   PLATFORM_RESTART
 }
 
+enum WhatsAppLinkSessionStatus {
+  STARTING
+  QR_WAITING
+  PAIRING_CODE_WAITING
+  READY
+  UNLINKING
+  UNLINKED
+  DISCONNECTED
+  STOPPED
+  FAILED
+}
+
 model BotAccount {
   id          String                     @id
   displayName String?
@@ -156,6 +168,7 @@ model BotAccount {
   firstSeenAt DateTime?
   lastReadyAt DateTime?
   bindings    BotAccountProfileBinding[]
+  linkSessions WhatsAppLinkSession[]
 }
 
 model BotProfile {
@@ -201,6 +214,27 @@ model BotAccountProfileBinding {
 
   @@index([botAccountId])
   @@index([botProfileId])
+  @@index([updatedAt])
+}
+
+model WhatsAppLinkSession {
+  id              String                    @id @default(cuid())
+  botAccountId    String
+  status          WhatsAppLinkSessionStatus @default(STARTING)
+  qrCodeJson      Json?
+  pairingCodeJson Json?
+  startedAt       DateTime                  @default(now())
+  lastQrAt        DateTime?
+  readyAt         DateTime?
+  stoppedAt       DateTime?
+  expiresAt       DateTime?
+  lastError       String?
+  logs            String                    @default("")
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+  botAccount      BotAccount                @relation(fields: [botAccountId], references: [id], onDelete: Cascade)
+
+  @@index([botAccountId, status])
   @@index([updatedAt])
 }
 

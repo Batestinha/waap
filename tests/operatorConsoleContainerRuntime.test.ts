@@ -267,6 +267,25 @@ describe('operator console container runtime catalog', () => {
     await expect(profiles.deleteProfile('.env')).rejects.toThrow('default .env bot profile cannot be deleted');
   });
 
+  it('blocks bot runtime start while the account linker owns the account session', async () => {
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_ACCOUNT_ID=account-a\nBOT_BINDING_ID=binding-a\nBOT_PROFILE_ID=profile-a\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      db: fakeDb({ botProfiles: [{ id: 'profile-a', displayName: null }] }),
+      healthResponding: async () => false
+    });
+    profiles.setAccountLinkActiveChecker((accountId) => accountId === 'account-a');
+
+    await profiles.startBot('.env');
+    const state = await profiles.profileState('.env');
+
+    expect(state.bot.running).toBe(false);
+    expect(state.bot.exit).toMatchObject({
+      task: 'account-link-check',
+      reason: expect.stringContaining('currently being linked')
+    });
+    expect(state.logs).toContain('currently being linked');
+  });
+
   it('creates empty bot accounts without creating a profile binding', async () => {
     const db = fakeDb();
     const { profiles } = fixtureInstances({
