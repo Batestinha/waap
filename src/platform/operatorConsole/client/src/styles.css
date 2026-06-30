@@ -351,6 +351,40 @@ select {
 }
 
 @media (max-width: 767px) {
+  html,
+  body,
+  #root,
+  .operator-shell,
+  .ant-layout,
+  .operator-content,
+  .operator-header,
+  .operator-sider,
+  .ant-layout-header,
+  .ant-layout-content,
+  .ant-layout-sider,
+  .ant-menu-dark,
+  .ant-menu-dark .ant-menu-sub,
+  .ant-menu-dark.ant-menu-inline .ant-menu-sub,
+  .ant-card,
+  .ant-card-head,
+  .ant-card-body,
+  .ant-drawer-content,
+  .ant-drawer-header,
+  .ant-drawer-body,
+  .ant-modal-content,
+  .ant-modal-header,
+  .ant-table,
+  .ant-table-container,
+  .ant-table-thead > tr > th,
+  .ant-table-tbody > tr > td,
+  .resource-list-item,
+  .events-row-card,
+  .events-template-builder,
+  .json-block pre,
+  .log-block {
+    background: #000 !important;
+  }
+
   .operator-content {
     padding: 12px;
   }

@@ -1121,6 +1121,10 @@ describe('operator console', () => {
     expect(css).toContain('.operator-content');
     expect(css).toContain('.json-block');
     expect(css).toContain('.resource-list');
+    expect(css).toContain('background: #000 !important;');
+    expect(css).toContain('.ant-drawer-content');
+    expect(css).toContain('.ant-menu-dark');
+    expect(css).toContain('.resource-list-item');
     expect(app).not.toContain('className="data-table"');
   });
 
