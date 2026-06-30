@@ -22,6 +22,7 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-we
 - Treat changes under `src/platform/operatorConsole`, `public/operator-console`, operator-console action/control catalogs, and plugin controls surfaced in the console as operator-console-affecting changes.
 - After rebuilding, verify the relevant operator-console page or API reflects the change before reporting completion.
 - Raw JSON editing must never be an operator-console UI path. Replace raw JSON editors with proper UI paths such as forms, selectors, lists, builders, toggles, and validated schema-driven controls.
+- Operator-console navigation, routes, refresh intervals, page labels, overview metrics, action availability, and custom builder selection must be declared through backend/plugin/operator metadata. React client additions should implement reusable renderers or shared builder components; do not add ad-hoc product/domain conditionals in page components.
 
 ## Chat Archive Changes
 

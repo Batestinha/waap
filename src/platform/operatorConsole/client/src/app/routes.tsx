@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { Result } from 'antd';
 import { useLocation } from 'react-router-dom';
 import type { OperatorConsoleActionDescriptor, OperatorConsoleManifest, OperatorConsolePageDescriptor } from '../types';
-import { pageIdForPath, routeForPage } from './paths';
+import { pageIdForPath } from './paths';
 import { HomePage } from '../pages/home/HomePage';
 import { ResourcePage } from '../pages/runtime/ResourcePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
@@ -51,12 +51,6 @@ export function PageRouter(props: {
     onAuthLost: props.onAuthLost
   };
 
-  if (location.pathname === routeForPage('developer-actions')) {
-    return <DeveloperToolsPage {...routedProps} mode="actions" />;
-  }
-  if (location.pathname === routeForPage('plugin-sideload')) {
-    return <PluginSideloadPage {...routedProps} />;
-  }
   if (page.id === 'platform-remote-access') {
     return <RemoteAccessPage {...routedProps} />;
   }
@@ -79,6 +73,8 @@ export function PageRouter(props: {
       return <ScopesPage {...routedProps} />;
     case 'pluginCatalog':
       return <PluginsPage {...routedProps} mode="catalog" />;
+    case 'pluginSideload':
+      return <PluginSideloadPage {...routedProps} />;
     case 'chatArchive':
       return <ArchivePage {...routedProps} />;
     case 'permissions':
@@ -87,6 +83,8 @@ export function PageRouter(props: {
       return <ObservabilityPage {...routedProps} />;
     case 'advancedCatalog':
       return <DeveloperToolsPage {...routedProps} mode="catalog" />;
+    case 'developerActions':
+      return <DeveloperToolsPage {...routedProps} mode="actions" />;
     case 'commandParity':
       return <DeveloperToolsPage {...routedProps} mode="commands" />;
     default:

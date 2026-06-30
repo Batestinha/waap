@@ -16,18 +16,6 @@ import { resourcesFromManifest } from './resources';
 import { pageIdForPath, routeForPage } from './paths';
 import { PageRouter } from './routes';
 
-const PAGE_REFRESH_INTERVALS_MS: Record<string, number> = {
-  overview: 15000,
-  database: 30000,
-  'bot-accounts': 5000,
-  'bot-profiles': 5000,
-  groups: 15000,
-  scopes: 15000,
-  'access-permissions': 20000,
-  'chat-archive': 15000,
-  'audit-ops': 20000
-};
-
 export function App(): ReactElement {
   return (
     <ConfigProvider
@@ -92,15 +80,17 @@ function OperatorConsoleApp(): ReactElement {
 
   const pages = useMemo(() => allPages(manifest), [manifest]);
   const activePageId = pageIdForPath(location.pathname, pages) || 'overview';
+  const activePage = pages.find((page) => page.id === activePageId);
+  const overviewPage = pages.find((page) => page.id === 'overview') ?? pages[0];
 
   useEffect(() => {
-    const interval = PAGE_REFRESH_INTERVALS_MS[activePageId];
+    const interval = activePage?.refreshIntervalMs;
     if (!interval || authenticated !== true) {
       return;
     }
     const handle = window.setInterval(() => setRefreshKey((value) => value + 1), interval);
     return () => window.clearInterval(handle);
-  }, [authenticated, activePageId]);
+  }, [authenticated, activePage]);
 
   if (!manifest || !authStatus || authenticated === null) {
     return bootstrapError
@@ -138,8 +128,8 @@ function OperatorConsoleApp(): ReactElement {
         logout={() => void authProvider.logout({})}
       >
         <Routes>
-          <Route path="/" element={<Navigate to={routeForPage('overview')} replace />} />
-          <Route path="/login" element={<Navigate to={routeForPage('overview')} replace />} />
+          <Route path="/" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
+          <Route path="/login" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
           <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} onAuthLost={() => setAuthenticated(false)} />} />
         </Routes>
       </OperatorLayout>

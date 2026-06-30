@@ -2,9 +2,9 @@ import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
 import { Button, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
 import type { MenuProps } from 'antd';
-import { Database, LogOut, Menu as MenuIcon, RefreshCw, Server, Shield } from 'lucide-react';
+import { Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, RefreshCw, Server, Shield } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { OperatorConsoleManifest, OperatorConsolePageDescriptor } from '../types';
+import type { OperatorConsoleManifest, OperatorConsoleNavIcon, OperatorConsolePageDescriptor } from '../types';
 import { pageIdForPath, routeForPage } from '../app/paths';
 import { TopContextBar } from './TopContextBar';
 
@@ -30,10 +30,6 @@ export function OperatorLayout(props: {
     const page = props.pages.find((candidate) => candidate.id === key);
     if (page) {
       navigate(routeForPage(page));
-    } else if (key === 'developer-actions') {
-      navigate(routeForPage('developer-actions'));
-    } else if (key === 'plugin-sideload') {
-      navigate(routeForPage('plugin-sideload'));
     }
     setMobileNavOpen(false);
   };
@@ -53,7 +49,7 @@ export function OperatorLayout(props: {
         theme="dark"
         mode="inline"
         selectedKeys={[activePageId]}
-        defaultOpenKeys={defaultOpenKeys(activePageId)}
+        defaultOpenKeys={defaultOpenKeys(activePageId, props.pages)}
         items={menuItems}
         onClick={onMenuClick}
       />
@@ -107,104 +103,115 @@ export function OperatorLayout(props: {
 }
 
 function navigationItems(pages: OperatorConsolePageDescriptor[]): NonNullable<MenuProps['items']> {
-  const pageById = new Map(pages.map((page) => [page.id, page]));
-  const pageItem = (id: string, label?: string) => {
-    const page = pageById.get(id);
-    return page ? { key: page.id, label: label ?? page.navLabel } : null;
-  };
-  const compact = <T,>(items: Array<T | null | undefined>): T[] => items.filter((item): item is T => Boolean(item));
+  const standalone = pages
+    .filter((page) => !page.navGroup)
+    .sort(pageSort)
+    .map(pageMenuItem);
+  const groups = uniqueBy(
+    pages
+      .flatMap((page) => page.navGroup ? [page.navGroup] : [])
+      .sort((left, right) => left.order - right.order || left.label.localeCompare(right.label)),
+    (group) => group.id
+  );
+  const grouped = groups.map((group) => ({
+    key: navGroupKey(group.id),
+    label: group.label,
+    icon: navIcon(group.icon),
+    children: groupChildren(group.id, pages)
+  }));
+  return [...standalone, ...grouped] as NonNullable<MenuProps['items']>;
+}
 
-  return compact([
-    pageItem('overview'),
-    {
-      key: 'runtime',
-      label: 'Runtime',
-      icon: groupIcon('runtime'),
-      children: compact([
-        pageItem('database'),
-        pageItem('operator-console-settings'),
-        pageItem('platform-remote-access'),
-        pageItem('platform-language'),
-        pageItem('secret-resolution'),
-        pageItem('app-bootstrap'),
-        pageItem('database-settings'),
-        pageItem('container-runtime'),
-        pageItem('runtime-policy')
-      ])
-    },
-    {
-      key: 'whatsapp',
-      label: 'WhatsApp',
-      icon: groupIcon('whatsapp'),
-      children: compact([
-        pageItem('bot-accounts'),
-        pageItem('groups'),
-        pageItem('chat-archive')
-      ])
-    },
-    {
-      key: 'bot',
-      label: 'Bot',
-      icon: groupIcon('bot'),
-      children: compact([
-        pageItem('bot-profiles'),
-        pageItem('scopes'),
-        pageItem('access-permissions', 'Access and Permissions'),
-        {
-          key: 'plugins-menu',
-          label: 'Plugins',
-          children: compact([
-            pageItem('plugin-catalog', 'WABS'),
-            { key: 'plugin-sideload', label: 'Plugin Sideload' }
-          ])
-        },
-        {
-          key: 'developer-menu',
-          label: 'Developer Tools',
-          children: compact([
-            pageItem('command-parity'),
-            pageItem('advanced-catalog'),
-            { key: 'developer-actions', label: 'Action Runner' },
-            pageItem('audit-ops', 'Audit & Ops')
-          ])
-        }
-      ])
+function groupChildren(groupId: string, pages: OperatorConsolePageDescriptor[]): NonNullable<MenuProps['items']> {
+  const groupPages = pages
+    .filter((page) => page.navGroup?.id === groupId)
+    .sort(pageSort);
+  const parentPageIds = new Set(groupPages.map((page) => page.navParentId).filter((id): id is string => Boolean(id)));
+  const parentPages = groupPages.filter((page) => parentPageIds.has(page.id));
+  const sections = uniqueBy(
+    groupPages
+      .filter((page) => page.navSection)
+      .flatMap((page) => page.navSection ? [page.navSection] : [])
+      .sort((left, right) => left.order - right.order || left.label.localeCompare(right.label)),
+    (section) => section.id
+  );
+  const directPages = groupPages.filter((page) => !page.navParentId && !page.navSection && !parentPageIds.has(page.id));
+  return [
+    ...parentPages.map((page) => ({
+      ...pageMenuItem(page),
+      children: groupPages
+        .filter((candidate) => candidate.navParentId === page.id)
+        .sort(pageSort)
+        .map(pageMenuItem)
+    })),
+    ...directPages.map(pageMenuItem),
+    ...sections.map((section) => ({
+      key: navSectionKey(groupId, section.id),
+      label: section.label,
+      icon: navIcon(section.icon),
+      children: groupPages
+        .filter((page) => page.navSection?.id === section.id && !page.navParentId)
+        .sort(pageSort)
+        .map(pageMenuItem)
+    }))
+  ] as NonNullable<MenuProps['items']>;
+}
+
+function pageMenuItem(page: OperatorConsolePageDescriptor): NonNullable<MenuProps['items']>[number] {
+  return { key: page.id, label: page.navLabel };
+}
+
+function pageSort(left: OperatorConsolePageDescriptor, right: OperatorConsolePageDescriptor): number {
+  return left.order - right.order || left.navLabel.localeCompare(right.navLabel);
+}
+
+function uniqueBy<T>(values: T[], keyFor: (value: T) => string): T[] {
+  const seen = new Set<string>();
+  const result: T[] = [];
+  for (const value of values) {
+    const key = keyFor(value);
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(value);
     }
-  ]) as NonNullable<MenuProps['items']>;
+  }
+  return result;
 }
 
-function groupIcon(key: string): ReactNode {
-  if (key === 'runtime') return <Server size={16} />;
-  if (key === 'whatsapp') return <Shield size={16} />;
-  if (key === 'bot') return <Database size={16} />;
-  return undefined;
+function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
+  switch (icon) {
+    case 'home':
+      return <Home size={16} />;
+    case 'runtime':
+      return <Server size={16} />;
+    case 'whatsapp':
+      return <Shield size={16} />;
+    case 'bot':
+      return <Bot size={16} />;
+    case 'database':
+      return <Database size={16} />;
+    case 'plugins':
+      return <Package size={16} />;
+    case 'developer':
+      return <Code2 size={16} />;
+    default:
+      return undefined;
+  }
 }
 
-function defaultOpenKeys(activePageId: string): string[] {
-  if ([
-    'database',
-    'operator-console-settings',
-    'platform-remote-access',
-    'platform-language',
-    'secret-resolution',
-    'app-bootstrap',
-    'database-settings',
-    'container-runtime',
-    'runtime-policy'
-  ].includes(activePageId)) {
-    return ['runtime'];
-  }
-  if (['bot-accounts', 'groups', 'chat-archive'].includes(activePageId)) {
-    return ['whatsapp'];
-  }
-  if (['plugin-catalog', 'plugin-sideload'].includes(activePageId)) {
-    return ['bot', 'plugins-menu'];
-  }
-  if (['command-parity', 'advanced-catalog', 'developer-actions', 'audit-ops'].includes(activePageId)) {
-    return ['bot', 'developer-menu'];
-  }
-  if (['bot-profiles', 'scopes', 'access-permissions'].includes(activePageId)) {
-    return ['bot'];
-  }
-  return [];
+function defaultOpenKeys(activePageId: string, pages: OperatorConsolePageDescriptor[]): string[] {
+  const page = pages.find((candidate) => candidate.id === activePageId);
+  return [
+    page?.navGroup ? navGroupKey(page.navGroup.id) : undefined,
+    page?.navGroup && page.navSection ? navSectionKey(page.navGroup.id, page.navSection.id) : undefined,
+    page?.navParentId
+  ].filter((key): key is string => Boolean(key));
+}
+
+function navGroupKey(groupId: string): string {
+  return `group:${groupId}`;
+}
+
+function navSectionKey(groupId: string, sectionId: string): string {
+  return `section:${groupId}:${sectionId}`;
 }

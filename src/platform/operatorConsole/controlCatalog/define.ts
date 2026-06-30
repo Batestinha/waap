@@ -31,6 +31,9 @@ function validateDescriptor(input: ControlDescriptor): void {
   if (input.schema.type === 'enum' && (!input.schema.enum?.length || input.schema.enum.some((option) => !option.label))) {
     throw new Error(`Enum control ${input.id} must declare labeled options.`);
   }
+  if (input.ui.widget === 'builder' && !input.ui.builderId) {
+    throw new Error(`Builder control ${input.id} must declare ui.builderId.`);
+  }
   if (
     (input.schema.unit === 'port' || input.schema.unit === 'milliseconds' || input.schema.unit === 'seconds' || input.schema.unit === 'days' || input.schema.unit === 'bytes') &&
     (input.schema.min === undefined || input.schema.max === undefined)

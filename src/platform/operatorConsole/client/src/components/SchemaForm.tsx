@@ -119,6 +119,9 @@ function renderControlInput(input: {
   save: (value?: unknown) => Promise<void>;
 }): ReactElement {
   const descriptor = input.control.descriptor;
+  if (descriptor.ui.widget === 'builder') {
+    return <Alert type="info" showIcon message="This setting is edited through a dedicated builder." />;
+  }
   return (
     <SchemaValueInput
       schema={descriptor.schema}

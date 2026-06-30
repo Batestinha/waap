@@ -36,9 +36,9 @@ export const eventsControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Enable guided event creation in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
   control('timezone', 'Timezone', 'IANA timezone used when users enter event date and time without an offset.', 20, { type: 'string' }, { widget: 'text' }),
   control('announcementGroupWid', 'Announcement group override', 'Optional WhatsApp group id that receives event polls instead of the default community announcement group.', 30, { type: 'string' }, { widget: 'entity-picker', label: 'Group' }),
-  control('calendar.enabled', 'Calendar export', 'Write a scoped .ics export for closed events.', 40, { type: 'boolean' }, { widget: 'toggle' }),
+  control('calendar.enabled', 'Calendar export', 'Write a scoped .ics export for closed events.', 40, { type: 'boolean' }, { widget: 'toggle', builderId: 'official.events.calendar-subscription.v1' }),
   control('calendar.directory', 'Calendar directory', 'Relative export directory under the events plugin data directory.', 50, { type: 'string', format: 'path' }, { widget: 'path' }),
-  control('eventProfiles', 'Event profiles', 'Event profile definitions managed by the event profile builder.', 60, { type: 'array', items: { type: 'object' } }, { widget: 'action' }),
+  control('eventProfiles', 'Event profiles', 'Event profile definitions managed by the event profile builder.', 60, { type: 'array', items: { type: 'object' } }, { widget: 'builder', builderId: 'official.events.event-profiles.v1' }),
   control('cleanup.retryDelaysMinutes', 'Cleanup retry delays', 'Retry delays, in minutes, for subgroup transcript capture or deletion failures.', 70, { type: 'array', items: { type: 'number' } }, { widget: 'number' }),
   control('cleanup.lastFailureMessage', 'Cleanup failure', 'Most recent subgroup transcript capture or deletion failure.', 80, { type: 'string' }, { widget: 'text' }, false),
   control('cleanup.lastFailureAt', 'Cleanup failure time', 'ISO timestamp for the most recent subgroup cleanup failure.', 90, { type: 'string' }, { widget: 'text' }, false)

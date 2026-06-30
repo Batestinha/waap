@@ -67,13 +67,15 @@ const operatorConsoleUiHintSchema = z.object({
     'number',
     'duration',
     'json',
+    'builder',
     'entity-picker',
     'action'
   ]),
   label: z.string().min(1).optional(),
   helpText: z.string().min(1).optional(),
   affectedService: z.string().min(1).optional(),
-  options: z.array(schemaEnumOptionSchema).optional()
+  options: z.array(schemaEnumOptionSchema).optional(),
+  builderId: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\.v[0-9]+$/).optional()
 }).strict();
 
 const operatorConsoleConfirmationSchema = z.object({

@@ -538,7 +538,14 @@ export class OperatorConsoleOperationsService {
 
     return {
       generatedAt: new Date().toISOString(),
+      metrics: [],
       database,
+      bots: {
+        total: 0,
+        running: 0,
+        linked: 0,
+        whatsappRuntimeEnabled: 0
+      },
       profiles: {
         total: 0,
         running: 0,
@@ -2041,7 +2048,14 @@ function httpError(statusCode: number, message: string): Error & { statusCode: n
 function emptyOverview(database: OperatorConsoleDatabaseStatus): OperatorConsoleOverview {
   return {
     generatedAt: new Date().toISOString(),
+    metrics: [],
     database,
+    bots: {
+      total: 0,
+      running: 0,
+      linked: 0,
+      whatsappRuntimeEnabled: 0
+    },
     profiles: {
       total: 0,
       running: 0,

@@ -1,10 +1,11 @@
-import type { DragEvent, ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { App, Button, Card, Checkbox, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
+import { App, Button, Card, Checkbox, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Tabs, Tag, Typography } from 'antd';
 import { CheckCircle2, Copy, Download, ExternalLink, Plus, RefreshCw, Settings, ShieldCheck, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
+import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../../components/GuidedBuilder';
 import { ResourceList } from '../../components/ResourceList';
 import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
@@ -75,10 +76,35 @@ interface EventsProfileDraft {
   };
 }
 
-interface EventsTemplateVariable {
-  token: string;
-  label: string;
+interface PluginBuilderProps {
+  pluginId: string;
+  scopeId: string;
+  config: JsonRecord;
+  controls: ControlValueResponse[];
+  control: ControlValueResponse;
+  refreshKey: number;
+  onAuthLost: () => void;
+  onChanged: () => void;
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void;
 }
+
+type PluginBuilderRenderer = (props: PluginBuilderProps) => ReactElement | null;
+
+const PLUGIN_CONTROL_BUILDERS: Record<string, PluginBuilderRenderer> = {
+  'official.events.event-profiles.v1': (props) => (
+    <OfficialEventsProfileBuilder
+      config={props.config}
+      scopeId={props.scopeId}
+      onSaved={(nextConfig) => props.onConfigSaved(nextConfig, 'Event profile saved.')}
+    />
+  ),
+  'official.events.calendar-subscription.v1': (props) => (
+    <EventsCalendarCard scopeId={props.scopeId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />
+  ),
+  'official.nl-assistant.model-provider-test.v1': (props) => (
+    <NlAssistantProviderPanel controls={props.controls} scopeId={props.scopeId} onChanged={props.onChanged} />
+  )
+};
 
 export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'installed' }): ReactElement {
   const store = usePageData<Record<string, unknown>>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
@@ -361,6 +387,20 @@ function PluginScopeEnablement(props: { pluginId: string; detail: Record<string,
   const enabled = selectedInstance?.enabled === true || enabledScopeIds.has(effectiveScopeId);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(effectiveScopeId ? `/api/v1/operator-console/controls?scopeId=${encodeURIComponent(effectiveScopeId)}` : null, props.refreshKey, props.onAuthLost);
   const { message } = App.useApp();
+  const selectedConfig = asRecord(selectedInstance?.configJson ?? props.detail.runtimeConfigDefaults);
+  const saveConfig = async (nextConfig: JsonRecord, successMessage = 'Plugin settings saved.') => {
+    try {
+      await api('/api/v1/plugins/scopes/config', {
+        method: 'POST',
+        bodyJson: { pluginId: props.pluginId, scopeId: effectiveScopeId, config: nextConfig }
+      });
+      message.success(successMessage);
+      props.onChanged();
+      controls.reload();
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+  };
   const run = async (action: 'enable' | 'disable') => {
     try {
       const endpoint = action === 'enable' ? '/api/v1/plugins/scopes/enable' : '/api/v1/plugins/scopes/disable';
@@ -381,22 +421,27 @@ function PluginScopeEnablement(props: { pluginId: string; detail: Record<string,
           <Button danger disabled={!enabled || !effectiveScopeId} onClick={() => void run('disable')}>Disable</Button>
         </Space>
       </Card>
-      {enabled && props.pluginId === 'official.events' ? (
-        <OfficialEventsPanel
-          scopeId={effectiveScopeId}
-          config={asRecord(selectedInstance?.configJson ?? props.detail.runtimeConfigDefaults)}
-          refreshKey={props.refreshKey}
-          onAuthLost={props.onAuthLost}
-          onChanged={props.onChanged}
-        />
-      ) : null}
       <AsyncBoundary state={controls}>
         {(data) => {
           const pluginControls = pluginScopeControls(data.controls, props.pluginId);
-          const schemaControls = props.pluginId === 'official.events' ? [] : pluginControls;
+          const builderControls = builderControlsFor(pluginControls);
+          const schemaControls = pluginControls.filter((control) => control.descriptor.ui.widget !== 'builder');
           return (
             <Space direction="vertical" size="large" className="full-width">
-              {props.pluginId === 'official.nl-assistant' ? <NlAssistantProviderPanel controls={data.controls} scopeId={effectiveScopeId} onChanged={controls.reload} /> : null}
+              <PluginControlBuilders
+                pluginId={props.pluginId}
+                scopeId={effectiveScopeId}
+                config={selectedConfig}
+                controls={data.controls}
+                builderControls={builderControls}
+                refreshKey={props.refreshKey}
+                onAuthLost={props.onAuthLost}
+                onChanged={() => {
+                  props.onChanged();
+                  controls.reload();
+                }}
+                onConfigSaved={(nextConfig, successMessage) => void saveConfig(nextConfig, successMessage)}
+              />
               {schemaControls.length ? (
                 <Card title="Plugin Controls">
                   <SchemaForm controls={schemaControls} scopeId={effectiveScopeId} onChanged={controls.reload} onMessage={(type, content) => void message[type](content)} />
@@ -426,67 +471,59 @@ function NlAssistantProviderPanel(props: { controls: ControlValueResponse[]; sco
   return <Card title="Model Provider"><Button onClick={() => void testProvider()}>Test provider</Button></Card>;
 }
 
-function OfficialEventsPanel(props: {
+function PluginControlBuilders(props: {
+  pluginId: string;
   scopeId: string;
   config: JsonRecord;
+  controls: ControlValueResponse[];
+  builderControls: ControlValueResponse[];
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
-}): ReactElement {
-  const { message } = App.useApp();
-  const [form] = Form.useForm();
-  const [draft, setDraft] = useState<JsonRecord>(props.config);
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void;
+}): ReactElement | null {
+  const rendered = uniqueBuilderControls(props.builderControls)
+    .map((control) => {
+      const builderId = control.descriptor.ui.builderId;
+      const Builder = builderId ? PLUGIN_CONTROL_BUILDERS[builderId] : undefined;
+      if (!builderId || !Builder) {
+        return null;
+      }
+      return (
+        <Builder
+          key={builderId}
+          pluginId={props.pluginId}
+          scopeId={props.scopeId}
+          config={props.config}
+          controls={props.controls}
+          control={control}
+          refreshKey={props.refreshKey}
+          onAuthLost={props.onAuthLost}
+          onChanged={props.onChanged}
+          onConfigSaved={props.onConfigSaved}
+        />
+      );
+    })
+    .filter((element): element is ReactElement => Boolean(element));
+  return rendered.length ? <>{rendered}</> : null;
+}
 
-  useEffect(() => {
-    setDraft(props.config);
-    form.setFieldsValue(eventsSettingsFields(props.config));
-  }, [form, props.config]);
+function builderControlsFor(controls: ControlValueResponse[]): ControlValueResponse[] {
+  return controls.filter((control) => Boolean(control.descriptor.ui.builderId));
+}
 
-  const save = async (nextConfig: JsonRecord, successMessage = 'Events settings saved.') => {
-    try {
-      await api('/api/v1/plugins/scopes/config', {
-        method: 'POST',
-        bodyJson: { pluginId: 'official.events', scopeId: props.scopeId, config: nextConfig }
-      });
-      message.success(successMessage);
-      props.onChanged();
-    } catch (error) {
-      message.error(errorMessage(error));
+function uniqueBuilderControls(controls: ControlValueResponse[]): ControlValueResponse[] {
+  const seen = new Set<string>();
+  const result: ControlValueResponse[] = [];
+  for (const control of controls) {
+    const builderId = control.descriptor.ui.builderId;
+    if (!builderId || seen.has(builderId)) {
+      continue;
     }
-  };
-
-  return (
-    <Space direction="vertical" size="large" className="full-width">
-      <Card title="Events Settings">
-        <Form
-          layout="vertical"
-          form={form}
-          onValuesChange={(_changed, values) => {
-            const nextConfig = eventsConfigFromSettingsFields(draft, values);
-            setDraft(nextConfig);
-            void save(nextConfig);
-          }}
-        >
-          <div className="page-grid two-column">
-            <Form.Item name="enabled" label="Events enabled" valuePropName="checked"><Switch /></Form.Item>
-            <Form.Item name="calendarEnabled" label="Calendar export" valuePropName="checked"><Switch /></Form.Item>
-            <Form.Item name="timezone" label="Timezone"><Input placeholder="Europe/Lisbon" /></Form.Item>
-            <Form.Item name="announcementGroupWid" label="Announcement group override"><Input placeholder="Optional group WID" /></Form.Item>
-            <Form.Item name="calendarDirectory" label="Calendar directory"><Input placeholder="calendar" /></Form.Item>
-          </div>
-        </Form>
-      </Card>
-      <EventsCleanupCard config={draft} onChange={(nextConfig) => {
-        setDraft(nextConfig);
-        void save(nextConfig, 'Cleanup schedule saved.');
-      }} />
-      <EventsCalendarCard scopeId={props.scopeId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />
-      <EventsProfileEditor config={draft} scopeId={props.scopeId} onSaved={(nextConfig) => {
-        setDraft(nextConfig);
-        void save(nextConfig, 'Event profile saved.');
-      }} />
-    </Space>
-  );
+    seen.add(builderId);
+    result.push(control);
+  }
+  return result;
 }
 
 function EventsCalendarCard(props: { scopeId: string; refreshKey: number; onAuthLost: () => void }): ReactElement {
@@ -529,54 +566,7 @@ function EventsCalendarCard(props: { scopeId: string; refreshKey: number; onAuth
   );
 }
 
-function EventsCleanupCard(props: { config: JsonRecord; onChange: (nextConfig: JsonRecord) => void }): ReactElement {
-  const cleanup = asRecord(props.config.cleanup);
-  const delays = asArray(cleanup.retryDelaysMinutes).map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0);
-  const lastFailureMessage = stringValue(cleanup.lastFailureMessage);
-  const lastFailureAt = stringValue(cleanup.lastFailureAt);
-  const update = (nextDelays: number[]) => {
-    props.onChange({
-      ...props.config,
-      cleanup: {
-        ...cleanup,
-        retryDelaysMinutes: nextDelays
-      }
-    });
-  };
-  return (
-    <Card title="Cleanup">
-      <Space direction="vertical" className="full-width">
-        <div className="events-row-list">
-          {delays.map((delay, index) => (
-            <div className="schema-key-value-row" key={`${delay}-${index}`}>
-              <InputNumber
-                min={1}
-                max={43200}
-                value={delay}
-                addonAfter="minutes"
-                className="full-width"
-                onChange={(value) => {
-                  const next = delays.map((entry, entryIndex) => entryIndex === index ? Number(value ?? 1) : entry);
-                  update(next);
-                }}
-              />
-              <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => update(delays.filter((_, entryIndex) => entryIndex !== index))} />
-            </div>
-          ))}
-        </div>
-        <Button icon={<Plus size={15} />} onClick={() => update([...delays, 60])}>Add retry delay</Button>
-        {lastFailureMessage || lastFailureAt ? (
-          <Descriptions bordered size="small" column={1}>
-            <Descriptions.Item label="Last failure">{lastFailureMessage || 'No message'}</Descriptions.Item>
-            <Descriptions.Item label="Last failure time">{lastFailureAt || 'Unknown'}</Descriptions.Item>
-          </Descriptions>
-        ) : null}
-      </Space>
-    </Card>
-  );
-}
-
-function EventsProfileEditor(props: {
+function OfficialEventsProfileBuilder(props: {
   config: JsonRecord;
   scopeId: string;
   onSaved: (nextConfig: JsonRecord) => void;
@@ -667,7 +657,7 @@ function EventsProfileEditor(props: {
           <Button icon={<Plus size={15} />} onClick={addProfile}>Add profile</Button>
           <Button danger icon={<Trash2 size={15} />} onClick={deleteProfile}>Delete profile</Button>
         </Space>
-        <div className="events-profile-builder">
+        <GuidedBuilder className="events-profile-builder">
           <div className="page-grid two-column">
             <label className="events-field">
               <span>Profile ID</span>
@@ -709,10 +699,7 @@ function EventsProfileEditor(props: {
             />
           </div>
 
-          <div className="events-row-section">
-            <div className="events-row-section-head">
-              <Typography.Title level={5}>Poll Behavior</Typography.Title>
-            </div>
+          <BuilderSection title="Poll Behavior">
             <div className="page-grid two-column">
               <label className="events-field">
                 <span>Poll close offset hours</span>
@@ -724,7 +711,7 @@ function EventsProfileEditor(props: {
               </label>
               <Checkbox checked={draft.poll.allowMultipleAnswers} onChange={(event) => updatePoll({ allowMultipleAnswers: event.target.checked })}>Allow multiple poll answers</Checkbox>
             </div>
-          </div>
+          </BuilderSection>
 
           <EventsResponseClassBuilder
             responseClasses={draft.poll.responseClasses}
@@ -736,10 +723,7 @@ function EventsProfileEditor(props: {
             onChange={(options) => updatePoll({ options })}
           />
 
-          <div className="events-row-section">
-            <div className="events-row-section-head">
-              <Typography.Title level={5}>Calendar</Typography.Title>
-            </div>
+          <BuilderSection title="Calendar">
             <div className="page-grid two-column">
               <label className="events-field">
                 <span>Duration minutes</span>
@@ -762,10 +746,10 @@ function EventsProfileEditor(props: {
               multiline
               onChange={(descriptionTemplate) => updateCalendar({ descriptionTemplate })}
             />
-          </div>
+          </BuilderSection>
 
           <Button type="primary" icon={<CheckCircle2 size={15} />} onClick={() => void saveProfile()}>Save profile</Button>
-        </div>
+        </GuidedBuilder>
       </Space>
     </Card>
   );
@@ -779,9 +763,9 @@ function EventsQuestionBuilder(props: {
     props.onChange(props.questions.map((question, questionIndex) => questionIndex === index ? { ...question, ...patch } : question));
   };
   return (
-    <div className="events-row-section">
-      <div className="events-row-section-head">
-        <Typography.Title level={5}>Questions</Typography.Title>
+    <BuilderSection
+      title="Questions"
+      extra={
         <Button
           icon={<Plus size={15} />}
           onClick={() => props.onChange([...props.questions, {
@@ -793,11 +777,12 @@ function EventsQuestionBuilder(props: {
         >
           Add question
         </Button>
-      </div>
-      <div className="events-row-list">
+      }
+    >
+      <BuilderItemList>
         {props.questions.map((question, index) => (
-          <div className="events-row-card" key={`${index}-${question.key}`}>
-            <div className="events-row-grid">
+          <BuilderItemCard key={`${index}-${question.key}`}>
+            <div className="guided-builder-grid events-row-grid">
               <label className="events-field">
                 <span>Key</span>
                 <Input value={question.key} onChange={(event) => update(index, { key: event.target.value })} />
@@ -820,10 +805,10 @@ function EventsQuestionBuilder(props: {
               <Checkbox checked={question.required} onChange={(event) => update(index, { required: event.target.checked })}>Required</Checkbox>
               <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => props.onChange(props.questions.filter((_, questionIndex) => questionIndex !== index))}>Remove</Button>
             </div>
-          </div>
+          </BuilderItemCard>
         ))}
-      </div>
-    </div>
+      </BuilderItemList>
+    </BuilderSection>
   );
 }
 
@@ -835,9 +820,9 @@ function EventsResponseClassBuilder(props: {
     props.onChange(props.responseClasses.map((responseClass, responseClassIndex) => responseClassIndex === index ? { ...responseClass, ...patch } : responseClass));
   };
   return (
-    <div className="events-row-section">
-      <div className="events-row-section-head">
-        <Typography.Title level={5}>Response Classes</Typography.Title>
+    <BuilderSection
+      title="Response Classes"
+      extra={
         <Button
           icon={<Plus size={15} />}
           onClick={() => props.onChange([...props.responseClasses, {
@@ -849,11 +834,12 @@ function EventsResponseClassBuilder(props: {
         >
           Add class
         </Button>
-      </div>
-      <div className="events-row-list">
+      }
+    >
+      <BuilderItemList>
         {props.responseClasses.map((responseClass, index) => (
-          <div className="events-row-card" key={`${index}-${responseClass.id}`}>
-            <div className="events-row-grid">
+          <BuilderItemCard key={`${index}-${responseClass.id}`}>
+            <div className="guided-builder-grid events-row-grid">
               <label className="events-field">
                 <span>ID</span>
                 <Input value={responseClass.id} onChange={(event) => update(index, { id: event.target.value })} />
@@ -866,10 +852,10 @@ function EventsResponseClassBuilder(props: {
               <Checkbox checked={responseClass.includeInAttendanceCount} onChange={(event) => update(index, { includeInAttendanceCount: event.target.checked })}>Attendance count</Checkbox>
               <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => props.onChange(props.responseClasses.filter((_, responseClassIndex) => responseClassIndex !== index))}>Remove</Button>
             </div>
-          </div>
+          </BuilderItemCard>
         ))}
-      </div>
-    </div>
+      </BuilderItemList>
+    </BuilderSection>
   );
 }
 
@@ -884,9 +870,9 @@ function EventsOptionBuilder(props: {
     props.onChange(props.options.map((option, optionIndex) => optionIndex === index ? { ...option, ...patch } : option));
   };
   return (
-    <div className="events-row-section">
-      <div className="events-row-section-head">
-        <Typography.Title level={5}>Poll Options</Typography.Title>
+    <BuilderSection
+      title="Poll Options"
+      extra={
         <Button
           icon={<Plus size={15} />}
           onClick={() => props.onChange([...props.options, {
@@ -897,11 +883,12 @@ function EventsOptionBuilder(props: {
         >
           Add option
         </Button>
-      </div>
-      <div className="events-row-list">
+      }
+    >
+      <BuilderItemList>
         {props.options.map((option, index) => (
-          <div className="events-row-card" key={`${index}-${option.id}`}>
-            <div className="events-row-grid">
+          <BuilderItemCard key={`${index}-${option.id}`}>
+            <div className="guided-builder-grid events-row-grid">
               <label className="events-field">
                 <span>ID</span>
                 <Input value={option.id} onChange={(event) => update(index, { id: event.target.value })} />
@@ -916,10 +903,10 @@ function EventsOptionBuilder(props: {
               </label>
               <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => props.onChange(props.options.filter((_, optionIndex) => optionIndex !== index))}>Remove</Button>
             </div>
-          </div>
+          </BuilderItemCard>
         ))}
-      </div>
-    </div>
+      </BuilderItemList>
+    </BuilderSection>
   );
 }
 
@@ -931,55 +918,16 @@ function EventsTemplateBuilder(props: {
   onChange: (value: string) => void;
 }): ReactElement {
   const variables = eventsTemplateVariables(props.profile);
-  const insertToken = (token: string, target?: EventTarget | null) => {
-    const value = props.value ?? '';
-    const text = `{${token}}`;
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-      const start = target.selectionStart ?? value.length;
-      const end = target.selectionEnd ?? start;
-      props.onChange(`${value.slice(0, start)}${text}${value.slice(end)}`);
-      return;
-    }
-    props.onChange(`${value}${text}`);
-  };
-  const onDragStart = (event: DragEvent<HTMLElement>, token: string) => {
-    event.dataTransfer.effectAllowed = 'copy';
-    event.dataTransfer.setData(EVENTS_TEMPLATE_TOKEN_MIME, token);
-    event.dataTransfer.setData('text/plain', `{${token}}`);
-  };
-  const onDrop = (event: DragEvent<HTMLDivElement>) => {
-    const token = event.dataTransfer.getData(EVENTS_TEMPLATE_TOKEN_MIME);
-    if (!token) return;
-    event.preventDefault();
-    insertToken(token, event.target);
-  };
   return (
-    <div className="events-template-builder" data-events-template-builder onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
-      <div className="events-template-head">
-        <Typography.Text strong>{props.label}</Typography.Text>
-        <Typography.Text type="secondary">{renderEventsTemplatePreview(props.value, props.profile)}</Typography.Text>
-      </div>
-      {props.multiline ? (
-        <Input.TextArea rows={3} value={props.value} onChange={(event) => props.onChange(event.target.value)} />
-      ) : (
-        <Input value={props.value} onChange={(event) => props.onChange(event.target.value)} />
-      )}
-      <div className="events-token-palette">
-        {variables.map((variable) => (
-          <Button
-            key={variable.token}
-            size="small"
-            className="events-token-button"
-            draggable
-            onDragStart={(event) => onDragStart(event, variable.token)}
-            onClick={() => insertToken(variable.token)}
-          >
-            <span>{`{${variable.token}}`}</span>
-            <small>{variable.label}</small>
-          </Button>
-        ))}
-      </div>
-    </div>
+    <BuilderTokenTemplateInput
+      label={props.label}
+      value={props.value}
+      variables={variables}
+      preview={renderEventsTemplatePreview(props.value, props.profile)}
+      multiline={props.multiline}
+      mimeType={EVENTS_TEMPLATE_TOKEN_MIME}
+      onChange={props.onChange}
+    />
   );
 }
 
@@ -1004,32 +952,6 @@ function scopeLabel(scope: JsonRecord): string {
 
 function stringList(value: unknown): string[] {
   return asArray(value).map(String).filter(Boolean);
-}
-
-function eventsSettingsFields(config: JsonRecord): JsonRecord {
-  const calendar = asRecord(config.calendar);
-  return {
-    enabled: config.enabled === true,
-    timezone: stringValue(config.timezone, 'UTC'),
-    announcementGroupWid: stringValue(config.announcementGroupWid),
-    calendarEnabled: calendar.enabled !== false,
-    calendarDirectory: stringValue(calendar.directory, 'calendar')
-  };
-}
-
-function eventsConfigFromSettingsFields(base: JsonRecord, values: JsonRecord): JsonRecord {
-  const calendar = asRecord(base.calendar);
-  return {
-    ...base,
-    enabled: values.enabled === true,
-    timezone: stringValue(values.timezone, 'UTC'),
-    announcementGroupWid: stringValue(values.announcementGroupWid),
-    calendar: {
-      ...calendar,
-      enabled: values.calendarEnabled === true,
-      directory: stringValue(values.calendarDirectory, 'calendar')
-    }
-  };
 }
 
 function eventProfiles(config: JsonRecord): JsonRecord[] {
@@ -1243,7 +1165,7 @@ function reconcileEventQuestionReferences(current: EventsProfileDraft, questions
   };
 }
 
-function eventsTemplateVariables(profile: EventsProfileDraft): EventsTemplateVariable[] {
+function eventsTemplateVariables(profile: EventsProfileDraft): BuilderTemplateVariable[] {
   const questionVariables = profile.questions
     .filter((question) => question.key)
     .map((question) => ({ token: question.key, label: question.prompt || question.key }));

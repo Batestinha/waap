@@ -99,37 +99,44 @@ describe('operator console', () => {
       'runtime-policy',
       'access-permissions',
       'plugin-catalog',
+      'plugin-sideload',
       'audit-ops',
       'command-parity',
-      'advanced-catalog'
+      'advanced-catalog',
+      'developer-actions'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('platform-settings');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
       title: 'WABS',
       description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
       apiPath: '/api/v1/plugin-store',
-      navGroup: { label: 'Bot' }
+      path: '/bot/plugins/wabs',
+      navGroup: { label: 'Bot' },
+      navSection: { label: 'Plugins' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('plugin-management');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-console-settings')).toMatchObject({
       title: 'Operator Console Settings',
       apiPath: '/api/v1/operator-console/controls',
       renderer: 'platformSettings',
-      navGroup: { label: 'Platform Settings' }
+      path: '/runtime/console',
+      navGroup: { label: 'Runtime' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toMatchObject({
       title: 'Remote Access',
       navParentId: 'operator-console-settings',
-      navGroup: { label: 'Platform Settings' }
+      navGroup: { label: 'Runtime' }
     });
-    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Platform Settings').map((page) => page.title)).toEqual([
+    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Runtime').map((page) => page.title)).toEqual([
+      'Database',
       'Operator Console Settings',
       'Remote Access',
       'Language',
       'Secret Resolution',
       'App Bootstrap',
       'Database Settings',
-      'Container Runtime'
+      'Container Runtime',
+      'Runtime Policy'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'WhatsApp').map((page) => page.title)).toEqual(expect.arrayContaining([
       'Bot Accounts',
@@ -148,18 +155,35 @@ describe('operator console', () => {
       title: 'Bot Accounts',
       apiPath: '/api/v1/profiles',
       renderer: 'botAccountsProfiles',
-      navGroup: { label: 'WhatsApp' }
+      path: '/whatsapp/accounts',
+      navGroup: { label: 'WhatsApp' },
+      refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'bot-profiles')).toMatchObject({
       title: 'Bot Profiles',
       apiPath: '/api/v1/profiles',
       renderer: 'botAccountsProfiles',
-      navGroup: { label: 'Bot' }
+      path: '/bot/profiles',
+      navGroup: { label: 'Bot' },
+      refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'groups')).toMatchObject({
       title: 'Groups & Communities',
       apiPath: '/api/v1/groups/tree',
-      renderer: 'groups'
+      renderer: 'groups',
+      refreshIntervalMs: 15000
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-sideload')).toMatchObject({
+      title: 'Plugin Sideload',
+      path: '/bot/plugins/sideload',
+      renderer: 'pluginSideload',
+      navSection: { label: 'Plugins' }
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'developer-actions')).toMatchObject({
+      title: 'Action Runner',
+      path: '/bot/developer/actions',
+      renderer: 'developerActions',
+      navSection: { label: 'Developer Tools' }
     });
     expect(manifest.modules.find((module) => module.id === 'bot-accounts-profiles')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'whatsapp.pairing.request' }),
@@ -246,6 +270,71 @@ describe('operator console', () => {
       'command-parity',
       'advanced-catalog'
     ]));
+  });
+
+  it('serves overview metric cards from the backend contract', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const operations = {
+      overview: vi.fn(async () => ({
+        generatedAt: '2026-06-30T00:00:00.000Z',
+        metrics: [],
+        database: { ok: true, connected: true, migrated: true },
+        bots: { total: 0, running: 0, linked: 0, whatsappRuntimeEnabled: 0 },
+        profiles: { total: 0, running: 0, whatsappRuntimeEnabled: 0 },
+        groups: { total: 3, byEnrollmentStatus: {}, byManagementMode: {} },
+        plugins: { installed: 2, installationRows: 5, enabledInstances: 4, trust: {} },
+        outbox: { byStatus: {} },
+        recentAuditCount: 7
+      }))
+    };
+    const profiles = {
+      launcherState: vi.fn(async () => ({
+        accounts: [
+          { botAccountId: 'account-a', botAccountBoundWid: '111@c.us' },
+          { botAccountId: 'account-b', botAccountBoundWid: null }
+        ],
+        profiles: [
+          { botAccountId: 'account-a', bot: { running: true }, settings: { enableWhatsappRuntime: true } },
+          { botAccountId: 'account-a', bot: { running: true }, settings: { enableWhatsappRuntime: true } },
+          { botAccountId: 'account-b', bot: { running: false }, settings: { enableWhatsappRuntime: false } }
+        ]
+      }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      profiles: profiles as never,
+      operations: operations as never
+    });
+
+    const response = await server.inject({ method: 'GET', url: '/api/v1/overview', headers: await authenticatedHeaders(server) });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      bots: {
+        total: 2,
+        running: 1,
+        linked: 1
+      },
+      profiles: {
+        total: 3,
+        running: 2
+      },
+      metrics: [
+        { id: 'bots-running', label: 'Bots Running', value: 1, detail: '2 bot accounts, 3 profile bindings' },
+        { id: 'groups', label: 'Groups', value: 3 },
+        { id: 'installed-plugins', label: 'Installed Plugins', value: 2, detail: '4 enabled scope instances, 5 install rows' },
+        { id: 'recent-audit', label: 'Recent Audit', value: 7 }
+      ]
+    });
+    expect(operations.overview).toHaveBeenCalledOnce();
+    expect(profiles.launcherState).toHaveBeenCalledOnce();
   });
 
   it('serves the built React shell for login and app routes', async () => {
@@ -864,6 +953,11 @@ describe('operator console', () => {
         ok: false,
         reason: 'schema-missing'
       },
+      metrics: [],
+      bots: {
+        total: 0,
+        running: 0
+      },
       plugins: {
         installed: 0
       }
@@ -1100,6 +1194,11 @@ describe('operator console', () => {
   it('splits plugin acquisition and installed-plugin management surfaces', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
+    const eventsControls = readFileSync(path.resolve('src/plugins/official/events/controls.ts'), 'utf8');
+    const assistantControls = readFileSync(path.resolve('src/plugins/official/nl-assistant/controls.ts'), 'utf8');
+    const schemaForm = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/SchemaForm.tsx'), 'utf8');
+    const agents = readFileSync(path.resolve('AGENTS.md'), 'utf8');
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain('/api/v1/plugin-store');
     expect(app).toContain('function PluginsPage');
@@ -1114,7 +1213,7 @@ describe('operator console', () => {
     expect(app).toContain('function PluginSideloadPage');
     expect(app).toContain('/api/v1/plugins/sideload');
     expect(app).toContain('Install source');
-    expect(app).toContain('/bot/plugins/wabs');
+    expect(modules).toContain("'plugin-catalog': '/bot/plugins/wabs'");
     expect(app).not.toContain('Downloaded Plugins');
     expect(app).not.toContain('plugin-settings');
     expect(app).toContain('/api/v1/plugins/install');
@@ -1126,12 +1225,26 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/operator-console/controls?scopeId=');
     expect(app).toContain('SchemaForm');
     expect(app).toContain('No UI controls are registered for this plugin scope.');
+    expect(app).toContain('PLUGIN_CONTROL_BUILDERS');
+    expect(app).toContain('function PluginControlBuilders');
+    expect(app).toContain('builderControlsFor');
+    expect(app).toContain('BuilderTokenTemplateInput');
+    expect(app).toContain('GuidedBuilder');
     expect(app).toContain('function EventsQuestionBuilder');
     expect(app).toContain('function EventsTemplateBuilder');
-    expect(app).toContain('data-events-template-builder');
+    expect(app).toContain('data-template-builder');
     expect(app).toContain('EVENTS_TEMPLATE_TOKEN_MIME');
     expect(app).toContain('Response Classes');
     expect(app).toContain('Poll Options');
+    expect(app).not.toContain("props.pluginId === 'official.events'");
+    expect(app).not.toContain("props.pluginId === 'official.nl-assistant'");
+    expect(eventsControls).toContain("builderId: 'official.events.event-profiles.v1'");
+    expect(eventsControls).toContain("builderId: 'official.events.calendar-subscription.v1'");
+    expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
+    expect(schemaForm).toContain("descriptor.ui.widget === 'builder'");
+    expect(schemaForm).toContain('dedicated builder');
+    expect(agents).toContain('custom builder selection must be declared through backend/plugin/operator metadata');
+    expect(agents).toContain('shared builder components');
     expect(app).not.toContain('questionsJson');
     expect(app).not.toContain('responseClassesJson');
     expect(app).not.toContain('optionsJson');
@@ -1141,8 +1254,7 @@ describe('operator console', () => {
     expect(app).not.toContain('Save config');
     expect(app).not.toContain('Enabled Instances');
     expect(css).toContain('.operator-sider');
-    expect(css).toContain('.events-token-palette');
-    expect(css).toContain('.events-token-palette');
+    expect(css).toContain('.guided-token-palette');
     expect(css).toContain('.events-row-grid');
   });
 
@@ -1158,8 +1270,10 @@ describe('operator console', () => {
     expect(app).not.toContain('ResourceTable rows={asArray(data.preferences)}');
     expect(app).not.toContain('ResourceTable rows={props.rows}');
     expect(app).not.toContain('ResourceTable rows={props.auditRows}');
-    expect(app).toContain('MetricCard title="Bots Running"');
-    expect(app).toContain('bot accounts');
+    expect(app).toContain('data.metrics');
+    expect(app).toContain('MetricCard title={stringValue(metric.label)}');
+    expect(app).not.toContain('MetricCard title="Bots Running"');
+    expect(app).not.toContain('bot accounts,');
     expect(app).not.toContain('MetricCard title="Profiles"');
     expect(app).not.toContain('bots running');
     expect(app).not.toContain('numberValue(profiles.running)');
@@ -1182,11 +1296,12 @@ describe('operator console', () => {
   it('keeps plugin developer actions out of normal plugin management', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain('Plugin Sideload');
-    expect(app).toContain('/bot/plugins/sideload');
+    expect(modules).toContain("'plugin-sideload': '/bot/plugins/sideload'");
     expect(app).toContain('Action Runner');
-    expect(app).toContain('/bot/developer/actions');
+    expect(modules).toContain("'developer-actions': '/bot/developer/actions'");
     expect(app).not.toContain("props.mode === 'pluginCatalog' ? <ActionRunner");
     expect(css).toContain('.login-card');
   });
@@ -1195,30 +1310,20 @@ describe('operator console', () => {
     const layout = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/OperatorLayout.tsx'), 'utf8');
     const topContextBar = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/TopContextBar.tsx'), 'utf8');
     const paths = readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/paths.ts'), 'utf8');
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(layout).toContain("label: 'Runtime'");
-    expect(layout).toContain("pageItem('database')");
-    expect(layout).toContain("pageItem('operator-console-settings')");
-    expect(layout).toContain("pageItem('platform-remote-access')");
-    expect(layout).toContain("pageItem('platform-language')");
-    expect(layout).toContain("pageItem('secret-resolution')");
-    expect(layout).toContain("pageItem('app-bootstrap')");
-    expect(layout).toContain("pageItem('database-settings')");
-    expect(layout).toContain("pageItem('container-runtime')");
-    expect(layout).toContain("pageItem('runtime-policy')");
-    expect(layout).toContain("label: 'WhatsApp'");
-    expect(layout).toContain("pageItem('bot-accounts')");
-    expect(layout).toContain("pageItem('groups')");
-    expect(layout).toContain("pageItem('chat-archive')");
-    expect(layout).toContain("label: 'Bot'");
-    expect(layout).toContain("pageItem('bot-profiles')");
-    expect(layout).toContain("pageItem('scopes')");
-    expect(layout).toContain("pageItem('access-permissions', 'Access and Permissions')");
-    expect(layout).toContain("label: 'Developer Tools'");
+    expect(layout).toContain('navigationItems(props.pages)');
+    expect(layout).toContain('navGroupKey(page.navGroup.id)');
+    expect(layout).toContain('navSectionKey(page.navGroup.id, page.navSection.id)');
+    expect(layout).not.toContain("pageItem('database')");
+    expect(layout).not.toContain("label: 'Runtime'");
     expect(layout).toContain('operator-mobile-nav');
-    expect(paths).toContain("'bot-accounts': '/whatsapp/accounts'");
-    expect(paths).toContain("'bot-profiles': '/bot/profiles'");
-    expect(paths).toContain("'plugin-sideload': '/bot/plugins/sideload'");
+    expect(paths).not.toContain('EXPLICIT_PAGE_PATHS');
+    expect(paths).toContain('page.path.startsWith');
+    expect(modules).toContain("platformSettings: { id: 'platform-settings', label: 'Runtime'");
+    expect(modules).toContain("'bot-accounts': '/whatsapp/accounts'");
+    expect(modules).toContain("'bot-profiles': '/bot/profiles'");
+    expect(modules).toContain("'plugin-sideload': '/bot/plugins/sideload'");
     expect(topContextBar).not.toContain('<Tag');
     expect(topContextBar).not.toContain('props.manifest.remote.mode');
   });
@@ -1324,11 +1429,12 @@ describe('operator console', () => {
 
   it('exposes command parity and catalog action forms in the operator-console UI', () => {
     const app = operatorClientSource();
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain('function ActionRunner');
     expect(app).toContain('function QuickActions');
     expect(app).toContain("case 'commandParity'");
-    expect(app).toContain('runtime-policy');
+    expect(modules).toContain("'runtime-policy': '/runtime/policy'");
     expect(app).toContain("case 'auditOps'");
     expect(app).not.toContain("case 'audit'");
     expect(app).not.toContain("case 'outbox'");

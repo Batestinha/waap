@@ -267,7 +267,14 @@ export interface TailscaleAccessState {
 
 export interface OperatorConsoleOverview {
   generatedAt: string;
+  metrics: OperatorConsoleOverviewMetric[];
   database: OperatorConsoleDatabaseStatus;
+  bots: {
+    total: number;
+    running: number;
+    linked: number;
+    whatsappRuntimeEnabled: number;
+  };
   profiles: {
     total: number;
     running: number;
@@ -288,6 +295,13 @@ export interface OperatorConsoleOverview {
     byStatus: Record<OutboxStatus, number>;
   };
   recentAuditCount: number;
+}
+
+export interface OperatorConsoleOverviewMetric {
+  id: string;
+  label: string;
+  value: number;
+  detail?: string | undefined;
 }
 
 export type OperatorConsoleDatabaseStatus =
@@ -381,7 +395,9 @@ export interface OperatorConsolePageDescriptor {
   renderer: OperatorConsolePageRenderer;
   order: number;
   navGroup?: OperatorConsoleNavGroup | undefined;
+  navSection?: OperatorConsoleNavSection | undefined;
   navParentId?: string | undefined;
+  refreshIntervalMs?: number | undefined;
   mutation?: 'none' | 'cache' | 'durable' | undefined;
   dangerous?: boolean | undefined;
   permission?: string | undefined;
@@ -391,7 +407,17 @@ export interface OperatorConsoleNavGroup {
   id: string;
   label: string;
   order: number;
+  icon?: OperatorConsoleNavIcon | undefined;
 }
+
+export interface OperatorConsoleNavSection {
+  id: string;
+  label: string;
+  order: number;
+  icon?: OperatorConsoleNavIcon | undefined;
+}
+
+export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | 'database' | 'plugins' | 'developer';
 
 export type OperatorConsolePageRenderer =
   | 'overview'
@@ -407,5 +433,7 @@ export type OperatorConsolePageRenderer =
   | 'auditOps'
   | 'language'
   | 'commandParity'
+  | 'pluginSideload'
+  | 'developerActions'
   | 'chatArchive'
   | 'advancedCatalog';

@@ -1,6 +1,8 @@
 import type {
   OperatorConsoleActionDescriptor,
   OperatorConsoleManifest,
+  OperatorConsoleNavIcon,
+  OperatorConsoleNavSection,
   OperatorConsolePageDescriptor
 } from '../../types';
 import type {
@@ -21,6 +23,8 @@ export type {
   ControlValueResponse,
   OperatorConsoleActionDescriptor,
   OperatorConsoleManifest,
+  OperatorConsoleNavIcon,
+  OperatorConsoleNavSection,
   OperatorConsolePageDescriptor
 };
 

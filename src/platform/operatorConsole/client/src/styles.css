@@ -277,6 +277,11 @@ select {
   gap: 8px;
 }
 
+.guided-builder,
+.guided-builder-section,
+.guided-builder-list,
+.guided-template-builder,
+.guided-field,
 .events-profile-builder,
 .events-row-section,
 .events-row-list,
@@ -287,10 +292,13 @@ select {
   min-width: 0;
 }
 
+.guided-builder-section,
 .events-row-section {
   padding-top: 4px;
 }
 
+.guided-builder-section-head,
+.guided-template-head,
 .events-row-section-head,
 .events-template-head {
   display: flex;
@@ -300,6 +308,8 @@ select {
   min-width: 0;
 }
 
+.guided-builder-section-head .ant-typography,
+.guided-template-head .ant-typography,
 .events-row-section-head .ant-typography,
 .events-template-head .ant-typography {
   margin: 0;
@@ -307,12 +317,14 @@ select {
   overflow-wrap: anywhere;
 }
 
+.guided-field span,
 .events-field span {
   color: rgba(255, 255, 255, 0.68);
   font-size: 12px;
   line-height: 1.4;
 }
 
+.guided-builder-card,
 .events-row-card {
   min-width: 0;
   padding: 12px;
@@ -321,6 +333,7 @@ select {
   background: rgba(255, 255, 255, 0.02);
 }
 
+.guided-builder-grid,
 .events-row-grid {
   display: grid;
   grid-template-columns: minmax(130px, 0.8fr) minmax(180px, 1.2fr) minmax(150px, 0.9fr) auto auto;
@@ -329,6 +342,7 @@ select {
   min-width: 0;
 }
 
+.guided-template-builder,
 .events-template-builder {
   padding: 12px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -336,10 +350,12 @@ select {
   background: rgba(255, 255, 255, 0.025);
 }
 
+.guided-template-builder:focus-within,
 .events-template-builder:focus-within {
   border-color: rgba(64, 128, 255, 0.48);
 }
 
+.guided-token-palette,
 .events-token-palette {
   display: flex;
   flex-wrap: wrap;
@@ -351,6 +367,7 @@ select {
   background: rgba(0, 0, 0, 0.16);
 }
 
+.guided-token-button.ant-btn,
 .events-token-button.ant-btn {
   display: inline-grid;
   grid-template-columns: minmax(0, 1fr);
@@ -362,6 +379,8 @@ select {
   text-align: left;
 }
 
+.guided-token-button span,
+.guided-token-button small,
 .events-token-button span,
 .events-token-button small {
   min-width: 0;
@@ -369,6 +388,7 @@ select {
   text-overflow: ellipsis;
 }
 
+.guided-token-button small,
 .events-token-button small {
   color: rgba(255, 255, 255, 0.55);
   font-size: 11px;
@@ -569,6 +589,8 @@ select {
   .ant-table-thead > tr > th,
   .ant-table-tbody > tr > td,
   .resource-list-item,
+  .guided-builder-card,
+  .guided-template-builder,
   .events-row-card,
   .events-template-builder,
   .log-block {
@@ -692,12 +714,15 @@ select {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .guided-builder-section-head,
+  .guided-template-head,
   .events-row-section-head,
   .events-template-head {
     align-items: stretch;
     flex-direction: column;
   }
 
+  .guided-builder-grid,
   .events-row-grid {
     grid-template-columns: 1fr;
   }

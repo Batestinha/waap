@@ -55,12 +55,14 @@ export interface ControlUiHint {
     | 'number'
     | 'duration'
     | 'json'
+    | 'builder'
     | 'entity-picker'
     | 'action';
   label?: string | undefined;
   helpText?: string | undefined;
   affectedService?: string | undefined;
   options?: SchemaEnumOption[] | undefined;
+  builderId?: string | undefined;
 }
 
 export interface ConfirmationMetadata {
