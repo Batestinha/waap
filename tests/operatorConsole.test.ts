@@ -510,6 +510,9 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/profiles/templates');
     expect(app).toContain('Reusable Bot Profiles');
     expect(app).toContain('function BotProfileDrawer');
+    expect(app).toContain('function useOptionalPageData');
+    expect(app).toContain('setData(null);');
+    expect(app).not.toContain("path ?? '/api/v1/health'");
     expect(app).toContain('Account Bindings');
     expect(app).toContain('Attached Accounts');
     expect(app).toContain('Available Accounts');

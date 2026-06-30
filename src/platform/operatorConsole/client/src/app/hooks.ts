@@ -44,10 +44,53 @@ export function usePageData<T>(path: string, refreshKey: number, onAuthLost: () 
 }
 
 export function useOptionalPageData<T>(path: string | null, refreshKey: number, onAuthLost: () => void): AsyncState<T> {
-  const empty = useCallback(() => undefined, []);
-  const state = usePageData<T>(path ?? '/api/v1/health', path ? refreshKey : -1, path ? onAuthLost : empty);
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [localRefresh, setLocalRefresh] = useState(0);
+
+  const reload = useCallback(() => setLocalRefresh((value) => value + 1), []);
+
+  useEffect(() => {
+    if (!path) {
+      setData(null);
+      setLoading(false);
+      setError('');
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    setData(null);
+    void api<T>(path)
+      .then((payload) => {
+        if (!cancelled) {
+          setData(payload);
+        }
+      })
+      .catch((nextError) => {
+        if (nextError instanceof ApiError && nextError.status === 401) {
+          onAuthLost();
+          return;
+        }
+        if (!cancelled) {
+          setError(errorMessage(nextError));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [path, refreshKey, localRefresh, onAuthLost]);
+
   if (!path) {
     return { data: null, loading: false, error: '', reload: () => undefined };
   }
-  return state;
+  return { data, loading, error, reload };
 }
