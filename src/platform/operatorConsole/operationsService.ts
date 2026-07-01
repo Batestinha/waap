@@ -97,10 +97,19 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
 
+const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1).optional())
+  .transform((value) => value || undefined);
+const requiredRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1));
+
 const actionEnvelopeSchema = z.object({
   confirm: z.boolean().optional(),
-  envFile: z.string().trim().min(1).optional()
+  envFile: z.string().trim().min(1).optional(),
+  runtimeBindingId: optionalRuntimeBindingIdSchema
 }).passthrough();
+
+const selectedRuntimeSchema = z.object({
+  runtimeBindingId: requiredRuntimeBindingIdSchema
+});
 
 const groupChatIdSchema = z.string()
   .trim()
@@ -130,6 +139,7 @@ const optionalArchiveLimitParam = z.preprocess((value) => {
 }, z.coerce.number().int().positive().optional());
 
 const chatArchiveBrowseInputSchema = z.object({
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
   query: optionalArchiveQueryParam,
   chatId: optionalArchiveQueryParam,
   authorWid: optionalArchiveQueryParam,
@@ -138,6 +148,7 @@ const chatArchiveBrowseInputSchema = z.object({
   limit: optionalArchiveLimitParam
 }).strict();
 const chatArchiveExportInputSchema = z.object({
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam,
   format: optionalArchiveQueryParam,
   since: optionalArchiveQueryParam,
@@ -145,7 +156,8 @@ const chatArchiveExportInputSchema = z.object({
   disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
 }).strict();
 const chatArchiveMediaParamsSchema = z.object({
-  mediaId: z.string().trim().min(1)
+  mediaId: z.string().trim().min(1),
+  runtimeBindingId: requiredRuntimeBindingIdSchema
 }).strict();
 const eventCalendarParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
@@ -377,7 +389,7 @@ const communityDeleteInputSchema = groupRuntimeInputSchema.extend({
   deleteChildren: z.boolean().optional()
 }).strict();
 
-type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate>;
+type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate> & { runtimeBindingId: string };
 
 interface GroupBindingOption {
   runtimeBindingId: string;
@@ -397,6 +409,13 @@ interface RuntimeBridgeActionTarget {
   botProfileId: string;
   appBaseUrl: string;
   token: string;
+}
+
+interface SelectedRuntimeContext {
+  runtimeBindingId: string;
+  whatsAppSessionId: string;
+  botProfileId: string;
+  envFile?: string | undefined;
 }
 
 interface OperatorConsoleOperationsServiceDeps {
@@ -573,12 +592,16 @@ export class OperatorConsoleOperationsService {
     };
   }
 
-  async groupsList(filter?: string | undefined) {
+  async groupsList(input: unknown = {}) {
+    const parsed = selectedRuntimeSchema.extend({
+      filter: z.string().optional()
+    }).parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
       return { ok: true, groups: [], database };
     }
-    return this.groups.listGroups(filter);
+    return this.groupManagerForRuntime(context).listGroups(parsed.filter);
   }
 
   async groupCommunityTree(input: unknown = {}) {
@@ -588,9 +611,6 @@ export class OperatorConsoleOperationsService {
       return { ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings: [], selectedBinding: null, database };
     }
     const bindings = await this.groupBindingOptions();
-    if (!parsed.runtimeBindingId) {
-      return { ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings, selectedBinding: null, database };
-    }
     const selectedBinding = await this.resolveGroupBinding(parsed, bindings);
     const tree = await this.groupManagerForBinding(selectedBinding).communityTree(parsed.filter);
     return {
@@ -788,31 +808,40 @@ export class OperatorConsoleOperationsService {
     };
   }
 
-  async scopesList() {
+  async scopesList(input: unknown = {}) {
+    const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
     const database = await this.databaseStatus();
     if (!database.ok) {
       return [];
     }
-    return this.scopes.listScopes();
+    return this.scopeManagerForRuntime(context).listScopes();
   }
 
-  async scopesDump(scopeId?: string | undefined) {
+  async scopesDump(input: unknown = {}) {
+    const parsed = selectedRuntimeSchema.merge(optionalScopeIdSchema).parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
       return [];
     }
-    return this.scopes.dumpScopes(scopeId) ?? [];
+    return this.scopeManagerForRuntime(context).dumpScopes(parsed.scopeId) ?? [];
   }
 
-  async scopeTree(rootScopeId?: string | undefined) {
+  async scopeTree(input: unknown = {}) {
+    const parsed = selectedRuntimeSchema.extend({
+      rootScopeId: z.string().trim().min(1).optional()
+    }).parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
       return { roots: [], database };
     }
-    return this.scopes.buildTree(rootScopeId);
+    return this.scopeManagerForRuntime(context).buildTree(parsed.rootScopeId);
   }
 
-  async pluginStoreOverview() {
+  async pluginStoreOverview(input: unknown = {}) {
+    const parsed = z.object({ runtimeBindingId: optionalRuntimeBindingIdSchema }).parse(input ?? {});
+    const context = parsed.runtimeBindingId ? await this.resolveRuntimeContext(parsed) : undefined;
     const database = await this.databaseStatus();
     if (!database.ok) {
       return {
@@ -832,15 +861,17 @@ export class OperatorConsoleOperationsService {
         database
       };
     }
-    return this.pluginStore.getStore();
+    return this.pluginStore.getStore(context);
   }
 
-  async pluginStoreDetail(pluginId: string) {
+  async pluginStoreDetail(pluginId: string, input: unknown = {}) {
+    const parsed = z.object({ runtimeBindingId: optionalRuntimeBindingIdSchema }).parse(input ?? {});
+    const context = parsed.runtimeBindingId ? await this.resolveRuntimeContext(parsed) : undefined;
     const database = await this.databaseStatus();
     if (!database.ok) {
       return { plugin: null, registryVersions: [], installation: null, packageManifest: null, enabledScopes: [], dependencyStatus: [], database };
     }
-    return this.pluginStore.getPlugin(pluginId);
+    return this.pluginStore.getPlugin(pluginId, context);
   }
 
   async pluginRegistrySources() {
@@ -891,16 +922,19 @@ export class OperatorConsoleOperationsService {
     return this.pluginStore.sideload(input);
   }
 
-  async enablePluginScope(input: { pluginId: string; scopeId: string }) {
-    return this.pluginStore.enable(input.pluginId, input.scopeId);
+  async enablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
+    const context = await this.resolveRuntimeContext(input);
+    return this.pluginStore.enable(input.pluginId, input.scopeId, context);
   }
 
-  async disablePluginScope(input: { pluginId: string; scopeId: string }) {
-    return this.pluginStore.disable(input.pluginId, input.scopeId);
+  async disablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
+    const context = await this.resolveRuntimeContext(input);
+    return this.pluginStore.disable(input.pluginId, input.scopeId, context);
   }
 
-  async configurePluginScope(input: { pluginId: string; scopeId: string; config?: unknown }) {
-    return this.pluginStore.configure(input.pluginId, input.scopeId, input.config ?? {});
+  async configurePluginScope(input: { pluginId: string; scopeId: string; config?: unknown; runtimeBindingId?: string | undefined }) {
+    const context = await this.resolveRuntimeContext(input);
+    return this.pluginStore.configure(input.pluginId, input.scopeId, input.config ?? {}, context);
   }
 
   async executeOperatorConsoleAction(actionId: string, body: unknown) {
@@ -918,7 +952,7 @@ export class OperatorConsoleOperationsService {
     }
 
     const result = action.runtime === 'bot'
-      ? await this.executeRuntimeBridgeAction(actionId, body ?? {}, envelope.envFile)
+      ? await this.executeRuntimeBridgeActionForBinding(actionId, body ?? {}, (await this.resolveRuntimeContext(envelope)).runtimeBindingId)
       : await this.executeImplementedOperatorConsoleAction(actionId, body ?? {});
     if (action.mutation !== 'none') {
       await this.auditOperatorConsoleAction(actionId, body);
@@ -932,81 +966,109 @@ export class OperatorConsoleOperationsService {
 
   private async executeImplementedOperatorConsoleAction(actionId: string, body: unknown): Promise<unknown> {
     switch (actionId) {
-      case 'group.list':
-        return this.groupsList(z.object({ filter: z.string().optional() }).parse(body).filter);
-      case 'group.status': {
-        const input = actionSchemas.groupStatus.parse(body);
-        return this.groups.getGroupStatus(input.chatId);
+      case 'group.list': {
+        return this.groupsList(body);
       }
-      case 'group.ignored':
-        return this.groups.listIgnoredGroups();
+      case 'group.status': {
+        const context = await this.runtimeContextFromBody(body);
+        const input = actionSchemas.groupStatus.parse(body);
+        return this.groupManagerForRuntime(context).getGroupStatus(input.chatId);
+      }
+      case 'group.ignored': {
+        const context = await this.runtimeContextFromBody(body);
+        return this.groupManagerForRuntime(context).listIgnoredGroups();
+      }
       case 'group.newScope': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupNewScope.parse(body);
-        const scopeId = await this.groups.newScope(OPERATOR_CONSOLE_ACTOR_WID, input.kind, input.name);
+        const scopeId = await this.groupManagerForRuntime(context).newScope(OPERATOR_CONSOLE_ACTOR_WID, input.kind, input.name);
         return { scopeId };
       }
       case 'group.attach': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupScopeLink.parse(body);
-        await this.groups.attach(input.scopeId, input.chatId);
+        await this.groupManagerForRuntime(context).attach(input.scopeId, input.chatId);
         return { scopeId: input.scopeId, chatId: input.chatId, attached: true };
       }
       case 'group.detach': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupScopeLink.parse(body);
-        const count = await this.groups.detach(input.scopeId, input.chatId);
+        const count = await this.groupManagerForRuntime(context).detach(input.scopeId, input.chatId);
         return { scopeId: input.scopeId, chatId: input.chatId, count };
       }
       case 'group.mode': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupMode.parse(body);
-        await this.groups.setMode(input.chatId, input.mode);
+        await this.groupManagerForRuntime(context).setMode(input.chatId, input.mode);
         return { chatId: input.chatId, mode: input.mode };
       }
       case 'group.leave': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupChat.parse(body);
-        await this.groups.markLeft(input.chatId);
+        await this.groupManagerForRuntime(context).markLeft(input.chatId);
         return { chatId: input.chatId, status: EnrollmentStatus.LEFT };
       }
-      case 'group.restore':
-        return this.groups.restoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
-      case 'group.ignore':
-        return this.groups.ignoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
-      case 'group.unignore':
-        return this.groups.unignoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
-      case 'group.communityPolicy':
-        return this.groups.getCommunityInheritancePolicy(actionSchemas.groupChat.parse(body).chatId);
+      case 'group.restore': {
+        const context = await this.runtimeContextFromBody(body);
+        return this.groupManagerForRuntime(context).restoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
+      }
+      case 'group.ignore': {
+        const context = await this.runtimeContextFromBody(body);
+        return this.groupManagerForRuntime(context).ignoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
+      }
+      case 'group.unignore': {
+        const context = await this.runtimeContextFromBody(body);
+        return this.groupManagerForRuntime(context).unignoreGroup(actionSchemas.groupChat.parse(body).chatId, OPERATOR_CONSOLE_ACTOR_WID);
+      }
+      case 'group.communityPolicy': {
+        const context = await this.runtimeContextFromBody(body);
+        return this.groupManagerForRuntime(context).getCommunityInheritancePolicy(actionSchemas.groupChat.parse(body).chatId);
+      }
       case 'group.communityInherit': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupCommunityInherit.parse(body);
-        return this.groups.setCommunityInheritanceEnabled(input.chatId, input.enabled, OPERATOR_CONSOLE_ACTOR_WID);
+        return this.groupManagerForRuntime(context).setCommunityInheritanceEnabled(input.chatId, input.enabled, OPERATOR_CONSOLE_ACTOR_WID);
       }
       case 'group.communityMap': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupCommunityMap.parse(body);
-        return this.groups.mapCommunityInheritanceScope(input.chatId, input.scopeId, OPERATOR_CONSOLE_ACTOR_WID);
+        return this.groupManagerForRuntime(context).mapCommunityInheritanceScope(input.chatId, input.scopeId, OPERATOR_CONSOLE_ACTOR_WID);
       }
 
-      case 'subowner.list':
-        return this.subownerManager.listSubowners();
+      case 'subowner.list': {
+        const context = await this.runtimeContextFromBody(body);
+        return this.subownerManagerForRuntime(context).listSubowners();
+      }
       case 'subowner.grant': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.subownerTargets.parse(body);
         const results = [];
-        const ownerWid = await this.boundOwnerWid();
+        const ownerManager = this.ownerManagerForRuntime(context);
+        const ownerWid = await this.boundOwnerWid(ownerManager);
         for (const targetWid of input.targetWids) {
-          results.push({ targetWid, granted: await this.ownerManager.grantSubownerByOwner(ownerWid, targetWid) });
+          results.push({ targetWid, granted: await ownerManager.grantSubownerByOwner(ownerWid, targetWid) });
         }
         return { results };
       }
       case 'subowner.revoke': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.subownerTargets.parse(body);
         const results = [];
-        const ownerWid = await this.boundOwnerWid();
+        const ownerManager = this.ownerManagerForRuntime(context);
+        const ownerWid = await this.boundOwnerWid(ownerManager);
         for (const targetWid of input.targetWids) {
-          results.push({ targetWid, revoked: await this.ownerManager.revokeSubownerByOwner(ownerWid, targetWid) });
+          results.push({ targetWid, revoked: await ownerManager.revokeSubownerByOwner(ownerWid, targetWid) });
         }
         return { results };
       }
-      case 'subowner.audit':
-        return this.subownerManager.recentAudit(boundedLimit(actionSchemas.subownerAudit.parse(body).limit, 10, 100));
+      case 'subowner.audit': {
+        const context = await this.runtimeContextFromBody(body);
+        return this.subownerManagerForRuntime(context).recentAudit(boundedLimit(actionSchemas.subownerAudit.parse(body).limit, 10, 100));
+      }
       case 'account.inspect': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.accountTarget.parse(body);
-        return this.accountManager.profile({
+        return this.accountManagerForRuntime(context).profile({
           wid: input.wid,
           transport: this.cachedContactTransport(),
           ...(input.scopeId ? { scopeId: input.scopeId } : {}),
@@ -1014,13 +1076,15 @@ export class OperatorConsoleOperationsService {
         });
       }
       case 'account.sources': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.accountTarget.parse(body);
-        return this.accountManager.sourceLines(input.wid);
+        return this.accountManagerForRuntime(context).sourceLines(input.wid);
       }
       case 'account.explain': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.accountTarget.parse(body);
         return {
-          text: await this.accountManager.explain({
+          text: await this.accountManagerForRuntime(context).explain({
             wid: input.wid,
             transport: this.cachedContactTransport(),
             ...(input.scopeId ? { scopeId: input.scopeId } : {}),
@@ -1029,65 +1093,80 @@ export class OperatorConsoleOperationsService {
         };
       }
       case 'account.list': {
+        const context = await this.runtimeContextFromBody(body);
+        const accountManager = this.accountManagerForRuntime(context);
         const input = actionSchemas.accountList.parse(body);
         if (!input.mode) {
-          return this.accountManager.listKnownAccountInventory(this.cachedContactTransport());
+          return accountManager.listKnownAccountInventory(this.cachedContactTransport());
         }
         if (input.mode === 'known-type') {
           const value = parseKnownType(input.value);
           if (!value) {
             throw httpError(400, 'Expected value to be one of bot_admin, bot_group, or bot_contact.');
           }
-          return this.accountManager.listKnownType(value, this.cachedContactTransport());
+          return accountManager.listKnownType(value, this.cachedContactTransport());
         }
         const accessPlane = parseAccessPlane(input.value);
         if (!accessPlane) {
           throw httpError(400, 'Expected value to be one of bot_admin, group_admin, or group_member.');
         }
-        return this.accountManager.listAccessPlane(accessPlane, input.scopeId);
+        return accountManager.listAccessPlane(accessPlane, input.scopeId);
       }
       case 'account.setKnownType': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.accountKnownType.parse(body);
-        return this.accountManager.setKnownType(input);
+        return this.accountManagerForRuntime(context).setKnownType(input);
       }
       case 'account.setAccessPlane': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.accountAccessPlane.parse(body);
-        return this.accountManager.setAccessPlane(input);
+        return this.accountManagerForRuntime(context).setAccessPlane(input);
       }
-      case 'account.setScopedRole':
-        return this.setAccountScopedRole(actionSchemas.accountScopedRole.parse(body));
+      case 'account.setScopedRole': {
+        const context = await this.runtimeContextFromBody(body);
+        return this.setAccountScopedRole(actionSchemas.accountScopedRole.parse(body), this.permissionManagerForRuntime(context));
+      }
 
       case 'scope.list':
-        return this.scopesList();
+        return this.scopesList(body);
       case 'scope.dump':
-        return this.scopes.dumpScopes(optionalScopeIdSchema.parse(body).scopeId);
-      case 'scope.tree':
-        return this.scopeTree(optionalScopeIdSchema.parse(body).scopeId);
+        return this.scopesDump(body);
+      case 'scope.tree': {
+        const input = optionalScopeIdSchema.parse(body);
+        return this.scopeTree({ ...selectedRuntimeSchema.parse(body), ...(input.scopeId ? { rootScopeId: input.scopeId } : {}) });
+      }
       case 'scope.delete': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.scopeDelete.parse(body);
-        return this.scopes.deleteScope(input.scopeId, input);
+        return this.scopeManagerForRuntime(context).deleteScope(input.scopeId, input);
       }
 
-      case 'permission.roles':
-        await this.permissions.seedDefaults();
-        return this.permissions.listRoles();
+      case 'permission.roles': {
+        const context = await this.runtimeContextFromBody(body);
+        const permissions = this.permissionManagerForRuntime(context);
+        await permissions.seedDefaults();
+        return permissions.listRoles();
+      }
       case 'permission.assignments':
-        return (await this.permissionsView(z.object({ filter: z.string().optional() }).parse(body).filter)).assignments;
+        return (await this.permissionsView({ ...z.object({ filter: z.string().optional() }).parse(body), ...selectedRuntimeSchema.parse(body) })).assignments;
       case 'permission.overrides':
-        return (await this.permissionsView(z.object({ filter: z.string().optional() }).parse(body).filter)).overrides;
+        return (await this.permissionsView({ ...z.object({ filter: z.string().optional() }).parse(body), ...selectedRuntimeSchema.parse(body) })).overrides;
       case 'permission.grant': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionRole.parse(body);
-        await this.permissions.grantRole({ actorWid: OPERATOR_CONSOLE_ACTOR_WID, ...input });
+        await this.permissionManagerForRuntime(context).grantRole({ actorWid: OPERATOR_CONSOLE_ACTOR_WID, ...input });
         return { ok: true, targetWid: input.targetWid, roleName: input.roleName, scopeId: input.scopeId };
       }
       case 'permission.revoke': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionRole.parse(body);
-        const count = await this.permissions.revokeRole({ actorWid: OPERATOR_CONSOLE_ACTOR_WID, ...input });
+        const count = await this.permissionManagerForRuntime(context).revokeRole({ actorWid: OPERATOR_CONSOLE_ACTOR_WID, ...input });
         return { ok: true, targetWid: input.targetWid, roleName: input.roleName, scopeId: input.scopeId, count };
       }
       case 'permission.allow': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionOverride.parse(body);
-        return this.permissions.setOverride({
+        return this.permissionManagerForRuntime(context).setOverride({
           actorWid: OPERATOR_CONSOLE_ACTOR_WID,
           targetWid: input.targetWid,
           action: input.action,
@@ -1097,8 +1176,9 @@ export class OperatorConsoleOperationsService {
         });
       }
       case 'permission.deny': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionOverride.parse(body);
-        return this.permissions.setOverride({
+        return this.permissionManagerForRuntime(context).setOverride({
           actorWid: OPERATOR_CONSOLE_ACTOR_WID,
           targetWid: input.targetWid,
           action: input.action,
@@ -1108,8 +1188,9 @@ export class OperatorConsoleOperationsService {
         });
       }
       case 'permission.clearOverride': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionOverride.parse(body);
-        return this.permissions.clearOverride({
+        return this.permissionManagerForRuntime(context).clearOverride({
           actorWid: OPERATOR_CONSOLE_ACTOR_WID,
           targetWid: input.targetWid,
           action: input.action,
@@ -1117,21 +1198,27 @@ export class OperatorConsoleOperationsService {
         });
       }
       case 'permission.effective': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionEffective.parse(body);
-        return this.permissions.effectivePermissions(input.targetWid, input.scopeId);
+        return this.permissionManagerForRuntime(context).effectivePermissions(input.targetWid, input.scopeId);
       }
-      case 'permission.matrix':
-        await this.permissions.seedDefaults();
-        return { text: await this.permissions.permissionMatrix() };
+      case 'permission.matrix': {
+        const context = await this.runtimeContextFromBody(body);
+        const permissions = this.permissionManagerForRuntime(context);
+        await permissions.seedDefaults();
+        return { text: await permissions.permissionMatrix() };
+      }
       case 'permission.whoCan': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionWhoCan.parse(body);
-        return this.permissions.whoCan(input.action, input.scopeId);
+        return this.permissionManagerForRuntime(context).whoCan(input.action, input.scopeId);
       }
       case 'permission.why':
       case 'permission.simulate': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionWhy.parse(body);
         return {
-          text: await this.permissions.why(input.actorWid, input.action, input.scopeId, input.targetWid)
+          text: await this.permissionManagerForRuntime(context).why(input.actorWid, input.action, input.scopeId, input.targetWid)
         };
       }
 
@@ -1152,60 +1239,74 @@ export class OperatorConsoleOperationsService {
         return this.audit.getAuditEvent(actionSchemas.auditShow.parse(body).id);
 
       case 'outbox.list':
-        return this.outbox(actionSchemas.outboxList.parse(body));
-      case 'outbox.show':
-        return this.ops.getOutbox(actionSchemas.outboxShow.parse(body).id);
-      case 'outbox.retry':
-        return new OutboxService(this.db, new PrismaAuditLogger(this.db), this.config.RUNTIME_BINDING_ID).retryOutboxMessage({
+        return this.outbox({ ...actionSchemas.outboxList.parse(body), ...selectedRuntimeSchema.parse(body) });
+      case 'outbox.show': {
+        const context = await this.runtimeContextFromBody(body);
+        return this.opsForRuntime(context).getOutbox(actionSchemas.outboxShow.parse(body).id);
+      }
+      case 'outbox.retry': {
+        const context = await this.runtimeContextFromBody(body);
+        return this.outboxServiceForRuntime(context).retryOutboxMessage({
           id: actionSchemas.outboxShow.parse(body).id,
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
         });
+      }
 
       case 'language.list':
-        return this.languagePacks();
-      case 'language.validate':
-        return new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).validateDirectory(actionSchemas.languageSource.parse(body).sourcePath);
+        return this.languagePacks(body);
+      case 'language.validate': {
+        const context = await this.runtimeContextFromBody(body);
+        return new I18nService({ db: this.db, botProfileId: context.botProfileId }).validateDirectory(actionSchemas.languageSource.parse(body).sourcePath);
+      }
       case 'language.install': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageInstall.parse(body);
-        return new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).installFromDirectory(input.sourcePath, languageScope(input.scope));
+        return new I18nService({ db: this.db, botProfileId: context.botProfileId }).installFromDirectory(input.sourcePath, languageScope(input.scope));
       }
       case 'language.enable': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageLocaleScope.parse(body);
-        const count = await new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
+        const count = await new I18nService({ db: this.db, botProfileId: context.botProfileId }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
         return { locale: input.locale, count, enabled: true };
       }
       case 'language.disable': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageLocaleScope.parse(body);
-        const count = await new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).setPackLocaleEnabled(input.locale, false, languageScope(input.scope));
+        const count = await new I18nService({ db: this.db, botProfileId: context.botProfileId }).setPackLocaleEnabled(input.locale, false, languageScope(input.scope));
         return { locale: input.locale, count, enabled: false };
       }
       case 'language.uninstall': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageLocaleScope.parse(body);
-        return new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).uninstallLanguagePack({
+        return new I18nService({ db: this.db, botProfileId: context.botProfileId }).uninstallLanguagePack({
           locale: input.locale,
           scope: languageScope(input.scope),
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
         });
       }
       case 'language.set': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageSet.parse(body);
-        const i18n = new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID });
+        const i18n = new I18nService({ db: this.db, botProfileId: context.botProfileId });
         await i18n.loadInstalledLanguagePacks();
         await i18n.setLocalePreference(input.subjectKind, input.subjectId, input.locale);
         return { subjectKind: input.subjectKind, subjectId: input.subjectId, locale: input.locale };
       }
-      case 'language.reload':
-        return new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID }).reloadLanguagePacks({
+      case 'language.reload': {
+        const context = await this.runtimeContextFromBody(body);
+        return new I18nService({ db: this.db, botProfileId: context.botProfileId }).reloadLanguagePacks({
           ...actionSchemas.languageReload.parse(body),
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
         });
+      }
       case 'language.status': {
-        const i18n = new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID });
+        const context = await this.runtimeContextFromBody(body);
+        const i18n = new I18nService({ db: this.db, botProfileId: context.botProfileId });
         await i18n.loadInstalledLanguagePacks();
         return { defaultLocale: i18n.getDefaultLocale(), installedLocales: i18n.installedLocales() };
       }
       case 'language.generate':
-        return this.generateLanguagePackForOperator(actionSchemas.languageGenerate.parse(body));
+        return this.generateLanguagePackForOperator({ ...actionSchemas.languageGenerate.parse(body), ...selectedRuntimeSchema.parse(body) });
 
       case 'plugin.list':
       case 'plugin.registry':
@@ -1219,14 +1320,15 @@ export class OperatorConsoleOperationsService {
       case 'plugin.remove':
         return this.removePlugin(actionSchemas.pluginRemove.parse(body));
       case 'plugin.enable':
-        return this.enablePluginScope(actionSchemas.pluginScope.parse(body));
+        return this.enablePluginScope({ ...actionSchemas.pluginScope.parse(body), ...selectedRuntimeSchema.parse(body) });
       case 'plugin.disable':
-        return this.disablePluginScope(actionSchemas.pluginScope.parse(body));
+        return this.disablePluginScope({ ...actionSchemas.pluginScope.parse(body), ...selectedRuntimeSchema.parse(body) });
       case 'plugin.config':
-        return this.configurePluginScope(actionSchemas.pluginConfig.parse(body));
+        return this.configurePluginScope({ ...actionSchemas.pluginConfig.parse(body), ...selectedRuntimeSchema.parse(body) });
       case 'plugin.configUnset': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.pluginConfigUnset.parse(body);
-        return (await this.pluginStore.createPluginManager()).unsetConfig(
+        return (await this.pluginStore.createPluginManager(context)).unsetConfig(
           input.pluginId,
           input.scopeId,
           input.key,
@@ -1234,28 +1336,32 @@ export class OperatorConsoleOperationsService {
         );
       }
       case 'plugin.configReset': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.pluginScope.parse(body);
-        return (await this.pluginStore.createPluginManager()).resetConfig(
+        return (await this.pluginStore.createPluginManager(context)).resetConfig(
           input.pluginId,
           input.scopeId,
           OPERATOR_CONSOLE_ACTOR_WID
         );
       }
       case 'plugin.status': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.pluginScope.parse(body);
-        return { text: await (await this.pluginStore.createPluginManager()).status(input.pluginId, input.scopeId) };
+        return { text: await (await this.pluginStore.createPluginManager(context)).status(input.pluginId, input.scopeId) };
       }
       case 'plugin.verify':
         return this.verifyPlugin(actionSchemas.pluginId.parse(body));
       case 'plugin.trust':
         return this.trustPlugin(actionSchemas.pluginTrust.parse(body));
       case 'plugin.reload': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.pluginReload.parse(body);
-        return (await this.pluginStore.createPluginManager()).reload(input.pluginId);
+        return (await this.pluginStore.createPluginManager(context)).reload(input.pluginId);
       }
       case 'plugin.test': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.pluginId.parse(body);
-        const manifest = (await this.pluginStore.createPluginManager())
+        const manifest = (await this.pluginStore.createPluginManager(context))
           .listManifests()
           .find((candidate) => candidate.pluginId === input.pluginId);
         if (!manifest) {
@@ -1266,8 +1372,9 @@ export class OperatorConsoleOperationsService {
         return { ok: true, pluginId: input.pluginId, version: manifest.version };
       }
       case 'plugin.explain': {
+        const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.pluginId.parse(body);
-        return { text: (await this.pluginStore.createPluginManager()).explain(input.pluginId) };
+        return { text: (await this.pluginStore.createPluginManager(context)).explain(input.pluginId) };
       }
       default:
         throw httpError(501, `Operator-console action ${actionId} is not implemented.`);
@@ -1326,6 +1433,96 @@ export class OperatorConsoleOperationsService {
     };
   }
 
+  private async runtimeContextFromBody(body: unknown): Promise<SelectedRuntimeContext> {
+    const envelope = actionEnvelopeSchema.parse(body ?? {});
+    return this.resolveRuntimeContext(envelope);
+  }
+
+  private async resolveRuntimeContext(input: { runtimeBindingId?: string | undefined }): Promise<SelectedRuntimeContext> {
+    const runtimeBindingId = input.runtimeBindingId?.trim();
+    if (!runtimeBindingId) {
+      throw httpError(400, 'Select a bot before using this operation.');
+    }
+    const binding = await this.db.runtimeBinding.findUnique({
+      where: { id: runtimeBindingId },
+      select: {
+        id: true,
+        whatsAppSessionId: true,
+        botProfileId: true,
+        envFile: true
+      }
+    });
+    if (!binding) {
+      throw httpError(404, `Unknown bot: ${runtimeBindingId}`);
+    }
+    return {
+      runtimeBindingId: binding.id,
+      whatsAppSessionId: binding.whatsAppSessionId,
+      botProfileId: binding.botProfileId,
+      ...(binding.envFile ? { envFile: binding.envFile } : {})
+    };
+  }
+
+  private configForRuntime(context: SelectedRuntimeContext): AppConfig {
+    return {
+      ...this.config,
+      BOT_PROFILE_ID: context.botProfileId,
+      RUNTIME_BINDING_ID: context.runtimeBindingId,
+      WHATSAPP_SESSION_ID: context.whatsAppSessionId,
+      ...(context.envFile ? { BOT_ENV_FILE: context.envFile } : {})
+    };
+  }
+
+  private groupManagerForRuntime(context: SelectedRuntimeContext): GroupManager {
+    return new GroupManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId);
+  }
+
+  private scopeManagerForRuntime(context: SelectedRuntimeContext): ScopeManager {
+    return new ScopeManager(this.db, context.botProfileId);
+  }
+
+  private permissionManagerForRuntime(context: SelectedRuntimeContext): PermissionManager {
+    return new PermissionManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId);
+  }
+
+  private subownerManagerForRuntime(context: SelectedRuntimeContext): SubownerManager {
+    return new SubownerManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId);
+  }
+
+  private accountManagerForRuntime(context: SelectedRuntimeContext): AccountManager {
+    return new AccountManager(this.db, context.botProfileId, context.runtimeBindingId);
+  }
+
+  private ownerManagerForRuntime(context: SelectedRuntimeContext): OwnerManager {
+    return new OwnerManager(this.configForRuntime(context), this.db, new PrismaAuditLogger(this.db), new I18nService({
+      db: this.db,
+      botProfileId: context.botProfileId
+    }));
+  }
+
+  private opsForRuntime(context: SelectedRuntimeContext): OpsService {
+    return new OpsService(this.db, context.botProfileId, context.runtimeBindingId);
+  }
+
+  private outboxServiceForRuntime(context: SelectedRuntimeContext): OutboxService {
+    return new OutboxService(this.db, new PrismaAuditLogger(this.db), context.runtimeBindingId);
+  }
+
+  private runtimeConfigForRuntime(context: SelectedRuntimeContext): RuntimeConfigService {
+    return new RuntimeConfigService(this.db, context.botProfileId);
+  }
+
+  private chatArchiveForRuntime(context: SelectedRuntimeContext): ChatArchiveService {
+    return new ChatArchiveService(this.db, context.botProfileId, {
+      mediaStore: new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR),
+      runtimeBindingId: context.runtimeBindingId
+    });
+  }
+
+  private chatArchiveAccessForRuntime(context: SelectedRuntimeContext): ChatArchiveAccessService {
+    return new ChatArchiveAccessService(this.db, context.botProfileId, context.runtimeBindingId);
+  }
+
   private groupManagerForBinding(binding: GroupBindingOption): GroupManager {
     return new GroupManager(this.db, new PrismaAuditLogger(this.db), binding.botProfileId, binding.runtimeBindingId);
   }
@@ -1377,7 +1574,7 @@ export class OperatorConsoleOperationsService {
   }
 
   private async executeRuntimeBridgeActionForBinding(actionId: string, body: unknown, runtimeBindingId: string): Promise<unknown> {
-    const binding = await this.resolveGroupBinding({ runtimeBindingId });
+    const binding = await this.resolveRuntimeContext({ runtimeBindingId });
     if (!binding.envFile) {
       throw httpError(409, `Bot ${runtimeBindingId} does not have a runtime env file.`);
     }
@@ -1463,25 +1660,30 @@ export class OperatorConsoleOperationsService {
     }
   }
 
-  async permissionsView(filter?: string | undefined) {
+  async permissionsView(input: unknown = {}) {
+    const parsed = selectedRuntimeSchema.extend({
+      filter: z.string().optional()
+    }).parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
       return { roles: [], assignments: [], overrides: [], database };
     }
-    const parsedFilter = filter ? { kind: 'query' as const, value: filter } : undefined;
+    const permissions = this.permissionManagerForRuntime(context);
+    const parsedFilter = parsed.filter ? { kind: 'query' as const, value: parsed.filter } : undefined;
     const [roles, assignments, overrides] = await Promise.all([
-      this.permissions.listRoles(),
-      this.permissions.listAssignments(parsedFilter),
-      this.permissions.listOverrides(parsedFilter)
+      permissions.listRoles(),
+      permissions.listAssignments(parsedFilter),
+      permissions.listOverrides(parsedFilter)
     ]);
     return { roles, assignments, overrides };
   }
 
-  private async setAccountScopedRole(input: { wid: string; scopeId: string; roleName?: string | undefined }) {
-    const assignments = (await this.permissions.listAssignments({ kind: 'identity', value: input.wid }))
+  private async setAccountScopedRole(input: { wid: string; scopeId: string; roleName?: string | undefined }, permissions: PermissionManager) {
+    const assignments = (await permissions.listAssignments({ kind: 'identity', value: input.wid }))
       .filter((assignment) => assignment.scopeId === input.scopeId);
     for (const assignment of assignments) {
-      await this.permissions.revokeRole({
+      await permissions.revokeRole({
         actorWid: OPERATOR_CONSOLE_ACTOR_WID,
         targetWid: input.wid,
         roleName: assignment.roleName,
@@ -1490,7 +1692,7 @@ export class OperatorConsoleOperationsService {
     }
     const nextRoleName = input.roleName?.trim();
     if (nextRoleName && nextRoleName !== 'none') {
-      await this.permissions.grantRole({
+      await permissions.grantRole({
         actorWid: OPERATOR_CONSOLE_ACTOR_WID,
         targetWid: input.wid,
         roleName: nextRoleName,
@@ -1517,12 +1719,13 @@ export class OperatorConsoleOperationsService {
     });
   }
 
-  async outbox(input: { status?: OutboxStatus | undefined; limit?: number | undefined }) {
+  async outbox(input: { runtimeBindingId?: string | undefined; status?: OutboxStatus | undefined; limit?: number | undefined }) {
+    const context = await this.resolveRuntimeContext(input);
     const database = await this.databaseStatus();
     if (!database.ok) {
       return [];
     }
-    return this.ops.listOutbox({
+    return this.opsForRuntime(context).listOutbox({
       ...(input.status ? { status: input.status } : {}),
       limit: boundedLimit(input.limit, 50, 200)
     });
@@ -1536,26 +1739,28 @@ export class OperatorConsoleOperationsService {
     return this.db.botSetting.findMany({ orderBy: [{ key: 'asc' }] });
   }
 
-  async languagePacks() {
+  async languagePacks(input: unknown = {}) {
+    const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
     const database = await this.databaseStatus();
     if (!database.ok) {
       return [];
     }
     return this.db.languagePackInstallation.findMany({
-      where: { botProfileId: this.config.BOT_PROFILE_ID },
+      where: { botProfileId: context.botProfileId },
       orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }]
     });
   }
 
-  async languagePackControlPanel() {
+  async languagePackControlPanel(input: unknown = {}) {
+    const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
     const [installedPacks, sourcePacks] = await Promise.all([
-      this.languagePacks(),
-      this.languagePackSources()
+      this.languagePacks(input),
+      this.languagePackSources(input)
     ]);
     const database = await this.databaseStatus();
     const preferences = database.ok
       ? await this.db.localePreference.findMany({
-          where: { botProfileId: this.config.BOT_PROFILE_ID },
+          where: { botProfileId: context.botProfileId },
           orderBy: [{ subjectKind: 'asc' }, { subjectId: 'asc' }]
         })
       : [];
@@ -1573,7 +1778,7 @@ export class OperatorConsoleOperationsService {
     };
   }
 
-  async languagePackSources() {
+  async languagePackSources(input: unknown = {}) {
     const root = this.languagePacksRoot();
     let entries: Dirent[];
     try {
@@ -1586,7 +1791,7 @@ export class OperatorConsoleOperationsService {
     }
 
     const database = await this.databaseStatus();
-    const installedPacks = database.ok ? await this.languagePacks() : [];
+    const installedPacks = database.ok ? await this.languagePacks(input) : [];
     const directories = entries
       .filter((entry) => entry.isDirectory())
       .sort((left, right) => left.name.localeCompare(right.name));
@@ -1632,6 +1837,7 @@ export class OperatorConsoleOperationsService {
   }
 
   async generateLanguagePackForOperator(input: LanguageGenerateInput) {
+    const context = await this.resolveRuntimeContext(input);
     const locale = normalizeLocale(input.locale);
     const outDir = this.resolveLanguagePackOutputPath(locale, input.outDir);
     const result = await generateLanguagePack({
@@ -1652,7 +1858,7 @@ export class OperatorConsoleOperationsService {
     if (input.install === true && input.check !== true) {
       installed = await new I18nService({
         db: this.db,
-        botProfileId: this.config.BOT_PROFILE_ID
+        botProfileId: context.botProfileId
       }).installFromDirectory(outDir, languageScope(input.scope));
     }
 
@@ -1660,6 +1866,7 @@ export class OperatorConsoleOperationsService {
   }
 
   async chatSearch(input: ChatArchiveBrowseInput) {
+    const context = await this.resolveRuntimeContext(input);
     const database = await this.databaseStatus();
     if (!database.ok) {
       return [];
@@ -1667,7 +1874,7 @@ export class OperatorConsoleOperationsService {
     if (!input.query?.trim()) {
       return [];
     }
-    return this.chatArchive.search({
+    return this.chatArchiveForRuntime(context).search({
       query: input.query,
       ...(input.chatId ? { chatIds: [input.chatId] } : {}),
       ...(input.authorWid ? { authorWid: input.authorWid } : {}),
@@ -1679,12 +1886,14 @@ export class OperatorConsoleOperationsService {
 
   async chatArchiveBrowse(input: unknown = {}) {
     const parsed = chatArchiveBrowseInputSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
       return { policy: null, chats: [], results: [], database };
     }
-    const policy = await this.runtimeConfig.chatArchivePolicy(this.config);
-    const chats = await this.chatArchive.listChats();
+    const selectedConfig = this.configForRuntime(context);
+    const policy = await this.runtimeConfigForRuntime(context).chatArchivePolicy(selectedConfig);
+    const chats = await this.chatArchiveForRuntime(context).listChats();
     const results = parsed.query?.trim()
       ? await this.chatSearch(parsed)
       : [];
@@ -1693,8 +1902,10 @@ export class OperatorConsoleOperationsService {
 
   async chatArchiveExport(input: unknown) {
     const parsed: ChatArchiveExportInput = chatArchiveExportInputSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
     const format = parseArchiveFormat(parsed.format);
-    const document = await this.chatArchiveExporter.exportChat({
+    const exporter = new ChatArchiveExportService(this.chatArchiveForRuntime(context), this.chatArchiveAccessForRuntime(context));
+    const document = await exporter.exportChat({
       actorWid: OPERATOR_CONSOLE_ACTOR_WID,
       chatId: parsed.chatId,
       format,
@@ -1710,7 +1921,8 @@ export class OperatorConsoleOperationsService {
 
   async chatArchiveMediaDownload(input: unknown) {
     const parsed: ChatArchiveMediaParams = chatArchiveMediaParamsSchema.parse(input ?? {});
-    const download = await this.chatArchive.getMediaDownload(parsed.mediaId);
+    const context = await this.resolveRuntimeContext(parsed);
+    const download = await this.chatArchiveForRuntime(context).getMediaDownload(parsed.mediaId);
     if (!download) {
       throw httpError(404, 'Archived media is not available for download.');
     }
@@ -1776,10 +1988,11 @@ export class OperatorConsoleOperationsService {
     };
   }
 
-  async chatArchivePolicy() {
+  async chatArchivePolicy(input: unknown = {}) {
+    const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
     return {
       restartRequirement: 'no restart',
-      policy: await this.runtimeConfig.chatArchivePolicy(this.config)
+      policy: await this.runtimeConfigForRuntime(context).chatArchivePolicy(this.configForRuntime(context))
     };
   }
 
@@ -1805,50 +2018,57 @@ export class OperatorConsoleOperationsService {
       includeCommands: z.boolean().optional()
     }).strict();
     const policy = z.object({
+      runtimeBindingId: requiredRuntimeBindingIdSchema,
       archiveAllManagedGroups: z.boolean().optional(),
       communityMemberAccess: z.boolean().optional(),
       scopeIds: z.array(z.string().trim().min(1)).optional(),
       scopePolicies: z.record(z.string().trim().min(1), scopePolicySchema).optional(),
       retentionDays: z.number().int().positive().optional()
     }).strict().parse(input);
+    const context = await this.resolveRuntimeContext(policy);
+    const { runtimeBindingId: _runtimeBindingId, ...nextPolicy } = policy;
     return {
       restartRequirement: 'no restart',
-      policy: await this.runtimeConfig.setChatArchivePolicy(policy)
+      policy: await this.runtimeConfigForRuntime(context).setChatArchivePolicy(nextPolicy)
     };
   }
 
-  commandInventory(): OperatorConsoleCommandSummary[] {
-    const router = new CommandRouter(new CommandGuard(this.db, this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID));
-    const i18n = new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID });
-    const ownerManager = new OwnerManager(this.config, this.db, new PrismaAuditLogger(this.db), i18n);
-    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID);
+  async commandInventory(input: unknown = {}): Promise<OperatorConsoleCommandSummary[]> {
+    const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
+    const selectedConfig = this.configForRuntime(context);
+    const router = new CommandRouter(new CommandGuard(this.db, context.botProfileId, context.runtimeBindingId));
+    const i18n = new I18nService({ db: this.db, botProfileId: context.botProfileId });
+    const ownerManager = new OwnerManager(selectedConfig, this.db, new PrismaAuditLogger(this.db), i18n);
+    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId);
     const pluginManager = new PluginManager(
       this.db,
       BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
       new PrismaAuditLogger(this.db),
-      { ...pluginManagerOptionsFromConfig(this.config), runtimeBindingId: this.config.RUNTIME_BINDING_ID }
+      { ...pluginManagerOptionsFromConfig(selectedConfig), runtimeBindingId: context.runtimeBindingId }
     );
-    const flowEngine = new FlowEngine({} as TransportAdapter, this.db, undefined, undefined, this.config.RUNTIME_BINDING_ID);
+    const flowEngine = new FlowEngine({} as TransportAdapter, this.db, undefined, undefined, context.runtimeBindingId);
 
-    registerHelpCommand(router, { db: this.db, botProfileId: this.config.BOT_PROFILE_ID, runtimeBindingId: this.config.RUNTIME_BINDING_ID });
+    registerHelpCommand(router, { db: this.db, botProfileId: context.botProfileId, runtimeBindingId: context.runtimeBindingId });
     registerOwnerCommands(router, ownerManager, flowEngine, async () => false);
-    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID));
-    registerAccountCommands(router, new AccountManager(this.db, this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID));
+    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId));
+    registerAccountCommands(router, new AccountManager(this.db, context.botProfileId, context.runtimeBindingId));
     registerPermissionCommands(router, permissionManager);
-    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID));
-    registerScopeCommands(router, new ScopeManager(this.db, this.config.BOT_PROFILE_ID));
+    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), context.botProfileId, context.runtimeBindingId));
+    registerScopeCommands(router, new ScopeManager(this.db, context.botProfileId));
     registerAuditCommands(router, new AuditService(this.db));
     registerOpsCommands(
       router,
-      new OpsService(this.db, this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID),
-      new OutboxService(this.db, new PrismaAuditLogger(this.db), this.config.RUNTIME_BINDING_ID)
+      new OpsService(this.db, context.botProfileId, context.runtimeBindingId),
+      new OutboxService(this.db, new PrismaAuditLogger(this.db), context.runtimeBindingId)
     );
+    const archive = this.chatArchiveForRuntime(context);
+    const access = this.chatArchiveAccessForRuntime(context);
     registerChatArchiveCommands(router, {
-      archive: this.chatArchive,
-      access: this.chatArchiveAccess,
-      exporter: this.chatArchiveExporter,
-      runtimeConfig: this.runtimeConfig,
-      config: this.config
+      archive,
+      access,
+      exporter: new ChatArchiveExportService(archive, access),
+      runtimeConfig: this.runtimeConfigForRuntime(context),
+      config: selectedConfig
     });
     registerPluginCommands(router, pluginManager, permissionManager);
     registerLanguageCommands(router, i18n);
@@ -1899,8 +2119,8 @@ export class OperatorConsoleOperationsService {
     });
   }
 
-  private async boundOwnerWid(): Promise<string> {
-    const ownerWid = await this.ownerManager.getOwnerWid();
+  private async boundOwnerWid(ownerManager: OwnerManager = this.ownerManager): Promise<string> {
+    const ownerWid = await ownerManager.getOwnerWid();
     if (!ownerWid) {
       throw httpError(409, 'No bound owner is available for this operator-console action.');
     }

@@ -231,7 +231,7 @@ describe('ops commands', () => {
         )
       }
     };
-    const service = new OpsService(db as never);
+    const service = new OpsService(db as never, 'test-bot', 'test-binding');
 
     await expect(service.listOutbox({ limit: 10 })).resolves.toMatchObject([
       {

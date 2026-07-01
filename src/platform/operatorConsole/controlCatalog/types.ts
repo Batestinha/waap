@@ -150,11 +150,13 @@ export interface CatalogResponse {
 }
 
 export interface ControlReadContext {
+  runtimeBindingId?: string | undefined;
   scopeId?: string | undefined;
 }
 
 export interface PatchControlInput {
   value?: unknown;
   clear?: boolean | undefined;
+  runtimeBindingId?: string | undefined;
   scopeId?: string | undefined;
 }

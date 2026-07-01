@@ -10,6 +10,7 @@ import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/p
 
 const tempDirs: string[] = [];
 const originalBotEnvFile = process.env.BOT_ENV_FILE;
+const SELECTED_RUNTIME = { runtimeBindingId: 'docker-local' };
 type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleProfileService>[1]>['spawnProcess'];
 
 describe('operator console container runtime catalog', () => {
@@ -34,7 +35,7 @@ describe('operator console container runtime catalog', () => {
       })
     });
 
-    const value = await service.controlValue('botProfile.ENABLE_WHATSAPP_RUNTIME');
+    const value = await service.controlValue('botProfile.ENABLE_WHATSAPP_RUNTIME', SELECTED_RUNTIME);
 
     expect(value).toMatchObject({
       effectiveValue: true,
@@ -49,7 +50,7 @@ describe('operator console container runtime catalog', () => {
     const db = fakeDb();
     const { service } = fixture({ db });
 
-    const value = await service.patchControl('botProfile.START_ON_OPERATOR_CONSOLE_BOOT', { value: false });
+    const value = await service.patchControl('botProfile.START_ON_OPERATOR_CONSOLE_BOOT', { ...SELECTED_RUNTIME, value: false });
 
     expect(value.source).toBe('db');
     expect(db.state.botProfileConfig?.configJson).toMatchObject({ START_ON_OPERATOR_CONSOLE_BOOT: false });
@@ -78,8 +79,9 @@ describe('operator console container runtime catalog', () => {
     });
     const { service } = fixture({ db });
 
-    const current = await service.controlValue('plugin.official.moderation-basic.enabled', { scopeId: 'scope-1' });
+    const current = await service.controlValue('plugin.official.moderation-basic.enabled', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
     const updated = await service.patchControl('plugin.official.moderation-basic.flood.maxMessages', {
+      ...SELECTED_RUNTIME,
       scopeId: 'scope-1',
       value: 25
     });
@@ -101,7 +103,7 @@ describe('operator console container runtime catalog', () => {
   it('requires a scopeId when patching plugin scope config controls', async () => {
     const { service } = fixture();
 
-    await expect(service.patchControl('plugin.official.moderation-basic.enabled', { value: true })).rejects.toThrow('requires scopeId');
+    await expect(service.patchControl('plugin.official.moderation-basic.enabled', { ...SELECTED_RUNTIME, value: true })).rejects.toThrow('requires scopeId');
   });
 
   it('patches chatArchive.policy fields in RuntimeSetting', async () => {
@@ -113,8 +115,8 @@ describe('operator console container runtime catalog', () => {
     await expect(service.controlValue('runtime.chatArchive.includePrivateChats')).rejects.toThrow('Unknown operator-console control');
     await expect(service.controlValue('runtime.chatArchive.requireScope')).rejects.toThrow('Unknown operator-console control');
     await expect(service.controlValue('runtime.chatArchive.requireManagedGroup')).rejects.toThrow('Unknown operator-console control');
-    await service.patchControl('runtime.chatArchive.scopeIds', { value: ['scope-1'] });
-    await service.patchControl('runtime.chatArchive.retentionDays', { value: 45 });
+    await service.patchControl('runtime.chatArchive.scopeIds', { ...SELECTED_RUNTIME, value: ['scope-1'] });
+    await service.patchControl('runtime.chatArchive.retentionDays', { ...SELECTED_RUNTIME, value: 45 });
 
     expect(db.state.runtimeSetting?.valueJson).toMatchObject({
       scopeIds: ['scope-1'],
@@ -828,8 +830,19 @@ function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {
     PLUGIN_DISABLE_OFFICIAL_REGISTRY: false,
     PLUGIN_REGISTRY_INDEX_PATHS: []
   });
+  const db = input.db ?? fakeDb();
+  if (!db.state.botProfileBindings.some((binding) => binding.id === 'docker-local')) {
+    db.state.botProfileBindings.push({
+      id: 'docker-local',
+      whatsAppSessionId: 'docker-local',
+      botProfileId: 'docker-local',
+      envFile: '.env.bot-a',
+      appPort: 3000,
+      appBaseUrl: 'http://localhost:3000'
+    });
+  }
   return {
-    service: new ControlCatalogService(config, (input.db ?? fakeDb()) as never, appConfig),
+    service: new ControlCatalogService(config, db as never, appConfig),
     repoRoot
   };
 }

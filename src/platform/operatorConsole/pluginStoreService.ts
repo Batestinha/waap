@@ -115,6 +115,11 @@ interface RuntimeCatalog {
   skipped: Array<{ pluginId: string; reason: string }>;
 }
 
+export interface PluginStoreRuntimeContext {
+  botProfileId: string;
+  runtimeBindingId: string;
+}
+
 export class PluginStoreService {
   private readonly audit: PrismaAuditLogger;
   private bundledDefinitionsSynced = false;
@@ -126,16 +131,16 @@ export class PluginStoreService {
     this.audit = new PrismaAuditLogger(db);
   }
 
-  async getStore(): Promise<PluginStoreResponse> {
+  async getStore(context?: PluginStoreRuntimeContext | undefined): Promise<PluginStoreResponse> {
     await this.syncBundledDefinitions();
     const [registries, installations, instances, runtime] = await Promise.all([
       this.loadRegistryIndexes(),
       this.activeInstallations(),
       this.db.pluginInstance.findMany({
-        where: { scope: { botProfileId: this.config.BOT_PROFILE_ID } },
+        ...(context ? { where: { scope: { botProfileId: context.botProfileId } } } : {}),
         orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }]
       }),
-      this.loadRuntimeCatalog()
+      this.loadRuntimeCatalog(context)
     ]);
     return {
       generatedAt: new Date().toISOString(),
@@ -148,7 +153,7 @@ export class PluginStoreService {
         registryIndexes: registries.flatMap((entry) => entry.index ? [entry.index] : []),
         installations,
         instances,
-        policy: pluginLoadPolicyFromConfig(this.config)
+        policy: pluginLoadPolicyFromConfig(this.configForContext(context))
       }),
       installations,
       instances: instances as unknown as Array<Record<string, unknown>>,
@@ -156,9 +161,9 @@ export class PluginStoreService {
     };
   }
 
-  async getPlugin(pluginId: string) {
-    const store = await this.getStore();
-    const manager = await this.createPluginManager();
+  async getPlugin(pluginId: string, context?: PluginStoreRuntimeContext | undefined) {
+    const store = await this.getStore(context);
+    const manager = await this.createPluginManager(context);
     const row = store.plugins.find((candidate) => candidate.pluginId === pluginId);
     const registryLoads = await this.loadRegistryIndexes();
     const versions = registryVersions(
@@ -176,7 +181,7 @@ export class PluginStoreService {
     }));
     const installation = store.installations.find((candidate) => candidate.pluginId === pluginId);
     const packageManifest = installation ? parsePackageManifest(installation) : undefined;
-    const runtime = await this.loadRuntimeCatalog();
+    const runtime = await this.loadRuntimeCatalog(context);
     const runtimeManifest = runtime.manifests.find((manifest) => manifest.pluginId === pluginId);
     const enabledScopes = store.instances
       .filter((instance) => instance.pluginId === pluginId && instance.enabled === true)
@@ -341,35 +346,35 @@ export class PluginStoreService {
     return result;
   }
 
-  async enable(pluginId: string, scopeId: string) {
-    const manager = await this.createPluginManager();
+  async enable(pluginId: string, scopeId: string, context: PluginStoreRuntimeContext) {
+    const manager = await this.createPluginManager(context);
     await manager.setEnabled(pluginId, scopeId, true);
     await this.auditOperatorConsole('plugin.enabled', { pluginId, scopeId }, scopeId);
     return { ok: true, pluginId, scopeId, enabled: true };
   }
 
-  async disable(pluginId: string, scopeId: string) {
-    const manager = await this.createPluginManager();
+  async disable(pluginId: string, scopeId: string, context: PluginStoreRuntimeContext) {
+    const manager = await this.createPluginManager(context);
     await manager.setEnabled(pluginId, scopeId, false);
     await this.auditOperatorConsole('plugin.disabled', { pluginId, scopeId }, scopeId);
     return { ok: true, pluginId, scopeId, enabled: false };
   }
 
-  async configure(pluginId: string, scopeId: string, config: unknown) {
-    const manager = await this.createPluginManager();
+  async configure(pluginId: string, scopeId: string, config: unknown, context: PluginStoreRuntimeContext) {
+    const manager = await this.createPluginManager(context);
     await manager.configure(pluginId, scopeId, config);
     await this.auditOperatorConsole('plugin.config.updated', { pluginId, scopeId, updatedKeys: Object.keys(asRecord(config)) }, scopeId);
     return { ok: true, pluginId, scopeId };
   }
 
-  async createPluginManager(): Promise<PluginManager> {
-    const runtime = await this.loadRuntimeCatalog();
+  async createPluginManager(context?: PluginStoreRuntimeContext | undefined): Promise<PluginManager> {
+    const runtime = await this.loadRuntimeCatalog(context);
     return new PluginManager(
       this.db,
       runtime.manifests,
       this.audit,
       {
-        ...pluginManagerOptionsFromConfig(this.config),
+        ...pluginManagerOptionsFromConfig(this.configForContext(context)),
         registryIndexPaths: await this.enabledRegistryUrls()
       }
     );
@@ -529,11 +534,11 @@ export class PluginStoreService {
     });
   }
 
-  private async loadRuntimeCatalog(): Promise<RuntimeCatalog> {
+  private async loadRuntimeCatalog(context?: PluginStoreRuntimeContext | undefined): Promise<RuntimeCatalog> {
     const runtime = await new PluginRuntimeLoader({
       db: this.db,
       bundledPlugins: BUNDLED_PLUGINS,
-      policy: pluginLoadPolicyFromConfig(this.config)
+      policy: pluginLoadPolicyFromConfig(this.configForContext(context))
     }).loadPlugins();
     return {
       manifests: runtime.plugins.map((plugin) => plugin.manifest),
@@ -547,6 +552,17 @@ export class PluginStoreService {
       allowLocalDev: this.config.PLUGIN_ALLOW_LOCAL_DEV,
       allowUnverifiedLoad: true,
       trustedKeyCount: parseTrustedPublicKeys(this.config.PLUGIN_TRUSTED_PUBLIC_KEYS_JSON).length
+    };
+  }
+
+  private configForContext(context?: PluginStoreRuntimeContext | undefined): AppConfig {
+    if (!context) {
+      return this.config;
+    }
+    return {
+      ...this.config,
+      BOT_PROFILE_ID: context.botProfileId,
+      RUNTIME_BINDING_ID: context.runtimeBindingId
     };
   }
 

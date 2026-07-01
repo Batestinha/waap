@@ -27,6 +27,14 @@ const runtimeContextLifecycleBodySchema = runtimeContextBindingIdsSchema.extend(
   action: z.enum(['start', 'stop', 'restart'])
 });
 
+const runtimeBindingQuerySchema = z.object({
+  runtimeBindingId: z.string().trim().min(1)
+});
+
+const optionalRuntimeBindingQuerySchema = z.object({
+  runtimeBindingId: z.string().trim().min(1).optional()
+});
+
 const profileNamesBodySchema = z.object({
   whatsAppSessionDisplayName: z.string().trim().nullable().optional(),
   runtimeBindingDisplayName: z.string().trim().nullable().optional(),
@@ -87,7 +95,8 @@ const pluginSideloadBodySchema = z.object({
 
 const pluginScopeBodySchema = z.object({
   pluginId: z.string().min(1),
-  scopeId: z.string().min(1)
+  scopeId: z.string().min(1),
+  runtimeBindingId: z.string().trim().min(1)
 });
 
 const pluginScopeConfigBodySchema = pluginScopeBodySchema.extend({
@@ -300,9 +309,9 @@ function platformSettingsModule(): OperatorConsoleModule {
         const body = tailscaleStartOnBootSchema.parse(request.body ?? {});
         return deps.tailscale.setStartOnBoot(body.enabled);
       });
-      server.get('/api/v1/language-packs/control-panel', async () => deps.operations.languagePackControlPanel());
-      server.get('/api/v1/language-packs/sources', async () => deps.operations.languagePackSources());
-      server.get('/api/v1/language-packs', async () => deps.operations.languagePacks());
+      server.get('/api/v1/language-packs/control-panel', async (request) => deps.operations.languagePackControlPanel(request.query ?? {}));
+      server.get('/api/v1/language-packs/sources', async (request) => deps.operations.languagePackSources(request.query ?? {}));
+      server.get('/api/v1/language-packs', async (request) => deps.operations.languagePacks(request.query ?? {}));
       server.get('/api/v1/chat/archive', async (request) => deps.operations.chatArchiveBrowse(request.query as Record<string, unknown>));
       server.get('/api/v1/chat/archive-export', async (request, reply) => {
         const document = await deps.operations.chatArchiveExport(request.query as Record<string, string | undefined>);
@@ -311,11 +320,16 @@ function platformSettingsModule(): OperatorConsoleModule {
         return reply.send(document.buffer);
       });
       server.get('/api/v1/chat/archive/media/:mediaId/download', async (request, reply) => {
-        const document = await deps.operations.chatArchiveMediaDownload(request.params);
+        const document = await deps.operations.chatArchiveMediaDownload({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        });
         reply.header('Content-Disposition', `attachment; filename="${document.filename}"`);
         reply.type(document.mimeType);
         return reply.send(document.buffer);
       });
+      server.get('/api/v1/chat/archive-policy', async (request) => deps.operations.chatArchivePolicy(request.query ?? {}));
+      server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
       server.get('/api/v1/plugins/official.events/calendar/:scopeId', async (request) =>
         deps.operations.eventsCalendarSubscriptionInfo(eventCalendarScopeParamsSchema.parse(request.params)));
       server.post('/api/v1/plugins/official.events/calendar/:scopeId/token', async (request) =>
@@ -560,8 +574,11 @@ function accessPermissionsModule(): OperatorConsoleModule {
     ],
     register(server, deps) {
       server.get('/api/v1/permissions', async (request) => {
-        const query = request.query as { filter?: string | undefined };
-        return deps.operations.permissionsView(query.filter);
+        const query = request.query as { filter?: string | undefined; runtimeBindingId?: string | undefined };
+        return deps.operations.permissionsView({
+          runtimeBindingId: runtimeBindingQuerySchema.parse(query).runtimeBindingId,
+          ...(query.filter ? { filter: query.filter } : {})
+        });
       });
     }
   });
@@ -589,8 +606,9 @@ function auditOpsModule(): OperatorConsoleModule {
         return deps.operations.auditRecent({ action: query.action, limit: parseOptionalInt(query.limit) });
       });
       server.get('/api/v1/outbox', async (request) => {
-        const query = request.query as { status?: string | undefined; limit?: string | undefined };
+        const query = request.query as { status?: string | undefined; limit?: string | undefined; runtimeBindingId?: string | undefined };
         return deps.operations.outbox({
+          runtimeBindingId: runtimeBindingQuerySchema.parse(query).runtimeBindingId,
           status: parseOutboxStatus(query.status),
           limit: parseOptionalInt(query.limit)
         });
@@ -616,7 +634,7 @@ function commandParityModule(): OperatorConsoleModule {
       ...operatorConsoleActionsForDomain('accounts')
     ],
     register(server, deps) {
-      server.get('/api/v1/commands', async () => deps.operations.commandInventory());
+      server.get('/api/v1/commands', async (request) => deps.operations.commandInventory(request.query ?? {}));
     }
   });
 }
@@ -897,10 +915,13 @@ function scopesModule(): OperatorConsoleModule {
       }]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/scopes', async () => deps.operations.scopesDump());
+      server.get('/api/v1/scopes', async (request) => deps.operations.scopesDump(request.query ?? {}));
       server.get('/api/v1/scopes/tree', async (request) => {
-        const query = request.query as { rootScopeId?: string | undefined };
-        return deps.operations.scopeTree(query.rootScopeId);
+        const query = request.query as { rootScopeId?: string | undefined; runtimeBindingId?: string | undefined };
+        return deps.operations.scopeTree({
+          runtimeBindingId: runtimeBindingQuerySchema.parse(query).runtimeBindingId,
+          ...(query.rootScopeId ? { rootScopeId: query.rootScopeId } : {})
+        });
       });
     }
   };
@@ -948,7 +969,7 @@ function pluginsModule(): OperatorConsoleModule {
       ]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/plugin-store', async () => deps.operations.pluginStoreOverview());
+      server.get('/api/v1/plugin-store', async (request) => deps.operations.pluginStoreOverview(optionalRuntimeBindingQuerySchema.parse(request.query ?? {})));
       server.get('/api/v1/plugin-store/registries', async () => deps.operations.pluginRegistrySources());
       server.post('/api/v1/plugin-store/registries', async (request) =>
         deps.operations.addPluginRegistrySource(pluginRegistryCreateSchema.parse(request.body))
@@ -967,7 +988,7 @@ function pluginsModule(): OperatorConsoleModule {
       });
       server.get('/api/v1/plugin-store/:pluginId', async (request) => {
         const { pluginId } = pluginIdParamSchema.parse(request.params);
-        return deps.operations.pluginStoreDetail(pluginId);
+        return deps.operations.pluginStoreDetail(pluginId, optionalRuntimeBindingQuerySchema.parse(request.query ?? {}));
       });
 
       server.post('/api/v1/plugins/install', async (request) =>

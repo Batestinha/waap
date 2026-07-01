@@ -191,11 +191,12 @@ describe('PluginStoreService', () => {
       PLUGIN_INSTALL_DIR: installDir,
       PLUGIN_ALLOW_LOCAL_DEV: true
     }));
-    await expect(restartedService.enable('vendor.restart', 'scope-1')).resolves.toMatchObject({
+    const runtimeContext = { botProfileId: 'test-bot', runtimeBindingId: 'test-binding' };
+    await expect(restartedService.enable('vendor.restart', 'scope-1', runtimeContext)).resolves.toMatchObject({
       ok: true,
       enabled: true
     });
-    await expect(restartedService.configure('vendor.restart', 'scope-1', { enabled: true })).resolves.toMatchObject({
+    await expect(restartedService.configure('vendor.restart', 'scope-1', { enabled: true }, runtimeContext)).resolves.toMatchObject({
       ok: true
     });
     expect(store.pluginInstances).toEqual([

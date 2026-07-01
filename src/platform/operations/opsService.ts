@@ -38,7 +38,10 @@ export class OpsService {
     limit: number;
   }): Promise<OutboxStatusRecord[]> {
     const rows = await this.db.outboxMessage.findMany({
-      ...(input.status ? { where: { status: input.status } } : {}),
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        ...(input.status ? { status: input.status } : {})
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: input.limit
     });
@@ -46,10 +49,16 @@ export class OpsService {
   }
 
   async getOutbox(outboxId: string): Promise<OutboxStatusRecord | null> {
-    const row = await this.db.outboxMessage.findUnique({
-      where: { id: outboxId }
-    });
+    const outboxModel = this.db.outboxMessage as PrismaClient['outboxMessage'] & {
+      findFirst?: PrismaClient['outboxMessage']['findFirst'];
+    };
+    const row = outboxModel.findFirst
+      ? await outboxModel.findFirst({ where: { id: outboxId, runtimeBindingId: this.runtimeBindingId } })
+      : await this.db.outboxMessage.findUnique({ where: { id: outboxId } });
     if (!row) {
+      return null;
+    }
+    if (row.runtimeBindingId !== this.runtimeBindingId) {
       return null;
     }
     const [record] = await this.withGroupNames([row]);

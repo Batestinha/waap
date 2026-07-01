@@ -8,6 +8,7 @@ import { OperatorConsoleProfileService } from './profileService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { ControlCatalogService } from './controlCatalog';
+import type { ControlDescriptor } from './controlCatalog';
 import { TailscaleAccessService } from './tailscaleAccess';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 
@@ -28,6 +29,7 @@ const operatorConsoleControlParamsSchema = z.object({
 });
 
 const operatorConsoleControlQuerySchema = z.object({
+  runtimeBindingId: z.string().min(1).optional(),
   scopeId: z.string().min(1).optional()
 });
 
@@ -96,7 +98,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.get('/api/v1/operator-console/controls', async (request) => {
     const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
-    const controls = await Promise.all((await catalog.listControls()).map((control) => catalog.controlValue(control.id, query)));
+    const descriptors = await catalog.listControls();
+    const controls = await Promise.all(descriptors
+      .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control))
+      .map((control) => catalog.controlValue(control.id, query)));
     return { controls };
   });
   server.get('/api/v1/operator-console/controls/:id', async (request) => {
@@ -157,6 +162,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
 
   return server;
+}
+
+function controlRequiresRuntime(control: ControlDescriptor): boolean {
+  return control.storage.kind === 'bot-profile-config' ||
+    control.storage.kind === 'runtime-setting' ||
+    control.storage.kind === 'plugin-scope-config';
 }
 
 function isEventsCalendarSubscriptionRequest(url: string): boolean {

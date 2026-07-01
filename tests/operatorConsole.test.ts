@@ -793,6 +793,7 @@ describe('operator console', () => {
     const revokeRole = vi.spyOn(PermissionManager.prototype, 'revokeRole').mockResolvedValue(1);
     const grantRole = vi.spyOn(PermissionManager.prototype, 'grantRole').mockResolvedValue();
     const db = {
+      ...runtimeBindingDb(),
       waIdentity: {
         upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
       },
@@ -802,7 +803,7 @@ describe('operator console', () => {
     };
     const operations = new OperatorConsoleOperationsService(db as never, {} as never);
 
-    await expect(operations.executeOperatorConsoleAction('account.list', {})).resolves.toMatchObject({
+    await expect(operations.executeOperatorConsoleAction('account.list', { runtimeBindingId: 'docker-local' })).resolves.toMatchObject({
       ok: true,
       result: {
         rows: [{
@@ -816,6 +817,7 @@ describe('operator console', () => {
       wid: '351928338869@c.us',
       scopeId: 'scope-1',
       roleName: 'scope_admin',
+      runtimeBindingId: 'docker-local',
       confirm: true
     })).resolves.toMatchObject({
       ok: true,
@@ -842,6 +844,7 @@ describe('operator console', () => {
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(false);
     const db = {
+      ...runtimeBindingDb(),
       waIdentity: {
         upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
       },
@@ -853,6 +856,7 @@ describe('operator console', () => {
 
     await expect(operations.executeOperatorConsoleAction('subowner.grant', {
       targetWids: ['b@c.us', 'a@c.us', 'a@c.us'],
+      runtimeBindingId: 'docker-local',
       confirm: true
     })).resolves.toMatchObject({
       ok: true,
@@ -865,6 +869,7 @@ describe('operator console', () => {
     });
     await expect(operations.executeOperatorConsoleAction('subowner.revoke', {
       targetWids: ['c@c.us', 'd@c.us'],
+      runtimeBindingId: 'docker-local',
       confirm: true
     })).resolves.toMatchObject({
       ok: true,
@@ -877,6 +882,7 @@ describe('operator console', () => {
     });
     await expect(operations.executeOperatorConsoleAction('subowner.revoke', {
       targetWid: 'c@c.us',
+      runtimeBindingId: 'docker-local',
       confirm: true
     })).rejects.toThrow();
     await expect(operations.executeOperatorConsoleAction('owner.accept', {
@@ -1053,7 +1059,7 @@ describe('operator console', () => {
     });
     const operations = new OperatorConsoleOperationsService(db as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }), repoRoot);
 
-    await expect(operations.languagePackControlPanel()).resolves.toMatchObject({
+    await expect(operations.languagePackControlPanel({ runtimeBindingId: 'docker-local' })).resolves.toMatchObject({
       defaultLocale: 'en',
       installedLocales: ['en', 'pt-PT'],
       sourcePacks: [
@@ -1172,6 +1178,7 @@ describe('operator console', () => {
     );
 
     const result = await operations.generateLanguagePackForOperator({
+      runtimeBindingId: 'docker-local',
       locale: 'pt-BR',
       outDir: 'language-packs/pt-BR',
       packId: 'community.pt-br',
@@ -1211,6 +1218,7 @@ describe('operator console', () => {
     );
 
     await expect(operations.generateLanguagePackForOperator({
+      runtimeBindingId: 'docker-local',
       locale: 'pt-BR',
       outDir: '../outside',
       check: false,
@@ -1294,23 +1302,24 @@ describe('operator console', () => {
     expect(app).not.toContain('plugin-settings');
     expect(app).toContain('/api/v1/plugins/install');
     expect(app).toContain('/api/v1/plugins/remove');
-    expect(app).toContain('function PluginScopeEnablement');
+    expect(app).not.toContain('function PluginScopeEnablement');
     expect(pluginsPage).not.toContain('function PluginScopeWorkspace');
     expect(pluginsPage).not.toContain('WorkbenchLayout');
     expect(pluginsPage).not.toContain('EntityWorkspace');
     expect(pluginsPage).not.toContain('Package & health');
     expect(pluginsPage).toContain("label: 'Package'");
     expect(pluginsPage).toContain("label: 'Safety & Health'");
-    expect(pluginsPage).toContain("key: 'scopes'");
-    expect(pluginsPage).toContain("label: 'Scopes & Config'");
-    expect(app).toContain('/api/v1/plugins/scopes/enable');
-    expect(app).toContain('/api/v1/plugins/scopes/disable');
+    expect(pluginsPage).not.toContain("key: 'scopes'");
+    expect(pluginsPage).not.toContain("label: 'Scopes & Config'");
+    expect(app).not.toContain('/api/v1/plugins/scopes/enable');
+    expect(app).not.toContain('/api/v1/plugins/scopes/disable');
     expect(app).toContain('function PluginConfigEditor');
-    expect(app).toContain('/api/v1/operator-console/controls?scopeId=');
+    expect(app).toContain("withQueryParams('/api/v1/operator-console/controls'");
+    expect(app).toContain('runtimeBindingId: props.runtimeBindingId');
     expect(app).toContain('SchemaForm');
     expect(app).toContain('No UI controls are registered for this plugin scope.');
-    expect(pluginsPage).toContain('OperatorControlBuilderHost');
-    expect(pluginsPage).toContain('builderControlsFor');
+    expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
+    expect(pluginsPage).not.toContain('builderControlsFor');
     expect(pluginsPage).not.toContain('OPERATOR_CONTROL_BUILDERS');
     expect(pluginsPage).not.toContain('function EventsQuestionBuilder');
     expect(builderHost).toContain('OPERATOR_CONTROL_BUILDERS');
@@ -2033,8 +2042,11 @@ describe('operator console', () => {
     expect(operations.executeOperatorConsoleAction).not.toHaveBeenCalled();
   });
 
-  it('reports command-to-console parity status', () => {
-    const inventory = new OperatorConsoleOperationsService({} as never, {} as never).commandInventory();
+  it('reports command-to-console parity status', async () => {
+    const db = runtimeBindingDb();
+    const inventory = await new OperatorConsoleOperationsService(db as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }) as never).commandInventory({
+      runtimeBindingId: 'docker-local'
+    });
     const byCommand = new Map(inventory.map((command) => [command.command, command]));
 
     expect(byCommand.get('/gm restore')).toMatchObject({
@@ -2111,6 +2123,7 @@ describe('operator console', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const db = {
+      ...runtimeBindingDb({ envFile: '.env.docker-local' }),
       waIdentity: {
         upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
       },
@@ -2126,13 +2139,14 @@ describe('operator console', () => {
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
     } as never);
 
-    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', {})).resolves.toMatchObject({
+    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { runtimeBindingId: 'docker-local' })).resolves.toMatchObject({
       ok: true,
       result: [{ chatId: '123@g.us' }]
     });
     await expect(runtimeOperations.executeOperatorConsoleAction('group.attach', {
       scopeId: 'scope-1',
       chatId: '120363427548927966@g.us',
+      runtimeBindingId: 'docker-local',
       confirm: true
     })).resolves.toMatchObject({
       ok: true,
@@ -2154,6 +2168,7 @@ describe('operator console', () => {
       body: JSON.stringify({
         scopeId: 'scope-1',
         chatId: '120363427548927966@g.us',
+        runtimeBindingId: 'docker-local',
         confirm: true
       }),
       headers: expect.objectContaining({
@@ -2163,7 +2178,7 @@ describe('operator console', () => {
   });
 
   it('returns live group detail warning payloads when both runtime and cached status fail', async () => {
-    const operations = new OperatorConsoleOperationsService({} as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }));
+    const operations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env' }) as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }));
     const operationHooks = operations as unknown as {
       executeRuntimeBridgeAction: ReturnType<typeof vi.fn>;
       resolveGroupBinding: ReturnType<typeof vi.fn>;
@@ -2204,6 +2219,12 @@ describe('operator console', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
     const db = {
+      ...runtimeBindingDb({
+        runtimeBindingId: 'binding-a',
+        whatsAppSessionId: 'account-a',
+        botProfileId: 'bot-a',
+        envFile: '.env.bot-a'
+      }),
       waIdentity: {
         upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
       },
@@ -2228,7 +2249,7 @@ describe('operator console', () => {
       })
     });
 
-    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { envFile: '.env.bot-a' }))
+    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { runtimeBindingId: 'binding-a' }))
       .resolves.toMatchObject({
         ok: true,
         result: [{ chatId: '123@g.us' }]
@@ -2238,12 +2259,14 @@ describe('operator console', () => {
       headers: expect.objectContaining({ 'x-wa-bot-admin-token': 'bot-a-token' })
     }));
     expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/group.discover'), expect.objectContaining({
-      body: JSON.stringify({ envFile: '.env.bot-a' })
+      body: JSON.stringify({ runtimeBindingId: 'binding-a' })
     }));
   });
 
   it('rejects retired runtime WhatsApp linking actions from the operator-console action surface', async () => {
-    const runtimeOperations = new OperatorConsoleOperationsService({} as never, {
+    const runtimeOperations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env.docker-local' }) as never, {
+      WHATSAPP_SESSION_ID: 'docker-local',
+      RUNTIME_BINDING_ID: 'docker-local',
       BOT_PROFILE_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
@@ -2266,18 +2289,20 @@ describe('operator console', () => {
       throw new Error('fetch failed');
     });
     vi.stubGlobal('fetch', fetchMock);
-    const runtimeOperations = new OperatorConsoleOperationsService({} as never, {
+    const runtimeOperations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env.docker-local' }) as never, {
+      WHATSAPP_SESSION_ID: 'docker-local',
+      RUNTIME_BINDING_ID: 'docker-local',
       BOT_PROFILE_ID: 'docker-local',
       APP_BASE_URL: 'http://localhost:3000',
       BOT_INTERNAL_ADMIN_TOKEN: 'bridge-token'
     } as never);
 
-    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', {}))
+    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { runtimeBindingId: 'docker-local' }))
       .rejects.toMatchObject({
         statusCode: 502,
         message: expect.stringContaining('Start or restart the selected bot profile')
       });
-    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', {}))
+    await expect(runtimeOperations.executeOperatorConsoleAction('group.discover', { runtimeBindingId: 'docker-local' }))
       .rejects.toMatchObject({
         message: expect.stringContaining('http://localhost:3000')
       });
@@ -2372,11 +2397,40 @@ function migratedLanguageDb(input: {
   ].map((table_name) => ({ table_name }));
   return {
     $queryRaw: vi.fn(async () => tableRows),
+    runtimeBinding: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({
+        id: where.id,
+        whatsAppSessionId: where.id,
+        botProfileId: where.id,
+        envFile: `.env.${where.id}`
+      }))
+    },
     languagePackInstallation: {
       findMany: vi.fn(async () => input.installedPacks ?? [])
     },
     localePreference: {
       findMany: vi.fn(async () => input.preferences ?? [])
+    }
+  };
+}
+
+function runtimeBindingDb(input: {
+  runtimeBindingId?: string | undefined;
+  whatsAppSessionId?: string | undefined;
+  botProfileId?: string | undefined;
+  envFile?: string | null | undefined;
+} = {}) {
+  const runtimeBindingId = input.runtimeBindingId ?? 'docker-local';
+  return {
+    runtimeBinding: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => where.id === runtimeBindingId
+        ? {
+            id: runtimeBindingId,
+            whatsAppSessionId: input.whatsAppSessionId ?? runtimeBindingId,
+            botProfileId: input.botProfileId ?? runtimeBindingId,
+            envFile: input.envFile === undefined ? `.env.${runtimeBindingId}` : input.envFile
+          }
+        : null)
     }
   };
 }
