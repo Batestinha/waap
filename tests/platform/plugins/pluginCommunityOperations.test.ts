@@ -21,12 +21,13 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        detach: vi.fn(async () => {
-          calls.push('detach');
-          return 1;
+        discover: vi.fn(async () => {
+          calls.push('discover');
+          return [];
         }),
-        markLeft: vi.fn(async () => {
-          calls.push('markLeft');
+        deleteFromManagement: vi.fn(async () => {
+          calls.push('deleteFromManagement');
+          return true;
         })
       } as never,
       transport: {
@@ -50,6 +51,10 @@ describe('PluginCommunityOperations', () => {
         }),
         leaveGroup: vi.fn(async () => {
           calls.push('leave');
+        }),
+        deleteChat: vi.fn(async () => {
+          calls.push('deleteChat');
+          return true;
         })
       } as never,
       chatArchive: {
@@ -71,9 +76,11 @@ describe('PluginCommunityOperations', () => {
       archiveReplay,
       communityUnlinked: false,
       left: true,
+      chatDeleted: true,
+      managementDeleted: true,
       detached: true
     });
-    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'leave', 'detach', 'markLeft']);
+    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'leave', 'deleteChat', 'discover', 'deleteFromManagement']);
   });
 
   it('unlinks a community child group after participant removals and before leaving', async () => {
@@ -87,12 +94,13 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        detach: vi.fn(async () => {
-          calls.push('detach');
-          return 1;
+        discover: vi.fn(async () => {
+          calls.push('discover');
+          return [];
         }),
-        markLeft: vi.fn(async () => {
-          calls.push('markLeft');
+        deleteFromManagement: vi.fn(async () => {
+          calls.push('deleteFromManagement');
+          return true;
         })
       } as never,
       transport: {
@@ -116,6 +124,10 @@ describe('PluginCommunityOperations', () => {
         }),
         leaveGroup: vi.fn(async () => {
           calls.push('leave');
+        }),
+        deleteChat: vi.fn(async () => {
+          calls.push('deleteChat');
+          return true;
         })
       } as never,
       chatArchive: {
@@ -140,9 +152,11 @@ describe('PluginCommunityOperations', () => {
       linkedParentChatId: 'community@g.us',
       communityUnlinked: true,
       left: true,
+      chatDeleted: true,
+      managementDeleted: true,
       detached: true
     });
-    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'unlink', 'leave', 'detach', 'markLeft']);
+    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'unlink', 'leave', 'deleteChat', 'discover', 'deleteFromManagement']);
   });
 
   it('does not mutate group membership when archive replay fails', async () => {

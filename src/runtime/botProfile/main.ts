@@ -142,7 +142,8 @@ async function main(): Promise<void> {
     transport,
     queue,
     audit: new PrismaAuditLogger(prisma),
-    outbox
+    outbox,
+    afterGroupDeletion: (result) => removeDeletedGroupsFromManagementIfAbsent(groupManager, transport, result)
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
@@ -1307,7 +1308,7 @@ function createRuntimeAdminActions(input: {
         case 'group.deleteForEveryone': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
           const result = await deleteGroupForEveryone({ transport: input.transport, chatId: parsed.chatId });
-          await markDeletedGroupsLeft(input.groups, result);
+          await removeDeletedGroupsFromManagementIfAbsent(input.groups, input.transport, result);
           return result;
         }
         case 'community.delete': {
@@ -1317,7 +1318,7 @@ function createRuntimeAdminActions(input: {
             chatId: parsed.chatId,
             deleteChildren: parsed.deleteChildren === true
           });
-          await markDeletedGroupsLeft(input.groups, result);
+          await removeDeletedGroupsFromManagementIfAbsent(input.groups, input.transport, result);
           return result;
         }
         case 'chatArchive.replayNow': {
@@ -1449,10 +1450,31 @@ async function replayTargetChatIds(
   return uniqueRuntimeChatIds(listed.groups.map((group) => group.chatId));
 }
 
-async function markDeletedGroupsLeft(groups: GroupManager, result: DeleteGroupForEveryoneResult): Promise<void> {
-  await groups.markLeft(result.chatId);
+async function removeDeletedGroupsFromManagementIfAbsent(
+  groups: GroupManager,
+  transport: TransportAdapter,
+  result: DeleteGroupForEveryoneResult
+): Promise<void> {
+  const discoveredGroups = await groups.discover(transport);
+  const liveChatIds = new Set(discoveredGroups.map((group) => group.chatId));
+  await removeDeletedGroupResultFromManagement(groups, result, liveChatIds);
+}
+
+async function removeDeletedGroupResultFromManagement(
+  groups: GroupManager,
+  result: DeleteGroupForEveryoneResult,
+  liveChatIds: Set<string>
+): Promise<void> {
   for (const child of result.childResults ?? []) {
-    await markDeletedGroupsLeft(groups, child);
+    await removeDeletedGroupResultFromManagement(groups, child, liveChatIds);
+  }
+  if (!liveChatIds.has(result.chatId)) {
+    await groups.deleteFromManagement(
+      result.chatId,
+      result.chatDeleted
+        ? 'deleted WhatsApp chat absent from live discovery'
+        : 'group absent from live discovery after delete flow'
+    );
   }
 }
 

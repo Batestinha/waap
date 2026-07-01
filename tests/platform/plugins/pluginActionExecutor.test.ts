@@ -229,7 +229,8 @@ describe('PluginActionExecutor', () => {
       }
     );
     const audit = auditMock();
-    const executor = executorFor({ transport, audit });
+    const afterGroupDeletion = vi.fn(async () => undefined);
+    const executor = executorFor({ transport, audit, afterGroupDeletion });
 
     await executor.execute({
       ...baseInput(['community.deleteWithChildren']),
@@ -243,8 +244,14 @@ describe('PluginActionExecutor', () => {
 
     expect(transport.sentMessages).toEqual(expect.arrayContaining([
       expect.objectContaining({ chatId: 'child@g.us', kind: 'leaveGroup' }),
-      expect.objectContaining({ chatId: 'community@g.us', kind: 'leaveGroup' })
+      expect.objectContaining({ chatId: 'child@g.us', kind: 'deleteChat' }),
+      expect.objectContaining({ chatId: 'community@g.us', kind: 'leaveGroup' }),
+      expect.objectContaining({ chatId: 'community@g.us', kind: 'deleteChat' })
     ]));
+    expect(afterGroupDeletion).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'community@g.us',
+      childResults: [expect.objectContaining({ chatId: 'child@g.us', chatDeleted: true })]
+    }));
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
@@ -352,12 +359,14 @@ function executorFor(input: {
   audit: ReturnType<typeof auditMock>;
   queue?: { add: ReturnType<typeof vi.fn> } | undefined;
   outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
+  afterGroupDeletion?: ReturnType<typeof vi.fn> | undefined;
 }): PluginActionExecutor {
   return new PluginActionExecutor({
     transport: input.transport ?? new MockTransportAdapter(),
     audit: input.audit,
     queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,
-    ...(input.outbox ? { outbox: input.outbox as never } : {})
+    ...(input.outbox ? { outbox: input.outbox as never } : {}),
+    ...(input.afterGroupDeletion ? { afterGroupDeletion: input.afterGroupDeletion } : {})
   });
 }
 

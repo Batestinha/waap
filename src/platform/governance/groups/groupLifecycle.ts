@@ -7,6 +7,7 @@ export interface DeleteGroupForEveryoneResult {
   linkedParentChatId?: string | undefined;
   communityUnlinked: boolean;
   left: boolean;
+  chatDeleted: boolean;
   childResults?: DeleteGroupForEveryoneResult[] | undefined;
 }
 
@@ -60,6 +61,7 @@ export async function deleteGroupForEveryone(input: {
   }
 
   await input.transport.leaveGroup(input.chatId);
+  const chatDeleted = await input.transport.deleteChat(input.chatId);
   return {
     chatId: input.chatId,
     removedParticipantWids,
@@ -67,6 +69,7 @@ export async function deleteGroupForEveryone(input: {
     ...(linkedParentChatId ? { linkedParentChatId } : {}),
     communityUnlinked,
     left: true,
+    chatDeleted,
     ...(childResults.length ? { childResults } : {})
   };
 }

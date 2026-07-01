@@ -1004,6 +1004,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await chat.leave();
   }
 
+  async deleteChat(chatId: string): Promise<boolean> {
+    const chat = await this.requireClient().getChatById(chatId);
+    if (!chat?.delete) {
+      throw new Error('Transport method not supported by current whatsapp-web.js Chat: delete');
+    }
+    return Boolean(await chat.delete());
+  }
+
   async sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {
     const chat = await this.requireClient().getChatById(chatId);
     if (chat?.sendScheduledEvent) {

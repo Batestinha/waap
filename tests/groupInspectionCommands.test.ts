@@ -50,6 +50,44 @@ describe('group inspection commands', () => {
     expect(listGroups).not.toHaveBeenCalled();
   });
 
+  it('deletes vanished WhatsApp groups from the management registry', async () => {
+    const group = {
+      id: 'group-1',
+      chatId: GROUP_CHAT_ID,
+      displayName: 'Deleted Group',
+      enrollmentStatus: EnrollmentStatus.ENROLLED,
+      managementMode: ManagementMode.MANAGE,
+      scopes: [{ scopeId: 'scope-1' }]
+    };
+    const db = {
+      groupRegistry: {
+        findUnique: vi.fn(async () => group),
+        delete: vi.fn(async () => group)
+      }
+    };
+    const audit = { record: vi.fn(async () => undefined) };
+    const manager = new GroupManager(db as never, audit, 'test-bot', 'test-runtime');
+
+    await expect(manager.deleteFromManagement(GROUP_CHAT_ID, 'absent from live discovery')).resolves.toBe(true);
+
+    expect(db.groupRegistry.findUnique).toHaveBeenCalledWith({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-runtime', chatId: GROUP_CHAT_ID } },
+      select: expect.any(Object)
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      groupId: 'group-1',
+      action: 'group.deletedFromManagement',
+      targetJson: expect.objectContaining({
+        chatId: GROUP_CHAT_ID,
+        previousStatus: EnrollmentStatus.ENROLLED,
+        previousManagementMode: ManagementMode.MANAGE,
+        previousScopeIds: ['scope-1'],
+        reason: 'absent from live discovery'
+      })
+    }));
+    expect(db.groupRegistry.delete).toHaveBeenCalledWith({ where: { id: 'group-1' } });
+  });
+
   it('lists groups, passes filters, handles unknown filters, and truncates output', async () => {
     const listGroups = vi.fn(async (): Promise<GroupListResult> => ({
       ok: true,

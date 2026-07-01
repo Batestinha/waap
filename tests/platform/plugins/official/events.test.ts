@@ -298,6 +298,8 @@ describe('official.events', () => {
           },
           communityUnlinked: false,
           left: true,
+          chatDeleted: true,
+          managementDeleted: true,
           detached: true
         }));
         const ensureChatArchivePolicyForScope = vi.fn(async () => ({ scopeIds: ['scope-1'] }));

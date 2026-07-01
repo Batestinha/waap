@@ -157,5 +157,7 @@ export interface PluginGroupDeletionResult {
   linkedParentChatId?: string | undefined;
   communityUnlinked: boolean;
   left: boolean;
+  chatDeleted: boolean;
+  managementDeleted: boolean;
   detached: boolean;
 }

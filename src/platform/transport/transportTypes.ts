@@ -276,6 +276,7 @@ export interface TransportAdapter {
   revokeGroupInvite(chatId: string): Promise<string | null>;
   unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
+  deleteChat(chatId: string): Promise<boolean>;
   sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null>;
 }
 
@@ -508,6 +509,15 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async leaveGroup(chatId: string): Promise<void> {
     this.sent.push({ chatId, kind: 'leaveGroup', payload: {} });
+  }
+
+  async deleteChat(chatId: string): Promise<boolean> {
+    this.sent.push({ chatId, kind: 'deleteChat', payload: {} });
+    const index = this.groups.findIndex((group) => group.chatId === chatId);
+    if (index >= 0) {
+      this.groups.splice(index, 1);
+    }
+    return true;
   }
 
   async sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {

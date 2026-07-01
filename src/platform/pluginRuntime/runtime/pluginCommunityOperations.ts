@@ -50,6 +50,8 @@ export interface PluginCommunityOperations {
     linkedParentChatId?: string | undefined;
     communityUnlinked: boolean;
     left: boolean;
+    chatDeleted: boolean;
+    managementDeleted: boolean;
     detached: boolean;
   }>;
 }
@@ -190,6 +192,8 @@ export function createPluginCommunityOperations(
           ...(linkedParentChatId ? { linkedParentChatId } : {}),
           communityUnlinked: false,
           left: false,
+          chatDeleted: false,
+          managementDeleted: false,
           detached: false
         };
       }
@@ -198,8 +202,12 @@ export function createPluginCommunityOperations(
         await deps.transport.unlinkCommunityGroup(input.chatId, linkedParentChatId);
       }
       await deps.transport.leaveGroup(input.chatId);
-      const detached = (await deps.groups.detach(input.scopeId, input.chatId)) > 0;
-      await deps.groups.markLeft(input.chatId);
+      const chatDeleted = await deps.transport.deleteChat(input.chatId);
+      const liveGroups = await deps.groups.discover(deps.transport);
+      const stillKnownToTransport = liveGroups.some((group) => group.chatId === input.chatId);
+      const managementDeleted = stillKnownToTransport
+        ? false
+        : await deps.groups.deleteFromManagement(input.chatId, 'deleted WhatsApp chat absent from live discovery');
       return {
         chatId: input.chatId,
         removedWids,
@@ -208,7 +216,9 @@ export function createPluginCommunityOperations(
         ...(linkedParentChatId ? { linkedParentChatId } : {}),
         communityUnlinked: Boolean(linkedParentChatId),
         left: true,
-        detached
+        chatDeleted,
+        managementDeleted,
+        detached: managementDeleted
       };
     }
   };

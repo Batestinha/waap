@@ -25,6 +25,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
     await transport.setGroupSubject('group@g.us', 'Subject');
     await transport.setGroupDescription('group@g.us', 'Description');
     await transport.leaveGroup('group@g.us');
+    await transport.deleteChat('group@g.us');
 
     expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
       'createGroup',
@@ -36,7 +37,8 @@ describe('MockTransportAdapter plugin runtime support', () => {
       'rejectMembershipRequest',
       'setGroupSubject',
       'setGroupDescription',
-      'leaveGroup'
+      'leaveGroup',
+      'deleteChat'
     ]);
     expect(transport.sentMessages[0]).toMatchObject({
       payload: {

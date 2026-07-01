@@ -5,7 +5,7 @@ import type { BotJobQueue } from '../../jobs/queue';
 import { enqueueJob, enqueuePluginJob } from '../../jobs/queue';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
 import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
-import { deleteGroupForEveryone } from '../../governance/groups/groupLifecycle';
+import { deleteGroupForEveryone, type DeleteGroupForEveryoneResult } from '../../governance/groups/groupLifecycle';
 import type { PluginManifest } from '../manifest';
 import {
   isDangerousPluginActionType,
@@ -18,6 +18,7 @@ export interface PluginActionExecutorDeps {
   queue: BotJobQueue;
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
+  afterGroupDeletion?: ((result: DeleteGroupForEveryoneResult) => Promise<void>) | undefined;
 }
 
 export interface ExecutePluginActionInput {
@@ -267,10 +268,10 @@ export class PluginActionExecutor {
         return;
       case 'group.deleteForEveryone':
       case 'community.delete':
-        await deleteGroupForEveryone({ transport: this.deps.transport, chatId: action.groupWid });
+        await this.executeGroupDeletion({ chatId: action.groupWid });
         return;
       case 'community.deleteWithChildren':
-        await deleteGroupForEveryone({ transport: this.deps.transport, chatId: action.groupWid, deleteChildren: true });
+        await this.executeGroupDeletion({ chatId: action.groupWid, deleteChildren: true });
         return;
       case 'plugin.enqueueJob':
         if (action.pluginId !== input.pluginId) {
@@ -300,6 +301,15 @@ export class PluginActionExecutor {
         });
         return;
     }
+  }
+
+  private async executeGroupDeletion(input: { chatId: string; deleteChildren?: boolean | undefined }): Promise<void> {
+    const result = await deleteGroupForEveryone({
+      transport: this.deps.transport,
+      chatId: input.chatId,
+      ...(input.deleteChildren !== undefined ? { deleteChildren: input.deleteChildren } : {})
+    });
+    await this.deps.afterGroupDeletion?.(result);
   }
 
   private actionGroupWid(action: PluginAction): string | undefined {

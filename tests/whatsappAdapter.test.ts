@@ -585,6 +585,18 @@ describe('WhatsappWebJsAdapter', () => {
     expect(leave).toHaveBeenCalledTimes(1);
   });
 
+  it('deletes chats through the WhatsApp chat delete action', async () => {
+    const deleteChat = vi.fn(async () => true);
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = { delete: deleteChat };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await expect(adapter.deleteChat('created-group@g.us')).resolves.toBe(true);
+
+    expect(deleteChat).toHaveBeenCalledTimes(1);
+  });
+
   it('unlinks community child groups through a WhatsApp community iq stanza', async () => {
     fake.client = new FakeWhatsappClient();
     const deprecatedCastStanza = vi.fn(async () => ({ tag: 'iq', attrs: {}, content: [] }));

@@ -784,6 +784,42 @@ export class GroupManager {
     });
   }
 
+  async deleteFromManagement(chatId: string, reason: string): Promise<boolean> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(chatId),
+      select: {
+        id: true,
+        chatId: true,
+        displayName: true,
+        enrollmentStatus: true,
+        managementMode: true,
+        scopes: {
+          select: {
+            scopeId: true
+          }
+        }
+      }
+    });
+    if (!group) {
+      return false;
+    }
+
+    await this.audit.record({
+      groupId: group.id,
+      action: 'group.deletedFromManagement',
+      targetJson: {
+        chatId: group.chatId,
+        displayName: group.displayName,
+        previousStatus: group.enrollmentStatus,
+        previousManagementMode: group.managementMode,
+        previousScopeIds: group.scopes.map((scope) => scope.scopeId),
+        reason
+      }
+    });
+    await this.db.groupRegistry.delete({ where: { id: group.id } });
+    return true;
+  }
+
   async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter): Promise<number> {
     try {
       const participants = await transport.getGroupParticipants(chatId);
