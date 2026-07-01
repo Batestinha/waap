@@ -13,23 +13,29 @@ import type {
   WhatsAppSessionSummary,
   BotProfileDetail,
   BotProfileState,
-  BotProfileTemplateSummary,
-  LauncherState,
-  WhatsAppSessionLinkState,
-  WhatsappSessionState
-} from '../../types';
+	  BotProfileTemplateSummary,
+	  LauncherState,
+	  WhatsAppAccountRouteState,
+	  WhatsAppSessionLinkState,
+	  WhatsappSessionState
+	} from '../../types';
 import { api, errorMessage } from '../../api/client';
 
 interface WhatsAppSessionGroup {
   id: string;
+  whatsAppAccountId: string | null;
+  whatsAppAccountDisplayName: string | null;
+  whatsAppAccountWid: string | null;
   whatsAppSessionId: string;
   whatsAppSessionDisplayName: string | null;
   wid: string | null;
   state: string | null;
   lastReadyAt: string | null;
+  sessionCount: number;
   profileCount: number;
   runningProfiles: number;
   enabledProfiles: number;
+  sessions: WhatsAppSessionSummary[];
   profiles: BotProfileState[];
 }
 
@@ -65,7 +71,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
     <AsyncBoundary state={state}>
       {(data) => {
         const sessions = whatsAppSessionGroups(data.profiles, data.sessions ?? []);
-        const selectedSession = sessions.find((session) => session.whatsAppSessionId === selectedSessionId) ?? sessions[0] ?? null;
+        const selectedSession = sessions.find((session) => session.id === selectedSessionId) ?? sessions[0] ?? null;
         const profileTemplates = data.profileTemplates ?? [];
         const selectedProfileTemplate = profileTemplates.find((profile) => profile.botProfileId === selectedProfileId) ?? profileTemplates[0] ?? null;
         return (
@@ -78,14 +84,14 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                       title="WhatsApp Accounts"
                       extra={<Button icon={<Plus size={15} />} onClick={() => setCreateSessionOpen(true)}>Link WhatsApp Account</Button>}
                     >
-                      <ResourceList
-                        rows={sessions}
-                        preferredColumns={['whatsAppSessionDisplayName', 'whatsAppSessionId', 'wid', 'state', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
-                        hiddenColumns={['id', 'profiles']}
-                        onInspect={(row) => {
-                          setSelectedSessionId(stringValue(asRecord(row).whatsAppSessionId));
-                          setSessionWorkspaceTab('overview');
-                        }}
+	                      <ResourceList
+	                        rows={sessions}
+	                        preferredColumns={['whatsAppAccountDisplayName', 'whatsAppAccountWid', 'sessionCount', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
+	                        hiddenColumns={['id', 'profiles', 'sessions', 'whatsAppAccountId', 'whatsAppSessionId', 'whatsAppSessionDisplayName', 'wid', 'state']}
+	                        onInspect={(row) => {
+	                          setSelectedSessionId(stringValue(asRecord(row).id));
+	                          setSessionWorkspaceTab('overview');
+	                        }}
                         actions={(row) => <StatusTag value={Number(asRecord(row).runningProfiles ?? 0) > 0 ? 'running' : 'stopped'} />}
                       />
                     </EntityRail>
@@ -465,9 +471,9 @@ function SessionWorkspace(props: {
     setSelectedEnvFile('');
   }, [account?.whatsAppSessionId]);
 
-  const linkState = useOptionalPageData<WhatsAppSessionLinkState>(
-    account ? `/api/v1/whatsapp-sessions/${encodeURIComponent(account.whatsAppSessionId)}/link` : null,
-    props.refreshKey,
+	  const linkState = useOptionalPageData<WhatsAppSessionLinkState>(
+	    account ? `/api/v1/whatsapp-sessions/${encodeURIComponent(account.whatsAppSessionId)}/link` : null,
+	    props.refreshKey,
     props.onAuthLost
   );
 
@@ -482,10 +488,10 @@ function SessionWorkspace(props: {
 
   return (
     <>
-      <EntityWorkspace
-        title={account.whatsAppSessionDisplayName ?? account.whatsAppSessionId}
-        description={account.wid ?? 'Not linked'}
-      >
+	      <EntityWorkspace
+	        title={account.whatsAppAccountDisplayName ?? account.whatsAppSessionDisplayName ?? account.whatsAppSessionId}
+	        description={account.whatsAppAccountWid ?? account.wid ?? 'Not linked'}
+	      >
         <Tabs
           activeKey={props.activeTab}
           onChange={props.onTabChange}
@@ -495,16 +501,22 @@ function SessionWorkspace(props: {
               label: 'Overview',
               children: (
                 <Space direction="vertical" size="large" className="full-width">
-                  <Descriptions bordered size="small" column={1}>
-                    <Descriptions.Item label="Account">{account.whatsAppSessionDisplayName ?? account.whatsAppSessionId}</Descriptions.Item>
-                    <Descriptions.Item label="WhatsApp account ID">{account.whatsAppSessionId}</Descriptions.Item>
-                    <Descriptions.Item label="WhatsApp WID">{account.wid ?? 'Not linked'}</Descriptions.Item>
-                    <Descriptions.Item label="Bots">{account.profileCount}</Descriptions.Item>
-                    <Descriptions.Item label="Running bots">{account.runningProfiles}</Descriptions.Item>
-                    <Descriptions.Item label="Last ready">{account.lastReadyAt ?? 'Never'}</Descriptions.Item>
-                  </Descriptions>
-                  <SessionStatusPanel session={selectedProfile?.whatsappSession} />
-                </Space>
+	                  <Descriptions bordered size="small" column={1}>
+	                    <Descriptions.Item label="Account">{account.whatsAppAccountDisplayName ?? account.whatsAppSessionDisplayName ?? account.id}</Descriptions.Item>
+	                    <Descriptions.Item label="Account ID">{account.whatsAppAccountId ?? 'Pending link'}</Descriptions.Item>
+	                    <Descriptions.Item label="WhatsApp WID">{account.whatsAppAccountWid ?? account.wid ?? 'Not linked'}</Descriptions.Item>
+	                    <Descriptions.Item label="Linked device sessions">{account.sessionCount}</Descriptions.Item>
+	                    <Descriptions.Item label="Bots">{account.profileCount}</Descriptions.Item>
+	                    <Descriptions.Item label="Running bots">{account.runningProfiles}</Descriptions.Item>
+	                    <Descriptions.Item label="Last ready">{account.lastReadyAt ?? 'Never'}</Descriptions.Item>
+	                  </Descriptions>
+	                  <ResourceList
+	                    rows={account.sessions}
+	                    preferredColumns={['whatsAppSessionDisplayName', 'whatsAppSessionId', 'whatsAppSessionRole', 'whatsAppSessionState', 'whatsAppSessionLastReadyAt']}
+	                    hiddenColumns={['whatsAppAccountId', 'whatsAppAccountDisplayName', 'whatsAppAccountWid']}
+	                  />
+	                  <SessionStatusPanel session={selectedProfile?.whatsappSession} />
+	                </Space>
               )
             },
             {
@@ -516,10 +528,22 @@ function SessionWorkspace(props: {
                   linkState={linkState}
                   onChanged={props.onChanged}
                 />
-              )
-            },
-            {
-              key: 'profiles',
+	              )
+	            },
+	            {
+	              key: 'routing',
+	              label: 'Routing',
+	              children: (
+	                <AccountRoutingPanel
+	                  account={account}
+	                  profileTemplates={props.profileTemplates}
+	                  refreshKey={props.refreshKey}
+	                  onAuthLost={props.onAuthLost}
+	                />
+	              )
+	            },
+	            {
+	              key: 'profiles',
               label: 'Bots',
               children: (
                 <Space direction="vertical" size="large" className="full-width">
@@ -716,6 +740,142 @@ function SessionLinkingPanel(props: {
           </Space>
         );
       }}
+    </AsyncBoundary>
+  );
+}
+
+function AccountRoutingPanel(props: {
+  account: WhatsAppSessionGroup;
+  profileTemplates: BotProfileTemplateSummary[];
+  refreshKey: number;
+  onAuthLost: () => void;
+}): ReactElement {
+  const { message, modal } = App.useApp();
+  const [form] = Form.useForm();
+  const kind = Form.useWatch('kind', form) as string | undefined;
+  const accountId = props.account.whatsAppAccountId;
+  const routeState = useOptionalPageData<{ routes: WhatsAppAccountRouteState[] }>(
+    accountId ? `/api/v1/whatsapp-accounts/${encodeURIComponent(accountId)}/routes` : null,
+    props.refreshKey,
+    props.onAuthLost
+  );
+  const profileOptions = props.profileTemplates.map((profile) => ({
+    value: profile.botProfileId,
+    label: profile.botProfileDisplayName ?? profile.botProfileId
+  }));
+  const reload = () => routeState.reload();
+  const deleteRoute = (route: WhatsAppAccountRouteState) => {
+    if (!accountId) return;
+    modal.confirm({
+      title: 'Delete route',
+      content: `Delete ${routeLabel(route)}?`,
+      okText: 'Delete route',
+      okType: 'danger',
+      async onOk() {
+        try {
+          await api(`/api/v1/whatsapp-accounts/${encodeURIComponent(accountId)}/routes/${encodeURIComponent(route.id)}`, { method: 'DELETE' });
+          message.success('Route deleted.');
+          reload();
+        } catch (error) {
+          message.error(errorMessage(error));
+        }
+      }
+    });
+  };
+
+  if (!accountId) {
+    return (
+      <Alert
+        type="info"
+        showIcon
+        message="Routes are available after this linked-device session has a WhatsApp WID."
+      />
+    );
+  }
+
+  return (
+    <AsyncBoundary state={routeState}>
+      {(data) => (
+        <Space direction="vertical" size="large" className="full-width">
+          <Alert
+            type="info"
+            showIcon
+            message="Routes decide which bot preset handles account traffic seen by every linked device."
+          />
+          <Card title="Routes" size="small">
+            <ResourceList
+              rows={data.routes}
+              preferredColumns={['kind', 'matchValue', 'botProfileDisplayName', 'botProfileId', 'scopeName', 'scopeId', 'priority', 'enabled']}
+              hiddenColumns={['id', 'whatsAppAccountId', 'createdAt', 'updatedAt']}
+              actions={(row) => (
+                <Button danger size="small" icon={<Trash2 size={15} />} onClick={() => deleteRoute(row as WhatsAppAccountRouteState)}>
+                  Delete
+                </Button>
+              )}
+            />
+            {!data.routes.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No routes configured" /> : null}
+          </Card>
+          <Card title="Add or Update Route" size="small">
+            <Form
+              form={form}
+              layout="vertical"
+              initialValues={{
+                kind: 'DEFAULT',
+                matchValue: '',
+                botProfileId: props.profileTemplates[0]?.botProfileId,
+                scopeId: '',
+                enabled: true,
+                priority: 100
+              }}
+              onFinish={async (values) => {
+                try {
+                  await api(`/api/v1/whatsapp-accounts/${encodeURIComponent(accountId)}/routes`, {
+                    method: 'POST',
+                    bodyJson: values
+                  });
+                  message.success('Route saved.');
+                  form.setFieldsValue({ matchValue: '', scopeId: '', enabled: true, priority: 100 });
+                  reload();
+                } catch (error) {
+                  message.error(errorMessage(error));
+                }
+              }}
+            >
+              <Form.Item name="kind" label="Route type" rules={[{ required: true }]}>
+                <Select
+                  options={[
+                    { value: 'DEFAULT', label: 'Default' },
+                    { value: 'CHAT', label: 'Chat or group' },
+                    { value: 'COMMAND_PREFIX', label: 'Command prefix' }
+                  ]}
+                />
+              </Form.Item>
+              {kind && kind !== 'DEFAULT' ? (
+                <Form.Item
+                  name="matchValue"
+                  label={kind === 'CHAT' ? 'Chat ID' : 'Command prefix'}
+                  rules={[{ required: true }]}
+                >
+                  <Input placeholder={kind === 'CHAT' ? '120363...@g.us or 351...@c.us' : '/gallery'} />
+                </Form.Item>
+              ) : null}
+              <Form.Item name="botProfileId" label="Bot preset" rules={[{ required: true }]}>
+                <Select showSearch options={profileOptions} optionFilterProp="label" />
+              </Form.Item>
+              <Form.Item name="scopeId" label="Scope ID">
+                <Input />
+              </Form.Item>
+              <Form.Item name="priority" label="Priority" rules={[{ required: true }]}>
+                <InputNumber min={1} max={100000} className="full-width" />
+              </Form.Item>
+              <Form.Item name="enabled" label="Enabled" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              <Button type="primary" htmlType="submit">Save route</Button>
+            </Form>
+          </Card>
+        </Space>
+      )}
     </AsyncBoundary>
   );
 }
@@ -1256,24 +1416,43 @@ function QrMatrixCanvas(props: { matrix: string[] }): ReactElement | null {
 function whatsAppSessionGroups(profiles: BotProfileState[], sessions: WhatsAppSessionSummary[]): WhatsAppSessionGroup[] {
   const groups = new Map<string, WhatsAppSessionGroup>();
   for (const session of sessions) {
-    groups.set(session.whatsAppSessionId, {
-      id: session.whatsAppSessionId,
+    const groupId = session.whatsAppAccountId ?? session.whatsAppSessionId;
+    const existing = groups.get(groupId);
+    if (existing) {
+      existing.sessions.push(session);
+      existing.sessionCount += 1;
+      existing.lastReadyAt = latestTimestamp(existing.lastReadyAt, session.whatsAppSessionLastReadyAt);
+      existing.wid = existing.wid ?? session.whatsAppSessionWid;
+      existing.state = existing.state ?? session.whatsAppSessionState;
+      continue;
+    }
+    groups.set(groupId, {
+      id: groupId,
+      whatsAppAccountId: session.whatsAppAccountId,
+      whatsAppAccountDisplayName: session.whatsAppAccountDisplayName,
+      whatsAppAccountWid: session.whatsAppAccountWid,
       whatsAppSessionId: session.whatsAppSessionId,
       whatsAppSessionDisplayName: session.whatsAppSessionDisplayName,
       wid: session.whatsAppSessionWid,
       state: session.whatsAppSessionState,
       lastReadyAt: session.whatsAppSessionLastReadyAt,
+      sessionCount: 1,
       profileCount: 0,
       runningProfiles: 0,
       enabledProfiles: 0,
+      sessions: [session],
       profiles: []
     });
   }
   for (const profile of profiles) {
-    const group = groups.get(profile.whatsAppSessionId);
+    const groupId = profile.whatsAppAccountId ?? profile.whatsAppSessionId;
+    const group = groups.get(groupId);
     if (!group) {
       continue;
     }
+    group.whatsAppAccountId = group.whatsAppAccountId ?? profile.whatsAppAccountId;
+    group.whatsAppAccountDisplayName = group.whatsAppAccountDisplayName ?? profile.whatsAppAccountDisplayName;
+    group.whatsAppAccountWid = group.whatsAppAccountWid ?? profile.whatsAppAccountWid;
     group.whatsAppSessionDisplayName = group.whatsAppSessionDisplayName ?? profile.whatsAppSessionDisplayName;
     group.wid = group.wid ?? profile.whatsAppSessionWid;
     group.state = group.state ?? profile.whatsAppSessionState;
@@ -1282,7 +1461,7 @@ function whatsAppSessionGroups(profiles: BotProfileState[], sessions: WhatsAppSe
     group.runningProfiles += profile.bot.running ? 1 : 0;
     group.enabledProfiles += profile.settings.enableWhatsappRuntime ? 1 : 0;
     group.profiles.push(profile);
-    groups.set(profile.whatsAppSessionId, group);
+    groups.set(groupId, group);
   }
   return [...groups.values()];
 }
@@ -1302,6 +1481,13 @@ function linkStatusLabel(data: WhatsAppSessionLinkState): string {
   if (data.session.state === 'PAIRING_CODE_WAITING') return 'waiting for pairing code';
   if (isStaleLinkSession(data.session)) return `${data.session.state.toLowerCase()} stale`;
   return data.session.state;
+}
+
+function routeLabel(route: WhatsAppAccountRouteState): string {
+  if (route.kind === 'DEFAULT') {
+    return `default route to ${route.botProfileDisplayName ?? route.botProfileId}`;
+  }
+  return `${route.kind.toLowerCase()} ${route.matchValue} to ${route.botProfileDisplayName ?? route.botProfileId}`;
 }
 
 function isStaleLinkSession(session: WhatsAppSessionLinkState['session']): boolean {

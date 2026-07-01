@@ -301,7 +301,7 @@ describe('OwnerManager owner onboarding gate', () => {
     ]);
   });
 
-  it('rejects a live WhatsApp binding already claimed by another bot profile', async () => {
+  it('allows a live WhatsApp binding already claimed by another bot profile', async () => {
     const fixture = createBotReadyFixture({
       config: { ENABLE_WHATSAPP_RUNTIME: true }
     });
@@ -313,10 +313,13 @@ describe('OwnerManager owner onboarding gate', () => {
       lastReadyAt: NOW
     });
 
-    await expect(fixture.manager.handleBotReady('351920121402@c.us'))
-      .rejects.toThrow('WhatsApp WID 351920121402@c.us is already bound to WhatsApp session other-bot.');
-    expect(fixture.whatsAppSessions.some((row) => row.id === 'test-bot')).toBe(false);
-    expect(fixture.botProfiles.some((row) => row.id === 'test-bot')).toBe(false);
+    await expect(fixture.manager.handleBotReady('351920121402@c.us')).resolves.toBeUndefined();
+    expect(fixture.whatsAppSessions.find((row) => row.id === 'test-bot')).toMatchObject({
+      id: 'test-bot',
+      wid: '351920121402@c.us',
+      state: 'READY'
+    });
+    expect(fixture.whatsAppSessions.find((row) => row.id === 'other-bot')?.wid).toBe('351920121402@c.us');
   });
 
   it('clears the bot profile binding when unpairing', async () => {

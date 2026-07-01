@@ -7,6 +7,7 @@ import { safeFileComponent, whatsappSessionLocalAuthPath } from './envFile';
 import type { OperatorConsoleConfig } from './types';
 import type { OperatorConsoleProfileService } from './profileService';
 import { ensureLocalAuthPathWritable, runtimeUserChildOptions } from './localAuthPermissions';
+import { ensureWhatsAppAccountForWid } from '../whatsapp/accountService';
 
 const PAIRING_CODE_INTERVAL_MS = 180000;
 const LOG_LIMIT_CHARS = 20000;
@@ -386,13 +387,25 @@ export class OperatorConsoleWhatsAppLinkService {
         await this.appendLog(managed.sessionId, `Pairing code request failed: ${message.message}`);
         return;
       case 'ready':
-        await this.setState(managed.sessionId, WhatsAppSessionState.READY, {
-          wid: message.botWid,
-          readyAt: new Date(),
-          lastError: null,
-          clearQr: true,
-          clearPairingCode: true
-        });
+        {
+          const session = await this.db.whatsAppSession.findUnique({
+            where: { id: managed.sessionId },
+            select: { wid: true, displayName: true }
+          });
+          if (session?.wid && session.wid !== message.botWid && !isMockWid(session.wid)) {
+            await this.failSession(managed, `WhatsApp session is bound to ${session.wid}, but current WhatsApp session is ${message.botWid}. Refusing to link.`);
+            return;
+          }
+          const account = await ensureWhatsAppAccountForWid(this.db, message.botWid, session?.displayName);
+          await this.setState(managed.sessionId, WhatsAppSessionState.READY, {
+            wid: message.botWid,
+            whatsAppAccountId: account?.id ?? undefined,
+            readyAt: new Date(),
+            lastError: null,
+            clearQr: true,
+            clearPairingCode: true
+          });
+        }
         await this.appendLog(managed.sessionId, `WhatsApp session linked as ${message.botWid}.`);
         try {
           const bot = await this.profiles.createBotForLinkedSession(managed.sessionId);
@@ -406,6 +419,7 @@ export class OperatorConsoleWhatsAppLinkService {
       case 'unpaired':
         await this.setState(managed.sessionId, WhatsAppSessionState.UNLINKED, {
           wid: null,
+          whatsAppAccountId: null,
           lastError: null,
           clearQr: true,
           clearPairingCode: true
@@ -478,6 +492,7 @@ export class OperatorConsoleWhatsAppLinkService {
 
   private async setState(sessionId: string, state?: WhatsAppSessionState | undefined, data: {
     wid?: string | null | undefined;
+    whatsAppAccountId?: string | null | undefined;
     qrCodeJson?: Prisma.InputJsonValue | undefined;
     pairingCodeJson?: Prisma.InputJsonValue | undefined;
     lastQrAt?: Date | undefined;
@@ -492,6 +507,9 @@ export class OperatorConsoleWhatsAppLinkService {
       data: {
         ...(state !== undefined ? { state } : {}),
         ...(data.wid !== undefined ? { wid: data.wid } : {}),
+        ...(data.whatsAppAccountId !== undefined
+          ? { account: data.whatsAppAccountId ? { connect: { id: data.whatsAppAccountId } } : { disconnect: true } }
+          : {}),
         ...(data.qrCodeJson !== undefined ? { qrCodeJson: data.qrCodeJson } : {}),
         ...(data.pairingCodeJson !== undefined ? { pairingCodeJson: data.pairingCodeJson } : {}),
         ...(data.lastQrAt !== undefined ? { lastQrAt: data.lastQrAt } : {}),
@@ -638,6 +656,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNoLinkedSessionAvailable(message: string): boolean {
   return message.toLowerCase().includes('no linked whatsapp session was available to unlink');
+}
+
+function isMockWid(wid: string): boolean {
+  return wid === 'bot@mock' || wid.endsWith('@mock');
 }
 
 function normalizeLogLine(message: string): string {

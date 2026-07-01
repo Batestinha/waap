@@ -15,6 +15,14 @@ const sessionIdParamsSchema = z.object({
   sessionId: z.string().min(1)
 });
 
+const accountIdParamsSchema = z.object({
+  accountId: z.string().min(1)
+});
+
+const accountRouteParamsSchema = accountIdParamsSchema.extend({
+  routeId: z.string().min(1)
+});
+
 const profileActionBodySchema = z.object({
   settings: z.unknown().optional()
 });
@@ -467,6 +475,18 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
         await deps.profiles.createSession(request.body);
         return deps.profiles.launcherState();
       });
+      server.get('/api/v1/whatsapp-accounts/:accountId/routes', async (request) => {
+        const { accountId } = accountIdParamsSchema.parse(request.params);
+        return deps.profiles.accountRoutes(decodeURIComponent(accountId));
+      });
+      server.post('/api/v1/whatsapp-accounts/:accountId/routes', async (request) => {
+        const { accountId } = accountIdParamsSchema.parse(request.params);
+        return deps.profiles.saveAccountRoute(decodeURIComponent(accountId), request.body);
+      });
+      server.delete('/api/v1/whatsapp-accounts/:accountId/routes/:routeId', async (request) => {
+        const { accountId, routeId } = accountRouteParamsSchema.parse(request.params);
+        return deps.profiles.deleteAccountRoute(decodeURIComponent(accountId), decodeURIComponent(routeId));
+      });
       server.post('/api/v1/profiles/templates', async (request) => {
         await deps.profiles.createProfileTemplate(request.body);
         return deps.profiles.launcherState();
@@ -724,17 +744,25 @@ function overviewModule(): OperatorConsoleModule {
           deps.operations.overview(),
           deps.profiles.launcherState()
         ]);
-        const runningWhatsAppSessionIds = new Set(
+        const runningWhatsAppAccountIds = new Set(
           state.profiles
             .filter((profile) => profile.bot.running)
-            .map((profile) => profile.whatsAppSessionId)
+            .map((profile) => profile.whatsAppAccountId ?? profile.whatsAppSessionId)
+        );
+        const accountIds = new Set(
+          state.sessions.map((session) => session.whatsAppAccountId ?? session.whatsAppSessionId)
+        );
+        const linkedAccountIds = new Set(
+          state.sessions
+            .filter((session) => session.whatsAppAccountWid || session.whatsAppSessionWid)
+            .map((session) => session.whatsAppAccountId ?? session.whatsAppSessionId)
         );
         return {
           ...overview,
           bots: {
-            total: state.sessions.length,
-            running: runningWhatsAppSessionIds.size,
-            linked: state.sessions.filter((session) => session.whatsAppSessionWid).length,
+            total: accountIds.size,
+            running: runningWhatsAppAccountIds.size,
+            linked: linkedAccountIds.size,
             whatsappRuntimeEnabled: new Set(
               state.profiles
                 .filter((profile) => profile.settings.enableWhatsappRuntime)
@@ -748,9 +776,9 @@ function overviewModule(): OperatorConsoleModule {
           },
           metrics: operatorOverviewMetrics({
             bots: {
-              total: state.sessions.length,
-              running: runningWhatsAppSessionIds.size,
-              linked: state.sessions.filter((session) => session.whatsAppSessionWid).length,
+              total: accountIds.size,
+              running: runningWhatsAppAccountIds.size,
+              linked: linkedAccountIds.size,
               whatsappRuntimeEnabled: new Set(
                 state.profiles
                   .filter((profile) => profile.settings.enableWhatsappRuntime)

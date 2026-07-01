@@ -53,6 +53,7 @@ import { KnownAccountService, type KnownAccountClassification } from '../../plat
 import { actorMatchesWid, messageWithActor, resolveMessageActor, type MessageActor } from '../../platform/identity/messageActor';
 import { IdentityResolver } from '../../platform/identity/identityResolver';
 import { MessageLedger } from '../../platform/transport/messageLedger';
+import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
 import { ChatArchiveAccessService, ChatArchiveExportService, ChatArchiveService, LocalChatArchiveMediaStore } from '../../platform/chatArchive';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import { prisma } from '../../platform/db/prisma';
@@ -277,6 +278,7 @@ async function main(): Promise<void> {
   const identityResolver = new IdentityResolver();
   const knownAccounts = new KnownAccountService(prisma, undefined, undefined, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const messageLedger = new MessageLedger(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+  const accountRouting = new WhatsAppAccountRoutingService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   const pluginPolicy = new PolicyEngine(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   let currentBotWid: string | undefined;
   const runtimeStatus: RuntimeStatus = {
@@ -455,6 +457,9 @@ async function main(): Promise<void> {
   const archiveIncomingMessage = async (message: NormalizedMessage): Promise<void> => {
     const chatArchivePolicy = await runtimeConfig.chatArchivePolicy(config);
     try {
+      if (!(await accountRouting.shouldArchiveMessage(message))) {
+        return;
+      }
       await chatArchive.archiveMessageIfEligible(message, chatArchivePolicy, {
         downloadMedia: (messageId) => transport.downloadMedia(messageId)
       });
@@ -849,6 +854,7 @@ async function main(): Promise<void> {
         await updateRuntimeWhatsAppSession({
           state: WhatsAppSessionState.QR_WAITING,
           wid: null,
+          account: { disconnect: true },
           qrCodeJson: qr as unknown as Prisma.InputJsonValue,
           lastQrAt: new Date(),
           pairingCodeJson: Prisma.JsonNull,
@@ -918,6 +924,17 @@ async function main(): Promise<void> {
       onMessage: async (message) => {
         await messageLedger.remember(message);
         await archiveIncomingMessage(message);
+        const routeDecision = await accountRouting.shouldProcessMessage(message);
+        if (!routeDecision.handle) {
+          logger.debug({
+            messageId: message.id,
+            chatId: message.chatId,
+            accountId: routeDecision.accountId,
+            routedBotProfileId: routeDecision.routedBotProfileId,
+            reason: routeDecision.reason
+          }, 'Skipped account-routed WhatsApp message');
+          return;
+        }
         const actor = await resolveMessageActor(message, transport);
         const actorMessage = messageWithActor(message, actor);
         const ownerWid = await ownerManager.getOwnerWid();
@@ -990,6 +1007,17 @@ async function main(): Promise<void> {
         });
       },
       onPollVote: async (vote) => {
+        const routeDecision = await accountRouting.shouldProcessPollVote(vote);
+        if (!routeDecision.handle) {
+          logger.debug({
+            pollWaMsgId: vote.pollWaMsgId,
+            pollChatId: vote.pollChatId,
+            accountId: routeDecision.accountId,
+            routedBotProfileId: routeDecision.routedBotProfileId,
+            reason: routeDecision.reason
+          }, 'Skipped account-routed poll vote');
+          return;
+        }
         const prompt = await flowEngine.observeVote(vote, transport);
         if (prompt.handled) {
           if (prompt.locked) {

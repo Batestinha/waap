@@ -110,6 +110,10 @@ export interface BotProfileMetadata {
 }
 
 export interface BotProfileState extends BotProfileMetadata {
+  whatsAppAccountId: string | null;
+  whatsAppAccountDisplayName: string | null;
+  whatsAppAccountWid: string | null;
+  whatsAppSessionRole: string | null;
   whatsAppSessionDisplayName: string | null;
   whatsAppSessionWid: string | null;
   whatsAppSessionState: string | null;
@@ -124,10 +128,29 @@ export interface BotProfileState extends BotProfileMetadata {
 
 export interface WhatsAppSessionSummary {
   whatsAppSessionId: string;
+  whatsAppAccountId: string | null;
+  whatsAppAccountDisplayName: string | null;
+  whatsAppAccountWid: string | null;
+  whatsAppSessionRole: string | null;
   whatsAppSessionDisplayName: string | null;
   whatsAppSessionWid: string | null;
   whatsAppSessionState: string | null;
   whatsAppSessionLastReadyAt: string | null;
+}
+
+export interface WhatsAppAccountRouteState {
+  id: string;
+  whatsAppAccountId: string;
+  kind: 'DEFAULT' | 'CHAT' | 'COMMAND_PREFIX';
+  matchValue: string;
+  botProfileId: string;
+  botProfileDisplayName: string | null;
+  scopeId: string | null;
+  scopeName: string | null;
+  enabled: boolean;
+  priority: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface BotProfileTemplateSummary {

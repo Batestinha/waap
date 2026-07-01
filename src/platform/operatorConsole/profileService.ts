@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
-import { ConfigRestartRequirement, type Prisma, type PrismaClient } from '@prisma/client';
+import { ConfigRestartRequirement, WhatsAppAccountRouteKind, type Prisma, type PrismaClient } from '@prisma/client';
 import type {
   BotProfileMetadata,
   BotProfileSettings,
@@ -12,6 +12,7 @@ import type {
   BotProfileTemplateSummary,
   BotRuntimeState,
   BotRuntimeConnectionStatus,
+  WhatsAppAccountRouteState,
   BotProfileNamesInput,
   OperatorConsoleConfig,
   CreateBotProfileInput,
@@ -657,6 +658,84 @@ export class OperatorConsoleProfileService {
       update: whatsAppSessionDisplayName !== undefined ? { displayName: whatsAppSessionDisplayName ?? null } : {}
     });
     this.appendLauncherLog(`[operator-console] Created WhatsApp session ${whatsAppSessionId}.`);
+  }
+
+  async accountRoutes(whatsAppAccountId: string): Promise<{ routes: WhatsAppAccountRouteState[] }> {
+    const accountId = whatsAppAccountId.trim();
+    if (!accountId) {
+      throw new Error('WhatsApp account ID is required.');
+    }
+    const account = await this.db.whatsAppAccount.findUnique({
+      where: { id: accountId },
+      select: { id: true }
+    });
+    if (!account) {
+      throw Object.assign(new Error(`Unknown WhatsApp account ${accountId}.`), { statusCode: 404 });
+    }
+    return { routes: await this.routeStates(accountId) };
+  }
+
+  async saveAccountRoute(whatsAppAccountId: string, rawInput: unknown): Promise<{ routes: WhatsAppAccountRouteState[] }> {
+    const accountId = whatsAppAccountId.trim();
+    if (!accountId) {
+      throw new Error('WhatsApp account ID is required.');
+    }
+    const input = await this.normalizeAccountRouteInput(accountId, rawInput);
+    if (input.id) {
+      await this.db.whatsAppAccountRoute.update({
+        where: { id: input.id },
+        data: {
+          kind: input.kind,
+          matchValue: input.matchValue,
+          botProfileId: input.botProfileId,
+          scopeId: input.scopeId,
+          enabled: input.enabled,
+          priority: input.priority
+        }
+      });
+    } else {
+      await this.db.whatsAppAccountRoute.upsert({
+        where: {
+          whatsAppAccountId_kind_matchValue: {
+            whatsAppAccountId: accountId,
+            kind: input.kind,
+            matchValue: input.matchValue
+          }
+        },
+        create: {
+          whatsAppAccountId: accountId,
+          kind: input.kind,
+          matchValue: input.matchValue,
+          botProfileId: input.botProfileId,
+          scopeId: input.scopeId,
+          enabled: input.enabled,
+          priority: input.priority
+        },
+        update: {
+          botProfileId: input.botProfileId,
+          scopeId: input.scopeId,
+          enabled: input.enabled,
+          priority: input.priority
+        }
+      });
+    }
+    this.appendLauncherLog(`[operator-console] Saved WhatsApp account route for ${accountId}.`);
+    return { routes: await this.routeStates(accountId) };
+  }
+
+  async deleteAccountRoute(whatsAppAccountId: string, routeId: string): Promise<{ routes: WhatsAppAccountRouteState[] }> {
+    const accountId = whatsAppAccountId.trim();
+    if (!accountId) {
+      throw new Error('WhatsApp account ID is required.');
+    }
+    await this.db.whatsAppAccountRoute.deleteMany({
+      where: {
+        id: routeId,
+        whatsAppAccountId: accountId
+      }
+    });
+    this.appendLauncherLog(`[operator-console] Deleted WhatsApp account route ${routeId} for ${accountId}.`);
+    return { routes: await this.routeStates(accountId) };
   }
 
   async restoreMissingRuntimeBindingEnvFiles(): Promise<number> {
@@ -1572,13 +1651,31 @@ export class OperatorConsoleProfileService {
   private async sessionSummaries(profiles: BotProfileState[]): Promise<WhatsAppSessionSummary[]> {
     const sessionMap = new Map<string, WhatsAppSessionSummary>();
     const rows = await this.db.whatsAppSession.findMany({
-      select: { id: true, displayName: true, wid: true, state: true, readyAt: true },
+      select: {
+        id: true,
+        displayName: true,
+        wid: true,
+        role: true,
+        state: true,
+        readyAt: true,
+        account: {
+          select: {
+            id: true,
+            displayName: true,
+            wid: true
+          }
+        }
+      },
       orderBy: [{ displayName: 'asc' }, { id: 'asc' }]
     });
     for (const row of rows) {
       const profile = profiles.find((candidate) => candidate.whatsAppSessionId === row.id);
       sessionMap.set(row.id, {
         whatsAppSessionId: row.id,
+        whatsAppAccountId: row.account?.id ?? profile?.whatsAppAccountId ?? null,
+        whatsAppAccountDisplayName: row.account?.displayName ?? profile?.whatsAppAccountDisplayName ?? null,
+        whatsAppAccountWid: row.account?.wid ?? profile?.whatsAppAccountWid ?? null,
+        whatsAppSessionRole: row.role ?? profile?.whatsAppSessionRole ?? null,
         whatsAppSessionDisplayName: row.displayName ?? profile?.whatsAppSessionDisplayName ?? null,
         whatsAppSessionWid: row.wid ?? profile?.whatsAppSessionWid ?? null,
         whatsAppSessionState: row.state ?? profile?.whatsAppSessionState ?? null,
@@ -1588,6 +1685,89 @@ export class OperatorConsoleProfileService {
     return [...sessionMap.values()].sort((left, right) =>
       (left.whatsAppSessionDisplayName ?? left.whatsAppSessionId).localeCompare(right.whatsAppSessionDisplayName ?? right.whatsAppSessionId)
     );
+  }
+
+  private async routeStates(whatsAppAccountId: string): Promise<WhatsAppAccountRouteState[]> {
+    const routes = await this.db.whatsAppAccountRoute.findMany({
+      where: { whatsAppAccountId },
+      include: {
+        botProfile: { select: { displayName: true } },
+        scope: { select: { name: true } }
+      },
+      orderBy: [
+        { priority: 'asc' },
+        { createdAt: 'asc' },
+        { id: 'asc' }
+      ]
+    });
+    return routes.map((route) => ({
+      id: route.id,
+      whatsAppAccountId: route.whatsAppAccountId,
+      kind: route.kind,
+      matchValue: route.matchValue,
+      botProfileId: route.botProfileId,
+      botProfileDisplayName: route.botProfile.displayName,
+      scopeId: route.scopeId,
+      scopeName: route.scope?.name ?? null,
+      enabled: route.enabled,
+      priority: route.priority,
+      createdAt: route.createdAt.toISOString(),
+      updatedAt: route.updatedAt.toISOString()
+    }));
+  }
+
+  private async normalizeAccountRouteInput(whatsAppAccountId: string, rawInput: unknown): Promise<{
+    id?: string | undefined;
+    kind: WhatsAppAccountRouteKind;
+    matchValue: string;
+    botProfileId: string;
+    scopeId: string | null;
+    enabled: boolean;
+    priority: number;
+  }> {
+    const input = isRecord(rawInput) ? rawInput : {};
+    const account = await this.db.whatsAppAccount.findUnique({
+      where: { id: whatsAppAccountId },
+      select: { id: true }
+    });
+    if (!account) {
+      throw Object.assign(new Error(`Unknown WhatsApp account ${whatsAppAccountId}.`), { statusCode: 404 });
+    }
+    const kind = normalizeRouteKind(input.kind);
+    const matchValue = normalizeRouteMatchValue(kind, input.matchValue);
+    const botProfileId = String(input.botProfileId || '').trim();
+    if (!botProfileId) {
+      throw new Error('Route bot preset is required.');
+    }
+    const profile = await this.db.botProfile.findUnique({
+      where: { id: botProfileId },
+      select: { id: true }
+    });
+    if (!profile) {
+      throw new Error(`Unknown bot preset ${botProfileId}.`);
+    }
+    const scopeId = String(input.scopeId || '').trim() || null;
+    if (scopeId) {
+      const scope = await this.db.scope.findUnique({
+        where: { id: scopeId },
+        select: { botProfileId: true }
+      });
+      if (!scope) {
+        throw new Error(`Unknown scope ${scopeId}.`);
+      }
+      if (scope.botProfileId !== botProfileId) {
+        throw new Error(`Scope ${scopeId} belongs to bot preset ${scope.botProfileId}, not ${botProfileId}.`);
+      }
+    }
+    return {
+      id: String(input.id || '').trim() || undefined,
+      kind,
+      matchValue,
+      botProfileId,
+      scopeId,
+      enabled: input.enabled !== false,
+      priority: Number.isInteger(input.priority) ? Number(input.priority) : positiveIntegerValue(input.priority, 100)
+    };
   }
 
   private async profileTemplateSummaries(): Promise<BotProfileTemplateSummary[]> {
@@ -1603,6 +1783,10 @@ export class OperatorConsoleProfileService {
   }
 
   private async profileNames(whatsAppSessionId: string, runtimeBindingId: string, botProfileId: string): Promise<{
+    whatsAppAccountId: string | null;
+    whatsAppAccountDisplayName: string | null;
+    whatsAppAccountWid: string | null;
+    whatsAppSessionRole: string | null;
     whatsAppSessionDisplayName: string | null;
     whatsAppSessionWid: string | null;
     whatsAppSessionState: string | null;
@@ -1613,12 +1797,29 @@ export class OperatorConsoleProfileService {
     const [session, profile, runtimeBinding] = await Promise.all([
       this.db.whatsAppSession.findUnique({
         where: { id: whatsAppSessionId },
-        select: { displayName: true, wid: true, state: true, readyAt: true }
+        select: {
+          displayName: true,
+          wid: true,
+          role: true,
+          state: true,
+          readyAt: true,
+          account: {
+            select: {
+              id: true,
+              displayName: true,
+              wid: true
+            }
+          }
+        }
       }),
       this.db.botProfile.findUnique({ where: { id: botProfileId }, select: { displayName: true } }),
       this.db.runtimeBinding.findUnique({ where: { id: runtimeBindingId }, select: { displayName: true } })
     ]);
     return {
+      whatsAppAccountId: session?.account?.id ?? null,
+      whatsAppAccountDisplayName: session?.account?.displayName ?? null,
+      whatsAppAccountWid: session?.account?.wid ?? null,
+      whatsAppSessionRole: session?.role ?? null,
       whatsAppSessionDisplayName: session?.displayName ?? null,
       whatsAppSessionWid: session?.wid ?? null,
       whatsAppSessionState: session?.state ?? null,
@@ -1854,6 +2055,31 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
 function positiveIntegerValue(value: unknown, fallback: number): number {
   const parsed = Number.parseInt(String(value ?? ''), 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function normalizeRouteKind(value: unknown): WhatsAppAccountRouteKind {
+  const kind = String(value || '').trim().toUpperCase();
+  if (kind === WhatsAppAccountRouteKind.CHAT) {
+    return WhatsAppAccountRouteKind.CHAT;
+  }
+  if (kind === WhatsAppAccountRouteKind.COMMAND_PREFIX) {
+    return WhatsAppAccountRouteKind.COMMAND_PREFIX;
+  }
+  return WhatsAppAccountRouteKind.DEFAULT;
+}
+
+function normalizeRouteMatchValue(kind: WhatsAppAccountRouteKind, value: unknown): string {
+  const matchValue = String(value || '').trim();
+  if (kind === WhatsAppAccountRouteKind.DEFAULT) {
+    return '';
+  }
+  if (!matchValue) {
+    throw new Error(kind === WhatsAppAccountRouteKind.CHAT ? 'Route chat ID is required.' : 'Route command prefix is required.');
+  }
+  if (kind === WhatsAppAccountRouteKind.COMMAND_PREFIX && !matchValue.startsWith('/')) {
+    throw new Error('Command-prefix routes must start with /.');
+  }
+  return matchValue;
 }
 
 function rewriteUrlHost(rawValue: string, localHost: string, sharedHost: string, fallbackValue: string): string {

@@ -159,24 +159,56 @@ enum WhatsAppSessionState {
   FAILED
 }
 
-model WhatsAppSession {
-  id              String               @id
-  displayName     String?
-  wid             String?              @unique
-  authStrategy    String               @default("local")
-  localAuthPath   String
-  state           WhatsAppSessionState @default(STARTING)
-  qrCodeJson      Json?
-  pairingCodeJson Json?
-  lastQrAt        DateTime?
-  readyAt         DateTime?
-  disconnectedAt  DateTime?
-  lastError       String?
-  logs            String               @default("")
-  createdAt       DateTime             @default(now())
-  updatedAt       DateTime             @updatedAt
-  runtimeBindings RuntimeBinding[]
+enum WhatsAppSessionRole {
+  ACTIVE_ROUTED
+  ARCHIVE_ONLY
+  STANDBY
+  DISABLED
+}
 
+enum WhatsAppAccountRouteKind {
+  DEFAULT
+  CHAT
+  COMMAND_PREFIX
+}
+
+model WhatsAppAccount {
+  id                 String                              @id @default(cuid())
+  displayName        String?
+  wid                String                              @unique
+  createdAt          DateTime                            @default(now())
+  updatedAt          DateTime                            @updatedAt
+  sessions           WhatsAppSession[]
+  routes             WhatsAppAccountRoute[]
+  archiveReceipts    WhatsAppAccountArchiveReceipt[]
+  processingReceipts WhatsAppAccountProcessingReceipt[]
+
+  @@index([updatedAt])
+}
+
+model WhatsAppSession {
+  id                String               @id
+  whatsAppAccountId String?
+  displayName       String?
+  wid               String?
+  role              WhatsAppSessionRole  @default(ACTIVE_ROUTED)
+  authStrategy      String               @default("local")
+  localAuthPath     String
+  state             WhatsAppSessionState @default(STARTING)
+  qrCodeJson        Json?
+  pairingCodeJson   Json?
+  lastQrAt          DateTime?
+  readyAt           DateTime?
+  disconnectedAt    DateTime?
+  lastError         String?
+  logs              String               @default("")
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  account           WhatsAppAccount?     @relation(fields: [whatsAppAccountId], references: [id], onDelete: SetNull)
+  runtimeBindings   RuntimeBinding[]
+
+  @@index([whatsAppAccountId])
+  @@index([wid])
   @@index([state])
   @@index([updatedAt])
 }
@@ -197,6 +229,8 @@ model BotProfile {
   languagePackInstallations LanguagePackInstallation[]
   localePreferences         LocalePreference[]
   runtimeBindings           RuntimeBinding[]
+  whatsAppAccountRoutes     WhatsAppAccountRoute[]
+  accountProcessingReceipts WhatsAppAccountProcessingReceipt[]
 }
 
 model RuntimeBinding {
@@ -220,6 +254,8 @@ model RuntimeBinding {
   waMessageMedia    WaMessageMedia[]
   waChats           WaChat[]
   flowSessions      FlowSession[]
+  archiveReceipts   WhatsAppAccountArchiveReceipt[]
+  processingReceipts WhatsAppAccountProcessingReceipt[]
 
   @@index([whatsAppSessionId])
   @@index([botProfileId])
@@ -423,12 +459,34 @@ model Scope {
   auditLogs             AuditLog[]
   accessRecords         IdentityAccessRecord[]
   communityPolicies     CommunityInheritancePolicy[]
+  whatsAppAccountRoutes WhatsAppAccountRoute[]
 
   @@index([botProfileId])
   @@index([botProfileId, parentScopeId])
   @@index([botProfileId, kind])
   @@index([parentScopeId])
   @@index([kind])
+}
+
+model WhatsAppAccountRoute {
+  id                 String                  @id @default(cuid())
+  whatsAppAccountId  String
+  kind               WhatsAppAccountRouteKind
+  matchValue         String                  @default("")
+  botProfileId       String
+  scopeId            String?
+  enabled            Boolean                 @default(true)
+  priority           Int                     @default(100)
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+  account            WhatsAppAccount         @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  botProfile         BotProfile              @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  scope              Scope?                  @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+
+  @@unique([whatsAppAccountId, kind, matchValue])
+  @@index([whatsAppAccountId, enabled, priority])
+  @@index([botProfileId])
+  @@index([scopeId])
 }
 
 model GroupRegistry {
@@ -869,6 +927,39 @@ model WaMessage {
   @@index([chatId, timestamp])
   @@index([authorWid, timestamp])
   @@index([processedAt])
+}
+
+model WhatsAppAccountArchiveReceipt {
+  id                    String          @id @default(cuid())
+  whatsAppAccountId     String
+  waMsgId               String
+  chatId                String
+  firstRuntimeBindingId String?
+  firstSeenAt           DateTime        @default(now())
+  account               WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  firstRuntimeBinding   RuntimeBinding? @relation(fields: [firstRuntimeBindingId], references: [id], onDelete: SetNull)
+
+  @@unique([whatsAppAccountId, waMsgId])
+  @@index([whatsAppAccountId, chatId, firstSeenAt])
+  @@index([firstRuntimeBindingId])
+}
+
+model WhatsAppAccountProcessingReceipt {
+  id                    String          @id @default(cuid())
+  whatsAppAccountId     String
+  waMsgId               String
+  chatId                String
+  routedBotProfileId    String
+  firstRuntimeBindingId String?
+  firstSeenAt           DateTime        @default(now())
+  account               WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  routedBotProfile      BotProfile      @relation(fields: [routedBotProfileId], references: [id], onDelete: Cascade)
+  firstRuntimeBinding   RuntimeBinding? @relation(fields: [firstRuntimeBindingId], references: [id], onDelete: SetNull)
+
+  @@unique([whatsAppAccountId, waMsgId])
+  @@index([whatsAppAccountId, chatId, firstSeenAt])
+  @@index([routedBotProfileId])
+  @@index([firstRuntimeBindingId])
 }
 
 model WaMessageMedia {

@@ -11,6 +11,7 @@ import { actorIdentityWids, type ActorIdentityRef } from '../../identity/message
 import { IdentityResolver } from '../../identity/identityResolver';
 import { I18nService } from '../../i18n';
 import { ensureWhatsAppSession, ensureRuntimeBinding } from '../../tenancy/botProfileTenant';
+import { ensureWhatsAppAccountForWid } from '../../whatsapp/accountService';
 
 const SESSION_MINUTES = 5;
 const NEW_OWNER_REQUEST_COOLDOWN_MINUTES = 15;
@@ -65,9 +66,6 @@ export class OwnerManager {
     }
 
     const isMockRuntime = !this.config.ENABLE_WHATSAPP_RUNTIME;
-    if (!isMockRuntime) {
-      await this.assertBotWidAvailable(botWid);
-    }
     await this.identities.ensureIdentity(botWid);
     await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });
     const now = new Date();
@@ -97,6 +95,7 @@ export class OwnerManager {
     }
 
     const session = existing ?? await this.db.whatsAppSession.findUniqueOrThrow({ where: { id: this.config.WHATSAPP_SESSION_ID } });
+    const account = await ensureWhatsAppAccountForWid(this.db, botWid, session.displayName ?? undefined);
 
     if (session.wid && session.wid !== botWid) {
       const previousWid = session.wid;
@@ -109,7 +108,13 @@ export class OwnerManager {
       }
       await this.db.whatsAppSession.update({
         where: { id: this.config.WHATSAPP_SESSION_ID },
-        data: { wid: botWid, readyAt: now, state: WhatsAppSessionState.READY, lastError: null }
+        data: {
+          wid: botWid,
+          ...(account ? { account: { connect: { id: account.id } } } : {}),
+          readyAt: now,
+          state: WhatsAppSessionState.READY,
+          lastError: null
+        }
       });
       await this.db.botProfile.update({
         where: { id: this.config.BOT_PROFILE_ID },
@@ -129,6 +134,7 @@ export class OwnerManager {
         where: { id: this.config.WHATSAPP_SESSION_ID },
         data: {
           wid: session.wid ?? botWid,
+          ...(account ? { account: { connect: { id: account.id } } } : {}),
           readyAt: now,
           state: WhatsAppSessionState.READY,
           lastError: null
@@ -159,19 +165,6 @@ export class OwnerManager {
     return account?.wid ?? null;
   }
 
-  private async assertBotWidAvailable(botWid: string): Promise<void> {
-    const duplicate = await this.db.whatsAppSession.findFirst({
-      where: {
-        wid: botWid,
-        id: { not: this.config.WHATSAPP_SESSION_ID }
-      },
-      select: { id: true }
-    });
-    if (duplicate) {
-      throw new Error(`WhatsApp WID ${botWid} is already bound to WhatsApp session ${duplicate.id}.`);
-    }
-  }
-
   async clearWhatsAppSessionBinding(actorWid?: string): Promise<string | null> {
     const existing = await this.db.whatsAppSession.findUnique({ where: { id: this.config.WHATSAPP_SESSION_ID } });
     if (!existing?.wid) {
@@ -180,7 +173,7 @@ export class OwnerManager {
     const previousWid = existing.wid;
     await this.db.whatsAppSession.update({
       where: { id: existing.id },
-      data: { wid: null, state: WhatsAppSessionState.UNLINKED }
+      data: { wid: null, account: { disconnect: true }, state: WhatsAppSessionState.UNLINKED }
     });
     await this.audit.record({
       action: 'owner.unbound',
