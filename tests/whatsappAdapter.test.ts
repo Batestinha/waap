@@ -372,6 +372,49 @@ describe('WhatsappWebJsAdapter', () => {
     ]);
   });
 
+  it('reads current WhatsApp community metadata aliases from chat groupMetadata', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      groupMetadata: {
+        subject: 'Community-debugging',
+        parentGroup: { user: '120363411782704881', server: 'g.us', _serialized: '120363411782704881@g.us' },
+        isParentGroup: false,
+        defaultSubgroup: true,
+        generalSubgroup: false,
+        announce: true
+      }
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    const snapshot = await adapter.getGroupMetadataSnapshot('120363428408750116@g.us');
+
+    expect(snapshot).toMatchObject({
+      chatId: '120363428408750116@g.us',
+      displayName: 'Community-debugging',
+      linkedParent: '120363411782704881@g.us',
+      isCommunity: false,
+      isCommunityAnnounce: true,
+      source: 'chat.groupMetadata',
+      raw: {
+        subject: 'Community-debugging',
+        parentGroup: { user: '120363411782704881', server: 'g.us', _serialized: '120363411782704881@g.us' },
+        isParentGroup: false,
+        defaultSubgroup: true,
+        generalSubgroup: false,
+        announce: true
+      }
+    });
+    expect(snapshot.metadataKeys).toEqual([
+      'announce',
+      'defaultSubgroup',
+      'generalSubgroup',
+      'isParentGroup',
+      'parentGroup',
+      'subject'
+    ]);
+  });
+
   it('falls back to WWebJS chat model groupMetadata from the page', async () => {
     fake.client = new FakeWhatsappClient();
     const getChatModel = vi.fn(async () => ({

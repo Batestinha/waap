@@ -105,6 +105,7 @@ export interface NormalizedMessageMediaMetadata {
 
 export interface GroupMetadataSnapshot {
   chatId: string;
+  displayName?: string | undefined;
   linkedParent?: string | undefined;
   isCommunity?: boolean | undefined;
   isCommunityAnnounce?: boolean | undefined;

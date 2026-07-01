@@ -501,10 +501,18 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const chats = await this.requireClient().getChats();
     return chats
       .filter((chat) => Boolean(chat.isGroup))
-      .map((chat) => ({
-        chatId: chat.id?._serialized ?? chat.id?.id ?? '',
-        displayName: chat.name ?? 'Unnamed group'
-      }))
+      .map((chat) => {
+        const chatId = chat.id?._serialized ?? chat.id?.id ?? '';
+        return {
+          chatId,
+          displayName: groupDisplayNameFromCandidates(chatId, [
+            chat.name,
+            chat.groupMetadata?.subject,
+            chat.groupMetadata?.name,
+            chat.groupMetadata?.title
+          ]) ?? chat.name ?? 'Unnamed group'
+        };
+      })
       .filter((group) => group.chatId.length > 0);
   }
 
@@ -1261,15 +1269,21 @@ function snapshotFromGroupMetadata(
     return undefined;
   }
 
-  const linkedParent = normalizeSerializedWid(metadata.linkedParent);
-  const isCommunity = optionalBoolean(metadata.isCommunity);
-  const isCommunityAnnounce = optionalBoolean(metadata.isCommunityAnnounce);
+  const displayName = groupDisplayNameFromCandidates(chatId, [
+    metadata.subject,
+    metadata.name,
+    metadata.title
+  ]);
+  const linkedParent = normalizeSerializedWid(metadata.linkedParent) ?? normalizeSerializedWid(metadata.parentGroup);
+  const isCommunity = optionalBoolean(metadata.isCommunity) ?? optionalBoolean(metadata.isParentGroup);
+  const isCommunityAnnounce = optionalBoolean(metadata.isCommunityAnnounce) ?? optionalBoolean(metadata.defaultSubgroup);
   const raw = toJsonValue(metadata);
 
   return {
     chatId,
     metadataKeys: Object.keys(metadata).sort(),
     source,
+    ...(displayName !== undefined ? { displayName } : {}),
     ...(linkedParent !== undefined ? { linkedParent } : {}),
     ...(isCommunity !== undefined ? { isCommunity } : {}),
     ...(isCommunityAnnounce !== undefined ? { isCommunityAnnounce } : {}),
@@ -1412,6 +1426,20 @@ function nestedValue(value: Record<string, unknown>, path: string[]): unknown {
 
 function optionalBoolean(value: unknown): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined;
+}
+
+function groupDisplayNameFromCandidates(chatId: string, values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value !== 'string') {
+      continue;
+    }
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === chatId || trimmed === 'Unnamed group') {
+      continue;
+    }
+    return trimmed;
+  }
+  return undefined;
 }
 
 function toJsonValue(value: unknown, seen = new WeakSet<object>()): JsonValue | undefined {

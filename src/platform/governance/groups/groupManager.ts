@@ -816,17 +816,92 @@ export class GroupManager {
   ): Promise<GroupCommunityMetadataSummary | null> {
     try {
       const snapshot = await transport.getGroupMetadataSnapshot(chatId);
+      await this.backfillGroupDisplayName(groupId, chatId, snapshot.displayName);
       const communityMetadata = await this.db.groupCommunityMetadata.upsert({
         where: { groupId },
         create: groupCommunityMetadataData(groupId, snapshot),
         update: groupCommunityMetadataData(groupId, snapshot),
         select: groupCommunityMetadataSelect
       });
+      await this.ensureParentCommunityGroup(communityMetadata.linkedParentChatId ?? undefined, chatId, transport);
       await this.autoEnrollInheritedCommunityGroup(groupId, chatId, communityMetadata);
       return toGroupCommunityMetadataSummary(communityMetadata);
     } catch (error) {
       logger.debug({ error, chatId }, 'Unable to sync group community metadata');
       return null;
+    }
+  }
+
+  private async backfillGroupDisplayName(
+    groupId: string,
+    chatId: string,
+    displayName: string | undefined
+  ): Promise<void> {
+    const normalized = cleanGroupDisplayName(chatId, displayName);
+    if (!normalized) {
+      return;
+    }
+    const group = await this.db.groupRegistry.findUnique({
+      where: { id: groupId },
+      select: { displayName: true }
+    });
+    if (!group || !isPlaceholderGroupDisplayName(group.displayName, chatId)) {
+      return;
+    }
+    await this.db.groupRegistry.update({
+      where: { id: groupId },
+      data: { displayName: normalized }
+    });
+  }
+
+  private async ensureParentCommunityGroup(
+    parentChatId: string | undefined,
+    childChatId: string,
+    transport: TransportAdapter
+  ): Promise<void> {
+    if (!parentChatId || parentChatId === childChatId) {
+      return;
+    }
+
+    const existing = await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(parentChatId),
+      select: { id: true, displayName: true }
+    });
+
+    let snapshot: GroupMetadataSnapshot | undefined;
+    try {
+      snapshot = await transport.getGroupMetadataSnapshot(parentChatId);
+    } catch (error) {
+      logger.debug({ error, chatId: parentChatId }, 'Unable to sync parent community metadata');
+    }
+
+    const displayName = cleanGroupDisplayName(parentChatId, snapshot?.displayName) ?? parentChatId;
+    const parent = existing ?? await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(parentChatId),
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: parentChatId,
+        displayName,
+        enrollmentStatus: EnrollmentStatus.DISCOVERED
+      },
+      update: {},
+      select: { id: true, displayName: true }
+    });
+
+    if (existing && isPlaceholderGroupDisplayName(existing.displayName, parentChatId) && displayName !== parentChatId) {
+      await this.db.groupRegistry.update({
+        where: { id: existing.id },
+        data: { displayName }
+      });
+    }
+
+    if (snapshot && snapshot.source !== 'not-found') {
+      await this.db.groupCommunityMetadata.upsert({
+        where: { groupId: parent.id },
+        create: groupCommunityMetadataData(parent.id, snapshot),
+        update: groupCommunityMetadataData(parent.id, snapshot),
+        select: groupCommunityMetadataSelect
+      });
     }
   }
 
@@ -1162,6 +1237,19 @@ function groupCommunityMetadataData(groupId: string, snapshot: GroupMetadataSnap
     rawJson: snapshot.raw === undefined || snapshot.raw === null ? Prisma.JsonNull : snapshot.raw,
     observedAt: new Date()
   };
+}
+
+function cleanGroupDisplayName(chatId: string, displayName: string | undefined): string | undefined {
+  const trimmed = displayName?.trim();
+  if (!trimmed || trimmed === chatId || trimmed === 'Unnamed group') {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function isPlaceholderGroupDisplayName(displayName: string | null | undefined, chatId: string): boolean {
+  const trimmed = displayName?.trim();
+  return !trimmed || trimmed === chatId || trimmed === 'Unnamed group';
 }
 
 function linkedCommunityMetadataData(

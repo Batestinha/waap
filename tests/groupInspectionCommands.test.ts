@@ -465,6 +465,159 @@ describe('group inspection commands', () => {
     expect(upsertedMetadata).toHaveLength(1);
   });
 
+  it('backfills placeholder names and missing parent community rows from metadata', async () => {
+    const childChatId = '120363428047543889@g.us';
+    const parentChatId = '120363411782704881@g.us';
+    const records = new Map<string, {
+      id: string;
+      chatId: string;
+      displayName: string;
+      enrollmentStatus: EnrollmentStatus;
+      managementMode: ManagementMode;
+    }>([
+      [childChatId, {
+        id: 'child-group',
+        chatId: childChatId,
+        displayName: childChatId,
+        enrollmentStatus: EnrollmentStatus.DISCOVERED,
+        managementMode: ManagementMode.OBSERVE
+      }]
+    ]);
+    const upsertedMetadata: unknown[] = [];
+    const db = {
+      groupRegistry: {
+        upsert: vi.fn(async (input: {
+          where: { runtimeBindingId_chatId: { chatId: string } };
+          create: { chatId: string; displayName: string; enrollmentStatus: EnrollmentStatus };
+        }) => {
+          const chatId = input.where.runtimeBindingId_chatId.chatId;
+          const existing = records.get(chatId);
+          if (existing) {
+            return { id: existing.id };
+          }
+          const created = {
+            id: chatId === parentChatId ? 'parent-community' : `group-${records.size + 1}`,
+            chatId,
+            displayName: input.create.displayName,
+            enrollmentStatus: input.create.enrollmentStatus,
+            managementMode: ManagementMode.OBSERVE
+          };
+          records.set(chatId, created);
+          return { id: created.id, displayName: created.displayName };
+        }),
+        findUnique: vi.fn(async ({ where }: {
+          where: { id?: string; runtimeBindingId_chatId?: { chatId: string } };
+        }) => {
+          if (where.id) {
+            return [...records.values()].find((record) => record.id === where.id) ?? null;
+          }
+          if (where.runtimeBindingId_chatId) {
+            return records.get(where.runtimeBindingId_chatId.chatId) ?? null;
+          }
+          return null;
+        }),
+        update: vi.fn(async ({ where, data }: {
+          where: { id: string };
+          data: Partial<{ displayName: string; enrollmentStatus: EnrollmentStatus; managementMode: ManagementMode }>;
+        }) => {
+          const record = [...records.values()].find((candidate) => candidate.id === where.id);
+          if (record) {
+            Object.assign(record, data);
+          }
+          return record;
+        })
+      },
+      groupCommunityMetadata: {
+        upsert: vi.fn(async (input: {
+          create: {
+            linkedParentChatId: string | null;
+            isCommunity: boolean | null;
+            isCommunityAnnounce: boolean | null;
+            metadataSource: string;
+            observedAt: Date;
+          };
+        }) => {
+          upsertedMetadata.push(input);
+          return {
+            linkedParentChatId: input.create.linkedParentChatId,
+            isCommunity: input.create.isCommunity,
+            isCommunityAnnounce: input.create.isCommunityAnnounce,
+            metadataSource: input.create.metadataSource,
+            observedAt: input.create.observedAt
+          };
+        })
+      },
+      scopeGroup: {
+        findUnique: vi.fn(async () => null),
+        upsert: vi.fn(async () => ({}))
+      },
+      auditLog: {
+        create: vi.fn(async () => ({}))
+      }
+    };
+    const transport = new MockTransportAdapter(
+      'bot@mock',
+      [{ chatId: childChatId, displayName: childChatId }],
+      [],
+      {},
+      {},
+      {
+        [childChatId]: {
+          chatId: childChatId,
+          displayName: 'General',
+          linkedParent: parentChatId,
+          isCommunity: false,
+          isCommunityAnnounce: false,
+          metadataKeys: ['subject', 'parentGroup', 'isParentGroup', 'defaultSubgroup'],
+          source: 'chat.groupMetadata',
+          raw: { subject: 'General', parentGroup: { _serialized: parentChatId } }
+        },
+        [parentChatId]: {
+          chatId: parentChatId,
+          displayName: 'Debug Community',
+          isCommunity: true,
+          metadataKeys: ['subject', 'isParentGroup'],
+          source: 'chat.groupMetadata',
+          raw: { subject: 'Debug Community', isParentGroup: true }
+        }
+      }
+    );
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    await manager.discover(transport);
+
+    expect(records.get(childChatId)?.displayName).toBe('General');
+    expect(records.get(parentChatId)?.displayName).toBe('Debug Community');
+    expect(db.groupRegistry.update).toHaveBeenCalledWith({
+      where: { id: 'child-group' },
+      data: { displayName: 'General' }
+    });
+    expect(db.groupRegistry.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: parentChatId } },
+      create: expect.objectContaining({
+        chatId: parentChatId,
+        displayName: 'Debug Community',
+        enrollmentStatus: EnrollmentStatus.DISCOVERED
+      })
+    }));
+    expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { groupId: 'child-group' },
+      create: expect.objectContaining({
+        linkedParentChatId: parentChatId,
+        isCommunity: false,
+        isCommunityAnnounce: false
+      })
+    }));
+    expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { groupId: 'parent-community' },
+      create: expect.objectContaining({
+        linkedParentChatId: null,
+        isCommunity: true
+      })
+    }));
+    expect(upsertedMetadata).toHaveLength(2);
+  });
+
   it('auto-enrolls discovered child groups under enabled community inheritance', async () => {
     const communityChatId = '120363111111111111@g.us';
     const audit = { record: vi.fn(async () => undefined) };
