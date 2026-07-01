@@ -30,6 +30,10 @@ docker compose --env-file .env.session-a -p wa-bot-session-a up -d bot
 
 Named runtimes must have unique `RUNTIME_BINDING_ID`, `APP_PORT`, `APP_BASE_URL`, and Compose project names. Multiple runtime bindings may share one `WHATSAPP_SESSION_ID`, but only one runtime for a session may be running while linking or using WhatsApp.
 
+`COMPOSE_INFRA_MODE=local` is the default. In local mode, named runtimes start their own project-scoped `postgres` and `redis` services and volumes. The base Compose file does not publish those services to host ports; use `docker-compose.host-ports.yml` with unique `POSTGRES_HOST_PORT` and `REDIS_HOST_PORT` values only when host-side DB/Redis tools need direct access.
+
+`COMPOSE_INFRA_MODE=external` is for deployments where `DATABASE_URL` and `REDIS_URL` point to shared or managed services outside the Compose project. The operator lifecycle uses `docker-compose.external-infra.yml`, skips local `postgres`/`redis` startup, runs migrations against the configured external database, then starts the bot.
+
 ## Storage
 
 LocalAuth is session-scoped by default:

@@ -1,13 +1,14 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
-import type { BotProfileMetadata, BotProfileSettings, CreateBotProfileInput } from './types';
+import type { BotProfileMetadata, BotProfileSettings, ComposeInfraMode, CreateBotProfileInput } from './types';
 
 export const DEFAULT_BOT_ENV_FILE = '.env';
 export const DEFAULT_BOT_PROFILE_ID = 'docker-local';
 
 export const EDITABLE_ENV_KEYS = [
   'BOT_ENV_FILE',
+  'COMPOSE_INFRA_MODE',
   'WHATSAPP_SESSION_ID',
   'RUNTIME_BINDING_ID',
   'BOT_PROFILE_ID',
@@ -130,6 +131,7 @@ export function resolveProfileMetadata(input: {
   return {
     envFile: selectedBotEnvFile(env),
     envPath: resolveEnvPath(input.repoRoot, env),
+    composeInfraMode: normalizeComposeInfraMode(envMap.COMPOSE_INFRA_MODE ?? env.COMPOSE_INFRA_MODE),
     whatsAppSessionId,
     runtimeBindingId,
     botProfileId,
@@ -245,6 +247,17 @@ export function parsePositiveInt(value: unknown, fallback: number): number {
 export function parsePort(value: unknown, fallback: number): number {
   const parsed = Number.parseInt(String(value ?? ''), 10);
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : fallback;
+}
+
+export function normalizeComposeInfraMode(value: unknown): ComposeInfraMode {
+  const normalized = String(value ?? '').trim().toLowerCase();
+  if (!normalized || normalized === 'local') {
+    return 'local';
+  }
+  if (normalized === 'external') {
+    return 'external';
+  }
+  throw new Error('COMPOSE_INFRA_MODE must be either "local" or "external".');
 }
 
 export function safeFileComponent(value: unknown): string {

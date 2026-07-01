@@ -1,10 +1,13 @@
 import { request as httpRequest } from 'node:http';
+import type { ComposeInfraMode } from './types';
 
 export interface CommandSpec {
   command: string;
   args: string[];
   display: string;
 }
+
+export const EXTERNAL_INFRA_COMPOSE_FILE = 'docker-compose.external-infra.yml';
 
 export function dockerComposeCommand(args: string[], platform = process.platform): CommandSpec {
   return {
@@ -14,19 +17,31 @@ export function dockerComposeCommand(args: string[], platform = process.platform
   };
 }
 
-export function composeEnvFileArgs(envFile: string, projectKey?: string | undefined): string[] {
+export function composeEnvFileArgs(
+  envFile: string,
+  projectKey?: string | undefined,
+  infraMode: ComposeInfraMode = 'local'
+): string[] {
+  const args = infraMode === 'external'
+    ? ['-f', 'docker-compose.yml', '-f', EXTERNAL_INFRA_COMPOSE_FILE]
+    : [];
   if (!envFile || envFile === '.env') {
-    return [];
+    return args;
   }
-  return ['--env-file', envFile, '-p', composeProjectName(projectKey ?? envFileProjectKey(envFile))];
+  return [...args, '--env-file', envFile, '-p', composeProjectName(projectKey ?? envFileProjectKey(envFile))];
 }
 
 export function composeProjectName(projectKey: string): string {
   return `wa-bot-${safeComposeComponent(projectKey)}`;
 }
 
-export function resolveOperatorConsoleRunCommand(_repoRoot: string, platform = process.platform, envFile = '.env'): CommandSpec {
-  return dockerComposeCommand([...composeEnvFileArgs(envFile), 'up', 'operator-console'], platform);
+export function resolveOperatorConsoleRunCommand(
+  _repoRoot: string,
+  platform = process.platform,
+  envFile = '.env',
+  infraMode: ComposeInfraMode = 'local'
+): CommandSpec {
+  return dockerComposeCommand([...composeEnvFileArgs(envFile, undefined, infraMode), 'up', 'operator-console'], platform);
 }
 
 export function sendSignalToPid(

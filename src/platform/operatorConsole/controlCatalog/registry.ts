@@ -1,6 +1,7 @@
+import path from 'node:path';
 import { ConfigRestartRequirement, PluginInstallationStatus, Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { readEnvMap, readEnvText, selectedBotEnvFile, writeEnvFile } from '../envFile';
+import { normalizeComposeInfraMode, readEnvMap, readEnvText, selectedBotEnvFile, writeEnvFile } from '../envFile';
 import type { OperatorConsoleConfig } from '../types';
 import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
@@ -137,7 +138,7 @@ export class ControlCatalogService {
     if (!action?.composeCommand) {
       throw httpError(404, `Unknown Docker lifecycle action: ${id}`);
     }
-    const envFile = z.object({ envFile: z.string().trim().min(1).optional() }).passthrough().parse(body ?? {}).envFile;
+    const envFile = z.object({ envFile: z.string().trim().min(1).optional() }).passthrough().parse(body ?? {}).envFile ?? '.env';
     if (action.dangerous) {
       const parsed = z.object({ confirm: z.boolean().optional(), confirmationPhrase: z.string().optional() }).parse(body ?? {});
       if (!parsed.confirm && (!action.confirmation?.phrase || parsed.confirmationPhrase !== action.confirmation.phrase)) {
@@ -147,8 +148,13 @@ export class ControlCatalogService {
     return {
       ok: true,
       actionId: id,
-      command: dockerComposeCommand([...composeEnvFileArgs(envFile ?? '.env'), ...action.composeCommand])
+      command: dockerComposeCommand([...composeEnvFileArgs(envFile, undefined, this.composeInfraMode(envFile)), ...action.composeCommand])
     };
+  }
+
+  private composeInfraMode(envFile: string) {
+    const envMap = readEnvMap(path.resolve(this.config.repoRoot, envFile), this.config.exampleEnvPath);
+    return normalizeComposeInfraMode(envMap.COMPOSE_INFRA_MODE);
   }
 
   private async readDescriptor(descriptor: ControlDescriptor, context: ControlReadContext = {}): Promise<ControlValueResponse> {

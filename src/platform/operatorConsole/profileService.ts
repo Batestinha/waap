@@ -75,6 +75,7 @@ interface OperatorConsoleProfileServiceDeps {
   setBootServiceEnabled?: typeof setOperatorConsoleBootServiceEnabled | undefined;
   db?: PrismaClient | undefined;
   healthResponding?: typeof isAppHealthResponding | undefined;
+  spawnProcess?: typeof spawn | undefined;
 }
 
 interface HealthProbeTarget {
@@ -100,6 +101,7 @@ export class OperatorConsoleProfileService {
   private readonly db: PrismaClient;
   private readonly settings: BotSettingsService;
   private readonly healthResponding: typeof isAppHealthResponding;
+  private readonly spawnProcess: typeof spawn;
   private sessionLinkActive: (whatsAppSessionId: string) => boolean = () => false;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleProfileServiceDeps = {}) {
@@ -107,6 +109,7 @@ export class OperatorConsoleProfileService {
     this.db = deps.db ?? prisma;
     this.settings = new BotSettingsService(this.db);
     this.healthResponding = deps.healthResponding ?? isAppHealthResponding;
+    this.spawnProcess = deps.spawnProcess ?? spawn;
   }
 
   setSessionLinkActiveChecker(checker: (whatsAppSessionId: string) => boolean): void {
@@ -693,6 +696,12 @@ export class OperatorConsoleProfileService {
     runtime.generation = generation;
     runtime.exit = null;
     runtime.startedAt = new Date().toISOString();
+    this.appendProfileLog(envFile, `Using ${metadata.composeInfraMode} Compose infrastructure mode.`);
+    if (metadata.composeInfraMode === 'external') {
+      this.appendProfileLog(envFile, 'Skipping local Docker infrastructure services; DATABASE_URL and REDIS_URL must point to reachable external services.');
+      this.runMigrationThenBot(envFile, metadata, childEnv, generation);
+      return;
+    }
     this.runInfrastructureThenMigration(envFile, metadata, childEnv, generation);
   }
 
@@ -1023,7 +1032,7 @@ export class OperatorConsoleProfileService {
     onExit?: ((code: number | null, signal: NodeJS.Signals | null, generation: number) => Promise<void> | void) | undefined
   ): void {
     const runtime = this.ensureRuntime(envFile);
-    const child = spawn(commandSpec.command, commandSpec.args, {
+    const child = this.spawnProcess(commandSpec.command, commandSpec.args, {
       cwd: this.config.repoRoot,
       env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -1191,7 +1200,7 @@ export class OperatorConsoleProfileService {
   private composeCommand(envFile: string, args: string[]): CommandSpec {
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
-    return dockerComposeCommand([...composeEnvFileArgs(envFile, metadata.safeBindingId), ...args]);
+    return dockerComposeCommand([...composeEnvFileArgs(envFile, metadata.safeBindingId, metadata.composeInfraMode), ...args]);
   }
 
   private composeProcessEnv(envFile: string): NodeJS.ProcessEnv {

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveOperatorConsoleRunCommand, type CommandSpec } from './processUtils';
+import { normalizeComposeInfraMode, readEnvMap } from './envFile';
 
 export interface OperatorConsoleBootServiceResult {
   serviceName: string;
@@ -95,7 +96,12 @@ export function resolveOperatorConsoleBootService(input: {
 }
 
 function systemdUnit(repoRoot: string, envFile: string, commandSpec: CommandSpec | undefined): string {
-  const resolvedCommand = commandSpec ?? resolveOperatorConsoleRunCommand(repoRoot, process.platform, envFile);
+  const resolvedCommand = commandSpec ?? resolveOperatorConsoleRunCommand(
+    repoRoot,
+    process.platform,
+    envFile,
+    composeInfraModeForEnv(repoRoot, envFile)
+  );
   return [
     '[Unit]',
     'Description=WA Bot Operator Console',
@@ -113,6 +119,12 @@ function systemdUnit(repoRoot: string, envFile: string, commandSpec: CommandSpec
     'WantedBy=default.target',
     ''
   ].join('\n');
+}
+
+function composeInfraModeForEnv(repoRoot: string, envFile: string) {
+  const envPath = path.resolve(repoRoot, envFile);
+  const exampleEnvPath = path.resolve(repoRoot, '.env.docker.example');
+  return normalizeComposeInfraMode(readEnvMap(envPath, exampleEnvPath).COMPOSE_INFRA_MODE);
 }
 
 function serviceSuffix(envFile: string): string {

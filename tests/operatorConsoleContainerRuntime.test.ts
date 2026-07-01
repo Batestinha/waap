@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import { ControlCatalogService } from '../src/platform/operatorConsole/controlCa
 import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/profileService';
 
 const tempDirs: string[] = [];
+type SpawnProcess = NonNullable<ConstructorParameters<typeof OperatorConsoleProfileService>[1]>['spawnProcess'];
 
 describe('operator console container runtime catalog', () => {
   afterEach(() => {
@@ -232,6 +234,51 @@ describe('operator console container runtime catalog', () => {
       task: 'duplicate-check',
       reason: expect.stringContaining('http://bot:3000')
     });
+  });
+
+  it('starts local Compose infrastructure before migration and bot', async () => {
+    const commands: Array<{ command: string; args: string[] }> = [];
+    const { profiles } = fixtureInstances({
+      envText: 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      healthResponding: async () => false,
+      spawnProcess: recordingSpawn(commands)
+    });
+
+    await profiles.startBot('.env');
+    await waitFor(() => commands.length === 3);
+
+    expect(commands.map((command) => command.args)).toEqual([
+      ['compose', 'up', '-d', 'postgres', 'redis'],
+      ['compose', '--profile', 'tools', 'run', '--rm', 'migrate'],
+      ['compose', 'up', '-d', 'bot']
+    ]);
+  });
+
+  it('skips local Compose infrastructure in external mode', async () => {
+    const commands: Array<{ command: string; args: string[] }> = [];
+    const { profiles } = fixtureInstances({
+      envText: [
+        'COMPOSE_INFRA_MODE=external',
+        'DATABASE_URL=postgresql://wa_bot:wa_bot@db.example.test:5432/wa_bot?schema=public',
+        'REDIS_URL=redis://redis.example.test:6379',
+        'BOT_PROFILE_ID=docker-local',
+        'APP_PORT=3000',
+        'APP_BASE_URL=http://localhost:3000'
+      ].join('\n'),
+      healthResponding: async () => false,
+      spawnProcess: recordingSpawn(commands)
+    });
+
+    await profiles.startBot('.env');
+    await waitFor(() => commands.length === 2);
+    const state = await profiles.profileState('.env');
+
+    expect(state.composeInfraMode).toBe('external');
+    expect(commands.map((command) => command.args)).toEqual([
+      ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '--profile', 'tools', 'run', '--rm', 'migrate'],
+      ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', 'up', '-d', 'bot']
+    ]);
+    expect(state.logs).toContain('Skipping local Docker infrastructure services');
   });
 
   it('deletes named bot profile env files even when no DB row exists', async () => {
@@ -501,6 +548,7 @@ function fixtureInstances(input: {
   envText: string;
   db?: ReturnType<typeof fakeDb> | undefined;
   healthResponding?: ((input: { host?: string | undefined; port: number }) => Promise<boolean>) | undefined;
+  spawnProcess?: SpawnProcess;
 }) {
   const repoRoot = makeTempDir();
   writeFileSync(path.join(repoRoot, '.env'), input.envText, 'utf8');
@@ -511,9 +559,35 @@ function fixtureInstances(input: {
   return {
     profiles: new OperatorConsoleProfileService(config, {
       db: (input.db ?? fakeDb()) as never,
-      ...(input.healthResponding ? { healthResponding: input.healthResponding as never } : {})
+      ...(input.healthResponding ? { healthResponding: input.healthResponding as never } : {}),
+      ...(input.spawnProcess ? { spawnProcess: input.spawnProcess } : {})
     })
   };
+}
+
+function recordingSpawn(commands: Array<{ command: string; args: string[] }>): SpawnProcess {
+  return ((command: string, args: readonly string[] = []) => {
+    const child = new EventEmitter() as ReturnType<NonNullable<SpawnProcess>>;
+    Object.assign(child, {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      pid: 1000 + commands.length,
+      exitCode: null,
+      signalCode: null
+    });
+    commands.push({ command, args: [...args] });
+    queueMicrotask(() => child.emit('exit', 0, null));
+    return child;
+  }) as SpawnProcess;
+}
+
+async function waitFor(predicate: () => boolean): Promise<void> {
+  const deadline = Date.now() + 1000;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error('Timed out waiting for condition.');
 }
 
 function fakeDb(seed: {

@@ -200,6 +200,7 @@ export const BOOTSTRAP_ENV_KEYS = [
   'NODE_ENV',
   'DATABASE_URL',
   'REDIS_URL',
+  'COMPOSE_INFRA_MODE',
   'BOT_INTERNAL_ADMIN_TOKEN',
   'SECRET_PROVIDER',
   'SECRET_ENCRYPTION_KEY',
@@ -251,6 +252,7 @@ export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'NODE_ENV', description: 'Node runtime mode used during container bootstrap.', order: 10, schema: { type: 'enum', enum: enumOptions(['development', 'test', 'production']) }, ui: { widget: 'segmented' }, defaultValue: 'development' }),
   bootstrap({ key: 'DATABASE_URL', label: 'POSTGRES_URL', description: 'Postgres connection URL required before the DB config model can load.', order: 20, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'REDIS_URL', description: 'Redis connection URL for queues and job state.', order: 30, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
+  bootstrap({ key: 'COMPOSE_INFRA_MODE', label: 'Compose infrastructure mode', description: 'Use local Compose Postgres/Redis services, or external DATABASE_URL and REDIS_URL services.', order: 40, schema: { type: 'enum', enum: enumOptions(['local', 'external']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
   bootstrap({ key: 'BOT_INTERNAL_ADMIN_TOKEN', description: 'Shared secret for internal runtime bridge actions.', order: 80, schema: { type: 'secret', format: 'token' }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'SECRET_PROVIDER', description: 'Secret resolver selected before DB-backed config is available.', order: 90, schema: { type: 'enum', enum: enumOptions(['local', 'vault']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
   bootstrap({ key: 'SECRET_ENCRYPTION_KEY', description: 'Local secret encryption key.', order: 100, schema: { type: 'secret', min: 16 }, ui: { widget: 'secret' }, sensitive: true }),
@@ -316,12 +318,12 @@ export const builtinControls: ControlDescriptor[] = [
 function bootstrapSection(key: string): string {
   if (key.startsWith('OPERATOR_CONSOLE_')) return 'Operator Console Settings';
   if (key.startsWith('VAULT_') || key.startsWith('SECRET_')) return 'Secret Resolution';
-  if (key === 'DATABASE_URL' || key === 'REDIS_URL') return 'Database Settings';
+  if (key === 'DATABASE_URL' || key === 'REDIS_URL' || key === 'COMPOSE_INFRA_MODE') return 'Database Settings';
   return 'App Bootstrap';
 }
 
 function bootstrapAffectedService(key: string): string {
   if (key.startsWith('OPERATOR_CONSOLE_')) return 'operator-console';
-  if (key === 'DATABASE_URL' || key === 'REDIS_URL') return 'bot, operator-console, migrate, worker';
+  if (key === 'DATABASE_URL' || key === 'REDIS_URL' || key === 'COMPOSE_INFRA_MODE') return 'bot, operator-console, migrate, worker';
   return 'bot';
 }

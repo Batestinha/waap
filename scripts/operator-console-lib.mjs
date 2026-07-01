@@ -126,6 +126,7 @@ export function resolveProfileMetadata({ repoRoot, env = process.env, envMap = {
   return {
     envFile: selectedBotEnvFile(env),
     envPath,
+    composeInfraMode: normalizeComposeInfraMode(envMap.COMPOSE_INFRA_MODE ?? env.COMPOSE_INFRA_MODE),
     botProfileId,
     safeProfileId,
     appPort,
@@ -146,11 +147,25 @@ export function dockerComposeCommand(args, platform = process.platform) {
   };
 }
 
-export function composeEnvFileArgs(envFile, projectKey) {
+export function composeEnvFileArgs(envFile, projectKey, infraMode = 'local') {
+  const args = normalizeComposeInfraMode(infraMode) === 'external'
+    ? ['-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml']
+    : [];
   if (!envFile || envFile === '.env') {
-    return [];
+    return args;
   }
-  return ['--env-file', envFile, '-p', composeProjectName(projectKey ?? envFileProjectKey(envFile))];
+  return [...args, '--env-file', envFile, '-p', composeProjectName(projectKey ?? envFileProjectKey(envFile))];
+}
+
+export function normalizeComposeInfraMode(value) {
+  const normalized = String(value ?? '').trim().toLowerCase();
+  if (!normalized || normalized === 'local') {
+    return 'local';
+  }
+  if (normalized === 'external') {
+    return 'external';
+  }
+  throw new Error('COMPOSE_INFRA_MODE must be either "local" or "external".');
 }
 
 export function composeProjectName(projectKey) {

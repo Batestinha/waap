@@ -22,6 +22,8 @@ export interface OperatorConsoleConfig {
   };
 }
 
+export type ComposeInfraMode = 'local' | 'external';
+
 export interface BotProfileSettings {
   enableWhatsappRuntime: boolean;
   startOnOperatorConsoleBoot: boolean;
@@ -95,6 +97,7 @@ export interface ManagedExitState {
 export interface BotProfileMetadata {
   envFile: string;
   envPath: string;
+  composeInfraMode: ComposeInfraMode;
   whatsAppSessionId: string;
   runtimeBindingId: string;
   botProfileId: string;

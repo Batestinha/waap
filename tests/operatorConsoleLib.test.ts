@@ -85,6 +85,12 @@ describe('operator console wrapper helpers', () => {
       args: ['compose', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', 'up', '-d', 'bot'],
       display: 'docker compose --env-file .env.bot-a -p wa-bot-bot-a up -d bot'
     });
+    expect(lib.dockerComposeCommand([...lib.composeEnvFileArgs('.env.bot-a', 'bot-a', 'external'), 'up', '-d', 'bot'], 'linux')).toEqual({
+      command: 'docker',
+      args: ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '--env-file', '.env.bot-a', '-p', 'wa-bot-bot-a', 'up', '-d', 'bot'],
+      display: 'docker compose -f docker-compose.yml -f docker-compose.external-infra.yml --env-file .env.bot-a -p wa-bot-bot-a up -d bot'
+    });
+    expect(() => lib.normalizeComposeInfraMode('invalid')).toThrow('COMPOSE_INFRA_MODE');
   });
 
   it('signals only the selected pid or its process group', () => {

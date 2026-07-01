@@ -1,0 +1,20 @@
+services:
+  bot:
+    depends_on: !reset []
+
+  operator-console:
+    depends_on: !reset []
+
+  migrate:
+    depends_on: !reset []
+
+  worker:
+    depends_on: !reset []
+
+  postgres:
+    profiles:
+      - local-infra
+
+  redis:
+    profiles:
+      - local-infra
