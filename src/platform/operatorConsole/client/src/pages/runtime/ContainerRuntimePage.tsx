@@ -1,13 +1,16 @@
 import type { ReactElement } from 'react';
-import { App, Alert, Button, Card, Descriptions, Space, Tag, Typography } from 'antd';
-import { Play, RefreshCw, ShieldAlert } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { App, Alert, Button, Card, Descriptions, Select, Space, Tag, Typography } from 'antd';
+import { Play, RefreshCw, ShieldAlert, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
-import type { OperatorConsoleActionDescriptor } from '../../types';
-import { errorMessage, runOperatorAction } from '../../api/client';
+import type { OperatorConsoleActionDescriptor, RuntimeContextState } from '../../types';
+import { api, errorMessage, runOperatorAction } from '../../api/client';
+
+type LifecycleAction = 'start' | 'stop' | 'restart';
 
 export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
   const state = usePageData<JsonRecord>(props.page.apiPath, props.refreshKey, props.onAuthLost);
@@ -16,6 +19,13 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
       {(data) => (
         <Space direction="vertical" size="large" className="full-width">
           <Alert type="warning" showIcon message={stringValue(data.adminWarning, 'Container runtime actions can change platform services.')} />
+          <BotLifecycleCard
+            runtimeContext={props.runtimeContext}
+            onChanged={() => {
+              state.reload();
+              void props.runtimeContext.reload();
+            }}
+          />
           <Card title="Platform Actions">
             <ActionGrid actions={props.actions} actionIds={asArray(data.platformActions).map(String)} onDone={state.reload} />
           </Card>
@@ -43,6 +53,97 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
   );
 }
 
+function BotLifecycleCard(props: {
+  runtimeContext: RoutedPageProps['runtimeContext'];
+  onChanged: () => void;
+}): ReactElement {
+  const { message } = App.useApp();
+  const bots = props.runtimeContext.state?.bots ?? [];
+  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+    props.runtimeContext.selectedRuntimeBindingId ? [props.runtimeContext.selectedRuntimeBindingId] : []
+  );
+  const [busyAction, setBusyAction] = useState<LifecycleAction | null>(null);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedBots = bots.filter((bot) => selectedSet.has(bot.runtimeBindingId));
+  const canStart = selectedBots.some((bot) => !bot.running);
+  const canStop = selectedBots.some((bot) => bot.running);
+  const busy = busyAction !== null;
+
+  useEffect(() => {
+    const validIds = new Set(bots.map((bot) => bot.runtimeBindingId));
+    setSelectedIds((current) => current.filter((runtimeBindingId) => validIds.has(runtimeBindingId)));
+  }, [bots]);
+
+  const runLifecycle = async (action: LifecycleAction) => {
+    if (!selectedIds.length || busy) {
+      return;
+    }
+    setBusyAction(action);
+    try {
+      const next = await api<RuntimeContextState>('/api/v1/runtime-context/lifecycle', {
+        method: 'POST',
+        bodyJson: { runtimeBindingIds: selectedIds, action }
+      });
+      props.runtimeContext.replaceState(next);
+      message.success(lifecycleSuccessMessage(action));
+      props.onChanged();
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  return (
+    <Card title="Bot Lifecycle">
+      <Space direction="vertical" size="middle" className="full-width">
+        <Select
+          mode="multiple"
+          allowClear
+          maxTagCount="responsive"
+          className="operator-runtime-select"
+          loading={props.runtimeContext.loading}
+          disabled={props.runtimeContext.loading || !bots.length || busy}
+          placeholder="Select bots"
+          value={selectedIds}
+          options={bots.map((bot) => ({
+            value: bot.runtimeBindingId,
+            label: `${bot.label}${bot.running ? ' (running)' : ' (stopped)'}`
+          }))}
+          optionFilterProp="label"
+          onChange={setSelectedIds}
+        />
+        <Space wrap>
+          <Button
+            icon={<Play size={15} />}
+            disabled={!canStart || busy}
+            loading={busyAction === 'start'}
+            onClick={() => void runLifecycle('start')}
+          >
+            Start
+          </Button>
+          <Button
+            icon={<Square size={15} />}
+            disabled={!canStop || busy}
+            loading={busyAction === 'stop'}
+            onClick={() => void runLifecycle('stop')}
+          >
+            Stop
+          </Button>
+          <Button
+            icon={<RefreshCw size={15} />}
+            disabled={!canStop || busy}
+            loading={busyAction === 'restart'}
+            onClick={() => void runLifecycle('restart')}
+          >
+            Restart
+          </Button>
+        </Space>
+      </Space>
+    </Card>
+  );
+}
+
 function ActionGrid(props: { actions: OperatorConsoleActionDescriptor[]; actionIds: string[]; onDone: () => void }): ReactElement {
   const visible = props.actions.filter((action) =>
     action.status === 'implemented' &&
@@ -56,6 +157,16 @@ function ActionGrid(props: { actions: OperatorConsoleActionDescriptor[]; actionI
       {visible.map((action) => <RuntimeActionButton key={action.id} action={action} onDone={props.onDone} />)}
     </div>
   );
+}
+
+function lifecycleSuccessMessage(action: LifecycleAction): string {
+  if (action === 'start') {
+    return 'Bot start requested.';
+  }
+  if (action === 'stop') {
+    return 'Bot stop requested.';
+  }
+  return 'Bot restart requested.';
 }
 
 function RuntimeActionButton(props: { action: OperatorConsoleActionDescriptor; onDone: () => void }): ReactElement {
