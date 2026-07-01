@@ -128,6 +128,9 @@ export class PluginActionExecutor {
     if (!groupWid) {
       return { ok: false, reason: `Action ${input.action.type} requires group context` };
     }
+    if (this.isGroupDeletionAction(input.action.type)) {
+      return { ok: true };
+    }
     const capabilities = await this.deps.transport.getGroupCapabilities(groupWid);
     if (!capabilities.botIsAdmin) {
       return { ok: false, reason: 'Bot is not a group admin' };
@@ -161,13 +164,15 @@ export class PluginActionExecutor {
       case 'group.approveMembershipRequest':
       case 'group.rejectMembershipRequest':
         return capabilities.canApproveMembers ? undefined : 'canApproveMembers';
-      case 'group.deleteForEveryone':
-      case 'community.delete':
-      case 'community.deleteWithChildren':
-        return capabilities.canRemoveMembers ? undefined : 'canRemoveMembers';
       default:
         return undefined;
     }
+  }
+
+  private isGroupDeletionAction(actionType: PluginAction['type']): boolean {
+    return actionType === 'group.deleteForEveryone' ||
+      actionType === 'community.delete' ||
+      actionType === 'community.deleteWithChildren';
   }
 
   private async executeKnownAction(input: ExecutePluginActionInput): Promise<void> {

@@ -291,6 +291,36 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('allows delete actions without group admin or remove-member capability', async () => {
+    const transport = new MockTransportAdapter('bot@mock', [
+      { chatId: 'group@g.us', displayName: 'Group' }
+    ], [], {}, {}, {}, {
+      ...capabilities(),
+      botIsAdmin: false,
+      canRemoveMembers: false
+    });
+    const audit = auditMock();
+    const afterGroupDeletion = vi.fn(async () => undefined);
+    const executor = executorFor({ transport, audit, afterGroupDeletion });
+
+    await executor.execute({
+      ...baseInput(['group.deleteForEveryone']),
+      managementMode: 'MANAGE',
+      action: { type: 'group.deleteForEveryone', groupWid: 'group@g.us', reason: 'cleanup' }
+    });
+
+    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'leaveGroup',
+      'deleteChat'
+    ]);
+    expect(afterGroupDeletion).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      participantRemovalSkippedReason: 'Bot cannot remove group members.',
+      chatDeleted: true
+    }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
   it('audits failed transport operations and continues later actions', async () => {
     class FailingTransport extends MockTransportAdapter {
       override async removeParticipant(): Promise<void> {

@@ -729,10 +729,10 @@ function DangerTab(props: {
       )}>Leave group</Button>
       <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
         'Delete group',
-        'This removes removable members, detaches from a parent community if linked, then leaves the group.',
+        'If this WhatsApp session is an admin for the group or linked community, it first removes other members and unlinks the group. If it is not an admin, or the group is already LEFT, it leaves if needed and deletes the chat from the bot client. Live discovery then decides whether to remove it from management.',
         () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/delete-for-everyone`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }),
         'Group deletion started.'
-      )}>Delete group</Button>
+      )}>Delete group from bot client</Button>
       {isCommunity ? (
         <>
           <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
