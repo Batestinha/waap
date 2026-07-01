@@ -481,6 +481,7 @@ export type OperatorConsolePageRenderer =
   | 'overview'
   | 'controls'
   | 'resource'
+  | 'workbench'
   | 'remoteAccess'
   | 'whatsAppSessionsProfiles'
   | 'containerRuntime'
@@ -490,8 +491,6 @@ export type OperatorConsolePageRenderer =
   | 'permissions'
   | 'auditOps'
   | 'language'
-  | 'commandParity'
   | 'pluginSideload'
   | 'developerActions'
-  | 'chatArchive'
-  | 'advancedCatalog';
+  | 'chatArchive';

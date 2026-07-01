@@ -534,7 +534,10 @@ function runtimePolicyModule(): OperatorConsoleModule {
     navOrder: 60,
     path: '/runtime/policy',
     apiPath: '/api/v1/settings',
-    renderer: 'resource',
+    renderer: 'workbench',
+    rendererOptions: {
+      sections: [{ kind: 'resource', title: 'Runtime Policy' }]
+    },
     navGroup: NAV_GROUPS.platformSettings,
     register(server, deps) {
       server.get('/api/v1/settings', async () => deps.operations.botSettings());
@@ -614,7 +617,14 @@ function commandParityModule(): OperatorConsoleModule {
     navOrder: 140,
     path: '/bot/developer/command-parity',
     apiPath: '/api/v1/commands',
-    renderer: 'commandParity',
+    renderer: 'workbench',
+    rendererOptions: {
+      sections: [{
+        kind: 'table',
+        title: 'Command Parity',
+        preferredColumns: ['command', 'plane', 'mutation', 'operatorConsoleStatus', 'operatorConsoleActionIds']
+      }]
+    },
     navGroup: NAV_GROUPS.bot,
     navSection: NAV_SECTIONS.developerTools,
     runtimeContext: 'single-required',
@@ -645,7 +655,24 @@ function advancedCatalogModule(): OperatorConsoleModule {
           description: 'Searchable control/action catalog and internal classifications.',
           path: '/bot/developer/catalog',
           apiPath: '/api/v1/operator-console/catalog',
-          renderer: 'advancedCatalog',
+          renderer: 'workbench',
+          rendererOptions: {
+            sections: [
+              {
+                kind: 'table',
+                title: 'Controls',
+                valuePath: 'controls',
+                preferredColumns: ['id', 'label', 'domain', 'section', 'plane', 'visibility', 'configurable', 'dangerous']
+              },
+              {
+                kind: 'table',
+                title: 'Actions',
+                valuePath: 'actions',
+                preferredColumns: ['id', 'label', 'domain', 'section', 'plane', 'visibility', 'dangerous']
+              },
+              { kind: 'resource', title: 'Catalog Metadata', valuePath: 'planes' }
+            ]
+          },
           order: 150,
           navGroup: NAV_GROUPS.bot,
           navSection: NAV_SECTIONS.developerTools,
@@ -679,7 +706,10 @@ function databaseModule(): OperatorConsoleModule {
     navOrder: 15,
     path: '/runtime/database',
     apiPath: '/api/v1/database',
-    renderer: 'resource',
+    renderer: 'workbench',
+    rendererOptions: {
+      sections: [{ kind: 'resource', title: 'Database' }]
+    },
     navGroup: NAV_GROUPS.platformSettings,
     refreshIntervalMs: 30000,
     permissions: ['operator_console.read'],
@@ -1071,6 +1101,7 @@ function catalogPageModule(input: {
   navOrder: number;
   path?: string | undefined;
   renderer: OperatorConsoleModule['manifest']['pages'][number]['renderer'];
+  rendererOptions?: OperatorConsoleModule['manifest']['pages'][number]['rendererOptions'] | undefined;
   navGroup?: OperatorConsoleNavGroup | undefined;
   navSection?: OperatorConsoleNavSection | undefined;
 }): OperatorConsoleModule {
@@ -1082,6 +1113,7 @@ function catalogPageModule(input: {
     path: input.path,
     apiPath: '/api/v1/operator-console/catalog',
     renderer: input.renderer,
+    rendererOptions: input.rendererOptions,
     navGroup: input.navGroup,
     navSection: input.navSection,
     permissions: ['operator_console.read'],
@@ -1097,6 +1129,7 @@ function dataModule(input: {
   path?: string | undefined;
   apiPath: string;
   renderer: OperatorConsoleModule['manifest']['pages'][number]['renderer'];
+  rendererOptions?: OperatorConsoleModule['manifest']['pages'][number]['rendererOptions'] | undefined;
   navGroup?: OperatorConsoleNavGroup | undefined;
   navSection?: OperatorConsoleNavSection | undefined;
   navParentId?: string | undefined;
@@ -1122,6 +1155,7 @@ function dataModule(input: {
         path: input.path ?? fallbackPagePath(input.id),
         apiPath: input.apiPath,
         renderer: input.renderer,
+        ...(input.rendererOptions ? { rendererOptions: input.rendererOptions } : {}),
         order: input.navOrder,
         ...(input.navGroup ? { navGroup: input.navGroup } : {}),
         ...(input.navSection ? { navSection: input.navSection } : {}),

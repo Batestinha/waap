@@ -13,6 +13,7 @@ import { ControlsPage } from '../pages/runtime/ControlsPage';
 import { LanguagePage } from '../pages/runtime/LanguagePage';
 import { RemoteAccessPage } from '../pages/runtime/RemoteAccessPage';
 import { ResourcePage } from '../pages/runtime/ResourcePage';
+import { WorkbenchPage } from '../pages/runtime/WorkbenchPage';
 import { ProfilesPage } from '../pages/sessions/ProfilesPage';
 import type { OperatorConsolePageRenderer } from '../types';
 import type { RoutedPageProps } from './routes';
@@ -23,6 +24,7 @@ const PAGE_RENDERERS = {
   overview: (props) => <HomePage {...props} />,
   controls: (props) => <ControlsPage {...props} />,
   resource: (props) => <ResourcePage {...props} />,
+  workbench: (props) => <WorkbenchPage {...props} />,
   remoteAccess: (props) => <RemoteAccessPage {...props} />,
   whatsAppSessionsProfiles: (props) => <ProfilesPage {...props} />,
   containerRuntime: (props) => <ContainerRuntimePage {...props} />,
@@ -32,11 +34,9 @@ const PAGE_RENDERERS = {
   permissions: (props) => <AccessPage {...props} />,
   auditOps: (props) => <ObservabilityPage {...props} />,
   language: (props) => <LanguagePage {...props} />,
-  commandParity: (props) => <DeveloperToolsPage {...props} mode="commands" />,
   pluginSideload: (props) => <PluginSideloadPage {...props} />,
   developerActions: (props) => <DeveloperToolsPage {...props} mode="actions" />,
-  chatArchive: (props) => <ArchivePage {...props} />,
-  advancedCatalog: (props) => <DeveloperToolsPage {...props} mode="catalog" />
+  chatArchive: (props) => <ArchivePage {...props} />
 } satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;
 
 export function renderOperatorConsolePage(props: RoutedPageProps): ReactElement {

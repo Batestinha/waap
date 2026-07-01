@@ -1574,7 +1574,10 @@ describe('operator console', () => {
 
     expect(app).toContain('function ActionRunner');
     expect(app).toContain('function QuickActions');
-    expect(app).toContain('commandParity:');
+    expect(app).toContain('function WorkbenchPage');
+    expect(modules).toContain("renderer: 'workbench'");
+    expect(modules).toContain("title: 'Command Parity'");
+    expect(modules).toContain("valuePath: 'controls'");
     expect(modules).toContain("path: '/runtime/policy'");
     expect(app).toContain('auditOps:');
     expect(app).not.toContain('audit:');
