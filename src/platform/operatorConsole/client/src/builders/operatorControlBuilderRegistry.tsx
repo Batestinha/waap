@@ -1,0 +1,88 @@
+import type { ReactElement } from 'react';
+import { App, Button, Card, Space } from 'antd';
+import { Play, RefreshCw } from 'lucide-react';
+import { useOptionalPageData } from '../app/hooks';
+import { api, errorMessage } from '../api/client';
+import { AsyncBoundary } from '../components/AsyncState';
+import { ResourceView } from '../components/ResourceView';
+import { asRecord, stringValue, type JsonRecord } from '../components/value';
+import type { ControlValueResponse } from '../types';
+
+export interface OperatorControlBuilderProps {
+  context: JsonRecord;
+  config: JsonRecord;
+  controls: ControlValueResponse[];
+  control: ControlValueResponse;
+  refreshKey: number;
+  onAuthLost: () => void;
+  onChanged: () => void;
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void;
+}
+
+export type OperatorControlBuilderRenderer = (props: OperatorControlBuilderProps) => ReactElement | null;
+
+const operatorControlBuilders = new Map<string, OperatorControlBuilderRenderer>();
+
+export function registerOperatorControlBuilder(id: string, renderer: OperatorControlBuilderRenderer): void {
+  operatorControlBuilders.set(id, renderer);
+}
+
+export function operatorControlBuilder(id: string): OperatorControlBuilderRenderer | undefined {
+  return operatorControlBuilders.get(id);
+}
+
+registerOperatorControlBuilder('generic.endpoint-action-panel.v1', (props) => <GenericEndpointActionPanel {...props} />);
+registerOperatorControlBuilder('generic.endpoint-status-card.v1', (props) => <GenericEndpointStatusCard {...props} />);
+
+function GenericEndpointActionPanel(props: OperatorControlBuilderProps): ReactElement {
+  const { message } = App.useApp();
+  const endpoints = Object.entries(props.control.descriptor.ui.builderEndpoints ?? {});
+  const run = async (key: string, endpoint: string) => {
+    try {
+      await api(resolveEndpoint(endpoint, props.context), { method: 'POST' });
+      message.success(`${labelForKey(key)} completed.`);
+      props.onChanged();
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+  };
+  return (
+    <Card title={props.control.descriptor.ui.label ?? props.control.descriptor.label}>
+      <Space wrap>
+        {endpoints.map(([key, endpoint]) => (
+          <Button key={key} icon={<Play size={15} />} onClick={() => void run(key, endpoint)}>
+            {labelForKey(key)}
+          </Button>
+        ))}
+      </Space>
+    </Card>
+  );
+}
+
+function GenericEndpointStatusCard(props: OperatorControlBuilderProps): ReactElement {
+  const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
+  const stateEndpoint = typeof endpoints.state === 'string' ? resolveEndpoint(endpoints.state, props.context) : null;
+  const state = useOptionalPageData<JsonRecord>(stateEndpoint, props.refreshKey, props.onAuthLost);
+  return (
+    <Card
+      title={props.control.descriptor.ui.label ?? props.control.descriptor.label}
+      extra={<Button size="small" icon={<RefreshCw size={14} />} onClick={state.reload}>Refresh</Button>}
+    >
+      <AsyncBoundary state={state}>{(data) => <ResourceView value={data} />}</AsyncBoundary>
+    </Card>
+  );
+}
+
+function resolveEndpoint(endpoint: string, context: JsonRecord): string {
+  return Object.entries(asRecord(context)).reduce(
+    (current, [key, value]) => current.replaceAll(`:${key}`, encodeURIComponent(stringValue(value))),
+    endpoint
+  );
+}
+
+function labelForKey(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[-_.]+/g, ' ')
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}

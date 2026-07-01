@@ -9,6 +9,11 @@ import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateI
 import { StatusTag } from '../components/StatusTag';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
+import {
+  operatorControlBuilder,
+  registerOperatorControlBuilder,
+  type OperatorControlBuilderProps
+} from './operatorControlBuilderRegistry';
 
 const EVENTS_TEMPLATE_TOKEN_MIME = 'application/x-official-events-template-token';
 const EVENTS_PROFILE_TEMPLATE_TOKENS = [
@@ -72,39 +77,26 @@ interface EventsProfileDraft {
   };
 }
 
-export interface OperatorControlBuilderProps {
-  context: JsonRecord;
-  config: JsonRecord;
-  controls: ControlValueResponse[];
-  control: ControlValueResponse;
-  refreshKey: number;
-  onAuthLost: () => void;
-  onChanged: () => void;
-  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void;
-}
-
-type OperatorControlBuilderRenderer = (props: OperatorControlBuilderProps) => ReactElement | null;
-
-const OPERATOR_CONTROL_BUILDERS: Record<string, OperatorControlBuilderRenderer> = {
-  'official.events.event-profiles.v1': (props) => (
+registerOperatorControlBuilder('official.events.event-profiles.v1', (props) => (
     <OfficialEventsProfileBuilder
       config={props.config}
       scopeId={builderContextValue(props.context, 'scopeId')}
       onSaved={(nextConfig) => props.onConfigSaved(nextConfig, 'Event profile saved.')}
     />
-  ),
-  'official.events.calendar-subscription.v1': (props) => (
+));
+
+registerOperatorControlBuilder('official.events.calendar-subscription.v1', (props) => (
     <EventsCalendarCard
       control={props.control}
       scopeId={builderContextValue(props.context, 'scopeId')}
       refreshKey={props.refreshKey}
       onAuthLost={props.onAuthLost}
     />
-  ),
-  'official.nl-assistant.model-provider-test.v1': (props) => (
+));
+
+registerOperatorControlBuilder('official.nl-assistant.model-provider-test.v1', (props) => (
     <NlAssistantProviderPanel control={props.control} controls={props.controls} />
-  )
-};
+));
 
 export function OperatorControlBuilderHost(props: {
   context: JsonRecord;
@@ -119,7 +111,7 @@ export function OperatorControlBuilderHost(props: {
   const rendered = uniqueBuilderControls(props.builderControls)
     .map((control) => {
       const builderId = control.descriptor.ui.builderId;
-      const Builder = builderId ? OPERATOR_CONTROL_BUILDERS[builderId] : undefined;
+      const Builder = builderId ? operatorControlBuilder(builderId) : undefined;
       if (!builderId || !Builder) {
         return null;
       }

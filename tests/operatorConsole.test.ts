@@ -1352,6 +1352,7 @@ describe('operator console', () => {
     const schemaForm = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/SchemaForm.tsx'), 'utf8');
     const pluginsPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/plugins/PluginsPage.tsx'), 'utf8');
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
+    const builderRegistry = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/operatorControlBuilderRegistry.tsx'), 'utf8');
     const agents = readFileSync(path.resolve('AGENTS.md'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
@@ -1393,7 +1394,11 @@ describe('operator console', () => {
     expect(pluginsPage).not.toContain('builderControlsFor');
     expect(pluginsPage).not.toContain('OPERATOR_CONTROL_BUILDERS');
     expect(pluginsPage).not.toContain('function EventsQuestionBuilder');
-    expect(builderHost).toContain('OPERATOR_CONTROL_BUILDERS');
+    expect(builderHost).not.toContain('OPERATOR_CONTROL_BUILDERS');
+    expect(builderHost).toContain('registerOperatorControlBuilder');
+    expect(builderHost).toContain('operatorControlBuilder(builderId)');
+    expect(builderRegistry).toContain('generic.endpoint-action-panel.v1');
+    expect(builderRegistry).toContain('generic.endpoint-status-card.v1');
     expect(builderHost).toContain('function OperatorControlBuilderHost');
     expect(builderHost).toContain('BuilderTokenTemplateInput');
     expect(builderHost).toContain('GuidedBuilder');
