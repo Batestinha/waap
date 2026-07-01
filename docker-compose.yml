@@ -12,6 +12,15 @@ x-wa-bot-app: &wa-bot-app
     WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-docker-local}
     RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:-docker-local}
     BOT_PROFILE_ID: ${BOT_PROFILE_ID:-docker-local}
+    WA_AUTH_STRATEGY: ${WA_AUTH_STRATEGY:-local}
+    WA_LOCAL_AUTH_PATH: ${WA_LOCAL_AUTH_PATH:-}
+    WA_LINK_METHOD: ${WA_LINK_METHOD:-qr}
+    WA_PAIRING_PHONE_NUMBER: ${WA_PAIRING_PHONE_NUMBER:-}
+    WA_PAIRING_CODE_SHOW_NOTIFICATION: ${WA_PAIRING_CODE_SHOW_NOTIFICATION:-true}
+    WA_PAIRING_CODE_INTERVAL_MS: ${WA_PAIRING_CODE_INTERVAL_MS:-180000}
+    WA_REMOTE_AUTH_STORE_MODULE: ${WA_REMOTE_AUTH_STORE_MODULE:-}
+    WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: ${WA_REMOTE_AUTH_BACKUP_INTERVAL_MS:-300000}
+    ENABLE_WHATSAPP_RUNTIME: ${ENABLE_WHATSAPP_RUNTIME:-false}
     APP_HOST: ${APP_HOST:-0.0.0.0}
     APP_PORT: ${APP_PORT:-3000}
     APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
@@ -52,6 +61,11 @@ services:
       POSTGRES_PASSWORD: wa_bot
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    networks:
+      default:
+      wabp-integration:
+        aliases:
+          - wabp-postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U wa_bot -d wa_bot"]
       interval: 5s
@@ -62,6 +76,11 @@ services:
     image: redis:7-alpine
     volumes:
       - redis-data:/data
+    networks:
+      default:
+      wabp-integration:
+        aliases:
+          - wabp-redis
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -71,6 +90,9 @@ services:
   migrate:
     <<: *wa-bot-app
     command: ["npm", "run", "prisma:migrate"]
+    networks:
+      default:
+      wabp-integration:
     profiles:
       - tools
     restart: "no"
@@ -105,6 +127,15 @@ services:
       WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-docker-local}
       RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:-docker-local}
       BOT_PROFILE_ID: ${BOT_PROFILE_ID:-docker-local}
+      WA_AUTH_STRATEGY: ${WA_AUTH_STRATEGY:-local}
+      WA_LOCAL_AUTH_PATH: ${WA_LOCAL_AUTH_PATH:-}
+      WA_LINK_METHOD: ${WA_LINK_METHOD:-qr}
+      WA_PAIRING_PHONE_NUMBER: ${WA_PAIRING_PHONE_NUMBER:-}
+      WA_PAIRING_CODE_SHOW_NOTIFICATION: ${WA_PAIRING_CODE_SHOW_NOTIFICATION:-true}
+      WA_PAIRING_CODE_INTERVAL_MS: ${WA_PAIRING_CODE_INTERVAL_MS:-180000}
+      WA_REMOTE_AUTH_STORE_MODULE: ${WA_REMOTE_AUTH_STORE_MODULE:-}
+      WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: ${WA_REMOTE_AUTH_BACKUP_INTERVAL_MS:-300000}
+      ENABLE_WHATSAPP_RUNTIME: ${ENABLE_WHATSAPP_RUNTIME:-false}
       APP_HOST: ${APP_HOST:-0.0.0.0}
       APP_PORT: ${APP_PORT:-3000}
       APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
@@ -169,15 +200,25 @@ services:
 
 volumes:
   postgres-data:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_postgres-data
   redis-data:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_redis-data
   whatsapp-auth:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_whatsapp-auth
   media-storage:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_media-storage
   plugin-installations:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_plugin-installations
   plugin-databases:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_plugin-databases
   app-logs:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_app-logs
   app-tmp:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_app-tmp
   backups:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_backups
   tailscale-state:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_tailscale-state
 
 networks:
   wabp-integration:

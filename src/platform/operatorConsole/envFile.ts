@@ -9,6 +9,8 @@ export const DEFAULT_BOT_PROFILE_ID = 'docker-local';
 export const EDITABLE_ENV_KEYS = [
   'BOT_ENV_FILE',
   'COMPOSE_INFRA_MODE',
+  'DATABASE_URL',
+  'REDIS_URL',
   'WHATSAPP_SESSION_ID',
   'RUNTIME_BINDING_ID',
   'BOT_PROFILE_ID',

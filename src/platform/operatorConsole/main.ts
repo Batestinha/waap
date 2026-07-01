@@ -18,6 +18,7 @@ async function main(): Promise<void> {
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
   const auth = new OperatorConsoleAuth(config);
   const profiles = new OperatorConsoleProfileService(config);
+  const restoredProfileEnvFiles = await profiles.restoreMissingRuntimeBindingEnvFiles();
   const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, profiles);
   const recoveredLinks = await whatsappLinks.recoverOrphanedSessions();
   profiles.setSessionLinkActiveChecker((sessionId) => whatsappLinks.isSessionLinking(sessionId));
@@ -32,6 +33,9 @@ async function main(): Promise<void> {
   await server.listen({ host: config.host, port: config.port });
   const url = auth.loginUrl();
   profiles.appendLauncherLog(`Operator console: ${url}`);
+  if (restoredProfileEnvFiles) {
+    profiles.appendLauncherLog(`[operator-console] Restored ${restoredProfileEnvFiles} runtime binding env file${restoredProfileEnvFiles === 1 ? '' : 's'} from database.`);
+  }
   if (recoveredLinks) {
     profiles.appendLauncherLog(`[operator-console] Recovered ${recoveredLinks} stale WhatsApp link session${recoveredLinks === 1 ? '' : 's'}.`);
   }

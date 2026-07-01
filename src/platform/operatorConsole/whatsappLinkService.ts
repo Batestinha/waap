@@ -6,6 +6,7 @@ import { prisma } from '../db/prisma';
 import { safeFileComponent, whatsappSessionLocalAuthPath } from './envFile';
 import type { OperatorConsoleConfig } from './types';
 import type { OperatorConsoleProfileService } from './profileService';
+import { ensureLocalAuthPathWritable, runtimeUserChildOptions } from './localAuthPermissions';
 
 const PAIRING_CODE_INTERVAL_MS = 180000;
 const LOG_LIMIT_CHARS = 20000;
@@ -287,17 +288,20 @@ export class OperatorConsoleWhatsAppLinkService {
 
   private spawnLinker(sessionId: string, mode: 'link' | 'unlink'): ChildProcess {
     const script = path.join(__dirname, '../../runtime/sessionLinker/main.js');
+    const localAuthPath = whatsappSessionLocalAuthPath(sessionId);
+    ensureLocalAuthPathWritable(localAuthPath, sessionId);
     return fork(script, [], {
       cwd: this.config.repoRoot,
       execArgv: [],
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      ...runtimeUserChildOptions(),
       env: {
         ...process.env,
         WHATSAPP_SESSION_ID: sessionId,
         RUNTIME_BINDING_ID: `linker-${sessionId}`,
         BOT_PROFILE_ID: 'session-linker',
         WA_AUTH_STRATEGY: 'local',
-        WA_LOCAL_AUTH_PATH: whatsappSessionLocalAuthPath(sessionId),
+        WA_LOCAL_AUTH_PATH: localAuthPath,
         WA_LINK_METHOD: 'qr',
         WA_PAIRING_CODE_INTERVAL_MS: String(PAIRING_CODE_INTERVAL_MS),
         ENABLE_WHATSAPP_RUNTIME: 'true',

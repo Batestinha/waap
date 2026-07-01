@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { ConfigRestartRequirement, PluginInstallationStatus, Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { normalizeComposeInfraMode, readEnvMap, readEnvText, selectedBotEnvFile, writeEnvFile } from '../envFile';
+import { DEFAULT_BOT_ENV_FILE, normalizeComposeInfraMode, readEnvMap, readEnvText, selectedBotEnvFile, writeEnvFile } from '../envFile';
 import type { OperatorConsoleConfig } from '../types';
 import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
@@ -153,6 +153,9 @@ export class ControlCatalogService {
   }
 
   private composeInfraMode(envFile: string) {
+    if (envFile !== DEFAULT_BOT_ENV_FILE) {
+      return 'external';
+    }
     const envMap = readEnvMap(path.resolve(this.config.repoRoot, envFile), this.config.exampleEnvPath);
     return normalizeComposeInfraMode(envMap.COMPOSE_INFRA_MODE);
   }

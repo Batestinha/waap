@@ -30,9 +30,9 @@ docker compose --env-file .env.session-a -p wa-bot-session-a up -d bot
 
 Named runtimes must have unique `RUNTIME_BINDING_ID`, `APP_PORT`, `APP_BASE_URL`, and Compose project names. Multiple runtime bindings may share one `WHATSAPP_SESSION_ID`, but only one runtime for a session may be running while linking or using WhatsApp.
 
-`COMPOSE_INFRA_MODE=local` is the default. In local mode, named runtimes start their own project-scoped `postgres` and `redis` services and volumes. The base Compose file does not publish those services to host ports; use `docker-compose.host-ports.yml` with unique `POSTGRES_HOST_PORT` and `REDIS_HOST_PORT` values only when host-side DB/Redis tools need direct access.
+The default `.env` Compose project owns local `postgres` and `redis`. Named `.env.*` runtime bindings use `COMPOSE_INFRA_MODE=external` and the shared Docker network aliases `wabp-postgres` and `wabp-redis`, so they update the same operator-console database instead of creating isolated state. They also mount the same persistent volumes through `WABP_SHARED_VOLUME_PREFIX`, including WhatsApp auth storage.
 
-`COMPOSE_INFRA_MODE=external` is for deployments where `DATABASE_URL` and `REDIS_URL` point to shared or managed services outside the Compose project. The operator lifecycle uses `docker-compose.external-infra.yml`, skips local `postgres`/`redis` startup, runs migrations against the configured external database, then starts the bot.
+`COMPOSE_INFRA_MODE=external` is also for deployments where `DATABASE_URL` and `REDIS_URL` point to managed services outside the Compose project. The operator lifecycle uses `docker-compose.external-infra.yml`, skips local `postgres`/`redis` startup, runs migrations against the configured database, then starts the bot.
 
 ## Storage
 
@@ -58,4 +58,4 @@ These rows remain global in shared-DB mode and are not a hard isolation boundary
 - `PluginInstallation`, `PluginRegistrySource`, plugin package metadata, and plugin data records without a scope
 - Audit rows without a scoped or grouped target
 
-Hard isolation means running each WhatsApp session with its own Compose project and its own Postgres, Redis, logs, and WhatsApp auth storage.
+Hard isolation means running a separate platform deployment with its own operator console, Postgres, Redis, logs, and WhatsApp auth storage.

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Prisma, WhatsAppSessionState } from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../../platform/config/configModel';
 import { logger } from '../../platform/logging/logger';
 import { createServer, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
@@ -286,6 +287,16 @@ async function main(): Promise<void> {
     whatsappEnabled: config.ENABLE_WHATSAPP_RUNTIME,
     whatsappReady: !config.ENABLE_WHATSAPP_RUNTIME,
     state: config.ENABLE_WHATSAPP_RUNTIME ? 'starting' : 'mock'
+  };
+  const updateRuntimeWhatsAppSession = async (data: Prisma.WhatsAppSessionUpdateInput): Promise<void> => {
+    try {
+      await prisma.whatsAppSession.update({
+        where: { id: config.WHATSAPP_SESSION_ID },
+        data
+      });
+    } catch (error) {
+      logger.warn({ error: describeRuntimeError(error), whatsAppSessionId: config.WHATSAPP_SESSION_ID }, 'Failed to update runtime WhatsApp session state');
+    }
   };
   process.on('unhandledRejection', (reason) => {
     if (isWhatsappPairingRequestError(reason)) {
@@ -835,23 +846,42 @@ async function main(): Promise<void> {
         runtimeStatus.state = 'starting';
         runtimeStatus.qrCode = qr;
         delete runtimeStatus.lastError;
+        await updateRuntimeWhatsAppSession({
+          state: WhatsAppSessionState.QR_WAITING,
+          wid: null,
+          qrCodeJson: qr as unknown as Prisma.InputJsonValue,
+          lastQrAt: new Date(),
+          pairingCodeJson: Prisma.JsonNull,
+          lastError: null
+        });
       },
       onPairingCode: async (code) => {
         const receivedAt = new Date();
+        const expiresAt = new Date(receivedAt.getTime() + config.WA_PAIRING_CODE_INTERVAL_MS);
         runtimeStatus.whatsappReady = false;
         runtimeStatus.state = 'starting';
         runtimeStatus.pairingCode = {
           code,
           receivedAt: receivedAt.toISOString(),
-          expiresAt: new Date(receivedAt.getTime() + config.WA_PAIRING_CODE_INTERVAL_MS).toISOString()
+          expiresAt: expiresAt.toISOString()
         };
         delete runtimeStatus.lastError;
+        await updateRuntimeWhatsAppSession({
+          state: WhatsAppSessionState.PAIRING_CODE_WAITING,
+          pairingCodeJson: {
+            code,
+            receivedAt: receivedAt.toISOString(),
+            expiresAt: expiresAt.toISOString()
+          },
+          lastError: null
+        });
       },
       onPairingCodeError: async (message) => {
         runtimeStatus.whatsappReady = false;
         runtimeStatus.state = 'starting';
         runtimeStatus.lastError = `Pairing code request failed: ${message}`;
         delete runtimeStatus.pairingCode;
+        await updateRuntimeWhatsAppSession({ lastError: message });
       },
       onReady: async (botWid) => {
         currentBotWid = botWid;
@@ -877,6 +907,11 @@ async function main(): Promise<void> {
         runtimeStatus.lastDisconnectedAt = new Date().toISOString();
         runtimeStatus.lastError = reason;
         delete runtimeStatus.botWid;
+        await updateRuntimeWhatsAppSession({
+          state: WhatsAppSessionState.DISCONNECTED,
+          disconnectedAt: new Date(),
+          lastError: reason
+        });
         stopCapabilityRefreshTimer();
         stopParticipantRefreshTimer();
       },

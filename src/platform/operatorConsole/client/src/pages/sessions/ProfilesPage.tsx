@@ -1336,19 +1336,10 @@ function whatsAppSessionGroups(profiles: BotProfileState[], sessions: WhatsAppSe
     });
   }
   for (const profile of profiles) {
-    const id = profile.whatsAppSessionId || profile.envFile;
-    const group = groups.get(id) ?? {
-      id,
-      whatsAppSessionId: id,
-      whatsAppSessionDisplayName: profile.whatsAppSessionDisplayName,
-      wid: profile.whatsAppSessionWid,
-      state: profile.whatsAppSessionState,
-      lastReadyAt: profile.whatsAppSessionLastReadyAt,
-      profileCount: 0,
-      runningProfiles: 0,
-      enabledProfiles: 0,
-      profiles: []
-    };
+    const group = groups.get(profile.whatsAppSessionId);
+    if (!group) {
+      continue;
+    }
     group.whatsAppSessionDisplayName = group.whatsAppSessionDisplayName ?? profile.whatsAppSessionDisplayName;
     group.wid = group.wid ?? profile.whatsAppSessionWid;
     group.state = group.state ?? profile.whatsAppSessionState;
@@ -1357,7 +1348,7 @@ function whatsAppSessionGroups(profiles: BotProfileState[], sessions: WhatsAppSe
     group.runningProfiles += profile.bot.running ? 1 : 0;
     group.enabledProfiles += profile.settings.enableWhatsappRuntime ? 1 : 0;
     group.profiles.push(profile);
-    groups.set(id, group);
+    groups.set(profile.whatsAppSessionId, group);
   }
   return [...groups.values()];
 }

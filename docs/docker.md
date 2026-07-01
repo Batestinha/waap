@@ -21,7 +21,7 @@ docker compose --profile tools run --rm migrate
 docker compose up operator-console
 ```
 
-The bot runtime is published on `http://localhost:3000`, and the operator console is published on `http://localhost:3100`. Postgres and Redis are private Compose services by default and are not published to host ports.
+The bot runtime is published on `http://localhost:3000`, and the operator console is published on `http://localhost:3100`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the default project's Postgres and Redis through the shared Docker network aliases `wabp-postgres` and `wabp-redis`.
 
 For direct host access to local Postgres or Redis, opt in with the host-port override and choose unique ports for each Compose project:
 
@@ -30,7 +30,7 @@ POSTGRES_HOST_PORT=55432 REDIS_HOST_PORT=56379 \
   docker compose -f docker-compose.yml -f docker-compose.host-ports.yml up -d postgres redis
 ```
 
-For shared or managed infrastructure, set `COMPOSE_INFRA_MODE=external` and configure `DATABASE_URL` / `REDIS_URL` to point at reachable external services. Operator lifecycle commands then use `docker-compose.external-infra.yml` and do not start local Postgres or Redis.
+For shared or managed infrastructure outside the default Compose project, set `COMPOSE_INFRA_MODE=external` and configure `DATABASE_URL` / `REDIS_URL` to point at reachable external services. Operator lifecycle commands then use `docker-compose.external-infra.yml` and do not start local Postgres or Redis.
 
 For private tailnet access without installing Tailscale on the host, open the operator console locally and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The `tailscale-state` Docker volume preserves the sidecar identity across restarts.
 
@@ -38,7 +38,7 @@ The mock transport is the default for dry local platform testing. To link a real
 
 ## Persistent Volumes
 
-Compose creates named volumes for runtime state:
+Compose creates named volumes for runtime state. Named runtime-binding projects mount these same volumes through `WABP_SHARED_VOLUME_PREFIX`, which defaults to `whatsapp-bot-platform`.
 
 - `postgres-data`: PostgreSQL data when `COMPOSE_INFRA_MODE=local`.
 - `redis-data`: Redis data when `COMPOSE_INFRA_MODE=local`.

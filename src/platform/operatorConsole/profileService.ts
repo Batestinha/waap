@@ -57,10 +57,18 @@ import {
   isAppHealthResponding,
   type CommandSpec
 } from './processUtils';
+import { ensureLocalAuthPathWritable } from './localAuthPermissions';
 import { setOperatorConsoleBootServiceEnabled } from './bootService';
 import { BotSettingsService, OPERATOR_CONSOLE_START_ON_BOOT_SETTING_KEY } from '../settings';
 
 const START_ON_OPERATOR_CONSOLE_BOOT_KEY = 'START_ON_OPERATOR_CONSOLE_BOOT';
+const SHARED_INFRA_COMPOSE_MODE = 'external';
+const LOCAL_POSTGRES_HOST = 'postgres';
+const LOCAL_REDIS_HOST = 'redis';
+const SHARED_POSTGRES_HOST = 'wabp-postgres';
+const SHARED_REDIS_HOST = 'wabp-redis';
+const DEFAULT_LOCAL_DATABASE_URL = 'postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public';
+const DEFAULT_LOCAL_REDIS_URL = 'redis://redis:6379';
 
 interface ManagedRuntime {
   process: ChildProcess | null;
@@ -503,6 +511,68 @@ export class OperatorConsoleProfileService {
     this.appendLauncherLog(`[operator-console] Created WhatsApp session ${whatsAppSessionId}.`);
   }
 
+  async restoreMissingRuntimeBindingEnvFiles(): Promise<number> {
+    const bindings = await this.db.runtimeBinding.findMany({
+      where: { envFile: { not: null } },
+      include: {
+        whatsAppSession: {
+          select: {
+            id: true,
+            authStrategy: true,
+            localAuthPath: true
+          }
+        }
+      }
+    });
+    let restored = 0;
+    for (const binding of bindings) {
+      if (!binding.envFile || binding.envFile === DEFAULT_BOT_ENV_FILE) {
+        continue;
+      }
+      const envPath = this.envPathForFile(binding.envFile);
+      if (existsSync(envPath)) {
+        continue;
+      }
+      const dbConfig = await this.botProfileConfig(binding.botProfileId);
+      const fallbackSettings = defaultProfileSettings();
+      const appPort = binding.appPort ?? positiveIntegerValue(dbConfig?.APP_PORT, 3000);
+      const appBaseUrl = binding.appBaseUrl ?? stringValue(dbConfig?.APP_BASE_URL, `http://host.docker.internal:${appPort}`);
+      const settings = {
+        enableWhatsappRuntime: parseDbBoolean(dbConfig?.ENABLE_WHATSAPP_RUNTIME, fallbackSettings.enableWhatsappRuntime),
+        startOnOperatorConsoleBoot: parseDbBoolean(dbConfig?.[START_ON_OPERATOR_CONSOLE_BOOT_KEY], fallbackSettings.startOnOperatorConsoleBoot),
+        waLinkMethod: dbConfig?.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' as const : 'qr' as const,
+        waPairingPhoneNumber: stringValue(dbConfig?.WA_PAIRING_PHONE_NUMBER, fallbackSettings.waPairingPhoneNumber),
+        waPairingCodeShowNotification: parseDbBoolean(dbConfig?.WA_PAIRING_CODE_SHOW_NOTIFICATION, fallbackSettings.waPairingCodeShowNotification),
+        waPairingCodeIntervalMs: positiveIntegerValue(dbConfig?.WA_PAIRING_CODE_INTERVAL_MS, fallbackSettings.waPairingCodeIntervalMs)
+      };
+      writeEnvFile(
+        envPath,
+        this.readEnvText(DEFAULT_BOT_ENV_FILE),
+        {
+          BOT_ENV_FILE: binding.envFile,
+          ...this.sharedRuntimeInfraEnv({
+            ...this.readEnvMap(DEFAULT_BOT_ENV_FILE),
+            ...(typeof dbConfig?.DATABASE_URL === 'string' ? { DATABASE_URL: dbConfig.DATABASE_URL } : {}),
+            ...(typeof dbConfig?.REDIS_URL === 'string' ? { REDIS_URL: dbConfig.REDIS_URL } : {})
+          }),
+          WHATSAPP_SESSION_ID: binding.whatsAppSessionId,
+          RUNTIME_BINDING_ID: binding.id,
+          BOT_PROFILE_ID: binding.botProfileId,
+          APP_PORT: String(appPort),
+          APP_BASE_URL: appBaseUrl,
+          WA_AUTH_STRATEGY: stringValue(dbConfig?.WA_AUTH_STRATEGY, binding.whatsAppSession.authStrategy || 'local'),
+          WA_LOCAL_AUTH_PATH: stringValue(dbConfig?.WA_LOCAL_AUTH_PATH, binding.whatsAppSession.localAuthPath || whatsappSessionLocalAuthPath(binding.whatsAppSessionId)),
+          ...settingsToEnvUpdates(settings),
+          [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: String(settings.startOnOperatorConsoleBoot)
+        },
+        [...EDITABLE_ENV_KEYS, START_ON_OPERATOR_CONSOLE_BOOT_KEY]
+      );
+      restored += 1;
+      this.appendLauncherLog(`[operator-console] Restored runtime binding env file ${binding.envFile} from database.`);
+    }
+    return restored;
+  }
+
   async startConfiguredProfilesOnBoot(): Promise<void> {
     for (const envFile of this.listEnvFiles()) {
       try {
@@ -654,6 +724,7 @@ export class OperatorConsoleProfileService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
+    this.prepareLocalAuthPermissions(envFile, metadata, envMap);
     if (this.sessionLinkActive(metadata.whatsAppSessionId)) {
       const message = `WhatsApp session ${metadata.whatsAppSessionId} is currently being linked. Stop the WhatsApp linker before starting a bot runtime for this session.`;
       runtime.exit = {
@@ -738,6 +809,9 @@ export class OperatorConsoleProfileService {
       this.appendProfileLog(envFile, `Docker lifecycle command ${runtime.label ?? 'unknown'} is already running.`);
       return;
     }
+    const envMap = this.readEnvMap(envFile);
+    const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
+    this.prepareLocalAuthPermissions(envFile, metadata, envMap);
 
     const generation = runtime.generation + 1;
     runtime.generation = generation;
@@ -745,8 +819,8 @@ export class OperatorConsoleProfileService {
     runtime.startedAt = new Date().toISOString();
     this.runManagedProcess(
       envFile,
-      'docker restart bot',
-      this.composeCommand(envFile, ['restart', 'bot']),
+      'docker recreate bot',
+      this.composeCommand(envFile, ['up', '-d', '--force-recreate', 'bot']),
       this.composeProcessEnv(envFile),
       generation
     );
@@ -791,23 +865,54 @@ export class OperatorConsoleProfileService {
 
   async deleteSessionBindings(whatsAppSessionId: string): Promise<{ whatsAppSessionId: string; deletedBindings: number; deletedEnvFiles: string[] }> {
     const envFiles = this.envFilesForWhatsAppSession(whatsAppSessionId);
-    if (envFiles.includes(DEFAULT_BOT_ENV_FILE)) {
-      throw new Error(`WhatsApp session ${whatsAppSessionId} is attached to the default .env binding, which cannot be deleted.`);
-    }
     const states = await Promise.all(envFiles.map((envFile) => this.profileState(envFile)));
     const running = states.find((state) => state.bot.running || this.managed.get(state.envFile)?.process);
     if (running) {
       throw new Error(`Stop runtime binding ${running.runtimeBindingId} before deleting WhatsApp session ${whatsAppSessionId}.`);
     }
+    const deletedEnvFiles: string[] = [];
     for (const state of states) {
+      if (state.envFile === DEFAULT_BOT_ENV_FILE) {
+        await this.detachDefaultProfileFromSession(state);
+        continue;
+      }
       await this.deleteProfile(state.envFile);
+      deletedEnvFiles.push(state.envFile);
     }
     const removedBindings = await this.db.runtimeBinding.deleteMany({ where: { whatsAppSessionId } });
     return {
       whatsAppSessionId,
       deletedBindings: states.length + removedBindings.count,
-      deletedEnvFiles: states.map((state) => state.envFile)
+      deletedEnvFiles
     };
+  }
+
+  private async detachDefaultProfileFromSession(state: BotProfileState): Promise<void> {
+    const settings = {
+      enableWhatsappRuntime: false,
+      startOnOperatorConsoleBoot: false,
+      waLinkMethod: state.settings.waLinkMethod,
+      waPairingPhoneNumber: state.settings.waPairingPhoneNumber,
+      waPairingCodeShowNotification: state.settings.waPairingCodeShowNotification,
+      waPairingCodeIntervalMs: state.settings.waPairingCodeIntervalMs
+    };
+    const updates = {
+      ...settingsToEnvUpdates(settings),
+      [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: 'false'
+    };
+    await this.upsertProfileConfig(state.botProfileId, {
+      ...settingsToEnvUpdates(settings),
+      [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: false
+    });
+    await this.db.runtimeBinding.deleteMany({ where: { id: state.runtimeBindingId } });
+    writeEnvFile(
+      this.envPathForFile(DEFAULT_BOT_ENV_FILE),
+      this.readEnvText(DEFAULT_BOT_ENV_FILE),
+      updates,
+      [...EDITABLE_ENV_KEYS, START_ON_OPERATOR_CONSOLE_BOOT_KEY]
+    );
+    this.managed.delete(DEFAULT_BOT_ENV_FILE);
+    this.appendProfileLog(DEFAULT_BOT_ENV_FILE, `Detached default runtime binding ${state.runtimeBindingId} from WhatsApp session ${state.whatsAppSessionId}.`);
   }
 
   async deleteProfile(envFile: string, rawInput?: unknown): Promise<{ envFile: string; botProfileId: string; deleted: true }> {
@@ -910,6 +1015,7 @@ export class OperatorConsoleProfileService {
     this.assertUniqueProfileConfig(input);
     const updates = {
       BOT_ENV_FILE: input.envFile,
+      ...this.sharedRuntimeInfraEnv(this.readEnvMap(DEFAULT_BOT_ENV_FILE)),
       WHATSAPP_SESSION_ID: input.whatsAppSessionId,
       RUNTIME_BINDING_ID: runtimeBindingId,
       BOT_PROFILE_ID: input.botProfileId,
@@ -921,6 +1027,7 @@ export class OperatorConsoleProfileService {
     };
     await this.upsertBotProfileConfig(input.botProfileId, input.whatsAppSessionId, runtimeBindingId, {
       BOT_ENV_FILE: input.envFile,
+      ...this.sharedRuntimeInfraEnv(this.readEnvMap(DEFAULT_BOT_ENV_FILE)),
       WHATSAPP_SESSION_ID: input.whatsAppSessionId,
       RUNTIME_BINDING_ID: runtimeBindingId,
       BOT_PROFILE_ID: input.botProfileId,
@@ -1204,7 +1311,30 @@ export class OperatorConsoleProfileService {
   }
 
   private composeProcessEnv(envFile: string): NodeJS.ProcessEnv {
-    return { ...process.env, BOT_ENV_FILE: envFile };
+    const envPath = this.envPathForFile(envFile);
+    const envMap = existsSync(envPath) ? readEnvMap(envPath, this.config.exampleEnvPath) : {};
+    const merged = { ...process.env, ...envMap, BOT_ENV_FILE: envFile };
+    if (envFile === DEFAULT_BOT_ENV_FILE) {
+      return merged;
+    }
+    return {
+      ...merged,
+      ...this.sharedRuntimeInfraEnv(merged)
+    };
+  }
+
+  private prepareLocalAuthPermissions(envFile: string, metadata: BotProfileMetadata, envMap: Record<string, string>): void {
+    const authStrategy = envMap.WA_AUTH_STRATEGY === 'remote' ? 'remote' : 'local';
+    if (authStrategy !== 'local') {
+      return;
+    }
+    const localAuthPath = envMap.WA_LOCAL_AUTH_PATH || whatsappSessionLocalAuthPath(metadata.whatsAppSessionId);
+    try {
+      ensureLocalAuthPathWritable(localAuthPath, metadata.whatsAppSessionId);
+    } catch (error) {
+      this.appendProfileLog(envFile, `Unable to prepare LocalAuth directory ${localAuthPath}: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
   }
 
   private readEnvText(envFile: string): string {
@@ -1219,33 +1349,45 @@ export class OperatorConsoleProfileService {
     return resolveProfileMetadata({
       repoRoot: this.config.repoRoot,
       env: { ...env, BOT_ENV_FILE: envFile },
-      envMap
+      envMap: envFile === DEFAULT_BOT_ENV_FILE ? envMap : {
+        ...envMap,
+        COMPOSE_INFRA_MODE: SHARED_INFRA_COMPOSE_MODE
+      }
     });
+  }
+
+  private sharedRuntimeInfraEnv(envMap: Record<string, string | undefined>): Record<string, string> {
+    return {
+      COMPOSE_INFRA_MODE: SHARED_INFRA_COMPOSE_MODE,
+      DATABASE_URL: rewriteUrlHost(
+        envMap.DATABASE_URL || process.env.DATABASE_URL || DEFAULT_LOCAL_DATABASE_URL,
+        LOCAL_POSTGRES_HOST,
+        SHARED_POSTGRES_HOST,
+        DEFAULT_LOCAL_DATABASE_URL
+      ),
+      REDIS_URL: rewriteUrlHost(
+        envMap.REDIS_URL || process.env.REDIS_URL || DEFAULT_LOCAL_REDIS_URL,
+        LOCAL_REDIS_HOST,
+        SHARED_REDIS_HOST,
+        DEFAULT_LOCAL_REDIS_URL
+      )
+    };
   }
 
   private async sessionSummaries(profiles: BotProfileState[]): Promise<WhatsAppSessionSummary[]> {
     const sessionMap = new Map<string, WhatsAppSessionSummary>();
-    for (const profile of profiles) {
-      sessionMap.set(profile.whatsAppSessionId, {
-        whatsAppSessionId: profile.whatsAppSessionId,
-        whatsAppSessionDisplayName: profile.whatsAppSessionDisplayName,
-        whatsAppSessionWid: profile.whatsAppSessionWid,
-        whatsAppSessionState: profile.whatsAppSessionState,
-        whatsAppSessionLastReadyAt: profile.whatsAppSessionLastReadyAt
-      });
-    }
     const rows = await this.db.whatsAppSession.findMany({
       select: { id: true, displayName: true, wid: true, state: true, readyAt: true },
       orderBy: [{ displayName: 'asc' }, { id: 'asc' }]
     });
     for (const row of rows) {
-      const existing = sessionMap.get(row.id);
+      const profile = profiles.find((candidate) => candidate.whatsAppSessionId === row.id);
       sessionMap.set(row.id, {
         whatsAppSessionId: row.id,
-        whatsAppSessionDisplayName: row.displayName ?? existing?.whatsAppSessionDisplayName ?? null,
-        whatsAppSessionWid: row.wid ?? existing?.whatsAppSessionWid ?? null,
-        whatsAppSessionState: row.state ?? existing?.whatsAppSessionState ?? null,
-        whatsAppSessionLastReadyAt: latestTimestamp(dateString(row.readyAt), existing?.whatsAppSessionLastReadyAt ?? null)
+        whatsAppSessionDisplayName: row.displayName ?? profile?.whatsAppSessionDisplayName ?? null,
+        whatsAppSessionWid: row.wid ?? profile?.whatsAppSessionWid ?? null,
+        whatsAppSessionState: row.state ?? profile?.whatsAppSessionState ?? null,
+        whatsAppSessionLastReadyAt: latestTimestamp(dateString(row.readyAt), profile?.whatsAppSessionLastReadyAt ?? null)
       });
     }
     return [...sessionMap.values()].sort((left, right) =>
@@ -1517,6 +1659,19 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
 function positiveIntegerValue(value: unknown, fallback: number): number {
   const parsed = Number.parseInt(String(value ?? ''), 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function rewriteUrlHost(rawValue: string, localHost: string, sharedHost: string, fallbackValue: string): string {
+  const value = rawValue.trim() || fallbackValue;
+  try {
+    const url = new URL(value);
+    if (url.hostname === localHost) {
+      url.hostname = sharedHost;
+    }
+    return url.toString();
+  } catch {
+    return value;
+  }
 }
 
 function normalizeCreateProfileTemplateInput(input: unknown): CreateBotProfileTemplateInput {
