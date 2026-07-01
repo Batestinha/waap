@@ -63,6 +63,9 @@ describe('group inspection commands', () => {
       groupRegistry: {
         findUnique: vi.fn(async () => group),
         delete: vi.fn(async () => group)
+      },
+      groupDiscoverySuppression: {
+        upsert: vi.fn(async () => ({}))
       }
     };
     const audit = { record: vi.fn(async () => undefined) };
@@ -78,6 +81,7 @@ describe('group inspection commands', () => {
       groupId: 'group-1',
       action: 'group.deletedFromManagement',
       targetJson: expect.objectContaining({
+        runtimeBindingId: 'test-runtime',
         chatId: GROUP_CHAT_ID,
         previousStatus: EnrollmentStatus.ENROLLED,
         previousManagementMode: ManagementMode.MANAGE,
@@ -85,6 +89,24 @@ describe('group inspection commands', () => {
         reason: 'absent from live discovery'
       })
     }));
+    expect(db.groupDiscoverySuppression.upsert).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId_chatId: {
+          runtimeBindingId: 'test-runtime',
+          chatId: GROUP_CHAT_ID
+        }
+      },
+      create: {
+        runtimeBindingId: 'test-runtime',
+        chatId: GROUP_CHAT_ID,
+        displayName: 'Deleted Group',
+        reason: 'absent from live discovery'
+      },
+      update: {
+        displayName: 'Deleted Group',
+        reason: 'absent from live discovery'
+      }
+    });
     expect(db.groupRegistry.delete).toHaveBeenCalledWith({ where: { id: 'group-1' } });
   });
 
@@ -501,6 +523,36 @@ describe('group inspection commands', () => {
       })
     }));
     expect(upsertedMetadata).toHaveLength(1);
+  });
+
+  it('does not rediscover chats suppressed after deletion from management', async () => {
+    const db = {
+      groupRegistry: {
+        upsert: vi.fn()
+      },
+      groupDiscoverySuppression: {
+        findMany: vi.fn(async () => [{ chatId: GROUP_CHAT_ID }])
+      },
+      groupCommunityMetadata: {
+        upsert: vi.fn()
+      }
+    };
+    const transport = new MockTransportAdapter('bot@mock', [
+      { chatId: GROUP_CHAT_ID, displayName: 'Deleted Group' }
+    ]);
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    await expect(manager.discover(transport)).resolves.toEqual([]);
+
+    expect(db.groupDiscoverySuppression.findMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: { in: [GROUP_CHAT_ID] }
+      },
+      select: { chatId: true }
+    });
+    expect(db.groupRegistry.upsert).not.toHaveBeenCalled();
+    expect(db.groupCommunityMetadata.upsert).not.toHaveBeenCalled();
   });
 
   it('backfills placeholder names and missing parent community rows from metadata', async () => {

@@ -235,29 +235,30 @@ model BotProfile {
 }
 
 model RuntimeBinding {
-  id                 String                             @id
-  whatsAppSessionId  String
-  botProfileId       String
-  displayName        String?
-  envFile            String?                            @unique
-  appPort            Int?
-  appBaseUrl         String?
-  createdAt          DateTime                           @default(now())
-  updatedAt          DateTime                           @updatedAt
-  firstReadyAt       DateTime?
-  lastReadyAt        DateTime?
-  whatsAppSession    WhatsAppSession                    @relation(fields: [whatsAppSessionId], references: [id], onDelete: Cascade)
-  botProfile         BotProfile                         @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  groups             GroupRegistry[]
-  accessRecords      IdentityAccessRecord[]
-  pluginQuotaUsages  PluginQuotaUsage[]
-  waMessages         WaMessage[]
-  waMessageMedia     WaMessageMedia[]
-  waChats            WaChat[]
-  flowSessions       FlowSession[]
-  archiveReceipts    WhatsAppAccountArchiveReceipt[]
-  processingReceipts WhatsAppAccountProcessingReceipt[]
-  runtimeLeases      RuntimeLease[]
+  id                         String                             @id
+  whatsAppSessionId          String
+  botProfileId               String
+  displayName                String?
+  envFile                    String?                            @unique
+  appPort                    Int?
+  appBaseUrl                 String?
+  createdAt                  DateTime                           @default(now())
+  updatedAt                  DateTime                           @updatedAt
+  firstReadyAt               DateTime?
+  lastReadyAt                DateTime?
+  whatsAppSession            WhatsAppSession                    @relation(fields: [whatsAppSessionId], references: [id], onDelete: Cascade)
+  botProfile                 BotProfile                         @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  groups                     GroupRegistry[]
+  accessRecords              IdentityAccessRecord[]
+  pluginQuotaUsages          PluginQuotaUsage[]
+  groupDiscoverySuppressions GroupDiscoverySuppression[]
+  waMessages                 WaMessage[]
+  waMessageMedia             WaMessageMedia[]
+  waChats                    WaChat[]
+  flowSessions               FlowSession[]
+  archiveReceipts            WhatsAppAccountArchiveReceipt[]
+  processingReceipts         WhatsAppAccountProcessingReceipt[]
+  runtimeLeases              RuntimeLease[]
 
   @@index([whatsAppSessionId])
   @@index([botProfileId])
@@ -518,6 +519,22 @@ model GroupRegistry {
   @@index([runtimeBindingId, managementMode])
   @@index([enrollmentStatus])
   @@index([managementMode])
+}
+
+model GroupDiscoverySuppression {
+  id               String         @id @default(cuid())
+  runtimeBindingId String
+  chatId           String
+  displayName      String?
+  reason           String
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+
+  @@unique([runtimeBindingId, chatId])
+  @@index([runtimeBindingId])
+  @@index([chatId])
+  @@index([createdAt])
 }
 
 model GroupCommunityMetadata {

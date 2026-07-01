@@ -487,7 +487,9 @@ export class GroupManager {
   async discover(transport: TransportAdapter): Promise<KnownGroup[]> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
     const groups = await transport.getKnownGroups();
-    for (const group of groups) {
+    const suppressedChatIds = await this.suppressedDiscoveryChatIds(groups.map((group) => group.chatId));
+    const discoverableGroups = groups.filter((group) => !suppressedChatIds.has(group.chatId));
+    for (const group of discoverableGroups) {
       const record = await this.db.groupRegistry.upsert({
         where: this.groupChatWhere(group.chatId),
         create: {
@@ -504,7 +506,7 @@ export class GroupManager {
       await this.syncGroupCommunityMetadataByGroupId(record.id, group.chatId, transport);
     }
     const linkedChildren = await this.discoverConfiguredCommunityChildren(transport);
-    return uniqueKnownGroups([...groups, ...linkedChildren]);
+    return uniqueKnownGroups([...discoverableGroups, ...linkedChildren]);
   }
 
   async ensureCommunityInheritanceForGroup(
@@ -534,6 +536,7 @@ export class GroupManager {
 
   async addCurrentGroup(actorWid: string, chatId: string, displayName?: string | undefined): Promise<string> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await this.clearDiscoverySuppression(chatId);
     const actor = await this.identities.ensureIdentity(actorWid);
     const existing = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
     const requestedDisplayName = displayName?.trim();
@@ -574,6 +577,7 @@ export class GroupManager {
 
   async registerManagedGroup(chatId: string, actorWid: string, displayName?: string | undefined): Promise<GroupInspectionSummary> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await this.clearDiscoverySuppression(chatId);
     const actor = await this.identities.ensureIdentity(actorWid);
     const existing = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(chatId),
@@ -678,6 +682,7 @@ export class GroupManager {
 
   async attach(scopeId: string, chatId: string, displayName?: string | undefined): Promise<void> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await this.clearDiscoverySuppression(chatId);
     const scope = await this.db.scope.findFirst({
       where: { id: scopeId, botProfileId: this.botProfileId },
       select: { id: true }
@@ -808,6 +813,7 @@ export class GroupManager {
       groupId: group.id,
       action: 'group.deletedFromManagement',
       targetJson: {
+        runtimeBindingId: this.runtimeBindingId,
         chatId: group.chatId,
         displayName: group.displayName,
         previousStatus: group.enrollmentStatus,
@@ -816,6 +822,7 @@ export class GroupManager {
         reason
       }
     });
+    await this.suppressDiscovery(group.chatId, group.displayName, reason);
     await this.db.groupRegistry.delete({ where: { id: group.id } });
     return true;
   }
@@ -982,9 +989,14 @@ export class GroupManager {
       return [];
     }
 
+    const suppressedChatIds = await this.suppressedDiscoveryChatIds(linkedGroups.map((group) => group.chatId));
     const discovered: KnownGroup[] = [];
     for (const linkedGroup of linkedGroups) {
-      if (!linkedGroup.chatId || linkedGroup.chatId === communityGroup.chatId) {
+      if (
+        !linkedGroup.chatId ||
+        linkedGroup.chatId === communityGroup.chatId ||
+        suppressedChatIds.has(linkedGroup.chatId)
+      ) {
         continue;
       }
       const displayName = linkedGroup.displayName?.trim() || linkedGroup.chatId;
@@ -1009,6 +1021,67 @@ export class GroupManager {
       discovered.push({ chatId: linkedGroup.chatId, displayName });
     }
     return discovered;
+  }
+
+  private async suppressedDiscoveryChatIds(chatIds: string[]): Promise<Set<string>> {
+    const delegate = this.discoverySuppressionDelegate();
+    const uniqueChatIds = [...new Set(chatIds.filter(Boolean))];
+    if (!delegate || uniqueChatIds.length === 0) {
+      return new Set();
+    }
+    const rows = await delegate.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: { in: uniqueChatIds }
+      },
+      select: { chatId: true }
+    });
+    return new Set(rows.map((row) => row.chatId));
+  }
+
+  private async suppressDiscovery(chatId: string, displayName: string | undefined, reason: string): Promise<void> {
+    const delegate = this.discoverySuppressionDelegate();
+    if (!delegate) {
+      return;
+    }
+    const normalizedDisplayName = displayName ?? null;
+    await delegate.upsert({
+      where: {
+        runtimeBindingId_chatId: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId
+        }
+      },
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId,
+        displayName: normalizedDisplayName,
+        reason
+      },
+      update: {
+        displayName: normalizedDisplayName,
+        reason
+      }
+    });
+  }
+
+  private async clearDiscoverySuppression(chatId: string): Promise<void> {
+    const delegate = this.discoverySuppressionDelegate();
+    if (!delegate) {
+      return;
+    }
+    await delegate.deleteMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId
+      }
+    });
+  }
+
+  private discoverySuppressionDelegate(): PrismaClient['groupDiscoverySuppression'] | undefined {
+    return (this.db as PrismaClient & {
+      groupDiscoverySuppression?: PrismaClient['groupDiscoverySuppression'] | undefined;
+    }).groupDiscoverySuppression;
   }
 
   private async autoEnrollKnownCommunityChildren(communityGroup: {
