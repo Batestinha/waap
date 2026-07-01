@@ -5,19 +5,15 @@ import { CheckCircle2, Download, Plus, RefreshCw, Settings, ShieldCheck, Trash2 
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { OperatorControlBuilderHost, builderControlsFor } from '../../builders/OperatorControlBuilderHost';
 import { ResourceList } from '../../components/ResourceList';
-import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
-import type { ControlValueResponse } from '../../types';
 import { api, errorMessage } from '../../api/client';
 
 const TRUST_LEVELS = ['VERIFIED', 'LOCAL_DEV', 'UNSAFE'];
 
 export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'installed' }): ReactElement {
   const store = usePageData<Record<string, unknown>>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
-  const scopes = usePageData<unknown[]>('/api/v1/scopes', props.refreshKey, props.onAuthLost);
   const [selectedPluginId, setSelectedPluginId] = useState('');
   const [registriesOpen, setRegistriesOpen] = useState(false);
 
@@ -47,14 +43,10 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
               pluginId={selectedPluginId}
               open={Boolean(selectedPluginId)}
               onClose={() => setSelectedPluginId('')}
-              scopes={scopes.data ?? []}
               store={data}
               refreshKey={props.refreshKey}
               onAuthLost={props.onAuthLost}
-              onChanged={() => {
-                store.reload();
-                scopes.reload();
-              }}
+              onChanged={store.reload}
             />
           </Space>
         );
@@ -178,7 +170,7 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
   );
 }
 
-function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: () => void; scopes: unknown[]; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: () => void; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const detail = useOptionalPageData<Record<string, unknown>>(props.pluginId ? `/api/v1/plugin-store/${encodeURIComponent(props.pluginId)}` : null, props.refreshKey, props.onAuthLost);
   return (
     <Drawer title={props.pluginId || 'Plugin'} open={props.open} onClose={props.onClose} width={980}>
@@ -189,8 +181,7 @@ function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: (
             <Tabs
               items={[
                 { key: 'package', label: 'Package', children: <PluginPackagePanel plugin={plugin} onChanged={props.onChanged} /> },
-                { key: 'health', label: 'Safety & Health', children: <PluginHealthPanels plugin={plugin} detail={data} /> },
-                { key: 'scopes', label: 'Scopes & Config', children: <PluginScopeEnablement pluginId={props.pluginId} detail={data} scopes={props.scopes} store={props.store} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> }
+                { key: 'health', label: 'Safety & Health', children: <PluginHealthPanels plugin={plugin} detail={data} /> }
               ]}
             />
           );
@@ -284,98 +275,8 @@ function PluginHealthPanels(props: { plugin: JsonRecord; detail: Record<string, 
   );
 }
 
-function PluginScopeEnablement(props: { pluginId: string; detail: Record<string, unknown>; scopes: unknown[]; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
-  const scopeRows = props.scopes.map(asRecord);
-  const [scopeId, setScopeId] = useState('');
-  const effectiveScopeId = scopeId || stringValue(scopeRows[0]?.id);
-  const enabledScopeIds = new Set(asArray(props.detail.enabledScopes).map(String));
-  const instances = asArray(props.store.instances)
-    .map(asRecord)
-    .filter((instance) => stringValue(instance.pluginId) === props.pluginId);
-  const selectedInstance = instances.find((instance) => stringValue(instance.scopeId) === effectiveScopeId);
-  const enabled = selectedInstance?.enabled === true || enabledScopeIds.has(effectiveScopeId);
-  const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(effectiveScopeId ? `/api/v1/operator-console/controls?scopeId=${encodeURIComponent(effectiveScopeId)}` : null, props.refreshKey, props.onAuthLost);
-  const { message } = App.useApp();
-  const selectedConfig = asRecord(selectedInstance?.configJson ?? props.detail.runtimeConfigDefaults);
-  const saveConfig = async (nextConfig: JsonRecord, successMessage = 'Plugin settings saved.') => {
-    try {
-      await api('/api/v1/plugins/scopes/config', {
-        method: 'POST',
-        bodyJson: { pluginId: props.pluginId, scopeId: effectiveScopeId, config: nextConfig }
-      });
-      message.success(successMessage);
-      props.onChanged();
-      controls.reload();
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  const run = async (action: 'enable' | 'disable') => {
-    try {
-      const endpoint = action === 'enable' ? '/api/v1/plugins/scopes/enable' : '/api/v1/plugins/scopes/disable';
-      await api(endpoint, { method: 'POST', bodyJson: { pluginId: props.pluginId, scopeId: effectiveScopeId } });
-      message.success(`Plugin scope ${action}d.`);
-      props.onChanged();
-      controls.reload();
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  return (
-    <Space direction="vertical" size="large" className="full-width">
-      <Card title="Scope Enablement" extra={<StatusTag value={enabled ? 'enabled' : 'disabled'} />}>
-        <Space wrap>
-          <Select value={effectiveScopeId || null} style={{ minWidth: 280 }} options={scopeRows.map((scope) => ({ value: stringValue(scope.id), label: scopeLabel(scope) }))} onChange={(value) => setScopeId(value)} />
-          <Button disabled={enabled || !effectiveScopeId} onClick={() => void run('enable')}>Enable</Button>
-          <Button danger disabled={!enabled || !effectiveScopeId} onClick={() => void run('disable')}>Disable</Button>
-        </Space>
-      </Card>
-      <AsyncBoundary state={controls}>
-        {(data) => {
-          const pluginControls = pluginScopeControls(data.controls, props.pluginId);
-          const builderControls = builderControlsFor(pluginControls);
-          const schemaControls = pluginControls.filter((control) => control.descriptor.ui.widget !== 'builder');
-          return (
-            <Space direction="vertical" size="large" className="full-width">
-              <OperatorControlBuilderHost
-                context={{ pluginId: props.pluginId, scopeId: effectiveScopeId }}
-                config={selectedConfig}
-                controls={data.controls}
-                builderControls={builderControls}
-                refreshKey={props.refreshKey}
-                onAuthLost={props.onAuthLost}
-                onChanged={() => {
-                  props.onChanged();
-                  controls.reload();
-                }}
-                onConfigSaved={(nextConfig, successMessage) => void saveConfig(nextConfig, successMessage)}
-              />
-              {schemaControls.length ? (
-                <Card title="Plugin Controls">
-                  <SchemaForm controls={schemaControls} scopeId={effectiveScopeId} onChanged={controls.reload} onMessage={(type, content) => void message[type](content)} />
-                </Card>
-              ) : null}
-            </Space>
-          );
-        }}
-      </AsyncBoundary>
-    </Space>
-  );
-}
-
-function pluginScopeControls(controls: ControlValueResponse[], pluginId: string): ControlValueResponse[] {
-  return controls.filter((control) => {
-    const storage = asRecord(control.descriptor.storage);
-    return stringValue(storage.pluginId) === pluginId || control.descriptor.id.includes(pluginId);
-  });
-}
-
 function pluginFromStore(store: Record<string, unknown>, pluginId: string): JsonRecord {
   return asArray(store.plugins).map(asRecord).find((plugin) => stringValue(plugin.pluginId) === pluginId) ?? {};
-}
-
-function scopeLabel(scope: JsonRecord): string {
-  return [scope.name ?? scope.id ?? 'Scope', scope.kind, scope.id].filter(Boolean).map(String).join(' / ');
 }
 
 function stringList(value: unknown): string[] {

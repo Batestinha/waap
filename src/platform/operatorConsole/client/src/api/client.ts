@@ -89,6 +89,20 @@ export async function runOperatorAction<T = unknown>(actionId: string, bodyJson:
   return (Object.hasOwn(payload, 'result') ? payload.result : payload) as T;
 }
 
+export function withQueryParams(path: string, params: Record<string, string | number | boolean | null | undefined>): string {
+  const [base = '', currentQuery = ''] = path.split('?', 2);
+  const query = new URLSearchParams(currentQuery);
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '') {
+      query.delete(key);
+      continue;
+    }
+    query.set(key, String(value));
+  }
+  const queryString = query.toString();
+  return queryString ? `${base}?${queryString}` : base;
+}
+
 async function readPayload(response: Response): Promise<unknown> {
   const text = await response.text();
   if (!text) {

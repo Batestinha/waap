@@ -1,18 +1,23 @@
 import type { ReactElement } from 'react';
-import { App, Button, Card, Tabs } from 'antd';
+import { Alert, App, Button, Card, Tabs } from 'antd';
 import { RefreshCw, Search } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { usePageData } from '../../app/hooks';
+import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { ResourceView } from '../../components/ResourceView';
 import { asRecord } from '../../components/value';
-import { errorMessage, runOperatorAction } from '../../api/client';
+import { errorMessage, runOperatorAction, withQueryParams } from '../../api/client';
 
 export function ObservabilityPage(props: RoutedPageProps): ReactElement {
-  const audit = usePageData<unknown[]>('/api/v1/audit', props.refreshKey, props.onAuthLost);
-  const outbox = usePageData<unknown[]>('/api/v1/outbox', props.refreshKey, props.onAuthLost);
+  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
+  const audit = useOptionalPageData<unknown[]>(runtimeBindingId ? '/api/v1/audit' : null, props.refreshKey, props.onAuthLost);
+  const outbox = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/outbox', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const { message, modal } = App.useApp();
+
+  if (!runtimeBindingId) {
+    return <Alert type="info" showIcon message="Select a bot in the header to inspect runtime operations." />;
+  }
 
   return (
     <Tabs
@@ -45,7 +50,7 @@ export function ObservabilityPage(props: RoutedPageProps): ReactElement {
                             icon={<Search size={15} />}
                             onClick={async () => {
                               try {
-                                const result = await runOperatorAction('outbox.show', { id });
+                                const result = await runOperatorAction('outbox.show', { id, runtimeBindingId });
                                 modal.info({ title: 'Outbox Message', width: 760, content: <ResourceView value={result} /> });
                               } catch (error) {
                                 message.error(errorMessage(error));
@@ -58,7 +63,7 @@ export function ObservabilityPage(props: RoutedPageProps): ReactElement {
                             icon={<RefreshCw size={15} />}
                             onClick={async () => {
                               try {
-                                await runOperatorAction('outbox.retry', { id, confirm: true });
+                                await runOperatorAction('outbox.retry', { id, confirm: true, runtimeBindingId });
                                 message.success('Outbox message queued for retry.');
                                 outbox.reload();
                               } catch (error) {

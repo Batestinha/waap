@@ -12,7 +12,7 @@ export interface OperatorActionRunOptions<T = unknown> {
   onSuccess?: (result: T) => void;
 }
 
-export function useOperatorActionRunner(defaultOnSuccess?: () => void): {
+export function useOperatorActionRunner(defaultOnSuccess?: () => void, runtimeBindingId?: string | undefined): {
   result: unknown | null;
   setResult: (value: unknown | null) => void;
   runAction: <T = unknown>(options: OperatorActionRunOptions<T>) => Promise<T | null>;
@@ -23,7 +23,8 @@ export function useOperatorActionRunner(defaultOnSuccess?: () => void): {
   const runAction = useCallback(async <T = unknown,>(options: OperatorActionRunOptions<T>): Promise<T | null> => {
     const execute = async (): Promise<T | null> => {
       try {
-        const body = options.confirm ? { ...(options.body ?? {}), confirm: true } : options.body;
+        const baseBody = runtimeBindingId ? { ...(options.body ?? {}), runtimeBindingId } : options.body;
+        const body = options.confirm ? { ...(baseBody ?? {}), confirm: true } : baseBody;
         const payload = await runOperatorAction<T>(options.actionId, body ?? {});
         setResult(payload);
         message.success(options.successMessage ?? 'Action completed.');
@@ -53,7 +54,7 @@ export function useOperatorActionRunner(defaultOnSuccess?: () => void): {
         onCancel: () => resolve(null)
       });
     });
-  }, [defaultOnSuccess, message, modal]);
+  }, [defaultOnSuccess, message, modal, runtimeBindingId]);
 
   return { result, setResult, runAction };
 }

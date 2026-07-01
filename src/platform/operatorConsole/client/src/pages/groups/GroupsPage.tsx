@@ -3,8 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, App, Badge, Button, Card, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { GitBranch, Plus, RefreshCw, Settings, ShieldAlert, Trash2, UserMinus, UserPlus } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { usePageData } from '../../app/hooks';
-import { api, errorMessage } from '../../api/client';
+import { useOptionalPageData } from '../../app/hooks';
+import { api, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceView } from '../../components/ResourceView';
 import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
@@ -90,11 +90,8 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
   const [createGroupOpen, setCreateGroupOpen] = useState<{ open: boolean; parentCommunityChatId?: string | undefined }>({ open: false });
   const [createCommunityOpen, setCreateCommunityOpen] = useState(false);
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
-  const query = new URLSearchParams();
-  if (runtimeBindingId) query.set('runtimeBindingId', runtimeBindingId);
-  const queryString = query.toString();
-  const tree = usePageData<GroupTreeState>(`/api/v1/groups/tree${queryString ? `?${queryString}` : ''}`, props.refreshKey, props.onAuthLost);
-  const scopes = usePageData<ScopeTreeState>('/api/v1/scopes/tree', props.refreshKey, props.onAuthLost);
+  const tree = useOptionalPageData<GroupTreeState>(runtimeBindingId ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const scopes = useOptionalPageData<ScopeTreeState>(runtimeBindingId ? withQueryParams('/api/v1/scopes/tree', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const scopeChoices = useMemo(() => flattenScopeOptions(scopes.data?.roots ?? []), [scopes.data?.roots]);
 
   useEffect(() => {

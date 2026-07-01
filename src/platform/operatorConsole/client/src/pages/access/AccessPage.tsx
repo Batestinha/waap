@@ -3,22 +3,27 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Checkbox, Empty, Form, Input, Select, Space, Spin, Table, Tabs, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { usePageData } from '../../app/hooks';
+import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
-import { ApiError, errorMessage, runOperatorAction } from '../../api/client';
+import { ApiError, errorMessage, runOperatorAction, withQueryParams } from '../../api/client';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
 
 export function AccessPage(props: RoutedPageProps): ReactElement {
-  const permissions = usePageData<Record<string, unknown>>(props.page.apiPath, props.refreshKey, props.onAuthLost);
-  const workflow = useAccessWorkflowData(props.refreshKey, props.onAuthLost);
+  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
+  const permissions = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams(props.page.apiPath, { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const workflow = useAccessWorkflowData(props.refreshKey, props.onAuthLost, runtimeBindingId);
   const rerender = useCallback(() => {
     permissions.reload();
     workflow.reload();
   }, [permissions, workflow]);
-  const actions = useOperatorActionRunner(rerender);
+  const actions = useOperatorActionRunner(rerender, runtimeBindingId);
+
+  if (!runtimeBindingId) {
+    return <Alert type="info" showIcon message="Select a bot in the header to manage access and permissions." />;
+  }
 
   return (
     <>
@@ -71,7 +76,7 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
   );
 }
 
-function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void): {
+function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void, runtimeBindingId: string | undefined): {
   inventory: JsonRecord;
   subowners: unknown[];
   subownerAudit: unknown[];
@@ -88,13 +93,21 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void): {
   const reload = useCallback(() => setLocalRefresh((value) => value + 1), []);
 
   useEffect(() => {
+    if (!runtimeBindingId) {
+      setInventory({});
+      setSubowners([]);
+      setSubownerAudit([]);
+      setLoading(false);
+      setError('');
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError('');
     void Promise.all([
-      runOperatorAction<unknown[]>('subowner.list'),
-      runOperatorAction<unknown[]>('subowner.audit', { limit: 20 }),
-      runOperatorAction<JsonRecord>('account.list')
+      runOperatorAction<unknown[]>('subowner.list', { runtimeBindingId }),
+      runOperatorAction<unknown[]>('subowner.audit', { limit: 20, runtimeBindingId }),
+      runOperatorAction<JsonRecord>('account.list', { runtimeBindingId })
     ])
       .then(([nextSubowners, nextAudit, nextInventory]) => {
         if (cancelled) return;
@@ -116,7 +129,7 @@ function useAccessWorkflowData(refreshKey: number, onAuthLost: () => void): {
     return () => {
       cancelled = true;
     };
-  }, [refreshKey, localRefresh, onAuthLost]);
+  }, [refreshKey, localRefresh, onAuthLost, runtimeBindingId]);
 
   return { inventory, subowners, subownerAudit, loading, error, reload };
 }

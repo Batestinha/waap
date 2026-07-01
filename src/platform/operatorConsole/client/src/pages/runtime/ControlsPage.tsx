@@ -1,26 +1,37 @@
 import type { ReactElement } from 'react';
-import { App, Card, Space } from 'antd';
+import { Alert, App, Card, Space } from 'antd';
 import type { RoutedPageProps } from '../../app/routes';
-import { usePageData } from '../../app/hooks';
+import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { SchemaForm } from '../../components/SchemaForm';
 import type { ControlValueResponse, OperatorConsoleControlFilter } from '../../types';
+import { withQueryParams } from '../../api/client';
 
 export function ControlsPage(props: RoutedPageProps): ReactElement {
   const { message } = App.useApp();
-  const state = usePageData<{ controls: ControlValueResponse[] }>('/api/v1/operator-console/controls', props.refreshKey, props.onAuthLost);
+  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
+  const requiresRuntime = props.page.runtimeContext === 'single-required';
+  const controlsPath = requiresRuntime && !runtimeBindingId
+    ? null
+    : withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId });
+  const state = useOptionalPageData<{ controls: ControlValueResponse[] }>(controlsPath, props.refreshKey, props.onAuthLost);
   return (
     <Space direction="vertical" size="large" className="full-width">
       <Card title={props.page.title}>
-        <AsyncBoundary state={state}>
-          {(data) => (
-            <SchemaForm
-              controls={data.controls.filter((control) => controlMatchesFilter(control, props.page.controlFilter))}
-              onChanged={state.reload}
-              onMessage={(type, content) => void message[type](content)}
-            />
-          )}
-        </AsyncBoundary>
+        {requiresRuntime && !runtimeBindingId ? (
+          <Alert type="info" showIcon message="Select a bot in the header to edit these settings." />
+        ) : (
+          <AsyncBoundary state={state}>
+            {(data) => (
+              <SchemaForm
+                controls={data.controls.filter((control) => controlMatchesFilter(control, props.page.controlFilter))}
+                {...(runtimeBindingId ? { runtimeBindingId } : {})}
+                onChanged={state.reload}
+                onMessage={(type, content) => void message[type](content)}
+              />
+            )}
+          </AsyncBoundary>
+        )}
       </Card>
     </Space>
   );

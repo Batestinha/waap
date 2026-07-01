@@ -1,18 +1,23 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Button, Card, Checkbox, Form, Input, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Form, Input, Select, Space, Typography } from 'antd';
 import type { RoutedPageProps } from '../../app/routes';
-import { usePageData } from '../../app/hooks';
+import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
+import { withQueryParams } from '../../api/client';
 
 export function LanguagePage(props: RoutedPageProps): ReactElement {
-  const panel = usePageData<JsonRecord>('/api/v1/language-packs/control-panel', props.refreshKey, props.onAuthLost);
-  const actions = useOperatorActionRunner(panel.reload);
+  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
+  const panel = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/language-packs/control-panel', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const actions = useOperatorActionRunner(panel.reload, runtimeBindingId);
+  if (!runtimeBindingId) {
+    return <Alert type="info" showIcon message="Select a bot in the header to manage language packs and preferences." />;
+  }
   return (
     <>
       <AsyncBoundary state={panel}>

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { App, Button, Card, Checkbox, Form, Input, InputNumber, Select, Space, Tree, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Form, Input, InputNumber, Select, Space, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import { Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -12,19 +12,20 @@ import { ResourceList } from '../../components/ResourceList';
 import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
-import { api, errorMessage } from '../../api/client';
+import { api, errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse } from '../../types';
 
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
-  const scopes = usePageData<unknown[]>('/api/v1/scopes', props.refreshKey, props.onAuthLost);
-  const tree = usePageData<Record<string, unknown>>('/api/v1/scopes/tree', props.refreshKey, props.onAuthLost);
-  const pluginStore = usePageData<JsonRecord>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
-  const language = usePageData<JsonRecord>('/api/v1/language-packs/control-panel', props.refreshKey, props.onAuthLost);
-  const archivePolicy = usePageData<JsonRecord>('/api/v1/chat/archive-policy', props.refreshKey, props.onAuthLost);
-  const permissions = usePageData<JsonRecord>('/api/v1/permissions', props.refreshKey, props.onAuthLost);
+  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
+  const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const tree = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams('/api/v1/scopes/tree', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const pluginStore = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/plugin-store', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const language = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/language-packs/control-panel', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const archivePolicy = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/chat/archive-policy', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const permissions = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/permissions', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const [selected, setSelected] = useState<unknown | null>(null);
   const reloadAll = () => {
     scopes.reload();
@@ -34,10 +35,18 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
     archivePolicy.reload();
     permissions.reload();
   };
-  const actions = useOperatorActionRunner(reloadAll);
+  const actions = useOperatorActionRunner(reloadAll, runtimeBindingId);
   const scopeRows = asArray(scopes.data).map(asRecord);
   const selectedScope = selected ? asRecord(selected) : scopeRows[0] ?? {};
   const roles = roleNames(permissions.data ?? {});
+
+  useEffect(() => {
+    setSelected(null);
+  }, [runtimeBindingId]);
+
+  if (!runtimeBindingId) {
+    return <Alert type="info" showIcon message="Select a bot in the header to manage scopes, plugin scope config, language, archive policy, and roles." />;
+  }
 
   return (
     <>
@@ -80,6 +89,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                   roles={roles}
                   runAction={actions.runAction}
                   refreshKey={props.refreshKey}
+                  runtimeBindingId={runtimeBindingId}
                   onAuthLost={props.onAuthLost}
                   onChanged={reloadAll}
                 />
@@ -146,6 +156,7 @@ function ScopeDetail(props: {
   roles: string[];
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
   refreshKey: number;
+  runtimeBindingId: string;
   onAuthLost: () => void;
   onChanged: () => void;
 }): ReactElement {
@@ -159,15 +170,15 @@ function ScopeDetail(props: {
           <Typography.Text type="secondary">{asArray(props.scope.pluginInstances).length} plugin instances</Typography.Text>
         </Space>
       </Card>
-      <ScopePluginPanel scope={props.scope} pluginStore={props.pluginStore} runAction={props.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />
+      <ScopePluginPanel scope={props.scope} pluginStore={props.pluginStore} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />
       <ScopeRolesPanel scope={props.scope} roles={props.roles} runAction={props.runAction} />
       <ScopeLanguagePanel scope={props.scope} languageData={props.languageData} runAction={props.runAction} />
-      <ScopeArchivePanel scope={props.scope} policy={props.archivePolicy} onChanged={props.onChanged} />
+      <ScopeArchivePanel scope={props.scope} policy={props.archivePolicy} runtimeBindingId={props.runtimeBindingId} onChanged={props.onChanged} />
     </Space>
   );
 }
 
-function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; refreshKey: number; runtimeBindingId: string; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   const scopeId = stringValue(props.scope.id);
@@ -185,7 +196,7 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
                   <Button disabled={enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.enable', body: { pluginId, scopeId }, successMessage: 'Plugin enabled for scope.' })}>Enable</Button>
                   <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
                 </Space>
-                {instance ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
+                {instance ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} runtimeBindingId={props.runtimeBindingId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
                 <ResourceList rows={pluginQuotaRows(props.scope, pluginId)} preferredColumns={['provider', 'periodKind', 'periodKey', 'identity', 'requestCount', 'count']} />
               </Space>
             </Card>
@@ -197,10 +208,10 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
   );
 }
 
-function PluginConfigEditor(props: { pluginId: string; scopeId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const { message } = App.useApp();
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(
-    props.scopeId ? `/api/v1/operator-console/controls?scopeId=${encodeURIComponent(props.scopeId)}` : null,
+    props.scopeId ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId }) : null,
     props.refreshKey,
     props.onAuthLost
   );
@@ -214,6 +225,7 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; refreshK
         return (
           <SchemaForm
             controls={pluginControls}
+            runtimeBindingId={props.runtimeBindingId}
             scopeId={props.scopeId}
             onChanged={() => {
               controls.reload();
@@ -316,7 +328,7 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
   );
 }
 
-function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; onChanged: () => void }): ReactElement {
+function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runtimeBindingId: string; onChanged: () => void }): ReactElement {
   const { message, modal } = App.useApp();
   const scopeId = stringValue(props.scope.id);
   const automatic = props.policy.archiveAllManagedGroups !== false;
@@ -325,7 +337,7 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; onCha
   const scopePolicy = asRecord(asRecord(props.policy.scopePolicies)[scopeId]);
   const save = async (nextPolicy: JsonRecord) => {
     try {
-      await api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: nextPolicy });
+      await api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: { ...nextPolicy, runtimeBindingId: props.runtimeBindingId } });
       message.success('Archive policy saved.');
       props.onChanged();
     } catch (error) {

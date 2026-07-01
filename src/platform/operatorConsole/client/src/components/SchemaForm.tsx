@@ -7,6 +7,7 @@ import { api, errorMessage } from '../api/client';
 
 export function SchemaForm(props: {
   controls: ControlValueResponse[];
+  runtimeBindingId?: string;
   scopeId?: string;
   onChanged: () => void;
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
@@ -38,6 +39,7 @@ export function SchemaForm(props: {
                 control={control}
                 onChanged={props.onChanged}
                 onMessage={props.onMessage}
+                {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
                 {...(props.scopeId ? { scopeId: props.scopeId } : {})}
               />
             ))}
@@ -50,6 +52,7 @@ export function SchemaForm(props: {
 
 function ControlField(props: {
   control: ControlValueResponse;
+  runtimeBindingId?: string;
   scopeId?: string;
   onChanged: () => void;
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
@@ -79,6 +82,7 @@ function ControlField(props: {
         method: 'PATCH',
         bodyJson: {
           value: parseControlValue(value, descriptor.schema),
+          ...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {}),
           ...(props.scopeId ? { scopeId: props.scopeId } : {})
         }
       });

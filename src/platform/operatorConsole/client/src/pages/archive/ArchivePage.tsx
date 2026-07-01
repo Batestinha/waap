@@ -1,22 +1,31 @@
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
-import { App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tabs, Typography } from 'antd';
+import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tabs, Typography } from 'antd';
 import { Download, Eye, FileJson, FileText } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { usePageData } from '../../app/hooks';
+import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { ResourceView } from '../../components/ResourceView';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import type { ChatArchiveState } from '../../types';
-import { api, errorMessage } from '../../api/client';
+import { api, errorMessage, withQueryParams } from '../../api/client';
 
 export function ArchivePage(props: RoutedPageProps): ReactElement {
   const [filters, setFilters] = useState({ query: '', chatId: '', authorWid: '', since: '', until: '', limit: '50' });
-  const query = useMemo(() => new URLSearchParams(Object.entries(filters).filter(([, value]) => value.trim())), [filters]);
-  const archive = usePageData<ChatArchiveState>(`/api/v1/chat/archive?${query.toString()}`, props.refreshKey, props.onAuthLost);
+  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
+  const query = useMemo(() => {
+    const entries = Object.entries({ ...filters, runtimeBindingId })
+      .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== '');
+    return new URLSearchParams(entries);
+  }, [filters, runtimeBindingId]);
+  const archive = useOptionalPageData<ChatArchiveState>(runtimeBindingId ? `/api/v1/chat/archive?${query.toString()}` : null, props.refreshKey, props.onAuthLost);
   const [selectedMessage, setSelectedMessage] = useState<unknown | null>(null);
+
+  if (!runtimeBindingId) {
+    return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
+  }
 
   return (
     <AsyncBoundary state={archive}>
@@ -35,7 +44,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                       <ArchiveSummary data={data} />
                       <ArchiveSearchCard chats={chats} filters={filters} setFilters={setFilters} onSearch={archive.reload} />
                       <Card title="Archived Chats">
-                        <ArchiveChatGroups chats={chats} filters={filters} onSelectChat={(chatId) => setFilters((current) => ({ ...current, chatId }))} />
+                      <ArchiveChatGroups chats={chats} filters={filters} runtimeBindingId={runtimeBindingId} onSelectChat={(chatId) => setFilters((current) => ({ ...current, chatId }))} />
                       </Card>
                       <Card title="Transcript Results">
                         <ResourceList rows={results} onInspect={setSelectedMessage} />
@@ -49,13 +58,13 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                 {
                   key: 'policy',
                   label: 'Retention & Capture Policy',
-                  children: <ArchivePolicy policy={data.policy} onChanged={archive.reload} />
+                  children: <ArchivePolicy policy={data.policy} runtimeBindingId={runtimeBindingId} onChanged={archive.reload} />
                 }
               ]}
             />
             <Drawer title="Message Detail" open={selectedMessage !== null} onClose={() => setSelectedMessage(null)} width={720}>
               <Space direction="vertical" size="large" className="full-width">
-                <MessageMediaLinks message={selectedMessage} />
+                <MessageMediaLinks message={selectedMessage} runtimeBindingId={runtimeBindingId} />
                 <ResourceView value={selectedMessage} />
               </Space>
             </Drawer>
@@ -122,7 +131,7 @@ type ArchiveFilters = {
   limit: string;
 };
 
-function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filters: ArchiveFilters; onSelectChat: (chatId: string) => void }): ReactElement {
+function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filters: ArchiveFilters; runtimeBindingId: string; onSelectChat: (chatId: string) => void }): ReactElement {
   const groups = new Map<string, Array<Record<string, unknown>>>();
   for (const chat of props.chats) {
     const community = stringValue(chat.communityDisplayName ?? chat.communityName ?? chat.communityChatId ?? chat.communityId, 'Ungrouped');
@@ -144,7 +153,7 @@ function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filte
               return (
                 <Space size={4}>
                   <Button size="small" type="text" onClick={() => props.onSelectChat(chatId)}>Search</Button>
-                  <ArchiveExportButtons chatId={chatId} filters={props.filters} />
+                  <ArchiveExportButtons chatId={chatId} filters={props.filters} runtimeBindingId={props.runtimeBindingId} />
                 </Space>
               );
             }}
@@ -155,9 +164,10 @@ function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filte
   );
 }
 
-function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters }): ReactElement {
+function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters; runtimeBindingId: string }): ReactElement {
   const exportUrl = (format: string, disposition = 'attachment') => {
     const params = new URLSearchParams({ chatId: props.chatId, format });
+    params.set('runtimeBindingId', props.runtimeBindingId);
     params.set('disposition', disposition);
     if (props.filters.since) params.set('since', props.filters.since);
     if (props.filters.until) params.set('until', props.filters.until);
@@ -173,7 +183,7 @@ function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters }
   );
 }
 
-function ArchivePolicy(props: { policy: unknown; onChanged: () => void }): ReactElement {
+function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onChanged: () => void }): ReactElement {
   const { message } = App.useApp();
   const record = asRecord(props.policy);
   return (
@@ -194,7 +204,8 @@ function ArchivePolicy(props: { policy: unknown; onChanged: () => void }): React
                 archiveAllManagedGroups: values.archiveAllManagedGroups,
                 communityMemberAccess: values.communityMemberAccess,
                 retentionDays: values.retentionDays ? Number(values.retentionDays) : null,
-                scopeIds: Array.isArray(values.scopeIds) ? values.scopeIds : []
+                scopeIds: Array.isArray(values.scopeIds) ? values.scopeIds : [],
+                runtimeBindingId: props.runtimeBindingId
               }
             });
             props.onChanged();
@@ -212,7 +223,7 @@ function ArchivePolicy(props: { policy: unknown; onChanged: () => void }): React
   );
 }
 
-function MessageMediaLinks(props: { message: unknown | null }): ReactElement | null {
+function MessageMediaLinks(props: { message: unknown | null; runtimeBindingId: string }): ReactElement | null {
   const record = asRecord(props.message);
   const mediaRows = [
     ...asArray(record.media),
@@ -228,7 +239,7 @@ function MessageMediaLinks(props: { message: unknown | null }): ReactElement | n
           return (
             <Space key={mediaId || index} wrap>
               <Typography.Text>{stringValue(media.filename ?? media.name ?? mediaId, 'media')}</Typography.Text>
-              <Button disabled={!mediaId} href={`/api/v1/chat/archive/media/${encodeURIComponent(mediaId)}/download`} icon={<Download size={15} />}>Download</Button>
+              <Button disabled={!mediaId} href={withQueryParams(`/api/v1/chat/archive/media/${encodeURIComponent(mediaId)}/download`, { runtimeBindingId: props.runtimeBindingId })} icon={<Download size={15} />}>Download</Button>
             </Space>
           );
         })}

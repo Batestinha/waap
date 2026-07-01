@@ -3,19 +3,25 @@ import { useMemo, useState } from 'react';
 import { Alert, App, Button, Card, Form, Select, Space, Tabs } from 'antd';
 import { Play } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { usePageData } from '../../app/hooks';
+import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceTable } from '../../components/ResourceTable';
 import { ResourceView } from '../../components/ResourceView';
 import { SchemaValueInput } from '../../components/SchemaForm';
 import type { ActionDescriptor, CatalogResponse } from '../../types';
-import { errorMessage, runOperatorAction } from '../../api/client';
+import { errorMessage, runOperatorAction, withQueryParams } from '../../api/client';
 
 export function DeveloperToolsPage(props: RoutedPageProps & { mode: 'catalog' | 'commands' | 'actions' }): ReactElement {
+  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
+  const requiresRuntime = props.page.runtimeContext === 'single-required';
   const catalog = usePageData<CatalogResponse>('/api/v1/operator-console/catalog', props.refreshKey, props.onAuthLost);
-  const commands = usePageData<unknown[]>('/api/v1/commands', props.refreshKey, props.onAuthLost);
+  const commands = useOptionalPageData<unknown[]>(requiresRuntime && !runtimeBindingId ? null : withQueryParams('/api/v1/commands', { runtimeBindingId }), props.refreshKey, props.onAuthLost);
   const actions = useMemo(() => props.manifest.modules.flatMap((module) => module.actions ?? []), [props.manifest]);
   const activeKey = props.mode === 'commands' ? 'commands' : props.mode === 'actions' ? 'actions' : 'catalog';
+
+  if (requiresRuntime && !runtimeBindingId) {
+    return <Alert type="info" showIcon message="Select a bot in the header to inspect command parity." />;
+  }
 
   return (
     <Tabs
@@ -51,7 +57,7 @@ export function DeveloperToolsPage(props: RoutedPageProps & { mode: 'catalog' | 
           label: 'Action Runner',
           children: (
             <AsyncBoundary state={catalog}>
-              {(data) => <ActionRunner actions={data.actions.filter((action) => actions.some((manifestAction) => manifestAction.id === action.id))} />}
+              {(data) => <ActionRunner actions={data.actions.filter((action) => actions.some((manifestAction) => manifestAction.id === action.id))} runtimeBindingId={requiresRuntime ? runtimeBindingId : undefined} />}
             </AsyncBoundary>
           )
         }
@@ -60,7 +66,7 @@ export function DeveloperToolsPage(props: RoutedPageProps & { mode: 'catalog' | 
   );
 }
 
-function ActionRunner(props: { actions: ActionDescriptor[] }): ReactElement {
+function ActionRunner(props: { actions: ActionDescriptor[]; runtimeBindingId?: string | undefined }): ReactElement {
   const { message } = App.useApp();
   const runnable = props.actions.filter((action) => !action.runtimeBridgeRequired);
   const [actionId, setActionId] = useState(runnable[0]?.id ?? '');
@@ -82,7 +88,7 @@ function ActionRunner(props: { actions: ActionDescriptor[] }): ReactElement {
               return;
             }
             try {
-              const payload = await runOperatorAction(selected.id, body);
+              const payload = await runOperatorAction(selected.id, props.runtimeBindingId ? { ...body, runtimeBindingId: props.runtimeBindingId } : body);
               setResult(payload);
               message.success(`${selected.label} completed.`);
             } catch (error) {
