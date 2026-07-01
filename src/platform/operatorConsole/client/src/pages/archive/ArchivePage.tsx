@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tag, Tabs, Typography } from 'antd';
-import { Download, Eye, FileJson, FileText, History, RefreshCw } from 'lucide-react';
+import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
+import { Download, Eye, FileJson, FileText, History, RefreshCw, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -118,6 +118,7 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                         chats={chats}
                         filters={appliedFilters}
                         runtimeBindingId={runtimeBindingId}
+                        onDeleted={archive.reload}
                         onSelectChat={(chatId) => {
                           const nextFilters = { ...draftFilters, chatId };
                           setDraftFilters(nextFilters);
@@ -524,7 +525,7 @@ function asArchiveReplayResult(value: unknown): ArchiveReplayResult | null {
   };
 }
 
-function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filters: ArchiveFilters; runtimeBindingId: string; onSelectChat: (chatId: string) => void }): ReactElement {
+function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filters: ArchiveFilters; runtimeBindingId: string; onDeleted: () => void; onSelectChat: (chatId: string) => void }): ReactElement {
   const groups = new Map<string, Array<Record<string, unknown>>>();
   for (const chat of props.chats) {
     const community = stringValue(chat.communityDisplayName ?? chat.communityName ?? chat.communityChatId ?? chat.communityId, 'Ungrouped');
@@ -545,6 +546,7 @@ function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filte
                 chat={chat}
                 filters={props.filters}
                 runtimeBindingId={props.runtimeBindingId}
+                onDeleted={props.onDeleted}
                 onSelectChat={props.onSelectChat}
               />
             ))}
@@ -555,17 +557,42 @@ function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filte
   );
 }
 
-function ArchiveChatCard(props: { chat: Record<string, unknown>; filters: ArchiveFilters; runtimeBindingId: string; onSelectChat: (chatId: string) => void }): ReactElement {
+function ArchiveChatCard(props: { chat: Record<string, unknown>; filters: ArchiveFilters; runtimeBindingId: string; onDeleted: () => void; onSelectChat: (chatId: string) => void }): ReactElement {
+  const { message, modal } = App.useApp();
+  const [deleting, setDeleting] = useState(false);
   const chatId = stringValue(props.chat.chatId);
   const displayName = stringValue(
+    props.chat.chatDisplayName ??
     props.chat.groupDisplayName ??
     props.chat.displayName ??
     props.chat.name ??
-    props.chat.chatDisplayName ??
     props.chat.title,
     chatId || 'Archived chat'
   );
   const fields = archiveChatFields(props.chat);
+  const deleteArchive = (): void => {
+    modal.confirm({
+      title: 'Delete archived chat',
+      content: `Delete archived messages and media for ${displayName}? This does not delete the WhatsApp group.`,
+      okText: 'Delete archive',
+      okType: 'danger',
+      async onOk() {
+        setDeleting(true);
+        try {
+          await api(withQueryParams('/api/v1/chat/archive', {
+            runtimeBindingId: props.runtimeBindingId,
+            chatId
+          }), { method: 'DELETE' });
+          message.success('Archived chat deleted.');
+          props.onDeleted();
+        } catch (error) {
+          message.error(errorMessage(error));
+        } finally {
+          setDeleting(false);
+        }
+      }
+    });
+  };
   return (
     <article className="archive-chat-card">
       <div className="archive-chat-card-heading">
@@ -577,6 +604,18 @@ function ArchiveChatCard(props: { chat: Record<string, unknown>; filters: Archiv
         <Space size={4} wrap>
           <Button size="small" type="text" onClick={() => props.onSelectChat(chatId)}>Search</Button>
           <ArchiveExportButtons chatId={chatId} filters={props.filters} runtimeBindingId={props.runtimeBindingId} />
+          <Tooltip title="Delete archived chat">
+            <Button
+              aria-label="Delete archived chat"
+              danger
+              disabled={!chatId}
+              icon={<Trash2 size={15} />}
+              loading={deleting}
+              size="small"
+              type="text"
+              onClick={deleteArchive}
+            />
+          </Tooltip>
         </Space>
       </div>
       <dl className="archive-chat-fields">

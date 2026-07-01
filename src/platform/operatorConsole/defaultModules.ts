@@ -288,6 +288,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       server.get('/api/v1/language-packs/sources', async (request) => deps.operations.languagePackSources(request.query ?? {}));
       server.get('/api/v1/language-packs', async (request) => deps.operations.languagePacks(request.query ?? {}));
       server.get('/api/v1/chat/archive', async (request) => deps.operations.chatArchiveBrowse(request.query as Record<string, unknown>));
+      server.delete('/api/v1/chat/archive', async (request) => deps.operations.deleteChatArchive(request.query as Record<string, unknown>));
       server.get('/api/v1/chat/archive-export', async (request, reply) => {
         const document = await deps.operations.chatArchiveExport(request.query as Record<string, string | undefined>);
         reply.header('Content-Disposition', `${document.disposition}; filename="${document.filename}"`);

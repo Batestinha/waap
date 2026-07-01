@@ -1,6 +1,6 @@
 import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { ChatArchiveService } from '../src/platform/chatArchive';
+import { ChatArchiveService, type ChatArchiveMediaStore } from '../src/platform/chatArchive';
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 describe('ChatArchiveService', () => {
@@ -85,6 +85,30 @@ describe('ChatArchiveService', () => {
     await expect(service.archiveMessageIfEligible(message({ body: 'hello automatic archive' })))
       .resolves.toMatchObject({ archived: true, groupId: 'group-1', scopeIds: [] });
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it('remembers managed group display names when archiving', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          displayName: 'Launch Group',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: []
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello automatic archive' })))
+      .resolves.toMatchObject({ archived: true, groupId: 'group-1' });
+    expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ displayName: 'Launch Group' }),
+      update: expect.objectContaining({ displayName: 'Launch Group' })
+    }));
   });
 
   it('requires enrolled managed groups and scopes as invariants', async () => {
@@ -530,6 +554,102 @@ describe('ChatArchiveService', () => {
         ])
       })
     }));
+  });
+
+  it('lists retired archived chats with the remembered display name', async () => {
+    const firstMessageAt = new Date('2026-06-12T09:00:00.000Z');
+    const lastMessageAt = new Date('2026-06-12T10:00:00.000Z');
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: {
+        groupBy: vi.fn(async () => [
+          {
+            chatId: 'left-group@g.us',
+            _count: { _all: 3 },
+            _min: { timestamp: firstMessageAt },
+            _max: { timestamp: lastMessageAt }
+          }
+        ])
+      },
+      waChat: {
+        findMany: vi.fn(async () => [
+          {
+            chatId: 'left-group@g.us',
+            displayName: 'Launch Group',
+            context: 'GROUP',
+            groupId: 'group-1',
+            group: {
+              displayName: 'left-group@g.us',
+              enrollmentStatus: EnrollmentStatus.LEFT,
+              communityMetadata: null
+            }
+          }
+        ])
+      }
+    } as never);
+
+    await expect(service.listChats()).resolves.toEqual([
+      {
+        chatId: 'left-group@g.us',
+        chatDisplayName: 'Launch Group',
+        groupDisplayName: 'Launch Group',
+        context: 'group',
+        groupId: 'group-1',
+        enrollmentStatus: EnrollmentStatus.LEFT,
+        communityChatId: null,
+        communityDisplayName: null,
+        archivedMessageCount: 3,
+        firstMessageAt,
+        lastMessageAt,
+        retired: true
+      }
+    ]);
+  });
+
+  it('deletes archived chat rows and stored media for one chat', async () => {
+    const deleteMedia = vi.fn(async () => undefined);
+    const mediaStore: ChatArchiveMediaStore = {
+      write: vi.fn(async () => 'unused'),
+      read: vi.fn(async () => null),
+      delete: deleteMedia
+    };
+    const tx = {
+      waMessage: {
+        deleteMany: vi.fn(async () => ({ count: 2 }))
+      },
+      waChat: {
+        deleteMany: vi.fn(async () => ({ count: 1 }))
+      }
+    };
+    const service = new ChatArchiveService({
+      waMessageMedia: {
+        findMany: vi.fn(async () => [
+          { id: 'media-1', storageKey: 'test-bot/media-1.bin' },
+          { id: 'media-2', storageKey: 'test-bot/media-2.bin' }
+        ])
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot', mediaStore });
+
+    await expect(service.deleteChat('group@g.us')).resolves.toEqual({
+      chatId: 'group@g.us',
+      deletedMessages: 2,
+      deletedMedia: 2,
+      deletedChat: true
+    });
+    expect(tx.waMessage.deleteMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: 'group@g.us'
+      }
+    });
+    expect(tx.waChat.deleteMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: 'group@g.us'
+      }
+    });
+    expect(deleteMedia).toHaveBeenCalledWith('test-bot/media-1.bin');
+    expect(deleteMedia).toHaveBeenCalledWith('test-bot/media-2.bin');
   });
 
   it('redacts and prunes searchable documents without deleting the metadata ledger', async () => {

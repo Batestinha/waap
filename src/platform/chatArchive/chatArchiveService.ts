@@ -157,6 +157,13 @@ export interface ChatArchiveRedactResult {
   waMsgId: string;
 }
 
+export interface ChatArchiveDeleteResult {
+  chatId: string;
+  deletedMessages: number;
+  deletedMedia: number;
+  deletedChat: boolean;
+}
+
 export interface ChatArchiveReplayOptions {
   since?: Date | undefined;
   until?: Date | undefined;
@@ -245,6 +252,7 @@ export class ChatArchiveService {
     const result = await this.archiveMessage(message, {
       ...options,
       groupId: groupContext?.groupId,
+      chatDisplayName: options.chatDisplayName ?? groupContext?.displayName,
       retentionDays: policy.retentionDays
     });
     return result.archived
@@ -591,12 +599,13 @@ export class ChatArchiveService {
     return chats.map((chat) => {
       const count = counts.get(chat.chatId);
       const communityChatId = chat.group?.communityMetadata?.linkedParentChatId ?? null;
+      const chatDisplayName = archiveChatDisplayName(chat.displayName, chat.chatId)
+        ?? archiveChatDisplayName(chat.group?.displayName, chat.chatId);
       return {
         chatId: chat.chatId,
-        chatDisplayName: chat.displayName,
+        ...(chatDisplayName ? { chatDisplayName, groupDisplayName: chatDisplayName } : {}),
         context: (chat.context === PrismaChatContext.GROUP ? 'group' : 'private') as ChatContext,
         groupId: chat.groupId,
-        groupDisplayName: chat.group?.displayName ?? null,
         enrollmentStatus: chat.group?.enrollmentStatus ?? null,
         communityChatId,
         communityDisplayName: communityChatId ? communitiesByChatId.get(communityChatId) ?? null : null,
@@ -667,6 +676,47 @@ export class ChatArchiveService {
     await Promise.all(storageKeys.map((key) => this.mediaStore.delete(key)));
 
     return { redacted: true, waMsgId };
+  }
+
+  async deleteChat(chatId: string): Promise<ChatArchiveDeleteResult> {
+    const media = await this.db.waMessageMedia.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        message: {
+          chatId
+        }
+      },
+      select: {
+        id: true,
+        storageKey: true
+      }
+    });
+    const storageKeys = uniqueStrings(media.flatMap((row) => row.storageKey ? [row.storageKey] : []));
+    const deleted = await this.db.$transaction(async (tx) => {
+      const messages = await tx.waMessage.deleteMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId
+        }
+      });
+      const chat = await tx.waChat.deleteMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId
+        }
+      });
+      return {
+        messages: messages.count,
+        chat: chat.count
+      };
+    });
+    await Promise.all(storageKeys.map((key) => this.mediaStore.delete(key)));
+    return {
+      chatId,
+      deletedMessages: deleted.messages,
+      deletedMedia: media.length,
+      deletedChat: deleted.chat > 0
+    };
   }
 
   async pruneExpired(now: Date = new Date(), limit: number = 1000): Promise<number> {
@@ -816,6 +866,7 @@ export class ChatArchiveService {
       select: {
         id: true,
         chatId: true,
+        displayName: true,
         enrollmentStatus: true,
         communityMetadata: {
           select: {
@@ -848,9 +899,11 @@ export class ChatArchiveService {
     }
     const directlyMatchedScopeIds = orderedIntersection(groupScopeIds, options.boundScopeIds);
     if (directlyMatchedScopeIds.length > 0) {
+      const displayName = archiveChatDisplayName(group.displayName, group.chatId);
       return {
         eligible: true,
         groupId: group.id,
+        ...(displayName ? { displayName } : {}),
         scopeIds: groupScopeIds,
         matchedScopeIds: directlyMatchedScopeIds
       };
@@ -859,18 +912,22 @@ export class ChatArchiveService {
     const matchedScopeIds = orderedIntersection(effectiveScopeIds, options.boundScopeIds);
     if (matchedScopeIds.length === 0) {
       if (options.archiveAllManagedGroups) {
+        const displayName = archiveChatDisplayName(group.displayName, group.chatId);
         return {
           eligible: true,
           groupId: group.id,
+          ...(displayName ? { displayName } : {}),
           scopeIds: effectiveScopeIds,
           matchedScopeIds: effectiveScopeIds
         };
       }
       return { eligible: false, reason: 'unbound-scope' };
     }
+    const displayName = archiveChatDisplayName(group.displayName, group.chatId);
     return {
       eligible: true,
       groupId: group.id,
+      ...(displayName ? { displayName } : {}),
       scopeIds: effectiveScopeIds,
       matchedScopeIds
     };
@@ -1122,6 +1179,7 @@ export class ChatArchiveService {
 interface EligibleGroupContext {
   eligible: true;
   groupId: string;
+  displayName?: string | undefined;
   scopeIds: string[];
   matchedScopeIds: string[];
 }
@@ -1164,6 +1222,7 @@ async function rememberChat(
     displayName?: string | undefined;
   }
 ): Promise<void> {
+  const displayName = archiveChatDisplayName(input.displayName, input.chatId);
   await tx.waChat.upsert({
     where: {
       runtimeBindingId_chatId: {
@@ -1178,15 +1237,23 @@ async function rememberChat(
       firstSeenAt: input.timestamp,
       lastMessageAt: input.timestamp,
       ...(input.groupId ? { groupId: input.groupId } : {}),
-      ...(input.displayName ? { displayName: input.displayName } : {})
+      ...(displayName ? { displayName } : {})
     },
     update: {
       context: input.context,
       lastMessageAt: input.timestamp,
       ...(input.groupId ? { groupId: input.groupId } : {}),
-      ...(input.displayName ? { displayName: input.displayName } : {})
+      ...(displayName ? { displayName } : {})
     }
   });
+}
+
+function archiveChatDisplayName(displayName: string | null | undefined, chatId: string): string | undefined {
+  const normalized = displayName?.trim();
+  if (!normalized || normalized === chatId || normalized.toLowerCase() === chatId.toLowerCase()) {
+    return undefined;
+  }
+  return normalized;
 }
 
 function searchPredicate(query: string, mode: ChatArchiveSearchMode): Prisma.WaMessageSearchDocumentWhereInput {
