@@ -667,6 +667,10 @@ describe('operator console', () => {
     expect(app).toContain('setData(null);');
     expect(app).not.toContain("path ?? '/api/v1/health'");
     expect(app).toContain('Runtime Bindings');
+    expect(app).toContain('Runtime Container');
+    expect(app).toContain('Start runtime container');
+    expect(app).toContain("/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/${action}");
+    expect(app).toContain("void requestRuntimeAction('start')");
     expect(app).toContain('Attached Sessions');
     expect(app).toContain('Available Sessions');
     expect(app).toContain('Save profile config');

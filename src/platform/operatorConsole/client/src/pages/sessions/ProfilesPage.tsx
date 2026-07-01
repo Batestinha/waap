@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { App, Alert, Button, Card, Descriptions, Drawer, Empty, Form, Input, InputNumber, Select, Space, Switch, Tabs, Tooltip, Typography } from 'antd';
-import { Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Play, Plus, RefreshCw, RotateCw, Square, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
@@ -549,7 +549,12 @@ function SessionWorkspace(props: {
               key: 'settings',
               label: 'Runtime Settings',
               children: selectedProfile
-                ? <ProfileSettingsForm profile={selectedProfile} onChanged={props.onChanged} />
+                ? (
+                    <Space direction="vertical" size="large" className="full-width">
+                      <SessionRuntimeControls profile={selectedProfile} onChanged={props.onChanged} />
+                      <ProfileSettingsForm profile={selectedProfile} onChanged={props.onChanged} />
+                    </Space>
+                  )
                 : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No profile selected" />
             },
             {
@@ -1106,6 +1111,42 @@ function ProfileSettingsForm(props: { profile: BotProfileState; onChanged: () =>
   );
 }
 
+function SessionRuntimeControls(props: { profile: BotProfileState; onChanged: () => void }): ReactElement {
+  const { message } = App.useApp();
+  const requestRuntimeAction = async (action: 'start' | 'stop' | 'restart') => {
+    try {
+      await api(`/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/${action}`, { method: 'POST' });
+      message.success(action === 'start' ? 'Runtime container start requested.' : action === 'stop' ? 'Runtime container stop requested.' : 'Runtime container restart requested.');
+      props.onChanged();
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+  };
+  return (
+    <Card title="Runtime Container" size="small">
+      <Space direction="vertical" size="middle" className="full-width">
+        <Descriptions bordered size="small" column={1}>
+          <Descriptions.Item label="Runtime binding">{props.profile.runtimeBindingDisplayName ?? props.profile.runtimeBindingId}</Descriptions.Item>
+          <Descriptions.Item label="Reusable profile">{props.profile.botProfileDisplayName ?? props.profile.botProfileId}</Descriptions.Item>
+          <Descriptions.Item label="Env file">{props.profile.envFile}</Descriptions.Item>
+          <Descriptions.Item label="Status"><StatusTag value={props.profile.bot.running ? 'running' : 'stopped'} /></Descriptions.Item>
+        </Descriptions>
+        <Space wrap>
+          <Button type="primary" icon={<Play size={15} />} disabled={props.profile.bot.running} onClick={() => void requestRuntimeAction('start')}>
+            Start runtime container
+          </Button>
+          <Button icon={<Square size={15} />} disabled={!props.profile.bot.running} onClick={() => void requestRuntimeAction('stop')}>
+            Stop
+          </Button>
+          <Button icon={<RotateCw size={15} />} disabled={!props.profile.bot.running} onClick={() => void requestRuntimeAction('restart')}>
+            Restart
+          </Button>
+        </Space>
+      </Space>
+    </Card>
+  );
+}
+
 function SharedProfileSettingsFields(): ReactElement {
   return (
     <>
@@ -1172,14 +1213,19 @@ function DangerZone(props: {
       okText: 'Forget session',
       okType: 'danger',
       async onOk() {
-        await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}`, {
+        const result = await api<{ deleted?: boolean; deletePending?: boolean }>(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}`, {
           method: 'DELETE',
           bodyJson: { confirm: true, stopRunningRuntime: runtimeRunning }
         });
         message.success(linked ? 'Session unlink and forget requested.' : 'Session forgotten.');
         props.onChanged();
-        if (!linked) {
+        if (result.deleted || !linked) {
           props.onClose();
+          return;
+        }
+        if (result.deletePending) {
+          window.setTimeout(props.onChanged, 1500);
+          window.setTimeout(props.onChanged, 5000);
         }
       }
     });

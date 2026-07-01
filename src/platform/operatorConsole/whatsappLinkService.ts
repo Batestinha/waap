@@ -373,6 +373,11 @@ export class OperatorConsoleWhatsAppLinkService {
         await this.appendLog(managed.sessionId, message.message);
         return;
       case 'error':
+        if (managed.forgetAfterUnlinked && isNoLinkedSessionAvailable(message.message)) {
+          await this.appendLog(managed.sessionId, `No linked WhatsApp auth was available during forget; deleting local session record.`);
+          await this.deleteSessionRecord(managed.sessionId);
+          return;
+        }
         await this.failSession(managed, message.message);
         return;
     }
@@ -570,6 +575,10 @@ function activeStates(): WhatsAppSessionState[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function isNoLinkedSessionAvailable(message: string): boolean {
+  return message.toLowerCase().includes('no linked whatsapp session was available to unlink');
 }
 
 function normalizeLogLine(message: string): string {
