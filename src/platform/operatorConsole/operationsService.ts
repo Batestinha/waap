@@ -321,18 +321,16 @@ const actionSchemas = {
 
 const groupTreeInputSchema = z.object({
   runtimeBindingId: z.string().trim().min(1).optional(),
-  envFile: z.string().trim().min(1).optional(),
   filter: z.string().trim().min(1).optional()
 }).strict();
 
 const groupRuntimeInputSchema = z.object({
-  envFile: z.string().trim().min(1).optional()
+  runtimeBindingId: z.string().trim().min(1)
 }).strict();
 
 const groupManagementTargetSchema = z.object({
   chatId: groupChatIdSchema,
-  runtimeBindingId: z.string().trim().min(1).optional(),
-  envFile: z.string().trim().min(1).optional()
+  runtimeBindingId: z.string().trim().min(1)
 }).strict();
 
 const groupEnrollmentMutationSchema = groupManagementTargetSchema.extend({
@@ -587,11 +585,12 @@ export class OperatorConsoleOperationsService {
     const parsed = groupTreeInputSchema.parse(input ?? {});
     const database = await this.databaseStatus();
     if (!database.ok) {
-      const selectedBinding = this.defaultGroupBindingOption();
-      const bindings = [selectedBinding];
-      return { ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings, selectedBinding, database };
+      return { ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings: [], selectedBinding: null, database };
     }
     const bindings = await this.groupBindingOptions();
+    if (!parsed.runtimeBindingId) {
+      return { ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings, selectedBinding: null, database };
+    }
     const selectedBinding = await this.resolveGroupBinding(parsed, bindings);
     const tree = await this.groupManagerForBinding(selectedBinding).communityTree(parsed.filter);
     return {
@@ -605,12 +604,12 @@ export class OperatorConsoleOperationsService {
   async groupLiveDetail(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
     try {
-      return await this.executeRuntimeBridgeAction('group.liveDetail', { chatId: parsed.chatId }, parsed.envFile);
+      return await this.executeRuntimeBridgeActionForBinding('group.liveDetail', { chatId: parsed.chatId }, parsed.runtimeBindingId);
     } catch (error) {
       let status = null;
       let fallbackError: unknown;
       try {
-        const binding = await this.resolveGroupBinding({ envFile: parsed.envFile });
+        const binding = await this.resolveGroupBinding({ runtimeBindingId: parsed.runtimeBindingId });
         status = await this.groupManagerForBinding(binding).getGroupStatus(parsed.chatId);
       } catch (cacheError) {
         fallbackError = cacheError;
@@ -630,60 +629,60 @@ export class OperatorConsoleOperationsService {
 
   async discoverGroupsForBinding(input: unknown = {}) {
     const parsed = groupRuntimeInputSchema.parse(input ?? {});
-    return this.executeRuntimeBridgeAction('group.discover', {}, parsed.envFile);
+    return this.executeRuntimeBridgeActionForBinding('group.discover', {}, parsed.runtimeBindingId);
   }
 
   async createWhatsappGroup(input: unknown = {}) {
     const parsed = groupCreateInputSchema.parse(input ?? {});
-    return this.executeRuntimeBridgeAction('group.create', {
+    return this.executeRuntimeBridgeActionForBinding('group.create', {
       title: parsed.title,
       participantWids: uniqueStrings(parsed.participantWids),
       ...(parsed.parentCommunityChatId ? { parentCommunityChatId: parsed.parentCommunityChatId } : {}),
       ...(parsed.scopeId ? { scopeId: parsed.scopeId } : {}),
       ...(parsed.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.autoSendInviteV4 } : {})
-    }, parsed.envFile);
+    }, parsed.runtimeBindingId);
   }
 
   async createWhatsappCommunity(input: unknown = {}) {
     const parsed = communityCreateInputSchema.parse(input ?? {});
-    return this.executeRuntimeBridgeAction('community.create', {
+    return this.executeRuntimeBridgeActionForBinding('community.create', {
       title: parsed.title,
       ...(parsed.description ? { description: parsed.description } : {})
-    }, parsed.envFile);
+    }, parsed.runtimeBindingId);
   }
 
   async updateWhatsappGroupSettings(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupSettingsInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeAction('group.settings.update', {
+    return this.executeRuntimeBridgeActionForBinding('group.settings.update', {
       chatId: parsed.chatId,
       ...(parsed.subject !== undefined ? { subject: parsed.subject } : {}),
       ...(parsed.description !== undefined ? { description: parsed.description } : {}),
       ...(parsed.messagesAdminsOnly !== undefined ? { messagesAdminsOnly: parsed.messagesAdminsOnly } : {}),
       ...(parsed.infoAdminsOnly !== undefined ? { infoAdminsOnly: parsed.infoAdminsOnly } : {})
-    }, parsed.envFile);
+    }, parsed.runtimeBindingId);
   }
 
   async revokeWhatsappGroupInvite(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeAction('group.invite.revoke', { chatId: parsed.chatId }, parsed.envFile);
+    return this.executeRuntimeBridgeActionForBinding('group.invite.revoke', { chatId: parsed.chatId }, parsed.runtimeBindingId);
   }
 
   async addWhatsappGroupParticipants(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupParticipantInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeAction('group.participants.add', {
+    return this.executeRuntimeBridgeActionForBinding('group.participants.add', {
       chatId: parsed.chatId,
       participantWids: uniqueStrings(parsed.participantWids)
-    }, parsed.envFile);
+    }, parsed.runtimeBindingId);
   }
 
   async removeWhatsappGroupParticipant(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.extend({
       participantWid: z.string().trim().min(1)
     }).merge(groupRuntimeInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeAction('group.participants.remove', {
+    return this.executeRuntimeBridgeActionForBinding('group.participants.remove', {
       chatId: parsed.chatId,
       participantWid: parsed.participantWid
-    }, parsed.envFile);
+    }, parsed.runtimeBindingId);
   }
 
   async setWhatsappGroupParticipantAdmin(input: unknown = {}) {
@@ -691,53 +690,53 @@ export class OperatorConsoleOperationsService {
       participantWid: z.string().trim().min(1),
       admin: z.boolean()
     }).merge(groupRuntimeInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeAction(parsed.admin ? 'group.participants.promote' : 'group.participants.demote', {
+    return this.executeRuntimeBridgeActionForBinding(parsed.admin ? 'group.participants.promote' : 'group.participants.demote', {
       chatId: parsed.chatId,
       participantWid: parsed.participantWid
-    }, parsed.envFile);
+    }, parsed.runtimeBindingId);
   }
 
   async leaveWhatsappGroup(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeAction('group.leaveLive', { chatId: parsed.chatId }, parsed.envFile);
+    return this.executeRuntimeBridgeActionForBinding('group.leaveLive', { chatId: parsed.chatId }, parsed.runtimeBindingId);
   }
 
   async deleteWhatsappGroupForEveryone(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeAction('group.deleteForEveryone', { chatId: parsed.chatId }, parsed.envFile);
+    return this.executeRuntimeBridgeActionForBinding('group.deleteForEveryone', { chatId: parsed.chatId }, parsed.runtimeBindingId);
   }
 
   async createWhatsappCommunityChildGroup(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.extend({
       body: communityChildCreateInputSchema
     }).parse(input ?? {});
-    return this.executeRuntimeBridgeAction('group.create', {
+    return this.executeRuntimeBridgeActionForBinding('group.create', {
       title: parsed.body.title,
       participantWids: uniqueStrings(parsed.body.participantWids),
       parentCommunityChatId: parsed.chatId,
       ...(parsed.body.scopeId ? { scopeId: parsed.body.scopeId } : {}),
       ...(parsed.body.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.body.autoSendInviteV4 } : {})
-    }, parsed.body.envFile);
+    }, parsed.body.runtimeBindingId);
   }
 
   async unlinkWhatsappCommunityChild(input: unknown = {}) {
     const parsed = z.object({
       communityChatId: groupChatIdSchema,
       childChatId: groupChatIdSchema,
-      envFile: z.string().trim().min(1).optional()
+      runtimeBindingId: z.string().trim().min(1)
     }).strict().parse(input ?? {});
-    return this.executeRuntimeBridgeAction('community.unlinkGroup', {
+    return this.executeRuntimeBridgeActionForBinding('community.unlinkGroup', {
       communityChatId: parsed.communityChatId,
       childChatId: parsed.childChatId
-    }, parsed.envFile);
+    }, parsed.runtimeBindingId);
   }
 
   async deleteWhatsappCommunity(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(communityDeleteInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeAction('community.delete', {
+    return this.executeRuntimeBridgeActionForBinding('community.delete', {
       chatId: parsed.chatId,
       deleteChildren: parsed.deleteChildren === true
-    }, parsed.envFile);
+    }, parsed.runtimeBindingId);
   }
 
   async updateGroupEnrollment(input: unknown = {}) {
@@ -1332,8 +1331,7 @@ export class OperatorConsoleOperationsService {
   }
 
   private async groupManagerForManagementTarget(input: {
-    runtimeBindingId?: string | undefined;
-    envFile?: string | undefined;
+    runtimeBindingId: string;
   }): Promise<GroupManager> {
     return this.groupManagerForBinding(await this.resolveGroupBinding(input));
   }
@@ -1346,7 +1344,7 @@ export class OperatorConsoleOperationsService {
       },
       orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }]
     });
-    const rows = bindings.map((binding) => {
+    const rows = bindings.filter((binding) => Boolean(binding.envFile)).map((binding) => {
       const sessionName = binding.whatsAppSession.displayName?.trim() || binding.whatsAppSession.id;
       const profileName = binding.botProfile.displayName?.trim() || binding.botProfile.id;
       const label = binding.displayName?.trim()
@@ -1362,41 +1360,28 @@ export class OperatorConsoleOperationsService {
         runtimeBindingDisplayName: binding.displayName
       };
     });
-    if (rows.some((row) => row.runtimeBindingId === this.config.RUNTIME_BINDING_ID)) {
-      return rows;
-    }
-    return [this.defaultGroupBindingOption(), ...rows];
-  }
-
-  private defaultGroupBindingOption(): GroupBindingOption {
-    return {
-      runtimeBindingId: this.config.RUNTIME_BINDING_ID,
-      whatsAppSessionId: this.config.WHATSAPP_SESSION_ID,
-      botProfileId: this.config.BOT_PROFILE_ID,
-      label: `${this.config.WHATSAPP_SESSION_ID} / ${this.config.BOT_PROFILE_ID}`
-    };
+    return rows;
   }
 
   private async resolveGroupBinding(input: {
     runtimeBindingId?: string | undefined;
-    envFile?: string | undefined;
   }, existingBindings?: GroupBindingOption[] | undefined): Promise<GroupBindingOption> {
     const bindings = existingBindings ?? await this.groupBindingOptions();
-    const matched = input.envFile
-      ? bindings.find((binding) => binding.envFile === input.envFile)
-      : input.runtimeBindingId
-        ? bindings.find((binding) => binding.runtimeBindingId === input.runtimeBindingId)
-        : bindings.find((binding) => binding.runtimeBindingId === this.config.RUNTIME_BINDING_ID) ?? bindings[0];
+    const matched = input.runtimeBindingId
+      ? bindings.find((binding) => binding.runtimeBindingId === input.runtimeBindingId)
+      : undefined;
     if (!matched) {
-      throw httpError(404, 'No WhatsApp session/profile bindings are available.');
-    }
-    if (input.envFile && matched.envFile !== input.envFile) {
-      throw httpError(404, `Unknown bot profile env file: ${input.envFile}`);
-    }
-    if (input.runtimeBindingId && matched.runtimeBindingId !== input.runtimeBindingId) {
-      throw httpError(404, `Unknown runtime binding: ${input.runtimeBindingId}`);
+      throw httpError(input.runtimeBindingId ? 404 : 400, input.runtimeBindingId ? `Unknown bot: ${input.runtimeBindingId}` : 'Select a bot before using WhatsApp group operations.');
     }
     return matched;
+  }
+
+  private async executeRuntimeBridgeActionForBinding(actionId: string, body: unknown, runtimeBindingId: string): Promise<unknown> {
+    const binding = await this.resolveGroupBinding({ runtimeBindingId });
+    if (!binding.envFile) {
+      throw httpError(409, `Bot ${runtimeBindingId} does not have a runtime env file.`);
+    }
+    return this.executeRuntimeBridgeAction(actionId, body, binding.envFile);
   }
 
   private async executeRuntimeBridgeAction(actionId: string, body: unknown, envFile?: string | undefined): Promise<unknown> {

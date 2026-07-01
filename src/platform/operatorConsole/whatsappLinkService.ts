@@ -347,6 +347,14 @@ export class OperatorConsoleWhatsAppLinkService {
           clearPairingCode: true
         });
         await this.appendLog(managed.sessionId, `WhatsApp session linked as ${message.botWid}.`);
+        try {
+          const bot = await this.profiles.createBotForLinkedSession(managed.sessionId);
+          await this.appendLog(managed.sessionId, `Created bot ${bot.runtimeBindingId}; start it when ready.`);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          await this.setState(managed.sessionId, undefined, { lastError: `Linked, but bot creation failed: ${detail}` });
+          await this.appendLog(managed.sessionId, `Linked, but bot creation failed: ${detail}`);
+        }
         return;
       case 'unpaired':
         await this.setState(managed.sessionId, WhatsAppSessionState.UNLINKED, {

@@ -54,7 +54,7 @@ interface GroupTreeState {
   standaloneGroups: GroupSummary[];
   orphanChildGroups: GroupSummary[];
   bindings: GroupBindingOption[];
-  selectedBinding: GroupBindingOption;
+  selectedBinding: GroupBindingOption | null;
 }
 
 interface ScopeNode {
@@ -97,14 +97,9 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
   const scopes = usePageData<ScopeTreeState>('/api/v1/scopes/tree', props.refreshKey, props.onAuthLost);
   const scopeChoices = useMemo(() => flattenScopeOptions(scopes.data?.roots ?? []), [scopes.data?.roots]);
   const selectedBinding = tree.data?.bindings.find((binding) => binding.runtimeBindingId === selectedBindingId)
-    ?? tree.data?.selectedBinding;
-  const envFile = selectedBinding?.envFile;
-
-  useEffect(() => {
-    if (!selectedBindingId && tree.data?.selectedBinding?.runtimeBindingId) {
-      setSelectedBindingId(tree.data.selectedBinding.runtimeBindingId);
-    }
-  }, [selectedBindingId, tree.data?.selectedBinding?.runtimeBindingId]);
+    ?? tree.data?.selectedBinding
+    ?? null;
+  const runtimeBindingId = selectedBinding?.runtimeBindingId;
 
   useEffect(() => {
     if (!selected || !tree.data) {
@@ -132,9 +127,10 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
         <Card>
           <Space wrap className="operator-toolbar">
             <Select
-              value={selectedBinding?.runtimeBindingId}
+              value={runtimeBindingId}
               loading={tree.loading}
               style={{ minWidth: 300 }}
+              placeholder="Select bot"
               options={(tree.data?.bindings ?? []).map((binding) => ({
                 value: binding.runtimeBindingId,
                 label: binding.label
@@ -144,9 +140,9 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
                 setSelected(null);
               }}
             />
-            <Button icon={<RefreshCw size={16} />} onClick={() => void run(() => api('/api/v1/groups/discover', { method: 'POST', bodyJson: { envFile } }), 'WhatsApp groups refreshed.')}>Refresh from WhatsApp</Button>
-            <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateGroupOpen({ open: true })}>Create group</Button>
-            <Button icon={<GitBranch size={16} />} onClick={() => setCreateCommunityOpen(true)}>Create community</Button>
+            <Button disabled={!runtimeBindingId} icon={<RefreshCw size={16} />} onClick={() => void run(() => api('/api/v1/groups/discover', { method: 'POST', bodyJson: { runtimeBindingId } }), 'WhatsApp groups refreshed.')}>Refresh from WhatsApp</Button>
+            <Button disabled={!runtimeBindingId} type="primary" icon={<Plus size={16} />} onClick={() => setCreateGroupOpen({ open: true })}>Create group</Button>
+            <Button disabled={!runtimeBindingId} icon={<GitBranch size={16} />} onClick={() => setCreateCommunityOpen(true)}>Create community</Button>
           </Space>
         </Card>
 
@@ -168,8 +164,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
                 workspace={(
                   <GroupDetailWorkspace
                     selected={effectiveSelected}
-                    envFile={envFile}
-                    runtimeBindingId={selectedBinding?.runtimeBindingId}
+                    runtimeBindingId={runtimeBindingId}
                     scopes={scopeChoices}
                     modal={modal}
                     onChanged={tree.reload}
@@ -186,7 +181,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
         parentCommunityChatId={createGroupOpen.parentCommunityChatId}
         communities={tree.data?.communities.map((node) => node.community) ?? []}
         scopes={scopeChoices}
-        envFile={envFile}
+        runtimeBindingId={runtimeBindingId}
         onClose={() => setCreateGroupOpen({ open: false })}
         onCreated={() => {
           setCreateGroupOpen({ open: false });
@@ -195,7 +190,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
       />
       <CreateCommunityDrawer
         open={createCommunityOpen}
-        envFile={envFile}
+        runtimeBindingId={runtimeBindingId}
         onClose={() => setCreateCommunityOpen(false)}
         onCreated={() => {
           setCreateCommunityOpen(false);
@@ -349,7 +344,6 @@ function GroupMeta(props: { group: GroupSummary }): ReactElement {
 
 function GroupDetailWorkspace(props: {
   selected: { group: GroupSummary; kind: GroupKind } | null;
-  envFile?: string | undefined;
   runtimeBindingId?: string | undefined;
   scopes: ScopeOption[];
   modal: ReturnType<typeof App.useApp>['modal'];
@@ -365,7 +359,7 @@ function GroupDetailWorkspace(props: {
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (props.envFile) params.set('envFile', props.envFile);
+      if (props.runtimeBindingId) params.set('runtimeBindingId', props.runtimeBindingId);
       setLive(await api<LiveDetail>(`/api/v1/groups/${encodeURIComponent(group.chatId)}/live?${params.toString()}`));
     } catch (error) {
       setLive({ status: group, participants: [], liveError: errorMessage(error) });
@@ -377,7 +371,7 @@ function GroupDetailWorkspace(props: {
   useEffect(() => {
     setLive(null);
     if (group) void loadLive();
-  }, [group?.chatId, props.envFile]);
+  }, [group?.chatId, props.runtimeBindingId]);
 
   const run = async (work: () => Promise<unknown>, success: string) => {
     try {
@@ -407,32 +401,32 @@ function GroupDetailWorkspace(props: {
             {
               key: 'management',
               label: 'Management',
-              children: <ManagementTab group={group} envFile={props.envFile} runtimeBindingId={props.runtimeBindingId} run={run} />
+              children: <ManagementTab group={group} runtimeBindingId={props.runtimeBindingId} run={run} />
             },
             {
               key: 'members',
               label: 'Members',
-              children: <MembersTab group={group} envFile={props.envFile} live={live} loading={loading} run={run} />
+              children: <MembersTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} loading={loading} run={run} />
             },
             {
               key: 'settings',
               label: 'WhatsApp Settings',
-              children: <SettingsTab group={group} envFile={props.envFile} live={live} run={run} />
+              children: <SettingsTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} run={run} />
             },
             {
               key: 'community',
               label: 'Community Links',
-              children: <CommunityLinksTab group={group} envFile={props.envFile} run={run} />
+              children: <CommunityLinksTab group={group} runtimeBindingId={props.runtimeBindingId} run={run} />
             },
             {
               key: 'scopes',
               label: 'Scopes',
-              children: <ScopesTab group={group} scopes={props.scopes} envFile={props.envFile} runtimeBindingId={props.runtimeBindingId} run={run} />
+              children: <ScopesTab group={group} scopes={props.scopes} runtimeBindingId={props.runtimeBindingId} run={run} />
             },
             {
               key: 'danger',
               label: 'Danger Zone',
-              children: <DangerTab group={group} kind={props.selected?.kind ?? 'standalone'} envFile={props.envFile} modal={props.modal} run={run} />
+              children: <DangerTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} modal={props.modal} run={run} />
             }
           ]}
         />
@@ -474,11 +468,10 @@ function OverviewTab(props: {
 
 function ManagementTab(props: {
   group: GroupSummary;
-  envFile?: string | undefined;
   runtimeBindingId?: string | undefined;
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
-  const target = groupManagementBody(props.envFile, props.runtimeBindingId);
+  const target = groupManagementBody(props.runtimeBindingId);
   const patchEnrollment = (action: 'enroll' | 'unenroll' | 'ignore' | 'unignore' | 'restore' | 'markLeft', success: string) =>
     props.run(
       () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/enrollment`, {
@@ -548,7 +541,7 @@ function ManagementTab(props: {
 
 function MembersTab(props: {
   group: GroupSummary;
-  envFile?: string | undefined;
+  runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
   loading: boolean;
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
@@ -567,7 +560,7 @@ function MembersTab(props: {
         onFinish={(values) => void props.run(async () => {
           await api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/participants`, {
             method: 'POST',
-            bodyJson: { envFile: props.envFile, participantWids: values.participantWids }
+            bodyJson: { runtimeBindingId: props.runtimeBindingId, participantWids: values.participantWids }
           });
           form.resetFields();
         }, 'Participants added.')}
@@ -587,8 +580,8 @@ function MembersTab(props: {
               </div>
               <Space wrap>
                 {participant.isSuperAdmin ? <Tag color="gold">super admin</Tag> : participant.isAdmin ? <Tag color="green">admin</Tag> : <Tag>member</Tag>}
-                <Button size="small" onClick={() => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/participants/${encodeURIComponent(participant.wid)}/${participant.isAdmin ? 'demote' : 'promote'}`, { method: 'POST', bodyJson: { envFile: props.envFile } }), participant.isAdmin ? 'Member demoted.' : 'Member promoted.')}>{participant.isAdmin ? 'Demote' : 'Promote'}</Button>
-                <Button size="small" danger icon={<UserMinus size={15} />} onClick={() => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/participants/${encodeURIComponent(participant.wid)}?${envQuery(props.envFile)}`, { method: 'DELETE' }), 'Member removed.')}>Remove</Button>
+                <Button size="small" onClick={() => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/participants/${encodeURIComponent(participant.wid)}/${participant.isAdmin ? 'demote' : 'promote'}`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }), participant.isAdmin ? 'Member demoted.' : 'Member promoted.')}>{participant.isAdmin ? 'Demote' : 'Promote'}</Button>
+                <Button size="small" danger icon={<UserMinus size={15} />} onClick={() => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/participants/${encodeURIComponent(participant.wid)}?${runtimeBindingQuery(props.runtimeBindingId)}`, { method: 'DELETE' }), 'Member removed.')}>Remove</Button>
               </Space>
             </article>
           ))}
@@ -600,7 +593,7 @@ function MembersTab(props: {
 
 function SettingsTab(props: {
   group: GroupSummary;
-  envFile?: string | undefined;
+  runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
@@ -614,7 +607,7 @@ function SettingsTab(props: {
         initialValues={{ subject: props.group.displayName, description: '', messagesAdminsOnly: false, infoAdminsOnly: false }}
         onFinish={(values) => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/settings`, {
           method: 'PATCH',
-          bodyJson: { envFile: props.envFile, ...values }
+          bodyJson: { runtimeBindingId: props.runtimeBindingId, ...values }
         }), 'WhatsApp settings updated.')}
       >
         <Form.Item name="subject" label="Subject" rules={[{ required: true, message: 'Subject is required.' }]}><Input /></Form.Item>
@@ -623,7 +616,7 @@ function SettingsTab(props: {
         <Form.Item name="infoAdminsOnly" label="Only admins can edit group info" valuePropName="checked"><Switch /></Form.Item>
         <Space wrap>
           <Button type="primary" htmlType="submit" icon={<Settings size={15} />}>Save settings</Button>
-          <Button danger icon={<ShieldAlert size={15} />} onClick={() => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/revoke-invite`, { method: 'POST', bodyJson: { envFile: props.envFile } }), 'Invite link revoked.')}>Revoke invite</Button>
+          <Button danger icon={<ShieldAlert size={15} />} onClick={() => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/revoke-invite`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }), 'Invite link revoked.')}>Revoke invite</Button>
         </Space>
       </Form>
       <Card title="Current Live Settings">
@@ -635,7 +628,7 @@ function SettingsTab(props: {
 
 function CommunityLinksTab(props: {
   group: GroupSummary;
-  envFile?: string | undefined;
+  runtimeBindingId?: string | undefined;
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
   const parent = props.group.communityMetadata?.linkedParentChatId;
@@ -647,7 +640,7 @@ function CommunityLinksTab(props: {
         <Descriptions.Item label="Announcement group">{String(Boolean(props.group.communityMetadata?.isCommunityAnnounce))}</Descriptions.Item>
       </Descriptions>
       {parent ? (
-        <Button danger icon={<GitBranch size={15} />} onClick={() => void props.run(() => api(`/api/v1/communities/${encodeURIComponent(parent)}/groups/${encodeURIComponent(props.group.chatId)}?${envQuery(props.envFile)}`, { method: 'DELETE' }), 'Group detached from community.')}>Detach from community</Button>
+        <Button danger icon={<GitBranch size={15} />} onClick={() => void props.run(() => api(`/api/v1/communities/${encodeURIComponent(parent)}/groups/${encodeURIComponent(props.group.chatId)}?${runtimeBindingQuery(props.runtimeBindingId)}`, { method: 'DELETE' }), 'Group detached from community.')}>Detach from community</Button>
       ) : <Alert type="info" showIcon message="This group is not linked to a parent community." />}
     </Space>
   );
@@ -656,7 +649,6 @@ function CommunityLinksTab(props: {
 function ScopesTab(props: {
   group: GroupSummary;
   scopes: ScopeOption[];
-  envFile?: string | undefined;
   runtimeBindingId?: string | undefined;
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
@@ -664,7 +656,7 @@ function ScopesTab(props: {
   const attached = props.group.scopes ?? [];
   const attachedIds = new Set(attached.map((scope) => scope.id));
   const available = props.scopes.filter((scope) => !attachedIds.has(scope.value));
-  const target = groupManagementBody(props.envFile, props.runtimeBindingId);
+  const target = groupManagementBody(props.runtimeBindingId);
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Form
@@ -702,7 +694,7 @@ function ScopesTab(props: {
                 okText="Detach"
                 okButtonProps={{ danger: true }}
                 onConfirm={() => void props.run(
-                  () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(scope.id)}?${managementQuery(props.envFile, props.runtimeBindingId)}`, { method: 'DELETE' }),
+                  () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(scope.id)}?${runtimeBindingQuery(props.runtimeBindingId)}`, { method: 'DELETE' }),
                   'Scope detached.'
                 )}
               >
@@ -719,7 +711,7 @@ function ScopesTab(props: {
 function DangerTab(props: {
   group: GroupSummary;
   kind: GroupKind;
-  envFile?: string | undefined;
+  runtimeBindingId?: string | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
@@ -739,13 +731,13 @@ function DangerTab(props: {
       <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
         'Leave group',
         'The WhatsApp session will leave this group and the platform will mark it LEFT.',
-        () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/leave`, { method: 'POST', bodyJson: { envFile: props.envFile } }),
+        () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/leave`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }),
         'Group left.'
       )}>Leave group</Button>
       <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
         'Delete group',
         'This removes removable members, detaches from a parent community if linked, then leaves the group.',
-        () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/delete-for-everyone`, { method: 'POST', bodyJson: { envFile: props.envFile } }),
+        () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/delete-for-everyone`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }),
         'Group deletion started.'
       )}>Delete group</Button>
       {isCommunity ? (
@@ -753,13 +745,13 @@ function DangerTab(props: {
           <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
             'Delete community',
             'This removes removable members from the community parent and leaves it. Child groups are preserved.',
-            () => api(`/api/v1/communities/${encodeURIComponent(props.group.chatId)}/delete`, { method: 'POST', bodyJson: { envFile: props.envFile, deleteChildren: false } }),
+            () => api(`/api/v1/communities/${encodeURIComponent(props.group.chatId)}/delete`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId, deleteChildren: false } }),
             'Community deletion started.'
           )}>Delete community only</Button>
           <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
             'Delete community and children',
             'This deletes child groups first, then removes removable community members and leaves the community.',
-            () => api(`/api/v1/communities/${encodeURIComponent(props.group.chatId)}/delete`, { method: 'POST', bodyJson: { envFile: props.envFile, deleteChildren: true } }),
+            () => api(`/api/v1/communities/${encodeURIComponent(props.group.chatId)}/delete`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId, deleteChildren: true } }),
             'Community recursive deletion started.'
           )}>Delete community + all children</Button>
         </>
@@ -773,7 +765,7 @@ function CreateGroupDrawer(props: {
   parentCommunityChatId?: string | undefined;
   communities: GroupSummary[];
   scopes: Array<{ value: string; label: string }>;
-  envFile?: string | undefined;
+  runtimeBindingId?: string | undefined;
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
@@ -793,7 +785,7 @@ function CreateGroupDrawer(props: {
         onFinish={async (values) => {
           setSaving(true);
           try {
-            await api('/api/v1/groups', { method: 'POST', bodyJson: { envFile: props.envFile, ...values } });
+            await api('/api/v1/groups', { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId, ...values } });
             message.success('Group created.');
             props.onCreated();
           } catch (error) {
@@ -818,7 +810,7 @@ function CreateGroupDrawer(props: {
 
 function CreateCommunityDrawer(props: {
   open: boolean;
-  envFile?: string | undefined;
+  runtimeBindingId?: string | undefined;
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
@@ -835,7 +827,7 @@ function CreateCommunityDrawer(props: {
         onFinish={async (values) => {
           setSaving(true);
           try {
-            await api('/api/v1/communities', { method: 'POST', bodyJson: { envFile: props.envFile, ...values } });
+            await api('/api/v1/communities', { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId, ...values } });
             message.success('Community created.');
             props.onCreated();
           } catch (error) {
@@ -914,23 +906,13 @@ function firstGroupSelection(tree: GroupTreeState): { group: GroupSummary; kind:
   return group ? { group, kind: 'standalone' } : null;
 }
 
-function groupManagementBody(envFile: string | undefined, runtimeBindingId: string | undefined): Record<string, string> {
-  return Object.fromEntries([
-    envFile ? ['envFile', envFile] : undefined,
-    runtimeBindingId ? ['runtimeBindingId', runtimeBindingId] : undefined
-  ].filter((entry): entry is [string, string] => Boolean(entry)));
+function groupManagementBody(runtimeBindingId: string | undefined): Record<string, string> {
+  return runtimeBindingId ? { runtimeBindingId } : {};
 }
 
-function managementQuery(envFile: string | undefined, runtimeBindingId: string | undefined): string {
+function runtimeBindingQuery(runtimeBindingId: string | undefined): string {
   const params = new URLSearchParams();
-  if (envFile) params.set('envFile', envFile);
   if (runtimeBindingId) params.set('runtimeBindingId', runtimeBindingId);
-  return params.toString();
-}
-
-function envQuery(envFile: string | undefined): string {
-  const params = new URLSearchParams();
-  if (envFile) params.set('envFile', envFile);
   return params.toString();
 }
 

@@ -304,6 +304,10 @@ export class ControlCatalogService {
   }
 
   private async patchBotProfileConfig(key: string, value: unknown): Promise<void> {
+    const envFile = selectedBotEnvFile(process.env);
+    if (!envFile.startsWith('.env.') || !this.appConfig.WHATSAPP_SESSION_ID || !this.appConfig.RUNTIME_BINDING_ID) {
+      throw new Error('Select or create a bot before editing bot-scoped settings.');
+    }
     await this.db.whatsAppSession.upsert({
       where: { id: this.appConfig.WHATSAPP_SESSION_ID },
       create: {
@@ -325,7 +329,7 @@ export class ControlCatalogService {
         id: this.appConfig.RUNTIME_BINDING_ID,
         whatsAppSessionId: this.appConfig.WHATSAPP_SESSION_ID,
         botProfileId: this.appConfig.BOT_PROFILE_ID,
-        envFile: selectedBotEnvFile(process.env),
+        envFile,
         appPort: this.appConfig.APP_PORT,
         appBaseUrl: this.appConfig.APP_BASE_URL
       },

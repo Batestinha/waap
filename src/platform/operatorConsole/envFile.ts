@@ -4,7 +4,7 @@ import dotenv from 'dotenv';
 import type { BotProfileMetadata, BotProfileSettings, ComposeInfraMode, CreateBotProfileInput } from './types';
 
 export const DEFAULT_BOT_ENV_FILE = '.env';
-export const DEFAULT_BOT_PROFILE_ID = 'docker-local';
+export const DEFAULT_BOT_PROFILE_ID = 'operator-console';
 
 export const EDITABLE_ENV_KEYS = [
   'BOT_ENV_FILE',
@@ -49,12 +49,12 @@ export function loadSelectedEnv(repoRoot: string, env: NodeJS.ProcessEnv = proce
 }
 
 export function listBotEnvFiles(repoRoot: string): string[] {
-  const files = new Set([DEFAULT_BOT_ENV_FILE]);
+  const files = new Set<string>();
   for (const entry of readdirSync(repoRoot, { withFileTypes: true })) {
     if (!entry.isFile()) {
       continue;
     }
-    if (entry.name.endsWith('.example')) {
+    if (entry.name.endsWith('.example') || entry.name.endsWith('.tmp')) {
       continue;
     }
     if (entry.name.startsWith('.env.')) {
@@ -62,6 +62,10 @@ export function listBotEnvFiles(repoRoot: string): string[] {
     }
   }
   return [...files].sort((left, right) => left.localeCompare(right));
+}
+
+export function listKnownEnvFiles(repoRoot: string): string[] {
+  return [DEFAULT_BOT_ENV_FILE, ...listBotEnvFiles(repoRoot)];
 }
 
 export function readEnvText(envPath: string, exampleEnvPath: string): string {
@@ -124,11 +128,11 @@ export function resolveProfileMetadata(input: {
 }): BotProfileMetadata {
   const env = input.env ?? process.env;
   const envMap = input.envMap ?? {};
-  const botProfileId = envMap.BOT_PROFILE_ID || env.BOT_PROFILE_ID || DEFAULT_BOT_PROFILE_ID;
-  const runtimeBindingId = envMap.RUNTIME_BINDING_ID || env.RUNTIME_BINDING_ID || botProfileId;
-  const whatsAppSessionId = envMap.WHATSAPP_SESSION_ID || env.WHATSAPP_SESSION_ID || runtimeBindingId;
-  const safeBindingId = safeFileComponent(runtimeBindingId);
-  const safeProfileId = safeFileComponent(botProfileId);
+  const botProfileId = envMap.BOT_PROFILE_ID || env.BOT_PROFILE_ID || '';
+  const runtimeBindingId = envMap.RUNTIME_BINDING_ID || env.RUNTIME_BINDING_ID || '';
+  const whatsAppSessionId = envMap.WHATSAPP_SESSION_ID || env.WHATSAPP_SESSION_ID || '';
+  const safeBindingId = safeFileComponent(runtimeBindingId || botProfileId || selectedBotEnvFile(env));
+  const safeProfileId = safeFileComponent(botProfileId || runtimeBindingId || selectedBotEnvFile(env));
   const appPort = parsePort(envMap.APP_PORT ?? env.APP_PORT, 3000);
   return {
     envFile: selectedBotEnvFile(env),

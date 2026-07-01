@@ -223,8 +223,16 @@ export class OperatorConsoleProfileService {
     };
   }
 
-  async runtimeBridgeStatus(envFile = selectedBotEnvFile(process.env)): Promise<RuntimeBridgeStatus> {
-    const target = this.runtimeBridgeTarget(envFile);
+  async runtimeBridgeStatus(envFile?: string | undefined): Promise<RuntimeBridgeStatus> {
+    let target: RuntimeBridgeTarget;
+    try {
+      target = this.runtimeBridgeTarget(envFile);
+    } catch (error) {
+      if (isHttpStatus(error, 404)) {
+        return this.noBotRuntimeBridgeStatus(error instanceof Error ? error.message : String(error));
+      }
+      throw error;
+    }
     const tokenConfigured = Boolean(target.token);
     const url = new URL(target.appBaseUrl);
     const healthReachable = await this.healthResponding({
@@ -248,7 +256,25 @@ export class OperatorConsoleProfileService {
     };
   }
 
-  async whatsappConnectionStatus(envFile = selectedBotEnvFile(process.env)): Promise<WhatsappConnectionState> {
+  private noBotRuntimeBridgeStatus(message: string): RuntimeBridgeStatus {
+    return {
+      envFile: '',
+      whatsAppSessionId: '',
+      runtimeBindingId: '',
+      botProfileId: '',
+      appBaseUrl: '',
+      healthReachable: false,
+      internalAdminToken: 'missing',
+      bridgeActionAvailability: 'unavailable',
+      lastBridgeError: {
+        kind: 'bot_unconfigured',
+        message
+      },
+      liveWhatsappActionsAvailable: false
+    };
+  }
+
+  async whatsappConnectionStatus(envFile?: string | undefined): Promise<WhatsappConnectionState> {
     const target = this.runtimeBridgeTarget(envFile);
     const [instance, bridge] = await Promise.all([
       this.profileState(target.envFile),
@@ -282,8 +308,10 @@ export class OperatorConsoleProfileService {
     };
   }
 
-  runtimeBridgeTarget(envFile = selectedBotEnvFile(process.env)): RuntimeBridgeTarget {
-    this.assertKnownEnvFile(envFile);
+  runtimeBridgeTarget(envFile?: string | undefined): RuntimeBridgeTarget {
+    const targetEnvFile = this.resolveRuntimeEnvFile(envFile);
+    this.assertKnownEnvFile(targetEnvFile);
+    envFile = targetEnvFile;
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     return {
@@ -337,6 +365,21 @@ export class OperatorConsoleProfileService {
     return listBotEnvFiles(this.config.repoRoot);
   }
 
+  private resolveRuntimeEnvFile(envFile?: string | undefined): string {
+    if (envFile?.trim()) {
+      return envFile.trim();
+    }
+    const selected = selectedBotEnvFile(process.env);
+    if (this.listEnvFiles().includes(selected)) {
+      return selected;
+    }
+    const first = this.listEnvFiles()[0];
+    if (!first) {
+      throw Object.assign(new Error('No bot has been created yet. Link a WhatsApp account first.'), { statusCode: 404 });
+    }
+    return first;
+  }
+
   private envFilesForBotProfile(botProfileId: string): string[] {
     const envFiles: string[] = [];
     for (const envFile of this.listEnvFiles()) {
@@ -381,6 +424,59 @@ export class OperatorConsoleProfileService {
   async createProfile(rawInput: unknown): Promise<void> {
     const input = normalizeCreateProfileInput(rawInput);
     await this.createNormalizedProfile(input);
+  }
+
+  async createBotForLinkedSession(whatsAppSessionId: string): Promise<BotProfileState> {
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: whatsAppSessionId },
+      select: { id: true, displayName: true, wid: true }
+    });
+    if (!session) {
+      throw new Error(`Unknown WhatsApp session ${whatsAppSessionId}.`);
+    }
+    if (!session.wid) {
+      throw new Error(`WhatsApp session ${whatsAppSessionId} is not linked yet.`);
+    }
+
+    const existing = await this.db.runtimeBinding.findFirst({
+      where: { whatsAppSessionId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
+    });
+    if (existing?.envFile) {
+      if (!this.listEnvFiles().includes(existing.envFile)) {
+        await this.restoreMissingRuntimeBindingEnvFiles();
+      }
+      return this.profileState(existing.envFile);
+    }
+
+    const botName = session.displayName?.trim() || session.wid || session.id;
+    const safeSessionId = safeFileComponent(session.id).toLowerCase();
+    const botProfileId = await this.uniqueBotProfileId(`profile-${safeSessionId}`);
+    const runtimeBindingId = await this.uniqueRuntimeBindingId(`bot-${safeSessionId}`);
+    const envFile = `.env.${safeFileComponent(runtimeBindingId)}`;
+    const appPort = await this.nextAvailablePort();
+    const settings = defaultProfileSettings();
+
+    await this.db.botProfile.create({
+      data: {
+        id: botProfileId,
+        displayName: `${botName} Profile`
+      }
+    });
+    await this.createNormalizedProfile({
+      whatsAppSessionId: session.id,
+      runtimeBindingId,
+      runtimeBindingDisplayName: botName,
+      botProfileId,
+      botProfileDisplayName: `${botName} Profile`,
+      envFile,
+      appPort,
+      appBaseUrl: `http://host.docker.internal:${appPort}`,
+      waLocalAuthPath: whatsappSessionLocalAuthPath(session.id),
+      settings
+    });
+    this.appendProfileLog(envFile, `Created bot ${runtimeBindingId} from the default profile template for WhatsApp session ${session.id}.`);
+    return this.profileState(envFile);
   }
 
   async createProfileTemplate(rawInput: unknown): Promise<void> {
@@ -594,7 +690,6 @@ export class OperatorConsoleProfileService {
 
   async remoteAccessSettings(): Promise<RemoteAccessSettingsState> {
     const envFile = selectedBotEnvFile(process.env);
-    this.assertKnownEnvFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const startOnBoot = await this.operatorConsoleStartOnBoot();
     const effective = { ...remoteAccessViewFromConfig(this.config), startOnBoot };
@@ -610,7 +705,6 @@ export class OperatorConsoleProfileService {
 
   async saveRemoteAccessSettings(rawSettings: unknown): Promise<RemoteAccessSettingsState> {
     const envFile = selectedBotEnvFile(process.env);
-    this.assertKnownEnvFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const currentStartOnBoot = await this.operatorConsoleStartOnBoot();
     const current = remoteAccessViewFromEnvMap(envMap, currentStartOnBoot);
@@ -995,6 +1089,55 @@ export class OperatorConsoleProfileService {
         throw new Error(`Compose project ${requestedProjectName} is already used by ${metadata.runtimeBindingId} (${envFile}).`);
       }
     }
+  }
+
+  private async uniqueBotProfileId(baseId: string): Promise<string> {
+    const base = safeFileComponent(baseId).toLowerCase();
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const id = attempt === 0 ? base : `${base}-${attempt + 1}`;
+      const existing = await this.db.botProfile.findUnique({ where: { id }, select: { id: true } });
+      if (!existing) {
+        return id;
+      }
+    }
+    throw new Error(`Unable to allocate a unique bot profile ID for ${base}.`);
+  }
+
+  private async uniqueRuntimeBindingId(baseId: string): Promise<string> {
+    const base = safeFileComponent(baseId).toLowerCase();
+    const envFiles = new Set(this.listEnvFiles());
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const id = attempt === 0 ? base : `${base}-${attempt + 1}`;
+      const existing = await this.db.runtimeBinding.findUnique({ where: { id }, select: { id: true } });
+      if (!existing && !envFiles.has(`.env.${safeFileComponent(id)}`)) {
+        return id;
+      }
+    }
+    throw new Error(`Unable to allocate a unique bot ID for ${base}.`);
+  }
+
+  private async nextAvailablePort(startPort = 3200): Promise<number> {
+    const used = new Set<number>();
+    for (const envFile of this.listEnvFiles()) {
+      const envMap = this.readEnvMap(envFile);
+      const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
+      used.add(metadata.appPort);
+    }
+    const bindings = await this.db.runtimeBinding.findMany({
+      where: { appPort: { not: null } },
+      select: { appPort: true }
+    });
+    for (const binding of bindings) {
+      if (binding.appPort) {
+        used.add(binding.appPort);
+      }
+    }
+    for (let port = startPort; port <= 65535; port += 1) {
+      if (!used.has(port)) {
+        return port;
+      }
+    }
+    throw new Error('No available app port was found for the new bot.');
   }
 
   private async createNormalizedProfile(input: CreateBotProfileInput): Promise<void> {
@@ -1709,6 +1852,10 @@ async function sleep(ms: number): Promise<void> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function isHttpStatus(error: unknown, statusCode: number): boolean {
+  return isRecord(error) && error.statusCode === statusCode;
 }
 
 function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnectionStatus {

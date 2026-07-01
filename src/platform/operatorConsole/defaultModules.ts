@@ -363,17 +363,17 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
   return {
     manifest: {
       id: 'whatsapp-sessions-profiles',
-      title: 'WhatsApp Session Runtime Bindings',
-      description: 'Manage WhatsApp sessions, reusable bot profiles, and runtime bindings.',
+      title: 'Bots and WhatsApp Accounts',
+      description: 'Manage linked WhatsApp accounts, bot deployments, and reusable bot presets.',
       navOrder: 35,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions,
       pages: [
         {
           id: 'whatsapp-sessions',
-          title: 'WhatsApp Sessions',
-          navLabel: 'WhatsApp Sessions',
-          description: 'Create and manage WhatsApp sessions, linking state, and runtime bindings.',
+          title: 'WhatsApp Accounts',
+          navLabel: 'WhatsApp Accounts',
+          description: 'Link WhatsApp accounts and manage their bot deployments.',
           path: pageRoute('whatsapp-sessions'),
           apiPath: '/api/v1/profiles',
           renderer: 'whatsAppSessionsProfiles',
@@ -386,9 +386,9 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
         },
         {
           id: 'bot-profiles',
-          title: 'Bot Profiles',
-          navLabel: 'Bot Profiles',
-          description: 'Create and manage reusable bot behavior/config profiles and runtime bindings.',
+          title: 'Bot Presets',
+          navLabel: 'Bot Presets',
+          description: 'Create and manage reusable bot behavior and configuration presets.',
           path: pageRoute('bot-profiles'),
           apiPath: '/api/v1/profiles',
           renderer: 'whatsAppSessionsProfiles',
@@ -744,7 +744,7 @@ function groupsModule(): OperatorConsoleModule {
       server.get('/api/v1/groups/:chatId/live', async (request) =>
         deps.operations.groupLiveDetail({
           ...(request.params as { chatId: string }),
-          ...(request.query as { envFile?: string | undefined })
+          ...(request.query as { runtimeBindingId?: string | undefined })
         })
       );
       server.patch('/api/v1/groups/:chatId/enrollment', async (request) =>
@@ -768,7 +768,7 @@ function groupsModule(): OperatorConsoleModule {
       server.delete('/api/v1/groups/:chatId/scopes/:scopeId', async (request) =>
         deps.operations.detachGroupScope({
           ...(request.params as { chatId: string; scopeId: string }),
-          ...(request.query as { runtimeBindingId?: string | undefined; envFile?: string | undefined })
+          ...(request.query as { runtimeBindingId?: string | undefined })
         })
       );
       server.patch('/api/v1/groups/:chatId/settings', async (request) =>
@@ -792,7 +792,7 @@ function groupsModule(): OperatorConsoleModule {
       server.delete('/api/v1/groups/:chatId/participants/:participantWid', async (request) =>
         deps.operations.removeWhatsappGroupParticipant({
           ...(request.params as { chatId: string; participantWid: string }),
-          ...(request.query as { envFile?: string | undefined })
+          ...(request.query as { runtimeBindingId?: string | undefined })
         })
       );
       server.post('/api/v1/groups/:chatId/participants/:participantWid/promote', async (request) =>
@@ -830,7 +830,7 @@ function groupsModule(): OperatorConsoleModule {
       server.delete('/api/v1/communities/:communityChatId/groups/:childChatId', async (request) =>
         deps.operations.unlinkWhatsappCommunityChild({
           ...(request.params as { communityChatId: string; childChatId: string }),
-          ...(request.query as { envFile?: string | undefined })
+          ...(request.query as { runtimeBindingId?: string | undefined })
         })
       );
       server.post('/api/v1/communities/:chatId/delete', async (request) =>
@@ -990,7 +990,7 @@ function operatorOverviewMetrics(input: {
       id: 'bots-running',
       label: 'Bots Running',
       value: input.bots.running,
-      detail: `${input.bots.total} WhatsApp sessions, ${input.profiles.total} profile bindings`
+      detail: `${input.bots.total} WhatsApp accounts, ${input.profiles.total} bots`
     },
     {
       id: 'groups',

@@ -148,7 +148,7 @@ describe('operator console', () => {
       'Runtime Policy'
     ]);
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'WhatsApp').map((page) => page.title)).toEqual(expect.arrayContaining([
-      'WhatsApp Sessions',
+      'WhatsApp Accounts',
       'Groups & Communities',
       'Chat Archive'
     ]));
@@ -161,7 +161,7 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'chatArchive.replay' })
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-sessions')).toMatchObject({
-      title: 'WhatsApp Sessions',
+      title: 'WhatsApp Accounts',
       apiPath: '/api/v1/profiles',
       renderer: 'whatsAppSessionsProfiles',
       rendererOptions: { mode: 'sessions' },
@@ -170,7 +170,7 @@ describe('operator console', () => {
       refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'bot-profiles')).toMatchObject({
-      title: 'Bot Profiles',
+      title: 'Bot Presets',
       apiPath: '/api/v1/profiles',
       renderer: 'whatsAppSessionsProfiles',
       rendererOptions: { mode: 'profiles' },
@@ -338,7 +338,7 @@ describe('operator console', () => {
         running: 2
       },
       metrics: [
-        { id: 'bots-running', label: 'Bots Running', value: 1, detail: '2 WhatsApp sessions, 3 profile bindings' },
+        { id: 'bots-running', label: 'Bots Running', value: 1, detail: '2 WhatsApp accounts, 3 bots' },
         { id: 'groups', label: 'Groups', value: 3 },
         { id: 'installed-plugins', label: 'Installed Plugins', value: 2, detail: '4 enabled scope instances, 5 install rows' },
         { id: 'recent-audit', label: 'Recent Audit', value: 7 }
@@ -651,10 +651,10 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/whatsapp-sessions/link');
     expect(app).toContain('/pairing-code');
     expect(app).toContain("method: 'DELETE'");
-    expect(app).toContain('Link New WhatsApp Session');
-    expect(app).toContain('Create Reusable Bot Profile');
+    expect(app).toContain('Link WhatsApp Account');
+    expect(app).toContain('Create Bot Preset');
     expect(app).toContain('/api/v1/profiles/templates');
-    expect(app).toContain('Reusable Bot Profiles');
+    expect(app).toContain('Bot Presets');
     expect(app).toContain('WorkbenchLayout');
     expect(app).toContain('EntityWorkspace');
     expect(app).toContain('function BotProfileWorkspace');
@@ -666,37 +666,37 @@ describe('operator console', () => {
     expect(app).toContain('loading || pathChanged');
     expect(app).toContain('setData(null);');
     expect(app).not.toContain("path ?? '/api/v1/health'");
-    expect(app).toContain('Runtime Bindings');
-    expect(app).toContain('Runtime Container');
-    expect(app).toContain('Start runtime container');
+    expect(app).toContain('Bot Presets');
+    expect(app).toContain('Bot Container');
+    expect(app).toContain('Start bot');
     expect(app).toContain("/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/${action}");
     expect(app).toContain("void requestRuntimeAction('start')");
-    expect(app).toContain('Attached Sessions');
-    expect(app).toContain('Available Sessions');
-    expect(app).toContain('Save profile config');
-    expect(app).toContain('Attach Session');
+    expect(app).toContain('Attached Bots');
+    expect(app).toContain('Available WhatsApp Accounts');
+    expect(app).toContain('Save preset config');
+    expect(app).toContain('Attach Bot');
     expect(app).toContain('/api/v1/profiles/templates/${encodeURIComponent(props.detail.profile.botProfileId)}/config');
     expect(app).toContain('stopRunningRuntime: profile.bot.running');
-    expect(app).toContain('Create Reusable Bot Profile');
-    expect(app).toContain('Attach existing sessions');
-    expect(app).toContain('Unbind and delete profile');
-    expect(app).toContain('Unbind and delete reusable profile');
-    expect(app).toContain('Attach Profile');
-    expect(app).toContain('Reusable bot profile');
-    expect(app).toContain('WhatsApp Linking');
-    expect(app).toContain('WhatsApp session name');
+    expect(app).toContain('Create Bot Preset');
+    expect(app).toContain('Attach existing WhatsApp accounts');
+    expect(app).toContain('Unbind and delete preset');
+    expect(app).toContain('Unbind bots and delete preset');
+    expect(app).toContain('Attach Preset');
+    expect(app).toContain('Bot preset');
+    expect(app).toContain('WhatsApp Link');
+    expect(app).toContain('Bot name');
     expect(app).toContain('Start linking');
     expect(app).toContain('Cancel linking');
     expect(app).toContain('Restart linking');
-    expect(app).toContain('This link session is not running.');
-    expect(app).toContain('Linking QR state is ignored while this session has a WhatsApp WID.');
+    expect(app).toContain('This account link is not running.');
+    expect(app).toContain('Linking QR state is ignored while this account has a WhatsApp WID.');
     expect(app).toContain('No WhatsApp WID is bound, so deletion happens immediately.');
     expect(app).toContain('waiting for scan');
     expect(app).not.toContain("data.account.wid ?? 'Unlinked'");
     expect(app).toContain('Manual Pairing Code');
-    expect(app).toContain('Forget session');
-    expect(app).toContain('Stop runtime and forget session');
-    expect(app).toContain('Forgetting this session will unlink WhatsApp first');
+    expect(app).toContain('Forget account');
+    expect(app).toContain('Stop bots and forget account');
+    expect(app).toContain('Forgetting this account will unlink WhatsApp first');
     expect(app).toContain('stopRunningRuntime: runtimeRunning');
     expect(app).toContain("setSessionWorkspaceTab('linking')");
     expect(app).not.toContain("setSessionWorkspaceTab('profiles')");
@@ -2185,7 +2185,7 @@ describe('operator console', () => {
       })
     }));
 
-    await expect(operations.groupLiveDetail({ chatId: '120363427548927966@g.us' })).resolves.toMatchObject({
+    await expect(operations.groupLiveDetail({ chatId: '120363427548927966@g.us', runtimeBindingId: 'docker-local' })).resolves.toMatchObject({
       status: null,
       participants: [],
       contacts: [],

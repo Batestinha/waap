@@ -270,7 +270,7 @@ export const builtinControls: ControlDescriptor[] = [
 
   botProfile({ key: 'ENABLE_WHATSAPP_RUNTIME', description: 'Enable the live WhatsApp adapter in the bot container.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false }),
   botProfile({ key: 'WA_AUTH_STRATEGY', description: 'WhatsApp auth persistence strategy.', order: 20, schema: { type: 'enum', enum: enumOptions(['local', 'remote']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
-  botProfile({ key: 'WA_LOCAL_AUTH_PATH', description: 'LocalAuth session path inside the bot container volume.', order: 30, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/wwebjs_auth/sessions/docker-local' }),
+  botProfile({ key: 'WA_LOCAL_AUTH_PATH', description: 'LocalAuth session path inside the bot container volume. Blank lets the linked WhatsApp account choose its session-owned path.', order: 30, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '' }),
   botProfile({ key: 'WA_LINK_METHOD', description: 'Link the WhatsApp session by pairing code or QR.', order: 40, schema: { type: 'enum', enum: enumOptions(['pairing_code', 'qr']) }, ui: { widget: 'segmented' }, defaultValue: 'pairing_code' }),
   botProfile({ key: 'WA_PAIRING_PHONE_NUMBER', description: 'Phone number used when requesting a pairing code.', order: 50, schema: { type: 'string', format: 'phone' }, ui: { widget: 'text' } }),
   botProfile({ key: 'WA_PAIRING_CODE_SHOW_NOTIFICATION', description: 'Show pairing code notification through the runtime.', order: 60, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
@@ -306,7 +306,7 @@ export const builtinControls: ControlDescriptor[] = [
 
   internalBootstrapEnv({ key: 'WHATSAPP_SESSION_ID', reason: 'WhatsApp session identity is managed through the session/profile lifecycle UI, not generic bootstrap editing.', order: 900 }),
   internalBootstrapEnv({ key: 'RUNTIME_BINDING_ID', reason: 'Runtime binding identity is managed through the session/profile lifecycle UI, not generic bootstrap editing.', order: 910 }),
-  internalBootstrapEnv({ key: 'BOT_PROFILE_ID', reason: 'Reusable bot profile identity is managed through the session/profile lifecycle UI, not generic bootstrap editing.', order: 920, defaultValue: 'docker-local' }),
+  internalBootstrapEnv({ key: 'BOT_PROFILE_ID', reason: 'Bot preset identity is managed through the account/bot lifecycle UI, not generic bootstrap editing.', order: 920, defaultValue: 'operator-console' }),
   internalBootstrapEnv({ key: 'APP_HOST', reason: 'Internal runtime HTTP bind address used by container wiring.', order: 930, defaultValue: '0.0.0.0' }),
   internalBootstrapEnv({ key: 'APP_PORT', reason: 'Internal runtime HTTP port used by container wiring.', order: 940, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, defaultValue: 3000 }),
   internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 950, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
