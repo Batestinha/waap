@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient, WhatsAppAccountRouteKind, WhatsAppSessionRol
 import { prisma } from '../db/prisma';
 import type { NormalizedMessage, PollVoteUpdate } from '../transport/transportTypes';
 import { resolveBotProfileId, resolveRuntimeBindingId, resolveWhatsAppSessionId } from '../tenancy/botProfileTenant';
+import { RuntimeLeaseService } from './runtimeLease';
 
 export interface AccountRouteDecision {
   handle: boolean;
@@ -17,12 +18,16 @@ interface RuntimeSessionContext {
 }
 
 export class WhatsAppAccountRoutingService {
+  private readonly leases: RuntimeLeaseService;
+
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly botProfileId: string = resolveBotProfileId(),
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId),
     private readonly whatsAppSessionId: string = resolveWhatsAppSessionId(undefined, botProfileId)
-  ) {}
+  ) {
+    this.leases = new RuntimeLeaseService(db, runtimeBindingId);
+  }
 
   async shouldArchiveMessage(message: NormalizedMessage): Promise<boolean> {
     const session = await this.runtimeSessionContext();
@@ -69,6 +74,14 @@ export class WhatsAppAccountRoutingService {
         reason: 'routed-to-another-profile'
       };
     }
+    if (!(await this.leases.acquire({ whatsAppAccountId: session.accountId, workflowKey: `message:${routedBotProfileId}` }))) {
+      return {
+        handle: false,
+        accountId: session.accountId,
+        routedBotProfileId,
+        reason: 'workflow-lease-held'
+      };
+    }
 
     return this.claimProcessing({
       accountId: session.accountId,
@@ -97,6 +110,14 @@ export class WhatsAppAccountRoutingService {
         accountId: session.accountId,
         routedBotProfileId,
         reason: 'routed-to-another-profile'
+      };
+    }
+    if (!(await this.leases.acquire({ whatsAppAccountId: session.accountId, workflowKey: `poll:${routedBotProfileId}` }))) {
+      return {
+        handle: false,
+        accountId: session.accountId,
+        routedBotProfileId,
+        reason: 'workflow-lease-held'
       };
     }
     return this.claimProcessing({

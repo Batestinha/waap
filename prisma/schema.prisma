@@ -182,6 +182,7 @@ model WhatsAppAccount {
   routes             WhatsAppAccountRoute[]
   archiveReceipts    WhatsAppAccountArchiveReceipt[]
   processingReceipts WhatsAppAccountProcessingReceipt[]
+  runtimeLeases      RuntimeLease[]
 
   @@index([updatedAt])
 }
@@ -256,6 +257,7 @@ model RuntimeBinding {
   flowSessions      FlowSession[]
   archiveReceipts   WhatsAppAccountArchiveReceipt[]
   processingReceipts WhatsAppAccountProcessingReceipt[]
+  runtimeLeases     RuntimeLease[]
 
   @@index([whatsAppSessionId])
   @@index([botProfileId])
@@ -960,6 +962,22 @@ model WhatsAppAccountProcessingReceipt {
   @@index([whatsAppAccountId, chatId, firstSeenAt])
   @@index([routedBotProfileId])
   @@index([firstRuntimeBindingId])
+}
+
+model RuntimeLease {
+  id                String          @id @default(cuid())
+  whatsAppAccountId String
+  workflowKey       String
+  runtimeBindingId  String
+  fencingToken      Int             @default(1)
+  expiresAt         DateTime
+  updatedAt         DateTime        @updatedAt
+  account           WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  runtimeBinding    RuntimeBinding  @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+
+  @@unique([whatsAppAccountId, workflowKey])
+  @@index([runtimeBindingId])
+  @@index([expiresAt])
 }
 
 model WaMessageMedia {
