@@ -1473,6 +1473,7 @@ describe('operator console', () => {
     expect(app).toContain('Global toggle enabled: community member access is on for all managed community scopes.');
     expect(app).toContain('Leave blank for indefinite message/search retention.');
     expect(scopesPage).toContain("stringValue(storage.path) !== 'enabled'");
+    expect(scopesPage).toContain("confirmTitle: 'Enable plugin for scope'");
     expect(app).not.toContain('<Drawer title={scopeLabel');
     expect(app).not.toContain('Require managed groups');
     expect(app).not.toContain('Require scoped groups');

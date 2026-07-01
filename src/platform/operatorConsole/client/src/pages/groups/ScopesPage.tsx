@@ -193,7 +193,7 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
             <Card size="small" key={pluginId || index} title={stringValue(plugin.name ?? pluginId, 'Plugin')} extra={<StatusTag value={enabled ? 'enabled' : 'disabled'} />}>
               <Space direction="vertical" className="full-width">
                 <Space wrap>
-                  <Button disabled={enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.enable', body: { pluginId, scopeId }, successMessage: 'Plugin enabled for scope.' })}>Enable</Button>
+                  <Button disabled={enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.enable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Enable plugin for scope', confirmContent: `Enable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin enabled for scope.' })}>Enable</Button>
                   <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
                 </Space>
                 {instance ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} runtimeBindingId={props.runtimeBindingId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
