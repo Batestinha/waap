@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
-import { useMemo, useState } from 'react';
-import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tabs, Typography } from 'antd';
-import { Download, Eye, FileJson, FileText } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tag, Tabs, Typography } from 'antd';
+import { Download, Eye, FileJson, FileText, History, RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
+import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { ResourceView } from '../../components/ResourceView';
@@ -14,6 +15,9 @@ import { api, errorMessage, withQueryParams } from '../../api/client';
 
 export function ArchivePage(props: RoutedPageProps): ReactElement {
   const [filters, setFilters] = useState({ query: '', chatId: '', authorWid: '', since: '', until: '', limit: '50' });
+  const [selectedHistoryChatIds, setSelectedHistoryChatIds] = useState<string[]>([]);
+  const [historyReplayOptions, setHistoryReplayOptions] = useState<HistoryReplayOptions>({ limit: 500, since: '', until: '' });
+  const [historyReplayRunning, setHistoryReplayRunning] = useState(false);
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const query = useMemo(() => {
     const entries = Object.entries({ ...filters, runtimeBindingId })
@@ -21,7 +25,44 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     return new URLSearchParams(entries);
   }, [filters, runtimeBindingId]);
   const archive = useOptionalPageData<ChatArchiveState>(runtimeBindingId ? `/api/v1/chat/archive?${query.toString()}` : null, props.refreshKey, props.onAuthLost);
+  const managedGroups = useOptionalPageData<GroupTreeState>(
+    runtimeBindingId ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId, filter: 'ENROLLED' }) : null,
+    props.refreshKey,
+    props.onAuthLost
+  );
+  const historyGroups = useMemo(() => managedArchiveGroups(managedGroups.data), [managedGroups.data]);
+  const archiveActions = useOperatorActionRunner(() => {
+    archive.reload();
+  }, runtimeBindingId);
   const [selectedMessage, setSelectedMessage] = useState<unknown | null>(null);
+
+  useEffect(() => {
+    setSelectedHistoryChatIds([]);
+  }, [runtimeBindingId]);
+
+  useEffect(() => {
+    const available = new Set(historyGroups.map((group) => group.chatId));
+    setSelectedHistoryChatIds((current) => current.filter((chatId) => available.has(chatId)));
+  }, [historyGroups]);
+
+  const replaySelectedHistory = async (): Promise<void> => {
+    if (!selectedHistoryChatIds.length) {
+      return;
+    }
+    setHistoryReplayRunning(true);
+    try {
+      await archiveActions.runAction<ArchiveReplayResult>({
+        actionId: 'chatArchive.replayNow',
+        body: replayRequestBody(selectedHistoryChatIds, historyReplayOptions),
+        confirm: true,
+        confirmTitle: 'Fetch pre-enrollment history',
+        confirmContent: `Fetch eligible existing WhatsApp messages for ${selectedHistoryChatIds.length} selected managed group${selectedHistoryChatIds.length === 1 ? '' : 's'}?`,
+        successMessage: 'History fetch completed.'
+      });
+    } finally {
+      setHistoryReplayRunning(false);
+    }
+  };
 
   if (!runtimeBindingId) {
     return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
@@ -42,6 +83,19 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                   children: (
                     <Space direction="vertical" size="large" className="full-width">
                       <ArchiveSummary data={data} />
+                      <ArchiveHistoryBackfillCard
+                        groups={historyGroups}
+                        loading={managedGroups.loading}
+                        error={managedGroups.error}
+                        selectedChatIds={selectedHistoryChatIds}
+                        options={historyReplayOptions}
+                        replayResult={archiveActions.result}
+                        running={historyReplayRunning}
+                        onSelectionChange={setSelectedHistoryChatIds}
+                        onOptionsChange={setHistoryReplayOptions}
+                        onReloadGroups={managedGroups.reload}
+                        onReplay={() => void replaySelectedHistory()}
+                      />
                       <ArchiveSearchCard chats={chats} filters={filters} setFilters={setFilters} onSearch={archive.reload} />
                       <Card title="Archived Chats">
                       <ArchiveChatGroups chats={chats} filters={filters} runtimeBindingId={runtimeBindingId} onSelectChat={(chatId) => setFilters((current) => ({ ...current, chatId }))} />
@@ -94,6 +148,180 @@ function ArchiveSummary(props: { data: ChatArchiveState }): ReactElement {
   );
 }
 
+function ArchiveHistoryBackfillCard(props: {
+  groups: ManagedArchiveGroup[];
+  loading: boolean;
+  error: string;
+  selectedChatIds: string[];
+  options: HistoryReplayOptions;
+  replayResult: unknown;
+  running: boolean;
+  onSelectionChange: (chatIds: string[]) => void;
+  onOptionsChange: (options: HistoryReplayOptions) => void;
+  onReloadGroups: () => void;
+  onReplay: () => void;
+}): ReactElement {
+  const allChatIds = props.groups.map((group) => group.chatId);
+  const selected = new Set(props.selectedChatIds);
+  const allSelected = allChatIds.length > 0 && allChatIds.every((chatId) => selected.has(chatId));
+  const sectionRows = historyGroupSections(props.groups);
+  const updateOptions = (patch: Partial<HistoryReplayOptions>) => props.onOptionsChange({ ...props.options, ...patch });
+
+  return (
+    <Card
+      title="Managed Group History Backfill"
+      extra={<Button size="small" icon={<RefreshCw size={15} />} loading={props.loading} onClick={props.onReloadGroups}>Refresh groups</Button>}
+    >
+      <Space direction="vertical" size="middle" className="full-width">
+        {props.error ? <Alert type="error" showIcon message={props.error} /> : null}
+        <Space wrap className="operator-toolbar">
+          <Checkbox
+            checked={allSelected}
+            indeterminate={props.selectedChatIds.length > 0 && !allSelected}
+            disabled={!allChatIds.length}
+            onChange={(event) => props.onSelectionChange(event.target.checked ? allChatIds : [])}
+          >
+            Select all
+          </Checkbox>
+          <InputNumber
+            min={1}
+            max={5000}
+            value={props.options.limit}
+            onChange={(value) => updateOptions({ limit: typeof value === 'number' ? value : 500 })}
+            addonAfter="messages"
+          />
+          <DatePicker.RangePicker
+            showTime
+            onChange={(dates) => updateOptions({
+              since: dates?.[0]?.toDate().toISOString() ?? '',
+              until: dates?.[1]?.toDate().toISOString() ?? ''
+            })}
+          />
+          <Button
+            type="primary"
+            icon={<History size={15} />}
+            loading={props.running}
+            disabled={!props.selectedChatIds.length}
+            onClick={props.onReplay}
+          >
+            Fetch pre-enrollment history
+          </Button>
+        </Space>
+
+        {props.loading && !props.groups.length ? (
+          <Typography.Text type="secondary">Loading managed groups...</Typography.Text>
+        ) : null}
+        {!props.loading && !props.groups.length ? (
+          <Typography.Text type="secondary">No enrolled managed groups found.</Typography.Text>
+        ) : null}
+        {sectionRows.length ? (
+          <div className="archive-history-group-list">
+            {sectionRows.map((section) => (
+              <ArchiveHistoryGroupSection
+                key={section.title}
+                title={section.title}
+                groups={section.groups}
+                selected={selected}
+                onSelectionChange={props.onSelectionChange}
+              />
+            ))}
+          </div>
+        ) : null}
+        <ArchiveReplaySummary result={props.replayResult} />
+      </Space>
+    </Card>
+  );
+}
+
+function ArchiveHistoryGroupSection(props: {
+  title: string;
+  groups: ManagedArchiveGroup[];
+  selected: Set<string>;
+  onSelectionChange: (chatIds: string[]) => void;
+}): ReactElement {
+  const sectionChatIds = props.groups.map((group) => group.chatId);
+  const selectedCount = sectionChatIds.filter((chatId) => props.selected.has(chatId)).length;
+  const toggleSection = (checked: boolean) => {
+    const next = new Set(props.selected);
+    for (const chatId of sectionChatIds) {
+      if (checked) {
+        next.add(chatId);
+      } else {
+        next.delete(chatId);
+      }
+    }
+    props.onSelectionChange([...next]);
+  };
+
+  return (
+    <section className="archive-history-group-section">
+      <div className="archive-history-group-section-heading">
+        <Checkbox
+          checked={selectedCount === sectionChatIds.length}
+          indeterminate={selectedCount > 0 && selectedCount < sectionChatIds.length}
+          onChange={(event) => toggleSection(event.target.checked)}
+        >
+          {props.title}
+        </Checkbox>
+        <Tag>{selectedCount}/{sectionChatIds.length}</Tag>
+      </div>
+      <div className="archive-history-group-grid">
+        {props.groups.map((group) => (
+          <ArchiveHistoryGroupRow
+            key={group.chatId}
+            group={group}
+            checked={props.selected.has(group.chatId)}
+            onChange={(checked) => {
+              const next = new Set(props.selected);
+              if (checked) {
+                next.add(group.chatId);
+              } else {
+                next.delete(group.chatId);
+              }
+              props.onSelectionChange([...next]);
+            }}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function ArchiveHistoryGroupRow(props: {
+  group: ManagedArchiveGroup;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}): ReactElement {
+  return (
+    <div className="archive-history-group-row">
+      <Checkbox checked={props.checked} onChange={(event) => props.onChange(event.target.checked)} />
+      <div className="archive-history-group-row-main">
+        <Typography.Text strong>{props.group.displayName}</Typography.Text>
+        <Typography.Text type="secondary">{props.group.chatId}</Typography.Text>
+        <Space size={[6, 6]} wrap>
+          <Tag>{props.group.kind}</Tag>
+          {props.group.scopes.map((scope) => <Tag key={scope}>{scope}</Tag>)}
+        </Space>
+      </div>
+    </div>
+  );
+}
+
+function ArchiveReplaySummary(props: { result: unknown }): ReactElement | null {
+  const result = asArchiveReplayResult(props.result);
+  if (!result) {
+    return null;
+  }
+  return (
+    <div className="archive-replay-summary">
+      <Statistic title="Groups" value={result.chatCount} />
+      <Statistic title="Fetched" value={result.totals.fetched} />
+      <Statistic title="Archived" value={result.totals.archived} />
+      <Statistic title="Skipped" value={result.totals.skipped} />
+    </div>
+  );
+}
+
 function ArchiveSearchCard(props: {
   chats: Array<Record<string, unknown>>;
   filters: ArchiveFilters;
@@ -130,6 +358,132 @@ type ArchiveFilters = {
   until: string;
   limit: string;
 };
+
+interface HistoryReplayOptions {
+  limit: number;
+  since: string;
+  until: string;
+}
+
+interface ArchiveReplayResult {
+  chatCount: number;
+  totals: {
+    fetched: number;
+    archived: number;
+    skipped: number;
+  };
+}
+
+interface GroupTreeState {
+  groups?: GroupSummary[] | undefined;
+  communities?: CommunityNode[] | undefined;
+  standaloneGroups?: GroupSummary[] | undefined;
+  orphanChildGroups?: GroupSummary[] | undefined;
+}
+
+interface CommunityNode {
+  community: GroupSummary;
+  announcementGroups?: GroupSummary[] | undefined;
+  childGroups?: GroupSummary[] | undefined;
+}
+
+interface GroupSummary {
+  chatId: string;
+  displayName?: string | undefined;
+  enrollmentStatus?: string | undefined;
+  managementMode?: string | undefined;
+  scopes?: Array<{ id?: string | undefined; name?: string | undefined; kind?: string | undefined }> | undefined;
+}
+
+interface ManagedArchiveGroup {
+  chatId: string;
+  displayName: string;
+  kind: string;
+  section: string;
+  scopes: string[];
+}
+
+function replayRequestBody(chatIds: string[], options: HistoryReplayOptions): Record<string, unknown> {
+  return {
+    chatIds,
+    limit: options.limit,
+    ...(options.since ? { since: options.since } : {}),
+    ...(options.until ? { until: options.until } : {})
+  };
+}
+
+function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiveGroup[] {
+  if (!tree) {
+    return [];
+  }
+  const rows = new Map<string, ManagedArchiveGroup>();
+  const add = (group: GroupSummary | undefined, kind: string, section: string) => {
+    if (!group?.chatId || group.enrollmentStatus !== 'ENROLLED') {
+      return;
+    }
+    rows.set(group.chatId, {
+      chatId: group.chatId,
+      displayName: group.displayName?.trim() || group.chatId,
+      kind,
+      section,
+      scopes: (group.scopes ?? [])
+        .map((scope) => scope.name?.trim() || scope.id?.trim() || '')
+        .filter(Boolean)
+    });
+  };
+
+  for (const node of tree.communities ?? []) {
+    const communityName = node.community.displayName?.trim() || node.community.chatId;
+    add(node.community, 'Community', communityName);
+    for (const group of node.announcementGroups ?? []) {
+      add(group, 'Announcement', communityName);
+    }
+    for (const group of node.childGroups ?? []) {
+      add(group, 'Group', communityName);
+    }
+  }
+  for (const group of tree.standaloneGroups ?? []) {
+    add(group, 'Group', 'Standalone Groups');
+  }
+  for (const group of tree.orphanChildGroups ?? []) {
+    add(group, 'Group', 'Orphaned Community Children');
+  }
+  for (const group of tree.groups ?? []) {
+    if (!rows.has(group.chatId)) {
+      add(group, 'Group', 'Managed Groups');
+    }
+  }
+
+  return [...rows.values()].sort((left, right) =>
+    left.section.localeCompare(right.section) ||
+    left.displayName.localeCompare(right.displayName) ||
+    left.chatId.localeCompare(right.chatId)
+  );
+}
+
+function historyGroupSections(groups: ManagedArchiveGroup[]): Array<{ title: string; groups: ManagedArchiveGroup[] }> {
+  const sections = new Map<string, ManagedArchiveGroup[]>();
+  for (const group of groups) {
+    sections.set(group.section, [...(sections.get(group.section) ?? []), group]);
+  }
+  return [...sections.entries()].map(([title, sectionGroups]) => ({ title, groups: sectionGroups }));
+}
+
+function asArchiveReplayResult(value: unknown): ArchiveReplayResult | null {
+  const record = asRecord(value);
+  const totals = asRecord(record.totals);
+  if (!Number.isFinite(Number(record.chatCount)) || !Number.isFinite(Number(totals.fetched))) {
+    return null;
+  }
+  return {
+    chatCount: Number(record.chatCount),
+    totals: {
+      fetched: Number(totals.fetched),
+      archived: Number(totals.archived ?? 0),
+      skipped: Number(totals.skipped ?? 0)
+    }
+  };
+}
 
 function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filters: ArchiveFilters; runtimeBindingId: string; onSelectChat: (chatId: string) => void }): ReactElement {
   const groups = new Map<string, Array<Record<string, unknown>>>();

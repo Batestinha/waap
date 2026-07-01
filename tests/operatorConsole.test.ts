@@ -160,6 +160,15 @@ describe('operator console', () => {
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'chatArchive.replay' })
     ]));
+    expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'chatArchive.replayNow',
+        title: 'Fetch pre-enrollment history',
+        domain: 'chat-archive',
+        runtime: 'bot',
+        dangerous: true
+      })
+    ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-sessions')).toMatchObject({
       title: 'WhatsApp Accounts',
       apiPath: '/api/v1/profiles',
@@ -1469,18 +1478,25 @@ describe('operator console', () => {
     expect(css).toContain('grid-template-columns: minmax(0, 1fr);');
   });
 
-  it('does not render managed-group chat archive replay controls', () => {
+  it('renders managed-group chat archive backfill controls without legacy replay paths', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
 
+    expect(app).toContain("withQueryParams('/api/v1/groups/tree', { runtimeBindingId, filter: 'ENROLLED' })");
+    expect(app).toContain('function ArchiveHistoryBackfillCard');
+    expect(app).toContain('Managed Group History Backfill');
+    expect(app).toContain('Fetch pre-enrollment history');
+    expect(app).toContain("actionId: 'chatArchive.replayNow'");
+    expect(app).toContain('selectedHistoryChatIds');
+    expect(app).toContain('historyGroupSections');
     expect(app).not.toContain('/api/v1/groups?filter=ENROLLED');
     expect(app).not.toContain('/api/v1/chat/archive-replay');
     expect(app).not.toContain('function chatArchiveManagedGroupsBody');
     expect(app).not.toContain('data-chat-archive-managed-group');
     expect(app).not.toContain('data-chat-archive-select-all');
-    expect(app).not.toContain('Archive chats');
+    expect(css).toContain('.archive-history-group-row');
+    expect(css).toContain('.archive-replay-summary');
     expect(css).not.toContain('.archive-managed-group-row');
-    expect(css).not.toContain('.archive-replay-summary');
   });
 
   it('separates viewing and downloading chat archive exports in the operator-console UI', () => {
@@ -2111,6 +2127,16 @@ describe('operator console', () => {
               actionId: 'group.attach',
               result: { scopeId: 'scope-1', chatId: '120363427548927966@g.us', attached: true, participantCount: 2 }
             }
+          : urlText.includes('/internal/admin/actions/chatArchive.replayNow')
+            ? {
+                ok: true,
+                actionId: 'chatArchive.replayNow',
+                result: {
+                  chatCount: 1,
+                  results: [{ chatId: '120363427548927966@g.us', fetched: 5, considered: 5, archived: 4, skipped: 1 }],
+                  totals: { fetched: 5, considered: 5, archived: 4, skipped: 1, skippedReasons: {} }
+                }
+              }
           : {
               ok: true,
               actionId: 'group.discover',
@@ -2152,6 +2178,15 @@ describe('operator console', () => {
       ok: true,
       result: { attached: true, participantCount: 2 }
     });
+    await expect(runtimeOperations.executeOperatorConsoleAction('chatArchive.replayNow', {
+      chatIds: ['120363427548927966@g.us'],
+      limit: 500,
+      runtimeBindingId: 'docker-local',
+      confirm: true
+    })).resolves.toMatchObject({
+      ok: true,
+      result: { chatCount: 1 }
+    });
     expect(fetchMock).toHaveBeenNthCalledWith(1, new URL('http://localhost:3000/internal/runtime/status'), expect.objectContaining({
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bridge-token'
@@ -2170,6 +2205,16 @@ describe('operator console', () => {
         chatId: '120363427548927966@g.us',
         runtimeBindingId: 'docker-local',
         confirm: true
+      }),
+      headers: expect.objectContaining({
+        'x-wa-bot-admin-token': 'bridge-token'
+      })
+    }));
+    expect(fetchMock).toHaveBeenNthCalledWith(6, new URL('http://localhost:3000/internal/admin/actions/chatArchive.replayNow'), expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        chatIds: ['120363427548927966@g.us'],
+        limit: 500
       }),
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bridge-token'

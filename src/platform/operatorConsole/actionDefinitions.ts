@@ -538,6 +538,19 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     ...(mutation === 'durable' ? { confirmation: { required: true } } : {})
   })),
 
+  action({
+    id: 'chatArchive.replayNow',
+    title: 'Fetch pre-enrollment history',
+    description: 'Fetch eligible existing WhatsApp messages for selected managed groups and add them to the chat archive.',
+    domain: 'chat-archive',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+
   ...([
     ['plugin.list', '/plugin list', 'Read plugin instances.'],
     ['plugin.registry', '/plugin registry', 'Read plugin registry metadata.'],

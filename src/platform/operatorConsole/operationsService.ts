@@ -951,8 +951,9 @@ export class OperatorConsoleOperationsService {
       throw httpError(409, `Operator-console action ${actionId} requires confirm=true.`);
     }
 
+    const runtimeBody = actionId === 'chatArchive.replayNow' ? runtimeBridgeActionBody(body) : body ?? {};
     const result = action.runtime === 'bot'
-      ? await this.executeRuntimeBridgeActionForBinding(actionId, body ?? {}, (await this.resolveRuntimeContext(envelope)).runtimeBindingId)
+      ? await this.executeRuntimeBridgeActionForBinding(actionId, runtimeBody, (await this.resolveRuntimeContext(envelope)).runtimeBindingId)
       : await this.executeImplementedOperatorConsoleAction(actionId, body ?? {});
     if (action.mutation !== 'none') {
       await this.auditOperatorConsoleAction(actionId, body);
@@ -2220,6 +2221,18 @@ function parseKnownType(value: string | undefined): KnownTypeFilter | undefined 
 
 function parseAccessPlane(value: string | undefined): AccessPlaneFilter | undefined {
   return value === 'bot_admin' || value === 'group_admin' || value === 'group_member' ? value : undefined;
+}
+
+function runtimeBridgeActionBody(body: unknown): unknown {
+  if (!isRecord(body)) {
+    return body ?? {};
+  }
+  const { confirm: _confirm, runtimeBindingId: _runtimeBindingId, envFile: _envFile, ...runtimeBody } = body;
+  return runtimeBody;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
 function operatorConsoleCommandStatus(
