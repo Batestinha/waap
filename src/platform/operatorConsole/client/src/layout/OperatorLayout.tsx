@@ -1,8 +1,8 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
-import { Button, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
+import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
 import type { MenuProps } from 'antd';
-import { Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, RefreshCw, Server, Shield } from 'lucide-react';
+import { Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, Server, Shield } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsoleNavIcon, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath, routeForPage } from '../app/paths';
@@ -93,7 +93,7 @@ export function OperatorLayout(props: {
           </Space>
           <Space className="operator-header-actions">
             <RuntimeContextControls runtimeContext={props.runtimeContext} refresh={props.refresh} />
-            <Button type="text" icon={<RefreshCw size={18} />} onClick={props.refresh} aria-label="Refresh page" />
+            <Divider type="vertical" className="operator-header-divider" />
             <Button type="text" icon={<LogOut size={18} />} onClick={props.logout} aria-label="Log out" />
           </Space>
         </Header>
