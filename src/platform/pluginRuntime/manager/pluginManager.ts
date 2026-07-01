@@ -491,15 +491,22 @@ export class PluginManager {
     if (enabled) {
       await this.assertPluginCanEnable(pluginId, scopeId);
     }
+    const current = await this.db.pluginInstance.findUnique({
+      where: { pluginId_scopeId: { pluginId, scopeId } }
+    });
+    const configJson = configWithEnablement(manifest.configSchema.parse({}), current?.configJson, enabled) as Prisma.InputJsonObject;
     await this.db.pluginInstance.upsert({
       where: { pluginId_scopeId: { pluginId, scopeId } },
       create: {
         pluginId,
         scopeId,
         enabled,
-        configJson: manifest.configSchema.parse({})
+        configJson
       },
-      update: { enabled }
+      update: {
+        enabled,
+        configJson
+      }
     });
   }
 
@@ -1733,6 +1740,17 @@ function asConfigRecord(value: unknown): Record<string, unknown> {
     return {};
   }
   return value as Record<string, unknown>;
+}
+
+function configWithEnablement(defaultConfig: Record<string, unknown>, currentConfig: unknown, enabled: boolean): Record<string, unknown> {
+  const next = {
+    ...defaultConfig,
+    ...asConfigRecord(currentConfig)
+  };
+  if (typeof defaultConfig.enabled === 'boolean') {
+    next.enabled = enabled;
+  }
+  return next;
 }
 
 async function fileSummary(filePath: string): Promise<{ exists: boolean; sizeBytes: number }> {

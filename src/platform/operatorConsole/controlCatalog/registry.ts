@@ -9,7 +9,7 @@ import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
-import { BUNDLED_PLUGINS, getPluginManifest } from '../../pluginRuntime/registry';
+import { BUNDLED_PLUGINS, getOfficialPluginManifest, getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { pluginLoadPolicyFromConfig } from '../../pluginRuntime/manager/pluginConfig';
 import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
@@ -545,9 +545,9 @@ export class ControlCatalogService {
   }
 
   private async pluginManifest(pluginId: string): Promise<PluginManifest | undefined> {
-    const bundled = getPluginManifest(pluginId);
-    if (bundled) {
-      return bundled;
+    const local = getPluginManifest(pluginId) ?? getOfficialPluginManifest(pluginId);
+    if (local) {
+      return local;
     }
     if (!this.hasInstallationModel()) {
       return undefined;

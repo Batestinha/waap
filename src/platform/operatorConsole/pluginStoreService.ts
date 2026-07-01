@@ -10,6 +10,7 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
 import type { PluginDependency, PluginManifest } from '../pluginRuntime/manifest';
 import { BUNDLED_PLUGINS } from '../pluginRuntime/registry';
+import { OFFICIAL_CATALOG_PLUGINS } from '../../plugins/official';
 import { compareSemver, satisfiesSemverRange } from '../pluginRuntime/semver';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import {
@@ -535,9 +536,13 @@ export class PluginStoreService {
   }
 
   private async loadRuntimeCatalog(context?: PluginStoreRuntimeContext | undefined): Promise<RuntimeCatalog> {
+    const installations = await this.activeInstallations();
+    const installedOfficialCatalogPlugins = OFFICIAL_CATALOG_PLUGINS.filter((plugin) =>
+      installations.some((installation) => installation.pluginId === plugin.manifest.pluginId)
+    );
     const runtime = await new PluginRuntimeLoader({
       db: this.db,
-      bundledPlugins: BUNDLED_PLUGINS,
+      bundledPlugins: [...BUNDLED_PLUGINS, ...installedOfficialCatalogPlugins],
       policy: pluginLoadPolicyFromConfig(this.configForContext(context))
     }).loadPlugins();
     return {

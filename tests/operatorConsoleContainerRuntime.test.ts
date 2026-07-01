@@ -100,6 +100,34 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('patches installed official catalog plugin controls with local official manifests', async () => {
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      pluginInstallations: [{
+        pluginId: 'official.piwigo-gallery',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+      }]
+    });
+    const { service } = fixture({ db });
+
+    const updated = await service.patchControl('plugin.official.piwigo-gallery.maxFileBytes', {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: 1024
+    });
+
+    expect(updated).toMatchObject({ effectiveValue: 1024, source: 'db' });
+    expect(db.state.pluginInstances[0]).toMatchObject({
+      pluginId: 'official.piwigo-gallery',
+      scopeId: 'scope-1',
+      enabled: false,
+      configJson: expect.objectContaining({
+        enabled: false,
+        maxFileBytes: 1024
+      })
+    });
+  });
+
   it('requires a scopeId when patching plugin scope config controls', async () => {
     const { service } = fixture();
 
@@ -906,6 +934,12 @@ function fakeDb(seed: {
   runtimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   botProfiles?: Array<{ id: string; displayName: string | null }> | undefined;
   scopes?: Array<{ id: string; botProfileId: string | null }> | undefined;
+  pluginInstallations?: Array<{
+    pluginId: string;
+    packageManifestJson: Record<string, unknown>;
+    status?: string | undefined;
+    installedAt?: Date | undefined;
+  }> | undefined;
   pluginInstances?: Array<{
     pluginId: string;
     scopeId: string;
@@ -938,6 +972,12 @@ function fakeDb(seed: {
     }>;
     deletedRuntimeBindingIds: string[];
     scopes: Array<{ id: string; botProfileId: string | null }>;
+    pluginInstallations: Array<{
+      pluginId: string;
+      packageManifestJson: Record<string, unknown>;
+      status: string;
+      installedAt: Date;
+    }>;
     pluginInstances: Array<{
       pluginId: string;
       scopeId: string;
@@ -953,6 +993,11 @@ function fakeDb(seed: {
     botProfileBindings: [],
     deletedRuntimeBindingIds: [],
     scopes: seed.scopes ?? [],
+    pluginInstallations: (seed.pluginInstallations ?? []).map((installation) => ({
+      ...installation,
+      status: installation.status ?? 'INSTALLED',
+      installedAt: installation.installedAt ?? new Date('2026-06-16T10:00:00Z')
+    })),
     pluginInstances: seed.pluginInstances ?? []
   };
   return {
@@ -1239,6 +1284,12 @@ function fakeDb(seed: {
         state.pluginInstances.push(created);
         return created;
       }
+    },
+    pluginInstallation: {
+      findMany: async (input?: { where?: { status?: string | undefined }; orderBy?: unknown }) =>
+        state.pluginInstallations.filter((installation) =>
+          !input?.where?.status || installation.status === input.where.status
+        )
     }
   };
 }

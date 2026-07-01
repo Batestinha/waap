@@ -152,6 +152,96 @@ describe('PluginManager', () => {
     });
   });
 
+  it('syncs top-level config enabled with plugin instance enablement', async () => {
+    const store = createPluginDb();
+    const manifest = validatePluginManifest({
+      pluginId: 'example.toggle',
+      kind: 'managed_group',
+      version: '0.1.0',
+      coreApiRange: '>=0.1.0',
+      messageNamespace: 'example.toggle',
+      descriptionKey: 'example.toggle.description',
+      defaultMessages: {
+        'example.toggle.description': 'Toggle plugin for tests.'
+      },
+      commands: ['/toggle run'],
+      requiredPermissions: [],
+      requiredBotCapabilities: [],
+      configSchema: z.object({
+        enabled: z.boolean().default(false),
+        label: z.string().default('default')
+      }).default({}),
+      dangerousActions: [],
+      backgroundJobs: []
+    });
+    const manager = new PluginManager(store.db, [manifest]);
+    store.pluginInstallations.push({
+      id: 'installation-example-toggle',
+      pluginId: manifest.pluginId,
+      version: manifest.version,
+      status: 'INSTALLED',
+      sourceKind: 'BUNDLED',
+      sourceUri: null,
+      installedPath: null,
+      packageName: null,
+      checksumSha256: null,
+      signatureJson: null,
+      signerKeyId: null,
+      trustLevel: 'OFFICIAL',
+      manifestJson: {},
+      packageManifestJson: {
+        schemaVersion: 1,
+        pluginId: manifest.pluginId,
+        name: manifest.pluginId,
+        description: 'Toggle plugin for tests.',
+        kind: 'managed_group',
+        version: manifest.version,
+        coreApiRange: manifest.coreApiRange,
+        entrypoint: 'index.js',
+        messageNamespace: manifest.messageNamespace,
+        descriptionKey: manifest.descriptionKey,
+        commands: manifest.commands,
+        eventSubscriptions: [],
+        requiredPermissions: [],
+        requiredBotCapabilities: [],
+        dangerousActions: [],
+        backgroundJobs: [],
+        dependencies: []
+      },
+      compatibilityJson: { coreApiRange: manifest.coreApiRange, compatible: true },
+      dependencyJson: [],
+      dataVersion: null,
+      installedAt: new Date('2026-06-24T00:00:00.000Z'),
+      updatedAt: new Date('2026-06-24T00:00:00.000Z'),
+      removedAt: null,
+      lastVerifiedAt: null,
+      lastError: null
+    });
+
+    await manager.setEnabled('example.toggle', 'scope-1', true);
+
+    expect(store.pluginInstances[0]).toMatchObject({
+      pluginId: 'example.toggle',
+      scopeId: 'scope-1',
+      enabled: true,
+      configJson: {
+        enabled: true,
+        label: 'default'
+      }
+    });
+
+    store.pluginInstances[0]!.configJson.label = 'custom';
+    await manager.setEnabled('example.toggle', 'scope-1', false);
+
+    expect(store.pluginInstances[0]).toMatchObject({
+      enabled: false,
+      configJson: {
+        enabled: false,
+        label: 'custom'
+      }
+    });
+  });
+
   it('resolves plugin config from parent scopes to child scopes', async () => {
     const db = createDb({
       scopes: {

@@ -242,7 +242,8 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeB
 function pluginScopeControls(controls: ControlValueResponse[], pluginId: string): ControlValueResponse[] {
   return controls.filter((control) => {
     const storage = asRecord(control.descriptor.storage);
-    return stringValue(storage.pluginId) === pluginId || control.descriptor.id.includes(pluginId);
+    const matchesPlugin = stringValue(storage.pluginId) === pluginId || control.descriptor.id.includes(pluginId);
+    return matchesPlugin && stringValue(storage.path) !== 'enabled';
   });
 }
 

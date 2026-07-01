@@ -1442,6 +1442,7 @@ describe('operator console', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
+    const scopesPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/groups/ScopesPage.tsx'), 'utf8');
 
     expect(app).toContain('function GroupsPage');
     expect(app).toContain('function ScopesPage');
@@ -1471,6 +1472,7 @@ describe('operator console', () => {
     expect(app).toContain('Global toggle enabled: chat archiving is on for all group scopes.');
     expect(app).toContain('Global toggle enabled: community member access is on for all managed community scopes.');
     expect(app).toContain('Leave blank for indefinite message/search retention.');
+    expect(scopesPage).toContain("stringValue(storage.path) !== 'enabled'");
     expect(app).not.toContain('<Drawer title={scopeLabel');
     expect(app).not.toContain('Require managed groups');
     expect(app).not.toContain('Require scoped groups');

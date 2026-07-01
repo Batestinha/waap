@@ -127,6 +127,38 @@ describe('PluginStoreService', () => {
       .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: '0.1.0' });
   });
 
+  it('enables installed official catalog plugins through local runtime manifests', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    store.pluginInstallations.push(installedPlugin('official.piwigo-gallery', {
+      version: '0.1.0',
+      sourceKind: 'BUNDLED',
+      sourceUri: null,
+      trustLevel: 'OFFICIAL'
+    }));
+    const service = new PluginStoreService(store.db, config({
+      PLUGIN_OFFICIAL_REGISTRY_URL: officialCatalogPath()
+    }));
+
+    await expect(service.enable('official.piwigo-gallery', 'scope-1', {
+      botProfileId: 'test-bot',
+      runtimeBindingId: 'test-binding'
+    })).resolves.toMatchObject({
+      ok: true,
+      pluginId: 'official.piwigo-gallery',
+      enabled: true
+    });
+
+    expect(store.pluginInstances).toEqual([
+      expect.objectContaining({
+        pluginId: 'official.piwigo-gallery',
+        scopeId: 'scope-1',
+        enabled: true,
+        configJson: expect.objectContaining({ enabled: true })
+      })
+    ]);
+  });
+
   it('loads configured official registry as a managed catalog source', async () => {
     const registryPath = registryFile(registryIndex('vendor.official'));
     const store = createPluginDb();
