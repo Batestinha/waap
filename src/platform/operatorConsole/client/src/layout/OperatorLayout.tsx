@@ -26,6 +26,7 @@ export function OperatorLayout(props: {
   const location = useLocation();
   const navigate = useNavigate();
   const activePageId = pageIdForPath(location.pathname, props.pages) || 'overview';
+  const activePage = props.pages.find((page) => page.id === activePageId);
   const menuItems = useMemo<NonNullable<MenuProps['items']>>(() => navigationItems(props.pages), [props.pages]);
 
   const onMenuClick: MenuProps['onClick'] = ({ key }) => {
@@ -92,7 +93,9 @@ export function OperatorLayout(props: {
             <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
           </Space>
           <Space className="operator-header-actions">
-            <RuntimeContextControls runtimeContext={props.runtimeContext} refresh={props.refresh} />
+            {activePage?.runtimeContext === 'single-required' ? (
+              <RuntimeContextControls runtimeContext={props.runtimeContext} />
+            ) : null}
             <Divider type="vertical" className="operator-header-divider" />
             <Button type="text" icon={<LogOut size={18} />} onClick={props.logout} aria-label="Log out" />
           </Space>

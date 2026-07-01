@@ -427,7 +427,10 @@ export interface OperatorConsolePageDescriptor {
   mutation?: 'none' | 'cache' | 'durable' | undefined;
   dangerous?: boolean | undefined;
   permission?: string | undefined;
+  runtimeContext?: OperatorConsoleRuntimeContextMode | undefined;
 }
+
+export type OperatorConsoleRuntimeContextMode = 'hidden' | 'single-required' | 'internal-multi';
 
 export interface OperatorConsoleControlFilter {
   domains?: string[] | undefined;

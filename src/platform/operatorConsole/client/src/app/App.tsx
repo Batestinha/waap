@@ -16,7 +16,7 @@ import { resourcesFromManifest } from './resources';
 import { pageIdForPath, routeForPage } from './paths';
 import { PageRouter } from './routes';
 
-const RUNTIME_SELECTION_STORAGE_KEY = 'operator-console.selectedRuntimeBindingIds';
+const RUNTIME_SELECTION_STORAGE_KEY = 'operator-console.selectedRuntimeBindingId';
 
 export function App(): ReactElement {
   return (
@@ -57,17 +57,17 @@ function OperatorConsoleApp(): ReactElement {
   const [bootstrapError, setBootstrapError] = useState('');
   const [runtimeContext, setRuntimeContext] = useState<RuntimeContextState | null>(null);
   const [runtimeContextLoading, setRuntimeContextLoading] = useState(false);
-  const [selectedRuntimeBindingIds, setSelectedRuntimeBindingIdsState] = useState<string[]>(() => readSelectedRuntimeBindingIds());
+  const [selectedRuntimeBindingId, setSelectedRuntimeBindingIdState] = useState<string>(() => readSelectedRuntimeBindingId());
   const location = useLocation();
   const navigate = useNavigate();
 
   const applyRuntimeContext = useCallback((nextContext: RuntimeContextState) => {
     setRuntimeContext(nextContext);
-    setSelectedRuntimeBindingIdsState((current) => reconcileRuntimeSelection(current, nextContext));
+    setSelectedRuntimeBindingIdState((current) => reconcileRuntimeSelection(current, nextContext));
   }, []);
 
-  const setSelectedRuntimeBindingIds = useCallback((runtimeBindingIds: string[]) => {
-    setSelectedRuntimeBindingIdsState(uniqueStrings(runtimeBindingIds));
+  const setSelectedRuntimeBindingId = useCallback((runtimeBindingId: string) => {
+    setSelectedRuntimeBindingIdState(runtimeBindingId.trim());
   }, []);
 
   const reloadRuntimeContext = useCallback(async () => {
@@ -115,8 +115,8 @@ function OperatorConsoleApp(): ReactElement {
   }, [authenticated, reloadRuntimeContext]);
 
   useEffect(() => {
-    window.localStorage.setItem(RUNTIME_SELECTION_STORAGE_KEY, JSON.stringify(selectedRuntimeBindingIds));
-  }, [selectedRuntimeBindingIds]);
+    window.localStorage.setItem(RUNTIME_SELECTION_STORAGE_KEY, selectedRuntimeBindingId);
+  }, [selectedRuntimeBindingId]);
 
   const pages = useMemo(() => allPages(manifest), [manifest]);
   const activePageId = pageIdForPath(location.pathname, pages) || 'overview';
@@ -153,8 +153,8 @@ function OperatorConsoleApp(): ReactElement {
   const runtimeSelection: RuntimeContextSelection = {
     state: runtimeContext,
     loading: runtimeContextLoading,
-    selectedRuntimeBindingIds,
-    setSelectedRuntimeBindingIds,
+    selectedRuntimeBindingId,
+    setSelectedRuntimeBindingId,
     reload: reloadRuntimeContext,
     replaceState: applyRuntimeContext
   };
@@ -203,26 +203,24 @@ function safeNextPath(value: string | null): string {
   return value;
 }
 
-function readSelectedRuntimeBindingIds(): string[] {
+function readSelectedRuntimeBindingId(): string {
   try {
     const raw = window.localStorage.getItem(RUNTIME_SELECTION_STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? uniqueStrings(parsed.map(String)) : [];
+    return raw?.trim() ?? '';
   } catch {
-    return [];
+    return '';
   }
 }
 
-function reconcileRuntimeSelection(current: string[], context: RuntimeContextState): string[] {
+function reconcileRuntimeSelection(current: string, context: RuntimeContextState): string {
   const validIds = new Set(context.bots.map((bot) => bot.runtimeBindingId));
-  const selected = uniqueStrings(current).filter((runtimeBindingId) => validIds.has(runtimeBindingId));
+  const selected = current.trim();
   const onlyBot = context.bots.length === 1 ? context.bots[0] : undefined;
-  if (!selected.length && onlyBot) {
-    return [onlyBot.runtimeBindingId];
+  if (selected && validIds.has(selected)) {
+    return selected;
   }
-  return selected;
-}
-
-function uniqueStrings(values: string[]): string[] {
-  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+  if (onlyBot) {
+    return onlyBot.runtimeBindingId;
+  }
+  return '';
 }

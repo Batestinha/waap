@@ -291,6 +291,7 @@ function platformSettingsModule(): OperatorConsoleModule {
         navGroup: page.id === 'chat-archive' ? NAV_GROUPS.whatsapp : NAV_GROUPS.platformSettings,
         ...(page.navParentId ? { navParentId: page.navParentId } : {}),
         ...(pageRefreshIntervalMs(page.id) ? { refreshIntervalMs: pageRefreshIntervalMs(page.id) } : {}),
+        ...(page.id === 'chat-archive' || page.id === 'platform-language' ? { runtimeContext: 'single-required' as const } : {}),
         mutation: 'none'
       }))
     },
@@ -356,7 +357,8 @@ function containerRuntimeModule(): OperatorConsoleModule {
         ...(pageRefreshIntervalMs('container-runtime') ? { refreshIntervalMs: pageRefreshIntervalMs('container-runtime') } : {}),
         mutation: 'durable',
         dangerous: true,
-        permission: 'bot.runtime.manage'
+        permission: 'bot.runtime.manage',
+        runtimeContext: 'internal-multi'
       }]
     },
     registerRoutes(server, deps) {
@@ -571,6 +573,7 @@ function accessPermissionsModule(): OperatorConsoleModule {
     renderer: 'permissions',
     navGroup: NAV_GROUPS.bot,
     permissions: ['operator_console.read', 'permission.inspect'],
+    runtimeContext: 'single-required',
     actions: [
       ...operatorConsoleActionsForDomain('permissions'),
       ...operatorConsoleActionsForDomain('owners'),
@@ -597,6 +600,7 @@ function auditOpsModule(): OperatorConsoleModule {
     navGroup: NAV_GROUPS.bot,
     navSection: NAV_SECTIONS.developerTools,
     permissions: ['operator_console.read', 'audit.inspect', 'ops.inspect'],
+    runtimeContext: 'single-required',
     actions: [
       ...operatorConsoleActionsForDomain('audit'),
       ...operatorConsoleActionsForDomain('outbox')
@@ -627,6 +631,7 @@ function commandParityModule(): OperatorConsoleModule {
     renderer: 'commandParity',
     navGroup: NAV_GROUPS.bot,
     navSection: NAV_SECTIONS.developerTools,
+    runtimeContext: 'single-required',
     actions: [
       ...operatorConsoleActionsForDomain('owners'),
       ...operatorConsoleActionsForDomain('subowners'),
@@ -780,6 +785,7 @@ function groupsModule(): OperatorConsoleModule {
     apiPath: '/api/v1/groups/tree',
     renderer: 'groups',
     navGroup: NAV_GROUPS.whatsapp,
+    runtimeContext: 'single-required',
     actions: operatorConsoleActionsForDomain('groups'),
     register(server, deps) {
       server.get('/api/v1/groups/tree', async (request) => deps.operations.groupCommunityTree(request.query ?? {}));
@@ -908,6 +914,7 @@ function scopesModule(): OperatorConsoleModule {
         order: 40,
         navGroup: NAV_GROUPS.bot,
         ...(pageRefreshIntervalMs('scopes') ? { refreshIntervalMs: pageRefreshIntervalMs('scopes') } : {}),
+        runtimeContext: 'single-required',
         mutation: 'none'
       }]
     },
@@ -1092,6 +1099,7 @@ function dataModule(input: {
   permissions?: string[] | undefined;
   register: OperatorConsoleModule['registerRoutes'];
   actions?: OperatorConsoleModule['manifest']['actions'] | undefined;
+  runtimeContext?: OperatorConsoleModule['manifest']['pages'][number]['runtimeContext'] | undefined;
 }): OperatorConsoleModule {
   return {
     manifest: {
@@ -1114,6 +1122,7 @@ function dataModule(input: {
         ...(input.navSection ? { navSection: input.navSection } : {}),
         ...(input.navParentId ? { navParentId: input.navParentId } : {}),
         ...(pageRefreshIntervalMs(input.id) ? { refreshIntervalMs: pageRefreshIntervalMs(input.id) } : {}),
+        ...(input.runtimeContext ? { runtimeContext: input.runtimeContext } : {}),
         mutation: 'none'
       }]
     },

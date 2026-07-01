@@ -89,8 +89,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
   const [selected, setSelected] = useState<{ group: GroupSummary; kind: GroupKind } | null>(null);
   const [createGroupOpen, setCreateGroupOpen] = useState<{ open: boolean; parentCommunityChatId?: string | undefined }>({ open: false });
   const [createCommunityOpen, setCreateCommunityOpen] = useState(false);
-  const selectedRuntimeBindingIds = props.runtimeContext.selectedRuntimeBindingIds;
-  const runtimeBindingId = selectedRuntimeBindingIds.length === 1 ? selectedRuntimeBindingIds[0] : undefined;
+  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const query = new URLSearchParams();
   if (runtimeBindingId) query.set('runtimeBindingId', runtimeBindingId);
   const queryString = query.toString();
@@ -136,9 +135,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
               className="groups-runtime-alert"
               type="info"
               showIcon
-              message={selectedRuntimeBindingIds.length > 1
-                ? 'Select exactly one bot in the header to manage groups and communities.'
-                : 'Select a bot in the header to manage groups and communities.'}
+              message="Select a bot in the header to manage groups and communities."
             />
           ) : null}
         </Card>

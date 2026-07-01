@@ -4,7 +4,8 @@ import type {
   OperatorConsoleManifest,
   OperatorConsoleNavIcon,
   OperatorConsoleNavSection,
-  OperatorConsolePageDescriptor
+  OperatorConsolePageDescriptor,
+  OperatorConsoleRuntimeContextMode
 } from '../../types';
 import type {
   ActionDescriptor,
@@ -27,7 +28,8 @@ export type {
   OperatorConsoleManifest,
   OperatorConsoleNavIcon,
   OperatorConsoleNavSection,
-  OperatorConsolePageDescriptor
+  OperatorConsolePageDescriptor,
+  OperatorConsoleRuntimeContextMode
 };
 
 export type JsonObject = Record<string, unknown>;
@@ -80,8 +82,8 @@ export interface RuntimeContextState {
 export interface RuntimeContextSelection {
   state: RuntimeContextState | null;
   loading: boolean;
-  selectedRuntimeBindingIds: string[];
-  setSelectedRuntimeBindingIds: (runtimeBindingIds: string[]) => void;
+  selectedRuntimeBindingId: string;
+  setSelectedRuntimeBindingId: (runtimeBindingId: string) => void;
   reload: () => Promise<void>;
   replaceState: (state: RuntimeContextState) => void;
 }
