@@ -98,6 +98,52 @@ describe('plugin package manifest', () => {
     }))).toThrow('Operator-console control belongs to other.plugin');
   });
 
+  it('accepts only safe operator-console plugin page renderers', () => {
+    const operatorConsole = {
+      configPaths: [],
+      controls: [],
+      pages: [{
+        id: 'vendor.plugin.status',
+        title: 'Plugin Status',
+        description: 'Read-only plugin status.',
+        path: '/bot/plugins/vendor.plugin/status',
+        apiPath: '/api/v1/plugins/vendor.plugin/status',
+        renderer: 'workbench',
+        rendererOptions: {
+          sections: [{ kind: 'resource', title: 'Status' }]
+        },
+        order: 10,
+        runtimeContext: 'single-required'
+      }],
+      internalConfigPaths: []
+    };
+
+    expect(pluginPackageManifestSchema.parse(packageManifest({ operatorConsole })).operatorConsole.pages)
+      .toEqual([expect.objectContaining({
+        id: 'vendor.plugin.status',
+        renderer: 'workbench',
+        apiPath: '/api/v1/plugins/vendor.plugin/status'
+      })]);
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      operatorConsole: {
+        ...operatorConsole,
+        pages: [{ ...operatorConsole.pages[0], renderer: 'customPluginReact' }]
+      }
+    }))).toThrow();
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      operatorConsole: {
+        ...operatorConsole,
+        pages: [{ ...operatorConsole.pages[0], renderer: 'workbench', apiPath: undefined }]
+      }
+    }))).toThrow('workbench pages must declare apiPath');
+    expect(() => pluginPackageManifestSchema.parse(packageManifest({
+      operatorConsole: {
+        ...operatorConsole,
+        pages: [{ ...operatorConsole.pages[0], apiPath: 'https://example.test/status' }]
+      }
+    }))).toThrow('API path must stay under /api/v1');
+  });
+
   it('validates plugin database declarations', () => {
     expect(pluginPackageManifestSchema.parse(packageManifest({
       databases: [{ name: 'catalog', engine: 'sqlite', scope: 'botProfile', migrations: 'migrations/catalog' }]

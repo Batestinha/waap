@@ -79,6 +79,45 @@ const operatorConsoleUiHintSchema = z.object({
   builderEndpoints: z.record(z.string().min(1), z.string().min(1)).optional()
 }).strict();
 
+const operatorConsoleNavIconSchema = z.enum(['home', 'runtime', 'whatsapp', 'bot', 'database', 'plugins', 'developer']);
+
+const operatorConsoleNavGroupSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1).max(80),
+  order: z.number(),
+  icon: operatorConsoleNavIconSchema.optional()
+}).strict();
+
+const operatorConsoleControlFilterSchema = z.object({
+  domains: z.array(z.string().min(1)).optional(),
+  sections: z.array(z.string().min(1)).optional(),
+  ids: z.array(z.string().min(1)).optional()
+}).strict();
+
+const operatorConsolePluginPageSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_.-]+$/, 'Invalid operator-console page id').optional(),
+  title: z.string().min(1).max(120),
+  navLabel: z.string().min(1).max(80).optional(),
+  description: z.string().min(1).max(1000),
+  path: z.string().regex(/^\/(?!\/)[A-Za-z0-9/_:.-]+$/, 'Path must be an absolute operator-console route').optional(),
+  apiPath: z.string().regex(/^\/api\/v1\/[A-Za-z0-9/_:.-]+$/, 'API path must stay under /api/v1').optional(),
+  renderer: z.enum(['controls', 'resource', 'workbench']),
+  rendererOptions: z.record(z.unknown()).optional(),
+  controlFilter: operatorConsoleControlFilterSchema.optional(),
+  order: z.number().int(),
+  navGroup: operatorConsoleNavGroupSchema.optional(),
+  navSection: operatorConsoleNavGroupSchema.optional(),
+  refreshIntervalMs: z.number().int().min(1000).max(300000).optional(),
+  mutation: z.enum(['none', 'cache', 'durable']).optional(),
+  dangerous: z.boolean().optional(),
+  permission: z.string().min(1).optional(),
+  runtimeContext: z.enum(['hidden', 'single-required']).optional()
+}).strict().superRefine((page, ctx) => {
+  if ((page.renderer === 'resource' || page.renderer === 'workbench') && !page.apiPath) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${page.renderer} pages must declare apiPath`, path: ['apiPath'] });
+  }
+});
+
 const operatorConsoleConfirmationSchema = z.object({
   required: z.boolean(),
   phrase: z.string().min(1).optional(),
@@ -122,10 +161,12 @@ export const operatorConsoleInternalConfigPathSchema = z.object({
 export const pluginOperatorConsoleMetadataSchema = z.object({
   configPaths: z.array(pluginConfigPathSchema).default([]),
   controls: z.array(operatorConsolePluginControlSchema).default([]),
+  pages: z.array(operatorConsolePluginPageSchema).default([]),
   internalConfigPaths: z.array(operatorConsoleInternalConfigPathSchema).default([])
 }).strict().superRefine((metadata, ctx) => {
   addDuplicateIssues('configPaths', metadata.configPaths, ctx);
   addDuplicateIssues('controls', metadata.controls.map((control) => control.path), ctx);
+  addDuplicateIssues('pages', metadata.pages.map((page) => page.id ?? page.path ?? page.title), ctx);
   addDuplicateIssues('internalConfigPaths', metadata.internalConfigPaths.map((entry) => entry.path), ctx);
 
   const configPaths = new Set(metadata.configPaths);
@@ -146,6 +187,7 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
 });
 
 export type OperatorConsolePluginControl = z.infer<typeof operatorConsolePluginControlSchema>;
+export type OperatorConsolePluginPage = z.infer<typeof operatorConsolePluginPageSchema>;
 export type OperatorConsoleInternalConfigPath = z.infer<typeof operatorConsoleInternalConfigPathSchema>;
 export type PluginOperatorConsoleMetadata = z.infer<typeof pluginOperatorConsoleMetadataSchema>;
 

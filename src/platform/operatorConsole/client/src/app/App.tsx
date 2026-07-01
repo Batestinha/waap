@@ -102,17 +102,29 @@ function OperatorConsoleApp(): ReactElement {
     })();
   }, []);
 
+  const reloadPrivateManifest = useCallback(async () => {
+    if (authenticated !== true) {
+      return;
+    }
+    try {
+      setManifest(await api<OperatorConsoleManifest>('/api/v1/operator-console/private-manifest'));
+    } catch (error) {
+      setBootstrapError(errorMessage(error));
+    }
+  }, [authenticated]);
+
   useEffect(() => {
     reloadBootstrap();
   }, [reloadBootstrap]);
 
   useEffect(() => {
     if (authenticated === true) {
+      void reloadPrivateManifest();
       void reloadRuntimeContext();
       return;
     }
     setRuntimeContext(null);
-  }, [authenticated, reloadRuntimeContext]);
+  }, [authenticated, reloadPrivateManifest, reloadRuntimeContext]);
 
   useEffect(() => {
     window.localStorage.setItem(RUNTIME_SELECTION_STORAGE_KEY, selectedRuntimeBindingId);

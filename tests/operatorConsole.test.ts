@@ -292,6 +292,65 @@ describe('operator console', () => {
     ]));
   });
 
+  it('hydrates installed plugin pages only through the authenticated private manifest', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const pluginModule = {
+      id: 'plugin:vendor.plugin',
+      title: 'Vendor Plugin',
+      description: 'Plugin-owned console pages.',
+      navOrder: 95,
+      permissions: ['operator_console.read'],
+      pages: [{
+        id: 'vendor.plugin.status',
+        title: 'Plugin Status',
+        navLabel: 'Status',
+        description: 'Read-only plugin status.',
+        path: '/bot/plugins/vendor.plugin/status',
+        apiPath: '/api/v1/plugins/vendor.plugin/status',
+        renderer: 'workbench' as const,
+        rendererOptions: { sections: [{ kind: 'resource', title: 'Status' }] },
+        order: 10,
+        navGroup: { id: 'bot', label: 'Bot', order: 30, icon: 'bot' as const },
+        navSection: { id: 'plugins', label: 'Plugins', order: 50, icon: 'plugins' as const },
+        mutation: 'none' as const
+      }]
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      profiles: { launcherState: vi.fn() } as never,
+      operations: {} as never,
+      controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never),
+      pluginPages: { moduleManifests: vi.fn(async () => [pluginModule]) }
+    });
+
+    const publicManifest = await server.inject({ method: 'GET', url: '/api/v1/operator-console/manifest' });
+    const unauthenticatedPrivateManifest = await server.inject({ method: 'GET', url: '/api/v1/operator-console/private-manifest' });
+    const privateManifest = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/private-manifest',
+      headers: await authenticatedHeaders(server)
+    });
+    await server.close();
+
+    expect(publicManifest.statusCode).toBe(200);
+    expect(publicManifest.json().modules.map((module: { id: string }) => module.id)).not.toContain('plugin:vendor.plugin');
+    expect(unauthenticatedPrivateManifest.statusCode).toBe(401);
+    expect(privateManifest.statusCode).toBe(200);
+    expect(privateManifest.json().modules).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'plugin:vendor.plugin',
+        pages: [expect.objectContaining({ id: 'vendor.plugin.status', renderer: 'workbench' })]
+      })
+    ]));
+  });
+
   it('serves overview metric cards from the backend contract', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -1250,6 +1309,7 @@ describe('operator console', () => {
     expect(app).toContain('remoteAccess:');
     expect(app).toContain('language:');
     expect(app).toContain('renderOperatorConsolePage(routedProps)');
+    expect(app).toContain('/api/v1/operator-console/private-manifest');
     expect(app).toContain('props.page.rendererOptions');
     expect(app).toContain('props.page.controlFilter');
     expect(app).not.toContain("page.id === 'platform-remote-access'");

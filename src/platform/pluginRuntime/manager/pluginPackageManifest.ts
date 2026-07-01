@@ -85,6 +85,7 @@ export const pluginPackageManifestSchema = z.object({
   operatorConsole: pluginOperatorConsoleMetadataSchema.default({
     configPaths: [],
     controls: [],
+    pages: [],
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {

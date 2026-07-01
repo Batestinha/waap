@@ -25,9 +25,11 @@ export interface OperatorConsoleModule {
 export class OperatorConsoleModuleRegistry {
   constructor(private readonly modules: OperatorConsoleModule[]) {}
 
-  manifests(): OperatorConsoleModuleManifest[] {
-    return this.modules
-      .map((module) => module.manifest)
+  manifests(extraModules: OperatorConsoleModuleManifest[] = []): OperatorConsoleModuleManifest[] {
+    return [
+      ...this.modules.map((module) => module.manifest),
+      ...extraModules
+    ]
       .sort((left, right) => left.navOrder - right.navOrder || left.title.localeCompare(right.title));
   }
 
@@ -37,7 +39,7 @@ export class OperatorConsoleModuleRegistry {
     }
   }
 
-  manifest(config: OperatorConsoleConfig): OperatorConsoleManifest {
+  manifest(config: OperatorConsoleConfig, extraModules: OperatorConsoleModuleManifest[] = []): OperatorConsoleManifest {
     return {
       generatedAt: new Date().toISOString(),
       product: {
@@ -48,7 +50,7 @@ export class OperatorConsoleModuleRegistry {
         enabled: config.remoteEnabled,
         mode: config.remoteEnabled ? 'private' : 'local'
       },
-      modules: this.manifests()
+      modules: this.manifests(extraModules)
     };
   }
 }

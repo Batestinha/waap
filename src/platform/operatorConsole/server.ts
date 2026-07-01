@@ -11,6 +11,7 @@ import { ControlCatalogService } from './controlCatalog';
 import type { ControlDescriptor } from './controlCatalog';
 import { TailscaleAccessService } from './tailscaleAccess';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
+import { OperatorConsolePluginPageService, type OperatorConsolePluginPageProvider } from './pluginPageService';
 
 const authSessionSchema = z.object({
   token: z.string().min(1)
@@ -42,6 +43,7 @@ export interface OperatorConsoleServerDeps {
   whatsappLinks?: OperatorConsoleWhatsAppLinkService | undefined;
   tailscale?: TailscaleAccessService | undefined;
   controlCatalog?: ControlCatalogService | undefined;
+  pluginPages?: OperatorConsolePluginPageProvider | undefined;
 }
 
 export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): FastifyInstance {
@@ -53,6 +55,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   const catalog = deps.controlCatalog ?? new ControlCatalogService(deps.config);
   const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
   const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.profiles);
+  const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
 
   server.addHook('onRequest', async (request, reply) => {
     assertTrustedOrigin(request, deps.config);
@@ -91,6 +94,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/v1/health', async () => ({ ok: true, service: 'operator-console' }));
   server.get('/api/settings', async () => deps.profiles.launcherState());
   server.get('/api/v1/operator-console/manifest', async () => deps.registry.manifest(deps.config));
+  server.get('/api/v1/operator-console/private-manifest', async () =>
+    deps.registry.manifest(deps.config, await pluginPages.moduleManifests()));
   server.get('/api/v1/operator-console/catalog', async () => catalog.catalog());
   server.get('/api/v1/operator-console/catalog/search', async (request) => {
     const query = request.query as { q?: string | undefined };
