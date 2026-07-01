@@ -1,16 +1,35 @@
-# WhatsApp Session And Runtime Isolation
+# WhatsApp Account, Session, And Runtime Isolation
 
-The platform treats the WhatsApp connection as the primary durable identity:
+The platform separates the WhatsApp account identity from each linked-device auth session:
 
 ```text
-WhatsAppSession(id=session-a, wid=...)
-  -> RuntimeBinding(id=binding-1, botProfileId=profile-1)
-  -> RuntimeBinding(id=binding-2, botProfileId=profile-2)
+WhatsAppAccount(id=account-a, wid=351...@c.us)
+  -> WhatsAppSession(id=session-phone-1, localAuthPath=...)
+      -> RuntimeBinding(id=binding-gallery, botProfileId=gallery-profile)
+  -> WhatsAppSession(id=session-phone-2, localAuthPath=...)
+      -> RuntimeBinding(id=binding-events, botProfileId=events-profile)
 ```
 
-`WhatsAppSession` owns the live WhatsApp WID, linker state, QR/pairing-code state, logs, and LocalAuth path. One WID cannot be claimed by two WhatsApp sessions.
+`WhatsAppAccount` owns the durable WhatsApp WID. `WhatsAppSession` owns one linked-device session: linker state, QR/pairing-code state, logs, role, and LocalAuth path. Multiple sessions may attach to the same account WID, matching WhatsApp's linked-device model.
 
 `BotProfile` owns reusable bot behavior and config. `RuntimeBinding` attaches one WhatsApp session to one bot profile and one env/runtime.
+
+## Account Routing
+
+When several linked-device sessions see the same WhatsApp traffic, account routes decide which bot profile handles a workflow:
+
+- default route: fallback owner for traffic without a more specific match
+- chat route: exact group/private chat ID owner
+- command-prefix route: command namespace owner such as `/gallery`
+
+Routes point to a bot preset and can optionally record a scope ID. The target preset must own that scope. Routing is account-scoped, so a message seen by several linked devices is handled by the routed bot profile only.
+
+Two account-level receipts provide dedupe:
+
+- archive receipts dedupe archive capture once per account/message
+- processing receipts dedupe command/plugin handling once per account/message
+
+Runtime leases elect one active processor per account/workflow key. This allows duplicate linked-device sessions for the same preset to act as standby sessions without double-processing. A stale lease can be taken over after the lease timeout.
 
 ## Runtime Selection
 
@@ -28,7 +47,7 @@ Named env files run through a distinct Compose project:
 docker compose --env-file .env.session-a -p wa-bot-session-a up -d bot
 ```
 
-Named runtimes must have unique `RUNTIME_BINDING_ID`, `APP_PORT`, `APP_BASE_URL`, and Compose project names. Multiple runtime bindings may share one `WHATSAPP_SESSION_ID`, but only one runtime for a session may be running while linking or using WhatsApp.
+Named runtimes must have unique `RUNTIME_BINDING_ID`, `APP_PORT`, `APP_BASE_URL`, and Compose project names. Multiple runtime bindings may share one `WhatsAppAccount` through different `WhatsAppSession` records. Only one runtime for the same linked-device session may be running while linking or using WhatsApp.
 
 The default `.env` Compose project owns local `postgres` and `redis`. Named `.env.*` runtime bindings use `COMPOSE_INFRA_MODE=external` and the shared Docker network aliases `wabp-postgres` and `wabp-redis`, so they update the same operator-console database instead of creating isolated state. They also mount the same persistent volumes through `WABP_SHARED_VOLUME_PREFIX`, including WhatsApp auth storage.
 
@@ -42,14 +61,15 @@ LocalAuth is session-scoped by default:
 /app/data/wwebjs_auth/sessions/<WHATSAPP_SESSION_ID>
 ```
 
-Custom `WA_LOCAL_AUTH_PATH` values are allowed, but they still belong to the selected WhatsApp session. There is no profile-scoped legacy LocalAuth path.
+Custom `WA_LOCAL_AUTH_PATH` values are allowed, but they still belong to the selected linked-device session. There is no profile-scoped legacy LocalAuth path.
 
 ## Shared Database
 
-Shared-DB tenancy is scoped primarily by `runtimeBindingId` for runtime observations and by `botProfileId` for reusable behavior/config:
+Shared-DB tenancy is scoped primarily by `runtimeBindingId` for runtime observations, by `botProfileId` for reusable behavior/config, and by `whatsAppAccountId` for account-level routing/dedupe:
 
 - `RuntimeBinding`, `GroupRegistry`, `IdentityAccessRecord`, quotas, flow state, archived WhatsApp chat/message rows
 - `BotProfile`, `BotProfileConfig`, `RuntimeSetting`, scopes, subowners, plugin identity config, and locale preferences
+- `WhatsAppAccountRoute`, account archive/processing receipts, and runtime leases
 
 These rows remain global in shared-DB mode and are not a hard isolation boundary:
 

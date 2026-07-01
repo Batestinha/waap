@@ -173,11 +173,11 @@ enum WhatsAppAccountRouteKind {
 }
 
 model WhatsAppAccount {
-  id                 String                              @id @default(cuid())
+  id                 String                             @id @default(cuid())
   displayName        String?
-  wid                String                              @unique
-  createdAt          DateTime                            @default(now())
-  updatedAt          DateTime                            @updatedAt
+  wid                String                             @unique
+  createdAt          DateTime                           @default(now())
+  updatedAt          DateTime                           @updatedAt
   sessions           WhatsAppSession[]
   routes             WhatsAppAccountRoute[]
   archiveReceipts    WhatsAppAccountArchiveReceipt[]
@@ -215,9 +215,9 @@ model WhatsAppSession {
 }
 
 model BotProfile {
-  id                        String                     @id
+  id                        String                             @id
   displayName               String?
-  createdAt                 DateTime                   @default(now())
+  createdAt                 DateTime                           @default(now())
   firstSeenAt               DateTime?
   lastReadyAt               DateTime?
   config                    BotProfileConfig?
@@ -235,29 +235,29 @@ model BotProfile {
 }
 
 model RuntimeBinding {
-  id                String                 @id
-  whatsAppSessionId String
-  botProfileId      String
-  displayName       String?
-  envFile           String?                @unique
-  appPort           Int?
-  appBaseUrl        String?
-  createdAt         DateTime               @default(now())
-  updatedAt         DateTime               @updatedAt
-  firstReadyAt      DateTime?
-  lastReadyAt       DateTime?
-  whatsAppSession   WhatsAppSession        @relation(fields: [whatsAppSessionId], references: [id], onDelete: Cascade)
-  botProfile        BotProfile             @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  groups            GroupRegistry[]
-  accessRecords     IdentityAccessRecord[]
-  pluginQuotaUsages PluginQuotaUsage[]
-  waMessages        WaMessage[]
-  waMessageMedia    WaMessageMedia[]
-  waChats           WaChat[]
-  flowSessions      FlowSession[]
-  archiveReceipts   WhatsAppAccountArchiveReceipt[]
+  id                 String                             @id
+  whatsAppSessionId  String
+  botProfileId       String
+  displayName        String?
+  envFile            String?                            @unique
+  appPort            Int?
+  appBaseUrl         String?
+  createdAt          DateTime                           @default(now())
+  updatedAt          DateTime                           @updatedAt
+  firstReadyAt       DateTime?
+  lastReadyAt        DateTime?
+  whatsAppSession    WhatsAppSession                    @relation(fields: [whatsAppSessionId], references: [id], onDelete: Cascade)
+  botProfile         BotProfile                         @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  groups             GroupRegistry[]
+  accessRecords      IdentityAccessRecord[]
+  pluginQuotaUsages  PluginQuotaUsage[]
+  waMessages         WaMessage[]
+  waMessageMedia     WaMessageMedia[]
+  waChats            WaChat[]
+  flowSessions       FlowSession[]
+  archiveReceipts    WhatsAppAccountArchiveReceipt[]
   processingReceipts WhatsAppAccountProcessingReceipt[]
-  runtimeLeases     RuntimeLease[]
+  runtimeLeases      RuntimeLease[]
 
   @@index([whatsAppSessionId])
   @@index([botProfileId])
@@ -471,19 +471,19 @@ model Scope {
 }
 
 model WhatsAppAccountRoute {
-  id                 String                  @id @default(cuid())
-  whatsAppAccountId  String
-  kind               WhatsAppAccountRouteKind
-  matchValue         String                  @default("")
-  botProfileId       String
-  scopeId            String?
-  enabled            Boolean                 @default(true)
-  priority           Int                     @default(100)
-  createdAt          DateTime                @default(now())
-  updatedAt          DateTime                @updatedAt
-  account            WhatsAppAccount         @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  botProfile         BotProfile              @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  scope              Scope?                  @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  id                String                   @id @default(cuid())
+  whatsAppAccountId String
+  kind              WhatsAppAccountRouteKind
+  matchValue        String                   @default("")
+  botProfileId      String
+  scopeId           String?
+  enabled           Boolean                  @default(true)
+  priority          Int                      @default(100)
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  account           WhatsAppAccount          @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  botProfile        BotProfile               @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+  scope             Scope?                   @relation(fields: [scopeId], references: [id], onDelete: SetNull)
 
   @@unique([whatsAppAccountId, kind, matchValue])
   @@index([whatsAppAccountId, enabled, priority])
