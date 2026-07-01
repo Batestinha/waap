@@ -5,6 +5,7 @@ import type {
   OperatorConsoleNavIcon,
   OperatorConsoleNavSection,
   OperatorConsolePageDescriptor,
+  OperatorConsolePageRenderer,
   OperatorConsoleRuntimeContextMode
 } from '../../types';
 import type {
@@ -29,6 +30,7 @@ export type {
   OperatorConsoleNavIcon,
   OperatorConsoleNavSection,
   OperatorConsolePageDescriptor,
+  OperatorConsolePageRenderer,
   OperatorConsoleRuntimeContextMode
 };
 

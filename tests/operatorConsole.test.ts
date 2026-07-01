@@ -118,7 +118,7 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-console-settings')).toMatchObject({
       title: 'Operator Console Settings',
       apiPath: '/api/v1/operator-console/controls',
-      renderer: 'platformSettings',
+      renderer: 'controls',
       path: '/runtime/console',
       navGroup: { label: 'Runtime' },
       controlFilter: {
@@ -1246,8 +1246,10 @@ describe('operator console', () => {
     expect(app).not.toContain('hashPageId()');
     expect(app).not.toContain('location.hash = id;');
     expect(app).not.toContain('currentHashPage()');
-    expect(app).toContain("case 'remoteAccess'");
-    expect(app).toContain("case 'language'");
+    expect(app).toContain('const PAGE_RENDERERS');
+    expect(app).toContain('remoteAccess:');
+    expect(app).toContain('language:');
+    expect(app).toContain('renderOperatorConsolePage(routedProps)');
     expect(app).toContain('props.page.rendererOptions');
     expect(app).toContain('props.page.controlFilter');
     expect(app).not.toContain("page.id === 'platform-remote-access'");
@@ -1260,7 +1262,7 @@ describe('operator console', () => {
     const app = operatorClientSource();
 
     expect(app).toContain('function ContainerRuntimePage');
-    expect(app).toContain("case 'containerRuntime'");
+    expect(app).toContain('containerRuntime:');
     expect(app).toContain('Platform Actions');
     expect(app).toContain('Persistent Volumes');
     expect(app).toContain('data.platformActions');
@@ -1306,7 +1308,7 @@ describe('operator console', () => {
     expect(app).toContain('function PluginSideloadPage');
     expect(app).toContain('/api/v1/plugins/sideload');
     expect(app).toContain('Install source');
-    expect(modules).toContain("'plugin-catalog': '/bot/plugins/wabs'");
+    expect(modules).toContain("path: '/bot/plugins/wabs'");
     expect(app).not.toContain('Downloaded Plugins');
     expect(app).not.toContain('plugin-settings');
     expect(app).toContain('/api/v1/plugins/install');
@@ -1409,9 +1411,9 @@ describe('operator console', () => {
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain('Plugin Sideload');
-    expect(modules).toContain("'plugin-sideload': '/bot/plugins/sideload'");
+    expect(modules).toContain("path: '/bot/plugins/sideload'");
     expect(app).toContain('Action Runner');
-    expect(modules).toContain("'developer-actions': '/bot/developer/actions'");
+    expect(modules).toContain("path: '/bot/developer/actions'");
     expect(app).not.toContain("props.mode === 'pluginCatalog' ? <ActionRunner");
     expect(css).toContain('.login-card');
   });
@@ -1431,9 +1433,9 @@ describe('operator console', () => {
     expect(paths).not.toContain('EXPLICIT_PAGE_PATHS');
     expect(paths).toContain('page.path.startsWith');
     expect(modules).toContain("platformSettings: { id: 'platform-settings', label: 'Runtime'");
-    expect(modules).toContain("'whatsapp-sessions': '/whatsapp/sessions'");
-    expect(modules).toContain("'bot-profiles': '/bot/profiles'");
-    expect(modules).toContain("'plugin-sideload': '/bot/plugins/sideload'");
+    expect(modules).toContain("path: '/whatsapp/sessions'");
+    expect(modules).toContain("path: '/bot/profiles'");
+    expect(modules).toContain("path: '/bot/plugins/sideload'");
     expect(topContextBar).not.toContain('<Tag');
     expect(topContextBar).not.toContain('props.manifest.remote.mode');
   });
@@ -1572,11 +1574,11 @@ describe('operator console', () => {
 
     expect(app).toContain('function ActionRunner');
     expect(app).toContain('function QuickActions');
-    expect(app).toContain("case 'commandParity'");
-    expect(modules).toContain("'runtime-policy': '/runtime/policy'");
-    expect(app).toContain("case 'auditOps'");
-    expect(app).not.toContain("case 'audit'");
-    expect(app).not.toContain("case 'outbox'");
+    expect(app).toContain('commandParity:');
+    expect(modules).toContain("path: '/runtime/policy'");
+    expect(app).toContain('auditOps:');
+    expect(app).not.toContain('audit:');
+    expect(app).not.toContain('outbox:');
     expect(app).toContain('function ObservabilityPage');
     expect(app).toContain("runOperatorAction('outbox.show'");
     expect(app).toContain("runOperatorAction('outbox.retry'");

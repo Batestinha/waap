@@ -132,49 +132,8 @@ const NAV_SECTIONS = {
   developerTools: { id: 'developer-tools', label: 'Developer Tools', order: 90, icon: 'developer' }
 } satisfies Record<string, OperatorConsoleNavSection>;
 
-const PAGE_ROUTES: Record<string, string> = {
-  overview: '/home',
-  database: '/runtime/database',
-  'container-runtime': '/runtime/services',
-  'platform-remote-access': '/runtime/remote-access',
-  'app-bootstrap': '/runtime/bootstrap',
-  'operator-console-settings': '/runtime/console',
-  'secret-resolution': '/runtime/secrets',
-  'database-settings': '/runtime/database-settings',
-  'platform-language': '/runtime/language',
-  'whatsapp-sessions': '/whatsapp/sessions',
-  'bot-profiles': '/bot/profiles',
-  groups: '/whatsapp/groups',
-  scopes: '/bot/scopes',
-  'access-permissions': '/bot/access',
-  'plugin-catalog': '/bot/plugins/wabs',
-  'plugin-sideload': '/bot/plugins/sideload',
-  'chat-archive': '/whatsapp/archive',
-  'runtime-policy': '/runtime/policy',
-  'audit-ops': '/bot/developer/audit-ops',
-  'command-parity': '/bot/developer/command-parity',
-  'advanced-catalog': '/bot/developer/catalog',
-  'developer-actions': '/bot/developer/actions'
-};
-
-const PAGE_REFRESH_INTERVALS_MS: Record<string, number> = {
-  overview: 15000,
-  database: 30000,
-  'whatsapp-sessions': 5000,
-  'bot-profiles': 5000,
-  groups: 15000,
-  scopes: 15000,
-  'access-permissions': 20000,
-  'chat-archive': 15000,
-  'audit-ops': 20000
-};
-
-function pageRoute(id: string): string {
-  return PAGE_ROUTES[id] ?? `/pages/${encodeURIComponent(id)}`;
-}
-
-function pageRefreshIntervalMs(id: string): number | undefined {
-  return PAGE_REFRESH_INTERVALS_MS[id];
+function fallbackPagePath(id: string): string {
+  return `/pages/${encodeURIComponent(id)}`;
 }
 
 function dockerLifecycleManifestActions(): OperatorConsoleActionDescriptor[] {
@@ -229,6 +188,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       id: 'operator-console-settings',
       title: 'Operator Console Settings',
       description: 'Operator-console host, port, auth, origin, and boot settings.',
+      path: '/runtime/console',
       order: 20,
       controlFilter: {
         sections: ['Operator Console Settings'],
@@ -239,6 +199,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       id: 'platform-remote-access',
       title: 'Remote Access',
       description: 'Remote operator-console access and private Tailscale exposure.',
+      path: '/runtime/remote-access',
       order: 21,
       navParentId: 'operator-console-settings',
       renderer: 'remoteAccess' as const
@@ -247,6 +208,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       id: 'platform-language',
       title: 'Language',
       description: 'Platform language pack installation, generation, and default locale.',
+      path: '/runtime/language',
       order: 22,
       renderer: 'language' as const
     },
@@ -254,13 +216,16 @@ function platformSettingsModule(): OperatorConsoleModule {
       id: 'chat-archive',
       title: 'Chat Archive',
       description: 'Browse archived chats, export transcripts, and configure archive capture and access policy.',
+      path: '/whatsapp/archive',
       order: 22.5,
-      renderer: 'chatArchive' as const
+      renderer: 'chatArchive' as const,
+      refreshIntervalMs: 15000
     },
     {
       id: 'secret-resolution',
       title: 'Secret Resolution',
       description: 'Secret provider and encryption bootstrap settings.',
+      path: '/runtime/secrets',
       order: 23,
       controlFilter: { sections: ['Secret Resolution'] }
     },
@@ -268,6 +233,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       id: 'app-bootstrap',
       title: 'App Bootstrap',
       description: 'Application bootstrap environment settings.',
+      path: '/runtime/bootstrap',
       order: 24,
       controlFilter: { sections: ['App Bootstrap'] }
     },
@@ -275,6 +241,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       id: 'database-settings',
       title: 'Database Settings',
       description: 'Database and Redis bootstrap settings.',
+      path: '/runtime/database-settings',
       order: 25,
       controlFilter: { sections: ['Database Settings'] }
     }
@@ -295,14 +262,14 @@ function platformSettingsModule(): OperatorConsoleModule {
         title: page.title,
         navLabel: page.title,
         description: page.description,
-        path: pageRoute(page.id),
+        path: page.path,
         apiPath: page.id === 'chat-archive' ? '/api/v1/chat/archive' : '/api/v1/operator-console/controls',
-        renderer: page.renderer ?? 'platformSettings',
+        renderer: page.renderer ?? 'controls',
         ...(page.controlFilter ? { controlFilter: page.controlFilter } : {}),
         order: page.order,
         navGroup: page.id === 'chat-archive' ? NAV_GROUPS.whatsapp : NAV_GROUPS.platformSettings,
         ...(page.navParentId ? { navParentId: page.navParentId } : {}),
-        ...(pageRefreshIntervalMs(page.id) ? { refreshIntervalMs: pageRefreshIntervalMs(page.id) } : {}),
+        ...(page.refreshIntervalMs ? { refreshIntervalMs: page.refreshIntervalMs } : {}),
         ...(page.id === 'chat-archive' || page.id === 'platform-language' ? { runtimeContext: 'single-required' as const } : {}),
         mutation: 'none'
       }))
@@ -366,12 +333,11 @@ function containerRuntimeModule(): OperatorConsoleModule {
         title: 'Container Runtime',
         navLabel: 'Container Runtime',
         description: 'Docker Compose services, lifecycle actions, migrations, logs, image/build status, and named volumes.',
-        path: pageRoute('container-runtime'),
+        path: '/runtime/services',
         apiPath: '/api/v1/container-runtime',
         renderer: 'containerRuntime',
         order: 30,
         navGroup: NAV_GROUPS.platformSettings,
-        ...(pageRefreshIntervalMs('container-runtime') ? { refreshIntervalMs: pageRefreshIntervalMs('container-runtime') } : {}),
         mutation: 'durable',
         dangerous: true,
         permission: 'bot.runtime.manage',
@@ -406,13 +372,13 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
           title: 'WhatsApp Accounts',
           navLabel: 'WhatsApp Accounts',
           description: 'Link WhatsApp accounts and manage their bot deployments.',
-          path: pageRoute('whatsapp-sessions'),
+          path: '/whatsapp/sessions',
           apiPath: '/api/v1/profiles',
           renderer: 'whatsAppSessionsProfiles',
           rendererOptions: { mode: 'sessions' },
           order: 35,
           navGroup: NAV_GROUPS.whatsapp,
-          ...(pageRefreshIntervalMs('whatsapp-sessions') ? { refreshIntervalMs: pageRefreshIntervalMs('whatsapp-sessions') } : {}),
+          refreshIntervalMs: 5000,
           mutation: 'durable',
           permission: 'bot.runtime.manage'
         },
@@ -421,13 +387,13 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
           title: 'Bot Presets',
           navLabel: 'Bot Presets',
           description: 'Create and manage reusable bot behavior and configuration presets.',
-          path: pageRoute('bot-profiles'),
+          path: '/bot/profiles',
           apiPath: '/api/v1/profiles',
           renderer: 'whatsAppSessionsProfiles',
           rendererOptions: { mode: 'profiles' },
           order: 45,
           navGroup: NAV_GROUPS.bot,
-          ...(pageRefreshIntervalMs('bot-profiles') ? { refreshIntervalMs: pageRefreshIntervalMs('bot-profiles') } : {}),
+          refreshIntervalMs: 5000,
           mutation: 'durable',
           permission: 'bot.runtime.manage'
         }
@@ -566,8 +532,9 @@ function runtimePolicyModule(): OperatorConsoleModule {
     title: 'Runtime Policy',
     description: 'DB-backed RuntimeSetting and BotSetting controls, pending restart state, and raw advanced DB setting view.',
     navOrder: 60,
+    path: '/runtime/policy',
     apiPath: '/api/v1/settings',
-    renderer: 'runtimePolicy',
+    renderer: 'resource',
     navGroup: NAV_GROUPS.platformSettings,
     register(server, deps) {
       server.get('/api/v1/settings', async () => deps.operations.botSettings());
@@ -581,6 +548,7 @@ function accessPermissionsModule(): OperatorConsoleModule {
     title: 'Access & Permissions',
     description: 'Bot-admin access, roles, assignments, overrides, identities, and permissions.',
     navOrder: 80,
+    path: '/bot/access',
     apiPath: '/api/v1/permissions',
     renderer: 'permissions',
     navGroup: NAV_GROUPS.bot,
@@ -610,6 +578,7 @@ function auditOpsModule(): OperatorConsoleModule {
     title: 'Audit & Ops',
     description: 'Recent audit events, outbox state, retries, and operational command surfaces.',
     navOrder: 120,
+    path: '/bot/developer/audit-ops',
     apiPath: '/api/v1/audit',
     renderer: 'auditOps',
     navGroup: NAV_GROUPS.bot,
@@ -643,6 +612,7 @@ function commandParityModule(): OperatorConsoleModule {
     title: 'Command Parity',
     description: 'Parity dashboard for registered bot-admin commands and dedicated console/action coverage.',
     navOrder: 140,
+    path: '/bot/developer/command-parity',
     apiPath: '/api/v1/commands',
     renderer: 'commandParity',
     navGroup: NAV_GROUPS.bot,
@@ -673,7 +643,7 @@ function advancedCatalogModule(): OperatorConsoleModule {
           title: 'Advanced Catalog',
           navLabel: 'Control Catalog',
           description: 'Searchable control/action catalog and internal classifications.',
-          path: pageRoute('advanced-catalog'),
+          path: '/bot/developer/catalog',
           apiPath: '/api/v1/operator-console/catalog',
           renderer: 'advancedCatalog',
           order: 150,
@@ -686,7 +656,7 @@ function advancedCatalogModule(): OperatorConsoleModule {
           title: 'Action Runner',
           navLabel: 'Action Runner',
           description: 'Developer-only generated action forms for low-level operator-console APIs.',
-          path: pageRoute('developer-actions'),
+          path: '/bot/developer/actions',
           apiPath: '/api/v1/operator-console/catalog',
           renderer: 'developerActions',
           order: 151,
@@ -707,9 +677,11 @@ function databaseModule(): OperatorConsoleModule {
     title: 'Database',
     description: 'Database connectivity and migration readiness.',
     navOrder: 15,
+    path: '/runtime/database',
     apiPath: '/api/v1/database',
-    renderer: 'database',
+    renderer: 'resource',
     navGroup: NAV_GROUPS.platformSettings,
+    refreshIntervalMs: 30000,
     permissions: ['operator_console.read'],
     register(server, deps) {
       server.get('/api/v1/database', async () => deps.operations.databaseStatus());
@@ -730,11 +702,11 @@ function overviewModule(): OperatorConsoleModule {
         title: 'Overview',
         navLabel: 'Overview',
         description: 'Health, workload, and operational state at a glance.',
-        path: pageRoute('overview'),
+        path: '/home',
         apiPath: '/api/v1/overview',
         renderer: 'overview',
         order: 10,
-        ...(pageRefreshIntervalMs('overview') ? { refreshIntervalMs: pageRefreshIntervalMs('overview') } : {}),
+        refreshIntervalMs: 15000,
         mutation: 'none'
       }]
     },
@@ -806,9 +778,11 @@ function groupsModule(): OperatorConsoleModule {
     title: 'Groups & Communities',
     description: 'WhatsApp group and community inventory, parent-child relationships, live settings, and member operations.',
     navOrder: 30,
+    path: '/whatsapp/groups',
     apiPath: '/api/v1/groups/tree',
     renderer: 'groups',
     navGroup: NAV_GROUPS.whatsapp,
+    refreshIntervalMs: 15000,
     runtimeContext: 'single-required',
     actions: operatorConsoleActionsForDomain('groups'),
     register(server, deps) {
@@ -932,12 +906,12 @@ function scopesModule(): OperatorConsoleModule {
         title: 'Scopes',
         navLabel: 'Scopes',
         description: 'Scope hierarchy used by plugins, permissions, and language settings.',
-        path: pageRoute('scopes'),
+        path: '/bot/scopes',
         apiPath: '/api/v1/scopes',
         renderer: 'scopes',
         order: 40,
         navGroup: NAV_GROUPS.bot,
-        ...(pageRefreshIntervalMs('scopes') ? { refreshIntervalMs: pageRefreshIntervalMs('scopes') } : {}),
+        refreshIntervalMs: 15000,
         runtimeContext: 'single-required',
         mutation: 'none'
       }]
@@ -970,7 +944,7 @@ function pluginsModule(): OperatorConsoleModule {
           title: 'WABS',
           navLabel: 'WABS',
           description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
-          path: pageRoute('plugin-catalog'),
+          path: '/bot/plugins/wabs',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',
           order: 90,
@@ -984,7 +958,7 @@ function pluginsModule(): OperatorConsoleModule {
           title: 'Plugin Sideload',
           navLabel: 'Plugin Sideload',
           description: 'Install a plugin package from an explicit source for development or controlled operations.',
-          path: pageRoute('plugin-sideload'),
+          path: '/bot/plugins/sideload',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginSideload',
           order: 95,
@@ -1095,6 +1069,7 @@ function catalogPageModule(input: {
   title: string;
   description: string;
   navOrder: number;
+  path?: string | undefined;
   renderer: OperatorConsoleModule['manifest']['pages'][number]['renderer'];
   navGroup?: OperatorConsoleNavGroup | undefined;
   navSection?: OperatorConsoleNavSection | undefined;
@@ -1104,6 +1079,7 @@ function catalogPageModule(input: {
     title: input.title,
     description: input.description,
     navOrder: input.navOrder,
+    path: input.path,
     apiPath: '/api/v1/operator-console/catalog',
     renderer: input.renderer,
     navGroup: input.navGroup,
@@ -1118,6 +1094,7 @@ function dataModule(input: {
   title: string;
   description: string;
   navOrder: number;
+  path?: string | undefined;
   apiPath: string;
   renderer: OperatorConsoleModule['manifest']['pages'][number]['renderer'];
   navGroup?: OperatorConsoleNavGroup | undefined;
@@ -1126,6 +1103,7 @@ function dataModule(input: {
   permissions?: string[] | undefined;
   register: OperatorConsoleModule['registerRoutes'];
   actions?: OperatorConsoleModule['manifest']['actions'] | undefined;
+  refreshIntervalMs?: number | undefined;
   runtimeContext?: OperatorConsoleModule['manifest']['pages'][number]['runtimeContext'] | undefined;
 }): OperatorConsoleModule {
   return {
@@ -1141,14 +1119,14 @@ function dataModule(input: {
         title: input.title,
         navLabel: input.title,
         description: input.description,
-        path: pageRoute(input.id),
+        path: input.path ?? fallbackPagePath(input.id),
         apiPath: input.apiPath,
         renderer: input.renderer,
         order: input.navOrder,
         ...(input.navGroup ? { navGroup: input.navGroup } : {}),
         ...(input.navSection ? { navSection: input.navSection } : {}),
         ...(input.navParentId ? { navParentId: input.navParentId } : {}),
-        ...(pageRefreshIntervalMs(input.id) ? { refreshIntervalMs: pageRefreshIntervalMs(input.id) } : {}),
+        ...(input.refreshIntervalMs ? { refreshIntervalMs: input.refreshIntervalMs } : {}),
         ...(input.runtimeContext ? { runtimeContext: input.runtimeContext } : {}),
         mutation: 'none'
       }]
