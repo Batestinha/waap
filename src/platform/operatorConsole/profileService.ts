@@ -7,7 +7,7 @@ import type {
   BotProfileSettings,
   BotProfileState,
   BotProfileDetail,
-  BotAccountSummary,
+  WhatsAppSessionSummary,
   BotProfileTemplateConfig,
   BotProfileTemplateSummary,
   BotRuntimeState,
@@ -25,7 +25,7 @@ import type {
   WhatsappSessionState
 } from './types';
 import {
-  accountLocalAuthPath,
+  whatsappSessionLocalAuthPath,
   DEFAULT_BOT_ENV_FILE,
   EDITABLE_ENV_KEYS,
   listBotEnvFiles,
@@ -85,8 +85,8 @@ interface HealthProbeTarget {
 
 interface RuntimeBridgeTarget {
   envFile: string;
-  botAccountId: string;
-  botBindingId: string;
+  whatsAppSessionId: string;
+  runtimeBindingId: string;
   botProfileId: string;
   appBaseUrl: string;
   token: string;
@@ -100,7 +100,7 @@ export class OperatorConsoleProfileService {
   private readonly db: PrismaClient;
   private readonly settings: BotSettingsService;
   private readonly healthResponding: typeof isAppHealthResponding;
-  private accountLinkActive: (botAccountId: string) => boolean = () => false;
+  private sessionLinkActive: (whatsAppSessionId: string) => boolean = () => false;
 
   constructor(private readonly config: OperatorConsoleConfig, deps: OperatorConsoleProfileServiceDeps = {}) {
     this.setBootServiceEnabled = deps.setBootServiceEnabled ?? setOperatorConsoleBootServiceEnabled;
@@ -109,14 +109,14 @@ export class OperatorConsoleProfileService {
     this.healthResponding = deps.healthResponding ?? isAppHealthResponding;
   }
 
-  setAccountLinkActiveChecker(checker: (botAccountId: string) => boolean): void {
-    this.accountLinkActive = checker;
+  setSessionLinkActiveChecker(checker: (whatsAppSessionId: string) => boolean): void {
+    this.sessionLinkActive = checker;
   }
 
   async launcherState(): Promise<LauncherState> {
     const profiles = await Promise.all(this.listEnvFiles().map((envFile) => this.profileState(envFile)));
-    const [accounts, profileTemplates] = await Promise.all([
-      this.accountSummaries(profiles),
+    const [sessions, profileTemplates] = await Promise.all([
+      this.sessionSummaries(profiles),
       this.profileTemplateSummaries()
     ]);
     const selected = selectedBotEnvFile(process.env);
@@ -125,7 +125,7 @@ export class OperatorConsoleProfileService {
       selectedEnvFile: selectedProfile?.envFile ?? DEFAULT_BOT_ENV_FILE,
       ...(selectedProfile ? { selectedProfile } : {}),
       profiles,
-      accounts,
+      sessions,
       profileTemplates,
       launcher: {
         host: this.config.host,
@@ -222,8 +222,8 @@ export class OperatorConsoleProfileService {
     });
     return {
       envFile: target.envFile,
-      botAccountId: target.botAccountId,
-      botBindingId: target.botBindingId,
+      whatsAppSessionId: target.whatsAppSessionId,
+      runtimeBindingId: target.runtimeBindingId,
       botProfileId: target.botProfileId,
       appBaseUrl: target.appBaseUrl,
       healthReachable,
@@ -258,8 +258,8 @@ export class OperatorConsoleProfileService {
     }
     return {
       envFile: target.envFile,
-      botAccountId: target.botAccountId,
-      botBindingId: target.botBindingId,
+      whatsAppSessionId: target.whatsAppSessionId,
+      runtimeBindingId: target.runtimeBindingId,
       botProfileId: target.botProfileId,
       appBaseUrl: target.appBaseUrl,
       whatsappSession: instance.whatsappSession,
@@ -277,8 +277,8 @@ export class OperatorConsoleProfileService {
     const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
     return {
       envFile,
-      botAccountId: metadata.botAccountId,
-      botBindingId: metadata.botBindingId,
+      whatsAppSessionId: metadata.whatsAppSessionId,
+      runtimeBindingId: metadata.runtimeBindingId,
       botProfileId: metadata.botProfileId,
       appBaseUrl: metadata.appBaseUrl,
       token: envMap.BOT_INTERNAL_ADMIN_TOKEN || process.env.BOT_INTERNAL_ADMIN_TOKEN || ''
@@ -310,11 +310,11 @@ export class OperatorConsoleProfileService {
     if (!isBotRuntimeConnectionStatus(payload)) {
       throw new Error('Bot runtime status returned an invalid response.');
     }
-    if (payload.botAccountId !== target.botAccountId) {
-      throw new Error(`Bot runtime account mismatch: expected ${target.botAccountId}, got ${payload.botAccountId}.`);
+    if (payload.whatsAppSessionId !== target.whatsAppSessionId) {
+      throw new Error(`Bot runtime WhatsApp session mismatch: expected ${target.whatsAppSessionId}, got ${payload.whatsAppSessionId}.`);
     }
-    if (payload.botBindingId !== target.botBindingId) {
-      throw new Error(`Bot runtime binding mismatch: expected ${target.botBindingId}, got ${payload.botBindingId}.`);
+    if (payload.runtimeBindingId !== target.runtimeBindingId) {
+      throw new Error(`Bot runtime binding mismatch: expected ${target.runtimeBindingId}, got ${payload.runtimeBindingId}.`);
     }
     if (payload.botProfileId !== target.botProfileId) {
       throw new Error(`Bot runtime status mismatch: expected ${target.botProfileId}, got ${payload.botProfileId}.`);
@@ -345,7 +345,7 @@ export class OperatorConsoleProfileService {
     const metadata = this.metadataFor(envFile, env, envMap);
     const [dbConfig, names] = await Promise.all([
       this.botProfileConfig(metadata.botProfileId),
-      this.profileNames(metadata.botAccountId, metadata.botBindingId, metadata.botProfileId)
+      this.profileNames(metadata.whatsAppSessionId, metadata.runtimeBindingId, metadata.botProfileId)
     ]);
     const runtime = this.managed.get(envFile);
     const external = runtime?.process ? null : await this.findExternalBot(metadata, false, envFile);
@@ -409,17 +409,17 @@ export class OperatorConsoleProfileService {
     const attachedProfiles = allProfiles
       .filter((state) => state.botProfileId === id)
       .sort((left, right) =>
-        (left.botAccountDisplayName ?? left.botAccountId).localeCompare(right.botAccountDisplayName ?? right.botAccountId) ||
-        left.botBindingId.localeCompare(right.botBindingId)
+        (left.whatsAppSessionDisplayName ?? left.whatsAppSessionId).localeCompare(right.whatsAppSessionDisplayName ?? right.whatsAppSessionId) ||
+        left.runtimeBindingId.localeCompare(right.runtimeBindingId)
       );
-    const attachedAccountIds = new Set(attachedProfiles.map((state) => state.botAccountId));
-    const availableAccounts = (await this.accountSummaries(allProfiles))
-      .filter((account) => !attachedAccountIds.has(account.botAccountId));
+    const attachedSessionIds = new Set(attachedProfiles.map((state) => state.whatsAppSessionId));
+    const availableSessions = (await this.sessionSummaries(allProfiles))
+      .filter((session) => !attachedSessionIds.has(session.whatsAppSessionId));
     return {
       profile,
       config: await this.profileTemplateConfig(id, profile.botProfileDisplayName),
       attachedProfiles,
-      availableAccounts
+      availableSessions
     };
   }
 
@@ -469,31 +469,35 @@ export class OperatorConsoleProfileService {
     const states = await Promise.all(envFiles.map((envFile) => this.profileState(envFile)));
     const running = states.find((state) => state.bot.running || this.managed.get(state.envFile)?.process);
     if (running) {
-      throw new Error(`Stop account/profile binding ${running.botBindingId} before deleting reusable bot profile ${id}.`);
+      throw new Error(`Stop runtime binding ${running.runtimeBindingId} before deleting reusable bot profile ${id}.`);
     }
     for (const state of states) {
       await this.deleteProfile(state.envFile);
     }
-    const removedBindings = await this.db.botAccountProfileBinding.deleteMany({ where: { botProfileId: id } });
+    const removedBindings = await this.db.runtimeBinding.deleteMany({ where: { botProfileId: id } });
     await this.db.botProfile.delete({ where: { id } });
     const deletedBindings = states.length + removedBindings.count;
-    this.appendLauncherLog(`[operator-console] Deleted reusable bot profile ${id} and ${deletedBindings} account/profile binding${deletedBindings === 1 ? '' : 's'}.`);
+    this.appendLauncherLog(`[operator-console] Deleted reusable bot profile ${id} and ${deletedBindings} runtime binding${deletedBindings === 1 ? '' : 's'}.`);
     return { botProfileId: id, deletedBindings, deleted: true };
   }
 
-  async createAccount(rawInput: unknown): Promise<void> {
+  async createSession(rawInput: unknown): Promise<void> {
     const body = isRecord(rawInput) ? rawInput : {};
-    const botAccountId = String(body.botAccountId || '').trim();
-    if (!botAccountId) {
-      throw new Error('Bot account ID is required.');
+    const whatsAppSessionId = String(body.whatsAppSessionId || '').trim();
+    if (!whatsAppSessionId) {
+      throw new Error('WhatsApp session ID is required.');
     }
-    const botAccountDisplayName = optionalDisplayName(body.botAccountDisplayName);
-    await this.db.botAccount.upsert({
-      where: { id: botAccountId },
-      create: { id: botAccountId, displayName: botAccountDisplayName ?? null },
-      update: botAccountDisplayName !== undefined ? { displayName: botAccountDisplayName ?? null } : {}
+    const whatsAppSessionDisplayName = optionalDisplayName(body.whatsAppSessionDisplayName);
+    await this.db.whatsAppSession.upsert({
+      where: { id: whatsAppSessionId },
+      create: {
+        id: whatsAppSessionId,
+        displayName: whatsAppSessionDisplayName ?? null,
+        localAuthPath: whatsappSessionLocalAuthPath(whatsAppSessionId)
+      },
+      update: whatsAppSessionDisplayName !== undefined ? { displayName: whatsAppSessionDisplayName ?? null } : {}
     });
-    this.appendLauncherLog(`[operator-console] Created bot account ${botAccountId}.`);
+    this.appendLauncherLog(`[operator-console] Created WhatsApp session ${whatsAppSessionId}.`);
   }
 
   async startConfiguredProfilesOnBoot(): Promise<void> {
@@ -571,7 +575,7 @@ export class OperatorConsoleProfileService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
-    await this.upsertBotProfileConfig(metadata.botProfileId, metadata.botAccountId, metadata.botBindingId, {
+    await this.upsertBotProfileConfig(metadata.botProfileId, metadata.whatsAppSessionId, metadata.runtimeBindingId, {
       ...settingsToEnvUpdates(settings),
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: settings.startOnOperatorConsoleBoot
     });
@@ -589,34 +593,37 @@ export class OperatorConsoleProfileService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
-    const hasAccountName = Object.hasOwn(rawInput, 'botAccountDisplayName');
-    const hasBindingName = Object.hasOwn(rawInput, 'botBindingDisplayName');
+    const hasSessionName = Object.hasOwn(rawInput, 'whatsAppSessionDisplayName');
+    const hasRuntimeBindingName = Object.hasOwn(rawInput, 'runtimeBindingDisplayName');
     const hasProfileName = Object.hasOwn(rawInput, 'botProfileDisplayName');
-    const botAccountDisplayName = optionalDisplayName(rawInput.botAccountDisplayName);
-    const botBindingDisplayName = optionalDisplayName(rawInput.botBindingDisplayName);
+    const whatsAppSessionDisplayName = optionalDisplayName(rawInput.whatsAppSessionDisplayName);
+    const runtimeBindingDisplayName = optionalDisplayName(rawInput.runtimeBindingDisplayName);
     const botProfileDisplayName = optionalDisplayName(rawInput.botProfileDisplayName);
 
-    if (hasAccountName) {
-      await this.db.botAccount.upsert({
-        where: { id: metadata.botAccountId },
-        create: { id: metadata.botAccountId, displayName: botAccountDisplayName ?? null },
-        update: { displayName: botAccountDisplayName ?? null }
+    if (hasSessionName) {
+      await this.db.whatsAppSession.upsert({
+        where: { id: metadata.whatsAppSessionId },
+        create: {
+          id: metadata.whatsAppSessionId,
+          displayName: whatsAppSessionDisplayName ?? null,
+          localAuthPath: envMap.WA_LOCAL_AUTH_PATH || whatsappSessionLocalAuthPath(metadata.whatsAppSessionId)
+        },
+        update: { displayName: whatsAppSessionDisplayName ?? null }
       });
     }
-    if (hasBindingName) {
-      await this.db.botAccountProfileBinding.upsert({
-        where: { id: metadata.botBindingId },
+    if (hasRuntimeBindingName) {
+      await this.db.runtimeBinding.upsert({
+        where: { id: metadata.runtimeBindingId },
         create: {
-          id: metadata.botBindingId,
-          botAccountId: metadata.botAccountId,
+          id: metadata.runtimeBindingId,
+          whatsAppSessionId: metadata.whatsAppSessionId,
           botProfileId: metadata.botProfileId,
-          displayName: botBindingDisplayName ?? null,
+          displayName: runtimeBindingDisplayName ?? null,
           envFile: metadata.envFile,
           appPort: metadata.appPort,
-          appBaseUrl: metadata.appBaseUrl,
-          localAuthPath: envMap.WA_LOCAL_AUTH_PATH || accountLocalAuthPath(metadata.botAccountId)
+          appBaseUrl: metadata.appBaseUrl
         },
-        update: { displayName: botBindingDisplayName ?? null }
+        update: { displayName: runtimeBindingDisplayName ?? null }
       });
     }
     if (hasProfileName) {
@@ -626,7 +633,7 @@ export class OperatorConsoleProfileService {
         update: { displayName: botProfileDisplayName ?? null }
       });
     }
-    this.appendProfileLog(envFile, 'Saved bot account/profile names.');
+    this.appendProfileLog(envFile, 'Saved WhatsApp session/profile names.');
     return this.profileState(envFile);
   }
 
@@ -644,10 +651,10 @@ export class OperatorConsoleProfileService {
     const env = this.envForFile(envFile);
     const envMap = this.readEnvMap(envFile);
     const metadata = this.metadataFor(envFile, env, envMap);
-    if (this.accountLinkActive(metadata.botAccountId)) {
-      const message = `Bot account ${metadata.botAccountId} is currently being linked. Stop the WhatsApp linker before starting a bot runtime for this account.`;
+    if (this.sessionLinkActive(metadata.whatsAppSessionId)) {
+      const message = `WhatsApp session ${metadata.whatsAppSessionId} is currently being linked. Stop the WhatsApp linker before starting a bot runtime for this session.`;
       runtime.exit = {
-        task: 'account-link-check',
+        task: 'session-link-check',
         code: null,
         signal: null,
         exitedAt: new Date().toISOString(),
@@ -656,16 +663,16 @@ export class OperatorConsoleProfileService {
       this.appendProfileLog(envFile, message);
       return;
     }
-    const accountDuplicate = await this.findRunningBotForAccount(metadata, envFile);
-    if (accountDuplicate) {
+    const sessionDuplicate = await this.findRunningBotForSession(metadata, envFile);
+    if (sessionDuplicate) {
       runtime.exit = {
-        task: 'account-session-check',
+        task: 'session-runtime-check',
         code: null,
         signal: null,
         exitedAt: new Date().toISOString(),
-        reason: accountDuplicate.message
+        reason: sessionDuplicate.message
       };
-      this.appendProfileLog(envFile, accountDuplicate.message);
+      this.appendProfileLog(envFile, sessionDuplicate.message);
       return;
     }
     const duplicate = await this.findExternalBot(metadata, true, envFile);
@@ -736,59 +743,59 @@ export class OperatorConsoleProfileService {
     );
   }
 
-  async runningRuntimeForAccount(botAccountId: string): Promise<{ envFile: string; botBindingId: string; botProfileId: string } | null> {
-    return (await this.runningRuntimesForAccount(botAccountId))[0] ?? null;
+  async runningRuntimeForSession(whatsAppSessionId: string): Promise<{ envFile: string; runtimeBindingId: string; botProfileId: string } | null> {
+    return (await this.runningRuntimesForSession(whatsAppSessionId))[0] ?? null;
   }
 
-  async runningRuntimesForAccount(botAccountId: string): Promise<Array<{ envFile: string; botBindingId: string; botProfileId: string }>> {
-    const runtimes: Array<{ envFile: string; botBindingId: string; botProfileId: string }> = [];
+  async runningRuntimesForSession(whatsAppSessionId: string): Promise<Array<{ envFile: string; runtimeBindingId: string; botProfileId: string }>> {
+    const runtimes: Array<{ envFile: string; runtimeBindingId: string; botProfileId: string }> = [];
     for (const envFile of this.listEnvFiles()) {
       const envMap = this.readEnvMap(envFile);
       const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
-      if (metadata.botAccountId !== botAccountId) {
+      if (metadata.whatsAppSessionId !== whatsAppSessionId) {
         continue;
       }
       const runtime = this.managed.get(envFile);
       if (runtime?.process) {
-        runtimes.push({ envFile, botBindingId: metadata.botBindingId, botProfileId: metadata.botProfileId });
+        runtimes.push({ envFile, runtimeBindingId: metadata.runtimeBindingId, botProfileId: metadata.botProfileId });
         continue;
       }
       const target = await this.findRespondingHealthTarget(metadata);
       if (target) {
-        runtimes.push({ envFile, botBindingId: metadata.botBindingId, botProfileId: metadata.botProfileId });
+        runtimes.push({ envFile, runtimeBindingId: metadata.runtimeBindingId, botProfileId: metadata.botProfileId });
       }
     }
     return runtimes;
   }
 
-  envFilesForBotAccount(botAccountId: string): string[] {
+  envFilesForWhatsAppSession(whatsAppSessionId: string): string[] {
     const envFiles: string[] = [];
     for (const envFile of this.listEnvFiles()) {
       const envMap = this.readEnvMap(envFile);
       const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
-      if (metadata.botAccountId === botAccountId) {
+      if (metadata.whatsAppSessionId === whatsAppSessionId) {
         envFiles.push(envFile);
       }
     }
     return envFiles;
   }
 
-  async deleteAccountBindings(botAccountId: string): Promise<{ botAccountId: string; deletedBindings: number; deletedEnvFiles: string[] }> {
-    const envFiles = this.envFilesForBotAccount(botAccountId);
+  async deleteSessionBindings(whatsAppSessionId: string): Promise<{ whatsAppSessionId: string; deletedBindings: number; deletedEnvFiles: string[] }> {
+    const envFiles = this.envFilesForWhatsAppSession(whatsAppSessionId);
     if (envFiles.includes(DEFAULT_BOT_ENV_FILE)) {
-      throw new Error(`Bot account ${botAccountId} is attached to the default .env binding, which cannot be deleted.`);
+      throw new Error(`WhatsApp session ${whatsAppSessionId} is attached to the default .env binding, which cannot be deleted.`);
     }
     const states = await Promise.all(envFiles.map((envFile) => this.profileState(envFile)));
     const running = states.find((state) => state.bot.running || this.managed.get(state.envFile)?.process);
     if (running) {
-      throw new Error(`Stop account/profile binding ${running.botBindingId} before deleting bot account ${botAccountId}.`);
+      throw new Error(`Stop runtime binding ${running.runtimeBindingId} before deleting WhatsApp session ${whatsAppSessionId}.`);
     }
     for (const state of states) {
       await this.deleteProfile(state.envFile);
     }
-    const removedBindings = await this.db.botAccountProfileBinding.deleteMany({ where: { botAccountId } });
+    const removedBindings = await this.db.runtimeBinding.deleteMany({ where: { whatsAppSessionId } });
     return {
-      botAccountId,
+      whatsAppSessionId,
       deletedBindings: states.length + removedBindings.count,
       deletedEnvFiles: states.map((state) => state.envFile)
     };
@@ -807,21 +814,21 @@ export class OperatorConsoleProfileService {
         throw new Error('Stop the bot profile before deleting it.');
       }
       await this.stopBot(envFile);
-      await this.waitForRuntimeStopped(envFile, state.botBindingId);
+      await this.waitForRuntimeStopped(envFile, state.runtimeBindingId);
     }
-    await this.db.botAccountProfileBinding.deleteMany({
-      where: { id: state.botBindingId }
+    await this.db.runtimeBinding.deleteMany({
+      where: { id: state.runtimeBindingId }
     });
     const envPath = this.envPathForFile(envFile);
     if (existsSync(envPath)) {
       unlinkSync(envPath);
     }
     this.managed.delete(envFile);
-    this.appendLauncherLog(`[operator-console] Deleted account/profile binding ${state.botBindingId} (${envFile}).`);
+    this.appendLauncherLog(`[operator-console] Deleted runtime binding ${state.runtimeBindingId} (${envFile}).`);
     return { envFile, botProfileId: state.botProfileId, deleted: true };
   }
 
-  private async waitForRuntimeStopped(envFile: string, botBindingId: string): Promise<void> {
+  private async waitForRuntimeStopped(envFile: string, runtimeBindingId: string): Promise<void> {
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       const state = await this.profileState(envFile);
@@ -831,7 +838,7 @@ export class OperatorConsoleProfileService {
       }
       await sleep(500);
     }
-    throw new Error(`Timed out stopping bot runtime ${botBindingId}.`);
+    throw new Error(`Timed out stopping bot runtime ${runtimeBindingId}.`);
   }
 
   async shutdown(): Promise<void> {
@@ -850,40 +857,40 @@ export class OperatorConsoleProfileService {
   }
 
   private assertUniqueProfileConfig(input: CreateBotProfileInput): void {
-    const requestedAuthPath = input.waLocalAuthPath ?? accountLocalAuthPath(input.botAccountId);
+    const requestedAuthPath = input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId);
     const requestedAppBaseUrl = input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`;
-    const requestedBindingId = input.botBindingId ?? input.botProfileId;
+    const requestedBindingId = input.runtimeBindingId ?? input.botProfileId;
     const requestedProjectName = composeProjectName(safeFileComponent(requestedBindingId));
     for (const envFile of this.listEnvFiles()) {
       const envMap = this.readEnvMap(envFile);
       const metadata = this.metadataFor(envFile, this.envForFile(envFile), envMap);
-      if (metadata.botBindingId === requestedBindingId) {
-        throw new Error(`Bot binding ID ${requestedBindingId} already exists in ${envFile}.`);
+      if (metadata.runtimeBindingId === requestedBindingId) {
+        throw new Error(`Runtime binding ID ${requestedBindingId} already exists in ${envFile}.`);
       }
       if (metadata.appPort === input.appPort) {
-        throw new Error(`APP_PORT ${input.appPort} is already used by ${metadata.botBindingId} (${envFile}).`);
+        throw new Error(`APP_PORT ${input.appPort} is already used by ${metadata.runtimeBindingId} (${envFile}).`);
       }
       if (metadata.appBaseUrl === requestedAppBaseUrl) {
-        throw new Error(`APP_BASE_URL ${requestedAppBaseUrl} is already used by ${metadata.botBindingId} (${envFile}).`);
+        throw new Error(`APP_BASE_URL ${requestedAppBaseUrl} is already used by ${metadata.runtimeBindingId} (${envFile}).`);
       }
-      const authPath = envMap.WA_LOCAL_AUTH_PATH || accountLocalAuthPath(metadata.botAccountId);
-      if (authPath === requestedAuthPath && metadata.botAccountId !== input.botAccountId) {
-        throw new Error(`WA_LOCAL_AUTH_PATH ${requestedAuthPath} is already used by bot account ${metadata.botAccountId} (${envFile}).`);
+      const authPath = envMap.WA_LOCAL_AUTH_PATH || whatsappSessionLocalAuthPath(metadata.whatsAppSessionId);
+      if (authPath === requestedAuthPath && metadata.whatsAppSessionId !== input.whatsAppSessionId) {
+        throw new Error(`WA_LOCAL_AUTH_PATH ${requestedAuthPath} is already used by WhatsApp session ${metadata.whatsAppSessionId} (${envFile}).`);
       }
       if (composeProjectName(metadata.safeBindingId) === requestedProjectName) {
-        throw new Error(`Compose project ${requestedProjectName} is already used by ${metadata.botBindingId} (${envFile}).`);
+        throw new Error(`Compose project ${requestedProjectName} is already used by ${metadata.runtimeBindingId} (${envFile}).`);
       }
     }
   }
 
   private async createNormalizedProfile(input: CreateBotProfileInput): Promise<void> {
-    const botBindingId = input.botBindingId ?? input.botProfileId;
+    const runtimeBindingId = input.runtimeBindingId ?? input.botProfileId;
     const existingProfile = await this.db.botProfile.findUnique({
       where: { id: input.botProfileId },
       select: { id: true }
     });
     if (!existingProfile) {
-      throw new Error(`Reusable bot profile ${input.botProfileId} does not exist. Create it before attaching it to an account.`);
+      throw new Error(`Reusable bot profile ${input.botProfileId} does not exist. Create it before attaching it to a WhatsApp session.`);
     }
     if (!input.envFile?.startsWith('.env.')) {
       throw new Error('New bot env files must use the .env.<name> format.');
@@ -894,31 +901,31 @@ export class OperatorConsoleProfileService {
     this.assertUniqueProfileConfig(input);
     const updates = {
       BOT_ENV_FILE: input.envFile,
-      BOT_ACCOUNT_ID: input.botAccountId,
-      BOT_BINDING_ID: botBindingId,
+      WHATSAPP_SESSION_ID: input.whatsAppSessionId,
+      RUNTIME_BINDING_ID: runtimeBindingId,
       BOT_PROFILE_ID: input.botProfileId,
       APP_PORT: String(input.appPort),
       APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
-      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? accountLocalAuthPath(input.botAccountId),
+      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
       ...settingsToEnvUpdates(input.settings)
     };
-    await this.upsertBotProfileConfig(input.botProfileId, input.botAccountId, botBindingId, {
+    await this.upsertBotProfileConfig(input.botProfileId, input.whatsAppSessionId, runtimeBindingId, {
       BOT_ENV_FILE: input.envFile,
-      BOT_ACCOUNT_ID: input.botAccountId,
-      BOT_BINDING_ID: botBindingId,
+      WHATSAPP_SESSION_ID: input.whatsAppSessionId,
+      RUNTIME_BINDING_ID: runtimeBindingId,
       BOT_PROFILE_ID: input.botProfileId,
       APP_PORT: String(input.appPort),
       APP_BASE_URL: input.appBaseUrl ?? `http://host.docker.internal:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
-      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? accountLocalAuthPath(input.botAccountId),
+      WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
       ...settingsToEnvUpdates(input.settings),
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: input.settings.startOnOperatorConsoleBoot
     });
-    if (input.botAccountDisplayName !== undefined) {
-      await this.db.botAccount.update({
-        where: { id: input.botAccountId },
-        data: { displayName: input.botAccountDisplayName }
+    if (input.whatsAppSessionDisplayName !== undefined) {
+      await this.db.whatsAppSession.update({
+        where: { id: input.whatsAppSessionId },
+        data: { displayName: input.whatsAppSessionDisplayName }
       });
     }
     if (input.botProfileDisplayName !== undefined) {
@@ -927,10 +934,10 @@ export class OperatorConsoleProfileService {
         data: { displayName: input.botProfileDisplayName }
       });
     }
-    if (input.botBindingDisplayName !== undefined) {
-      await this.db.botAccountProfileBinding.update({
-        where: { id: botBindingId },
-        data: { displayName: input.botBindingDisplayName }
+    if (input.runtimeBindingDisplayName !== undefined) {
+      await this.db.runtimeBinding.update({
+        where: { id: runtimeBindingId },
+        data: { displayName: input.runtimeBindingDisplayName }
       });
     }
     writeEnvFile(this.envPathForFile(input.envFile), this.readEnvText(DEFAULT_BOT_ENV_FILE), updates, EDITABLE_ENV_KEYS);
@@ -1062,7 +1069,7 @@ export class OperatorConsoleProfileService {
     return null;
   }
 
-  private async findRunningBotForAccount(metadata: BotProfileMetadata, envFile: string): Promise<ExternalBotState | null> {
+  private async findRunningBotForSession(metadata: BotProfileMetadata, envFile: string): Promise<ExternalBotState | null> {
     for (const candidateEnvFile of this.listEnvFiles()) {
       if (candidateEnvFile === envFile) {
         continue;
@@ -1070,7 +1077,7 @@ export class OperatorConsoleProfileService {
       const candidateEnv = this.envForFile(candidateEnvFile);
       const candidateEnvMap = this.readEnvMap(candidateEnvFile);
       const candidate = this.metadataFor(candidateEnvFile, candidateEnv, candidateEnvMap);
-      if (candidate.botAccountId !== metadata.botAccountId) {
+      if (candidate.whatsAppSessionId !== metadata.whatsAppSessionId) {
         continue;
       }
       const runtime = this.managed.get(candidateEnvFile);
@@ -1079,7 +1086,7 @@ export class OperatorConsoleProfileService {
           source: 'health',
           pid: runtime.process.pid ?? null,
           port: candidate.appPort,
-          message: `Bot account ${metadata.botAccountId} already has profile ${candidate.botProfileId} running lifecycle command ${runtime.label ?? 'unknown'}. Wait for it to finish before starting another profile for the same WhatsApp account.`
+          message: `WhatsApp session ${metadata.whatsAppSessionId} already has profile ${candidate.botProfileId} running lifecycle command ${runtime.label ?? 'unknown'}. Wait for it to finish before starting another profile for the same WhatsApp session.`
         };
       }
       const target = await this.findRespondingHealthTarget(candidate);
@@ -1090,7 +1097,7 @@ export class OperatorConsoleProfileService {
         source: 'health',
         pid: null,
         port: target.port,
-        message: `Bot account ${metadata.botAccountId} already has running profile ${candidate.botProfileId} at ${target.label}. Stop it before starting another profile for the same WhatsApp account.`
+        message: `WhatsApp session ${metadata.whatsAppSessionId} already has running profile ${candidate.botProfileId} at ${target.label}. Stop it before starting another profile for the same WhatsApp session.`
       };
     }
     return null;
@@ -1207,99 +1214,70 @@ export class OperatorConsoleProfileService {
     });
   }
 
-  private async accountSummaries(profiles: BotProfileState[]): Promise<BotAccountSummary[]> {
-    const accountMap = new Map<string, BotAccountSummary>();
+  private async sessionSummaries(profiles: BotProfileState[]): Promise<WhatsAppSessionSummary[]> {
+    const sessionMap = new Map<string, WhatsAppSessionSummary>();
     for (const profile of profiles) {
-      accountMap.set(profile.botAccountId, {
-        botAccountId: profile.botAccountId,
-        botAccountDisplayName: profile.botAccountDisplayName,
-        botAccountBoundWid: profile.botAccountBoundWid,
-        botAccountFirstSeenAt: profile.botAccountFirstSeenAt,
-        botAccountLastReadyAt: profile.botAccountLastReadyAt
+      sessionMap.set(profile.whatsAppSessionId, {
+        whatsAppSessionId: profile.whatsAppSessionId,
+        whatsAppSessionDisplayName: profile.whatsAppSessionDisplayName,
+        whatsAppSessionWid: profile.whatsAppSessionWid,
+        whatsAppSessionState: profile.whatsAppSessionState,
+        whatsAppSessionLastReadyAt: profile.whatsAppSessionLastReadyAt
       });
     }
-    const botAccount = this.db.botAccount as unknown as {
-      findMany?: (args: {
-        select: { id: true; displayName: true; boundWid: true; firstSeenAt: true; lastReadyAt: true };
-        orderBy: Array<{ displayName: 'asc' } | { id: 'asc' }>;
-      }) => Promise<Array<{
-        id: string;
-        displayName: string | null;
-        boundWid: string | null;
-        firstSeenAt: Date | string | null;
-        lastReadyAt: Date | string | null;
-      }>>;
-    };
-    const rows = await (botAccount.findMany?.({
-      select: { id: true, displayName: true, boundWid: true, firstSeenAt: true, lastReadyAt: true },
+    const rows = await this.db.whatsAppSession.findMany({
+      select: { id: true, displayName: true, wid: true, state: true, readyAt: true },
       orderBy: [{ displayName: 'asc' }, { id: 'asc' }]
-    }) ?? Promise.resolve([]));
+    });
     for (const row of rows) {
-      const existing = accountMap.get(row.id);
-      accountMap.set(row.id, {
-        botAccountId: row.id,
-        botAccountDisplayName: row.displayName ?? existing?.botAccountDisplayName ?? null,
-        botAccountBoundWid: row.boundWid ?? existing?.botAccountBoundWid ?? null,
-        botAccountFirstSeenAt: dateString(row.firstSeenAt) ?? existing?.botAccountFirstSeenAt ?? null,
-        botAccountLastReadyAt: latestTimestamp(dateString(row.lastReadyAt), existing?.botAccountLastReadyAt ?? null)
+      const existing = sessionMap.get(row.id);
+      sessionMap.set(row.id, {
+        whatsAppSessionId: row.id,
+        whatsAppSessionDisplayName: row.displayName ?? existing?.whatsAppSessionDisplayName ?? null,
+        whatsAppSessionWid: row.wid ?? existing?.whatsAppSessionWid ?? null,
+        whatsAppSessionState: row.state ?? existing?.whatsAppSessionState ?? null,
+        whatsAppSessionLastReadyAt: latestTimestamp(dateString(row.readyAt), existing?.whatsAppSessionLastReadyAt ?? null)
       });
     }
-    return [...accountMap.values()].sort((left, right) =>
-      (left.botAccountDisplayName ?? left.botAccountId).localeCompare(right.botAccountDisplayName ?? right.botAccountId)
+    return [...sessionMap.values()].sort((left, right) =>
+      (left.whatsAppSessionDisplayName ?? left.whatsAppSessionId).localeCompare(right.whatsAppSessionDisplayName ?? right.whatsAppSessionId)
     );
   }
 
   private async profileTemplateSummaries(): Promise<BotProfileTemplateSummary[]> {
-    const botProfile = this.db.botProfile as unknown as {
-      findMany?: (args: {
-        select: { id: true; displayName: true; _count: { select: { bindings: true } } };
-        orderBy: Array<{ displayName: 'asc' } | { id: 'asc' }>;
-      }) => Promise<Array<{ id: string; displayName: string | null; _count: { bindings: number } }>>;
-    };
-    const rows = await (botProfile.findMany?.({
-      select: { id: true, displayName: true, _count: { select: { bindings: true } } },
+    const rows = await this.db.botProfile.findMany({
+      select: { id: true, displayName: true, _count: { select: { runtimeBindings: true } } },
       orderBy: [{ displayName: 'asc' }, { id: 'asc' }]
-    }) ?? Promise.resolve([]));
+    });
     return rows.map((row) => ({
       botProfileId: row.id,
       botProfileDisplayName: row.displayName,
-      bindingCount: row._count.bindings
+      bindingCount: row._count.runtimeBindings
     }));
   }
 
-  private async profileNames(botAccountId: string, botBindingId: string, botProfileId: string): Promise<{
-    botAccountDisplayName: string | null;
-    botAccountBoundWid: string | null;
-    botAccountFirstSeenAt: string | null;
-    botAccountLastReadyAt: string | null;
-    botBindingDisplayName: string | null;
+  private async profileNames(whatsAppSessionId: string, runtimeBindingId: string, botProfileId: string): Promise<{
+    whatsAppSessionDisplayName: string | null;
+    whatsAppSessionWid: string | null;
+    whatsAppSessionState: string | null;
+    whatsAppSessionLastReadyAt: string | null;
+    runtimeBindingDisplayName: string | null;
     botProfileDisplayName: string | null;
   }> {
-    const botAccount = this.db.botAccount as unknown as {
-      findUnique?: (args: { where: { id: string }; select: { displayName: true; boundWid: true; firstSeenAt: true; lastReadyAt: true } }) => Promise<{
-        displayName: string | null;
-        boundWid: string | null;
-        firstSeenAt: Date | string | null;
-        lastReadyAt: Date | string | null;
-      } | null>;
-    };
-    const botProfile = this.db.botProfile as unknown as {
-      findUnique?: (args: { where: { id: string }; select: { displayName: true } }) => Promise<{ displayName: string | null } | null>;
-    };
-    const binding = this.db.botAccountProfileBinding as unknown as {
-      findUnique?: (args: { where: { id: string }; select: { displayName: true } }) => Promise<{ displayName: string | null } | null>;
-    };
-    const [account, profile, accountProfileBinding] = await Promise.all([
-      botAccount.findUnique?.({ where: { id: botAccountId }, select: { displayName: true, boundWid: true, firstSeenAt: true, lastReadyAt: true } }) ?? null,
-      botProfile.findUnique?.({ where: { id: botProfileId }, select: { displayName: true } }) ?? null,
-      binding.findUnique?.({ where: { id: botBindingId }, select: { displayName: true } }) ?? null
+    const [session, profile, runtimeBinding] = await Promise.all([
+      this.db.whatsAppSession.findUnique({
+        where: { id: whatsAppSessionId },
+        select: { displayName: true, wid: true, state: true, readyAt: true }
+      }),
+      this.db.botProfile.findUnique({ where: { id: botProfileId }, select: { displayName: true } }),
+      this.db.runtimeBinding.findUnique({ where: { id: runtimeBindingId }, select: { displayName: true } })
     ]);
     return {
-      botAccountDisplayName: account?.displayName ?? null,
-      botAccountBoundWid: account?.boundWid ?? null,
-      botAccountFirstSeenAt: dateString(account?.firstSeenAt),
-      botAccountLastReadyAt: dateString(account?.lastReadyAt),
-      botBindingDisplayName: accountProfileBinding?.displayName ?? null,
+      whatsAppSessionDisplayName: session?.displayName ?? null,
+      whatsAppSessionWid: session?.wid ?? null,
+      whatsAppSessionState: session?.state ?? null,
+      whatsAppSessionLastReadyAt: dateString(session?.readyAt),
+      runtimeBindingDisplayName: runtimeBinding?.displayName ?? null,
       botProfileDisplayName: profile?.displayName ?? null
     };
   }
@@ -1379,86 +1357,76 @@ export class OperatorConsoleProfileService {
     if (authStrategy === 'remote') {
       return {
         authStrategy,
-        owner: 'account',
-        botAccountId: metadata.botAccountId,
-        botBindingId: metadata.botBindingId,
+        whatsAppSessionId: metadata.whatsAppSessionId,
+        runtimeBindingId: metadata.runtimeBindingId,
         botProfileId: metadata.botProfileId,
-        clientId: metadata.botAccountId,
-        legacyProfileClientId: metadata.botProfileId,
+        clientId: metadata.whatsAppSessionId,
         storageScope: 'remote',
         localAuthPath: null,
         recommendedLocalAuthPath: null,
-        migrationRequired: false,
         relinkRequired: false,
-        message: 'RemoteAuth sessions are keyed by bot account id.'
+        message: 'RemoteAuth sessions are keyed by WhatsApp session id.'
       };
     }
 
-    const localAuthPath = stringValue(dbConfig?.WA_LOCAL_AUTH_PATH, envMap.WA_LOCAL_AUTH_PATH || '/app/data/wwebjs_auth');
-    const recommendedLocalAuthPath = accountLocalAuthPath(metadata.botAccountId);
-    const legacyProfilePath = `/app/data/wwebjs_auth/${metadata.safeProfileId}`;
-    const sameAccountAndProfile = metadata.botAccountId === metadata.botProfileId;
-    const storageScope = localAuthPath === recommendedLocalAuthPath ||
-      (sameAccountAndProfile && (localAuthPath === '/app/data/wwebjs_auth' || localAuthPath === legacyProfilePath))
-      ? 'account'
-      : localAuthPath === legacyProfilePath ? 'profile' : 'custom';
-    const migrationRequired = storageScope === 'profile';
+    const recommendedLocalAuthPath = whatsappSessionLocalAuthPath(metadata.whatsAppSessionId);
+    const localAuthPath = stringValue(dbConfig?.WA_LOCAL_AUTH_PATH, envMap.WA_LOCAL_AUTH_PATH || recommendedLocalAuthPath);
+    const storageScope = localAuthPath === recommendedLocalAuthPath ? 'session' : 'custom';
 
     return {
       authStrategy,
-      owner: 'account',
-      botAccountId: metadata.botAccountId,
-      botBindingId: metadata.botBindingId,
+      whatsAppSessionId: metadata.whatsAppSessionId,
+      runtimeBindingId: metadata.runtimeBindingId,
       botProfileId: metadata.botProfileId,
-      clientId: metadata.botAccountId,
-      legacyProfileClientId: metadata.botProfileId,
+      clientId: metadata.whatsAppSessionId,
       storageScope,
       localAuthPath,
       recommendedLocalAuthPath,
-      migrationRequired,
-      relinkRequired: migrationRequired,
-      message: migrationRequired
-        ? 'This profile still points at a profile-scoped LocalAuth path. Move it to the account session path and relink intentionally.'
-        : storageScope === 'custom'
-          ? 'This profile uses a custom LocalAuth path. The WhatsApp session is still keyed by bot account id.'
-          : 'WhatsApp session ownership is account-scoped.'
+      relinkRequired: false,
+      message: storageScope === 'custom'
+        ? 'This runtime uses a custom LocalAuth path. The WhatsApp session is still keyed by WhatsApp session id.'
+        : 'WhatsApp session storage is keyed by WhatsApp session id.'
     };
   }
 
   private async upsertBotProfileConfig(
     botProfileId: string,
-    botAccountId: string,
-    botBindingId: string,
+    whatsAppSessionId: string,
+    runtimeBindingId: string,
     updates: Record<string, unknown>
   ): Promise<void> {
-    await this.db.botAccount.upsert({
-      where: { id: botAccountId },
-      create: { id: botAccountId },
-      update: {}
+    const localAuthPath = String(updates.WA_LOCAL_AUTH_PATH ?? whatsappSessionLocalAuthPath(whatsAppSessionId));
+    await this.db.whatsAppSession.upsert({
+      where: { id: whatsAppSessionId },
+      create: {
+        id: whatsAppSessionId,
+        localAuthPath
+      },
+      update: {
+        localAuthPath
+      }
     });
     await this.db.botProfile.upsert({
       where: { id: botProfileId },
       create: { id: botProfileId },
       update: {}
     });
-    await this.db.botAccountProfileBinding.upsert({
-      where: { id: botBindingId },
+    await this.db.runtimeBinding.upsert({
+      where: { id: runtimeBindingId },
       create: {
-        id: botBindingId,
-        botAccountId,
+        id: runtimeBindingId,
+        whatsAppSessionId,
         botProfileId,
-        envFile: String(updates.BOT_ENV_FILE ?? `.env.${safeFileComponent(botBindingId)}`),
+        envFile: String(updates.BOT_ENV_FILE ?? `.env.${safeFileComponent(runtimeBindingId)}`),
         appPort: Number(updates.APP_PORT ?? 3000),
-        appBaseUrl: String(updates.APP_BASE_URL ?? `http://host.docker.internal:${Number(updates.APP_PORT ?? 3000)}`),
-        localAuthPath: String(updates.WA_LOCAL_AUTH_PATH ?? accountLocalAuthPath(botAccountId))
+        appBaseUrl: String(updates.APP_BASE_URL ?? `http://host.docker.internal:${Number(updates.APP_PORT ?? 3000)}`)
       },
       update: {
-        botAccountId,
+        whatsAppSessionId,
         botProfileId,
         ...(updates.BOT_ENV_FILE !== undefined ? { envFile: String(updates.BOT_ENV_FILE) } : {}),
         ...(updates.APP_PORT !== undefined ? { appPort: Number(updates.APP_PORT) } : {}),
-        ...(updates.APP_BASE_URL !== undefined ? { appBaseUrl: String(updates.APP_BASE_URL) } : {}),
-        ...(updates.WA_LOCAL_AUTH_PATH !== undefined ? { localAuthPath: String(updates.WA_LOCAL_AUTH_PATH) } : {})
+        ...(updates.APP_BASE_URL !== undefined ? { appBaseUrl: String(updates.APP_BASE_URL) } : {})
       }
     });
     const existing = await this.botProfileConfig(botProfileId);
@@ -1586,7 +1554,7 @@ function isBotRuntimeConnectionStatus(value: unknown): value is BotRuntimeConnec
   return value.ok === true &&
     (value.runtime === 'whatsapp-web.js' || value.runtime === 'mock') &&
     typeof value.botProfileId === 'string' &&
-    typeof value.botBindingId === 'string' &&
+    typeof value.runtimeBindingId === 'string' &&
     typeof value.whatsappEnabled === 'boolean' &&
     typeof value.whatsappReady === 'boolean' &&
     ['starting', 'ready', 'disconnected', 'failed', 'mock'].includes(String(value.state)) &&

@@ -4,7 +4,7 @@ import type { TransportAdapter } from '../../transport/transportTypes';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { IdentityAccessService, type AccessPlane } from './accessPlanes';
 import { ContactCacheService } from './contactCache';
-import { resolveBotBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export type KnownAccountType = 'bot_admin' | 'bot_group' | 'bot_contact';
 
@@ -23,9 +23,9 @@ export class KnownAccountService {
     access?: IdentityAccessService,
     private readonly contacts: ContactCacheService = new ContactCacheService(db),
     private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
   ) {
-    this.access = access ?? new IdentityAccessService(db, botProfileId, this.botBindingId);
+    this.access = access ?? new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
     this.identityResolver = new IdentityResolver(db);
   }
 
@@ -69,7 +69,7 @@ export class KnownAccountService {
     return Boolean(
       await this.db.identityAccessRecord.findFirst({
         where: {
-          botBindingId: this.botBindingId,
+          runtimeBindingId: this.runtimeBindingId,
           identityId: identity.id,
           active: true,
           sourceKind: {

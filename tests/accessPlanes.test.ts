@@ -71,7 +71,7 @@ describe('IdentityAccessService', () => {
         findMany: findAccessRecords
       }
     };
-    const service = new IdentityAccessService(db as never, 'bot-1');
+    const service = new IdentityAccessService(db as never, 'bot-1', 'bot-1');
 
     await expect(service.managedGroupTargetsForWids(['user@lid', 'user@c.us'])).resolves.toEqual([
       {
@@ -92,7 +92,7 @@ describe('IdentityAccessService', () => {
     });
     expect(findAccessRecords).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        botBindingId: 'bot-1',
+        runtimeBindingId: 'bot-1',
         identityId: { in: ['identity-1'] },
         active: true
       }),

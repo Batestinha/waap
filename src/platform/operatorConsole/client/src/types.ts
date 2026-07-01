@@ -41,7 +41,7 @@ export interface LauncherState {
   selectedEnvFile: string;
   selectedProfile?: BotProfileState;
   profiles: BotProfileState[];
-  accounts: BotAccountSummary[];
+  sessions: WhatsAppSessionSummary[];
   profileTemplates: BotProfileTemplateSummary[];
   launcher: {
     host: string;
@@ -53,12 +53,12 @@ export interface LauncherState {
   };
 }
 
-export interface BotAccountSummary {
-  botAccountId: string;
-  botAccountDisplayName: string | null;
-  botAccountBoundWid: string | null;
-  botAccountFirstSeenAt: string | null;
-  botAccountLastReadyAt: string | null;
+export interface WhatsAppSessionSummary {
+  whatsAppSessionId: string;
+  whatsAppSessionDisplayName: string | null;
+  whatsAppSessionWid: string | null;
+  whatsAppSessionState: string | null;
+  whatsAppSessionLastReadyAt: string | null;
 }
 
 export interface BotProfileTemplateSummary {
@@ -76,19 +76,19 @@ export interface BotProfileDetail {
   profile: BotProfileTemplateSummary;
   config: BotProfileTemplateConfig;
   attachedProfiles: BotProfileState[];
-  availableAccounts: BotAccountSummary[];
+  availableSessions: WhatsAppSessionSummary[];
 }
 
 export interface BotProfileState {
   envFile: string;
-  botAccountId: string;
-  botBindingId: string;
-  botAccountDisplayName: string | null;
-  botAccountBoundWid: string | null;
-  botAccountFirstSeenAt: string | null;
-  botAccountLastReadyAt: string | null;
+  whatsAppSessionId: string;
+  runtimeBindingId: string;
+  whatsAppSessionDisplayName: string | null;
+  whatsAppSessionWid: string | null;
+  whatsAppSessionState: string | null;
+  whatsAppSessionLastReadyAt: string | null;
   botProfileId: string;
-  botBindingDisplayName?: string | null;
+  runtimeBindingDisplayName?: string | null;
   botProfileDisplayName: string | null;
   appPort: number;
   appBaseUrl: string;
@@ -119,32 +119,23 @@ export interface BotProfileSettings {
 
 export interface WhatsappSessionState {
   authStrategy: 'local' | 'remote';
-  owner: 'account';
-  botAccountId: string;
-  botBindingId: string;
+  whatsAppSessionId: string;
+  runtimeBindingId: string;
   botProfileId: string;
   clientId: string;
-  legacyProfileClientId: string;
-  storageScope: 'account' | 'profile' | 'custom' | 'remote';
+  storageScope: 'session' | 'custom' | 'remote';
   localAuthPath: string | null;
   recommendedLocalAuthPath: string | null;
-  migrationRequired: boolean;
   relinkRequired: boolean;
   message: string | null;
 }
 
-export interface WhatsAppLinkSessionState {
-  account: {
-    botAccountId: string;
-    botAccountDisplayName: string | null;
-    boundWid: string | null;
-    createdAt: string;
-    lastReadyAt: string | null;
-  };
+export interface WhatsAppSessionLinkState {
   session: {
-    id: string;
-    botAccountId: string;
-    status: string;
+    whatsAppSessionId: string;
+    displayName: string | null;
+    wid: string | null;
+    state: string;
     active: boolean;
     qrCode: {
       value?: string | undefined;
@@ -156,14 +147,13 @@ export interface WhatsAppLinkSessionState {
       receivedAt?: string | undefined;
       expiresAt?: string | undefined;
     } | null;
-    startedAt: string;
+    createdAt: string;
     lastQrAt: string | null;
     readyAt: string | null;
-    stoppedAt: string | null;
-    expiresAt: string | null;
+    disconnectedAt: string | null;
     lastError: string | null;
     logs: string;
-  } | null;
+  };
 }
 
 export interface RemoteAccessState {
@@ -207,8 +197,8 @@ export interface TailscaleAccessState {
 
 export interface WhatsappConnectionState {
   envFile: string;
-  botAccountId: string;
-  botBindingId: string;
+  whatsAppSessionId: string;
+  runtimeBindingId: string;
   botProfileId: string;
   appBaseUrl: string;
   whatsappSession: WhatsappSessionState;
@@ -224,8 +214,8 @@ export interface WhatsappConnectionState {
   runtimeStatus: {
     ok: boolean;
     runtime: string;
-    botAccountId?: string;
-    botBindingId?: string;
+    whatsAppSessionId?: string;
+    runtimeBindingId?: string;
     botProfileId?: string;
     whatsappEnabled: boolean;
     whatsappReady: boolean;

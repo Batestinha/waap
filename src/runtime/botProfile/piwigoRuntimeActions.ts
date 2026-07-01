@@ -145,7 +145,7 @@ export class PiwigoRuntimeActions {
     const wid = await resolveKnownWhatsAppRegistrationWid(input.phone, this.input.transport);
     const scopes = await this.eligibleScopesForWid(wid, input.piwigoBaseUrl);
     if (scopes.length === 0) {
-      throw httpError(403, 'WhatsApp account is not a member of a Piwigo-enabled group.');
+      throw httpError(403, 'WhatsApp identity is not a member of a Piwigo-enabled group.');
     }
 
     const now = new Date();
@@ -298,7 +298,7 @@ async function resolveKnownWhatsAppRegistrationWid(phone: string, transport: Tra
     return contact.wid;
   }
 
-  throw httpError(404, 'WhatsApp account is not a known bot contact.');
+  throw httpError(404, 'WhatsApp identity is not a known bot contact.');
 }
 
 function normalizeRegistrationPhoneWid(phone: string): string {

@@ -20,7 +20,7 @@ async function main(): Promise<void> {
   const profiles = new OperatorConsoleProfileService(config);
   const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, profiles);
   const recoveredLinks = await whatsappLinks.recoverOrphanedSessions();
-  profiles.setAccountLinkActiveChecker((accountId) => whatsappLinks.isAccountLinking(accountId));
+  profiles.setSessionLinkActiveChecker((sessionId) => whatsappLinks.isSessionLinking(sessionId));
   const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
     runtimeBridgeTarget: (envFile) => profiles.runtimeBridgeTarget(envFile),
     publicOrigin: config.publicOrigin

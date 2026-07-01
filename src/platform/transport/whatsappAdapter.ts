@@ -142,14 +142,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       const qrcode = require('qrcode-terminal') as { generate(value: string, options?: Record<string, unknown>): void };
       qrcode.generate(qr, { small: true });
       return this.runEventHandler('qr', async () => {
-        logger.info('WhatsApp QR received. Scan it with the dedicated bot account.');
+        logger.info('WhatsApp QR received. Scan it with the dedicated WhatsApp session.');
         await this.handlers.onQrCode?.(transportQrCode(qr));
       });
     });
 
     client.on('code', (code: string) => {
       return this.runEventHandler('code', async () => {
-        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated bot account linked-devices screen.');
+        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
         await this.handlers.onPairingCode?.(code);
       });
     });
@@ -290,7 +290,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
       if (client.pupPage?.evaluate) {
         const code = await this.requestPairingCodeFromPage(client, phoneNumber, showNotification);
-        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated bot account linked-devices screen.');
+        logger.info({ code }, 'WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
         await this.handlers.onPairingCode?.(code);
         return;
       }

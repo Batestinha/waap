@@ -189,7 +189,7 @@ function participantExecuteTool(
       }
       const protectedBotTarget = await destructiveBotTarget(pluginContext, input.action, input.targets);
       if (protectedBotTarget) {
-        return { content: emptyExecution(`Refusing to ${input.action} the bot account ${protectedBotTarget}.`) };
+        return { content: emptyExecution(`Refusing to ${input.action} the WhatsApp session ${protectedBotTarget}.`) };
       }
       const requestedGroupWids = input.targets.map((target) => target.groupWid);
       const groups = await resolveGroups(pluginContext, toolContext, input.fanout, requestedGroupWids);

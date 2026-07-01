@@ -377,8 +377,8 @@ function recoveryDb() {
 
   return {
     groupRegistry: {
-      findUnique: vi.fn(async ({ where }: { where: { id?: string; chatId?: string; botBindingId_chatId?: { chatId: string } } }) => {
-        const chatId = where.botBindingId_chatId?.chatId ?? where.chatId ?? '';
+      findUnique: vi.fn(async ({ where }: { where: { id?: string; chatId?: string; runtimeBindingId_chatId?: { chatId: string } } }) => {
+        const chatId = where.runtimeBindingId_chatId?.chatId ?? where.chatId ?? '';
         const group = where.id ? groups.get(where.id) : groupsByChatId.get(chatId);
         return group ? cloneGroup(group) : null;
       }),

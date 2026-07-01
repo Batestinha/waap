@@ -264,7 +264,7 @@ describe('FlowPromptManager', () => {
     });
   });
 
-  it('uses polls for flow prompts sent to the current bot account', async () => {
+  it('uses polls for flow prompts sent to the current WhatsApp session', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('owner@c.us');
 

@@ -7,14 +7,14 @@ describe('MessageLedger', () => {
     const upsert = vi.fn();
     const ledger = new MessageLedger({
       waMessage: { upsert }
-    } as never, 'test-bot');
+    } as never, 'test-bot', 'test-bot');
 
     await ledger.remember(message());
 
     expect(upsert).toHaveBeenCalledWith({
-      where: { botBindingId_waMsgId: { botBindingId: 'test-bot', waMsgId: 'msg-1' } },
+      where: { runtimeBindingId_waMsgId: { runtimeBindingId: 'test-bot', waMsgId: 'msg-1' } },
       create: expect.objectContaining({
-        botBindingId: 'test-bot',
+        runtimeBindingId: 'test-bot',
         waMsgId: 'msg-1',
         chatId: 'chat@g.us',
         authorWid: 'user@c.us',
@@ -32,7 +32,7 @@ describe('MessageLedger', () => {
     const findFirst = vi.fn().mockResolvedValue({ id: 'row-1' });
     const ledger = new MessageLedger({
       waMessage: { findFirst }
-    } as never, 'test-bot');
+    } as never, 'test-bot', 'test-bot');
 
     await expect(ledger.isKnownBotMessage({
       waMsgId: 'bot-message-1',
@@ -41,7 +41,7 @@ describe('MessageLedger', () => {
 
     expect(findFirst).toHaveBeenCalledWith({
       where: {
-        botBindingId: 'test-bot',
+        runtimeBindingId: 'test-bot',
         waMsgId: 'bot-message-1',
         chatId: 'chat@g.us',
         fromMe: true

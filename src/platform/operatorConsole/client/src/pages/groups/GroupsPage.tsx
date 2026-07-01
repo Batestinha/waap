@@ -13,8 +13,8 @@ import type { JsonRecord } from '../../components/value';
 type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
 
 interface GroupBindingOption {
-  botBindingId: string;
-  botAccountId: string;
+  runtimeBindingId: string;
+  whatsAppSessionId: string;
   botProfileId: string;
   envFile?: string | undefined;
   label: string;
@@ -91,20 +91,20 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
   const [createGroupOpen, setCreateGroupOpen] = useState<{ open: boolean; parentCommunityChatId?: string | undefined }>({ open: false });
   const [createCommunityOpen, setCreateCommunityOpen] = useState(false);
   const query = new URLSearchParams();
-  if (selectedBindingId) query.set('botBindingId', selectedBindingId);
+  if (selectedBindingId) query.set('runtimeBindingId', selectedBindingId);
   const queryString = query.toString();
   const tree = usePageData<GroupTreeState>(`/api/v1/groups/tree${queryString ? `?${queryString}` : ''}`, props.refreshKey, props.onAuthLost);
   const scopes = usePageData<ScopeTreeState>('/api/v1/scopes/tree', props.refreshKey, props.onAuthLost);
   const scopeChoices = useMemo(() => flattenScopeOptions(scopes.data?.roots ?? []), [scopes.data?.roots]);
-  const selectedBinding = tree.data?.bindings.find((binding) => binding.botBindingId === selectedBindingId)
+  const selectedBinding = tree.data?.bindings.find((binding) => binding.runtimeBindingId === selectedBindingId)
     ?? tree.data?.selectedBinding;
   const envFile = selectedBinding?.envFile;
 
   useEffect(() => {
-    if (!selectedBindingId && tree.data?.selectedBinding?.botBindingId) {
-      setSelectedBindingId(tree.data.selectedBinding.botBindingId);
+    if (!selectedBindingId && tree.data?.selectedBinding?.runtimeBindingId) {
+      setSelectedBindingId(tree.data.selectedBinding.runtimeBindingId);
     }
-  }, [selectedBindingId, tree.data?.selectedBinding?.botBindingId]);
+  }, [selectedBindingId, tree.data?.selectedBinding?.runtimeBindingId]);
 
   useEffect(() => {
     if (!selected || !tree.data) {
@@ -132,11 +132,11 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
         <Card>
           <Space wrap className="operator-toolbar">
             <Select
-              value={selectedBinding?.botBindingId}
+              value={selectedBinding?.runtimeBindingId}
               loading={tree.loading}
               style={{ minWidth: 300 }}
               options={(tree.data?.bindings ?? []).map((binding) => ({
-                value: binding.botBindingId,
+                value: binding.runtimeBindingId,
                 label: binding.label
               }))}
               onChange={(value) => {
@@ -169,7 +169,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
                   <GroupDetailWorkspace
                     selected={effectiveSelected}
                     envFile={envFile}
-                    botBindingId={selectedBinding?.botBindingId}
+                    runtimeBindingId={selectedBinding?.runtimeBindingId}
                     scopes={scopeChoices}
                     modal={modal}
                     onChanged={tree.reload}
@@ -350,7 +350,7 @@ function GroupMeta(props: { group: GroupSummary }): ReactElement {
 function GroupDetailWorkspace(props: {
   selected: { group: GroupSummary; kind: GroupKind } | null;
   envFile?: string | undefined;
-  botBindingId?: string | undefined;
+  runtimeBindingId?: string | undefined;
   scopes: ScopeOption[];
   modal: ReturnType<typeof App.useApp>['modal'];
   onChanged: () => void;
@@ -407,7 +407,7 @@ function GroupDetailWorkspace(props: {
             {
               key: 'management',
               label: 'Management',
-              children: <ManagementTab group={group} envFile={props.envFile} botBindingId={props.botBindingId} run={run} />
+              children: <ManagementTab group={group} envFile={props.envFile} runtimeBindingId={props.runtimeBindingId} run={run} />
             },
             {
               key: 'members',
@@ -427,7 +427,7 @@ function GroupDetailWorkspace(props: {
             {
               key: 'scopes',
               label: 'Scopes',
-              children: <ScopesTab group={group} scopes={props.scopes} envFile={props.envFile} botBindingId={props.botBindingId} run={run} />
+              children: <ScopesTab group={group} scopes={props.scopes} envFile={props.envFile} runtimeBindingId={props.runtimeBindingId} run={run} />
             },
             {
               key: 'danger',
@@ -475,10 +475,10 @@ function OverviewTab(props: {
 function ManagementTab(props: {
   group: GroupSummary;
   envFile?: string | undefined;
-  botBindingId?: string | undefined;
+  runtimeBindingId?: string | undefined;
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
-  const target = groupManagementBody(props.envFile, props.botBindingId);
+  const target = groupManagementBody(props.envFile, props.runtimeBindingId);
   const patchEnrollment = (action: 'enroll' | 'unenroll' | 'ignore' | 'unignore' | 'restore' | 'markLeft', success: string) =>
     props.run(
       () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/enrollment`, {
@@ -657,14 +657,14 @@ function ScopesTab(props: {
   group: GroupSummary;
   scopes: ScopeOption[];
   envFile?: string | undefined;
-  botBindingId?: string | undefined;
+  runtimeBindingId?: string | undefined;
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
   const [form] = Form.useForm<{ scopeId: string }>();
   const attached = props.group.scopes ?? [];
   const attachedIds = new Set(attached.map((scope) => scope.id));
   const available = props.scopes.filter((scope) => !attachedIds.has(scope.value));
-  const target = groupManagementBody(props.envFile, props.botBindingId);
+  const target = groupManagementBody(props.envFile, props.runtimeBindingId);
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Form
@@ -702,7 +702,7 @@ function ScopesTab(props: {
                 okText="Detach"
                 okButtonProps={{ danger: true }}
                 onConfirm={() => void props.run(
-                  () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(scope.id)}?${managementQuery(props.envFile, props.botBindingId)}`, { method: 'DELETE' }),
+                  () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(scope.id)}?${managementQuery(props.envFile, props.runtimeBindingId)}`, { method: 'DELETE' }),
                   'Scope detached.'
                 )}
               >
@@ -735,10 +735,10 @@ function DangerTab(props: {
   const isCommunity = props.kind === 'community';
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Alert type="warning" showIcon message="These actions mutate WhatsApp state through the selected bot account." />
+      <Alert type="warning" showIcon message="These actions mutate WhatsApp state through the selected WhatsApp session." />
       <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
         'Leave group',
-        'The bot account will leave this group and the platform will mark it LEFT.',
+        'The WhatsApp session will leave this group and the platform will mark it LEFT.',
         () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/leave`, { method: 'POST', bodyJson: { envFile: props.envFile } }),
         'Group left.'
       )}>Leave group</Button>
@@ -914,17 +914,17 @@ function firstGroupSelection(tree: GroupTreeState): { group: GroupSummary; kind:
   return group ? { group, kind: 'standalone' } : null;
 }
 
-function groupManagementBody(envFile: string | undefined, botBindingId: string | undefined): Record<string, string> {
+function groupManagementBody(envFile: string | undefined, runtimeBindingId: string | undefined): Record<string, string> {
   return Object.fromEntries([
     envFile ? ['envFile', envFile] : undefined,
-    botBindingId ? ['botBindingId', botBindingId] : undefined
+    runtimeBindingId ? ['runtimeBindingId', runtimeBindingId] : undefined
   ].filter((entry): entry is [string, string] => Boolean(entry)));
 }
 
-function managementQuery(envFile: string | undefined, botBindingId: string | undefined): string {
+function managementQuery(envFile: string | undefined, runtimeBindingId: string | undefined): string {
   const params = new URLSearchParams();
   if (envFile) params.set('envFile', envFile);
-  if (botBindingId) params.set('botBindingId', botBindingId);
+  if (runtimeBindingId) params.set('runtimeBindingId', runtimeBindingId);
   return params.toString();
 }
 

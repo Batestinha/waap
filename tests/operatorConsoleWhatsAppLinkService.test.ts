@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { fork } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
-import { WhatsAppLinkSessionStatus } from '@prisma/client';
+import { WhatsAppSessionState } from '@prisma/client';
 import { OperatorConsoleWhatsAppLinkService } from '../src/platform/operatorConsole/whatsappLinkService';
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -13,100 +13,82 @@ vi.mock('node:child_process', async (importOriginal) => {
 });
 
 describe('OperatorConsoleWhatsAppLinkService', () => {
-  it('marks orphaned active link sessions stopped during startup recovery', async () => {
-    const rows = new Map<string, { id: string; status: WhatsAppLinkSessionStatus; logs: string; stoppedAt: Date | null; lastError: string | null }>([
-      ['active', { id: 'active', status: WhatsAppLinkSessionStatus.QR_WAITING, logs: '', stoppedAt: null, lastError: null }],
-      ['ready', { id: 'ready', status: WhatsAppLinkSessionStatus.READY, logs: '', stoppedAt: null, lastError: null }]
-    ]);
-    const db = {
-      whatsAppLinkSession: {
-        findMany: vi.fn(async () => [...rows.values()].filter((row) => row.status === WhatsAppLinkSessionStatus.QR_WAITING).map((row) => ({ id: row.id }))),
-        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
-          const row = rows.get(where.id);
-          return row ? { logs: row.logs } : null;
-        }),
-        update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<{ status: WhatsAppLinkSessionStatus; logs: string; stoppedAt: Date; lastError: string | null }> }) => {
-          const row = rows.get(where.id);
-          if (!row) throw new Error(`Missing row ${where.id}`);
-          Object.assign(row, data);
-          return row;
-        })
-      }
-    };
+  it('marks orphaned active session linking state disconnected during startup recovery', async () => {
+    const db = linkDbFixture();
+    db.rows.set('active', sessionRow({ id: 'active', state: WhatsAppSessionState.QR_WAITING }));
+    db.rows.set('ready', sessionRow({ id: 'ready', state: WhatsAppSessionState.READY }));
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, {} as never, db as never);
 
     await expect(service.recoverOrphanedSessions()).resolves.toBe(1);
 
-    expect(rows.get('active')).toMatchObject({
-      status: WhatsAppLinkSessionStatus.STOPPED,
+    expect(db.rows.get('active')).toMatchObject({
+      state: WhatsAppSessionState.DISCONNECTED,
       lastError: 'Linker process was not active after operator console startup. Start linking again.'
     });
-    expect(rows.get('active')?.stoppedAt).toBeInstanceOf(Date);
-    expect(rows.get('active')?.logs).toContain('Marked stale link session stopped during operator console startup.');
-    expect(rows.get('ready')?.status).toBe(WhatsAppLinkSessionStatus.READY);
+    expect(db.rows.get('active')?.logs).toContain('Marked stale WhatsApp session linking state disconnected during operator console startup.');
+    expect(db.rows.get('ready')?.state).toBe(WhatsAppSessionState.READY);
   });
 
-  it('requires explicit runtime stop confirmation before forgetting a running account', async () => {
+  it('requires explicit runtime stop confirmation before forgetting a running session', async () => {
     const db = linkDbFixture();
     const profiles = {
-      runningRuntimesForAccount: vi.fn(async () => [{ envFile: '.env.account-a', botBindingId: 'binding-a', botProfileId: 'profile-a' }]),
+      runningRuntimesForSession: vi.fn(async () => [{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', botProfileId: 'profile-a' }]),
       stopBot: vi.fn(async () => undefined),
-      deleteAccountBindings: vi.fn(async () => ({ botAccountId: 'account-a', deletedBindings: 0, deletedEnvFiles: [] }))
+      deleteSessionBindings: vi.fn(async () => ({ whatsAppSessionId: 'session-a', deletedBindings: 0, deletedEnvFiles: [] }))
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await expect(service.forgetAccount('account-a', { confirm: true })).rejects.toThrow('Confirm runtime stop before forgetting');
+    await expect(service.forgetSession('session-a', { confirm: true })).rejects.toThrow('Confirm runtime stop before forgetting');
 
     expect(profiles.stopBot).not.toHaveBeenCalled();
   });
 
-  it('stops running account runtimes before starting linked account forget', async () => {
+  it('stops running session runtimes before starting linked session forget', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture();
     const profiles = {
-      runningRuntimesForAccount: vi.fn()
-        .mockResolvedValueOnce([{ envFile: '.env.account-a', botBindingId: 'binding-a', botProfileId: 'profile-a' }])
+      runningRuntimesForSession: vi.fn()
+        .mockResolvedValueOnce([{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', botProfileId: 'profile-a' }])
         .mockResolvedValueOnce([]),
       stopBot: vi.fn(async () => undefined),
-      deleteAccountBindings: vi.fn(async () => ({ botAccountId: 'account-a', deletedBindings: 0, deletedEnvFiles: [] }))
+      deleteSessionBindings: vi.fn(async () => ({ whatsAppSessionId: 'session-a', deletedBindings: 0, deletedEnvFiles: [] }))
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await expect(service.forgetAccount('account-a', { confirm: true, stopRunningRuntime: true })).resolves.toMatchObject({
-      accountId: 'account-a',
+    await expect(service.forgetSession('session-a', { confirm: true, stopRunningRuntime: true })).resolves.toMatchObject({
+      sessionId: 'session-a',
       deletePending: true,
-      account: { botAccountId: 'account-a', boundWid: '351111111111@c.us' },
-      session: { status: WhatsAppLinkSessionStatus.UNLINKING, active: true }
+      session: { whatsAppSessionId: 'session-a', wid: '351111111111@c.us', state: WhatsAppSessionState.UNLINKING, active: true }
     });
 
-    expect(profiles.stopBot).toHaveBeenCalledWith('.env.account-a');
-    expect(profiles.deleteAccountBindings).not.toHaveBeenCalled();
+    expect(profiles.stopBot).toHaveBeenCalledWith('.env.session-a');
+    expect(profiles.deleteSessionBindings).not.toHaveBeenCalled();
     expect(vi.mocked(fork)).toHaveBeenCalled();
   });
 
-  it('deletes an already unlinked account immediately', async () => {
+  it('deletes an already unlinked session immediately', async () => {
     vi.mocked(fork).mockClear();
-    const db = linkDbFixture({ boundWid: null });
+    const db = linkDbFixture({ wid: null });
     const profiles = {
-      runningRuntimesForAccount: vi.fn(async () => []),
+      runningRuntimesForSession: vi.fn(async () => []),
       stopBot: vi.fn(async () => undefined),
-      deleteAccountBindings: vi.fn(async () => ({ botAccountId: 'account-a', deletedBindings: 2, deletedEnvFiles: ['.env.account-a'] }))
+      deleteSessionBindings: vi.fn(async () => ({ whatsAppSessionId: 'session-a', deletedBindings: 2, deletedEnvFiles: ['.env.session-a'] }))
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await expect(service.forgetAccount('account-a', { confirm: true })).resolves.toMatchObject({
-      accountId: 'account-a',
+    await expect(service.forgetSession('session-a', { confirm: true })).resolves.toMatchObject({
+      sessionId: 'session-a',
       deleted: true,
       deletedBindings: 2,
-      deletedEnvFiles: ['.env.account-a']
+      deletedEnvFiles: ['.env.session-a']
     });
 
-    expect(profiles.deleteAccountBindings).toHaveBeenCalledWith('account-a');
-    expect(db.botAccount.delete).toHaveBeenCalledWith({ where: { id: 'account-a' } });
+    expect(profiles.deleteSessionBindings).toHaveBeenCalledWith('session-a');
+    expect(db.whatsAppSession.delete).toHaveBeenCalledWith({ where: { id: 'session-a' } });
     expect(vi.mocked(fork)).not.toHaveBeenCalled();
   });
 
-  it('stops an active linker before forgetting an unbound account', async () => {
+  it('stops an active linker before forgetting an unbound session', async () => {
     vi.mocked(fork).mockClear();
     const child = new EventEmitter() as EventEmitter & {
       send: ReturnType<typeof vi.fn>;
@@ -117,94 +99,83 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     child.exitCode = 0;
     child.signalCode = null;
     vi.mocked(fork).mockReturnValueOnce(child as never);
-    const db = linkDbFixture({ boundWid: null });
+    const db = linkDbFixture({ wid: null });
     const profiles = {
-      runningRuntimeForAccount: vi.fn(async () => null),
-      runningRuntimesForAccount: vi.fn(async () => []),
+      runningRuntimeForSession: vi.fn(async () => null),
+      runningRuntimesForSession: vi.fn(async () => []),
       stopBot: vi.fn(async () => undefined),
-      deleteAccountBindings: vi.fn(async () => ({ botAccountId: 'account-a', deletedBindings: 1, deletedEnvFiles: ['.env.account-a'] }))
+      deleteSessionBindings: vi.fn(async () => ({ whatsAppSessionId: 'session-a', deletedBindings: 1, deletedEnvFiles: ['.env.session-a'] }))
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await service.startAccountLinkSession('account-a');
-    await expect(service.forgetAccount('account-a', { confirm: true })).resolves.toMatchObject({
-      accountId: 'account-a',
+    await service.startSessionLink('session-a');
+    await expect(service.forgetSession('session-a', { confirm: true })).resolves.toMatchObject({
+      sessionId: 'session-a',
       deleted: true,
       deletedBindings: 1,
-      deletedEnvFiles: ['.env.account-a']
+      deletedEnvFiles: ['.env.session-a']
     });
 
     expect(child.send).toHaveBeenCalledWith({ type: 'stop' });
-    expect(db.whatsAppLinkSession.update).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: WhatsAppLinkSessionStatus.STOPPED })
+    expect(db.whatsAppSession.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'session-a' },
+      data: expect.objectContaining({ state: WhatsAppSessionState.DISCONNECTED })
     }));
-    expect(db.botAccount.delete).toHaveBeenCalledWith({ where: { id: 'account-a' } });
+    expect(db.whatsAppSession.delete).toHaveBeenCalledWith({ where: { id: 'session-a' } });
   });
 });
 
-function linkDbFixture(options: { boundWid?: string | null } = {}) {
-  const accounts = new Map([
-    ['account-a', {
-      id: 'account-a',
-      displayName: 'Account A',
-      boundWid: options.boundWid === undefined ? '351111111111@c.us' : options.boundWid,
-      createdAt: new Date('2026-06-30T00:00:00Z'),
-      lastReadyAt: new Date('2026-06-30T00:01:00Z')
-    }]
+function linkDbFixture(options: { wid?: string | null } = {}) {
+  const rows = new Map([
+    ['session-a', sessionRow({
+      id: 'session-a',
+      displayName: 'Session A',
+      wid: options.wid === undefined ? '351111111111@c.us' : options.wid
+    })]
   ]);
-  const sessions: Array<{
-    id: string;
-    botAccountId: string;
-    status: WhatsAppLinkSessionStatus;
-    qrCodeJson: null;
-    pairingCodeJson: null;
-    startedAt: Date;
-    lastQrAt: null;
-    readyAt: null;
-    stoppedAt: null;
-    expiresAt: null;
-    lastError: null;
-    logs: string;
-  }> = [];
+  const whatsAppSession = {
+    findMany: vi.fn(async ({ where }: { where?: { state?: { in?: WhatsAppSessionState[] } } } = {}) =>
+      [...rows.values()]
+        .filter((row) => !where?.state?.in || where.state.in.includes(row.state))
+        .map((row) => ({ id: row.id }))),
+    findUnique: vi.fn(async ({ where }: { where: { id: string } }) => rows.get(where.id) ?? null),
+    update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<ReturnType<typeof sessionRow>> }) => {
+      const row = rows.get(where.id);
+      if (!row) throw new Error(`Missing session ${where.id}`);
+      Object.assign(row, data, { updatedAt: new Date('2026-06-30T00:03:00Z') });
+      return row;
+    }),
+    delete: vi.fn(async ({ where }: { where: { id: string } }) => {
+      const row = rows.get(where.id);
+      if (!row) throw new Error(`Missing session ${where.id}`);
+      rows.delete(where.id);
+      return row;
+    })
+  };
+  return { rows, whatsAppSession };
+}
+
+function sessionRow(input: {
+  id: string;
+  displayName?: string | null | undefined;
+  wid?: string | null | undefined;
+  state?: WhatsAppSessionState | undefined;
+}) {
   return {
-    botAccount: {
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => accounts.get(where.id) ?? null),
-      delete: vi.fn(async ({ where }: { where: { id: string } }) => {
-        const account = accounts.get(where.id);
-        if (!account) throw new Error(`Missing account ${where.id}`);
-        accounts.delete(where.id);
-        return account;
-      })
-    },
-    whatsAppLinkSession: {
-      create: vi.fn(async ({ data }: { data: { botAccountId: string; status: WhatsAppLinkSessionStatus } }) => {
-        const session = {
-          id: `session-${sessions.length + 1}`,
-          botAccountId: data.botAccountId,
-          status: data.status,
-          qrCodeJson: null,
-          pairingCodeJson: null,
-          startedAt: new Date('2026-06-30T00:02:00Z'),
-          lastQrAt: null,
-          readyAt: null,
-          stoppedAt: null,
-          expiresAt: null,
-          lastError: null,
-          logs: ''
-        };
-        sessions.push(session);
-        return session;
-      }),
-      findFirst: vi.fn(async ({ where }: { where: { botAccountId: string } }) =>
-        [...sessions].reverse().find((session) => session.botAccountId === where.botAccountId) ?? null),
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
-        sessions.find((session) => session.id === where.id) ?? null),
-      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<{ logs: string }> }) => {
-        const session = sessions.find((candidate) => candidate.id === where.id);
-        if (!session) throw new Error(`Missing session ${where.id}`);
-        Object.assign(session, data);
-        return session;
-      })
-    }
+    id: input.id,
+    displayName: input.displayName ?? null,
+    wid: input.wid ?? null,
+    authStrategy: 'local',
+    localAuthPath: `/app/data/wwebjs_auth/sessions/${input.id}`,
+    state: input.state ?? WhatsAppSessionState.READY,
+    qrCodeJson: null,
+    pairingCodeJson: null,
+    lastQrAt: null,
+    readyAt: null,
+    disconnectedAt: null,
+    lastError: null,
+    logs: '',
+    createdAt: new Date('2026-06-30T00:00:00Z'),
+    updatedAt: new Date('2026-06-30T00:01:00Z')
   };
 }

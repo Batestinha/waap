@@ -16,7 +16,7 @@ export const doasMessages: MessageCatalog = {
   'official.doas.fanoutNoTargets': 'No enrolled community child groups matched this fan-out request.',
   'official.doas.fanoutTooMany': 'Fan-out matched {count} groups, above the configured limit of {limit}.',
   'official.doas.fanoutUnsupported': 'This action cannot be fanned out.',
-  'official.doas.botTargetProtected': 'Refusing to demote, remove, or otherwise destructively target the bot account.',
+  'official.doas.botTargetProtected': 'Refusing to demote, remove, or otherwise destructively target the WhatsApp session.',
   'official.doas.linkedParentRequired': 'This action needs a community-inherited child group target.',
   'official.doas.usage': 'Usage: /doas status|lock|unlock|delete|approve|reject|add|remove|promote|demote|subject|description|info-lock|info-unlock|revoke-invite|unlink-community|leave|delete-group|delete-community|delete-community-children [--chat name-or-id] [--fanout children|all] [--confirm] ...',
   'official.doas.planned': 'Queued {action} for {count} group(s).',

@@ -9,7 +9,8 @@ x-wa-bot-app: &wa-bot-app
     NODE_ENV: ${NODE_ENV:-production}
     DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
     REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-    BOT_ACCOUNT_ID: ${BOT_ACCOUNT_ID:-docker-local}
+    WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-docker-local}
+    RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:-docker-local}
     BOT_PROFILE_ID: ${BOT_PROFILE_ID:-docker-local}
     APP_HOST: ${APP_HOST:-0.0.0.0}
     APP_PORT: ${APP_PORT:-3000}
@@ -105,7 +106,8 @@ services:
       NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: ${DATABASE_URL:-postgresql://wa_bot:wa_bot@postgres:5432/wa_bot?schema=public}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      BOT_ACCOUNT_ID: ${BOT_ACCOUNT_ID:-docker-local}
+      WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-docker-local}
+      RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:-docker-local}
       BOT_PROFILE_ID: ${BOT_PROFILE_ID:-docker-local}
       APP_HOST: ${APP_HOST:-0.0.0.0}
       APP_PORT: ${APP_PORT:-3000}

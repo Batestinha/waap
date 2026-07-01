@@ -3,7 +3,7 @@ import { prisma } from '../../db/prisma';
 import { canActorTarget } from './roleHierarchy';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { IdentityAccessService } from './accessPlanes';
-import { resolveBotBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 
 export interface PolicySnapshot {
@@ -81,11 +81,11 @@ export class PolicyEngine {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
   ) {
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, botProfileId, this.botBindingId);
-    this.scopeResolver = new PluginScopeResolver(db, botProfileId, this.botBindingId);
+    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
+    this.scopeResolver = new PluginScopeResolver(db, botProfileId, this.runtimeBindingId);
   }
 
   async explain(input: {
@@ -190,7 +190,7 @@ export class PolicyEngine {
             }
           })
         : Promise.resolve(null),
-      ((this.db as any).botAccount?.findFirst ? (this.db as any).botAccount.findFirst({ where: { bindings: { some: { id: this.botBindingId } }, boundWid: { in: actorWids } } }) : Promise.resolve(null))
+      ((this.db as any).whatsAppSession?.findFirst ? (this.db as any).whatsAppSession.findFirst({ where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: actorWids } } }) : Promise.resolve(null))
     ]);
 
     return evaluatePolicySnapshot({

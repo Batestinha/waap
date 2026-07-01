@@ -10,7 +10,7 @@ describe('CommandGuard principal authorization', () => {
       boundOwner: { id: 'bot-1' },
       activeSubownerIdentity: null
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(context({
       actor: { wid: 'owner-lid@lid', aliases: ['owner-lid@lid', 'owner@c.us'], fromMe: false }
@@ -20,22 +20,22 @@ describe('CommandGuard principal authorization', () => {
       requiredPrincipal: 'bound_owner'
     }))).resolves.toMatchObject({ allowed: true });
 
-    expect(db.botAccount.findFirst).toHaveBeenCalledWith({
-      where: { bindings: { some: { id: 'test-bot' } }, boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+    expect(db.whatsAppSession.findFirst).toHaveBeenCalledWith({
+      where: { runtimeBindings: { some: { id: 'test-bot' } }, wid: { in: ['owner-lid@lid', 'owner@c.us'] } }
     });
   });
 
   it('allows bound-owner principal through stored identity aliases', async () => {
     const db = principalDb({
-      boundOwner: (args: { where: { boundWid: { in: string[] } } }) =>
-        args.where.boundWid.in.includes('owner@c.us') ? { id: 'bot-1' } : null,
+      boundOwner: (args: { where: { wid: { in: string[] } } }) =>
+        args.where.wid.in.includes('owner@c.us') ? { id: 'bot-1' } : null,
       activeSubownerIdentity: {
         wid: 'owner@c.us',
         aliases: [{ wid: 'owner-lid@lid' }],
         subowner: null
       }
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(context({
       actor: { wid: 'owner-lid@lid', aliases: ['owner-lid@lid'], fromMe: false }
@@ -45,8 +45,8 @@ describe('CommandGuard principal authorization', () => {
       requiredPrincipal: 'bound_owner'
     }))).resolves.toMatchObject({ allowed: true });
 
-    expect(db.botAccount.findFirst).toHaveBeenCalledWith({
-      where: { bindings: { some: { id: 'test-bot' } }, boundWid: { in: ['owner-lid@lid', 'owner@c.us'] } }
+    expect(db.whatsAppSession.findFirst).toHaveBeenCalledWith({
+      where: { runtimeBindings: { some: { id: 'test-bot' } }, wid: { in: ['owner-lid@lid', 'owner@c.us'] } }
     });
   });
 
@@ -55,7 +55,7 @@ describe('CommandGuard principal authorization', () => {
       boundOwner: null,
       activeSubownerIdentity: { subowner: { status: 'ACTIVE' } }
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(context({
       actor: { wid: 'subowner@lid', aliases: ['subowner@lid', 'subowner@c.us'], fromMe: false }
@@ -71,7 +71,7 @@ describe('CommandGuard principal authorization', () => {
       boundOwner: null,
       activeSubownerIdentity: null
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(context(), resolveCommandMetadata({
       plane: 'system',
@@ -90,7 +90,7 @@ describe('CommandGuard permission authorization', () => {
       identity: identity({ id: 'identity-admin', wid: 'admin@lid' }),
       botAdminAccessRecord: true
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(context({
       actor: { wid: 'admin@lid', aliases: ['admin@lid'], fromMe: false }
@@ -99,7 +99,7 @@ describe('CommandGuard permission authorization', () => {
 
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith({
       where: {
-        botBindingId: 'test-bot',
+        runtimeBindingId: 'test-bot',
         identityId: 'identity-admin',
         active: true,
         AND: [{ OR: [{ scopeId: 'scope-global' }, { scopeId: null }] }]
@@ -111,7 +111,7 @@ describe('CommandGuard permission authorization', () => {
     const db = permissionDb({
       identity: identity({ id: 'identity-user', wid: 'user@c.us' })
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(context(), resolveCommandMetadata(permissionMetadata())))
       .resolves.toEqual({
@@ -129,9 +129,9 @@ describe('CommandGuard community scope authorization', () => {
     const db = {
       groupRegistry: {
         findUnique: vi.fn(async ({ where }: {
-          where: { botBindingId_chatId: { chatId: string } };
+          where: { runtimeBindingId_chatId: { chatId: string } };
         }) => {
-          const chatId = where.botBindingId_chatId.chatId;
+          const chatId = where.runtimeBindingId_chatId.chatId;
           if (chatId === 'child@g.us') {
             return {
               id: 'child-group',
@@ -164,7 +164,7 @@ describe('CommandGuard community scope authorization', () => {
         })
       }
     };
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(groupContext(), resolveCommandMetadata({
       plane: 'group_operation',
@@ -190,7 +190,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       ],
       enabledScopes: ['scope-alpha']
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(privatePluginContext(['hello']), privatePluginMetadata()))
       .resolves.toMatchObject({
@@ -212,7 +212,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       ],
       enabledScopes: ['scope-alpha']
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(privatePluginContext(['relay', 'text']), privatePluginMetadata()))
       .resolves.toMatchObject({
@@ -258,7 +258,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       ],
       enabledScopes: ['scope-child-a', 'scope-child-b']
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(privatePluginContext(['message']), privatePluginMetadata()))
       .resolves.toMatchObject({
@@ -305,7 +305,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       ],
       enabledScopes: ['scope-child-a', 'scope-child-b']
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(privatePluginContext(['payload']), privatePluginMetadata()))
       .resolves.toMatchObject({
@@ -334,7 +334,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       ],
       enabledScopes: ['scope-alpha', 'scope-beta']
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(
       privatePluginContext(['--chat', 'Beta Group', 'payload']),
@@ -364,7 +364,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       ],
       enabledScopes: ['scope-alpha', 'scope-beta']
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(
       privatePluginContext(['--chat', 'Missing Group', 'payload']),
@@ -392,7 +392,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       ],
       enabledScopes: ['scope-alpha']
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(privatePluginContext(), privatePluginMetadata()))
       .resolves.toMatchObject({
@@ -413,7 +413,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       ],
       enabledScopes: ['scope-beta']
     });
-    const guard = new CommandGuard(db as never, 'test-bot');
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
     await expect(guard.authorize(privatePluginContext(['payload']), privatePluginMetadata()))
       .resolves.toMatchObject({
@@ -427,14 +427,14 @@ describe('CommandGuard private plugin managed target authorization', () => {
 });
 
 function principalDb(input: {
-  boundOwner: unknown | ((args: { where: { boundWid: { in: string[] } } }) => unknown);
+  boundOwner: unknown | ((args: { where: { wid: { in: string[] } } }) => unknown);
   activeSubownerIdentity: unknown;
 }) {
   return {
     scope: {
       findFirst: vi.fn(async () => ({ id: 'scope-1' }))
     },
-    botAccount: {
+    whatsAppSession: {
       findFirst: vi.fn(async (args) =>
         typeof input.boundOwner === 'function' ? input.boundOwner(args) : input.boundOwner
       )
@@ -471,7 +471,7 @@ function permissionDb(input: {
       findUnique: vi.fn(async () => null),
       findFirst: vi.fn(async () => null)
     },
-    botAccount: {
+    whatsAppSession: {
       findFirst: vi.fn(async () => null)
     },
     botProfile: {
@@ -633,7 +633,7 @@ function privateManagedDb(input: {
       }),
       findFirst: vi.fn(async () => null)
     },
-    botAccount: {
+    whatsAppSession: {
       findFirst: vi.fn(async () => null)
     },
     botProfile: {
@@ -652,7 +652,7 @@ function privateManagedDb(input: {
           identityId?: string;
           active?: boolean;
           sourceKind?: { in?: KnownAccessSourceKind[] };
-          group?: { is?: { enrollmentStatus?: EnrollmentStatus; botBindingId?: string } };
+          group?: { is?: { enrollmentStatus?: EnrollmentStatus; runtimeBindingId?: string } };
           AND?: Array<{ OR: Array<{ scopeId?: string | null; groupId?: string | null }> }>;
         };
         include?: { group?: unknown };
@@ -663,8 +663,8 @@ function privateManagedDb(input: {
     },
     groupRegistry: {
       findUnique: vi.fn(async ({ where }: {
-        where: { botBindingId_chatId: { chatId: string } };
-      }) => groupsByChatId.get(where.botBindingId_chatId.chatId) ?? null),
+        where: { runtimeBindingId_chatId: { chatId: string } };
+      }) => groupsByChatId.get(where.runtimeBindingId_chatId.chatId) ?? null),
       findMany: vi.fn(async ({ where }: { where: { chatId: { in: string[] } } }) =>
         where.chatId.in
           .map((chatId) => groupsByChatId.get(chatId))
@@ -691,7 +691,7 @@ function accessRecordMatches(
     identityId?: string;
     active?: boolean;
     sourceKind?: { in?: KnownAccessSourceKind[] };
-    group?: { is?: { enrollmentStatus?: EnrollmentStatus; botBindingId?: string } };
+    group?: { is?: { enrollmentStatus?: EnrollmentStatus; runtimeBindingId?: string } };
     AND?: Array<{ OR: Array<{ scopeId?: string | null; groupId?: string | null }> }>;
   },
   groupsById: Map<string, PrivateManagedGroup>
@@ -710,7 +710,7 @@ function accessRecordMatches(
     if (!group) {
       return false;
     }
-    if (where.group.is.botBindingId && group.botProfileId !== where.group.is.botBindingId) {
+    if (where.group.is.runtimeBindingId && group.botProfileId !== where.group.is.runtimeBindingId) {
       return false;
     }
     if (where.group.is.enrollmentStatus && group.enrollmentStatus !== where.group.is.enrollmentStatus) {

@@ -1,6 +1,6 @@
 import { EnrollmentStatus, type ManagementMode, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import { resolveBotBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export interface ResolvedPluginScope {
   scopeId: string;
@@ -13,14 +13,14 @@ export class PluginScopeResolver {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
   ) {}
 
   async resolveGroupScopes(groupWid: string): Promise<ResolvedPluginScope[]> {
     const group = await this.db.groupRegistry.findUnique({
       where: {
-        botBindingId_chatId: {
-          botBindingId: this.botBindingId,
+        runtimeBindingId_chatId: {
+          runtimeBindingId: this.runtimeBindingId,
           chatId: groupWid
         }
       },
@@ -67,7 +67,7 @@ export class PluginScopeResolver {
 
   async resolveCommunityInheritanceScopeForScope(scopeId: string): Promise<string | undefined> {
     const links = await this.db.scopeGroup.findMany({
-      where: { scopeId, scope: { botProfileId: this.botProfileId }, group: { botBindingId: this.botBindingId } },
+      where: { scopeId, scope: { botProfileId: this.botProfileId }, group: { runtimeBindingId: this.runtimeBindingId } },
       take: 2,
       orderBy: { id: 'asc' },
       include: {
@@ -106,8 +106,8 @@ export class PluginScopeResolver {
     }
     const communityGroup = await this.db.groupRegistry.findUnique({
       where: {
-        botBindingId_chatId: {
-          botBindingId: this.botBindingId,
+        runtimeBindingId_chatId: {
+          runtimeBindingId: this.runtimeBindingId,
           chatId: linkedParentChatId
         }
       },
@@ -185,7 +185,7 @@ export class PluginScopeResolver {
 
   async resolveScope(scopeId: string): Promise<ResolvedPluginScope | undefined> {
     const link = await this.db.scopeGroup.findFirst({
-      where: { scopeId, scope: { botProfileId: this.botProfileId }, group: { botBindingId: this.botBindingId } },
+      where: { scopeId, scope: { botProfileId: this.botProfileId }, group: { runtimeBindingId: this.runtimeBindingId } },
       orderBy: { id: 'asc' },
       include: {
         group: true

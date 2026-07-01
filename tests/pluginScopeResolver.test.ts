@@ -7,9 +7,9 @@ describe('PluginScopeResolver', () => {
     const db = {
       groupRegistry: {
         findUnique: vi.fn(async ({ where }: {
-          where: { botBindingId_chatId: { chatId: string } };
+          where: { runtimeBindingId_chatId: { chatId: string } };
         }) => {
-          const chatId = where.botBindingId_chatId.chatId;
+          const chatId = where.runtimeBindingId_chatId.chatId;
           if (chatId === 'child@g.us') {
             return {
               id: 'child-group',
@@ -76,7 +76,7 @@ describe('PluginScopeResolver', () => {
         )
       }
     };
-    const resolver = new PluginScopeResolver(db as never, 'test-bot');
+    const resolver = new PluginScopeResolver(db as never, 'test-bot', 'test-bot');
 
     await expect(resolver.resolveGroupScopes('child@g.us')).resolves.toEqual([
       {

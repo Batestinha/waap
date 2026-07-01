@@ -39,8 +39,8 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
         }])
       },
       groupRegistry: {
-        findUnique: vi.fn(async ({ where }: { where: { botBindingId_chatId: { chatId: string } } }) =>
-          where.botBindingId_chatId.chatId === 'team@g.us'
+        findUnique: vi.fn(async ({ where }: { where: { runtimeBindingId_chatId: { chatId: string } } }) =>
+          where.runtimeBindingId_chatId.chatId === 'team@g.us'
             ? {
                 id: 'group-1',
                 chatId: 'team@g.us',
@@ -63,7 +63,7 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
       }
     };
 
-    await expect(isPiwigoGalleryEligibleWid('user@c.us', db as unknown as PrismaClient, 'bot-1')).resolves.toBe(true);
+    await expect(isPiwigoGalleryEligibleWid('user@c.us', db as unknown as PrismaClient, 'bot-1', 'bot-1')).resolves.toBe(true);
     expect(db.waIdentity.findFirst).toHaveBeenCalledWith({
       where: {
         OR: [
@@ -75,7 +75,7 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
     });
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        botBindingId: 'bot-1',
+        runtimeBindingId: 'bot-1',
         identityId: 'identity-1',
         active: true,
         sourceKind: {
@@ -86,7 +86,7 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
         },
         group: {
           is: {
-            botBindingId: 'bot-1',
+            runtimeBindingId: 'bot-1',
             enrollmentStatus: EnrollmentStatus.ENROLLED
           }
         }
@@ -154,6 +154,6 @@ describe('Piwigo gallery WhatsApp eligibility', () => {
 
     await expect(isPiwigoGalleryEligibleWid('user@c.us', db as unknown as PrismaClient, 'bot-1')).resolves.toBe(false);
     await expect(assertPiwigoGalleryEligibleWid('user@c.us', db as unknown as PrismaClient, 'bot-1'))
-      .rejects.toThrow('WhatsApp account is not a member of a Piwigo-enabled group.');
+      .rejects.toThrow('WhatsApp identity is not a member of a Piwigo-enabled group.');
   });
 });

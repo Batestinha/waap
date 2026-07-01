@@ -8,7 +8,7 @@ import { PolicyEngine } from '../authz/policyEngine';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { formatUserLabel } from '../../identity/userLabel';
 import { IdentityResolver } from '../../identity/identityResolver';
-import { ensureBotProfile, resolveBotBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { ensureBotProfile, resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export type PermissionInspectionFilter =
   | { kind: 'identity'; value: string }
@@ -122,12 +122,12 @@ export class PermissionManager {
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.policy = new PolicyEngine(db, botProfileId, this.botBindingId);
-    this.access = new IdentityAccessService(db, botProfileId, this.botBindingId);
+    this.policy = new PolicyEngine(db, botProfileId, this.runtimeBindingId);
+    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
   }
 
   async setOverride(input: PermissionOverrideMutationInput): Promise<PermissionOverrideMutationResult> {
@@ -423,11 +423,11 @@ export class PermissionManager {
         },
         include: { permission: true }
       }),
-      ((this.db as any).botAccount?.findFirst
-        ? (this.db as any).botAccount.findFirst({
+      ((this.db as any).whatsAppSession?.findFirst
+        ? (this.db as any).whatsAppSession.findFirst({
           where: {
-            bindings: { some: { id: this.botBindingId } },
-            boundWid: {
+            runtimeBindings: { some: { id: this.runtimeBindingId } },
+            wid: {
               in: unique([targetWid, identity.wid, ...identity.aliases.map((alias) => alias.wid)])
             }
           }
@@ -435,7 +435,7 @@ export class PermissionManager {
         : Promise.resolve(null)),
       this.db.identityAccessRecord.findFirst({
         where: {
-          botBindingId: this.botBindingId,
+          runtimeBindingId: this.runtimeBindingId,
           identityId: identity.id,
           active: true,
           plane: KnownAccessPlane.BOT_ADMIN,
@@ -735,9 +735,9 @@ export class PermissionManager {
       identity?.wid,
       ...(identity?.aliases.map((alias) => alias.wid) ?? [])
     ].filter((wid): wid is string => Boolean(wid)));
-    const botAccount = (this.db as PrismaClient & { botAccount?: PrismaClient['botAccount'] }).botAccount;
-    return Boolean(botAccount?.findFirst && await botAccount.findFirst({
-      where: { bindings: { some: { id: this.botBindingId } }, boundWid: { in: candidateWids } }
+    const whatsAppSession = (this.db as PrismaClient & { whatsAppSession?: PrismaClient['whatsAppSession'] }).whatsAppSession;
+    return Boolean(whatsAppSession?.findFirst && await whatsAppSession.findFirst({
+      where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: candidateWids } }
     }));
   }
 

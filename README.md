@@ -4,7 +4,7 @@ A reproducible TypeScript/Node.js WhatsApp bot hosting platform. It ships with a
 
 ## Disclaimer
 
-`whatsapp-web.js` is unofficial WhatsApp Web automation. Using it may violate WhatsApp platform rules and can result in rate limits, account limitations, or loss of access. This project intentionally does not implement ban evasion, anti-detection behavior, spam, or mass unsolicited messaging. Access inventory can read the bot account's current contact list for bot-admin inspection and onboarding authorization. Use a dedicated bot account and understand the risk before enabling the real WhatsApp runtime.
+`whatsapp-web.js` is unofficial WhatsApp Web automation. Using it may violate WhatsApp platform rules and can result in rate limits, account limitations, or loss of access. This project intentionally does not implement ban evasion, anti-detection behavior, spam, or mass unsolicited messaging. Access inventory can read the WhatsApp session's current contact list for bot-admin inspection and onboarding authorization. Use a dedicated WhatsApp session and understand the risk before enabling the real WhatsApp runtime.
 
 ## Architecture
 
@@ -58,7 +58,7 @@ See `docs/docker.md` for runtime, worker, migration, and real WhatsApp linking d
 
 ## Configuration
 
-`.env.docker.example` is the bootstrap/recovery template. Copy it to `.env` for local Compose overrides. The env file should hold only values that must exist before the platform can read the database, reach Redis, select `BOT_ACCOUNT_ID` and `BOT_PROFILE_ID`, expose the recovery console, resolve secrets, or find the bot runtime bridge.
+`.env.docker.example` is the bootstrap/recovery template. Copy it to `.env` for local Compose overrides. The env file should hold only values that must exist before the platform can read the database, reach Redis, select `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `BOT_PROFILE_ID`, expose the recovery console, resolve secrets, or find the bot runtime bridge.
 
 Runtime policy belongs in the database and can be edited without a platform reboot where the setting is marked `no restart`. Bot-profile settings are persisted in `BotProfileConfig` and take effect after a bot profile restart. Platform bootstrap values still require a platform/operator-console restart. To seed the database with the current code defaults and any bootstrap identity from `.env`, run:
 
@@ -68,9 +68,9 @@ docker compose run --rm bot npm run config:import-env
 
 Required bootstrap values are documented in `.env.docker.example`; Docker Compose also provides local defaults for Postgres, Redis, ports, and development-only placeholder secrets. Normal mutable config is DB-backed through `BotProfileConfig`, `RuntimeSetting`, `BotSetting`, plugin scope config, and domain tables.
 
-Mock transport is the default. Enable the real WhatsApp runtime from the operator console's WhatsApp Connection page, then use Start pairing on that page. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting one code at a time. Enter the displayed code from the dedicated bot account's linked-devices screen. To use QR linking instead, select QR login in WhatsApp Connection and scan the displayed QR code. The first successful real WhatsApp ready event binds `BotAccount.boundWid`; mock transport startup does not claim the durable owner binding. Future real sessions for that bot account must match unless development rebinding is enabled in bot-profile config.
+Mock transport is the default. Enable the real WhatsApp runtime from the operator console's WhatsApp Connection page, then use Start pairing on that page. Pairing-code login accepts international phone numbers with common formatting, such as `+351 912 345 678`; the runtime normalizes it before requesting one code at a time. Enter the displayed code from the dedicated WhatsApp session's linked-devices screen. To use QR linking instead, select QR login in WhatsApp Connection and scan the displayed QR code. The first successful real WhatsApp ready event binds `WhatsAppSession.wid`; mock transport startup does not claim the durable owner binding. Future real runtimes for that WhatsApp session must match the same WID.
 
-`BotAccount` is the WhatsApp-account abstraction. `BotProfile` is a platform runtime/profile under a bot account; one bot account can have many bot profiles. Each `.env.*` file selects both `BOT_ACCOUNT_ID` and `BOT_PROFILE_ID`, and the WhatsApp Connection page targets the selected runtime only. See `docs/profile-isolation.md` for the account, profile, Compose, and shared-DB isolation boundaries.
+`WhatsAppSession` is the durable WhatsApp connection. `BotProfile` is reusable bot behavior/config. `RuntimeBinding` attaches one session to one profile and env/runtime. Each `.env.*` file selects `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `BOT_PROFILE_ID`, and the WhatsApp Connection page targets the selected runtime only. See `docs/profile-isolation.md` for the session, profile, Compose, and shared-DB isolation boundaries.
 
 For deployments that need `whatsapp-web.js` RemoteAuth, set `WA_AUTH_STRATEGY=remote` and provide `WA_REMOTE_AUTH_STORE_MODULE` as a CommonJS module path that exports a RemoteAuth-compatible store, either as `module.exports`, `exports.store`, or `exports.default`. The platform loads the store inside the WhatsApp adapter boundary and passes it to `RemoteAuth` with `WA_REMOTE_AUTH_BACKUP_INTERVAL_MS`.
 
@@ -139,7 +139,7 @@ Legacy host-process control is no longer supported. Host scripts are Compose wra
 
 `/help` may be invoked by any known account in private chat, or from a managed group. The bot always continues the help conversation in private chat with the caller. Help output is grouped by command family, sends one message per family, and keeps numbering continuous across those messages. The list is filtered by the caller's known type and access planes; bot contacts currently see only `/om new-owner`.
 
-The official Piwigo gallery plugin does not let WhatsApp users initiate linking to an existing Piwigo account. Existing-account links start from the Piwigo profile page; the bot sends the target WhatsApp account `/confirm gallery TOKEN` and `/deny gallery TOKEN` instructions only when that WhatsApp identity is a member of an enrolled managed group where the Piwigo plugin is enabled and configured on the group scope or an ancestor scope. If that identity belongs to multiple eligible Piwigo scopes, Piwigo shows the web-side scope selector after WhatsApp ownership is confirmed. New Piwigo accounts may still be requested from WhatsApp with `/register gallery Your Name` when exactly one eligible scope is available; otherwise registration should use the Piwigo web page so the user can select the scope.
+The official Piwigo gallery plugin does not let WhatsApp users initiate linking to an existing Piwigo account. Existing-account links start from the Piwigo profile page; the bot sends the target WhatsApp identity `/confirm gallery TOKEN` and `/deny gallery TOKEN` instructions only when that WhatsApp identity is a member of an enrolled managed group where the Piwigo plugin is enabled and configured on the group scope or an ancestor scope. If that identity belongs to multiple eligible Piwigo scopes, Piwigo shows the web-side scope selector after WhatsApp ownership is confirmed. New Piwigo accounts may still be requested from WhatsApp with `/register gallery Your Name` when exactly one eligible scope is available; otherwise registration should use the Piwigo web page so the user can select the scope.
 
 `/gm list`, `/gm status`, `/gm ignored`, `/scope list`, `/scope dump`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for group, scope, and RBAC state. `/scope dump` without arguments dumps all scope state; `/scope dump scopeId` narrows the dump to one scope. `/scope delete` is a guarded durable delete path that reports blockers unless called with explicit confirmation and cleanup flags.
 
@@ -216,11 +216,11 @@ Known type is the outer account classification. If an account is not known, it h
 
 - `bot_admin`: accounts with direct administrative relationship to the bot, such as the bound owner and active subowners.
 - `bot_group`: accounts in groups the bot manages, with or without group privileges.
-- `bot_contact`: accounts in the bot account's WhatsApp contact list that are not bot-admin or bot-group accounts.
+- `bot_contact`: accounts in the WhatsApp session's WhatsApp contact list that are not bot-admin or bot-group accounts.
 
 Access planes describe the command surfaces a known account may use:
 
-- `BOT_ADMIN`: the bound bot account/owner and active subowners.
+- `BOT_ADMIN`: the bound WhatsApp session/owner and active subowners.
 - `GROUP_ADMIN`: group or scope administrators and WhatsApp group admins recorded from managed groups.
 - `GROUP_MEMBER`: accounts passively observed as members of enrolled managed groups, or granted member-like scoped roles.
 
@@ -232,7 +232,7 @@ Use `/am me` or `/whoami` to inspect your own known type and access planes. Bot 
 
 ## Owner And Subowners
 
-The bound WhatsApp account is the inherent owner and bot-admin. Owner-manager commands are administrative private-chat commands.
+The bound WhatsApp session WID is the inherent owner and bot-admin. Owner-manager commands are administrative private-chat commands.
 
 Subowner onboarding is an owner-approved access request:
 
@@ -289,7 +289,7 @@ Plugin package env controls:
 
 The official-catalog `official.climbing-guide` plugin installs a plugin-owned SQLite catalog database for crags, sectors, routes, boulders, aliases, source metadata, and import runs. Enable it in a managed scope, then use `/crag import {"source":{...},"crags":[...]}` or reply to a `.json` document with `/crag import-doc` for local imports. Search with `/crag search <area>`, `/crag near <lat>,<lon> [km]`, `/sector list <crag>`, `/sector info <sector-or-crag/sector>`, `/route search <name-or-grade>`, `/route info <name>`, and `/approach <crag-sector-or-route>`. Add local names with `/crag alias add crag|sector|route <existing> | <alias>`. Online HTTPS JSON imports are disabled by default; enable `allowOnlineImports` only for trusted sources. The plugin does not scrape guidebook sites, and imported data should only be stored when the operator has rights to use it.
 
-The bundled `official.nl-assistant` plugin is disabled by default. Enable it explicitly for a managed scope, then use `/assistant on` to allow scoped mention replies. Managed-group assistant context is limited to the current scope/group and includes filtered commands, plugin metadata, safe config summaries, safe message/media metadata, and registered assistant tools. Bot administrators can enable the plugin on the global scope and use `/assistant platform <question>` in private chat for curated platform operations context such as queue counts, outbox status counts, chat archive policy/status, scope/group counts, and plugin enablement counts. It supports `deterministic`, `openai`, `anthropic`, `google`, `openrouter`, and `ollama` providers. External providers use encrypted provider-specific DB-backed keys: `modelCredentials.openai.apiKey`, `modelCredentials.anthropic.apiKey`, `modelCredentials.google.apiKey`, `modelCredentials.openrouter.apiKey`, and `modelCredentials.ollama.apiKey`. If the selected external provider has no configured key, the assistant falls back to deterministic mode. The deterministic provider is unmetered; all external providers, including Ollama, are governed by request quotas by default: mode `enforce`, per-account daily `20`, per-account monthly `500`, and per-account per-scope daily `200`. Use `/assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true` or `/assistant quota @user clear` for narrow per-account overrides. Assistant actions run through audited, Zod-validated tools; `command.execute` routes eligible commands through the existing command, permission, capability, management-mode, rate-limit, response dispatch, plugin-action, and audit checks. When `official.doas` is enabled, registered assistant tools can preview exact group participant targets, require confirmation for mutations, and refuse destructive participant actions against the bot account. Tool calls that require elevation are frozen and confirmed through a WhatsApp prompt before execution. Assistant self-escalation, owner/subowner, permission, plugin lifecycle, trust, and plugin config mutations are not assistant-executable.
+The bundled `official.nl-assistant` plugin is disabled by default. Enable it explicitly for a managed scope, then use `/assistant on` to allow scoped mention replies. Managed-group assistant context is limited to the current scope/group and includes filtered commands, plugin metadata, safe config summaries, safe message/media metadata, and registered assistant tools. Bot administrators can enable the plugin on the global scope and use `/assistant platform <question>` in private chat for curated platform operations context such as queue counts, outbox status counts, chat archive policy/status, scope/group counts, and plugin enablement counts. It supports `deterministic`, `openai`, `anthropic`, `google`, `openrouter`, and `ollama` providers. External providers use encrypted provider-specific DB-backed keys: `modelCredentials.openai.apiKey`, `modelCredentials.anthropic.apiKey`, `modelCredentials.google.apiKey`, `modelCredentials.openrouter.apiKey`, and `modelCredentials.ollama.apiKey`. If the selected external provider has no configured key, the assistant falls back to deterministic mode. The deterministic provider is unmetered; all external providers, including Ollama, are governed by request quotas by default: mode `enforce`, per-account daily `20`, per-account monthly `500`, and per-account per-scope daily `200`. Use `/assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true` or `/assistant quota @user clear` for narrow per-account overrides. Assistant actions run through audited, Zod-validated tools; `command.execute` routes eligible commands through the existing command, permission, capability, management-mode, rate-limit, response dispatch, plugin-action, and audit checks. When `official.doas` is enabled, registered assistant tools can preview exact group participant targets, require confirmation for mutations, and refuse destructive participant actions against the WhatsApp session. Tool calls that require elevation are frozen and confirmed through a WhatsApp prompt before execution. Assistant self-escalation, owner/subowner, permission, plugin lifecycle, trust, and plugin config mutations are not assistant-executable.
 
 RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 
@@ -402,7 +402,7 @@ Tests use mock transports and do not require a live WhatsApp session.
 - Config validation fails: compare `.env` with `.env.docker.example`.
 - Prisma engine cache fails in restricted environments: scripts set `XDG_CACHE_HOME=.cache`.
 - WhatsApp pairing code never appears: confirm the profile has real WhatsApp runtime enabled, pairing-code login selected, an international phone number, browser dependencies, and a valid LocalAuth path. Use Start pairing on the WhatsApp Connection page and avoid repeated pairing-code requests; WhatsApp rate-limits them. For QR linking, select QR login in the profile settings.
-- Owner mismatch on startup: use the originally bound bot account, or set `ALLOW_WA_REBIND_IN_DEV=true` only in development. Development databases previously bound to `bot@mock` are automatically rebound on the first real WhatsApp startup.
+- Owner mismatch on startup: use the originally linked WhatsApp session, or unlink/relink the session intentionally from the operator console.
 
 ## Reproducibility
 
@@ -410,7 +410,7 @@ Keep Prisma migrations in Git. A future clone should be able to build the image,
 
 ## Security Notes
 
-Do not paste secrets into group chats. Rotate `SECRET_ENCRYPTION_KEY` carefully because local encrypted secret refs depend on it. For production secret references, set `SECRET_PROVIDER=vault` with `VAULT_ADDR`, `VAULT_TOKEN`, and `VAULT_TRANSIT_KEY` to use Vault transit encrypt/decrypt operations. Run the bot account with the minimum WhatsApp group privileges needed. Review audit logs for owner, group, plugin, and permission changes.
+Do not paste secrets into group chats. Rotate `SECRET_ENCRYPTION_KEY` carefully because local encrypted secret refs depend on it. For production secret references, set `SECRET_PROVIDER=vault` with `VAULT_ADDR`, `VAULT_TOKEN`, and `VAULT_TRANSIT_KEY` to use Vault transit encrypt/decrypt operations. Run the WhatsApp session with the minimum WhatsApp group privileges needed. Review audit logs for owner, group, plugin, and permission changes.
 
 Plugin runtime loading is not a strong Node sandbox. The operator console warns before proceeding with unverified plugin installs or sideloads, but unverified packages are not blocked by a runtime policy toggle. Local development directories still require `PLUGIN_ALLOW_LOCAL_DEV=true`. Signatures/checksums support review and tamper detection, but in-process plugins still run with normal Node privileges after they are installed and loaded.
 

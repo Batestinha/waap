@@ -9,7 +9,7 @@ import { ControlsPage } from '../pages/runtime/ControlsPage';
 import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
 import { RemoteAccessPage } from '../pages/runtime/RemoteAccessPage';
 import { LanguagePage } from '../pages/runtime/LanguagePage';
-import { ProfilesPage } from '../pages/accounts/ProfilesPage';
+import { ProfilesPage } from '../pages/sessions/ProfilesPage';
 import { GroupsPage } from '../pages/groups/GroupsPage';
 import { ScopesPage } from '../pages/groups/ScopesPage';
 import { PluginsPage } from '../pages/plugins/PluginsPage';
@@ -60,7 +60,7 @@ export function PageRouter(props: {
       return <RemoteAccessPage {...routedProps} />;
     case 'containerRuntime':
       return <ContainerRuntimePage {...routedProps} />;
-    case 'botAccountsProfiles':
+    case 'whatsAppSessionsProfiles':
       return <ProfilesPage {...routedProps} />;
     case 'groups':
       return <GroupsPage {...routedProps} />;

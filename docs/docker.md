@@ -25,7 +25,7 @@ The bot runtime is published on `http://localhost:3000`, and the operator consol
 
 For private tailnet access without installing Tailscale on the host, open the operator console locally and use Tailscale Access. The console manages the `tailscale-operator-console` Compose sidecar, which shares the operator-console network namespace and serves the local console through Tailscale Serve. If `TAILSCALE_AUTHKEY` is unset, the page shows the Tailscale login URL from the sidecar; after approval, use Connect again to finish Serve setup. The `tailscale-state` Docker volume preserves the sidecar identity across restarts.
 
-The mock transport is the default for dry local platform testing. To link a real WhatsApp account, enable the real runtime from the operator console WhatsApp Connection page, then use Start pairing on that page. The console displays the current one-time pairing code or QR code and avoids repeated pairing-code requests that WhatsApp may rate-limit.
+The mock transport is the default for dry local platform testing. To link a real WhatsApp session, enable the real runtime from the operator console WhatsApp Connection page, then use Start pairing on that page. The console displays the current one-time pairing code or QR code and avoids repeated pairing-code requests that WhatsApp may rate-limit.
 
 ## Persistent Volumes
 
@@ -75,7 +75,7 @@ The operator console is a DB-backed configuration editor, bot profile control su
 
 - Bootstrap & Recovery: `.env.docker.example` / `.env` startup values only.
 - Bot Profiles: profile env files, display names, startup policy, and bot lifecycle controls.
-- Bot Accounts: WhatsApp account connection, runtime auth, pairing, and bot service controls.
+- WhatsApp Sessions: WhatsApp session connection, runtime auth, pairing, and bot service controls.
 - Groups & Scopes: managed group inventory, scope hierarchy, and scope-card chat archive controls.
 - Access & Permissions, Plugins, and Language: domain operations backed by database state and bot-admin commands.
 
@@ -87,4 +87,4 @@ The operator console binds to `0.0.0.0` inside the container so Docker can publi
 
 The operator-console service mounts `/var/run/docker.sock` so console lifecycle actions can start, stop, and migrate Compose services. Treat operator-console access as host-level administrative access.
 
-The real WhatsApp runtime uses unofficial WhatsApp Web automation. Use a dedicated bot account and keep the auth volume private.
+The real WhatsApp runtime uses unofficial WhatsApp Web automation. Use a dedicated WhatsApp session and keep the auth volume private.

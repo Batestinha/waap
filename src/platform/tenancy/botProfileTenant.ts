@@ -1,27 +1,31 @@
 import type { PrismaClient } from '@prisma/client';
 
 export const DEFAULT_BOT_PROFILE_ID = 'docker-local';
+const DEFAULT_SESSION_AUTH_ROOT = '/app/data/wwebjs_auth/sessions';
 
-export function resolveBotAccountId(botAccountId?: string | undefined, botProfileId?: string | undefined): string {
-  return botAccountId?.trim() || process.env.BOT_ACCOUNT_ID?.trim() || resolveBotProfileId(botProfileId);
+export function resolveWhatsAppSessionId(whatsAppSessionId?: string | undefined, botProfileId?: string | undefined): string {
+  return whatsAppSessionId?.trim() || process.env.WHATSAPP_SESSION_ID?.trim() || resolveBotProfileId(botProfileId);
 }
 
 export function resolveBotProfileId(botProfileId?: string | undefined): string {
   return botProfileId?.trim() || process.env.BOT_PROFILE_ID?.trim() || DEFAULT_BOT_PROFILE_ID;
 }
 
-export function resolveBotBindingId(botBindingId?: string | undefined, botProfileId?: string | undefined): string {
-  return botBindingId?.trim() || process.env.BOT_BINDING_ID?.trim() || resolveBotProfileId(botProfileId);
+export function resolveRuntimeBindingId(runtimeBindingId?: string | undefined, botProfileId?: string | undefined): string {
+  return runtimeBindingId?.trim() || process.env.RUNTIME_BINDING_ID?.trim() || resolveBotProfileId(botProfileId);
 }
 
-export async function ensureBotAccount(db: PrismaClient, botAccountId: string): Promise<void> {
-  const botAccounts = (db as PrismaClient & { botAccount?: PrismaClient['botAccount'] }).botAccount;
-  if (!botAccounts?.upsert) {
+export async function ensureWhatsAppSession(db: PrismaClient, whatsAppSessionId: string): Promise<void> {
+  const whatsAppSessions = (db as PrismaClient & { whatsAppSession?: PrismaClient['whatsAppSession'] }).whatsAppSession;
+  if (!whatsAppSessions?.upsert) {
     return;
   }
-  await botAccounts.upsert({
-    where: { id: botAccountId },
-    create: { id: botAccountId },
+  await whatsAppSessions.upsert({
+    where: { id: whatsAppSessionId },
+    create: {
+      id: whatsAppSessionId,
+      localAuthPath: whatsappSessionLocalAuthPath(whatsAppSessionId)
+    },
     update: {}
   });
 }
@@ -41,23 +45,35 @@ export async function ensureBotProfile(
   });
 }
 
-export async function ensureBotBinding(
+export async function ensureRuntimeBinding(
   db: PrismaClient,
-  botBindingId: string,
-  botAccountId = resolveBotAccountId(undefined, botBindingId),
-  botProfileId = resolveBotProfileId(botBindingId)
+  runtimeBindingId: string,
+  whatsAppSessionId = resolveWhatsAppSessionId(undefined, runtimeBindingId),
+  botProfileId = resolveBotProfileId(runtimeBindingId)
 ): Promise<void> {
-  const bindings = (db as PrismaClient & { botAccountProfileBinding?: PrismaClient['botAccountProfileBinding'] }).botAccountProfileBinding;
+  const bindings = (db as PrismaClient & { runtimeBinding?: PrismaClient['runtimeBinding'] }).runtimeBinding;
   if (!bindings?.upsert) {
     await ensureBotProfile(db, botProfileId);
-    await ensureBotAccount(db, botAccountId);
+    await ensureWhatsAppSession(db, whatsAppSessionId);
     return;
   }
-  await ensureBotAccount(db, botAccountId);
+  await ensureWhatsAppSession(db, whatsAppSessionId);
   await ensureBotProfile(db, botProfileId);
   await bindings.upsert({
-    where: { id: botBindingId },
-    create: { id: botBindingId, botAccountId, botProfileId },
-    update: { botAccountId, botProfileId }
+    where: { id: runtimeBindingId },
+    create: { id: runtimeBindingId, whatsAppSessionId, botProfileId },
+    update: { whatsAppSessionId, botProfileId }
   });
+}
+
+function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {
+  return `${DEFAULT_SESSION_AUTH_ROOT}/${safeFileComponent(whatsAppSessionId)}`;
+}
+
+function safeFileComponent(value: unknown): string {
+  const safe = String(value || DEFAULT_BOT_PROFILE_ID)
+    .trim()
+    .replace(/[^A-Za-z0-9_.-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return safe || DEFAULT_BOT_PROFILE_ID;
 }

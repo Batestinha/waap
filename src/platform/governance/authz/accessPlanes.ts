@@ -10,7 +10,7 @@ import { prisma } from '../../db/prisma';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityResolver } from '../../identity/identityResolver';
 import type { GroupParticipant } from '../../transport/transportTypes';
-import { ensureBotBinding, resolveBotBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
 
@@ -36,7 +36,7 @@ export class IdentityAccessService {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
@@ -77,10 +77,10 @@ export class IdentityAccessService {
       : null;
     const candidateWids = unique([input.wid, identity?.wid, ...(identity?.aliases.map((alias) => alias.wid) ?? [])]);
 
-    const botAccount = (this.db as PrismaClient & { botAccount?: PrismaClient['botAccount'] }).botAccount;
-    const boundOwner = botAccount?.findFirst
-      ? await botAccount.findFirst({
-        where: { bindings: { some: { id: this.botBindingId } }, boundWid: { in: candidateWids } }
+    const whatsAppSession = (this.db as PrismaClient & { whatsAppSession?: PrismaClient['whatsAppSession'] }).whatsAppSession;
+    const boundOwner = whatsAppSession?.findFirst
+      ? await whatsAppSession.findFirst({
+        where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: candidateWids } }
       })
       : null;
     if (boundOwner || activeSubownerStatus(identity) === 'ACTIVE') {
@@ -136,7 +136,7 @@ export class IdentityAccessService {
 
     const accessRecords = await this.db.identityAccessRecord.findMany({
       where: {
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         identityId: identity.id,
         active: true,
         ...(accessScopeFilters.length > 0 ? { AND: accessScopeFilters } : {})
@@ -170,13 +170,13 @@ export class IdentityAccessService {
 
     const records = await this.db.identityAccessRecord.findMany({
       where: {
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         identityId: { in: identityIds },
         active: true,
         sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
         group: {
           is: {
-            botBindingId: this.botBindingId,
+            runtimeBindingId: this.runtimeBindingId,
             enrollmentStatus: EnrollmentStatus.ENROLLED
           }
         }
@@ -240,7 +240,7 @@ export class IdentityAccessService {
         identityId: identity.id,
         plane,
         sourceKind,
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         groupId: group.id,
         scopeId: scopeId ?? null
       }
@@ -259,7 +259,7 @@ export class IdentityAccessService {
 
     await this.db.identityAccessRecord.create({
       data: {
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         identityId: identity.id,
         plane,
         sourceKind,
@@ -297,7 +297,7 @@ export class IdentityAccessService {
       await this.db.identityAccessRecord.updateMany({
         where: {
           identityId: identity.id,
-          botBindingId: this.botBindingId,
+          runtimeBindingId: this.runtimeBindingId,
           groupId: group.id,
           scopeId: scopeId ?? null,
           sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_MEMBER : KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
@@ -310,7 +310,7 @@ export class IdentityAccessService {
     await this.db.identityAccessRecord.updateMany({
       where: {
         groupId: group.id,
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
         active: true,
         identityId: { notIn: currentIdentityIds }
@@ -389,7 +389,7 @@ export class IdentityAccessService {
     await this.db.identityAccessRecord.updateMany({
       where: {
         identityId: identity.id,
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         plane: KnownAccessPlane.BOT_ADMIN,
         sourceKind: input.sourceKind,
         active: true
@@ -404,7 +404,7 @@ export class IdentityAccessService {
     }
     await this.db.identityAccessRecord.updateMany({
       where: {
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT,
         sourceId: { in: sourceIds },
         active: true
@@ -421,10 +421,10 @@ export class IdentityAccessService {
     scopeId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<void> {
-    await ensureBotBinding(this.db, this.botBindingId, undefined, this.botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
     const existing = await this.db.identityAccessRecord.findFirst({
       where: {
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         identityId: input.identityId,
         plane: input.plane,
         sourceKind: input.sourceKind,
@@ -442,7 +442,7 @@ export class IdentityAccessService {
     }
     await this.db.identityAccessRecord.create({
       data: {
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         identityId: input.identityId,
         plane: input.plane,
         sourceKind: input.sourceKind,
@@ -457,8 +457,8 @@ export class IdentityAccessService {
 
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
     return {
-      botBindingId_chatId: {
-        botBindingId: this.botBindingId,
+      runtimeBindingId_chatId: {
+        runtimeBindingId: this.runtimeBindingId,
         chatId
       }
     };

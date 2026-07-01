@@ -43,7 +43,7 @@ Operator-console controls should auto-save by default, including non-dangerous s
 
 ## Config Ownership
 
-`.env.docker.example` is bootstrap/recovery only. It covers DB/Redis reachability, selected bot account and bot profile, HTTP bridge/bind values, secret-provider bootstrap, log level, and operator-console bind/auth bootstrap.
+`.env.docker.example` is bootstrap/recovery only. It covers DB/Redis reachability, selected WhatsApp session and bot profile, HTTP bridge/bind values, secret-provider bootstrap, log level, and operator-console bind/auth bootstrap.
 
 Normal mutable config lives in the database:
 

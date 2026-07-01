@@ -63,9 +63,9 @@ interface FakeSubowner {
   identity: FakeIdentity;
 }
 
-interface FakeBotAccount {
+interface FakeWhatsAppSession {
   id: string;
-  boundWid: string | null;
+  wid: string | null;
   createdAt: Date;
   firstSeenAt: Date | null;
   lastReadyAt: Date | null;
@@ -73,7 +73,7 @@ interface FakeBotAccount {
 
 interface FakeBotProfile {
   id: string;
-  botAccountId: string;
+  whatsAppSessionId: string;
   createdAt: Date;
   firstSeenAt: Date | null;
   lastReadyAt: Date | null;
@@ -256,37 +256,34 @@ describe('OwnerManager owner onboarding gate', () => {
 
     await fixture.manager.handleBotReady('bot@mock');
 
-    expect(fixture.botAccounts).toMatchObject([
-      {
-        id: 'test-bot',
-        boundWid: null,
-        firstSeenAt: null,
-        lastReadyAt: NOW
-      }
-    ]);
-    expect(fixture.botProfiles).toMatchObject([
-      {
-        id: 'test-bot',
-        firstSeenAt: null,
-        lastReadyAt: NOW
-      }
-    ]);
+    expect(fixture.whatsAppSessions.find((row) => row.id === 'test-bot')).toMatchObject({
+      id: 'test-bot',
+      wid: null,
+      firstSeenAt: null,
+      readyAt: NOW,
+      state: 'READY'
+    });
+    expect(fixture.botProfiles.find((row) => row.id === 'test-bot')).toMatchObject({
+      id: 'test-bot',
+      firstSeenAt: null,
+      lastReadyAt: NOW
+    });
     expect(fixture.auditRecords.some((row) => row.action === 'owner.bound')).toBe(false);
   });
 
   it('replaces an old mock owner binding when real WhatsApp runtime is enabled', async () => {
     const fixture = createBotReadyFixture({
       config: { ENABLE_WHATSAPP_RUNTIME: true },
-      botAccount: {
+      whatsAppSession: {
         id: 'test-bot',
-        boundWid: 'bot@mock',
+        wid: 'bot@mock',
         createdAt: NOW,
         firstSeenAt: NOW,
         lastReadyAt: NOW
       },
       botProfile: {
         id: 'test-bot',
-        botAccountId: 'test-bot',
+        whatsAppSessionId: 'test-bot',
         createdAt: NOW,
         firstSeenAt: NOW,
         lastReadyAt: NOW
@@ -295,7 +292,7 @@ describe('OwnerManager owner onboarding gate', () => {
 
     await fixture.manager.handleBotReady('351920121402@c.us');
 
-    expect(fixture.botAccounts[0]?.boundWid).toBe('351920121402@c.us');
+    expect(fixture.whatsAppSessions[0]?.wid).toBe('351920121402@c.us');
     expect(fixture.auditRecords).toEqual([
       expect.objectContaining({
         action: 'owner.rebound.from_mock',
@@ -308,48 +305,48 @@ describe('OwnerManager owner onboarding gate', () => {
     const fixture = createBotReadyFixture({
       config: { ENABLE_WHATSAPP_RUNTIME: true }
     });
-    fixture.botAccounts.push({
+    fixture.whatsAppSessions.push({
       id: 'other-bot',
-      boundWid: '351920121402@c.us',
+      wid: '351920121402@c.us',
       createdAt: NOW,
       firstSeenAt: NOW,
       lastReadyAt: NOW
     });
 
     await expect(fixture.manager.handleBotReady('351920121402@c.us'))
-      .rejects.toThrow('WhatsApp account 351920121402@c.us is already bound to bot account other-bot.');
-    expect(fixture.botAccounts.some((row) => row.id === 'test-bot')).toBe(false);
+      .rejects.toThrow('WhatsApp WID 351920121402@c.us is already bound to WhatsApp session other-bot.');
+    expect(fixture.whatsAppSessions.some((row) => row.id === 'test-bot')).toBe(false);
     expect(fixture.botProfiles.some((row) => row.id === 'test-bot')).toBe(false);
   });
 
   it('clears the bot profile binding when unpairing', async () => {
     const fixture = createBotReadyFixture({
       config: { ENABLE_WHATSAPP_RUNTIME: true },
-      botAccount: {
+      whatsAppSession: {
         id: 'test-bot',
-        boundWid: '351920121402@c.us',
+        wid: '351920121402@c.us',
         createdAt: NOW,
         firstSeenAt: NOW,
         lastReadyAt: NOW
       },
       botProfile: {
         id: 'test-bot',
-        botAccountId: 'test-bot',
+        whatsAppSessionId: 'test-bot',
         createdAt: NOW,
         firstSeenAt: NOW,
         lastReadyAt: NOW
       }
     });
 
-    await expect(fixture.manager.clearBotBinding('operator-console@system')).resolves.toBe('351920121402@c.us');
+    await expect(fixture.manager.clearWhatsAppSessionBinding('operator-console@system')).resolves.toBe('351920121402@c.us');
 
-    expect(fixture.botAccounts[0]?.boundWid).toBeNull();
+    expect(fixture.whatsAppSessions[0]?.wid).toBeNull();
     expect(fixture.auditRecords).toEqual([
       expect.objectContaining({
         action: 'owner.unbound',
         targetJson: { previousWid: '351920121402@c.us' },
         metadataJson: {
-          botAccountId: 'test-bot',
+          whatsAppSessionId: 'test-bot',
           botProfileId: 'test-bot',
           actorWid: 'operator-console@system'
         }
@@ -517,11 +514,11 @@ function createOwnerManagerFixture() {
         return alias;
       }
     },
-    botAccount: {
-      findUnique: async () => ({ id: 'test-bot', boundWid: 'owner@c.us' })
+    whatsAppSession: {
+      findUnique: async () => ({ id: 'test-bot', wid: 'owner@c.us' })
     },
     botProfile: {
-      findUnique: async () => ({ id: 'test-bot', botAccountId: 'test-bot' })
+      findUnique: async () => ({ id: 'test-bot', whatsAppSessionId: 'test-bot' })
     },
     ownerOtpSession: {
       create: async (args: any) => {
@@ -724,12 +721,12 @@ function createOwnerManagerFixture() {
 
 function createBotReadyFixture(input: {
   config?: Partial<AppConfig>;
-  botAccount?: FakeBotAccount;
+  whatsAppSession?: FakeWhatsAppSession;
   botProfile?: FakeBotProfile;
 } = {}) {
   const identities: FakeIdentity[] = [];
   const identityAliases: FakeIdentityAlias[] = [];
-  const botAccounts: FakeBotAccount[] = input.botAccount ? [{ ...input.botAccount }] : [];
+  const whatsAppSessions: FakeWhatsAppSession[] = input.whatsAppSession ? [{ ...input.whatsAppSession }] : [];
   const botProfiles: FakeBotProfile[] = input.botProfile ? [{ ...input.botProfile }] : [];
   const accessRecords: any[] = [];
   const auditRecords: AuditRecordInput[] = [];
@@ -821,39 +818,39 @@ function createBotReadyFixture(input: {
         throw new Error('Unexpected fake access record update');
       }
     },
-    botAccount: {
-      findUnique: async (args: any) => botAccounts.find((row) => row.id === args.where.id) ?? null,
+    whatsAppSession: {
+      findUnique: async (args: any) => whatsAppSessions.find((row) => row.id === args.where.id) ?? null,
       findFirst: async (args: any) => {
-        const boundWid = args.where?.boundWid;
+        const wid = args.where?.wid;
         const excludedId = args.where?.id?.not;
-        return botAccounts.find((row) =>
-          row.boundWid === boundWid &&
+        return whatsAppSessions.find((row) =>
+          row.wid === wid &&
           (!excludedId || row.id !== excludedId)
         ) ?? null;
       },
       findUniqueOrThrow: async (args: any) => {
-        const account = botAccounts.find((row) => row.id === args.where.id);
-        if (!account) throw new Error(`Missing fake bot account ${args.where.id}`);
+        const account = whatsAppSessions.find((row) => row.id === args.where.id);
+        if (!account) throw new Error(`Missing fake WhatsApp session ${args.where.id}`);
         return account;
       },
       upsert: async (args: any) => {
-        let account = botAccounts.find((row) => row.id === args.where.id);
+        let account = whatsAppSessions.find((row) => row.id === args.where.id);
         if (!account) {
           account = {
             id: args.create.id,
-            boundWid: args.create.boundWid ?? null,
+            wid: args.create.wid ?? null,
             createdAt: new Date(),
             firstSeenAt: args.create.firstSeenAt ?? null,
             lastReadyAt: args.create.lastReadyAt ?? null
           };
-          botAccounts.push(account);
+          whatsAppSessions.push(account);
         }
         Object.assign(account, args.update ?? {});
         return account;
       },
       update: async (args: any) => {
-        const account = botAccounts.find((row) => row.id === args.where.id);
-        if (!account) throw new Error(`Missing fake bot account ${args.where.id}`);
+        const account = whatsAppSessions.find((row) => row.id === args.where.id);
+        if (!account) throw new Error(`Missing fake WhatsApp session ${args.where.id}`);
         Object.assign(account, args.data);
         return account;
       }
@@ -865,7 +862,7 @@ function createBotReadyFixture(input: {
         if (!instance) {
           instance = {
             id: args.create.id,
-            botAccountId: args.create.botAccountId,
+            whatsAppSessionId: args.create.whatsAppSessionId,
             createdAt: new Date(),
             firstSeenAt: args.create.firstSeenAt ?? null,
             lastReadyAt: args.create.lastReadyAt ?? null
@@ -878,7 +875,7 @@ function createBotReadyFixture(input: {
       create: async (args: any) => {
         const instance = {
           id: args.data.id,
-          botAccountId: args.data.botAccountId,
+          whatsAppSessionId: args.data.whatsAppSessionId,
           createdAt: new Date(),
           firstSeenAt: args.data.firstSeenAt ?? null,
           lastReadyAt: args.data.lastReadyAt ?? null
@@ -895,7 +892,7 @@ function createBotReadyFixture(input: {
         return instance;
       }
     },
-    botAccountProfileBinding: {
+    runtimeBinding: {
       update: async () => ({})
     }
   };
@@ -907,7 +904,7 @@ function createBotReadyFixture(input: {
   };
   const manager = new OwnerManager({ ...testConfig(), ...input.config }, db as PrismaClient, audit);
 
-  return { manager, identities, identityAliases, botAccounts, botProfiles, accessRecords, auditRecords };
+  return { manager, identities, identityAliases, whatsAppSessions, botProfiles, accessRecords, auditRecords };
 }
 
 function testConfig(): AppConfig {
@@ -915,8 +912,8 @@ function testConfig(): AppConfig {
     NODE_ENV: 'test',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
     REDIS_URL: 'redis://localhost:6379',
-    BOT_ACCOUNT_ID: 'test-bot',
-    BOT_BINDING_ID: 'test-bot',
+    WHATSAPP_SESSION_ID: 'test-bot',
+    RUNTIME_BINDING_ID: 'test-bot',
     BOT_PROFILE_ID: 'test-bot',
     WA_AUTH_STRATEGY: 'local',
     WA_LOCAL_AUTH_PATH: '/app/data/wwebjs_auth',
@@ -927,7 +924,6 @@ function testConfig(): AppConfig {
     WA_REMOTE_AUTH_STORE_MODULE: '',
     WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: 300000,
     ENABLE_WHATSAPP_RUNTIME: false,
-    ALLOW_WA_REBIND_IN_DEV: false,
     APP_HOST: '127.0.0.1',
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',

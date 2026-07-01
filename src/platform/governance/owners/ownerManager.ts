@@ -1,4 +1,4 @@
-import { KnownAccessSourceKind, OtpPurpose, OwnerOtpSessionStatus, type PrismaClient } from '@prisma/client';
+import { KnownAccessSourceKind, OtpPurpose, OwnerOtpSessionStatus, WhatsAppSessionState, type PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../../config/runtimeConfig';
 import { prisma } from '../../db/prisma';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -10,7 +10,7 @@ import { formatUserLabel } from '../../identity/userLabel';
 import { actorIdentityWids, type ActorIdentityRef } from '../../identity/messageActor';
 import { IdentityResolver } from '../../identity/identityResolver';
 import { I18nService } from '../../i18n';
-import { ensureBotAccount, ensureBotBinding, ensureBotProfile } from '../../tenancy/botProfileTenant';
+import { ensureWhatsAppSession, ensureRuntimeBinding } from '../../tenancy/botProfileTenant';
 
 const SESSION_MINUTES = 5;
 const NEW_OWNER_REQUEST_COOLDOWN_MINUTES = 15;
@@ -56,7 +56,7 @@ export class OwnerManager {
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+    this.access = new IdentityAccessService(db, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   }
 
   async handleBotReady(botWid: string): Promise<void> {
@@ -71,21 +71,21 @@ export class OwnerManager {
     await this.identities.ensureIdentity(botWid);
     await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });
     const now = new Date();
-    await ensureBotBinding(this.db, this.config.BOT_BINDING_ID, this.config.BOT_ACCOUNT_ID, this.config.BOT_PROFILE_ID);
-    const existing = await this.db.botAccount.findUnique({ where: { id: this.config.BOT_ACCOUNT_ID } });
+    await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.BOT_PROFILE_ID);
+    const existing = await this.db.whatsAppSession.findUnique({ where: { id: this.config.WHATSAPP_SESSION_ID } });
 
     if (isMockRuntime) {
       await Promise.all([
-        this.db.botAccount.update({
-          where: { id: this.config.BOT_ACCOUNT_ID },
-          data: { lastReadyAt: now }
+        this.db.whatsAppSession.update({
+          where: { id: this.config.WHATSAPP_SESSION_ID },
+          data: { readyAt: now, state: WhatsAppSessionState.READY }
         }),
         this.db.botProfile.update({
           where: { id: this.config.BOT_PROFILE_ID },
           data: { lastReadyAt: now }
         }),
-        this.db.botAccountProfileBinding.update({
-          where: { id: this.config.BOT_BINDING_ID },
+        this.db.runtimeBinding.update({
+          where: { id: this.config.RUNTIME_BINDING_ID },
           data: { lastReadyAt: now }
         })
       ]);
@@ -93,25 +93,23 @@ export class OwnerManager {
     }
 
     if (!existing) {
-      await ensureBotAccount(this.db, this.config.BOT_ACCOUNT_ID);
+      await ensureWhatsAppSession(this.db, this.config.WHATSAPP_SESSION_ID);
     }
 
-    const account = existing ?? await this.db.botAccount.findUniqueOrThrow({ where: { id: this.config.BOT_ACCOUNT_ID } });
+    const session = existing ?? await this.db.whatsAppSession.findUniqueOrThrow({ where: { id: this.config.WHATSAPP_SESSION_ID } });
 
-    if (account.boundWid && account.boundWid !== botWid) {
-      const previousWid = account.boundWid;
+    if (session.wid && session.wid !== botWid) {
+      const previousWid = session.wid;
       const canReplaceMockBinding = isMockWid(previousWid);
-      const canRebind =
-        canReplaceMockBinding ||
-        (this.config.NODE_ENV === 'development' && this.config.ALLOW_WA_REBIND_IN_DEV);
+      const canRebind = canReplaceMockBinding;
       if (!canRebind) {
         throw new Error(
-          `Bot account is bound to ${previousWid}, but current WhatsApp session is ${botWid}. Refusing to start.`
+          `WhatsApp session is bound to ${previousWid}, but current WhatsApp session is ${botWid}. Refusing to start.`
         );
       }
-      await this.db.botAccount.update({
-        where: { id: this.config.BOT_ACCOUNT_ID },
-        data: { boundWid: botWid, lastReadyAt: now }
+      await this.db.whatsAppSession.update({
+        where: { id: this.config.WHATSAPP_SESSION_ID },
+        data: { wid: botWid, readyAt: now, state: WhatsAppSessionState.READY, lastError: null }
       });
       await this.db.botProfile.update({
         where: { id: this.config.BOT_PROFILE_ID },
@@ -120,71 +118,75 @@ export class OwnerManager {
       await this.audit.record({
         action: canReplaceMockBinding ? 'owner.rebound.from_mock' : 'owner.rebound.development',
         targetJson: { previousWid, botWid },
-        metadataJson: { botAccountId: this.config.BOT_ACCOUNT_ID, botProfileId: this.config.BOT_PROFILE_ID }
+        metadataJson: { whatsAppSessionId: this.config.WHATSAPP_SESSION_ID, botProfileId: this.config.BOT_PROFILE_ID }
       });
       return;
     }
 
-    const wasUnbound = !account.boundWid;
+    const wasUnbound = !session.wid;
     await Promise.all([
-      this.db.botAccount.update({
-        where: { id: this.config.BOT_ACCOUNT_ID },
+      this.db.whatsAppSession.update({
+        where: { id: this.config.WHATSAPP_SESSION_ID },
         data: {
-          boundWid: account.boundWid ?? botWid,
-          firstSeenAt: account.firstSeenAt ?? now,
-          lastReadyAt: now
+          wid: session.wid ?? botWid,
+          readyAt: now,
+          state: WhatsAppSessionState.READY,
+          lastError: null
         }
       }),
       this.db.botProfile.update({
         where: { id: this.config.BOT_PROFILE_ID },
         data: {
-          firstSeenAt: account.firstSeenAt ?? now,
           lastReadyAt: now
         }
+      }),
+      this.db.runtimeBinding.update({
+        where: { id: this.config.RUNTIME_BINDING_ID },
+        data: { lastReadyAt: now }
       })
     ]);
     if (wasUnbound) {
       await this.audit.record({
         action: 'owner.bound',
         targetJson: { botWid },
-        metadataJson: { botAccountId: this.config.BOT_ACCOUNT_ID, botProfileId: this.config.BOT_PROFILE_ID }
+        metadataJson: { whatsAppSessionId: this.config.WHATSAPP_SESSION_ID, botProfileId: this.config.BOT_PROFILE_ID }
       });
     }
   }
 
   async getOwnerWid(): Promise<string | null> {
-    const account = await this.db.botAccount.findUnique({ where: { id: this.config.BOT_ACCOUNT_ID } });
-    return account?.boundWid ?? null;
+    const account = await this.db.whatsAppSession.findUnique({ where: { id: this.config.WHATSAPP_SESSION_ID } });
+    return account?.wid ?? null;
   }
 
   private async assertBotWidAvailable(botWid: string): Promise<void> {
-    const duplicate = await this.db.botAccount.findFirst({
+    const duplicate = await this.db.whatsAppSession.findFirst({
       where: {
-        boundWid: botWid,
-        id: { not: this.config.BOT_ACCOUNT_ID }
+        wid: botWid,
+        id: { not: this.config.WHATSAPP_SESSION_ID }
       },
       select: { id: true }
     });
     if (duplicate) {
-      throw new Error(`WhatsApp account ${botWid} is already bound to bot account ${duplicate.id}.`);
+      throw new Error(`WhatsApp WID ${botWid} is already bound to WhatsApp session ${duplicate.id}.`);
     }
   }
 
-  async clearBotBinding(actorWid?: string): Promise<string | null> {
-    const existing = await this.db.botAccount.findUnique({ where: { id: this.config.BOT_ACCOUNT_ID } });
-    if (!existing?.boundWid) {
+  async clearWhatsAppSessionBinding(actorWid?: string): Promise<string | null> {
+    const existing = await this.db.whatsAppSession.findUnique({ where: { id: this.config.WHATSAPP_SESSION_ID } });
+    if (!existing?.wid) {
       return null;
     }
-    const previousWid = existing.boundWid;
-    await this.db.botAccount.update({
+    const previousWid = existing.wid;
+    await this.db.whatsAppSession.update({
       where: { id: existing.id },
-      data: { boundWid: null }
+      data: { wid: null, state: WhatsAppSessionState.UNLINKED }
     });
     await this.audit.record({
       action: 'owner.unbound',
       targetJson: { previousWid },
       metadataJson: {
-        botAccountId: this.config.BOT_ACCOUNT_ID,
+        whatsAppSessionId: this.config.WHATSAPP_SESSION_ID,
         botProfileId: this.config.BOT_PROFILE_ID,
         ...(actorWid ? { actorWid } : {})
       }
@@ -236,7 +238,7 @@ export class OwnerManager {
   }
 
   async requestNewOwnerSession(requesterWid: string): Promise<NewOwnerSessionRequestResult> {
-    await ensureBotBinding(this.db, this.config.BOT_BINDING_ID, this.config.BOT_ACCOUNT_ID, this.config.BOT_PROFILE_ID);
+    await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.BOT_PROFILE_ID);
     const requester = await this.identities.ensureIdentity(requesterWid);
     const now = new Date();
 

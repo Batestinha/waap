@@ -8,8 +8,8 @@ export const DEFAULT_BOT_PROFILE_ID = 'docker-local';
 
 export const EDITABLE_ENV_KEYS = [
   'BOT_ENV_FILE',
-  'BOT_ACCOUNT_ID',
-  'BOT_BINDING_ID',
+  'WHATSAPP_SESSION_ID',
+  'RUNTIME_BINDING_ID',
   'BOT_PROFILE_ID',
   'APP_PORT',
   'APP_BASE_URL',
@@ -122,16 +122,16 @@ export function resolveProfileMetadata(input: {
   const env = input.env ?? process.env;
   const envMap = input.envMap ?? {};
   const botProfileId = envMap.BOT_PROFILE_ID || env.BOT_PROFILE_ID || DEFAULT_BOT_PROFILE_ID;
-  const botBindingId = envMap.BOT_BINDING_ID || env.BOT_BINDING_ID || botProfileId;
-  const botAccountId = envMap.BOT_ACCOUNT_ID || env.BOT_ACCOUNT_ID || botBindingId;
-  const safeBindingId = safeFileComponent(botBindingId);
+  const runtimeBindingId = envMap.RUNTIME_BINDING_ID || env.RUNTIME_BINDING_ID || botProfileId;
+  const whatsAppSessionId = envMap.WHATSAPP_SESSION_ID || env.WHATSAPP_SESSION_ID || runtimeBindingId;
+  const safeBindingId = safeFileComponent(runtimeBindingId);
   const safeProfileId = safeFileComponent(botProfileId);
   const appPort = parsePort(envMap.APP_PORT ?? env.APP_PORT, 3000);
   return {
     envFile: selectedBotEnvFile(env),
     envPath: resolveEnvPath(input.repoRoot, env),
-    botAccountId,
-    botBindingId,
+    whatsAppSessionId,
+    runtimeBindingId,
     botProfileId,
     safeBindingId,
     safeProfileId,
@@ -164,36 +164,36 @@ export function normalizeCreateProfileInput(input: unknown): CreateBotProfileInp
   const value = input as Record<string, unknown>;
   const settings = normalizeSettings(value.settings);
   const botProfileId = String(value.botProfileId || '').trim();
-  const botAccountId = String(value.botAccountId || botProfileId).trim();
-  const botBindingId = String(value.botBindingId || `${botAccountId}-${botProfileId}`).trim();
-  const botAccountDisplayName = optionalDisplayName(value.botAccountDisplayName);
-  const botBindingDisplayName = optionalDisplayName(value.botBindingDisplayName);
+  const whatsAppSessionId = String(value.whatsAppSessionId || botProfileId).trim();
+  const runtimeBindingId = String(value.runtimeBindingId || `${whatsAppSessionId}-${botProfileId}`).trim();
+  const whatsAppSessionDisplayName = optionalDisplayName(value.whatsAppSessionDisplayName);
+  const runtimeBindingDisplayName = optionalDisplayName(value.runtimeBindingDisplayName);
   const botProfileDisplayName = optionalDisplayName(value.botProfileDisplayName);
   if (!botProfileId) {
     throw new Error('Bot profile ID is required.');
   }
-  if (!botAccountId) {
-    throw new Error('Bot account ID is required.');
+  if (!whatsAppSessionId) {
+    throw new Error('WhatsApp session ID is required.');
   }
-  if (!botBindingId) {
-    throw new Error('Bot binding ID is required.');
+  if (!runtimeBindingId) {
+    throw new Error('Runtime binding ID is required.');
   }
   const appPort = parsePort(value.appPort, 0);
   if (!appPort) {
     throw new Error('A valid app port is required.');
   }
-  const safeBindingId = safeFileComponent(botBindingId);
+  const safeBindingId = safeFileComponent(runtimeBindingId);
   return {
-    botAccountId,
-    ...(botAccountDisplayName !== undefined ? { botAccountDisplayName } : {}),
-    botBindingId,
-    ...(botBindingDisplayName !== undefined ? { botBindingDisplayName } : {}),
+    whatsAppSessionId,
+    ...(whatsAppSessionDisplayName !== undefined ? { whatsAppSessionDisplayName } : {}),
+    runtimeBindingId,
+    ...(runtimeBindingDisplayName !== undefined ? { runtimeBindingDisplayName } : {}),
     botProfileId,
     ...(botProfileDisplayName !== undefined ? { botProfileDisplayName } : {}),
     envFile: value.envFile ? String(value.envFile).trim() : `.env.${safeBindingId}`,
     appPort,
     appBaseUrl: String(value.appBaseUrl || `http://host.docker.internal:${appPort}`).trim(),
-    waLocalAuthPath: String(value.waLocalAuthPath || accountLocalAuthPath(botAccountId)).trim(),
+    waLocalAuthPath: String(value.waLocalAuthPath || whatsappSessionLocalAuthPath(whatsAppSessionId)).trim(),
     settings
   };
 }
@@ -284,6 +284,6 @@ function normalizePhoneNumber(raw: string): string {
   return raw.replace(/\D/g, '');
 }
 
-export function accountLocalAuthPath(botAccountId: string): string {
-  return `/app/data/wwebjs_auth/accounts/${safeFileComponent(botAccountId)}`;
+export function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {
+  return `/app/data/wwebjs_auth/sessions/${safeFileComponent(whatsAppSessionId)}`;
 }

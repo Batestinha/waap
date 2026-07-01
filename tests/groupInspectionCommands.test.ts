@@ -299,7 +299,7 @@ describe('group inspection commands', () => {
         findUnique: vi.fn()
       }
     };
-    const manager = new GroupManager(db as never, undefined, 'test-bot');
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
 
     await expect(manager.listGroups()).resolves.toMatchObject({
       ok: true,
@@ -311,12 +311,12 @@ describe('group inspection commands', () => {
 
     await manager.listGroups('ignored');
     expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { botBindingId: 'test-bot', enrollmentStatus: EnrollmentStatus.IGNORED }
+      where: { runtimeBindingId: 'test-bot', enrollmentStatus: EnrollmentStatus.IGNORED }
     }));
 
     await manager.listGroups('scope-1');
     expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { botBindingId: 'test-bot', scopes: { some: { scopeId: 'scope-1' } } }
+      where: { runtimeBindingId: 'test-bot', scopes: { some: { scopeId: 'scope-1' } } }
     }));
 
     await expect(manager.listGroups('missing')).resolves.toEqual({
@@ -338,8 +338,8 @@ describe('group inspection commands', () => {
           groupRecord({ displayName: 'Failing Group', chatId: failingChatId, enrollmentStatus: EnrollmentStatus.ENROLLED }),
           groupRecord({ displayName: 'Ignored Group', chatId: ignoredChatId, enrollmentStatus: EnrollmentStatus.IGNORED })
         ]),
-        findUnique: vi.fn(async ({ where }: { where: { botBindingId_chatId?: { chatId: string } } }) => (
-          where.botBindingId_chatId ? { id: `db-${where.botBindingId_chatId.chatId}` } : null
+        findUnique: vi.fn(async ({ where }: { where: { runtimeBindingId_chatId?: { chatId: string } } }) => (
+          where.runtimeBindingId_chatId ? { id: `db-${where.runtimeBindingId_chatId.chatId}` } : null
         ))
       },
       groupCapabilitySnapshot: {
@@ -354,7 +354,7 @@ describe('group inspection commands', () => {
         return groupCapabilities({ botIsAdmin: false });
       })
     };
-    const manager = new GroupManager(db as never, undefined, 'test-bot');
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
 
     await expect(manager.refreshCapabilitySnapshots(transport as never)).resolves.toEqual({
       groupCount: 2,
@@ -378,7 +378,7 @@ describe('group inspection commands', () => {
     const db = {
       groupRegistry: {
         upsert: vi.fn(async () => ({ id: 'group-1' })),
-        findUnique: vi.fn(async ({ where }: { where: { id?: string; botBindingId_chatId?: { chatId: string } } }) => {
+        findUnique: vi.fn(async ({ where }: { where: { id?: string; runtimeBindingId_chatId?: { chatId: string } } }) => {
           if (where.id === 'group-1') {
             return {
               id: 'group-1',
@@ -436,15 +436,15 @@ describe('group inspection commands', () => {
         }
       }
     );
-    const manager = new GroupManager(db as never, undefined, 'test-bot');
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
 
     await expect(manager.discover(transport)).resolves.toEqual([
       { chatId: GROUP_CHAT_ID, displayName: 'Ops Group' }
     ]);
 
     expect(db.groupRegistry.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { botBindingId_chatId: { botBindingId: 'test-bot', chatId: GROUP_CHAT_ID } },
-      create: expect.objectContaining({ botBindingId: 'test-bot' }),
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: GROUP_CHAT_ID } },
+      create: expect.objectContaining({ runtimeBindingId: 'test-bot' }),
       select: { id: true }
     }));
     expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
@@ -474,7 +474,7 @@ describe('group inspection commands', () => {
         findUnique: vi.fn(async ({ where }: {
           where: {
             id?: string;
-            botBindingId_chatId?: { chatId: string };
+            runtimeBindingId_chatId?: { chatId: string };
           };
         }) => {
           if (where.id === 'child-group') {
@@ -485,7 +485,7 @@ describe('group inspection commands', () => {
               managementMode: ManagementMode.OBSERVE
             };
           }
-          if (where.botBindingId_chatId?.chatId === communityChatId) {
+          if (where.runtimeBindingId_chatId?.chatId === communityChatId) {
             return {
               id: 'community-group',
               chatId: communityChatId,
@@ -537,7 +537,7 @@ describe('group inspection commands', () => {
         }
       }
     );
-    const manager = new GroupManager(db as never, audit as never, 'test-bot');
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
 
     await manager.discover(transport);
 
@@ -578,7 +578,7 @@ describe('group inspection commands', () => {
         findUnique: vi.fn(async ({ where }: {
           where: {
             id?: string;
-            botBindingId_chatId?: { chatId: string };
+            runtimeBindingId_chatId?: { chatId: string };
           };
         }) => {
           if (where.id === 'child-from-parent') {
@@ -589,7 +589,7 @@ describe('group inspection commands', () => {
               managementMode: ManagementMode.OBSERVE
             };
           }
-          if (where.botBindingId_chatId?.chatId === communityChatId) {
+          if (where.runtimeBindingId_chatId?.chatId === communityChatId) {
             return {
               id: 'community-group',
               chatId: communityChatId,
@@ -630,7 +630,7 @@ describe('group inspection commands', () => {
         { chatId: GROUP_CHAT_ID, displayName: 'Child From Parent', participantCount: 4 }
       ])
     };
-    const manager = new GroupManager(db as never, audit as never, 'test-bot');
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
 
     await expect(manager.discover(transport as never)).resolves.toEqual([
       { chatId: GROUP_CHAT_ID, displayName: 'Child From Parent' }

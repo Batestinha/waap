@@ -5,7 +5,7 @@ import { PrismaAuditLogger } from '../../audit/auditLog';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityAccessService } from '../authz/accessPlanes';
 import { IdentityResolver } from '../../identity/identityResolver';
-import { resolveBotBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 
 export interface RevokeSubownerResult {
   ok: boolean;
@@ -21,11 +21,11 @@ export class SubownerManager {
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, botProfileId, this.botBindingId);
+    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
   }
 
   async isActiveSubowner(wid: string): Promise<boolean> {

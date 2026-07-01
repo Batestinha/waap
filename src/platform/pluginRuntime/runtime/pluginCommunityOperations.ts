@@ -9,7 +9,7 @@ import type { CreatedGroup, TransportAdapter } from '../../transport/transportTy
 export interface PluginCommunityOperationsDeps {
   db: PrismaClient;
   botProfileId: string;
-  botBindingId?: string | undefined;
+  runtimeBindingId?: string | undefined;
   config: AppConfig;
   runtimeConfig: RuntimeConfigService;
   groups: GroupManager;
@@ -60,11 +60,11 @@ const DELETION_ARCHIVE_REPLAY_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 export function createPluginCommunityOperations(
   deps: PluginCommunityOperationsDeps
 ): PluginCommunityOperations {
-  const botBindingId = deps.botBindingId ?? deps.config.BOT_BINDING_ID;
+  const runtimeBindingId = deps.runtimeBindingId ?? deps.config.RUNTIME_BINDING_ID;
   const communityGroupWidForScope = async (scopeId: string): Promise<string | undefined> => {
     const group = await deps.db.groupRegistry.findFirst({
       where: {
-        botBindingId,
+        runtimeBindingId,
         communityPolicy: {
           is: {
             enabled: true,
@@ -101,7 +101,7 @@ export function createPluginCommunityOperations(
       }
       const announcementGroup = await deps.db.groupRegistry.findFirst({
         where: {
-          botBindingId,
+          runtimeBindingId,
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: {
             is: {

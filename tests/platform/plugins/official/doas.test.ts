@@ -140,7 +140,7 @@ describe('official.doas', () => {
     })).toEqual({ ok: false, reason: 'linked-parent-required' });
   });
 
-  it('rejects destructive participant actions against the bot account', async () => {
+  it('rejects destructive participant actions against the WhatsApp session', async () => {
     const harness = commandHarness(doasPlugin, { enabled: true });
 
     await expect(harness.run('/doas reject bot@mock --confirm'))
@@ -220,7 +220,7 @@ describe('official.doas', () => {
       content: {
         applied: false,
         actionCount: 0,
-        text: 'Refusing to demote the bot account bot@mock.'
+        text: 'Refusing to demote the WhatsApp session bot@mock.'
       }
     });
 
@@ -233,7 +233,7 @@ describe('official.doas', () => {
       content: {
         applied: false,
         actionCount: 0,
-        text: 'Refusing to reject the bot account bot@mock.'
+        text: 'Refusing to reject the WhatsApp session bot@mock.'
       }
     });
 
@@ -322,14 +322,15 @@ describe('official.doas', () => {
       mode: 'children',
       includeParentByDefault: false,
       db: db as never,
-      botProfileId: 'test-bot'
+      botProfileId: 'test-bot',
+      runtimeBindingId: 'test-bot'
     })).resolves.toEqual([
       { groupId: 'child-a', groupWid: 'child-a@g.us', label: 'Child A' },
       { groupId: 'child-b', groupWid: 'child-b@g.us', label: 'Child B' }
     ]);
     expect(db.groupRegistry.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        botBindingId: 'test-bot',
+        runtimeBindingId: 'test-bot',
         enrollmentStatus: EnrollmentStatus.ENROLLED,
         communityMetadata: { is: { linkedParentChatId: 'community@g.us' } }
       })

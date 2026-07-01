@@ -10,22 +10,22 @@ import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
 import { asRecord, stringValue } from '../../components/value';
 import type {
-  BotAccountSummary,
+  WhatsAppSessionSummary,
   BotProfileDetail,
   BotProfileState,
   BotProfileTemplateSummary,
   LauncherState,
-  WhatsAppLinkSessionState,
+  WhatsAppSessionLinkState,
   WhatsappSessionState
 } from '../../types';
 import { api, errorMessage } from '../../api/client';
 
-interface BotAccountGroup {
+interface WhatsAppSessionGroup {
   id: string;
-  botAccountId: string;
-  botAccountDisplayName: string | null;
-  boundWid: string | null;
-  firstSeenAt: string | null;
+  whatsAppSessionId: string;
+  whatsAppSessionDisplayName: string | null;
+  wid: string | null;
+  state: string | null;
   lastReadyAt: string | null;
   profileCount: number;
   runningProfiles: number;
@@ -36,14 +36,14 @@ interface BotAccountGroup {
 export function ProfilesPage(props: RoutedPageProps): ReactElement {
   const { message, modal } = App.useApp();
   const state = usePageData<LauncherState>('/api/v1/profiles', props.refreshKey, props.onAuthLost);
-  const mode = accountProfileMode(props.page.rendererOptions);
-  const [selectedAccountId, setSelectedAccountId] = useState('');
+  const mode = sessionProfileMode(props.page.rendererOptions);
+  const [selectedSessionId, setSelectedSessionId] = useState('');
   const [selectedProfileId, setSelectedProfileId] = useState('');
-  const [accountWorkspaceTab, setAccountWorkspaceTab] = useState('overview');
-  const [createAccountOpen, setCreateAccountOpen] = useState(false);
+  const [sessionWorkspaceTab, setSessionWorkspaceTab] = useState('overview');
+  const [createSessionOpen, setCreateSessionOpen] = useState(false);
   const [createProfileTemplateOpen, setCreateProfileTemplateOpen] = useState(false);
   const deleteProfileTemplate = (profile: BotProfileTemplateSummary) => {
-    const bindingText = `${profile.bindingCount} account/profile binding${profile.bindingCount === 1 ? '' : 's'}`;
+    const bindingText = `${profile.bindingCount} runtime binding${profile.bindingCount === 1 ? '' : 's'}`;
     modal.confirm({
       title: 'Delete reusable bot profile',
       content: `Unbind and delete ${profile.botProfileDisplayName ?? profile.botProfileId}? This deletes the reusable profile and ${bindingText}. Stop any running bindings first.`,
@@ -64,42 +64,42 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
   return (
     <AsyncBoundary state={state}>
       {(data) => {
-        const accounts = botAccountGroups(data.profiles, data.accounts ?? []);
-        const selectedAccount = accounts.find((account) => account.botAccountId === selectedAccountId) ?? accounts[0] ?? null;
+        const sessions = whatsAppSessionGroups(data.profiles, data.sessions ?? []);
+        const selectedSession = sessions.find((session) => session.whatsAppSessionId === selectedSessionId) ?? sessions[0] ?? null;
         const profileTemplates = data.profileTemplates ?? [];
         const selectedProfileTemplate = profileTemplates.find((profile) => profile.botProfileId === selectedProfileId) ?? profileTemplates[0] ?? null;
         return (
           <>
             <WorkspaceStack>
-              {mode === 'accounts' ? (
+              {mode === 'sessions' ? (
                 <WorkbenchLayout
                   rail={(
                     <EntityRail
-                      title="Bot Accounts"
-                      extra={<Button icon={<Plus size={15} />} onClick={() => setCreateAccountOpen(true)}>Link New WhatsApp Account</Button>}
+                      title="WhatsApp Sessions"
+                      extra={<Button icon={<Plus size={15} />} onClick={() => setCreateSessionOpen(true)}>Link New WhatsApp Session</Button>}
                     >
                       <ResourceList
-                        rows={accounts}
-                        preferredColumns={['botAccountDisplayName', 'botAccountId', 'boundWid', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
+                        rows={sessions}
+                        preferredColumns={['whatsAppSessionDisplayName', 'whatsAppSessionId', 'wid', 'state', 'profileCount', 'runningProfiles', 'enabledProfiles', 'lastReadyAt']}
                         hiddenColumns={['id', 'profiles']}
                         onInspect={(row) => {
-                          setSelectedAccountId(stringValue(asRecord(row).botAccountId));
-                          setAccountWorkspaceTab('overview');
+                          setSelectedSessionId(stringValue(asRecord(row).whatsAppSessionId));
+                          setSessionWorkspaceTab('overview');
                         }}
                         actions={(row) => <StatusTag value={Number(asRecord(row).runningProfiles ?? 0) > 0 ? 'running' : 'stopped'} />}
                       />
                     </EntityRail>
                   )}
                   workspace={(
-                    <AccountWorkspace
-                      account={selectedAccount}
+                    <SessionWorkspace
+                      account={selectedSession}
                       allProfiles={data.profiles}
                       profileTemplates={profileTemplates}
-                      activeTab={accountWorkspaceTab}
-                      onTabChange={setAccountWorkspaceTab}
+                      activeTab={sessionWorkspaceTab}
+                      onTabChange={setSessionWorkspaceTab}
                       onClose={() => {
-                        setSelectedAccountId('');
-                        setAccountWorkspaceTab('overview');
+                        setSelectedSessionId('');
+                        setSessionWorkspaceTab('overview');
                       }}
                       onChanged={state.reload}
                       refreshKey={props.refreshKey}
@@ -129,7 +129,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                             bindingCount: Number(record.bindingCount ?? 0)
                           };
                           return (
-                            <Tooltip title="Unbind accounts and delete reusable profile">
+                            <Tooltip title="Unbind sessions and delete reusable profile">
                               <Button
                                 danger
                                 type="text"
@@ -147,7 +147,7 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                   workspace={(
                     <BotProfileWorkspace
                       botProfileId={selectedProfileTemplate?.botProfileId ?? ''}
-                      accounts={data.accounts ?? []}
+                      sessions={data.sessions ?? []}
                       profiles={data.profiles}
                       onDeleted={() => setSelectedProfileId('')}
                       onChanged={state.reload}
@@ -161,21 +161,21 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
                 <pre className="log-block">{data.launcher.logs || 'No launcher logs.'}</pre>
               </Card>
             </WorkspaceStack>
-            <LinkNewWhatsAppAccountDrawer
-              open={createAccountOpen}
+            <LinkNewWhatsAppSessionDrawer
+              open={createSessionOpen}
               profiles={data.profiles}
               profileTemplates={profileTemplates}
-              onClose={() => setCreateAccountOpen(false)}
-              onCreated={(accountId) => {
-                setCreateAccountOpen(false);
-                setSelectedAccountId(accountId);
-                setAccountWorkspaceTab('linking');
+              onClose={() => setCreateSessionOpen(false)}
+              onCreated={(sessionId) => {
+                setCreateSessionOpen(false);
+                setSelectedSessionId(sessionId);
+                setSessionWorkspaceTab('linking');
                 state.reload();
               }}
             />
             <CreateProfileTemplateDrawer
               open={createProfileTemplateOpen}
-              accounts={data.accounts ?? []}
+              sessions={data.sessions ?? []}
               profiles={data.profiles}
               onClose={() => setCreateProfileTemplateOpen(false)}
               onCreated={() => {
@@ -190,13 +190,13 @@ export function ProfilesPage(props: RoutedPageProps): ReactElement {
   );
 }
 
-function accountProfileMode(options: Record<string, unknown> | undefined): 'accounts' | 'profiles' {
-  return options?.mode === 'profiles' ? 'profiles' : 'accounts';
+function sessionProfileMode(options: Record<string, unknown> | undefined): 'sessions' | 'profiles' {
+  return options?.mode === 'profiles' ? 'profiles' : 'sessions';
 }
 
 function BotProfileWorkspace(props: {
   botProfileId: string;
-  accounts: BotAccountSummary[];
+  sessions: WhatsAppSessionSummary[];
   profiles: BotProfileState[];
   onDeleted: () => void;
   onChanged: () => void;
@@ -208,7 +208,7 @@ function BotProfileWorkspace(props: {
     props.refreshKey,
     props.onAuthLost
   );
-  const [attachAccount, setAttachAccount] = useState<BotAccountSummary | null>(null);
+  const [attachSession, setAttachSession] = useState<WhatsAppSessionSummary | null>(null);
   const reload = () => {
     detailState.reload();
     props.onChanged();
@@ -218,7 +218,7 @@ function BotProfileWorkspace(props: {
     return (
       <EntityWorkspace
         title="Reusable Bot Profile"
-        emptyDescription="Select a reusable bot profile to manage its config and account bindings."
+        emptyDescription="Select a reusable bot profile to manage its config and runtime bindings."
       />
     );
   }
@@ -227,7 +227,7 @@ function BotProfileWorkspace(props: {
     <>
       <EntityWorkspace
         title={props.botProfileId || 'Reusable Bot Profile'}
-        emptyDescription="Select a reusable bot profile to manage its config and account bindings."
+        emptyDescription="Select a reusable bot profile to manage its config and runtime bindings."
       >
         <AsyncBoundary state={detailState}>
           {(detail) => (
@@ -244,12 +244,12 @@ function BotProfileWorkspace(props: {
                   children: <BotProfileConfigForm detail={detail} onChanged={reload} />
                 },
                 {
-                  key: 'accounts',
-                  label: 'Account Bindings',
+                  key: 'sessions',
+                  label: 'Runtime Bindings',
                   children: (
-                    <BotProfileAccountsPanel
+                    <BotProfileSessionsPanel
                       detail={detail}
-                      onAttach={setAttachAccount}
+                      onAttach={setAttachSession}
                       onChanged={reload}
                     />
                   )
@@ -272,14 +272,14 @@ function BotProfileWorkspace(props: {
           )}
         </AsyncBoundary>
       </EntityWorkspace>
-      <AttachAccountToProfileDrawer
+      <AttachSessionToProfileDrawer
         profile={detailState.data ?? null}
-        account={attachAccount}
+        account={attachSession}
         profiles={props.profiles}
-        open={Boolean(attachAccount)}
-        onClose={() => setAttachAccount(null)}
+        open={Boolean(attachSession)}
+        onClose={() => setAttachSession(null)}
         onCreated={() => {
-          setAttachAccount(null);
+          setAttachSession(null);
           reload();
         }}
       />
@@ -288,19 +288,19 @@ function BotProfileWorkspace(props: {
 }
 
 function BotProfileOverview(props: { detail: BotProfileDetail }): ReactElement {
-  const { profile, attachedProfiles, availableAccounts } = props.detail;
+  const { profile, attachedProfiles, availableSessions } = props.detail;
   return (
     <Space direction="vertical" size="large" className="full-width">
       <Alert
         type="info"
         showIcon
-        message="Reusable profile config is shared by every attached account."
+        message="Reusable profile config is shared by every attached WhatsApp session."
       />
       <Descriptions bordered size="small" column={1}>
         <Descriptions.Item label="Profile">{profile.botProfileDisplayName ?? profile.botProfileId}</Descriptions.Item>
         <Descriptions.Item label="Profile ID">{profile.botProfileId}</Descriptions.Item>
-        <Descriptions.Item label="Attached accounts">{attachedProfiles.length}</Descriptions.Item>
-        <Descriptions.Item label="Available accounts">{availableAccounts.length}</Descriptions.Item>
+        <Descriptions.Item label="Attached sessions">{attachedProfiles.length}</Descriptions.Item>
+        <Descriptions.Item label="Available sessions">{availableSessions.length}</Descriptions.Item>
       </Descriptions>
     </Space>
   );
@@ -338,7 +338,7 @@ function BotProfileConfigForm(props: { detail: BotProfileDetail; onChanged: () =
       <Alert
         type="warning"
         showIcon
-        message="Changes apply to every account attached to this reusable profile."
+        message="Changes apply to every WhatsApp session attached to this reusable profile."
       />
       <Form.Item name="botProfileDisplayName" label="Reusable profile display name"><Input /></Form.Item>
       <SharedProfileSettingsFields />
@@ -347,20 +347,20 @@ function BotProfileConfigForm(props: { detail: BotProfileDetail; onChanged: () =
   );
 }
 
-function BotProfileAccountsPanel(props: {
+function BotProfileSessionsPanel(props: {
   detail: BotProfileDetail;
-  onAttach: (account: BotAccountSummary) => void;
+  onAttach: (session: WhatsAppSessionSummary) => void;
   onChanged: () => void;
 }): ReactElement {
   const { message, modal } = App.useApp();
   const detach = (profile: BotProfileState) => {
-    const accountName = profile.botAccountDisplayName ?? profile.botAccountId;
+    const sessionName = profile.whatsAppSessionDisplayName ?? profile.whatsAppSessionId;
     modal.confirm({
-      title: profile.bot.running ? 'Stop and detach account' : 'Detach account',
+      title: profile.bot.running ? 'Stop and detach session' : 'Detach session',
       content: profile.bot.running
-        ? `Detach ${accountName} from ${props.detail.profile.botProfileDisplayName ?? props.detail.profile.botProfileId}? This binding is running, so the console will stop it before deleting the binding.`
-        : `Detach ${accountName} from ${props.detail.profile.botProfileDisplayName ?? props.detail.profile.botProfileId}? This deletes only the account/profile binding.`,
-      okText: profile.bot.running ? 'Stop and detach' : 'Detach account',
+        ? `Detach ${sessionName} from ${props.detail.profile.botProfileDisplayName ?? props.detail.profile.botProfileId}? This runtime binding is running, so the console will stop it before deleting the binding.`
+        : `Detach ${sessionName} from ${props.detail.profile.botProfileDisplayName ?? props.detail.profile.botProfileId}? This deletes only the runtime binding.`,
+      okText: profile.bot.running ? 'Stop and detach' : 'Detach session',
       okType: 'danger',
       async onOk() {
         try {
@@ -368,7 +368,7 @@ function BotProfileAccountsPanel(props: {
             method: 'DELETE',
             bodyJson: { stopRunningRuntime: profile.bot.running }
           });
-          message.success('Account detached from profile.');
+          message.success('Session detached from profile.');
           props.onChanged();
         } catch (error) {
           message.error(errorMessage(error));
@@ -379,10 +379,10 @@ function BotProfileAccountsPanel(props: {
 
   return (
     <Space direction="vertical" size="large" className="full-width">
-      <Card title="Attached Accounts">
+      <Card title="Attached Sessions">
         <ResourceList
           rows={props.detail.attachedProfiles}
-          preferredColumns={['botAccountDisplayName', 'botAccountId', 'botAccountBoundWid', 'botBindingDisplayName', 'botBindingId', 'envFile', 'appPort']}
+          preferredColumns={['whatsAppSessionDisplayName', 'whatsAppSessionId', 'whatsAppSessionWid', 'whatsAppSessionState', 'runtimeBindingDisplayName', 'runtimeBindingId', 'envFile', 'appPort']}
           hiddenColumns={['logs', 'settings', 'whatsappSession', 'runtimeStatus', 'runtimeStatusError']}
           actions={(row) => {
             const profile = row as BotProfileState;
@@ -394,17 +394,17 @@ function BotProfileAccountsPanel(props: {
             );
           }}
         />
-        {!props.detail.attachedProfiles.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No accounts use this profile" /> : null}
+        {!props.detail.attachedProfiles.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No sessions use this profile" /> : null}
       </Card>
-      <Card title="Available Accounts">
+      <Card title="Available Sessions">
         <ResourceList
-          rows={props.detail.availableAccounts}
-          preferredColumns={['botAccountDisplayName', 'botAccountId', 'botAccountBoundWid', 'botAccountLastReadyAt']}
+          rows={props.detail.availableSessions}
+          preferredColumns={['whatsAppSessionDisplayName', 'whatsAppSessionId', 'whatsAppSessionWid', 'whatsAppSessionState', 'whatsAppSessionLastReadyAt']}
           actions={(row) => (
-            <Button size="small" type="primary" onClick={() => props.onAttach(row as BotAccountSummary)}>Attach</Button>
+            <Button size="small" type="primary" onClick={() => props.onAttach(row as WhatsAppSessionSummary)}>Attach</Button>
           )}
         />
-        {!props.detail.availableAccounts.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No unattached accounts" /> : null}
+        {!props.detail.availableSessions.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No unattached sessions" /> : null}
       </Card>
     </Space>
   );
@@ -416,7 +416,7 @@ function BotProfileDangerZone(props: {
 }): ReactElement {
   const { message, modal } = App.useApp();
   const deleteProfile = () => {
-    const bindingText = `${props.profile.bindingCount} account/profile binding${props.profile.bindingCount === 1 ? '' : 's'}`;
+    const bindingText = `${props.profile.bindingCount} runtime binding${props.profile.bindingCount === 1 ? '' : 's'}`;
     modal.confirm({
       title: 'Delete reusable bot profile',
       content: `Unbind and delete ${props.profile.botProfileDisplayName ?? props.profile.botProfileId}? This deletes the reusable profile and ${bindingText}. Stop any running bindings first.`,
@@ -435,14 +435,14 @@ function BotProfileDangerZone(props: {
   };
   return (
     <Space direction="vertical" size="large" className="full-width">
-      <Alert type="warning" showIcon message="Deleting a reusable profile removes the profile and its account/profile bindings." />
+      <Alert type="warning" showIcon message="Deleting a reusable profile removes the profile and its runtime bindings." />
       <Button danger icon={<Trash2 size={15} />} onClick={deleteProfile}>Unbind and delete profile</Button>
     </Space>
   );
 }
 
-function AccountWorkspace(props: {
-  account: BotAccountGroup | null;
+function SessionWorkspace(props: {
+  account: WhatsAppSessionGroup | null;
   allProfiles: BotProfileState[];
   profileTemplates: BotProfileTemplateSummary[];
   activeTab: string;
@@ -465,10 +465,10 @@ function AccountWorkspace(props: {
 
   useEffect(() => {
     setSelectedEnvFile('');
-  }, [account?.botAccountId]);
+  }, [account?.whatsAppSessionId]);
 
-  const linkState = useOptionalPageData<WhatsAppLinkSessionState>(
-    account ? `/api/v1/wa-accounts/${encodeURIComponent(account.botAccountId)}/link-session` : null,
+  const linkState = useOptionalPageData<WhatsAppSessionLinkState>(
+    account ? `/api/v1/whatsapp-sessions/${encodeURIComponent(account.whatsAppSessionId)}/link` : null,
     props.refreshKey,
     props.onAuthLost
   );
@@ -476,8 +476,8 @@ function AccountWorkspace(props: {
   if (!account) {
     return (
       <EntityWorkspace
-        title="Bot Account"
-        emptyDescription="Select or link a WhatsApp bot account to manage linking and profile bindings."
+        title="WhatsApp Session"
+        emptyDescription="Select or link a WhatsApp session to manage linking and runtime bindings."
       />
     );
   }
@@ -485,8 +485,8 @@ function AccountWorkspace(props: {
   return (
     <>
       <EntityWorkspace
-        title={account.botAccountDisplayName ?? account.botAccountId}
-        description={account.boundWid ?? 'Unbound'}
+        title={account.whatsAppSessionDisplayName ?? account.whatsAppSessionId}
+        description={account.wid ?? 'Unbound'}
       >
         <Tabs
           activeKey={props.activeTab}
@@ -498,11 +498,11 @@ function AccountWorkspace(props: {
               children: (
                 <Space direction="vertical" size="large" className="full-width">
                   <Descriptions bordered size="small" column={1}>
-                    <Descriptions.Item label="Account">{account.botAccountDisplayName ?? account.botAccountId}</Descriptions.Item>
-                    <Descriptions.Item label="Bot account ID">{account.botAccountId}</Descriptions.Item>
-                    <Descriptions.Item label="Bound WhatsApp WID">{account.boundWid ?? 'Unbound'}</Descriptions.Item>
-                    <Descriptions.Item label="Profile bindings">{account.profileCount}</Descriptions.Item>
-                    <Descriptions.Item label="Running bindings">{account.runningProfiles}</Descriptions.Item>
+                    <Descriptions.Item label="Session">{account.whatsAppSessionDisplayName ?? account.whatsAppSessionId}</Descriptions.Item>
+                    <Descriptions.Item label="WhatsApp session ID">{account.whatsAppSessionId}</Descriptions.Item>
+                    <Descriptions.Item label="WhatsApp WID">{account.wid ?? 'Unbound'}</Descriptions.Item>
+                    <Descriptions.Item label="Runtime bindings">{account.profileCount}</Descriptions.Item>
+                    <Descriptions.Item label="Running runtimes">{account.runningProfiles}</Descriptions.Item>
                     <Descriptions.Item label="Last ready">{account.lastReadyAt ?? 'Never'}</Descriptions.Item>
                   </Descriptions>
                   <SessionStatusPanel session={selectedProfile?.whatsappSession} />
@@ -513,7 +513,7 @@ function AccountWorkspace(props: {
               key: 'linking',
               label: 'WhatsApp Linking',
               children: (
-                <AccountLinkingPanel
+                <SessionLinkingPanel
                   account={account}
                   linkState={linkState}
                   onChanged={props.onChanged}
@@ -528,7 +528,7 @@ function AccountWorkspace(props: {
                   <Button icon={<Plus size={15} />} onClick={() => setCreateProfileOpen(true)}>Attach profile</Button>
                   <ResourceList
                     rows={account.profiles}
-                    preferredColumns={['botBindingDisplayName', 'botBindingId', 'botProfileDisplayName', 'botProfileId', 'envFile', 'appPort', 'appBaseUrl']}
+                    preferredColumns={['runtimeBindingDisplayName', 'runtimeBindingId', 'botProfileDisplayName', 'botProfileId', 'envFile', 'appPort', 'appBaseUrl']}
                     actions={(row) => (
                       <Space size={4}>
                         <Button size="small" onClick={() => setSelectedEnvFile(stringValue(asRecord(row).envFile))}>Select</Button>
@@ -591,9 +591,9 @@ function AccountWorkspace(props: {
   );
 }
 
-function AccountLinkingPanel(props: {
-  account: BotAccountGroup;
-  linkState: AsyncState<WhatsAppLinkSessionState>;
+function SessionLinkingPanel(props: {
+  account: WhatsAppSessionGroup;
+  linkState: AsyncState<WhatsAppSessionLinkState>;
   onChanged: () => void;
 }): ReactElement {
   const { message } = App.useApp();
@@ -613,7 +613,7 @@ function AccountLinkingPanel(props: {
 
   const startLinking = async () => {
     try {
-      await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}/link-session`, { method: 'POST' });
+      await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/link`, { method: 'POST' });
       message.success('WhatsApp linking started.');
       refresh();
     } catch (error) {
@@ -623,7 +623,7 @@ function AccountLinkingPanel(props: {
 
   const cancelLinking = async () => {
     try {
-      await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}/link-session`, { method: 'DELETE' });
+      await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/link`, { method: 'DELETE' });
       message.success('WhatsApp linking canceled.');
       refresh();
     } catch (error) {
@@ -633,7 +633,7 @@ function AccountLinkingPanel(props: {
 
   const requestPairingCode = async () => {
     try {
-      await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}/link-session/pairing-code`, {
+      await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/pairing-code`, {
         method: 'POST',
         bodyJson: { phoneNumber }
       });
@@ -647,15 +647,15 @@ function AccountLinkingPanel(props: {
   return (
     <AsyncBoundary state={props.linkState}>
       {(data) => {
-        const linked = Boolean(data.account.boundWid);
+        const linked = Boolean(data.session.wid);
         const stale = !linked && isStaleLinkSession(data.session);
         const canStart = !linked && !data.session?.active;
         const canCancel = !linked && data.session?.active;
         return (
           <Space direction="vertical" size="large" className="full-width">
             <Descriptions bordered size="small" column={1}>
-              <Descriptions.Item label="Account">{data.account.botAccountDisplayName ?? data.account.botAccountId}</Descriptions.Item>
-              <Descriptions.Item label="WhatsApp account">{linked ? data.account.boundWid : 'Not linked'}</Descriptions.Item>
+              <Descriptions.Item label="Session">{data.session.displayName ?? data.session.whatsAppSessionId}</Descriptions.Item>
+              <Descriptions.Item label="WhatsApp WID">{linked ? data.session.wid : 'Not linked'}</Descriptions.Item>
               <Descriptions.Item label="Link status"><StatusTag value={linkStatusLabel(data)} /></Descriptions.Item>
               <Descriptions.Item label="Last QR">{data.session?.lastQrAt ?? 'Unset'}</Descriptions.Item>
               <Descriptions.Item label="Pairing code expires">{data.session?.pairingCode?.expiresAt ?? 'Unset'}</Descriptions.Item>
@@ -678,7 +678,7 @@ function AccountLinkingPanel(props: {
               <Button icon={<RefreshCw size={15} />} onClick={refresh}>Refresh</Button>
             </Space>
             {linked ? (
-              <Alert type="success" showIcon message="This WhatsApp account is linked." description="Linking-session QR state is ignored while this account has a bound WhatsApp WID." />
+              <Alert type="success" showIcon message="This WhatsApp session is linked." description="Linking QR state is ignored while this session has a WhatsApp WID." />
             ) : null}
             {!linked ? (
               <Card title="QR Code" size="small">
@@ -717,12 +717,12 @@ function AccountLinkingPanel(props: {
   );
 }
 
-function LinkNewWhatsAppAccountDrawer(props: {
+function LinkNewWhatsAppSessionDrawer(props: {
   open: boolean;
   profiles: BotProfileState[];
   profileTemplates: BotProfileTemplateSummary[];
   onClose: () => void;
-  onCreated: (accountId: string) => void;
+  onCreated: (sessionId: string) => void;
 }): ReactElement {
   const { message } = App.useApp();
   const [form] = Form.useForm();
@@ -731,7 +731,7 @@ function LinkNewWhatsAppAccountDrawer(props: {
   const hasProfiles = props.profileTemplates.length > 0;
 
   return (
-    <Drawer title="Link New WhatsApp Account" open={props.open} onClose={props.onClose} width={640} destroyOnClose>
+    <Drawer title="Link New WhatsApp Session" open={props.open} onClose={props.onClose} width={640} destroyOnClose>
       <Form
         form={form}
         layout="vertical"
@@ -749,9 +749,9 @@ function LinkNewWhatsAppAccountDrawer(props: {
           }
         }}
         onFinish={async (values) => {
-          let linked: WhatsAppLinkSessionState | null = null;
+          let linked: WhatsAppSessionLinkState | null = null;
           try {
-            linked = await api<WhatsAppLinkSessionState>('/api/v1/wa-accounts/link-sessions', {
+            linked = await api<WhatsAppSessionLinkState>('/api/v1/whatsapp-sessions/link', {
               method: 'POST',
               bodyJson: { displayName: values.displayName }
             });
@@ -760,10 +760,10 @@ function LinkNewWhatsAppAccountDrawer(props: {
               await api('/api/v1/profiles', {
                 method: 'POST',
                 bodyJson: {
-                  botAccountId: linked.account.botAccountId,
+                  whatsAppSessionId: linked.session.whatsAppSessionId,
                   botProfileId: values.botProfileId,
-                  botBindingId: values.botBindingId || undefined,
-                  botBindingDisplayName: values.botBindingDisplayName || values.displayName,
+                  runtimeBindingId: values.runtimeBindingId || undefined,
+                  runtimeBindingDisplayName: values.runtimeBindingDisplayName || values.displayName,
                   appPort: values.appPort,
                   settings: {
                     ...values.settings,
@@ -777,18 +777,18 @@ function LinkNewWhatsAppAccountDrawer(props: {
             }
 
             message.success(values.botProfileId ? 'WhatsApp linking started and profile attached.' : 'WhatsApp linking started.');
-            props.onCreated(linked.account.botAccountId);
+            props.onCreated(linked.session.whatsAppSessionId);
           } catch (error) {
             if (linked) {
               message.error(`WhatsApp linking started, but profile attachment failed: ${errorMessage(error)}`);
-              props.onCreated(linked.account.botAccountId);
+              props.onCreated(linked.session.whatsAppSessionId);
               return;
             }
             message.error(errorMessage(error));
           }
         }}
       >
-        <Form.Item name="displayName" label="WhatsApp account name" rules={[{ required: true }]}><Input /></Form.Item>
+        <Form.Item name="displayName" label="WhatsApp session name" rules={[{ required: true }]}><Input /></Form.Item>
         <Form.Item name="botProfileId" label="Reusable bot profile">
           <Select
             allowClear
@@ -804,8 +804,8 @@ function LinkNewWhatsAppAccountDrawer(props: {
         </Form.Item>
         {selectedProfileId ? (
           <>
-            <Form.Item name="botBindingId" label="Binding ID"><Input /></Form.Item>
-            <Form.Item name="botBindingDisplayName" label="Binding display name"><Input /></Form.Item>
+            <Form.Item name="runtimeBindingId" label="Binding ID"><Input /></Form.Item>
+            <Form.Item name="runtimeBindingDisplayName" label="Binding display name"><Input /></Form.Item>
             <Form.Item name="appPort" label="App port" rules={[{ required: true }]}><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
             <Form.Item name={['settings', 'enableWhatsappRuntime']} label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
             <Form.Item name={['settings', 'startOnOperatorConsoleBoot']} label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
@@ -819,14 +819,14 @@ function LinkNewWhatsAppAccountDrawer(props: {
 
 function CreateProfileTemplateDrawer(props: {
   open: boolean;
-  accounts: BotAccountSummary[];
+  sessions: WhatsAppSessionSummary[];
   profiles: BotProfileState[];
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
   const { message } = App.useApp();
   const [form] = Form.useForm();
-  const selectedAccountIds = Form.useWatch('accountIds', form) as string[] | undefined;
+  const selectedSessionIds = Form.useWatch('sessionIds', form) as string[] | undefined;
   const nextPort = nextAvailablePort(props.profiles);
   return (
     <Drawer title="Create Reusable Bot Profile" open={props.open} onClose={props.onClose} width={720} destroyOnClose>
@@ -837,7 +837,7 @@ function CreateProfileTemplateDrawer(props: {
           botProfileId: '',
           botProfileDisplayName: '',
           settings: defaultSharedSettings(),
-          accountIds: [],
+          sessionIds: [],
           firstAppPort: nextPort
         }}
         onFinish={async (values) => {
@@ -850,16 +850,16 @@ function CreateProfileTemplateDrawer(props: {
                 settings: normalizedSharedSettings(values.settings)
               }
             });
-            const accountIds = Array.isArray(values.accountIds) ? values.accountIds as string[] : [];
-            const ports = nextAvailablePorts(props.profiles, accountIds.length, Number(values.firstAppPort ?? nextPort));
-            await Promise.all(accountIds.map((accountId, index) => {
-              const account = props.accounts.find((candidate) => candidate.botAccountId === accountId);
+            const sessionIds = Array.isArray(values.sessionIds) ? values.sessionIds as string[] : [];
+            const ports = nextAvailablePorts(props.profiles, sessionIds.length, Number(values.firstAppPort ?? nextPort));
+            await Promise.all(sessionIds.map((sessionId, index) => {
+              const session = props.sessions.find((candidate) => candidate.whatsAppSessionId === sessionId);
               return api('/api/v1/profiles', {
                 method: 'POST',
                 bodyJson: {
-                  botAccountId: accountId,
+                  whatsAppSessionId: sessionId,
                   botProfileId: values.botProfileId,
-                  botBindingDisplayName: account?.botAccountDisplayName ?? values.botProfileDisplayName ?? values.botProfileId,
+                  runtimeBindingDisplayName: session?.whatsAppSessionDisplayName ?? values.botProfileDisplayName ?? values.botProfileId,
                   appPort: ports[index] ?? nextPort,
                   settings: normalizedSharedSettings(values.settings)
                 }
@@ -875,20 +875,20 @@ function CreateProfileTemplateDrawer(props: {
         <Form.Item name="botProfileId" label="Reusable profile ID" rules={[{ required: true }]}><Input /></Form.Item>
         <Form.Item name="botProfileDisplayName" label="Reusable profile display name"><Input /></Form.Item>
         <SharedProfileSettingsFields />
-        <Form.Item name="accountIds" label="Attach existing accounts">
+        <Form.Item name="sessionIds" label="Attach existing sessions">
           <Select
             mode="multiple"
             allowClear
             showSearch
-            placeholder="Optionally attach accounts now"
-            options={props.accounts.map((account) => ({
-              value: account.botAccountId,
-              label: `${account.botAccountDisplayName ?? account.botAccountId}${account.botAccountBoundWid ? ` (${account.botAccountBoundWid})` : ''}`
+            placeholder="Optionally attach sessions now"
+            options={props.sessions.map((session) => ({
+              value: session.whatsAppSessionId,
+              label: `${session.whatsAppSessionDisplayName ?? session.whatsAppSessionId}${session.whatsAppSessionWid ? ` (${session.whatsAppSessionWid})` : ''}`
             }))}
             optionFilterProp="label"
           />
         </Form.Item>
-        {selectedAccountIds?.length ? (
+        {selectedSessionIds?.length ? (
           <Form.Item name="firstAppPort" label="First app port" rules={[{ required: true }]}>
             <InputNumber min={1} max={65535} className="full-width" />
           </Form.Item>
@@ -899,9 +899,9 @@ function CreateProfileTemplateDrawer(props: {
   );
 }
 
-function AttachAccountToProfileDrawer(props: {
+function AttachSessionToProfileDrawer(props: {
   profile: BotProfileDetail | null;
-  account: BotAccountSummary | null;
+  account: WhatsAppSessionSummary | null;
   profiles: BotProfileState[];
   open: boolean;
   onClose: () => void;
@@ -913,7 +913,7 @@ function AttachAccountToProfileDrawer(props: {
   const account = props.account;
   return (
     <Drawer
-      title="Attach Account"
+      title="Attach Session"
       open={props.open}
       onClose={props.onClose}
       width={640}
@@ -923,7 +923,7 @@ function AttachAccountToProfileDrawer(props: {
         <Form
           layout="vertical"
           initialValues={{
-            botBindingDisplayName: account.botAccountDisplayName ?? profile.profile.botProfileDisplayName ?? profile.profile.botProfileId,
+            runtimeBindingDisplayName: account.whatsAppSessionDisplayName ?? profile.profile.botProfileDisplayName ?? profile.profile.botProfileId,
             appPort: nextPort,
             settings: profile.config.settings
           }}
@@ -932,15 +932,15 @@ function AttachAccountToProfileDrawer(props: {
               await api('/api/v1/profiles', {
                 method: 'POST',
                 bodyJson: {
-                  botAccountId: account.botAccountId,
+                  whatsAppSessionId: account.whatsAppSessionId,
                   botProfileId: profile.profile.botProfileId,
-                  botBindingId: values.botBindingId || undefined,
-                  botBindingDisplayName: values.botBindingDisplayName || undefined,
+                  runtimeBindingId: values.runtimeBindingId || undefined,
+                  runtimeBindingDisplayName: values.runtimeBindingDisplayName || undefined,
                   appPort: values.appPort,
                   settings: normalizedSharedSettings(values.settings)
                 }
               });
-              message.success('Account attached to profile.');
+              message.success('Session attached to profile.');
               props.onCreated();
             } catch (error) {
               message.error(errorMessage(error));
@@ -949,22 +949,22 @@ function AttachAccountToProfileDrawer(props: {
         >
           <Descriptions bordered size="small" column={1}>
             <Descriptions.Item label="Reusable profile">{profile.profile.botProfileDisplayName ?? profile.profile.botProfileId}</Descriptions.Item>
-            <Descriptions.Item label="Account">{account.botAccountDisplayName ?? account.botAccountId}</Descriptions.Item>
-            <Descriptions.Item label="WhatsApp WID">{account.botAccountBoundWid ?? 'Unlinked'}</Descriptions.Item>
+            <Descriptions.Item label="Session">{account.whatsAppSessionDisplayName ?? account.whatsAppSessionId}</Descriptions.Item>
+            <Descriptions.Item label="WhatsApp WID">{account.whatsAppSessionWid ?? 'Unlinked'}</Descriptions.Item>
           </Descriptions>
-          <Form.Item name="botBindingId" label="Binding ID"><Input /></Form.Item>
-          <Form.Item name="botBindingDisplayName" label="Binding display name"><Input /></Form.Item>
+          <Form.Item name="runtimeBindingId" label="Binding ID"><Input /></Form.Item>
+          <Form.Item name="runtimeBindingDisplayName" label="Binding display name"><Input /></Form.Item>
           <Form.Item name="appPort" label="App port" rules={[{ required: true }]}><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
           <SharedProfileSettingsFields />
-          <Button type="primary" htmlType="submit">Attach account</Button>
+          <Button type="primary" htmlType="submit">Attach session</Button>
         </Form>
-      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No account selected" />}
+      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No session selected" />}
     </Drawer>
   );
 }
 
 function AttachProfileDrawer(props: {
-  account: BotAccountGroup;
+  account: WhatsAppSessionGroup;
   profiles: BotProfileState[];
   profileTemplates: BotProfileTemplateSummary[];
   open: boolean;
@@ -978,7 +978,7 @@ function AttachProfileDrawer(props: {
       <Form
         layout="vertical"
         initialValues={{
-          botAccountId: props.account.botAccountId,
+          whatsAppSessionId: props.account.whatsAppSessionId,
           botProfileId: props.profileTemplates[0]?.botProfileId,
           appPort: nextAvailablePort(props.profiles),
           settings: {
@@ -996,7 +996,7 @@ function AttachProfileDrawer(props: {
               method: 'POST',
               bodyJson: {
                 ...values,
-                botAccountId: props.account.botAccountId,
+                whatsAppSessionId: props.account.whatsAppSessionId,
                 settings: {
                   ...values.settings,
                   waLinkMethod: 'qr'
@@ -1011,13 +1011,13 @@ function AttachProfileDrawer(props: {
         }}
       >
         <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Bot account">{props.account.botAccountDisplayName ?? props.account.botAccountId}</Descriptions.Item>
+          <Descriptions.Item label="WhatsApp session">{props.account.whatsAppSessionDisplayName ?? props.account.whatsAppSessionId}</Descriptions.Item>
         </Descriptions>
         {!hasProfiles ? (
           <Alert
             type="info"
             showIcon
-            message="Create a reusable bot profile before attaching one to this account."
+            message="Create a reusable bot profile before attaching one to this session."
           />
         ) : null}
         <Form.Item name="botProfileId" label="Reusable bot profile" rules={[{ required: true }]}>
@@ -1032,8 +1032,8 @@ function AttachProfileDrawer(props: {
             optionFilterProp="label"
           />
         </Form.Item>
-        <Form.Item name="botBindingId" label="Binding ID"><Input /></Form.Item>
-        <Form.Item name="botBindingDisplayName" label="Binding display name"><Input /></Form.Item>
+        <Form.Item name="runtimeBindingId" label="Binding ID"><Input /></Form.Item>
+        <Form.Item name="runtimeBindingDisplayName" label="Binding display name"><Input /></Form.Item>
         <Form.Item name="appPort" label="App port" rules={[{ required: true }]}><InputNumber min={1} max={65535} className="full-width" /></Form.Item>
         <Form.Item name={['settings', 'enableWhatsappRuntime']} label="Enable WhatsApp runtime" valuePropName="checked"><Switch /></Form.Item>
         <Form.Item name={['settings', 'startOnOperatorConsoleBoot']} label="Start on console boot" valuePropName="checked"><Switch /></Form.Item>
@@ -1049,8 +1049,8 @@ function ProfileIdentityForm(props: { profile: BotProfileState; onChanged: () =>
     <Form
       layout="vertical"
       initialValues={{
-        botAccountDisplayName: props.profile.botAccountDisplayName ?? '',
-        botBindingDisplayName: props.profile.botBindingDisplayName ?? '',
+        whatsAppSessionDisplayName: props.profile.whatsAppSessionDisplayName ?? '',
+        runtimeBindingDisplayName: props.profile.runtimeBindingDisplayName ?? '',
         botProfileDisplayName: props.profile.botProfileDisplayName ?? ''
       }}
       onFinish={async (values) => {
@@ -1058,8 +1058,8 @@ function ProfileIdentityForm(props: { profile: BotProfileState; onChanged: () =>
           await api(`/api/v1/profiles/${encodeURIComponent(props.profile.envFile)}/names`, {
             method: 'PATCH',
             bodyJson: {
-              botAccountDisplayName: values.botAccountDisplayName || null,
-              botBindingDisplayName: values.botBindingDisplayName || null,
+              whatsAppSessionDisplayName: values.whatsAppSessionDisplayName || null,
+              runtimeBindingDisplayName: values.runtimeBindingDisplayName || null,
               botProfileDisplayName: values.botProfileDisplayName || null
             }
           });
@@ -1070,8 +1070,8 @@ function ProfileIdentityForm(props: { profile: BotProfileState; onChanged: () =>
         }
       }}
     >
-      <Form.Item name="botAccountDisplayName" label="Account display name"><Input /></Form.Item>
-      <Form.Item name="botBindingDisplayName" label="Binding display name"><Input /></Form.Item>
+      <Form.Item name="whatsAppSessionDisplayName" label="Session display name"><Input /></Form.Item>
+      <Form.Item name="runtimeBindingDisplayName" label="Binding display name"><Input /></Form.Item>
       <Form.Item name="botProfileDisplayName" label="Reusable profile display name"><Input /></Form.Item>
       <Button type="primary" htmlType="submit">Save names</Button>
     </Form>
@@ -1145,38 +1145,38 @@ function normalizedSharedSettings(settings: Partial<BotProfileState['settings']>
 }
 
 function DangerZone(props: {
-  account: BotAccountGroup;
+  account: WhatsAppSessionGroup;
   profile: BotProfileState | null;
-  linkState?: WhatsAppLinkSessionState | null;
+  linkState?: WhatsAppSessionLinkState | null;
   onChanged: () => void;
   onClose: () => void;
 }): ReactElement {
   const { message, modal } = App.useApp();
-  const linked = Boolean(props.account.boundWid);
-  const activeLinking = Boolean(props.linkState?.session?.active && props.linkState.session.status !== 'UNLINKING');
+  const linked = Boolean(props.account.wid);
+  const activeLinking = Boolean(props.linkState?.session?.active && props.linkState.session.state !== 'UNLINKING');
   const runtimeRunning = props.account.runningProfiles > 0;
   const selectedProfile = props.profile;
-  const forgetAccount = () => {
-    const accountName = props.account.botAccountDisplayName ?? props.account.botAccountId;
-    const bindingText = `${props.account.profileCount} account/profile binding${props.account.profileCount === 1 ? '' : 's'}`;
+  const forgetSession = () => {
+    const sessionName = props.account.whatsAppSessionDisplayName ?? props.account.whatsAppSessionId;
+    const bindingText = `${props.account.profileCount} runtime binding${props.account.profileCount === 1 ? '' : 's'}`;
     const linkEffect = linked
-      ? 'WhatsApp will be unlinked before the account is deleted.'
+      ? 'WhatsApp will be unlinked before the session is deleted.'
       : activeLinking
-        ? 'The active account linker will be stopped first; because no WhatsApp WID is bound, deletion then happens immediately.'
+        ? 'The active session linker will be stopped first; because no WhatsApp WID is bound, deletion then happens immediately.'
         : 'No WhatsApp WID is bound, so deletion happens immediately.';
     modal.confirm({
-      title: 'Forget bot account',
+      title: 'Forget WhatsApp session',
       content: runtimeRunning
-        ? `Forget ${accountName}? This deletes the bot account and ${bindingText}. It has ${props.account.runningProfiles} running bot binding${props.account.runningProfiles === 1 ? '' : 's'}; the console will stop them first. ${linkEffect}`
-        : `Forget ${accountName}? This deletes the bot account and ${bindingText}. ${linkEffect}`,
-      okText: 'Forget account',
+        ? `Forget ${sessionName}? This deletes the WhatsApp session and ${bindingText}. It has ${props.account.runningProfiles} running runtime binding${props.account.runningProfiles === 1 ? '' : 's'}; the console will stop them first. ${linkEffect}`
+        : `Forget ${sessionName}? This deletes the WhatsApp session and ${bindingText}. ${linkEffect}`,
+      okText: 'Forget session',
       okType: 'danger',
       async onOk() {
-        await api(`/api/v1/wa-accounts/${encodeURIComponent(props.account.botAccountId)}`, {
+        await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}`, {
           method: 'DELETE',
           bodyJson: { confirm: true, stopRunningRuntime: runtimeRunning }
         });
-        message.success(linked ? 'Account unlink and forget requested.' : 'Account forgotten.');
+        message.success(linked ? 'Session unlink and forget requested.' : 'Session forgotten.');
         props.onChanged();
         if (!linked) {
           props.onClose();
@@ -1187,31 +1187,31 @@ function DangerZone(props: {
 
   return (
     <Space direction="vertical" size="large" className="full-width">
-      <Alert type="warning" showIcon message="Dangerous account and profile operations" />
+      <Alert type="warning" showIcon message="Dangerous session and profile operations" />
       {linked ? (
         <Alert
           type="warning"
           showIcon
-          message="Forgetting this account will unlink WhatsApp first, then delete the bot account and its account/profile bindings."
+          message="Forgetting this session will unlink WhatsApp first, then delete the WhatsApp session and its runtime bindings."
         />
       ) : null}
       {!linked && activeLinking ? (
         <Alert
           type="warning"
           showIcon
-          message="Forgetting this account will stop the active linker, then delete the account because no WhatsApp WID is bound."
+          message="Forgetting this session will stop the active linker, then delete the session because no WhatsApp WID is bound."
         />
       ) : null}
       {runtimeRunning ? (
         <Alert
           type="warning"
           showIcon
-          message="Forgetting this account will stop running bot bindings first."
+          message="Forgetting this session will stop running runtime bindings first."
         />
       ) : null}
       <Space wrap>
-        <Button danger icon={<Trash2 size={15} />} onClick={forgetAccount}>
-          {runtimeRunning ? 'Stop runtime and forget account' : 'Forget account'}
+        <Button danger icon={<Trash2 size={15} />} onClick={forgetSession}>
+          {runtimeRunning ? 'Stop runtime and forget session' : 'Forget session'}
         </Button>
         {selectedProfile ? (
           <Button danger icon={<Trash2 size={15} />} onClick={async () => {
@@ -1235,16 +1235,14 @@ function SessionStatusPanel(props: { session: WhatsappSessionState | undefined }
   if (!session) return null;
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      {session.migrationRequired ? <Alert type="warning" showIcon message={session.message ?? 'WhatsApp session storage needs migration.'} /> : null}
       <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="Session owner">Bot account</Descriptions.Item>
         <Descriptions.Item label="Auth strategy">{session.authStrategy}</Descriptions.Item>
         <Descriptions.Item label="Auth client ID">{session.clientId}</Descriptions.Item>
         <Descriptions.Item label="Storage scope"><StatusTag value={session.storageScope} /></Descriptions.Item>
         <Descriptions.Item label="LocalAuth path">{session.localAuthPath ?? 'RemoteAuth'}</Descriptions.Item>
         <Descriptions.Item label="Recommended path">{session.recommendedLocalAuthPath ?? 'RemoteAuth'}</Descriptions.Item>
       </Descriptions>
-      {session.message && !session.migrationRequired ? <Typography.Text type="secondary">{session.message}</Typography.Text> : null}
+      {session.message ? <Typography.Text type="secondary">{session.message}</Typography.Text> : null}
     </Space>
   );
 }
@@ -1275,16 +1273,16 @@ function QrMatrixCanvas(props: { matrix: string[] }): ReactElement | null {
   return <canvas ref={canvasRef} className="qr-canvas" aria-label="WhatsApp QR code" />;
 }
 
-function botAccountGroups(profiles: BotProfileState[], accounts: BotAccountSummary[]): BotAccountGroup[] {
-  const groups = new Map<string, BotAccountGroup>();
-  for (const account of accounts) {
-    groups.set(account.botAccountId, {
-      id: account.botAccountId,
-      botAccountId: account.botAccountId,
-      botAccountDisplayName: account.botAccountDisplayName,
-      boundWid: account.botAccountBoundWid,
-      firstSeenAt: account.botAccountFirstSeenAt,
-      lastReadyAt: account.botAccountLastReadyAt,
+function whatsAppSessionGroups(profiles: BotProfileState[], sessions: WhatsAppSessionSummary[]): WhatsAppSessionGroup[] {
+  const groups = new Map<string, WhatsAppSessionGroup>();
+  for (const session of sessions) {
+    groups.set(session.whatsAppSessionId, {
+      id: session.whatsAppSessionId,
+      whatsAppSessionId: session.whatsAppSessionId,
+      whatsAppSessionDisplayName: session.whatsAppSessionDisplayName,
+      wid: session.whatsAppSessionWid,
+      state: session.whatsAppSessionState,
+      lastReadyAt: session.whatsAppSessionLastReadyAt,
       profileCount: 0,
       runningProfiles: 0,
       enabledProfiles: 0,
@@ -1292,23 +1290,23 @@ function botAccountGroups(profiles: BotProfileState[], accounts: BotAccountSumma
     });
   }
   for (const profile of profiles) {
-    const id = profile.botAccountId || profile.envFile;
+    const id = profile.whatsAppSessionId || profile.envFile;
     const group = groups.get(id) ?? {
       id,
-      botAccountId: id,
-      botAccountDisplayName: profile.botAccountDisplayName,
-      boundWid: profile.botAccountBoundWid,
-      firstSeenAt: profile.botAccountFirstSeenAt,
-      lastReadyAt: profile.botAccountLastReadyAt,
+      whatsAppSessionId: id,
+      whatsAppSessionDisplayName: profile.whatsAppSessionDisplayName,
+      wid: profile.whatsAppSessionWid,
+      state: profile.whatsAppSessionState,
+      lastReadyAt: profile.whatsAppSessionLastReadyAt,
       profileCount: 0,
       runningProfiles: 0,
       enabledProfiles: 0,
       profiles: []
     };
-    group.botAccountDisplayName = group.botAccountDisplayName ?? profile.botAccountDisplayName;
-    group.boundWid = group.boundWid ?? profile.botAccountBoundWid;
-    group.firstSeenAt = group.firstSeenAt ?? profile.botAccountFirstSeenAt;
-    group.lastReadyAt = latestTimestamp(group.lastReadyAt, profile.botAccountLastReadyAt);
+    group.whatsAppSessionDisplayName = group.whatsAppSessionDisplayName ?? profile.whatsAppSessionDisplayName;
+    group.wid = group.wid ?? profile.whatsAppSessionWid;
+    group.state = group.state ?? profile.whatsAppSessionState;
+    group.lastReadyAt = latestTimestamp(group.lastReadyAt, profile.whatsAppSessionLastReadyAt);
     group.profileCount += 1;
     group.runningProfiles += profile.bot.running ? 1 : 0;
     group.enabledProfiles += profile.settings.enableWhatsappRuntime ? 1 : 0;
@@ -1324,21 +1322,20 @@ function latestTimestamp(left: string | null, right: string | null): string | nu
   return right > left ? right : left;
 }
 
-function linkStatusLabel(data: WhatsAppLinkSessionState): string {
-  if (data.account.boundWid) {
-    return data.session?.active && data.session.status === 'UNLINKING' ? 'unlinking' : 'linked';
+function linkStatusLabel(data: WhatsAppSessionLinkState): string {
+  if (data.session.wid) {
+    return data.session.active && data.session.state === 'UNLINKING' ? 'unlinking' : 'linked';
   }
-  if (!data.session) return 'not linked';
-  if (data.session.status === 'UNLINKED') return 'not linked';
-  if (data.session.status === 'QR_WAITING') return 'waiting for scan';
-  if (data.session.status === 'PAIRING_CODE_WAITING') return 'waiting for pairing code';
-  if (isStaleLinkSession(data.session)) return `${data.session.status.toLowerCase()} stale`;
-  return data.session.status;
+  if (data.session.state === 'UNLINKED') return 'not linked';
+  if (data.session.state === 'QR_WAITING') return 'waiting for scan';
+  if (data.session.state === 'PAIRING_CODE_WAITING') return 'waiting for pairing code';
+  if (isStaleLinkSession(data.session)) return `${data.session.state.toLowerCase()} stale`;
+  return data.session.state;
 }
 
-function isStaleLinkSession(session: WhatsAppLinkSessionState['session']): boolean {
+function isStaleLinkSession(session: WhatsAppSessionLinkState['session']): boolean {
   if (!session || session.active) return false;
-  return ['STARTING', 'QR_WAITING', 'PAIRING_CODE_WAITING', 'UNLINKING', 'DISCONNECTED'].includes(session.status);
+  return ['STARTING', 'QR_WAITING', 'PAIRING_CODE_WAITING', 'UNLINKING', 'DISCONNECTED'].includes(session.state);
 }
 
 function nextAvailablePort(profiles: BotProfileState[]): number {

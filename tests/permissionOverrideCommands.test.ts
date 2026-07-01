@@ -400,7 +400,7 @@ describe('permission override mutation commands', () => {
   it('rejects deny overrides that target owner-critical permissions for a bound owner', async () => {
     const audit = { record: vi.fn(async () => undefined) };
     const db = permissionOverrideDb();
-    db.botAccount.findFirst.mockResolvedValueOnce({ id: 'bot-1', boundWid: 'owner@c.us' });
+    db.whatsAppSession.findFirst.mockResolvedValueOnce({ id: 'bot-1', wid: 'owner@c.us' });
     const manager = new PermissionManager(db as never, audit as AuditLogger);
 
     await expect(manager.setOverride({
@@ -617,7 +617,7 @@ function permissionOverrideDb() {
     roleAssignment: {
       findMany: vi.fn(async () => [])
     },
-    botAccount: {
+    whatsAppSession: {
       findFirst: vi.fn(async (): Promise<unknown> => null)
     },
     botProfile: {

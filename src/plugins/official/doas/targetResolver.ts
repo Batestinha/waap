@@ -1,6 +1,6 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../../platform/db/prisma';
-import { resolveBotBindingId, resolveBotProfileId } from '../../../platform/tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveBotProfileId } from '../../../platform/tenancy/botProfileTenant';
 import type { DoasExecutionTarget } from './actionPlanner';
 
 export type DoasFanoutMode = 'children' | 'all';
@@ -11,7 +11,7 @@ export interface ResolveDoasFanoutInput {
   includeParentByDefault: boolean;
   db?: PrismaClient | undefined;
   botProfileId?: string | undefined;
-  botBindingId?: string | undefined;
+  runtimeBindingId?: string | undefined;
 }
 
 interface DoasGroupRecord {
@@ -26,11 +26,11 @@ interface DoasGroupRecord {
 export async function resolveDoasFanoutTargets(input: ResolveDoasFanoutInput): Promise<DoasExecutionTarget[]> {
   const db = input.db ?? prisma;
   const botProfileId = input.botProfileId ?? resolveBotProfileId();
-  const botBindingId = resolveBotBindingId(input.botBindingId, botProfileId);
+  const runtimeBindingId = resolveRuntimeBindingId(input.runtimeBindingId, botProfileId);
   const root = await db.groupRegistry.findUnique({
     where: {
-      botBindingId_chatId: {
-        botBindingId,
+      runtimeBindingId_chatId: {
+        runtimeBindingId,
         chatId: input.rootGroupWid
       }
     },
@@ -54,7 +54,7 @@ export async function resolveDoasFanoutTargets(input: ResolveDoasFanoutInput): P
     : root.chatId;
   const children = await db.groupRegistry.findMany({
     where: {
-      botBindingId,
+      runtimeBindingId,
       enrollmentStatus: EnrollmentStatus.ENROLLED,
       communityMetadata: {
         is: {

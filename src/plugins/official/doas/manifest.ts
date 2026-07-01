@@ -93,7 +93,7 @@ export const doasManifest: PluginManifest = {
     limitations: [
       'Private chat targets must match an enrolled managed group or community by exact display name or chat ID.',
       'Community fan-out is disabled by default and requires the doas.community-fanout permission.',
-      'Destructive participant actions are explicitly refused when the target is the bot account.'
+      'Destructive participant actions are explicitly refused when the target is the WhatsApp session.'
     ],
     workflows: [
       {

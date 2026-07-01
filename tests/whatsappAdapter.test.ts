@@ -213,7 +213,7 @@ describe('WhatsappWebJsAdapter', () => {
     const adapter = new WhatsappWebJsAdapter({
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: authDir,
-      BOT_ACCOUNT_ID: 'retry-bot',
+      WHATSAPP_SESSION_ID: 'retry-bot',
       BOT_PROFILE_ID: 'retry-bot'
     } as AppConfig, { createClient });
 
@@ -225,7 +225,7 @@ describe('WhatsappWebJsAdapter', () => {
     expect(secondClient.initializeCalls).toBe(1);
   });
 
-  it('normalizes outgoing self messages as sent by the current bot account', async () => {
+  it('normalizes outgoing self messages as sent by the current WhatsApp session', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
     const onMessage = vi.fn();

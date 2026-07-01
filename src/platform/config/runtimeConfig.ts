@@ -47,11 +47,11 @@ export const appConfigSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
-  BOT_ACCOUNT_ID: z.string().optional().default(''),
-  BOT_BINDING_ID: z.string().optional().default(''),
+  WHATSAPP_SESSION_ID: z.string().optional().default(''),
+  RUNTIME_BINDING_ID: z.string().optional().default(''),
   BOT_PROFILE_ID: z.string().min(1).default('docker-local'),
   WA_AUTH_STRATEGY: z.enum(['local', 'remote']).default('local'),
-  WA_LOCAL_AUTH_PATH: z.string().min(1).default('/app/data/wwebjs_auth'),
+  WA_LOCAL_AUTH_PATH: z.string().optional().default(''),
   WA_LINK_METHOD: z.enum(['pairing_code', 'qr']).default('qr'),
   WA_PAIRING_PHONE_NUMBER: z.string().optional().default(''),
   WA_PAIRING_CODE_SHOW_NOTIFICATION: booleanValue(true),
@@ -59,7 +59,6 @@ export const appConfigSchema = z.object({
   WA_REMOTE_AUTH_STORE_MODULE: z.string().optional().default(''),
   WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: z.coerce.number().int().positive().default(300000),
   ENABLE_WHATSAPP_RUNTIME: booleanValue(false),
-  ALLOW_WA_REBIND_IN_DEV: booleanValue(false),
   PUPPETEER_EXECUTABLE_PATH: z.string().optional(),
   PUPPETEER_ARGS: optionalCommaSeparatedList,
   APP_HOST: z.string().min(1).default('0.0.0.0'),
@@ -86,17 +85,17 @@ export const appConfigSchema = z.object({
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });
 
-export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'BOT_ACCOUNT_ID' | 'BOT_BINDING_ID'> & {
-  BOT_ACCOUNT_ID: string;
-  BOT_BINDING_ID: string;
+export type AppConfig = Omit<z.infer<typeof appConfigSchema>, 'WHATSAPP_SESSION_ID' | 'RUNTIME_BINDING_ID'> & {
+  WHATSAPP_SESSION_ID: string;
+  RUNTIME_BINDING_ID: string;
 };
 
 export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'NODE_ENV',
   'DATABASE_URL',
   'REDIS_URL',
-  'BOT_ACCOUNT_ID',
-  'BOT_BINDING_ID',
+  'WHATSAPP_SESSION_ID',
+  'RUNTIME_BINDING_ID',
   'BOT_PROFILE_ID',
   'APP_HOST',
   'APP_PORT',
@@ -126,11 +125,26 @@ export function parseAppConfigEnv(env: NodeJS.ProcessEnv): AppConfig {
 
 export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   const parsed = appConfigSchema.parse(input);
+  const runtimeBindingId = parsed.RUNTIME_BINDING_ID || parsed.BOT_PROFILE_ID;
+  const whatsAppSessionId = parsed.WHATSAPP_SESSION_ID || runtimeBindingId;
   return {
     ...parsed,
-    BOT_ACCOUNT_ID: parsed.BOT_ACCOUNT_ID || parsed.BOT_BINDING_ID,
-    BOT_BINDING_ID: parsed.BOT_BINDING_ID || parsed.BOT_PROFILE_ID
+    WHATSAPP_SESSION_ID: whatsAppSessionId,
+    RUNTIME_BINDING_ID: runtimeBindingId,
+    WA_LOCAL_AUTH_PATH: parsed.WA_LOCAL_AUTH_PATH || whatsappSessionLocalAuthPath(whatsAppSessionId)
   };
+}
+
+function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {
+  return `/app/data/wwebjs_auth/sessions/${safeFileComponent(whatsAppSessionId)}`;
+}
+
+function safeFileComponent(value: unknown): string {
+  const safe = String(value || 'docker-local')
+    .trim()
+    .replace(/[^A-Za-z0-9_.-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return safe || 'docker-local';
 }
 
 function selectBootstrapEnv(env: NodeJS.ProcessEnv): Record<string, string> {

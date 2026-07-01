@@ -332,7 +332,7 @@ function outboxRecord(input: Partial<OutboxStatusRecord> = {}): OutboxStatusReco
 function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {
   return {
     id: 'outbox-row-1',
-    botBindingId: 'test-binding',
+    runtimeBindingId: 'test-binding',
     dedupeKey: 'dedupe-1',
     chatId: 'chat-1@g.us',
     payloadJson: { kind: 'text', text: 'hello there' },

@@ -11,8 +11,8 @@ const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
 });
 
-const accountIdParamsSchema = z.object({
-  accountId: z.string().min(1)
+const sessionIdParamsSchema = z.object({
+  sessionId: z.string().min(1)
 });
 
 const profileActionBodySchema = z.object({
@@ -20,8 +20,8 @@ const profileActionBodySchema = z.object({
 });
 
 const profileNamesBodySchema = z.object({
-  botAccountDisplayName: z.string().trim().nullable().optional(),
-  botBindingDisplayName: z.string().trim().nullable().optional(),
+  whatsAppSessionDisplayName: z.string().trim().nullable().optional(),
+  runtimeBindingDisplayName: z.string().trim().nullable().optional(),
   botProfileDisplayName: z.string().trim().nullable().optional()
 });
 
@@ -117,7 +117,7 @@ const PAGE_ROUTES: Record<string, string> = {
   'secret-resolution': '/runtime/secrets',
   'database-settings': '/runtime/database-settings',
   'platform-language': '/runtime/language',
-  'bot-accounts': '/whatsapp/accounts',
+  'whatsapp-sessions': '/whatsapp/sessions',
   'bot-profiles': '/bot/profiles',
   groups: '/whatsapp/groups',
   scopes: '/bot/scopes',
@@ -135,7 +135,7 @@ const PAGE_ROUTES: Record<string, string> = {
 const PAGE_REFRESH_INTERVALS_MS: Record<string, number> = {
   overview: 15000,
   database: 30000,
-  'bot-accounts': 5000,
+  'whatsapp-sessions': 5000,
   'bot-profiles': 5000,
   groups: 15000,
   scopes: 15000,
@@ -187,7 +187,7 @@ export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
     platformSettingsModule(),
     containerRuntimeModule(),
     runtimePolicyModule(),
-    botAccountsProfilesModule(),
+    whatsAppSessionsProfilesModule(),
     groupsModule(),
     scopesModule(),
     accessPermissionsModule(),
@@ -352,7 +352,7 @@ function containerRuntimeModule(): OperatorConsoleModule {
   };
 }
 
-function botAccountsProfilesModule(): OperatorConsoleModule {
+function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
   const actions = [
     ...operatorConsoleActionsForDomain('container-runtime').filter((action) =>
       action.id === 'compose.bot.start' ||
@@ -362,25 +362,25 @@ function botAccountsProfilesModule(): OperatorConsoleModule {
   ];
   return {
     manifest: {
-      id: 'bot-accounts-profiles',
-      title: 'Account/Profile Runtime Bindings',
-      description: 'Manage WhatsApp-owned bot accounts, bot-owned reusable profiles, and account/profile runtime bindings.',
+      id: 'whatsapp-sessions-profiles',
+      title: 'WhatsApp Session Runtime Bindings',
+      description: 'Manage WhatsApp sessions, reusable bot profiles, and runtime bindings.',
       navOrder: 35,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions,
       pages: [
         {
-          id: 'bot-accounts',
-          title: 'Bot Accounts',
-          navLabel: 'Bot Accounts',
-          description: 'Create and manage WhatsApp-owned bot accounts, account-owned sessions, linking state, and runtime bindings.',
-          path: pageRoute('bot-accounts'),
+          id: 'whatsapp-sessions',
+          title: 'WhatsApp Sessions',
+          navLabel: 'WhatsApp Sessions',
+          description: 'Create and manage WhatsApp sessions, linking state, and runtime bindings.',
+          path: pageRoute('whatsapp-sessions'),
           apiPath: '/api/v1/profiles',
-          renderer: 'botAccountsProfiles',
-          rendererOptions: { mode: 'accounts' },
+          renderer: 'whatsAppSessionsProfiles',
+          rendererOptions: { mode: 'sessions' },
           order: 35,
           navGroup: NAV_GROUPS.whatsapp,
-          ...(pageRefreshIntervalMs('bot-accounts') ? { refreshIntervalMs: pageRefreshIntervalMs('bot-accounts') } : {}),
+          ...(pageRefreshIntervalMs('whatsapp-sessions') ? { refreshIntervalMs: pageRefreshIntervalMs('whatsapp-sessions') } : {}),
           mutation: 'durable',
           permission: 'bot.runtime.manage'
         },
@@ -388,10 +388,10 @@ function botAccountsProfilesModule(): OperatorConsoleModule {
           id: 'bot-profiles',
           title: 'Bot Profiles',
           navLabel: 'Bot Profiles',
-          description: 'Create and manage reusable bot behavior/config profiles and profile bindings.',
+          description: 'Create and manage reusable bot behavior/config profiles and runtime bindings.',
           path: pageRoute('bot-profiles'),
           apiPath: '/api/v1/profiles',
-          renderer: 'botAccountsProfiles',
+          renderer: 'whatsAppSessionsProfiles',
           rendererOptions: { mode: 'profiles' },
           order: 45,
           navGroup: NAV_GROUPS.bot,
@@ -403,29 +403,29 @@ function botAccountsProfilesModule(): OperatorConsoleModule {
     },
     registerRoutes(server, deps) {
       server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
-      server.post('/api/v1/wa-accounts/link-sessions', async (request) => deps.whatsappLinks.linkNewAccount(request.body));
-      server.get('/api/v1/wa-accounts/:accountId/link-session', async (request) => {
-        const { accountId } = accountIdParamsSchema.parse(request.params);
-        return deps.whatsappLinks.linkSessionState(decodeURIComponent(accountId));
+      server.post('/api/v1/whatsapp-sessions/link', async (request) => deps.whatsappLinks.linkNewSession(request.body));
+      server.get('/api/v1/whatsapp-sessions/:sessionId/link', async (request) => {
+        const { sessionId } = sessionIdParamsSchema.parse(request.params);
+        return deps.whatsappLinks.sessionState(decodeURIComponent(sessionId));
       });
-      server.post('/api/v1/wa-accounts/:accountId/link-session', async (request) => {
-        const { accountId } = accountIdParamsSchema.parse(request.params);
-        return deps.whatsappLinks.startAccountLinkSession(decodeURIComponent(accountId));
+      server.post('/api/v1/whatsapp-sessions/:sessionId/link', async (request) => {
+        const { sessionId } = sessionIdParamsSchema.parse(request.params);
+        return deps.whatsappLinks.startSessionLink(decodeURIComponent(sessionId));
       });
-      server.post('/api/v1/wa-accounts/:accountId/link-session/pairing-code', async (request) => {
-        const { accountId } = accountIdParamsSchema.parse(request.params);
-        return deps.whatsappLinks.requestPairingCode(decodeURIComponent(accountId), request.body);
+      server.post('/api/v1/whatsapp-sessions/:sessionId/pairing-code', async (request) => {
+        const { sessionId } = sessionIdParamsSchema.parse(request.params);
+        return deps.whatsappLinks.requestPairingCode(decodeURIComponent(sessionId), request.body);
       });
-      server.delete('/api/v1/wa-accounts/:accountId/link-session', async (request) => {
-        const { accountId } = accountIdParamsSchema.parse(request.params);
-        return deps.whatsappLinks.stopLinkSession(decodeURIComponent(accountId));
+      server.delete('/api/v1/whatsapp-sessions/:sessionId/link', async (request) => {
+        const { sessionId } = sessionIdParamsSchema.parse(request.params);
+        return deps.whatsappLinks.stopLinkSession(decodeURIComponent(sessionId));
       });
-      server.delete('/api/v1/wa-accounts/:accountId', async (request) => {
-        const { accountId } = accountIdParamsSchema.parse(request.params);
-        return deps.whatsappLinks.forgetAccount(decodeURIComponent(accountId), request.body);
+      server.delete('/api/v1/whatsapp-sessions/:sessionId', async (request) => {
+        const { sessionId } = sessionIdParamsSchema.parse(request.params);
+        return deps.whatsappLinks.forgetSession(decodeURIComponent(sessionId), request.body);
       });
-      server.post('/api/v1/profiles/accounts', async (request) => {
-        await deps.profiles.createAccount(request.body);
+      server.post('/api/v1/whatsapp-sessions', async (request) => {
+        await deps.profiles.createSession(request.body);
         return deps.profiles.launcherState();
       });
       server.post('/api/v1/profiles/templates', async (request) => {
@@ -492,8 +492,8 @@ function botAccountsProfilesModule(): OperatorConsoleModule {
         const { envFile } = envFileParamsSchema.parse(request.params);
         return deps.profiles.runtimeBridgeStatus(decodeURIComponent(envFile));
       });
-      server.get('/api/v1/wa-accounts/connection', async () => deps.profiles.whatsappConnectionStatus());
-      server.get('/api/v1/profiles/:envFile/wa-account-connection', async (request) => {
+      server.get('/api/v1/whatsapp-sessions/connection', async () => deps.profiles.whatsappConnectionStatus());
+      server.get('/api/v1/profiles/:envFile/whatsapp-connection', async (request) => {
         const { envFile } = envFileParamsSchema.parse(request.params);
         return deps.profiles.whatsappConnectionStatus(decodeURIComponent(envFile));
       });
@@ -678,21 +678,21 @@ function overviewModule(): OperatorConsoleModule {
           deps.operations.overview(),
           deps.profiles.launcherState()
         ]);
-        const runningBotAccountIds = new Set(
+        const runningWhatsAppSessionIds = new Set(
           state.profiles
             .filter((profile) => profile.bot.running)
-            .map((profile) => profile.botAccountId)
+            .map((profile) => profile.whatsAppSessionId)
         );
         return {
           ...overview,
           bots: {
-            total: state.accounts.length,
-            running: runningBotAccountIds.size,
-            linked: state.accounts.filter((account) => account.botAccountBoundWid).length,
+            total: state.sessions.length,
+            running: runningWhatsAppSessionIds.size,
+            linked: state.sessions.filter((session) => session.whatsAppSessionWid).length,
             whatsappRuntimeEnabled: new Set(
               state.profiles
                 .filter((profile) => profile.settings.enableWhatsappRuntime)
-                .map((profile) => profile.botAccountId)
+                .map((profile) => profile.whatsAppSessionId)
             ).size
           },
           profiles: {
@@ -702,13 +702,13 @@ function overviewModule(): OperatorConsoleModule {
           },
           metrics: operatorOverviewMetrics({
             bots: {
-              total: state.accounts.length,
-              running: runningBotAccountIds.size,
-              linked: state.accounts.filter((account) => account.botAccountBoundWid).length,
+              total: state.sessions.length,
+              running: runningWhatsAppSessionIds.size,
+              linked: state.sessions.filter((session) => session.whatsAppSessionWid).length,
               whatsappRuntimeEnabled: new Set(
                 state.profiles
                   .filter((profile) => profile.settings.enableWhatsappRuntime)
-                  .map((profile) => profile.botAccountId)
+                  .map((profile) => profile.whatsAppSessionId)
               ).size
             },
             profiles: {
@@ -768,7 +768,7 @@ function groupsModule(): OperatorConsoleModule {
       server.delete('/api/v1/groups/:chatId/scopes/:scopeId', async (request) =>
         deps.operations.detachGroupScope({
           ...(request.params as { chatId: string; scopeId: string }),
-          ...(request.query as { botBindingId?: string | undefined; envFile?: string | undefined })
+          ...(request.query as { runtimeBindingId?: string | undefined; envFile?: string | undefined })
         })
       );
       server.patch('/api/v1/groups/:chatId/settings', async (request) =>
@@ -990,7 +990,7 @@ function operatorOverviewMetrics(input: {
       id: 'bots-running',
       label: 'Bots Running',
       value: input.bots.running,
-      detail: `${input.bots.total} bot accounts, ${input.profiles.total} profile bindings`
+      detail: `${input.bots.total} WhatsApp sessions, ${input.profiles.total} profile bindings`
     },
     {
       id: 'groups',

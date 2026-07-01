@@ -151,7 +151,7 @@ Commands:
 - `/doas info-unlock`
 - `/doas revoke-invite`
 
-Notes: NL assistant tools can list participants, preview exact participant targets with admin/member filters, exclude the bot/requester/protected owners/super-admins, and execute exact approved targets through the same plugin-action executor used by commands. Elevated assistant DoAS tools require explicit confirmation. Destructive participant actions against the bot account, including reject, demote, and remove, are refused before any plugin action is emitted.
+Notes: NL assistant tools can list participants, preview exact participant targets with admin/member filters, exclude the bot/requester/protected owners/super-admins, and execute exact approved targets through the same plugin-action executor used by commands. Elevated assistant DoAS tools require explicit confirmation. Destructive participant actions against the WhatsApp session, including reject, demote, and remove, are refused before any plugin action is emitted.
 
 ## `official.piwigo-gallery`
 

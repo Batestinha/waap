@@ -54,7 +54,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'help.description.accessRefresh': 'Refresh known group-member and group-admin state.',
   'help.description.accessRefreshContacts': 'Check the live bot contact list size.',
   'help.description.groupList': 'List known groups by status or scope.',
-  'help.description.groupDiscover': 'Discover groups visible to the bot account.',
+  'help.description.groupDiscover': 'Discover groups visible to the WhatsApp session.',
   'help.description.groupAdd': 'Enroll the current or given group as managed.',
   'help.description.groupNewScope': 'Create a logical permission scope.',
   'help.description.groupAttach': 'Attach a group to a scope.',

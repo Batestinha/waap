@@ -54,6 +54,6 @@ Target: restore first-class operator workflows inside the current Ant/Refine cli
 2. Access and permissions workflows. `restored`
 3. Groups and scopes workflows. `restored`
 4. Plugin management depth. `restored`
-5. WA account/profile controls. `restored`
+5. WhatsApp session/profile controls. `restored`
 6. Remote access and language workflows. `restored`
 7. Chat archive polish and official events editor. `restored`

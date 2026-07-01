@@ -295,29 +295,33 @@ export class ControlCatalogService {
   }
 
   private async patchBotProfileConfig(key: string, value: unknown): Promise<void> {
-    await this.db.botAccount.upsert({
-      where: { id: this.appConfig.BOT_ACCOUNT_ID },
-      create: { id: this.appConfig.BOT_ACCOUNT_ID },
-      update: {}
+    await this.db.whatsAppSession.upsert({
+      where: { id: this.appConfig.WHATSAPP_SESSION_ID },
+      create: {
+        id: this.appConfig.WHATSAPP_SESSION_ID,
+        localAuthPath: this.appConfig.WA_LOCAL_AUTH_PATH
+      },
+      update: {
+        localAuthPath: this.appConfig.WA_LOCAL_AUTH_PATH
+      }
     });
     await this.db.botProfile.upsert({
       where: { id: this.appConfig.BOT_PROFILE_ID },
       create: { id: this.appConfig.BOT_PROFILE_ID },
       update: {}
     });
-    await this.db.botAccountProfileBinding.upsert({
-      where: { id: this.appConfig.BOT_BINDING_ID },
+    await this.db.runtimeBinding.upsert({
+      where: { id: this.appConfig.RUNTIME_BINDING_ID },
       create: {
-        id: this.appConfig.BOT_BINDING_ID,
-        botAccountId: this.appConfig.BOT_ACCOUNT_ID,
+        id: this.appConfig.RUNTIME_BINDING_ID,
+        whatsAppSessionId: this.appConfig.WHATSAPP_SESSION_ID,
         botProfileId: this.appConfig.BOT_PROFILE_ID,
         envFile: selectedBotEnvFile(process.env),
         appPort: this.appConfig.APP_PORT,
-        appBaseUrl: this.appConfig.APP_BASE_URL,
-        localAuthPath: this.appConfig.WA_LOCAL_AUTH_PATH
+        appBaseUrl: this.appConfig.APP_BASE_URL
       },
       update: {
-        botAccountId: this.appConfig.BOT_ACCOUNT_ID,
+        whatsAppSessionId: this.appConfig.WHATSAPP_SESSION_ID,
         botProfileId: this.appConfig.BOT_PROFILE_ID
       }
     });

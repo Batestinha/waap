@@ -70,7 +70,7 @@ function accessDbHarness(input: {
     waIdentityAlias: {
       findUnique: vi.fn(async () => null)
     },
-    botAccount: {
+    whatsAppSession: {
       findFirst: vi.fn(async () => null)
     },
     roleAssignment: {

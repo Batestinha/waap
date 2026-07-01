@@ -320,7 +320,7 @@ const actionSchemas = {
 };
 
 const groupTreeInputSchema = z.object({
-  botBindingId: z.string().trim().min(1).optional(),
+  runtimeBindingId: z.string().trim().min(1).optional(),
   envFile: z.string().trim().min(1).optional(),
   filter: z.string().trim().min(1).optional()
 }).strict();
@@ -331,7 +331,7 @@ const groupRuntimeInputSchema = z.object({
 
 const groupManagementTargetSchema = z.object({
   chatId: groupChatIdSchema,
-  botBindingId: z.string().trim().min(1).optional(),
+  runtimeBindingId: z.string().trim().min(1).optional(),
   envFile: z.string().trim().min(1).optional()
 }).strict();
 
@@ -382,20 +382,20 @@ const communityDeleteInputSchema = groupRuntimeInputSchema.extend({
 type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate>;
 
 interface GroupBindingOption {
-  botBindingId: string;
-  botAccountId: string;
+  runtimeBindingId: string;
+  whatsAppSessionId: string;
   botProfileId: string;
   envFile?: string | undefined;
   label: string;
-  botAccountDisplayName?: string | null | undefined;
+  whatsAppSessionDisplayName?: string | null | undefined;
   botProfileDisplayName?: string | null | undefined;
-  botBindingDisplayName?: string | null | undefined;
+  runtimeBindingDisplayName?: string | null | undefined;
 }
 
 interface RuntimeBridgeActionTarget {
   envFile?: string | undefined;
-  botAccountId: string;
-  botBindingId: string;
+  whatsAppSessionId: string;
+  runtimeBindingId: string;
   botProfileId: string;
   appBaseUrl: string;
   token: string;
@@ -428,24 +428,24 @@ export class OperatorConsoleOperationsService {
     private readonly repoRoot: string = process.cwd(),
     private readonly deps: OperatorConsoleOperationsServiceDeps = {}
   ) {
-    this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+    this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
     this.scopes = new ScopeManager(db, config.BOT_PROFILE_ID);
-    this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+    this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
     this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({
       db,
       botProfileId: config.BOT_PROFILE_ID
     }));
-    this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
-    this.accountManager = new AccountManager(db, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+    this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+    this.accountManager = new AccountManager(db, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
     this.audit = new AuditService(db);
-    this.ops = new OpsService(db, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+    this.ops = new OpsService(db, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
     this.pluginStore = new PluginStoreService(db, config);
     this.settings = new BotSettingsService(db);
     this.chatArchive = new ChatArchiveService(db, config.BOT_PROFILE_ID, {
       mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
-      botBindingId: config.BOT_BINDING_ID
+      runtimeBindingId: config.RUNTIME_BINDING_ID
     });
-    this.chatArchiveAccess = new ChatArchiveAccessService(db, config.BOT_PROFILE_ID, config.BOT_BINDING_ID);
+    this.chatArchiveAccess = new ChatArchiveAccessService(db, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
     this.chatArchiveExporter = new ChatArchiveExportService(this.chatArchive, this.chatArchiveAccess);
     this.runtimeConfig = new RuntimeConfigService(db, config.BOT_PROFILE_ID);
   }
@@ -1157,7 +1157,7 @@ export class OperatorConsoleOperationsService {
       case 'outbox.show':
         return this.ops.getOutbox(actionSchemas.outboxShow.parse(body).id);
       case 'outbox.retry':
-        return new OutboxService(this.db, new PrismaAuditLogger(this.db), this.config.BOT_BINDING_ID).retryOutboxMessage({
+        return new OutboxService(this.db, new PrismaAuditLogger(this.db), this.config.RUNTIME_BINDING_ID).retryOutboxMessage({
           id: actionSchemas.outboxShow.parse(body).id,
           actorWid: OPERATOR_CONSOLE_ACTOR_WID
         });
@@ -1319,8 +1319,8 @@ export class OperatorConsoleOperationsService {
 
   private runtimeBridgeActionTarget(envFile?: string | undefined): RuntimeBridgeActionTarget {
     return this.deps.runtimeBridgeTarget?.(envFile) ?? {
-      botAccountId: this.config.BOT_ACCOUNT_ID,
-      botBindingId: this.config.BOT_BINDING_ID,
+      whatsAppSessionId: this.config.WHATSAPP_SESSION_ID,
+      runtimeBindingId: this.config.RUNTIME_BINDING_ID,
       botProfileId: this.config.BOT_PROFILE_ID,
       appBaseUrl: this.config.APP_BASE_URL,
       token: this.config.BOT_INTERNAL_ADMIN_TOKEN ?? ''
@@ -1328,41 +1328,41 @@ export class OperatorConsoleOperationsService {
   }
 
   private groupManagerForBinding(binding: GroupBindingOption): GroupManager {
-    return new GroupManager(this.db, new PrismaAuditLogger(this.db), binding.botProfileId, binding.botBindingId);
+    return new GroupManager(this.db, new PrismaAuditLogger(this.db), binding.botProfileId, binding.runtimeBindingId);
   }
 
   private async groupManagerForManagementTarget(input: {
-    botBindingId?: string | undefined;
+    runtimeBindingId?: string | undefined;
     envFile?: string | undefined;
   }): Promise<GroupManager> {
     return this.groupManagerForBinding(await this.resolveGroupBinding(input));
   }
 
   private async groupBindingOptions(): Promise<GroupBindingOption[]> {
-    const bindings = await this.db.botAccountProfileBinding.findMany({
+    const bindings = await this.db.runtimeBinding.findMany({
       include: {
-        botAccount: { select: { id: true, displayName: true, boundWid: true } },
+        whatsAppSession: { select: { id: true, displayName: true, wid: true } },
         botProfile: { select: { id: true, displayName: true } }
       },
       orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }]
     });
     const rows = bindings.map((binding) => {
-      const accountName = binding.botAccount.displayName?.trim() || binding.botAccount.id;
+      const sessionName = binding.whatsAppSession.displayName?.trim() || binding.whatsAppSession.id;
       const profileName = binding.botProfile.displayName?.trim() || binding.botProfile.id;
       const label = binding.displayName?.trim()
-        || `${accountName} / ${profileName}`;
+        || `${sessionName} / ${profileName}`;
       return {
-        botBindingId: binding.id,
-        botAccountId: binding.botAccountId,
+        runtimeBindingId: binding.id,
+        whatsAppSessionId: binding.whatsAppSessionId,
         botProfileId: binding.botProfileId,
         ...(binding.envFile ? { envFile: binding.envFile } : {}),
         label,
-        botAccountDisplayName: binding.botAccount.displayName,
+        whatsAppSessionDisplayName: binding.whatsAppSession.displayName,
         botProfileDisplayName: binding.botProfile.displayName,
-        botBindingDisplayName: binding.displayName
+        runtimeBindingDisplayName: binding.displayName
       };
     });
-    if (rows.some((row) => row.botBindingId === this.config.BOT_BINDING_ID)) {
+    if (rows.some((row) => row.runtimeBindingId === this.config.RUNTIME_BINDING_ID)) {
       return rows;
     }
     return [this.defaultGroupBindingOption(), ...rows];
@@ -1370,31 +1370,31 @@ export class OperatorConsoleOperationsService {
 
   private defaultGroupBindingOption(): GroupBindingOption {
     return {
-      botBindingId: this.config.BOT_BINDING_ID,
-      botAccountId: this.config.BOT_ACCOUNT_ID,
+      runtimeBindingId: this.config.RUNTIME_BINDING_ID,
+      whatsAppSessionId: this.config.WHATSAPP_SESSION_ID,
       botProfileId: this.config.BOT_PROFILE_ID,
-      label: `${this.config.BOT_ACCOUNT_ID} / ${this.config.BOT_PROFILE_ID}`
+      label: `${this.config.WHATSAPP_SESSION_ID} / ${this.config.BOT_PROFILE_ID}`
     };
   }
 
   private async resolveGroupBinding(input: {
-    botBindingId?: string | undefined;
+    runtimeBindingId?: string | undefined;
     envFile?: string | undefined;
   }, existingBindings?: GroupBindingOption[] | undefined): Promise<GroupBindingOption> {
     const bindings = existingBindings ?? await this.groupBindingOptions();
     const matched = input.envFile
       ? bindings.find((binding) => binding.envFile === input.envFile)
-      : input.botBindingId
-        ? bindings.find((binding) => binding.botBindingId === input.botBindingId)
-        : bindings.find((binding) => binding.botBindingId === this.config.BOT_BINDING_ID) ?? bindings[0];
+      : input.runtimeBindingId
+        ? bindings.find((binding) => binding.runtimeBindingId === input.runtimeBindingId)
+        : bindings.find((binding) => binding.runtimeBindingId === this.config.RUNTIME_BINDING_ID) ?? bindings[0];
     if (!matched) {
-      throw httpError(404, 'No bot account/profile bindings are available.');
+      throw httpError(404, 'No WhatsApp session/profile bindings are available.');
     }
     if (input.envFile && matched.envFile !== input.envFile) {
       throw httpError(404, `Unknown bot profile env file: ${input.envFile}`);
     }
-    if (input.botBindingId && matched.botBindingId !== input.botBindingId) {
-      throw httpError(404, `Unknown bot binding: ${input.botBindingId}`);
+    if (input.runtimeBindingId && matched.runtimeBindingId !== input.runtimeBindingId) {
+      throw httpError(404, `Unknown runtime binding: ${input.runtimeBindingId}`);
     }
     return matched;
   }
@@ -1454,20 +1454,20 @@ export class OperatorConsoleOperationsService {
         `Bot runtime bridge is not reachable at ${target.appBaseUrl}: ${detail}. Start or restart the selected bot profile and try again.`
       );
     }
-    const payload = await response.json().catch(() => null) as { botAccountId?: unknown; botBindingId?: unknown; botProfileId?: unknown; error?: string } | null;
+    const payload = await response.json().catch(() => null) as { whatsAppSessionId?: unknown; runtimeBindingId?: unknown; botProfileId?: unknown; error?: string } | null;
     if (!response.ok) {
       throw httpError(response.status, payload?.error ?? `Bot runtime bridge status returned HTTP ${response.status}.`);
     }
-    if (payload?.botAccountId !== target.botAccountId) {
+    if (payload?.whatsAppSessionId !== target.whatsAppSessionId) {
       throw httpError(
         409,
-        `Bot runtime bridge account mismatch: expected ${target.botAccountId}, got ${String(payload?.botAccountId ?? 'unknown')}.`
+        `Bot runtime bridge account mismatch: expected ${target.whatsAppSessionId}, got ${String(payload?.whatsAppSessionId ?? 'unknown')}.`
       );
     }
-    if (payload?.botBindingId !== target.botBindingId) {
+    if (payload?.runtimeBindingId !== target.runtimeBindingId) {
       throw httpError(
         409,
-        `Bot runtime bridge binding mismatch: expected ${target.botBindingId}, got ${String(payload?.botBindingId ?? 'unknown')}.`
+        `Bot runtime bridge binding mismatch: expected ${target.runtimeBindingId}, got ${String(payload?.runtimeBindingId ?? 'unknown')}.`
       );
     }
     if (payload?.botProfileId !== target.botProfileId) {
@@ -1833,30 +1833,30 @@ export class OperatorConsoleOperationsService {
   }
 
   commandInventory(): OperatorConsoleCommandSummary[] {
-    const router = new CommandRouter(new CommandGuard(this.db, this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID));
+    const router = new CommandRouter(new CommandGuard(this.db, this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID));
     const i18n = new I18nService({ db: this.db, botProfileId: this.config.BOT_PROFILE_ID });
     const ownerManager = new OwnerManager(this.config, this.db, new PrismaAuditLogger(this.db), i18n);
-    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID);
+    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID);
     const pluginManager = new PluginManager(
       this.db,
       BUNDLED_PLUGINS.map((plugin) => plugin.manifest),
       new PrismaAuditLogger(this.db),
-      { ...pluginManagerOptionsFromConfig(this.config), botBindingId: this.config.BOT_BINDING_ID }
+      { ...pluginManagerOptionsFromConfig(this.config), runtimeBindingId: this.config.RUNTIME_BINDING_ID }
     );
-    const flowEngine = new FlowEngine({} as TransportAdapter, this.db, undefined, undefined, this.config.BOT_BINDING_ID);
+    const flowEngine = new FlowEngine({} as TransportAdapter, this.db, undefined, undefined, this.config.RUNTIME_BINDING_ID);
 
-    registerHelpCommand(router, { db: this.db, botProfileId: this.config.BOT_PROFILE_ID, botBindingId: this.config.BOT_BINDING_ID });
+    registerHelpCommand(router, { db: this.db, botProfileId: this.config.BOT_PROFILE_ID, runtimeBindingId: this.config.RUNTIME_BINDING_ID });
     registerOwnerCommands(router, ownerManager, flowEngine, async () => false);
-    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID));
-    registerAccountCommands(router, new AccountManager(this.db, this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID));
+    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID));
+    registerAccountCommands(router, new AccountManager(this.db, this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID));
     registerPermissionCommands(router, permissionManager);
-    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID));
+    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID));
     registerScopeCommands(router, new ScopeManager(this.db, this.config.BOT_PROFILE_ID));
     registerAuditCommands(router, new AuditService(this.db));
     registerOpsCommands(
       router,
-      new OpsService(this.db, this.config.BOT_PROFILE_ID, this.config.BOT_BINDING_ID),
-      new OutboxService(this.db, new PrismaAuditLogger(this.db), this.config.BOT_BINDING_ID)
+      new OpsService(this.db, this.config.BOT_PROFILE_ID, this.config.RUNTIME_BINDING_ID),
+      new OutboxService(this.db, new PrismaAuditLogger(this.db), this.config.RUNTIME_BINDING_ID)
     );
     registerChatArchiveCommands(router, {
       archive: this.chatArchive,

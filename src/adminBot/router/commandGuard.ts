@@ -9,7 +9,7 @@ import { ActionRateLimiter } from '../../platform/security/actionRateLimiter';
 import type { GroupCapabilities } from '../../platform/transport/transportTypes';
 import { PluginScopeResolver, type ResolvedPluginScope } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { resolveCommandTargets, type ResolvedCommandTarget, type ResolvedCommandTargets } from './commandTargets';
-import { resolveBotBindingId, resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
+import { resolveRuntimeBindingId, resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
 
 export interface GuardDecision {
   allowed: boolean;
@@ -72,12 +72,12 @@ export class CommandGuard {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly botBindingId: string = resolveBotBindingId(undefined, botProfileId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
   ) {
-    this.policy = new PolicyEngine(db, botProfileId, this.botBindingId);
-    this.access = new IdentityAccessService(db, botProfileId, this.botBindingId);
-    this.rateLimiter = new ActionRateLimiter(db, 60_000, this.botBindingId);
-    this.scopeResolver = new PluginScopeResolver(db, botProfileId, this.botBindingId);
+    this.policy = new PolicyEngine(db, botProfileId, this.runtimeBindingId);
+    this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
+    this.rateLimiter = new ActionRateLimiter(db, 60_000, this.runtimeBindingId);
+    this.scopeResolver = new PluginScopeResolver(db, botProfileId, this.runtimeBindingId);
   }
 
   async authorize(context: CommandContext, metadata: ResolvedCommandMetadata): Promise<GuardDecision> {
@@ -308,8 +308,8 @@ export class CommandGuard {
           identity?.wid,
           ...(identity?.aliases.map((alias) => alias.wid) ?? [])
         ].filter((wid): wid is string => Boolean(wid)));
-        return Boolean(await this.db.botAccount.findFirst({
-          where: { bindings: { some: { id: this.botBindingId } }, boundWid: { in: candidateWids } }
+        return Boolean(await this.db.whatsAppSession.findFirst({
+          where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: candidateWids } }
         }));
       }
       case 'active_subowner': {
@@ -463,7 +463,7 @@ export class CommandGuard {
   ): Promise<ConcretePrivateManagedTarget[]> {
     const accessRecords = await this.db.identityAccessRecord.findMany({
       where: {
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         identityId,
         active: true,
         sourceKind: {
@@ -474,7 +474,7 @@ export class CommandGuard {
         },
         group: {
           is: {
-            botBindingId: this.botBindingId,
+            runtimeBindingId: this.runtimeBindingId,
             enrollmentStatus: EnrollmentStatus.ENROLLED
           }
         }
@@ -574,7 +574,7 @@ export class CommandGuard {
     }
     const groups = await this.db.groupRegistry.findMany({
       where: {
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         chatId: { in: parentChatIds }
       },
       include: {

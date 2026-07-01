@@ -44,7 +44,7 @@ type ChildMessage = {
 
 let transport: TransportAdapter | null = null;
 let stopping = false;
-const mode = process.env.ACCOUNT_LINKER_MODE === 'unlink' ? 'unlink' : 'link';
+const mode = process.env.SESSION_LINKER_MODE === 'unlink' ? 'unlink' : 'link';
 
 async function main(): Promise<void> {
   const loaded = loadRuntimeEnv(process.env);

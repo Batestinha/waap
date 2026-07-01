@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import { resolveBotBindingId } from '../tenancy/botProfileTenant';
+import { resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
 
 export interface RateLimitDecision {
   allowed: boolean;
@@ -11,7 +11,7 @@ export class ActionRateLimiter {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly windowMs = 60_000,
-    private readonly botBindingId = resolveBotBindingId()
+    private readonly runtimeBindingId = resolveRuntimeBindingId()
   ) {}
 
   async attempt(input: {
@@ -25,8 +25,8 @@ export class ActionRateLimiter {
     const scopeKey = input.scopeId ?? input.groupId ?? 'global';
     const existing = await this.db.actionRateLimit.findUnique({
       where: {
-        botBindingId_actorWid_action_scopeKey: {
-          botBindingId: this.botBindingId,
+        runtimeBindingId_actorWid_action_scopeKey: {
+          runtimeBindingId: this.runtimeBindingId,
           actorWid: input.actorWid,
           action: input.action,
           scopeKey
@@ -46,15 +46,15 @@ export class ActionRateLimiter {
 
     await this.db.actionRateLimit.upsert({
       where: {
-        botBindingId_actorWid_action_scopeKey: {
-          botBindingId: this.botBindingId,
+        runtimeBindingId_actorWid_action_scopeKey: {
+          runtimeBindingId: this.runtimeBindingId,
           actorWid: input.actorWid,
           action: input.action,
           scopeKey
         }
       },
       create: {
-        botBindingId: this.botBindingId,
+        runtimeBindingId: this.runtimeBindingId,
         actorWid: input.actorWid,
         action: input.action,
         scopeId: input.scopeId ?? null,
