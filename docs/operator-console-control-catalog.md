@@ -2,6 +2,18 @@
 
 The operator console is catalog-driven. Every user-facing control or action must declare ownership, validation, UI metadata, restart behavior, sensitivity, audit behavior, and safety metadata in `src/platform/operatorConsole/controlCatalog`.
 
+## UI Architecture
+
+Operator-console pages are metadata-driven. Backend modules and installed plugin packages declare page descriptors: route, label, refresh interval, runtime-context requirements, actions, renderer ID, and renderer options. The React client resolves renderer IDs through a small registry and should not contain ad-hoc domain conditionals for product pages.
+
+Use these generic renderers before adding custom React:
+
+- `controls`: schema-backed control forms from the control catalog.
+- `resource`: a single read-only structured resource view.
+- `workbench`: metadata-driven cards made from approved primitives such as tables and resource views.
+
+Custom renderers are first-party exceptions for workflows that need substantial bespoke interaction, such as WhatsApp account linking or group management. Plugin-contributed pages may use only safe generic renderers and cannot inject arbitrary plugin JavaScript or React into the console. Installed plugin pages are merged into the authenticated private manifest; the public bootstrap manifest stays static.
+
 ## Runtime Planes
 
 Controls and actions are classified into one of these planes:
@@ -58,6 +70,8 @@ Normal mutable config lives in the database:
 The operator console exposes:
 
 - `GET /api/v1/operator-console/catalog`
+- `GET /api/v1/operator-console/manifest`
+- `GET /api/v1/operator-console/private-manifest`
 - `GET /api/v1/operator-console/controls`
 - `GET /api/v1/operator-console/controls/:id`
 - `PATCH /api/v1/operator-console/controls/:id`
