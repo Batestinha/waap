@@ -2016,15 +2016,19 @@ export class OperatorConsoleOperationsService {
     const scopePolicySchema = z.object({
       includePrivateChats: z.boolean().optional(),
       includeBotMessages: z.boolean().optional(),
-      includeCommands: z.boolean().optional()
+      includeCommands: z.boolean().optional(),
+      communityMemberAccess: z.boolean().optional()
     }).strict();
+    const optionalRetentionDays = z.preprocess((value) => (
+      value === null || value === '' ? undefined : value
+    ), z.number().int().positive().optional());
     const policy = z.object({
       runtimeBindingId: requiredRuntimeBindingIdSchema,
       archiveAllManagedGroups: z.boolean().optional(),
       communityMemberAccess: z.boolean().optional(),
       scopeIds: z.array(z.string().trim().min(1)).optional(),
       scopePolicies: z.record(z.string().trim().min(1), scopePolicySchema).optional(),
-      retentionDays: z.number().int().positive().optional()
+      retentionDays: optionalRetentionDays
     }).strict().parse(input);
     const context = await this.resolveRuntimeContext(policy);
     const { runtimeBindingId: _runtimeBindingId, ...nextPolicy } = policy;

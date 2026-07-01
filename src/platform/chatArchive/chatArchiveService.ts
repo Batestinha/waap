@@ -18,6 +18,7 @@ export interface ChatArchiveScopePolicy {
   includePrivateChats?: boolean | undefined;
   includeBotMessages?: boolean | undefined;
   includeCommands?: boolean | undefined;
+  communityMemberAccess?: boolean | undefined;
 }
 
 export interface ChatArchivePolicy {

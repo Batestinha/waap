@@ -331,10 +331,12 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
 function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runtimeBindingId: string; onChanged: () => void }): ReactElement {
   const { message, modal } = App.useApp();
   const scopeId = stringValue(props.scope.id);
-  const automatic = props.policy.archiveAllManagedGroups !== false;
+  const archiveAllGroupScopes = props.policy.archiveAllManagedGroups !== false;
+  const communityAccessAllScopes = props.policy.communityMemberAccess !== false;
   const scopeIds = new Set(asArray(props.policy.scopeIds).map(String));
-  const included = automatic || scopeIds.has(scopeId);
+  const included = archiveAllGroupScopes || scopeIds.has(scopeId);
   const scopePolicy = asRecord(asRecord(props.policy.scopePolicies)[scopeId]);
+  const communityMemberAccess = communityAccessAllScopes || scopePolicy.communityMemberAccess === true;
   const save = async (nextPolicy: JsonRecord) => {
     try {
       await api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: { ...nextPolicy, runtimeBindingId: props.runtimeBindingId } });
@@ -346,22 +348,42 @@ function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runti
   };
   const saveScopeKey = (key: string, value: unknown) => {
     const nextPolicy = { ...props.policy, scopePolicies: { ...asRecord(props.policy.scopePolicies), [scopeId]: { ...scopePolicy, [key]: value } } };
-    if (['includeCommands', 'includeBotMessages', 'includePrivateChats'].includes(key)) {
-      modal.confirm({ title: 'Change archive capture', content: 'This changes what content is captured into the archive.', okButtonProps: { danger: true }, onOk: () => void save(nextPolicy) });
+    if (['includeCommands', 'includeBotMessages', 'includePrivateChats', 'communityMemberAccess'].includes(key)) {
+      const isAccessChange = key === 'communityMemberAccess';
+      modal.confirm({
+        title: isAccessChange ? 'Change community member archive access' : 'Change archive capture',
+        content: isAccessChange
+          ? 'This changes whether community members can read child-group archives for this scope when the global toggle is off.'
+          : 'This changes what content is captured into the archive.',
+        okButtonProps: { danger: true },
+        onOk: () => void save(nextPolicy)
+      });
       return;
     }
+    void save(nextPolicy);
+  };
+  const saveRetentionDays = (value: number | string | null) => {
+    const nextPolicy = { ...props.policy };
+    if (typeof value === 'number') nextPolicy.retentionDays = value;
+    else delete nextPolicy.retentionDays;
     void save(nextPolicy);
   };
   return (
     <Card title="Chat Archive">
       <Space direction="vertical" className="full-width">
-        <Checkbox disabled={automatic} checked={included} onChange={(event) => {
+        <Checkbox disabled={archiveAllGroupScopes} checked={included} onChange={(event) => {
           const nextScopeIds = new Set(scopeIds);
           if (event.target.checked) nextScopeIds.add(scopeId);
           else nextScopeIds.delete(scopeId);
           void save({ ...props.policy, scopeIds: [...nextScopeIds] });
         }}>Archive this scope</Checkbox>
-        <InputNumber min={1} max={3650} value={Number(props.policy.retentionDays || 90)} onChange={(value) => value ? void save({ ...props.policy, retentionDays: value }) : undefined} addonAfter="retention days" />
+        {archiveAllGroupScopes ? <Typography.Text type="secondary">Global toggle enabled: chat archiving is on for all group scopes.</Typography.Text> : null}
+        <Space direction="vertical" size={4}>
+          <InputNumber min={1} max={3650} value={typeof props.policy.retentionDays === 'number' ? props.policy.retentionDays : null} onChange={saveRetentionDays} addonAfter="retention days" />
+          <Typography.Text type="secondary">Leave blank for indefinite message/search retention. Large media keeps the separate bulky-media retention rule.</Typography.Text>
+        </Space>
+        <Checkbox disabled={communityAccessAllScopes} checked={communityMemberAccess} onChange={(event) => saveScopeKey('communityMemberAccess', event.target.checked)}>Community member archive access</Checkbox>
+        {communityAccessAllScopes ? <Typography.Text type="secondary">Global toggle enabled: community member access is on for all managed community scopes.</Typography.Text> : null}
         <Checkbox checked={Boolean(scopePolicy.includeCommands)} onChange={(event) => saveScopeKey('includeCommands', event.target.checked)}>Include commands</Checkbox>
         <Checkbox checked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => saveScopeKey('includeBotMessages', event.target.checked)}>Include bot messages</Checkbox>
         <Checkbox checked={Boolean(scopePolicy.includePrivateChats)} onChange={(event) => saveScopeKey('includePrivateChats', event.target.checked)}>Include private chats</Checkbox>

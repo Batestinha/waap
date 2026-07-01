@@ -173,7 +173,8 @@ describe('runtime env loading', () => {
               'scope-global': {
                 includePrivateChats: true,
                 includeBotMessages: false,
-                includeCommands: true
+                includeCommands: true,
+                communityMemberAccess: true
               }
             }
           }
@@ -188,9 +189,32 @@ describe('runtime env loading', () => {
         'scope-global': {
           includePrivateChats: true,
           includeBotMessages: false,
-          includeCommands: true
+          includeCommands: true,
+          communityMemberAccess: true
         }
       }
+    });
+  });
+
+  it('treats stored chat archive policy without retention days as indefinite retention', async () => {
+    const service = new RuntimeConfigService({
+      runtimeSetting: {
+        findUnique: vi.fn(async () => ({
+          valueJson: {
+            archiveAllManagedGroups: false,
+            communityMemberAccess: false,
+            scopeIds: []
+          }
+        })),
+        findFirst: vi.fn()
+      }
+    } as never, 'bot-a');
+
+    await expect(service.chatArchivePolicy(loadConfig(baseEnv()))).resolves.toEqual({
+      archiveAllManagedGroups: false,
+      communityMemberAccess: false,
+      scopeIds: [],
+      scopePolicies: {}
     });
   });
 
@@ -232,7 +256,8 @@ describe('runtime env loading', () => {
         'scope-global': {
           includePrivateChats: false,
           includeBotMessages: true,
-          includeCommands: false
+          includeCommands: false,
+          communityMemberAccess: true
         }
       },
       retentionDays: 30
@@ -248,7 +273,8 @@ describe('runtime env loading', () => {
         'scope-global': {
           includePrivateChats: false,
           includeBotMessages: true,
-          includeCommands: false
+          includeCommands: false,
+          communityMemberAccess: true
         }
       },
       retentionDays: 30

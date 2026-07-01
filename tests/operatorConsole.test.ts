@@ -1467,6 +1467,10 @@ describe('operator console', () => {
     expect(app).toContain('Scope Tree');
     expect(app).toContain("preferredColumns={['id', 'kind', 'name'");
     expect(app).toContain('Scope Tree');
+    expect(app).toContain('Community member archive access');
+    expect(app).toContain('Global toggle enabled: chat archiving is on for all group scopes.');
+    expect(app).toContain('Global toggle enabled: community member access is on for all managed community scopes.');
+    expect(app).toContain('Leave blank for indefinite message/search retention.');
     expect(app).not.toContain('<Drawer title={scopeLabel');
     expect(app).not.toContain('Require managed groups');
     expect(app).not.toContain('Require scoped groups');
@@ -1486,6 +1490,11 @@ describe('operator console', () => {
     expect(app).toContain('function ArchiveHistoryBackfillCard');
     expect(app).toContain('Managed Group History Backfill');
     expect(app).toContain('Fetch pre-enrollment history');
+    expect(app).toContain('function ArchiveChatCard');
+    expect(app).toContain('Group Display Name');
+    expect(app).toContain('draftFilters');
+    expect(app).toContain('appliedFilters');
+    expect(app).toContain('sameArchiveFilters');
     expect(app).toContain("actionId: 'chatArchive.replayNow'");
     expect(app).toContain('selectedHistoryChatIds');
     expect(app).toContain('historyGroupSections');
@@ -1495,6 +1504,7 @@ describe('operator console', () => {
     expect(app).not.toContain('data-chat-archive-managed-group');
     expect(app).not.toContain('data-chat-archive-select-all');
     expect(css).toContain('.archive-history-group-row');
+    expect(css).toContain('.archive-chat-card');
     expect(css).toContain('.archive-replay-summary');
     expect(css).not.toContain('.archive-managed-group-row');
   });
@@ -1510,8 +1520,10 @@ describe('operator console', () => {
     expect(app).toContain("window.location.assign(exportUrl('txt'))");
     expect(app).toContain('function ArchivePolicy');
     expect(app).toContain("api('/api/v1/chat/archive-policy'");
-    expect(app).toContain('Archive all managed groups');
-    expect(app).toContain('Community member access');
+    expect(app).toContain('Turn on chat archiving for all group scopes');
+    expect(app).toContain('Turn on community member access for all managed community scopes');
+    expect(app).toContain('scopePolicies: asRecord(record.scopePolicies)');
+    expect(app).toContain('Leave blank for indefinite message/search retention.');
     expect(app).toContain('Manual scope IDs');
     expect(app).not.toContain('data-chat-archive-download-open');
     expect(app).not.toContain('downloadAndOpenChatArchive');

@@ -49,15 +49,20 @@ export const PLATFORM_BOOTSTRAP_KEYS = [
 const chatArchiveScopePolicySchema = z.object({
   includePrivateChats: z.boolean().optional(),
   includeBotMessages: z.boolean().optional(),
-  includeCommands: z.boolean().optional()
+  includeCommands: z.boolean().optional(),
+  communityMemberAccess: z.boolean().optional()
 }).strict();
+
+const optionalRetentionDaysSchema = z.preprocess((value) => (
+  value === null || value === '' ? undefined : value
+), z.number().int().positive().optional());
 
 const chatArchivePolicySchema = z.object({
   archiveAllManagedGroups: z.boolean().optional(),
   communityMemberAccess: z.boolean().optional(),
   scopeIds: z.array(z.string().trim().min(1)).optional(),
   scopePolicies: z.record(z.string().trim().min(1), chatArchiveScopePolicySchema).optional(),
-  retentionDays: z.number().int().positive().optional()
+  retentionDays: optionalRetentionDaysSchema
 });
 
 const chatArchivePolicyInputSchema = chatArchivePolicySchema.strict();
@@ -106,12 +111,15 @@ export class RuntimeConfigService {
     | 'CHAT_ARCHIVE_RETENTION_DAYS'
   >): Promise<ChatArchivePolicy> {
     const setting = await this.findSetting(CHAT_ARCHIVE_POLICY_SETTING_KEY);
-    const configured = setting && isRecord(setting.valueJson)
-      ? chatArchivePolicySchema.parse(setting.valueJson)
-      : {};
+    if (setting && isRecord(setting.valueJson)) {
+      return normalizeChatArchivePolicy(chatArchivePolicySchema.parse(setting.valueJson));
+    }
     return normalizeChatArchivePolicy({
-      ...configured,
-      retentionDays: configured.retentionDays ?? fallback.CHAT_ARCHIVE_RETENTION_DAYS
+      archiveAllManagedGroups: true,
+      communityMemberAccess: true,
+      scopeIds: [],
+      scopePolicies: {},
+      retentionDays: fallback.CHAT_ARCHIVE_RETENTION_DAYS
     });
   }
 
@@ -242,7 +250,8 @@ function normalizeChatArchiveScopePolicies(
     normalized[normalizedScopeId] = {
       includePrivateChats: policy.includePrivateChats === true,
       includeBotMessages: policy.includeBotMessages === true,
-      includeCommands: policy.includeCommands === true
+      includeCommands: policy.includeCommands === true,
+      communityMemberAccess: policy.communityMemberAccess === true
     };
   }
   return normalized;

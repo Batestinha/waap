@@ -7,6 +7,7 @@ import { prisma } from '../db/prisma';
 import { IdentityResolver } from '../identity/identityResolver';
 import { IdentityAccessService } from '../governance/authz/accessPlanes';
 import { resolveRuntimeBindingId, resolveBotProfileId } from '../tenancy/botProfileTenant';
+import type { ChatArchiveScopePolicy } from './chatArchiveService';
 
 export type ChatArchiveReadableChatSet =
   | { kind: 'all'; reason: 'bot-admin' }
@@ -14,6 +15,7 @@ export type ChatArchiveReadableChatSet =
 
 export interface ChatArchiveAccessPolicy {
   communityMemberAccess?: boolean | undefined;
+  scopePolicies?: Record<string, ChatArchiveScopePolicy> | undefined;
 }
 
 const MANAGED_GROUP_SOURCE_KINDS = [
@@ -62,7 +64,12 @@ export class ChatArchiveAccessService {
       include: {
         group: {
           include: {
-            communityMetadata: true
+            communityMetadata: true,
+            scopes: {
+              select: {
+                scopeId: true
+              }
+            }
           }
         }
       },
@@ -74,14 +81,15 @@ export class ChatArchiveAccessService {
       .filter(Boolean);
     const readable = new Set(directChatIds);
 
-    if (policy.communityMemberAccess !== false && directChatIds.length > 0) {
+    const communityAccessParentChatIds = communityAccessParents(memberships, policy);
+    if (communityAccessParentChatIds.length > 0) {
       const communityChildren = await this.db.groupRegistry.findMany({
         where: {
           runtimeBindingId: this.runtimeBindingId,
           enrollmentStatus: { in: [EnrollmentStatus.ENROLLED, EnrollmentStatus.LEFT] },
           communityMetadata: {
             is: {
-              linkedParentChatId: { in: directChatIds }
+              linkedParentChatId: { in: communityAccessParentChatIds }
             }
           }
         },
@@ -99,4 +107,22 @@ export class ChatArchiveAccessService {
     const readable = await this.readableChatsForActor(actorWid, policy);
     return readable.kind === 'all' || readable.chatIds.includes(chatId);
   }
+}
+
+function communityAccessParents(
+  memberships: Array<{ group?: { chatId?: string | null; scopes?: Array<{ scopeId: string }> | null } | null }>,
+  policy: ChatArchiveAccessPolicy
+): string[] {
+  if (policy.communityMemberAccess !== false) {
+    return uniqueStrings(memberships.map((membership) => membership.group?.chatId ?? '').filter(Boolean));
+  }
+  const scopePolicies = policy.scopePolicies ?? {};
+  return uniqueStrings(memberships
+    .filter((membership) => (membership.group?.scopes ?? []).some((scope) => scopePolicies[scope.scopeId]?.communityMemberAccess === true))
+    .map((membership) => membership.group?.chatId ?? '')
+    .filter(Boolean));
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values)];
 }
