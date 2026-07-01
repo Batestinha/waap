@@ -21,6 +21,7 @@ import type {
   ManagedExitState,
   RemoteAccessSettingsState,
   RuntimeBridgeStatus,
+  RuntimeContextState,
   WhatsappConnectionState,
   WhatsappSessionState
 } from './types';
@@ -147,6 +148,57 @@ export class OperatorConsoleProfileService {
         logs: this.launcherLogs.join('')
       }
     };
+  }
+
+  async runtimeContext(): Promise<RuntimeContextState> {
+    const profiles = await Promise.all(this.listEnvFiles().map((envFile) => this.profileState(envFile)));
+    const bots = profiles.map((profile) => ({
+      runtimeBindingId: profile.runtimeBindingId,
+      label: profile.runtimeBindingDisplayName?.trim()
+        || profile.whatsAppSessionDisplayName?.trim()
+        || profile.botProfileDisplayName?.trim()
+        || profile.runtimeBindingId,
+      envFile: profile.envFile,
+      whatsAppSessionId: profile.whatsAppSessionId,
+      whatsAppSessionDisplayName: profile.whatsAppSessionDisplayName,
+      whatsAppSessionState: profile.whatsAppSessionState,
+      botProfileId: profile.botProfileId,
+      botProfileDisplayName: profile.botProfileDisplayName,
+      appPort: profile.appPort,
+      appBaseUrl: profile.appBaseUrl,
+      running: profile.bot.running,
+      managed: profile.bot.managed,
+      task: profile.bot.task
+    }));
+    return {
+      bots,
+      counts: {
+        total: bots.length,
+        running: bots.filter((bot) => bot.running).length
+      }
+    };
+  }
+
+  async profileStateForRuntimeBinding(runtimeBindingId: string): Promise<BotProfileState> {
+    const profiles = await Promise.all(this.listEnvFiles().map((envFile) => this.profileState(envFile)));
+    const profile = profiles.find((candidate) => candidate.runtimeBindingId === runtimeBindingId);
+    if (!profile) {
+      throw Object.assign(new Error(`Unknown bot runtime binding ${runtimeBindingId}.`), { statusCode: 404 });
+    }
+    return profile;
+  }
+
+  async profileStatesForRuntimeBindings(runtimeBindingIds: string[]): Promise<BotProfileState[]> {
+    const requested = uniqueStrings(runtimeBindingIds);
+    const profiles = await Promise.all(this.listEnvFiles().map((envFile) => this.profileState(envFile)));
+    const byRuntimeBindingId = new Map(profiles.map((profile) => [profile.runtimeBindingId, profile]));
+    return requested.map((runtimeBindingId) => {
+      const profile = byRuntimeBindingId.get(runtimeBindingId);
+      if (!profile) {
+        throw Object.assign(new Error(`Unknown bot runtime binding ${runtimeBindingId}.`), { statusCode: 404 });
+      }
+      return profile;
+    });
   }
 
   async containerRuntimeState() {
@@ -1852,6 +1904,10 @@ async function sleep(ms: number): Promise<void> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 function isHttpStatus(error: unknown, statusCode: number): boolean {

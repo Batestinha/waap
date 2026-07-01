@@ -166,6 +166,53 @@ export class OperatorConsoleWhatsAppLinkService {
     };
   }
 
+  async unlinkSession(sessionId: string, rawInput: unknown): Promise<unknown> {
+    const input = isRecord(rawInput) ? rawInput : {};
+    if (input.confirm !== true) {
+      throw new Error('Confirm is required to forget a WhatsApp link.');
+    }
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: sessionId },
+      select: { id: true, wid: true }
+    });
+    if (!session) {
+      throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
+    }
+    const stoppedRuntimes = await this.stopSessionRuntimes(sessionId, input, 'unlinking');
+    await this.stopManagedLinkerBeforeForget(sessionId);
+    if (!session.wid) {
+      await this.setState(sessionId, WhatsAppSessionState.UNLINKED, {
+        wid: null,
+        lastError: null,
+        clearQr: true,
+        clearPairingCode: true
+      });
+      await this.appendLog(sessionId, 'WhatsApp link already absent; marked session unlinked.');
+      return {
+        sessionId,
+        unlinked: true,
+        stoppedRuntimes,
+        ...(await this.sessionState(sessionId) as Record<string, unknown>)
+      };
+    }
+    const child = this.spawnLinker(sessionId, 'unlink');
+    const managed: ManagedSessionLink = {
+      sessionId,
+      child,
+      mode: 'unlink',
+      stopping: false
+    };
+    await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
+    this.registerChild(managed);
+    await this.appendLog(sessionId, `Started WhatsApp unlinker for ${sessionId}.`);
+    return {
+      sessionId,
+      unlinkPending: true,
+      stoppedRuntimes,
+      ...(await this.sessionState(sessionId) as Record<string, unknown>)
+    };
+  }
+
   isSessionLinking(sessionId: string): boolean {
     return this.managed.has(sessionId);
   }

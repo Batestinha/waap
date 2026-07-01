@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { Result } from 'antd';
 import { useLocation } from 'react-router-dom';
-import type { OperatorConsoleActionDescriptor, OperatorConsoleManifest, OperatorConsolePageDescriptor } from '../types';
+import type { OperatorConsoleActionDescriptor, OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath } from './paths';
 import { HomePage } from '../pages/home/HomePage';
 import { ResourcePage } from '../pages/runtime/ResourcePage';
@@ -24,6 +24,7 @@ export interface RoutedPageProps {
   page: OperatorConsolePageDescriptor;
   actions: OperatorConsoleActionDescriptor[];
   refreshKey: number;
+  runtimeContext: RuntimeContextSelection;
   onAuthLost: () => void;
 }
 
@@ -31,6 +32,7 @@ export function PageRouter(props: {
   manifest: OperatorConsoleManifest;
   pages: OperatorConsolePageDescriptor[];
   refreshKey: number;
+  runtimeContext: RuntimeContextSelection;
   onAuthLost: () => void;
 }): ReactElement {
   const location = useLocation();
@@ -48,6 +50,7 @@ export function PageRouter(props: {
     page,
     actions: actionsForPage(props.manifest, page),
     refreshKey: props.refreshKey,
+    runtimeContext: props.runtimeContext,
     onAuthLost: props.onAuthLost
   };
 

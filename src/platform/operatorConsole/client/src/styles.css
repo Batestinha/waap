@@ -56,6 +56,7 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   height: auto;
   min-height: 64px;
   padding: 10px 20px;
@@ -75,12 +76,27 @@ select {
 }
 
 .operator-header-main {
-  flex: 1 1 auto;
-  max-width: calc(100% - 88px);
+  flex: 1 1 360px;
+  max-width: none;
 }
 
 .operator-header-actions {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+
+.operator-runtime-controls {
+  min-width: 0;
+  justify-content: flex-end;
+}
+
+.operator-runtime-count {
+  white-space: nowrap;
+}
+
+.operator-runtime-select {
+  width: min(420px, 34vw);
+  min-width: 260px;
 }
 
 .top-context-title {
@@ -92,7 +108,7 @@ select {
 
 .top-context-description {
   display: block;
-  max-width: min(920px, 72vw);
+  max-width: min(720px, 42vw);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -118,6 +134,10 @@ select {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+}
+
+.groups-runtime-alert {
+  margin-top: 12px;
 }
 
 .page-grid.three-column {
@@ -671,7 +691,20 @@ select {
   }
 
   .operator-header-actions {
-    margin-left: auto;
+    justify-content: flex-start;
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .operator-runtime-controls {
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .operator-runtime-select {
+    flex: 1 1 220px;
+    min-width: min(220px, 100%);
+    width: 100%;
   }
 
   .operator-header .top-context {

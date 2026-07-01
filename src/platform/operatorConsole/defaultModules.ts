@@ -19,6 +19,19 @@ const profileActionBodySchema = z.object({
   settings: z.unknown().optional()
 });
 
+const runtimeContextBindingIdsSchema = z.object({
+  runtimeBindingIds: z.array(z.string().trim().min(1)).min(1).max(50)
+});
+
+const runtimeContextLifecycleBodySchema = runtimeContextBindingIdsSchema.extend({
+  action: z.enum(['start', 'stop', 'restart'])
+});
+
+const runtimeContextForgetBodySchema = runtimeContextBindingIdsSchema.extend({
+  mode: z.enum(['link', 'link-and-bot']),
+  confirm: z.literal(true)
+});
+
 const profileNamesBodySchema = z.object({
   whatsAppSessionDisplayName: z.string().trim().nullable().optional(),
   runtimeBindingDisplayName: z.string().trim().nullable().optional(),
@@ -403,6 +416,38 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
     },
     registerRoutes(server, deps) {
       server.get('/api/v1/profiles', async () => deps.profiles.launcherState());
+      server.get('/api/v1/runtime-context', async () => deps.profiles.runtimeContext());
+      server.post('/api/v1/runtime-context/lifecycle', async (request) => {
+        const body = runtimeContextLifecycleBodySchema.parse(request.body ?? {});
+        const profiles = await deps.profiles.profileStatesForRuntimeBindings(body.runtimeBindingIds);
+        await Promise.all(profiles.map((profile) => {
+          if (body.action === 'start') {
+            return deps.profiles.startBot(profile.envFile);
+          }
+          if (body.action === 'stop') {
+            return deps.profiles.stopBot(profile.envFile);
+          }
+          return deps.profiles.restartBot(profile.envFile);
+        }));
+        return deps.profiles.runtimeContext();
+      });
+      server.post('/api/v1/runtime-context/forget', async (request) => {
+        const body = runtimeContextForgetBodySchema.parse(request.body ?? {});
+        const profiles = await deps.profiles.profileStatesForRuntimeBindings(body.runtimeBindingIds);
+        const sessionIds = uniqueStrings(profiles.map((profile) => profile.whatsAppSessionId));
+        if (body.mode === 'link') {
+          await Promise.all(sessionIds.map((sessionId) => deps.whatsappLinks.unlinkSession(sessionId, {
+            confirm: true,
+            stopRunningRuntime: true
+          })));
+        } else {
+          await Promise.all(sessionIds.map((sessionId) => deps.whatsappLinks.forgetSession(sessionId, {
+            confirm: true,
+            stopRunningRuntime: true
+          })));
+        }
+        return deps.profiles.runtimeContext();
+      });
       server.post('/api/v1/whatsapp-sessions/link', async (request) => deps.whatsappLinks.linkNewSession(request.body));
       server.get('/api/v1/whatsapp-sessions/:sessionId/link', async (request) => {
         const { sessionId } = sessionIdParamsSchema.parse(request.params);
@@ -1090,4 +1135,8 @@ function parseOutboxStatus(value: string | undefined): OutboxStatus | undefined 
     return undefined;
   }
   return Object.values(OutboxStatus).find((status) => status === normalized);
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }

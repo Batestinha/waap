@@ -86,20 +86,17 @@ interface LiveDetail {
 
 export function GroupsPage(props: RoutedPageProps): ReactElement {
   const { message, modal } = App.useApp();
-  const [selectedBindingId, setSelectedBindingId] = useState<string | undefined>();
   const [selected, setSelected] = useState<{ group: GroupSummary; kind: GroupKind } | null>(null);
   const [createGroupOpen, setCreateGroupOpen] = useState<{ open: boolean; parentCommunityChatId?: string | undefined }>({ open: false });
   const [createCommunityOpen, setCreateCommunityOpen] = useState(false);
+  const selectedRuntimeBindingIds = props.runtimeContext.selectedRuntimeBindingIds;
+  const runtimeBindingId = selectedRuntimeBindingIds.length === 1 ? selectedRuntimeBindingIds[0] : undefined;
   const query = new URLSearchParams();
-  if (selectedBindingId) query.set('runtimeBindingId', selectedBindingId);
+  if (runtimeBindingId) query.set('runtimeBindingId', runtimeBindingId);
   const queryString = query.toString();
   const tree = usePageData<GroupTreeState>(`/api/v1/groups/tree${queryString ? `?${queryString}` : ''}`, props.refreshKey, props.onAuthLost);
   const scopes = usePageData<ScopeTreeState>('/api/v1/scopes/tree', props.refreshKey, props.onAuthLost);
   const scopeChoices = useMemo(() => flattenScopeOptions(scopes.data?.roots ?? []), [scopes.data?.roots]);
-  const selectedBinding = tree.data?.bindings.find((binding) => binding.runtimeBindingId === selectedBindingId)
-    ?? tree.data?.selectedBinding
-    ?? null;
-  const runtimeBindingId = selectedBinding?.runtimeBindingId;
 
   useEffect(() => {
     if (!selected || !tree.data) {
@@ -110,6 +107,10 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
       setSelected(next);
     }
   }, [selected?.group.chatId, selected?.group, selected?.kind, tree.data]);
+
+  useEffect(() => {
+    setSelected(null);
+  }, [runtimeBindingId]);
 
   const run = async (work: () => Promise<unknown>, success: string) => {
     try {
@@ -126,54 +127,52 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
       <WorkspaceStack>
         <Card>
           <Space wrap className="operator-toolbar">
-            <Select
-              value={runtimeBindingId}
-              loading={tree.loading}
-              style={{ minWidth: 300 }}
-              placeholder="Select bot"
-              options={(tree.data?.bindings ?? []).map((binding) => ({
-                value: binding.runtimeBindingId,
-                label: binding.label
-              }))}
-              onChange={(value) => {
-                setSelectedBindingId(value);
-                setSelected(null);
-              }}
-            />
             <Button disabled={!runtimeBindingId} icon={<RefreshCw size={16} />} onClick={() => void run(() => api('/api/v1/groups/discover', { method: 'POST', bodyJson: { runtimeBindingId } }), 'WhatsApp groups refreshed.')}>Refresh from WhatsApp</Button>
             <Button disabled={!runtimeBindingId} type="primary" icon={<Plus size={16} />} onClick={() => setCreateGroupOpen({ open: true })}>Create group</Button>
             <Button disabled={!runtimeBindingId} icon={<GitBranch size={16} />} onClick={() => setCreateCommunityOpen(true)}>Create community</Button>
           </Space>
+          {!runtimeBindingId ? (
+            <Alert
+              className="groups-runtime-alert"
+              type="info"
+              showIcon
+              message={selectedRuntimeBindingIds.length > 1
+                ? 'Select exactly one bot in the header to manage groups and communities.'
+                : 'Select a bot in the header to manage groups and communities.'}
+            />
+          ) : null}
         </Card>
 
-        <AsyncBoundary state={tree}>
-          {(data) => {
-            const effectiveSelected = selected ?? firstGroupSelection(data);
-            return (
-              <WorkbenchLayout
-                className="groups-communities-page"
-                rail={(
-                  <EntityRail title="Groups & Communities">
-                    <GroupHierarchy
-                      data={data}
-                      onInspect={setSelected}
-                      onCreateChild={(parentCommunityChatId) => setCreateGroupOpen({ open: true, parentCommunityChatId })}
+        {runtimeBindingId ? (
+          <AsyncBoundary state={tree}>
+            {(data) => {
+              const effectiveSelected = selected ?? firstGroupSelection(data);
+              return (
+                <WorkbenchLayout
+                  className="groups-communities-page"
+                  rail={(
+                    <EntityRail title="Groups & Communities">
+                      <GroupHierarchy
+                        data={data}
+                        onInspect={setSelected}
+                        onCreateChild={(parentCommunityChatId) => setCreateGroupOpen({ open: true, parentCommunityChatId })}
+                      />
+                    </EntityRail>
+                  )}
+                  workspace={(
+                    <GroupDetailWorkspace
+                      selected={effectiveSelected}
+                      runtimeBindingId={runtimeBindingId}
+                      scopes={scopeChoices}
+                      modal={modal}
+                      onChanged={tree.reload}
                     />
-                  </EntityRail>
-                )}
-                workspace={(
-                  <GroupDetailWorkspace
-                    selected={effectiveSelected}
-                    runtimeBindingId={runtimeBindingId}
-                    scopes={scopeChoices}
-                    modal={modal}
-                    onChanged={tree.reload}
-                  />
-                )}
-              />
-            );
-          }}
-        </AsyncBoundary>
+                  )}
+                />
+              );
+            }}
+          </AsyncBoundary>
+        ) : null}
       </WorkspaceStack>
 
       <CreateGroupDrawer

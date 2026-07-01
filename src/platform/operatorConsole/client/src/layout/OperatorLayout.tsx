@@ -4,9 +4,10 @@ import { Button, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
 import type { MenuProps } from 'antd';
 import { Bot, Code2, Database, Home, LogOut, Menu as MenuIcon, Package, RefreshCw, Server, Shield } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { OperatorConsoleManifest, OperatorConsoleNavIcon, OperatorConsolePageDescriptor } from '../types';
+import type { OperatorConsoleManifest, OperatorConsoleNavIcon, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath, routeForPage } from '../app/paths';
 import { TopContextBar } from './TopContextBar';
+import { RuntimeContextControls } from './RuntimeContextControls';
 
 const { Header, Sider, Content } = Layout;
 
@@ -15,6 +16,7 @@ export function OperatorLayout(props: {
   pages: OperatorConsolePageDescriptor[];
   refresh: () => void;
   logout: () => void;
+  runtimeContext: RuntimeContextSelection;
   children: ReactNode;
 }): ReactElement {
   const [collapsed, setCollapsed] = useState(false);
@@ -90,6 +92,7 @@ export function OperatorLayout(props: {
             <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
           </Space>
           <Space className="operator-header-actions">
+            <RuntimeContextControls runtimeContext={props.runtimeContext} refresh={props.refresh} />
             <Button type="text" icon={<RefreshCw size={18} />} onClick={props.refresh} aria-label="Refresh page" />
             <Button type="text" icon={<LogOut size={18} />} onClick={props.logout} aria-label="Log out" />
           </Space>

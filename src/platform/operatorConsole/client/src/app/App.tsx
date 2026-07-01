@@ -4,7 +4,7 @@ import { Refine } from '@refinedev/core';
 import routerProvider from '@refinedev/react-router';
 import { App as AntApp, ConfigProvider, Result, Spin, theme } from 'antd';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import type { AuthStatus, OperatorConsoleManifest, OperatorConsolePageDescriptor } from '../types';
+import type { AuthStatus, OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection, RuntimeContextState } from '../types';
 import { api, checkSession, errorMessage } from '../api/client';
 import { createAccessControlProvider } from '../api/accessControlProvider';
 import { createOperatorAuthProvider } from '../api/authProvider';
@@ -15,6 +15,8 @@ import { LoginPage } from '../pages/LoginPage';
 import { resourcesFromManifest } from './resources';
 import { pageIdForPath, routeForPage } from './paths';
 import { PageRouter } from './routes';
+
+const RUNTIME_SELECTION_STORAGE_KEY = 'operator-console.selectedRuntimeBindingIds';
 
 export function App(): ReactElement {
   return (
@@ -53,8 +55,34 @@ function OperatorConsoleApp(): ReactElement {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [bootstrapError, setBootstrapError] = useState('');
+  const [runtimeContext, setRuntimeContext] = useState<RuntimeContextState | null>(null);
+  const [runtimeContextLoading, setRuntimeContextLoading] = useState(false);
+  const [selectedRuntimeBindingIds, setSelectedRuntimeBindingIdsState] = useState<string[]>(() => readSelectedRuntimeBindingIds());
   const location = useLocation();
   const navigate = useNavigate();
+
+  const applyRuntimeContext = useCallback((nextContext: RuntimeContextState) => {
+    setRuntimeContext(nextContext);
+    setSelectedRuntimeBindingIdsState((current) => reconcileRuntimeSelection(current, nextContext));
+  }, []);
+
+  const setSelectedRuntimeBindingIds = useCallback((runtimeBindingIds: string[]) => {
+    setSelectedRuntimeBindingIdsState(uniqueStrings(runtimeBindingIds));
+  }, []);
+
+  const reloadRuntimeContext = useCallback(async () => {
+    if (authenticated !== true) {
+      return;
+    }
+    setRuntimeContextLoading(true);
+    try {
+      applyRuntimeContext(await api<RuntimeContextState>('/api/v1/runtime-context'));
+    } catch (error) {
+      setBootstrapError(errorMessage(error));
+    } finally {
+      setRuntimeContextLoading(false);
+    }
+  }, [authenticated, applyRuntimeContext]);
 
   const reloadBootstrap = useCallback(() => {
     setBootstrapError('');
@@ -77,6 +105,18 @@ function OperatorConsoleApp(): ReactElement {
   useEffect(() => {
     reloadBootstrap();
   }, [reloadBootstrap]);
+
+  useEffect(() => {
+    if (authenticated === true) {
+      void reloadRuntimeContext();
+      return;
+    }
+    setRuntimeContext(null);
+  }, [authenticated, reloadRuntimeContext]);
+
+  useEffect(() => {
+    window.localStorage.setItem(RUNTIME_SELECTION_STORAGE_KEY, JSON.stringify(selectedRuntimeBindingIds));
+  }, [selectedRuntimeBindingIds]);
 
   const pages = useMemo(() => allPages(manifest), [manifest]);
   const activePageId = pageIdForPath(location.pathname, pages) || 'overview';
@@ -110,6 +150,18 @@ function OperatorConsoleApp(): ReactElement {
 
   const endpoints = Object.fromEntries(pages.map((page) => [page.id, page.apiPath]));
   const authProvider = createOperatorAuthProvider({ authStatus, manifest, onAuthenticatedChange: setAuthenticated });
+  const runtimeSelection: RuntimeContextSelection = {
+    state: runtimeContext,
+    loading: runtimeContextLoading,
+    selectedRuntimeBindingIds,
+    setSelectedRuntimeBindingIds,
+    reload: reloadRuntimeContext,
+    replaceState: applyRuntimeContext
+  };
+  const refreshAll = () => {
+    setRefreshKey((value) => value + 1);
+    void reloadRuntimeContext();
+  };
 
   return (
     <Refine
@@ -124,13 +176,14 @@ function OperatorConsoleApp(): ReactElement {
       <OperatorLayout
         manifest={manifest}
         pages={pages}
-        refresh={() => setRefreshKey((value) => value + 1)}
+        refresh={refreshAll}
         logout={() => void authProvider.logout({})}
+        runtimeContext={runtimeSelection}
       >
         <Routes>
           <Route path="/" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
           <Route path="/login" element={<Navigate to={overviewPage ? routeForPage(overviewPage) : '/pages/overview'} replace />} />
-          <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} onAuthLost={() => setAuthenticated(false)} />} />
+          <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={runtimeSelection} onAuthLost={() => setAuthenticated(false)} />} />
         </Routes>
       </OperatorLayout>
     </Refine>
@@ -148,4 +201,28 @@ function safeNextPath(value: string | null): string {
     return '/';
   }
   return value;
+}
+
+function readSelectedRuntimeBindingIds(): string[] {
+  try {
+    const raw = window.localStorage.getItem(RUNTIME_SELECTION_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? uniqueStrings(parsed.map(String)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function reconcileRuntimeSelection(current: string[], context: RuntimeContextState): string[] {
+  const validIds = new Set(context.bots.map((bot) => bot.runtimeBindingId));
+  const selected = uniqueStrings(current).filter((runtimeBindingId) => validIds.has(runtimeBindingId));
+  const onlyBot = context.bots.length === 1 ? context.bots[0] : undefined;
+  if (!selected.length && onlyBot) {
+    return [onlyBot.runtimeBindingId];
+  }
+  return selected;
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }

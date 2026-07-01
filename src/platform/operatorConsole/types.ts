@@ -170,6 +170,30 @@ export interface LauncherState {
   };
 }
 
+export interface RuntimeContextBot {
+  runtimeBindingId: string;
+  label: string;
+  envFile: string;
+  whatsAppSessionId: string;
+  whatsAppSessionDisplayName: string | null;
+  whatsAppSessionState: string | null;
+  botProfileId: string;
+  botProfileDisplayName: string | null;
+  appPort: number;
+  appBaseUrl: string;
+  running: boolean;
+  managed: boolean;
+  task: string | null;
+}
+
+export interface RuntimeContextState {
+  bots: RuntimeContextBot[];
+  counts: {
+    total: number;
+    running: number;
+  };
+}
+
 export interface RuntimeBridgeStatus {
   envFile: string;
   whatsAppSessionId: string;

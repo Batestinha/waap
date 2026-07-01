@@ -66,6 +66,41 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(vi.mocked(fork)).toHaveBeenCalled();
   });
 
+  it('unlinks a linked session without deleting bot bindings', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture();
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined),
+      deleteSessionBindings: vi.fn(async () => ({ whatsAppSessionId: 'session-a', deletedBindings: 1, deletedEnvFiles: ['.env.session-a'] }))
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.unlinkSession('session-a', { confirm: true })).resolves.toMatchObject({
+      sessionId: 'session-a',
+      unlinkPending: true,
+      session: { whatsAppSessionId: 'session-a', state: WhatsAppSessionState.UNLINKING, active: true }
+    });
+    child.emit('message', { type: 'unpaired', previousWid: '351111111111@c.us' });
+    await flushPromises();
+
+    expect(profiles.deleteSessionBindings).not.toHaveBeenCalled();
+    expect(db.whatsAppSession.delete).not.toHaveBeenCalled();
+    expect(db.rows.get('session-a')).toMatchObject({
+      state: WhatsAppSessionState.UNLINKED,
+      wid: null
+    });
+  });
+
   it('deletes a linked session when unlink finds no linked local auth', async () => {
     vi.mocked(fork).mockClear();
     const child = new EventEmitter() as EventEmitter & {
