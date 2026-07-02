@@ -134,7 +134,10 @@ interface SemanticInteractionFailure {
   kind: 'blocked-mutation-success' | 'blocked-mutation-without-error' | 'inert-command';
   label: string;
   details: string;
+  metadata?: SemanticFailureMetadata | undefined;
 }
+
+type SemanticFailureMetadata = Record<string, string | number | boolean | null>;
 
 interface InteractionReport {
   mode: InteractionMode;
@@ -235,6 +238,8 @@ interface InteractiveElement {
   text: string;
   label: string;
   ariaLabel: string;
+  ariaControls: string;
+  ariaExpanded: string;
   title: string;
   placeholder: string;
   name: string;
@@ -243,6 +248,12 @@ interface InteractiveElement {
   disabled: boolean;
   checked: boolean;
   href: string;
+  domPath: string;
+  surfaceTitle: string;
+  cardTitle: string;
+  formText: string;
+  validationText: string;
+  dataAttributes: Record<string, string>;
 }
 
 interface SurfaceCounts {
@@ -1325,6 +1336,8 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
           text: compactText(element.textContent ?? ''),
           label: elementLabelForSoak(element),
           ariaLabel: element.getAttribute('aria-label') ?? '',
+          ariaControls: element.getAttribute('aria-controls') ?? '',
+          ariaExpanded: element.getAttribute('aria-expanded') ?? '',
           title: element.getAttribute('title') ?? '',
           placeholder: input?.placeholder ?? (element instanceof HTMLTextAreaElement ? element.placeholder : '') ?? '',
           name: input?.name ?? element.getAttribute('name') ?? '',
@@ -1332,7 +1345,13 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
           classes: element.className.toString(),
           disabled: isDisabledForSoak(element),
           checked: input?.checked ?? element.getAttribute('aria-checked') === 'true',
-          href: anchor?.href ?? ''
+          href: anchor?.href ?? '',
+          domPath: domPathForSoak(element),
+          surfaceTitle: surfaceTitleForSoak(element),
+          cardTitle: closestTextForSoak(element, '.ant-card', '.ant-card-head-title'),
+          formText: compactText(element.closest('form')?.textContent ?? ''),
+          validationText: compactText(element.closest('form')?.querySelector('.ant-form-item-explain-error, [role="alert"], .ant-alert-error')?.textContent ?? ''),
+          dataAttributes: dataAttributesForSoak(element)
         };
       });
 
@@ -1370,6 +1389,23 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
       return element.getAttribute('name') ?? element.id ?? element.tagName.toLowerCase();
     }
 
+    function domPathForSoak(element: HTMLElement): string {
+      const parts: string[] = [];
+      let current: HTMLElement | null = element;
+      while (current && current !== document.body && parts.length < 8) {
+        const tag = current.tagName.toLowerCase();
+        const id = current.id ? `#${current.id}` : '';
+        const classes = Array.from(current.classList)
+          .filter((className) => /^(ant-|operator-|page-|entity-|resource-|action-)/.test(className))
+          .slice(0, 3)
+          .map((className) => `.${className}`)
+          .join('');
+        parts.push(`${tag}${id}${classes}`);
+        current = current.parentElement;
+      }
+      return parts.reverse().join(' > ');
+    }
+
     function surfaceForElement(element: HTMLElement): InteractiveElement['surface'] {
       if (element.closest('.ant-modal')) return 'modal';
       if (element.closest('.ant-drawer')) return 'drawer';
@@ -1377,6 +1413,29 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
       if (element.closest('.ant-select-dropdown')) return 'select-dropdown';
       if (element.closest('.operator-content')) return 'page';
       return 'unknown';
+    }
+
+    function surfaceTitleForSoak(element: HTMLElement): string {
+      return closestTextForSoak(element, '.ant-modal', '.ant-modal-title') ||
+        closestTextForSoak(element, '.ant-drawer', '.ant-drawer-title') ||
+        closestTextForSoak(element, '.ant-popover', '.ant-popover-title') ||
+        closestTextForSoak(element, '.ant-tabs-tabpane', '.ant-tabs-tab-active') ||
+        '';
+    }
+
+    function closestTextForSoak(element: HTMLElement, ancestorSelector: string, textSelector: string): string {
+      const ancestor = element.closest(ancestorSelector);
+      const text = ancestor?.querySelector(textSelector)?.textContent ?? '';
+      return compactText(text);
+    }
+
+    function dataAttributesForSoak(element: HTMLElement): Record<string, string> {
+      return Object.fromEntries(
+        Object.entries(element.dataset)
+          .filter(([key]) => key !== 'operatorSoakId')
+          .slice(0, 12)
+          .map(([key, value]) => [key, String(value ?? '')])
+      );
     }
 
     function isVisibleForSoak(element: HTMLElement): boolean {
@@ -1565,16 +1624,16 @@ function recordButtonSemanticFailures(
   if (blockedMutationCount > 0) {
     const successMessages = newMessages(before, after).filter((message) => message.kind === 'success');
     if (successMessages.length > 0) {
-      recordSemanticFailure(interactions, runContext, 'blocked-mutation-success', label, `Blocked mutation was presented as success: ${successMessages.map((message) => message.text).join(' | ')}`);
+      recordSemanticFailure(interactions, runContext, 'blocked-mutation-success', label, `Blocked mutation was presented as success: ${successMessages.map((message) => message.text).join(' | ')}`, semanticFailureMetadata(button, before, after));
     }
     if (!hasVisibleFailureSignal(before, after)) {
-      recordSemanticFailure(interactions, runContext, 'blocked-mutation-without-error', label, 'Blocked mutation did not produce a visible error, refusal, or non-completion state.');
+      recordSemanticFailure(interactions, runContext, 'blocked-mutation-without-error', label, 'Blocked mutation did not produce a visible error, refusal, or non-completion state.', semanticFailureMetadata(button, before, after));
     }
     return;
   }
 
   if (isCommandLikeButton(button) && !interactionChanged(before, after)) {
-    recordSemanticFailure(interactions, runContext, 'inert-command', label, 'Command-like button produced no request, navigation, message, overlay, action result, or content change.');
+    recordSemanticFailure(interactions, runContext, 'inert-command', label, 'Command-like button produced no request, navigation, message, overlay, action result, or content change.', semanticFailureMetadata(button, before, after));
   }
 }
 
@@ -1583,7 +1642,8 @@ function recordSemanticFailure(
   runContext: RunContext,
   kind: SemanticInteractionFailure['kind'],
   label: string,
-  details: string
+  details: string,
+  metadata?: SemanticFailureMetadata | undefined
 ): void {
   interactions.semanticFailures.push({
     at: new Date().toISOString(),
@@ -1591,8 +1651,64 @@ function recordSemanticFailure(
     viewport: runContext.currentViewport,
     kind,
     label,
-    details
+    details,
+    ...(metadata ? { metadata } : {})
   });
+}
+
+function semanticFailureMetadata(button: InteractiveElement, before: InteractionSignal, after: InteractionSignal): SemanticFailureMetadata {
+  const metadata: SemanticFailureMetadata = {
+    buttonId: button.id,
+    surface: button.surface,
+    tag: button.tag,
+    type: button.type,
+    role: button.role,
+    disabled: button.disabled,
+    checked: button.checked,
+    classes: shortenForReport(button.classes),
+    text: shortenForReport(button.text),
+    label: shortenForReport(button.label),
+    ariaLabel: shortenForReport(button.ariaLabel),
+    ariaControls: shortenForReport(button.ariaControls),
+    ariaExpanded: shortenForReport(button.ariaExpanded),
+    title: shortenForReport(button.title),
+    name: shortenForReport(button.name),
+    href: shortenForReport(button.href),
+    domPath: shortenForReport(button.domPath, 400),
+    surfaceTitle: shortenForReport(button.surfaceTitle),
+    cardTitle: shortenForReport(button.cardTitle),
+    formText: shortenForReport(button.formText, 400),
+    validationText: shortenForReport(button.validationText),
+    blockedMutationDelta: after.blockedMutationCount - before.blockedMutationCount,
+    urlChanged: before.url !== after.url,
+    contentChanged: before.contentText !== after.contentText,
+    actionResultChanged: before.actionResultText !== after.actionResultText,
+    validationChanged: before.validationText !== after.validationText,
+    drawersBefore: before.surfaces.drawers,
+    drawersAfter: after.surfaces.drawers,
+    modalsBefore: before.surfaces.modals,
+    modalsAfter: after.surfaces.modals,
+    popoversBefore: before.surfaces.popovers,
+    popoversAfter: after.surfaces.popovers,
+    newMessages: newMessages(before, after).map((message) => `${message.kind}:${message.text}`).join(' | ') || null,
+    afterMessages: after.messages.map((message) => `${message.kind}:${message.text}`).join(' | ') || null,
+    afterValidationText: shortenForReport(after.validationText, 400)
+  };
+  for (const [key, value] of Object.entries(button.dataAttributes)) {
+    metadata[`data.${key}`] = shortenForReport(value);
+  }
+  return compactMetadata(metadata);
+}
+
+function compactMetadata(metadata: SemanticFailureMetadata): SemanticFailureMetadata {
+  return Object.fromEntries(
+    Object.entries(metadata).filter(([, value]) => value !== '' && value !== null)
+  ) as SemanticFailureMetadata;
+}
+
+function shortenForReport(value: string, limit = 240): string {
+  const compact = value.replace(/\s+/g, ' ').trim();
+  return compact.length > limit ? `${compact.slice(0, limit - 3)}...` : compact;
 }
 
 function newMessages(before: InteractionSignal, after: InteractionSignal): NoticeSnapshot[] {
