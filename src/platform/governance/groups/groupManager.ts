@@ -186,7 +186,14 @@ export class GroupManager {
       where,
       include: groupInspectionInclude
     });
-    return { ok: true, groups: groups.map(toGroupInspectionSummary).sort(compareGroups) };
+    const suppressedChatIds = await this.suppressedDiscoveryChatIds(groups.map((group) => group.chatId));
+    return {
+      ok: true,
+      groups: groups
+        .filter((group) => !suppressedChatIds.has(group.chatId))
+        .map(toGroupInspectionSummary)
+        .sort(compareGroups)
+    };
   }
 
   async communityTree(filterInput?: string | undefined): Promise<GroupCommunityTreeResult> {
@@ -254,6 +261,9 @@ export class GroupManager {
   }
 
   async getGroupStatus(chatId: string): Promise<GroupInspectionSummary | null> {
+    if (await this.isDiscoverySuppressed(chatId)) {
+      return null;
+    }
     const group = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(chatId),
       include: groupInspectionInclude
@@ -292,6 +302,7 @@ export class GroupManager {
       };
     }
 
+    await this.clearDiscoverySuppression(chatId);
     return this.updateGroupState({
       actorWid,
       groupId: group.id,
@@ -649,6 +660,9 @@ export class GroupManager {
     transport: TransportAdapter,
     displayName?: string | undefined
   ): Promise<GroupCommunityMetadataSummary | null> {
+    if (await this.isDiscoverySuppressed(chatId)) {
+      return null;
+    }
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
     const requestedDisplayName = displayName?.trim();
     const group = await this.db.groupRegistry.upsert({
@@ -905,6 +919,9 @@ export class GroupManager {
     if (!parentChatId || parentChatId === childChatId) {
       return;
     }
+    if (await this.isDiscoverySuppressed(parentChatId)) {
+      return;
+    }
 
     const existing = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(parentChatId),
@@ -1037,6 +1054,10 @@ export class GroupManager {
       select: { chatId: true }
     });
     return new Set(rows.map((row) => row.chatId));
+  }
+
+  private async isDiscoverySuppressed(chatId: string): Promise<boolean> {
+    return (await this.suppressedDiscoveryChatIds([chatId])).has(chatId);
   }
 
   private async suppressDiscovery(chatId: string, displayName: string | undefined, reason: string): Promise<void> {

@@ -386,6 +386,67 @@ describe('group inspection commands', () => {
     });
   });
 
+  it('omits suppressed deleted groups from persisted listings', async () => {
+    const suppressedChatId = '120363000000000002@g.us';
+    const db = {
+      groupRegistry: {
+        findMany: vi.fn(async () => [
+          groupRecord({ displayName: 'Visible Group', chatId: '120363000000000001@g.us', enrollmentStatus: EnrollmentStatus.ENROLLED }),
+          groupRecord({ displayName: 'Deleted Group', chatId: suppressedChatId, enrollmentStatus: EnrollmentStatus.DISCOVERED })
+        ]),
+        findUnique: vi.fn()
+      },
+      groupDiscoverySuppression: {
+        findMany: vi.fn(async () => [{ chatId: suppressedChatId }])
+      }
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    await expect(manager.listGroups()).resolves.toMatchObject({
+      ok: true,
+      groups: [
+        expect.objectContaining({ chatId: '120363000000000001@g.us', displayName: 'Visible Group' })
+      ]
+    });
+    await expect(manager.listGroups()).resolves.toMatchObject({
+      groups: expect.not.arrayContaining([
+        expect.objectContaining({ chatId: suppressedChatId })
+      ])
+    });
+    expect(db.groupDiscoverySuppression.findMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: { in: ['120363000000000001@g.us', suppressedChatId] }
+      },
+      select: { chatId: true }
+    });
+  });
+
+  it('treats suppressed deleted groups as missing for direct status lookups', async () => {
+    const db = {
+      groupRegistry: {
+        findUnique: vi.fn(async () =>
+          groupRecord({ displayName: 'Deleted Group', chatId: GROUP_CHAT_ID, enrollmentStatus: EnrollmentStatus.DISCOVERED })
+        )
+      },
+      groupDiscoverySuppression: {
+        findMany: vi.fn(async () => [{ chatId: GROUP_CHAT_ID }])
+      }
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    await expect(manager.getGroupStatus(GROUP_CHAT_ID)).resolves.toBeNull();
+
+    expect(db.groupRegistry.findUnique).not.toHaveBeenCalled();
+    expect(db.groupDiscoverySuppression.findMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: { in: [GROUP_CHAT_ID] }
+      },
+      select: { chatId: true }
+    });
+  });
+
   it('refreshes capability snapshots for active groups without blocking on failures', async () => {
     const activeChatId = '120363000000000001@g.us';
     const failingChatId = '120363000000000002@g.us';
@@ -553,6 +614,38 @@ describe('group inspection commands', () => {
     });
     expect(db.groupRegistry.upsert).not.toHaveBeenCalled();
     expect(db.groupCommunityMetadata.upsert).not.toHaveBeenCalled();
+  });
+
+  it('does not recreate suppressed chats from late group metadata sync', async () => {
+    const db = {
+      groupRegistry: {
+        findUnique: vi.fn(async () => null),
+        upsert: vi.fn()
+      },
+      groupDiscoverySuppression: {
+        findMany: vi.fn(async () => [{ chatId: GROUP_CHAT_ID }])
+      },
+      groupCommunityMetadata: {
+        upsert: vi.fn()
+      }
+    };
+    const transport = {
+      getGroupMetadataSnapshot: vi.fn()
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    await expect(manager.ensureCommunityInheritanceForGroup(GROUP_CHAT_ID, transport as never)).resolves.toBeNull();
+
+    expect(db.groupDiscoverySuppression.findMany).toHaveBeenCalledWith({
+      where: {
+        runtimeBindingId: 'test-bot',
+        chatId: { in: [GROUP_CHAT_ID] }
+      },
+      select: { chatId: true }
+    });
+    expect(db.groupRegistry.upsert).not.toHaveBeenCalled();
+    expect(db.groupCommunityMetadata.upsert).not.toHaveBeenCalled();
+    expect(transport.getGroupMetadataSnapshot).not.toHaveBeenCalled();
   });
 
   it('backfills placeholder names and missing parent community rows from metadata', async () => {
