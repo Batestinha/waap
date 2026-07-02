@@ -887,6 +887,8 @@ function LinkNewWhatsAppSessionDrawer(props: {
 }): ReactElement {
   const { message } = App.useApp();
   const [form] = Form.useForm();
+  const displayName = Form.useWatch('displayName', form) as string | undefined;
+  const canStartLinking = Boolean(displayName?.trim());
 
   return (
     <Drawer title="Link WhatsApp Account" open={props.open} onClose={props.onClose} width={640} destroyOnClose>
@@ -910,7 +912,7 @@ function LinkNewWhatsAppSessionDrawer(props: {
         }}
       >
         <Form.Item name="displayName" label="Bot name" rules={[{ required: true }]}><Input /></Form.Item>
-        <Button type="primary" htmlType="submit">Start linking</Button>
+        <Button type="primary" htmlType="submit" disabled={!canStartLinking}>Start linking</Button>
       </Form>
     </Drawer>
   );

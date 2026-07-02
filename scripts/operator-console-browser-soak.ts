@@ -987,6 +987,11 @@ async function exerciseButtons(
   for (const button of buttons) {
     if (scope === 'page' && await hasOpenSurfaces(page)) {
       await closeTransientSurfaces(page, config, visit);
+      if (await hasOpenSurfaces(page)) {
+        visit.buttonsSkipped += 1;
+        recordSkip(interactions, runContext, 'button', elementLabel(button), 'Skipped page button while another modal, drawer, or popover remained open.');
+        continue;
+      }
     }
     const skipReason = skipReasonForButton(button);
     if (skipReason) {
