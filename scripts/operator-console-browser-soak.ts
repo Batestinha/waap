@@ -1717,7 +1717,12 @@ async function closeTransientSurfaces(page: Page, config: Config, visit?: Intera
   }
 }
 
-async function settleAfterInteraction(_page: Page, config: Config): Promise<void> {
+async function settleAfterInteraction(page: Page, config: Config): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => resolve());
+    });
+  })).catch(() => undefined);
   if (config.interactionDelayMs > 0) {
     await sleep(config.interactionDelayMs);
   }
