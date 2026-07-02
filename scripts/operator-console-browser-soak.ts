@@ -1000,6 +1000,11 @@ async function exerciseButtons(
       continue;
     }
     const before = await interactionSignal(page, interactions);
+    if (scope === 'page' && signalHasOpenSurface(before)) {
+      visit.buttonsSkipped += 1;
+      recordSkip(interactions, runContext, 'button', elementLabel(button), 'Skipped page button while another modal, drawer, or popover was already present.');
+      continue;
+    }
     if (!(await clickMarkedElement(page, button.id))) {
       continue;
     }
@@ -1661,6 +1666,10 @@ function recordButtonSemanticFailures(
   if (isCommandLikeButton(button) && !interactionChanged(before, after)) {
     recordSemanticFailure(interactions, runContext, 'inert-command', label, 'Command-like button produced no request, navigation, message, overlay, action result, or content change.', semanticFailureMetadata(button, before, after));
   }
+}
+
+function signalHasOpenSurface(signal: InteractionSignal): boolean {
+  return signal.surfaces.drawers > 0 || signal.surfaces.modals > 0 || signal.surfaces.popovers > 0;
 }
 
 function recordSemanticFailure(
