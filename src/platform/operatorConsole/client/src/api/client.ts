@@ -1,3 +1,13 @@
+import { OPERATOR_CONSOLE_FRONTEND_BUILD_ID } from '../buildInfo';
+
+const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
+const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
+
+type FrontendStaleHandler = () => void;
+
+const frontendStaleHandlers = new Set<FrontendStaleHandler>();
+let frontendStale = false;
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -13,6 +23,16 @@ export interface ApiOptions extends RequestInit {
   bodyJson?: unknown;
 }
 
+export function onFrontendStale(handler: FrontendStaleHandler): () => void {
+  frontendStaleHandlers.add(handler);
+  if (frontendStale) {
+    window.queueMicrotask(handler);
+  }
+  return () => {
+    frontendStaleHandlers.delete(handler);
+  };
+}
+
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const { authOptional, bodyJson, ...requestOptions } = options;
   const headers = new Headers(requestOptions.headers);
@@ -20,6 +40,9 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   if (Object.hasOwn(options, 'bodyJson')) {
     headers.set('content-type', 'application/json');
     body = JSON.stringify(bodyJson ?? {});
+  }
+  if (OPERATOR_CONSOLE_FRONTEND_BUILD_ID) {
+    headers.set(FRONTEND_BUILD_REQUEST_HEADER, OPERATOR_CONSOLE_FRONTEND_BUILD_ID);
   }
 
   const requestInit: RequestInit = {
@@ -33,6 +56,9 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   }
 
   const response = await fetch(path, requestInit);
+  if (response.headers.get(FRONTEND_STALE_RESPONSE_HEADER) === 'true') {
+    notifyFrontendStale();
+  }
 
   if (response.status === 401 && authOptional) {
     throw new ApiError('Authentication required.', 401, null);
@@ -50,6 +76,16 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     return undefined as T;
   }
   return await response.json() as T;
+}
+
+function notifyFrontendStale(): void {
+  if (frontendStale) {
+    return;
+  }
+  frontendStale = true;
+  for (const handler of frontendStaleHandlers) {
+    handler();
+  }
 }
 
 export async function download(path: string): Promise<void> {

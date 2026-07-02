@@ -395,11 +395,17 @@ export interface OperatorConsoleManifest {
     name: string;
     version: string;
   };
+  frontend: OperatorConsoleFrontendStatus;
   remote: {
     enabled: boolean;
     mode: 'local' | 'private';
   };
   modules: OperatorConsoleModuleManifest[];
+}
+
+export interface OperatorConsoleFrontendStatus {
+  buildId: string | null;
+  stale: boolean;
 }
 
 export interface OperatorConsoleModuleManifest {

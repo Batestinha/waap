@@ -2,10 +2,11 @@ import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Refine } from '@refinedev/core';
 import routerProvider from '@refinedev/react-router';
-import { App as AntApp, ConfigProvider, Result, Spin, theme } from 'antd';
+import { App as AntApp, Button, ConfigProvider, Result, Spin, theme } from 'antd';
+import { RefreshCw } from 'lucide-react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { AuthStatus, OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection, RuntimeContextState } from '../types';
-import { api, checkSession, errorMessage } from '../api/client';
+import { api, checkSession, errorMessage, onFrontendStale } from '../api/client';
 import { createAccessControlProvider } from '../api/accessControlProvider';
 import { createOperatorAuthProvider } from '../api/authProvider';
 import { createOperatorDataProvider } from '../api/dataProvider';
@@ -17,6 +18,8 @@ import { pageIdForPath, routeForPage } from './paths';
 import { PageRouter } from './routes';
 
 const RUNTIME_SELECTION_STORAGE_KEY = 'operator-console.selectedRuntimeBindingId';
+const FRONTEND_UPDATE_NOTIFICATION_KEY = 'operator-console.frontend-update';
+const FRONTEND_STALE_CHECK_INTERVAL_MS = 60000;
 
 export function App(): ReactElement {
   return (
@@ -60,6 +63,7 @@ function OperatorConsoleApp(): ReactElement {
   const [selectedRuntimeBindingId, setSelectedRuntimeBindingIdState] = useState<string>(() => readSelectedRuntimeBindingId());
   const location = useLocation();
   const navigate = useNavigate();
+  const { notification } = AntApp.useApp();
 
   const applyRuntimeContext = useCallback((nextContext: RuntimeContextState) => {
     setRuntimeContext(nextContext);
@@ -112,6 +116,27 @@ function OperatorConsoleApp(): ReactElement {
       setBootstrapError(errorMessage(error));
     }
   }, [authenticated]);
+
+  useEffect(() => onFrontendStale(() => {
+    notification.warning({
+      key: FRONTEND_UPDATE_NOTIFICATION_KEY,
+      message: 'Operator console update available',
+      description: 'The backend is serving a newer frontend. Refresh this browser tab to load it.',
+      duration: 0,
+      actions: (
+        <Button type="primary" icon={<RefreshCw size={15} />} onClick={() => window.location.replace(window.location.href)}>
+          Refresh
+        </Button>
+      )
+    });
+  }), [notification]);
+
+  useEffect(() => {
+    const handle = window.setInterval(() => {
+      void api('/api/v1/health', { authOptional: true }).catch(() => undefined);
+    }, FRONTEND_STALE_CHECK_INTERVAL_MS);
+    return () => window.clearInterval(handle);
+  }, []);
 
   useEffect(() => {
     reloadBootstrap();

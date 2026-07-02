@@ -1,8 +1,28 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+const operatorConsoleBuildId = process.env.OPERATOR_CONSOLE_BUILD_ID?.trim() || new Date().toISOString();
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'operator-console-build-metadata',
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'operator-console-build.json',
+          source: `${JSON.stringify({
+            buildId: operatorConsoleBuildId,
+            generatedAt: new Date().toISOString()
+          }, null, 2)}\n`
+        });
+      }
+    }
+  ],
+  define: {
+    __OPERATOR_CONSOLE_BUILD_ID__: JSON.stringify(operatorConsoleBuildId)
+  },
   root: 'src/platform/operatorConsole/client',
   base: '/',
   build: {

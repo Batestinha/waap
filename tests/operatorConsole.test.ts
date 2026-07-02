@@ -292,6 +292,47 @@ describe('operator console', () => {
     ]));
   });
 
+  it('marks API responses when the frontend build header is stale', async () => {
+    const repoRoot = makeTempDir();
+    const clientRoot = path.join(repoRoot, 'dist', 'operator-console-client');
+    mkdirSync(clientRoot, { recursive: true });
+    writeFileSync(path.join(clientRoot, 'operator-console-build.json'), JSON.stringify({ buildId: 'current-build' }), 'utf8');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      profiles: { launcherState: vi.fn() } as never,
+      operations: {} as never,
+      controlCatalog: new ControlCatalogService(config, controlCatalogDb() as never)
+    });
+
+    const current = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/manifest',
+      headers: { 'x-operator-console-frontend-build-id': 'current-build' }
+    });
+    const stale = await server.inject({
+      method: 'GET',
+      url: '/api/v1/operator-console/manifest',
+      headers: { 'x-operator-console-frontend-build-id': 'old-build' }
+    });
+    await server.close();
+
+    expect(current.statusCode).toBe(200);
+    expect(current.headers['x-operator-console-served-frontend-build-id']).toBe('current-build');
+    expect(current.headers['x-operator-console-frontend-stale']).toBeUndefined();
+    expect(current.json().frontend).toEqual({ buildId: 'current-build', stale: false });
+    expect(stale.statusCode).toBe(200);
+    expect(stale.headers['x-operator-console-served-frontend-build-id']).toBe('current-build');
+    expect(stale.headers['x-operator-console-frontend-stale']).toBe('true');
+    expect(stale.json().frontend).toEqual({ buildId: 'current-build', stale: true });
+  });
+
   it('hydrates installed plugin pages only through the authenticated private manifest', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({

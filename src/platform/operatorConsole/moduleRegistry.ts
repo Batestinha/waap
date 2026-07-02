@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type {
   OperatorConsoleConfig,
+  OperatorConsoleFrontendStatus,
   OperatorConsoleManifest,
   OperatorConsoleModuleManifest
 } from './types';
@@ -39,13 +40,18 @@ export class OperatorConsoleModuleRegistry {
     }
   }
 
-  manifest(config: OperatorConsoleConfig, extraModules: OperatorConsoleModuleManifest[] = []): OperatorConsoleManifest {
+  manifest(
+    config: OperatorConsoleConfig,
+    extraModules: OperatorConsoleModuleManifest[] = [],
+    frontend: OperatorConsoleFrontendStatus = { buildId: null, stale: false }
+  ): OperatorConsoleManifest {
     return {
       generatedAt: new Date().toISOString(),
       product: {
         name: 'WA Bot Operator Console',
         version: '0.1.0'
       },
+      frontend,
       remote: {
         enabled: config.remoteEnabled,
         mode: config.remoteEnabled ? 'private' : 'local'

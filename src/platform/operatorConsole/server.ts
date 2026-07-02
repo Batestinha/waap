@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { OperatorConsoleConfig } from './types';
+import type { OperatorConsoleConfig, OperatorConsoleFrontendStatus } from './types';
 import { OperatorConsoleAuth } from './auth';
 import { OperatorConsoleProfileService } from './profileService';
 import { OperatorConsoleOperationsService } from './operationsService';
@@ -34,6 +34,11 @@ const operatorConsoleControlQuerySchema = z.object({
   scopeId: z.string().min(1).optional()
 });
 
+const FRONTEND_BUILD_METADATA_FILE = 'operator-console-build.json';
+const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
+const FRONTEND_BUILD_RESPONSE_HEADER = 'x-operator-console-served-frontend-build-id';
+const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
+
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
   auth: OperatorConsoleAuth;
@@ -52,6 +57,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     bodyLimit: deps.config.maxBodyBytes
   });
   const staticRoot = path.join(deps.config.repoRoot, 'dist', 'operator-console-client');
+  const frontendBuild = readFrontendBuildMetadata(staticRoot);
   const catalog = deps.controlCatalog ?? new ControlCatalogService(deps.config);
   const tailscale = deps.tailscale ?? new TailscaleAccessService(deps.config);
   const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.profiles);
@@ -81,6 +87,13 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.addHook('onSend', async (request, reply, payload) => {
     if (request.url.startsWith('/api/')) {
       reply.header('Cache-Control', 'no-store');
+      const frontend = frontendStatusForRequest(frontendBuild, request);
+      if (frontend.buildId) {
+        reply.header(FRONTEND_BUILD_RESPONSE_HEADER, frontend.buildId);
+      }
+      if (frontend.stale) {
+        reply.header(FRONTEND_STALE_RESPONSE_HEADER, 'true');
+      }
     }
     return payload;
   });
@@ -93,9 +106,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/health', async () => ({ ok: true, service: 'operator-console' }));
   server.get('/api/v1/health', async () => ({ ok: true, service: 'operator-console' }));
   server.get('/api/settings', async () => deps.profiles.launcherState());
-  server.get('/api/v1/operator-console/manifest', async () => deps.registry.manifest(deps.config));
-  server.get('/api/v1/operator-console/private-manifest', async () =>
-    deps.registry.manifest(deps.config, await pluginPages.moduleManifests()));
+  server.get('/api/v1/operator-console/manifest', async (request) =>
+    deps.registry.manifest(deps.config, [], frontendStatusForRequest(frontendBuild, request)));
+  server.get('/api/v1/operator-console/private-manifest', async (request) =>
+    deps.registry.manifest(deps.config, await pluginPages.moduleManifests(), frontendStatusForRequest(frontendBuild, request)));
   server.get('/api/v1/operator-console/catalog', async () => catalog.catalog());
   server.get('/api/v1/operator-console/catalog/search', async (request) => {
     const query = request.query as { q?: string | undefined };
@@ -167,6 +181,40 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
 
   return server;
+}
+
+interface OperatorConsoleFrontendBuildMetadata {
+  buildId: string | null;
+}
+
+function readFrontendBuildMetadata(root: string): OperatorConsoleFrontendBuildMetadata {
+  const filePath = path.join(root, FRONTEND_BUILD_METADATA_FILE);
+  if (!existsSync(filePath)) {
+    return { buildId: null };
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as { buildId?: unknown };
+    const buildId = typeof parsed.buildId === 'string' ? parsed.buildId.trim() : '';
+    return { buildId: buildId || null };
+  } catch {
+    return { buildId: null };
+  }
+}
+
+function frontendStatusForRequest(metadata: OperatorConsoleFrontendBuildMetadata, request: FastifyRequest): OperatorConsoleFrontendStatus {
+  const requestedBuildId = requestHeaderValue(request, FRONTEND_BUILD_REQUEST_HEADER);
+  return {
+    buildId: metadata.buildId,
+    stale: Boolean(metadata.buildId && requestedBuildId && requestedBuildId !== metadata.buildId)
+  };
+}
+
+function requestHeaderValue(request: FastifyRequest, name: string): string {
+  const value = request.headers[name];
+  if (Array.isArray(value)) {
+    return value[0]?.trim() ?? '';
+  }
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 function controlRequiresRuntime(control: ControlDescriptor): boolean {
