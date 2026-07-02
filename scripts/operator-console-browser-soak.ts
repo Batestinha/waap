@@ -1616,9 +1616,11 @@ function newMessages(before: InteractionSignal, after: InteractionSignal): Notic
 
 function hasVisibleFailureSignal(before: InteractionSignal, after: InteractionSignal): boolean {
   const text = [
+    ...after.messages.map((message) => `${message.kind} ${message.text}`),
     ...newMessages(before, after).map((message) => `${message.kind} ${message.text}`),
     after.actionResultText !== before.actionResultText ? after.actionResultText : '',
-    after.validationText !== before.validationText ? after.validationText : ''
+    after.validationText !== before.validationText ? after.validationText : '',
+    after.validationText
   ].join(' ').toLowerCase();
   return /\b(error|failed|failure|blocked|refus|not completed|not deleted|not saved|not changed|unable|invalid|denied)\b/.test(text);
 }
@@ -1639,6 +1641,9 @@ function isCommandLikeButton(button: InteractiveElement): boolean {
     return false;
   }
   const label = elementLabel(button).toLowerCase();
+  if (label === 'ok') {
+    return false;
+  }
   if (button.type === 'submit' || button.classes.includes('ant-btn-primary') || button.classes.includes('ant-btn-dangerous')) {
     return true;
   }
