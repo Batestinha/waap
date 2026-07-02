@@ -227,6 +227,7 @@ type InteractionScope = 'page' | 'overlay' | 'all';
 
 interface InteractiveElement {
   id: string;
+  surface: 'page' | 'drawer' | 'modal' | 'select-dropdown' | 'unknown';
   tag: string;
   type: string;
   role: string;
@@ -1315,6 +1316,7 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
         const anchor = element instanceof HTMLAnchorElement ? element : null;
         return {
           id,
+          surface: surfaceForElement(element),
           tag: element.tagName.toLowerCase(),
           type: input?.type ?? element.getAttribute('type') ?? '',
           role: element.getAttribute('role') ?? '',
@@ -1364,6 +1366,14 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
       const label = element.closest('label')?.textContent;
       if (label?.trim()) return compactText(label);
       return element.getAttribute('name') ?? element.id ?? element.tagName.toLowerCase();
+    }
+
+    function surfaceForElement(element: HTMLElement): InteractiveElement['surface'] {
+      if (element.closest('.ant-modal')) return 'modal';
+      if (element.closest('.ant-drawer')) return 'drawer';
+      if (element.closest('.ant-select-dropdown')) return 'select-dropdown';
+      if (element.closest('.operator-content')) return 'page';
+      return 'unknown';
     }
 
     function isVisibleForSoak(element: HTMLElement): boolean {
@@ -1613,11 +1623,21 @@ function interactionChanged(before: InteractionSignal, after: InteractionSignal)
 }
 
 function isCommandLikeButton(button: InteractiveElement): boolean {
+  if (isDismissButton(button)) {
+    return false;
+  }
   const label = elementLabel(button).toLowerCase();
   if (button.type === 'submit' || button.classes.includes('ant-btn-primary') || button.classes.includes('ant-btn-dangerous')) {
     return true;
   }
   return /\b(add|apply|archive|attach|cancel|check|clear|confirm|create|delete|detach|disable|discover|enable|forget|grant|ignore|install|leave|link|refresh|remove|request|reset|restart|retry|revoke|rotate|run|save|send|set|sideload|start|stop|sync|test|unlink|unignore|update|verify)\b/.test(label);
+}
+
+function isDismissButton(button: InteractiveElement): boolean {
+  const label = elementLabel(button).toLowerCase();
+  return (button.surface === 'modal' || button.surface === 'drawer') &&
+    /^(cancel|close|ok)$/.test(label) &&
+    !button.classes.includes('ant-btn-dangerous');
 }
 
 async function surfaceCounts(page: Page): Promise<SurfaceCounts> {
