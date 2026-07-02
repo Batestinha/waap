@@ -155,6 +155,7 @@ interface InteractionSignal {
   url: string;
   contentText: string;
   actionResultText: string;
+  validationText: string;
   messages: NoticeSnapshot[];
   surfaces: SurfaceCounts;
   blockedMutationCount: number;
@@ -227,7 +228,7 @@ type InteractionScope = 'page' | 'overlay' | 'all';
 
 interface InteractiveElement {
   id: string;
-  surface: 'page' | 'drawer' | 'modal' | 'select-dropdown' | 'unknown';
+  surface: 'page' | 'drawer' | 'modal' | 'popover' | 'select-dropdown' | 'unknown';
   tag: string;
   type: string;
   role: string;
@@ -247,6 +248,7 @@ interface InteractiveElement {
 interface SurfaceCounts {
   drawers: number;
   modals: number;
+  popovers: number;
 }
 
 const DEFAULT_ADMIN_TOKEN = 'dev-only-change-me-operator-console-token';
@@ -1338,8 +1340,8 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
       const selectors = currentScope === 'page'
         ? ['.operator-content']
         : currentScope === 'overlay'
-          ? ['.ant-drawer', '.ant-modal']
-          : ['.operator-content', '.ant-drawer', '.ant-modal', '.ant-select-dropdown:not(.ant-select-dropdown-hidden)'];
+          ? ['.ant-drawer', '.ant-modal', '.ant-popover:not(.ant-popover-hidden)']
+          : ['.operator-content', '.ant-drawer', '.ant-modal', '.ant-popover:not(.ant-popover-hidden)', '.ant-select-dropdown:not(.ant-select-dropdown-hidden)'];
       const resolved = selectors.flatMap((rootSelector) => Array.from(document.querySelectorAll(rootSelector))).filter((root): root is HTMLElement => root instanceof HTMLElement);
       return resolved.length ? resolved : [document.body];
     }
@@ -1371,6 +1373,7 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
     function surfaceForElement(element: HTMLElement): InteractiveElement['surface'] {
       if (element.closest('.ant-modal')) return 'modal';
       if (element.closest('.ant-drawer')) return 'drawer';
+      if (element.closest('.ant-popover')) return 'popover';
       if (element.closest('.ant-select-dropdown')) return 'select-dropdown';
       if (element.closest('.operator-content')) return 'page';
       return 'unknown';
@@ -1516,6 +1519,11 @@ async function interactionSignal(page: Page, interactions: InteractionReport): P
         .map((drawer) => drawer.textContent ?? '')
         .join('\n')
     );
+    const validationText = compactForSignal(
+      Array.from(document.querySelectorAll('.ant-form-item-explain-error, .ant-alert-error, [role="alert"], .ant-typography-danger'))
+        .map((element) => element.textContent ?? '')
+        .join('\n')
+    );
     const messages = Array.from(document.querySelectorAll('.ant-message-notice')).map((notice) => {
       const element = notice as HTMLElement;
       const text = compactForSignal(element.textContent ?? '');
@@ -1530,6 +1538,7 @@ async function interactionSignal(page: Page, interactions: InteractionReport): P
       url: window.location.href,
       contentText,
       actionResultText,
+      validationText,
       messages
     };
 
@@ -1608,7 +1617,8 @@ function newMessages(before: InteractionSignal, after: InteractionSignal): Notic
 function hasVisibleFailureSignal(before: InteractionSignal, after: InteractionSignal): boolean {
   const text = [
     ...newMessages(before, after).map((message) => `${message.kind} ${message.text}`),
-    after.actionResultText !== before.actionResultText ? after.actionResultText : ''
+    after.actionResultText !== before.actionResultText ? after.actionResultText : '',
+    after.validationText !== before.validationText ? after.validationText : ''
   ].join(' ').toLowerCase();
   return /\b(error|failed|failure|blocked|refus|not completed|not deleted|not saved|not changed|unable|invalid|denied)\b/.test(text);
 }
@@ -1617,8 +1627,10 @@ function interactionChanged(before: InteractionSignal, after: InteractionSignal)
   return before.url !== after.url ||
     before.contentText !== after.contentText ||
     before.actionResultText !== after.actionResultText ||
+    before.validationText !== after.validationText ||
     before.surfaces.drawers !== after.surfaces.drawers ||
     before.surfaces.modals !== after.surfaces.modals ||
+    before.surfaces.popovers !== after.surfaces.popovers ||
     newMessages(before, after).length > 0;
 }
 
@@ -1635,7 +1647,7 @@ function isCommandLikeButton(button: InteractiveElement): boolean {
 
 function isDismissButton(button: InteractiveElement): boolean {
   const label = elementLabel(button).toLowerCase();
-  return (button.surface === 'modal' || button.surface === 'drawer') &&
+  return (button.surface === 'modal' || button.surface === 'drawer' || button.surface === 'popover') &&
     /^(cancel|close|ok)$/.test(label) &&
     !button.classes.includes('ant-btn-dangerous');
 }
@@ -1656,16 +1668,24 @@ async function surfaceCounts(page: Page): Promise<SurfaceCounts> {
         style.visibility !== 'hidden' &&
         Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
     }).length;
+    const popovers = Array.from(document.querySelectorAll('.ant-popover:not(.ant-popover-hidden)')).filter((element) => {
+      if (!(element instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(element);
+      return style.display !== 'none' &&
+        style.visibility !== 'hidden' &&
+        Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
+    }).length;
     return {
       drawers,
-      modals
+      modals,
+      popovers
     };
   });
 }
 
 async function hasOpenSurfaces(page: Page): Promise<boolean> {
   const counts = await surfaceCounts(page);
-  return counts.drawers > 0 || counts.modals > 0;
+  return counts.drawers > 0 || counts.modals > 0 || counts.popovers > 0;
 }
 
 function recordNewSurfacesFromSignals(before: InteractionSignal, after: InteractionSignal, visit: InteractionVisit): void {
