@@ -1480,13 +1480,28 @@ async function clickMarkedElement(page: Page, id: string): Promise<boolean> {
     return false;
   }
   await handle.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center' })).catch(() => undefined);
+  const clickable = await handle.evaluate((element) => {
+    if (!(element instanceof HTMLElement)) {
+      return false;
+    }
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+    const x = Math.min(Math.max(rect.left + rect.width / 2, 0), window.innerWidth - 1);
+    const y = Math.min(Math.max(rect.top + rect.height / 2, 0), window.innerHeight - 1);
+    const top = document.elementFromPoint(x, y);
+    return Boolean(top && (element === top || element.contains(top)));
+  }).catch(() => false);
+  if (!clickable) {
+    return false;
+  }
   await handle.click({ delay: 10 }).catch(async () => {
-    await page.evaluate((currentSelector) => {
-      const element = document.querySelector(currentSelector);
+    await handle.evaluate((element) => {
       if (element instanceof HTMLElement) {
         element.click();
       }
-    }, selector);
+    }).catch(() => undefined);
   });
   return true;
 }
