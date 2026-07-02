@@ -979,9 +979,15 @@ async function exerciseButtons(
   if (depth > 2) {
     return;
   }
+  if (scope === 'page' && await hasOpenSurfaces(page)) {
+    await closeTransientSurfaces(page, config, visit);
+  }
   const buttons = uniqueElements(await collectElements(page, 'button:not([disabled]), [role="button"]:not([aria-disabled="true"])', scope));
   visit.buttonsSeen += buttons.length;
   for (const button of buttons) {
+    if (scope === 'page' && await hasOpenSurfaces(page)) {
+      await closeTransientSurfaces(page, config, visit);
+    }
     const skipReason = skipReasonForButton(button);
     if (skipReason) {
       visit.buttonsSkipped += 1;
