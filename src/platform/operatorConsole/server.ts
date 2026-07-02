@@ -135,7 +135,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
 
   server.get('/api/v1/auth/status', async () => deps.auth.authStatus());
   server.post('/api/v1/auth/session', async (request, reply) => {
-    const body = authSessionSchema.parse(request.body);
+    const body = parseAuthSessionBody(request.body);
     const sessionId = deps.auth.createSession(body.token);
     deps.auth.setSessionCookie(reply, sessionId);
     return { ok: true };
@@ -215,6 +215,17 @@ function requestHeaderValue(request: FastifyRequest, name: string): string {
     return value[0]?.trim() ?? '';
   }
   return typeof value === 'string' ? value.trim() : '';
+}
+
+function parseAuthSessionBody(body: unknown): z.infer<typeof authSessionSchema> {
+  if (typeof body === 'string') {
+    try {
+      return authSessionSchema.parse(JSON.parse(body));
+    } catch {
+      return authSessionSchema.parse(Object.fromEntries(new URLSearchParams(body)));
+    }
+  }
+  return authSessionSchema.parse(body);
 }
 
 function controlRequiresRuntime(control: ControlDescriptor): boolean {

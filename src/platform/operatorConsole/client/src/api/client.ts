@@ -78,6 +78,26 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   return await response.json() as T;
 }
 
+export async function createAuthSession(token: string): Promise<void> {
+  const response = await fetch('/api/v1/auth/session', {
+    method: 'POST',
+    headers: {
+      'content-type': 'text/plain'
+    },
+    credentials: 'same-origin',
+    cache: 'no-store',
+    body: JSON.stringify({ token })
+  });
+
+  if (!response.ok) {
+    const payload = await readPayload(response);
+    const message = payload && typeof payload === 'object' && 'error' in payload
+      ? String((payload as { error?: unknown }).error)
+      : response.statusText || `HTTP ${response.status}`;
+    throw new ApiError(message, response.status, payload);
+  }
+}
+
 function notifyFrontendStale(): void {
   if (frontendStale) {
     return;

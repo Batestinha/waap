@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Form, Input, Space, Typography } from 'antd';
 import { Shield } from 'lucide-react';
 import type { AuthStatus } from '../types';
-import { api, errorMessage } from '../api/client';
+import { createAuthSession, errorMessage } from '../api/client';
 
 export function LoginPage(props: {
   authStatus: AuthStatus;
@@ -19,7 +19,7 @@ export function LoginPage(props: {
     setError('');
     setSubmitting(true);
     try {
-      await api('/api/v1/auth/session', { method: 'POST', bodyJson: { token: value } });
+      await createAuthSession(value);
       const url = new URL(location.href);
       url.searchParams.delete('token');
       history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);

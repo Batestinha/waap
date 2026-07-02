@@ -74,6 +74,40 @@ describe('operator console', () => {
     expect(() => auth.createSession('configured-secret')).not.toThrow();
   });
 
+  it('accepts simple text login requests for the operator-console session', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        ...consoleEnv(),
+        OPERATOR_CONSOLE_PUBLIC_ORIGIN: 'https://wa-bot-operator-console.example.ts.net',
+        OPERATOR_CONSOLE_ALLOWED_ORIGINS: 'https://wa-bot-operator-console.example.ts.net'
+      }
+    });
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      profiles: { launcherState: vi.fn() } as never,
+      operations: {} as never
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/auth/session',
+      headers: {
+        'content-type': 'text/plain',
+        origin: 'https://wa-bot-operator-console.example.ts.net'
+      },
+      payload: JSON.stringify({ token: 'test-token' })
+    });
+    await server.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(String(response.headers['set-cookie'])).toContain('operator_console_session=');
+    expect(String(response.headers['set-cookie'])).toContain('Secure');
+  });
+
   it('builds a manifest from registered modules', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() });
