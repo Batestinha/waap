@@ -22,7 +22,7 @@ export function OperatorLayout(props: {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const screens = Grid.useBreakpoint();
-  const isMobile = screens.md === false;
+  const isMobile = screens.md === false || (screens.md === undefined && window.innerWidth < 768);
   const location = useLocation();
   const navigate = useNavigate();
   const activePageId = pageIdForPath(location.pathname, props.pages) || 'overview';
