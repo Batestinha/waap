@@ -115,6 +115,7 @@ interface BlockedMutation {
   method: string;
   url: string;
   postDataBytes: number;
+  responseKind: string;
 }
 
 interface BrowserDialogRecord {
@@ -126,6 +127,15 @@ interface BrowserDialogRecord {
   action: 'accepted';
 }
 
+interface SemanticInteractionFailure {
+  at: string;
+  pageId?: string | undefined;
+  viewport?: string | undefined;
+  kind: 'blocked-mutation-success' | 'blocked-mutation-without-error' | 'inert-command';
+  label: string;
+  details: string;
+}
+
 interface InteractionReport {
   mode: InteractionMode;
   visits: InteractionVisit[];
@@ -133,6 +143,26 @@ interface InteractionReport {
   skipped: InteractionSkip[];
   blockedMutations: BlockedMutation[];
   dialogs: BrowserDialogRecord[];
+  semanticFailures: SemanticInteractionFailure[];
+}
+
+interface NoticeSnapshot {
+  kind: 'success' | 'error' | 'warning' | 'info' | 'unknown';
+  text: string;
+}
+
+interface InteractionSignal {
+  url: string;
+  contentText: string;
+  actionResultText: string;
+  messages: NoticeSnapshot[];
+  surfaces: SurfaceCounts;
+  blockedMutationCount: number;
+}
+
+interface BlockedMutationResponse {
+  responseKind: string;
+  body: unknown;
 }
 
 interface SoakReport {
@@ -288,6 +318,7 @@ async function main(): Promise<void> {
       await verifyResponsiveShell(page, config, runContext);
       await runPageLoop(page, pages, config, runContext, report);
       assertNoBrowserEvents(report.events);
+      assertNoSemanticInteractionFailures(report.interactions.semanticFailures);
       report.status = 'passed';
     } finally {
       await browser.close();
@@ -306,6 +337,7 @@ async function main(): Promise<void> {
       pagesVisited: report.visits.length,
       interactionVisits: report.interactions.visits.length,
       interactions: report.interactions.totals,
+      semanticFailures: report.interactions.semanticFailures.length,
       browserEvents: report.events.length,
       artifactsDir: report.artifactsDir,
       error: report.error ? firstLine(report.error) : undefined
@@ -697,6 +729,7 @@ async function exerciseOperatorPage(
   try {
     await prepareInteractionHarness(page);
     visit.formsSeen = await countVisibleElements(page, 'form', 'all');
+    await exerciseTargetedSemanticProbes(page, descriptor, config, runContext, interactions, visit);
     await exerciseVisibleControls(page, config, runContext, interactions, visit, 'all');
     await exerciseTabs(page, config, runContext, interactions, visit);
     await exerciseActionRunner(page, config, runContext, interactions, visit);
@@ -941,7 +974,7 @@ async function exerciseButtons(
       recordSkip(interactions, runContext, 'button', elementLabel(button), skipReason);
       continue;
     }
-    const before = await surfaceCounts(page);
+    const before = await interactionSignal(page, interactions);
     if (!(await clickMarkedElement(page, button.id))) {
       continue;
     }
@@ -950,13 +983,65 @@ async function exerciseButtons(
       visit.submitButtonsClicked += button.type === 'submit' ? 1 : 0;
     }
     await settleAfterInteraction(page, config);
-    await recordNewSurfaces(page, before, visit);
+    const after = await interactionSignal(page, interactions);
+    recordNewSurfacesFromSignals(before, after, visit);
+    recordButtonSemanticFailures(interactions, runContext, button, before, after);
     if ((await hasOpenSurfaces(page)) && depth < 2) {
       await exerciseVisibleControls(page, config, runContext, interactions, visit, 'overlay');
       await exerciseButtons(page, config, runContext, interactions, visit, 'overlay', depth + 1);
       await closeTransientSurfaces(page, config, visit);
     }
   }
+}
+
+async function exerciseTargetedSemanticProbes(
+  page: Page,
+  descriptor: OperatorConsolePageDescriptor,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport,
+  visit: InteractionVisit
+): Promise<void> {
+  if (descriptor.id === 'scopes') {
+    await probeScopeDelete(page, config, runContext, interactions, visit);
+  }
+}
+
+async function probeScopeDelete(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport,
+  visit: InteractionVisit
+): Promise<void> {
+  const deleteButton = (await collectElements(page, 'button:not([disabled])', 'page'))
+    .find((button) => /^delete scope$/i.test(elementLabel(button)));
+  if (!deleteButton) {
+    recordSemanticFailure(interactions, runContext, 'inert-command', 'Delete Scope', 'Targeted Scopes delete probe could not find an enabled Delete Scope button.');
+    return;
+  }
+
+  const before = await interactionSignal(page, interactions);
+  if (!(await clickMarkedElement(page, deleteButton.id))) {
+    recordSemanticFailure(interactions, runContext, 'inert-command', 'Delete Scope', 'Targeted Scopes delete probe could not click the Delete Scope button.');
+    return;
+  }
+  visit.buttonsClicked += 1;
+  visit.submitButtonsClicked += 1;
+  await settleAfterInteraction(page, config);
+
+  const confirmButton = (await collectElements(page, '.ant-modal-confirm-btns .ant-btn-primary:not([disabled])', 'overlay'))[0];
+  if (confirmButton) {
+    if (await clickMarkedElement(page, confirmButton.id)) {
+      visit.buttonsClicked += 1;
+      await settleAfterInteraction(page, config);
+    }
+  }
+
+  const after = await interactionSignal(page, interactions);
+  recordNewSurfacesFromSignals(before, after, visit);
+  recordButtonSemanticFailures(interactions, runContext, deleteButton, before, after);
+  await closeTransientSurfaces(page, config, visit);
 }
 
 async function exerciseActionRunner(
@@ -1011,11 +1096,16 @@ async function exerciseActionRunner(
     await exerciseVisibleControls(page, config, runContext, interactions, visit, 'page');
     const runButtons = (await collectElements(page, 'button:not([disabled])', 'page')).filter((button) => /^run$/i.test(elementLabel(button)));
     const runButton = runButtons[0];
+    const before = runButton ? await interactionSignal(page, interactions) : null;
     if (runButton && await clickMarkedElement(page, runButton.id)) {
       visit.buttonsClicked += 1;
       visit.submitButtonsClicked += 1;
       visit.actionRunnerSubmissions += 1;
       await settleAfterInteraction(page, config);
+      const after = await interactionSignal(page, interactions);
+      if (before) {
+        recordButtonSemanticFailures(interactions, runContext, runButton, before, after);
+      }
     }
   }
 }
@@ -1053,28 +1143,87 @@ async function installSafeMutationBlocker(page: Page, runContext: RunContext, in
         await request.continue();
         return;
       }
+      const response = blockedMutationResponse(request.method(), request.url(), request.postData());
       interactions.blockedMutations.push({
         at: new Date().toISOString(),
         pageId: runContext.currentPageId,
         viewport: runContext.currentViewport,
         method: request.method(),
         url: pathAndQuery(request.url()),
-        postDataBytes: request.postData()?.length ?? 0
+        postDataBytes: request.postData()?.length ?? 0,
+        responseKind: response.responseKind
       });
       await request.respond({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          ok: true,
-          soakBlocked: true,
-          id: 'operator-console-soak-blocked',
-          sessionId: 'operator-console-soak-blocked-session',
-          botProfileId: 'operator-console-soak-blocked-profile',
-          envFile: '.env.operator-console-soak'
-        })
+        body: JSON.stringify(response.body)
       });
     })().catch(() => undefined);
   });
+}
+
+function blockedMutationResponse(method: string, url: string, postData: string | undefined): BlockedMutationResponse {
+  const parsed = new URL(url);
+  const body = parseRequestJson(postData);
+  const actionPrefix = '/api/v1/operator-console/actions/';
+  if (method.toUpperCase() === 'POST' && parsed.pathname.startsWith(actionPrefix)) {
+    const actionId = decodeURIComponent(parsed.pathname.slice(actionPrefix.length));
+    return {
+      responseKind: `operator-action:${actionId}:non-completing`,
+      body: {
+        ok: true,
+        actionId,
+        result: nonCompletingActionResult(actionId, body)
+      }
+    };
+  }
+  return {
+    responseKind: 'mutation-blocked',
+    body: genericBlockedMutationResult()
+  };
+}
+
+function nonCompletingActionResult(actionId: string, body: Record<string, unknown>): unknown {
+  if (actionId === 'scope.delete') {
+    return {
+      deleted: false,
+      scopeId: typeof body.scopeId === 'string' && body.scopeId.trim() ? body.scopeId : 'operator-console-soak-scope',
+      blockers: {
+        children: 1,
+        groups: 1,
+        pluginInstances: 1,
+        pluginIdentityConfigs: 0,
+        pluginDataRecords: 0,
+        roleAssignments: 0,
+        permissionOverrides: 0,
+        languagePackInstallations: 0,
+        localePreferences: 0
+      },
+      deletedScopeIds: []
+    };
+  }
+  return genericBlockedMutationResult();
+}
+
+function genericBlockedMutationResult(): Record<string, unknown> {
+  return {
+    ok: false,
+    completed: false,
+    soakBlocked: true,
+    error: 'Mutation blocked by operator-console browser soak; no backend state changed.'
+  };
+}
+
+function parseRequestJson(postData: string | undefined): Record<string, unknown> {
+  if (!postData) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(postData) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
 }
 
 function shouldBlockMutationRequest(method: string, url: string): boolean {
@@ -1348,6 +1497,129 @@ function skipReasonForButton(button: InteractiveElement): string | null {
   return null;
 }
 
+async function interactionSignal(page: Page, interactions: InteractionReport): Promise<InteractionSignal> {
+  const snapshot = await page.evaluate(() => {
+    const contentText = compactForSignal(document.querySelector('.operator-content')?.textContent ?? '');
+    const actionResultText = compactForSignal(
+      Array.from(document.querySelectorAll('.ant-drawer'))
+        .filter((drawer) => drawer.textContent?.includes('Action Result'))
+        .map((drawer) => drawer.textContent ?? '')
+        .join('\n')
+    );
+    const messages = Array.from(document.querySelectorAll('.ant-message-notice')).map((notice) => {
+      const element = notice as HTMLElement;
+      const text = compactForSignal(element.textContent ?? '');
+      const kind = element.querySelector('.ant-message-success') ? 'success'
+        : element.querySelector('.ant-message-error') ? 'error'
+          : element.querySelector('.ant-message-warning') ? 'warning'
+            : element.querySelector('.ant-message-info') ? 'info'
+              : 'unknown';
+      return { kind, text };
+    });
+    return {
+      url: window.location.href,
+      contentText,
+      actionResultText,
+      messages
+    };
+
+    function compactForSignal(value: string): string {
+      return value.replace(/\s+/g, ' ').trim();
+    }
+  }) as Omit<InteractionSignal, 'surfaces' | 'blockedMutationCount'>;
+  return {
+    ...snapshot,
+    surfaces: await surfaceCounts(page),
+    blockedMutationCount: interactions.blockedMutations.length
+  };
+}
+
+function recordButtonSemanticFailures(
+  interactions: InteractionReport,
+  runContext: RunContext,
+  button: InteractiveElement,
+  before: InteractionSignal,
+  after: InteractionSignal
+): void {
+  const label = elementLabel(button);
+  const blockedMutationCount = after.blockedMutationCount - before.blockedMutationCount;
+  if (blockedMutationCount > 0) {
+    const successMessages = newMessages(before, after).filter((message) => message.kind === 'success');
+    if (successMessages.length > 0) {
+      recordSemanticFailure(interactions, runContext, 'blocked-mutation-success', label, `Blocked mutation was presented as success: ${successMessages.map((message) => message.text).join(' | ')}`);
+    }
+    if (!hasVisibleFailureSignal(before, after)) {
+      recordSemanticFailure(interactions, runContext, 'blocked-mutation-without-error', label, 'Blocked mutation did not produce a visible error, refusal, or non-completion state.');
+    }
+    return;
+  }
+
+  if (isCommandLikeButton(button) && !interactionChanged(before, after)) {
+    recordSemanticFailure(interactions, runContext, 'inert-command', label, 'Command-like button produced no request, navigation, message, overlay, action result, or content change.');
+  }
+}
+
+function recordSemanticFailure(
+  interactions: InteractionReport,
+  runContext: RunContext,
+  kind: SemanticInteractionFailure['kind'],
+  label: string,
+  details: string
+): void {
+  interactions.semanticFailures.push({
+    at: new Date().toISOString(),
+    pageId: runContext.currentPageId,
+    viewport: runContext.currentViewport,
+    kind,
+    label,
+    details
+  });
+}
+
+function newMessages(before: InteractionSignal, after: InteractionSignal): NoticeSnapshot[] {
+  const seen = new Map<string, number>();
+  for (const message of before.messages) {
+    const key = `${message.kind}:${message.text}`;
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+  }
+  const result: NoticeSnapshot[] = [];
+  for (const message of after.messages) {
+    const key = `${message.kind}:${message.text}`;
+    const count = seen.get(key) ?? 0;
+    if (count > 0) {
+      seen.set(key, count - 1);
+      continue;
+    }
+    result.push(message);
+  }
+  return result;
+}
+
+function hasVisibleFailureSignal(before: InteractionSignal, after: InteractionSignal): boolean {
+  const text = [
+    ...newMessages(before, after).map((message) => `${message.kind} ${message.text}`),
+    after.actionResultText !== before.actionResultText ? after.actionResultText : ''
+  ].join(' ').toLowerCase();
+  return /\b(error|failed|failure|blocked|refus|not completed|not deleted|not saved|not changed|unable|invalid|denied)\b/.test(text);
+}
+
+function interactionChanged(before: InteractionSignal, after: InteractionSignal): boolean {
+  return before.url !== after.url ||
+    before.contentText !== after.contentText ||
+    before.actionResultText !== after.actionResultText ||
+    before.surfaces.drawers !== after.surfaces.drawers ||
+    before.surfaces.modals !== after.surfaces.modals ||
+    newMessages(before, after).length > 0;
+}
+
+function isCommandLikeButton(button: InteractiveElement): boolean {
+  const label = elementLabel(button).toLowerCase();
+  if (button.type === 'submit' || button.classes.includes('ant-btn-primary') || button.classes.includes('ant-btn-dangerous')) {
+    return true;
+  }
+  return /\b(add|apply|archive|attach|cancel|check|clear|confirm|create|delete|detach|disable|discover|enable|forget|grant|ignore|install|leave|link|refresh|remove|request|reset|restart|retry|revoke|rotate|run|save|send|set|sideload|start|stop|sync|test|unlink|unignore|update|verify)\b/.test(label);
+}
+
 async function surfaceCounts(page: Page): Promise<SurfaceCounts> {
   return page.evaluate(() => {
     const drawers = Array.from(document.querySelectorAll('.ant-drawer')).filter((element) => {
@@ -1376,10 +1648,9 @@ async function hasOpenSurfaces(page: Page): Promise<boolean> {
   return counts.drawers > 0 || counts.modals > 0;
 }
 
-async function recordNewSurfaces(page: Page, before: SurfaceCounts, visit: InteractionVisit): Promise<void> {
-  const after = await surfaceCounts(page);
-  visit.drawersOpened += Math.max(0, after.drawers - before.drawers);
-  visit.modalsOpened += Math.max(0, after.modals - before.modals);
+function recordNewSurfacesFromSignals(before: InteractionSignal, after: InteractionSignal, visit: InteractionVisit): void {
+  visit.drawersOpened += Math.max(0, after.surfaces.drawers - before.surfaces.drawers);
+  visit.modalsOpened += Math.max(0, after.surfaces.modals - before.surfaces.modals);
 }
 
 async function closeTransientSurfaces(page: Page, config: Config, visit?: InteractionVisit): Promise<void> {
@@ -1431,7 +1702,8 @@ function emptyInteractionReport(mode: InteractionMode): InteractionReport {
     totals: zeroInteractionTotals(),
     skipped: [],
     blockedMutations: [],
-    dialogs: []
+    dialogs: [],
+    semanticFailures: []
   };
 }
 
@@ -1578,6 +1850,14 @@ function assertNoBrowserEvents(events: BrowserEvent[]): void {
   }
   const preview = events.slice(0, 5).map((event) => `${event.kind}: ${event.message}`).join('\n');
   throw new Error(`Browser soak captured ${events.length} unexpected browser/API event(s):\n${preview}`);
+}
+
+function assertNoSemanticInteractionFailures(failures: SemanticInteractionFailure[]): void {
+  if (failures.length === 0) {
+    return;
+  }
+  const preview = failures.slice(0, 20).map((failure) => `${failure.kind}: ${failure.viewport ?? '-'} ${failure.pageId ?? '-'} ${failure.label}: ${failure.details}`).join('\n');
+  throw new Error(`Browser soak captured ${failures.length} semantic interaction failure(s):\n${preview}`);
 }
 
 function pagesFromManifest(manifest: OperatorConsoleManifest): OperatorConsolePageDescriptor[] {

@@ -75,7 +75,11 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   if (response.status === 204) {
     return undefined as T;
   }
-  return await response.json() as T;
+  const payload = await response.json() as T;
+  if (isMutationMethod(requestInit.method)) {
+    assertMutationCompleted(payload);
+  }
+  return payload;
 }
 
 export async function createAuthSession(token: string): Promise<void> {
@@ -120,6 +124,18 @@ export function errorMessage(error: unknown): string {
     return error.message;
   }
   return String(error);
+}
+
+export function assertMutationCompleted<T>(payload: T): T {
+  const failure = mutationCompletionError(payload);
+  if (failure) {
+    throw new Error(failure);
+  }
+  return payload;
+}
+
+export function mutationCompletionError(payload: unknown): string | null {
+  return mutationCompletionErrorFor(payload, new Set<object>());
 }
 
 export async function checkSession(authRequired: boolean): Promise<boolean> {
@@ -169,4 +185,127 @@ async function readPayload(response: Response): Promise<unknown> {
   } catch {
     return text;
   }
+}
+
+function isMutationMethod(method: string | undefined): boolean {
+  return ['POST', 'PUT', 'PATCH', 'DELETE'].includes((method ?? 'GET').toUpperCase());
+}
+
+function mutationCompletionErrorFor(payload: unknown, seen: Set<object>): string | null {
+  if (!isPlainRecord(payload)) {
+    return null;
+  }
+  if (seen.has(payload)) {
+    return null;
+  }
+  seen.add(payload);
+
+  if (payload.ok === false) {
+    return mutationFailureMessage(payload, 'Action was not completed.');
+  }
+  if (payload.completed === false) {
+    return mutationFailureMessage(payload, 'Action was not completed.');
+  }
+  if (payload.deleted === false) {
+    return mutationFailureMessage(payload, 'Delete did not complete.');
+  }
+  if (payload.saved === false) {
+    return mutationFailureMessage(payload, 'Save did not complete.');
+  }
+  if (payload.changed === false) {
+    return mutationFailureMessage(payload, 'Change did not complete.');
+  }
+  if (payload.soakBlocked === true) {
+    return mutationFailureMessage(payload, 'Mutation was blocked before changing backend state.');
+  }
+  if (isFailureStatus(payload.status)) {
+    return mutationFailureMessage(payload, 'Action failed.');
+  }
+  if (Object.hasOwn(payload, 'result')) {
+    return mutationCompletionErrorFor(payload.result, seen);
+  }
+  return null;
+}
+
+function mutationFailureMessage(payload: Record<string, unknown>, fallback: string): string {
+  if (payload.deleted === false) {
+    const scopeDeleteMessage = scopeDeleteFailureMessage(payload);
+    if (scopeDeleteMessage) {
+      return scopeDeleteMessage;
+    }
+  }
+
+  const explicit = stringField(payload, 'error') ??
+    stringField(payload, 'message') ??
+    stringField(payload, 'reason') ??
+    arrayField(payload, 'errors');
+  if (explicit) {
+    return explicit;
+  }
+  if (payload.soakBlocked === true) {
+    return 'Mutation was blocked before changing backend state.';
+  }
+  return fallback;
+}
+
+function scopeDeleteFailureMessage(payload: Record<string, unknown>): string | null {
+  if (!Object.hasOwn(payload, 'scopeId') && !Object.hasOwn(payload, 'blockers')) {
+    return null;
+  }
+  const scopeId = stringField(payload, 'scopeId') ?? 'the selected scope';
+  const blockers = blockerSummary(payload.blockers);
+  return blockers
+    ? `Scope ${scopeId} was not deleted. Select the required cleanup options for: ${blockers}.`
+    : `Scope ${scopeId} was not deleted.`;
+}
+
+function blockerSummary(value: unknown): string {
+  if (!isPlainRecord(value)) {
+    return '';
+  }
+  const labels: Array<[string, string]> = [
+    ['children', 'children'],
+    ['groups', 'groups'],
+    ['pluginInstances', 'plugin instances'],
+    ['pluginIdentityConfigs', 'plugin identity config'],
+    ['pluginDataRecords', 'plugin data'],
+    ['roleAssignments', 'role assignments'],
+    ['permissionOverrides', 'permission overrides'],
+    ['languagePackInstallations', 'language packs'],
+    ['localePreferences', 'locale preferences']
+  ];
+  return labels
+    .map(([key, label]) => ({ label, count: numberField(value[key]) }))
+    .filter((entry) => entry.count > 0)
+    .map((entry) => `${entry.label}=${entry.count}`)
+    .join(', ');
+}
+
+function stringField(payload: Record<string, unknown>, key: string): string | null {
+  const value = payload[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function arrayField(payload: Record<string, unknown>, key: string): string | null {
+  const value = payload[key];
+  if (!Array.isArray(value) || value.length === 0) {
+    return null;
+  }
+  return value.map((entry) => String(entry)).filter(Boolean).join(', ') || null;
+}
+
+function numberField(value: unknown): number {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function isFailureStatus(value: unknown): boolean {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  return ['blocked', 'denied', 'error', 'failed', 'failure', 'refused'].includes(value.toLowerCase());
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }

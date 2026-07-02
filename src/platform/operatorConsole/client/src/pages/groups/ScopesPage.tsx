@@ -13,7 +13,7 @@ import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
 import { api, errorMessage, withQueryParams } from '../../api/client';
-import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
+import { asArray, asRecord, numberValue, rowKey, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse } from '../../types';
 
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
@@ -132,7 +132,8 @@ function DeleteScopeCard(props: { scopes: JsonRecord[]; runAction: ReturnType<ty
         confirm: true,
         confirmTitle: 'Delete scope',
         confirmContent: `Delete ${values.scopeId}?`,
-        successMessage: 'Scope deleted.'
+        successMessage: 'Scope deleted.',
+        validateResult: validateScopeDeleteResult
       })}>
         <Form.Item name="scopeId" label="Scope" rules={[{ required: true }]}><Select options={deletable.map((scope) => ({ value: stringValue(scope.id), label: scopeLabel(scope) }))} /></Form.Item>
         <div className="checkbox-grid">
@@ -146,6 +147,38 @@ function DeleteScopeCard(props: { scopes: JsonRecord[]; runAction: ReturnType<ty
       </Form>
     </Card>
   );
+}
+
+function validateScopeDeleteResult(result: unknown): string | null {
+  const record = asRecord(result);
+  if (record.deleted === true) {
+    return null;
+  }
+
+  const scopeId = stringValue(record.scopeId, 'the selected scope');
+  const blockers = formatScopeDeleteBlockers(asRecord(record.blockers));
+  return blockers
+    ? `Scope ${scopeId} was not deleted. Select the required cleanup options for: ${blockers}.`
+    : `Scope ${scopeId} was not deleted.`;
+}
+
+function formatScopeDeleteBlockers(blockers: JsonRecord): string {
+  const entries: Array<[string, string]> = [
+    ['children', 'children'],
+    ['groups', 'groups'],
+    ['pluginInstances', 'plugin instances'],
+    ['pluginIdentityConfigs', 'plugin identity config'],
+    ['pluginDataRecords', 'plugin data'],
+    ['roleAssignments', 'role assignments'],
+    ['permissionOverrides', 'permission overrides'],
+    ['languagePackInstallations', 'language packs'],
+    ['localePreferences', 'locale preferences']
+  ];
+  return entries
+    .map(([key, label]) => ({ label, count: numberValue(blockers[key]) }))
+    .filter((entry) => entry.count > 0)
+    .map((entry) => `${entry.label}=${entry.count}`)
+    .join(', ');
 }
 
 function ScopeDetail(props: {

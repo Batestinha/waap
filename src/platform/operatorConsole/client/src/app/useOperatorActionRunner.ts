@@ -10,6 +10,7 @@ export interface OperatorActionRunOptions<T = unknown> {
   confirmContent?: string;
   successMessage?: string;
   onSuccess?: (result: T) => void;
+  validateResult?: (result: T) => string | null | undefined;
 }
 
 export function useOperatorActionRunner(defaultOnSuccess?: () => void, runtimeBindingId?: string | undefined): {
@@ -26,6 +27,10 @@ export function useOperatorActionRunner(defaultOnSuccess?: () => void, runtimeBi
         const baseBody = runtimeBindingId ? { ...(options.body ?? {}), runtimeBindingId } : options.body;
         const body = options.confirm ? { ...(baseBody ?? {}), confirm: true } : baseBody;
         const payload = await runOperatorAction<T>(options.actionId, body ?? {});
+        const validationError = options.validateResult?.(payload);
+        if (validationError) {
+          throw new Error(validationError);
+        }
         setResult(payload);
         message.success(options.successMessage ?? 'Action completed.');
         options.onSuccess?.(payload);
