@@ -56,6 +56,85 @@ interface PageVisit {
   bodyTextLength: number;
 }
 
+interface InteractionVisit {
+  at: string;
+  pageId: string;
+  title: string;
+  path: string;
+  viewport: string;
+  durationMs: number;
+  formsSeen: number;
+  tabsSeen: number;
+  tabsClicked: number;
+  inputsSeen: number;
+  inputsChanged: number;
+  textareasSeen: number;
+  textareasChanged: number;
+  nativeSelectsSeen: number;
+  nativeSelectsChanged: number;
+  antSelectsSeen: number;
+  antSelectsChanged: number;
+  checkboxesSeen: number;
+  checkboxesToggled: number;
+  radiosSeen: number;
+  radiosSelected: number;
+  switchesSeen: number;
+  switchesToggled: number;
+  uploadsSeen: number;
+  uploadsAttached: number;
+  buttonsSeen: number;
+  buttonsClicked: number;
+  submitButtonsClicked: number;
+  buttonsSkipped: number;
+  drawersOpened: number;
+  modalsOpened: number;
+  actionRunnerOptionsSeen: number;
+  actionRunnerSubmissions: number;
+}
+
+interface InteractionTotals extends Omit<InteractionVisit, 'at' | 'pageId' | 'title' | 'path' | 'viewport' | 'durationMs'> {
+  visits: number;
+  mutationRequestsBlocked: number;
+  dialogsAccepted: number;
+  skipped: number;
+}
+
+interface InteractionSkip {
+  at: string;
+  pageId?: string | undefined;
+  viewport?: string | undefined;
+  kind: 'button' | 'element' | 'upload' | 'action-runner';
+  label: string;
+  reason: string;
+}
+
+interface BlockedMutation {
+  at: string;
+  pageId?: string | undefined;
+  viewport?: string | undefined;
+  method: string;
+  url: string;
+  postDataBytes: number;
+}
+
+interface BrowserDialogRecord {
+  at: string;
+  pageId?: string | undefined;
+  viewport?: string | undefined;
+  type: string;
+  message: string;
+  action: 'accepted';
+}
+
+interface InteractionReport {
+  mode: InteractionMode;
+  visits: InteractionVisit[];
+  totals: InteractionTotals;
+  skipped: InteractionSkip[];
+  blockedMutations: BlockedMutation[];
+  dialogs: BrowserDialogRecord[];
+}
+
 interface SoakReport {
   status: 'passed' | 'failed';
   startedAt: string;
@@ -67,8 +146,10 @@ interface SoakReport {
     authMode: 'auto' | 'browser' | 'api';
     durationMs: number;
     pageDwellMs: number;
+    interactionDelayMs: number;
     viewportNames: string[];
     headed: boolean;
+    interactionMode: InteractionMode;
     adminToken: 'configured' | 'missing';
     authTokenSource: AuthTokenSource;
   };
@@ -79,6 +160,7 @@ interface SoakReport {
     pageCount: number;
   } | undefined;
   visits: PageVisit[];
+  interactions: InteractionReport;
   events: BrowserEvent[];
   artifactsDir: string;
   error?: string | undefined;
@@ -99,8 +181,10 @@ interface Config {
   authMode: 'auto' | 'browser' | 'api';
   durationMs: number;
   pageDwellMs: number;
+  interactionDelayMs: number;
   requestTimeoutMs: number;
   headed: boolean;
+  interactionMode: InteractionMode;
   viewports: ViewportProfile[];
   artifactsDir: string;
   executablePath?: string | undefined;
@@ -108,10 +192,36 @@ interface Config {
 
 type AuthTokenSource = 'env' | 'default' | 'launcher';
 type BaseUrlSource = 'env' | 'default' | 'launcher-public-origin';
+type InteractionMode = 'safe' | 'off';
+type InteractionScope = 'page' | 'overlay' | 'all';
+
+interface InteractiveElement {
+  id: string;
+  tag: string;
+  type: string;
+  role: string;
+  text: string;
+  label: string;
+  ariaLabel: string;
+  title: string;
+  placeholder: string;
+  name: string;
+  value: string;
+  classes: string;
+  disabled: boolean;
+  checked: boolean;
+  href: string;
+}
+
+interface SurfaceCounts {
+  drawers: number;
+  modals: number;
+}
 
 const DEFAULT_ADMIN_TOKEN = 'dev-only-change-me-operator-console-token';
 const DEFAULT_DURATION_MS = 5 * 60 * 1000;
 const DEFAULT_PAGE_DWELL_MS = 1000;
+const DEFAULT_INTERACTION_DELAY_MS = 75;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 const VIEWPORTS: Record<string, ViewportProfile> = {
@@ -134,12 +244,15 @@ async function main(): Promise<void> {
       authMode: config.authMode,
       durationMs: config.durationMs,
       pageDwellMs: config.pageDwellMs,
+      interactionDelayMs: config.interactionDelayMs,
       viewportNames: config.viewports.map((viewport) => viewport.name),
       headed: config.headed,
+      interactionMode: config.interactionMode,
       adminToken: config.adminToken ? 'configured' : 'missing',
       authTokenSource: config.authTokenSource
     },
     visits: [],
+    interactions: emptyInteractionReport(config.interactionMode),
     events: [],
     artifactsDir: config.artifactsDir
   };
@@ -156,6 +269,7 @@ async function main(): Promise<void> {
     try {
       const page = await browser.newPage();
       const runContext: RunContext = { events: report.events };
+      attachDialogCapture(page, runContext, report.interactions);
       await signIn(page, config);
       attachBrowserEventCapture(page, runContext);
       const manifest = await fetchPrivateManifest(page);
@@ -170,8 +284,9 @@ async function main(): Promise<void> {
         throw new Error('Operator console private manifest did not declare any pages.');
       }
 
+      await installSafeMutationBlocker(page, runContext, report.interactions);
       await verifyResponsiveShell(page, config, runContext);
-      await runPageLoop(page, pages, config, runContext, report.visits);
+      await runPageLoop(page, pages, config, runContext, report);
       assertNoBrowserEvents(report.events);
       report.status = 'passed';
     } finally {
@@ -184,10 +299,13 @@ async function main(): Promise<void> {
     const finishedAt = new Date();
     report.finishedAt = finishedAt.toISOString();
     report.durationMs = finishedAt.getTime() - startedAt.getTime();
+    report.interactions.totals = interactionTotals(report.interactions);
     writeFileSync(path.join(config.artifactsDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     console.log(JSON.stringify({
       status: report.status,
       pagesVisited: report.visits.length,
+      interactionVisits: report.interactions.visits.length,
+      interactions: report.interactions.totals,
       browserEvents: report.events.length,
       artifactsDir: report.artifactsDir,
       error: report.error ? firstLine(report.error) : undefined
@@ -204,8 +322,10 @@ function loadConfig(startedAt: Date): Config {
   const authMode = envAuthMode('OPERATOR_CONSOLE_SOAK_AUTH_MODE', 'auto');
   const durationMs = envInteger('OPERATOR_CONSOLE_SOAK_DURATION_MS', DEFAULT_DURATION_MS, 1_000, 24 * 60 * 60 * 1000);
   const pageDwellMs = envInteger('OPERATOR_CONSOLE_SOAK_PAGE_DWELL_MS', DEFAULT_PAGE_DWELL_MS, 0, 60_000);
+  const interactionDelayMs = envInteger('OPERATOR_CONSOLE_SOAK_INTERACTION_DELAY_MS', DEFAULT_INTERACTION_DELAY_MS, 0, 5_000);
   const requestTimeoutMs = envInteger('OPERATOR_CONSOLE_SOAK_REQUEST_TIMEOUT_MS', DEFAULT_REQUEST_TIMEOUT_MS, 1_000, 120_000);
   const headed = process.env.OPERATOR_CONSOLE_SOAK_HEADED === '1';
+  const interactionMode = envInteractionMode('OPERATOR_CONSOLE_SOAK_INTERACTIONS', 'safe');
   const viewportNames = (process.env.OPERATOR_CONSOLE_SOAK_VIEWPORTS ?? 'desktop,mobile')
     .split(',')
     .map((value) => value.trim())
@@ -230,8 +350,10 @@ function loadConfig(startedAt: Date): Config {
     authMode,
     durationMs,
     pageDwellMs,
+    interactionDelayMs,
     requestTimeoutMs,
     headed,
+    interactionMode,
     viewports,
     artifactsDir: process.env.OPERATOR_CONSOLE_SOAK_ARTIFACTS_DIR ?? path.join('tmp', 'operator-console-browser-soak', timestamp),
     executablePath: process.env.PUPPETEER_EXECUTABLE_PATH
@@ -458,9 +580,10 @@ async function runPageLoop(
   pages: OperatorConsolePageDescriptor[],
   config: Config,
   runContext: RunContext,
-  visits: PageVisit[]
+  report: SoakReport
 ): Promise<void> {
   const deadline = Date.now() + config.durationMs;
+  const exercised = new Set<string>();
   let cycle = 0;
   do {
     for (const viewport of config.viewports) {
@@ -474,8 +597,17 @@ async function runPageLoop(
       });
       for (const descriptor of pages) {
         runContext.currentPageId = descriptor.id;
+        console.error(`[operator-console-soak] visit ${viewport.name} ${descriptor.id}`);
         const visit = await visitOperatorPage(page, descriptor, viewport, config);
-        visits.push(visit);
+        report.visits.push(visit);
+        const exerciseKey = `${descriptor.id}:${viewport.name}`;
+        if (config.interactionMode !== 'off' && !exercised.has(exerciseKey)) {
+          console.error(`[operator-console-soak] interact ${viewport.name} ${descriptor.id}`);
+          const interactionVisit = await exerciseOperatorPage(page, descriptor, viewport, config, runContext, report.interactions);
+          report.interactions.visits.push(interactionVisit);
+          console.error(`[operator-console-soak] interacted ${viewport.name} ${descriptor.id}: buttons=${interactionVisit.buttonsClicked}, inputs=${interactionVisit.inputsChanged}, selects=${interactionVisit.antSelectsChanged + interactionVisit.nativeSelectsChanged}, blockedMutations=${report.interactions.blockedMutations.length}`);
+          exercised.add(exerciseKey);
+        }
         if (config.pageDwellMs > 0) {
           await sleep(config.pageDwellMs);
         }
@@ -551,6 +683,422 @@ async function assertHealthyPage(page: Page, descriptor: OperatorConsolePageDesc
   }
 }
 
+async function exerciseOperatorPage(
+  page: Page,
+  descriptor: OperatorConsolePageDescriptor,
+  viewport: ViewportProfile,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport
+): Promise<InteractionVisit> {
+  const route = routeForPage(descriptor);
+  const startedAt = Date.now();
+  const visit = emptyInteractionVisit(descriptor, viewport, route);
+  try {
+    await prepareInteractionHarness(page);
+    visit.formsSeen = await countVisibleElements(page, 'form', 'all');
+    await exerciseVisibleControls(page, config, runContext, interactions, visit, 'all');
+    await exerciseTabs(page, config, runContext, interactions, visit);
+    await exerciseActionRunner(page, config, runContext, interactions, visit);
+    await exerciseButtons(page, config, runContext, interactions, visit, 'all', 0);
+    if (visit.uploadsSeen === 0) {
+      recordSkip(interactions, runContext, 'upload', 'file input', 'No upload controls are rendered on this page.');
+    }
+    await closeTransientSurfaces(page, config, visit);
+    await restoreOperatorRoute(page, descriptor, viewport, config);
+    await assertHealthyPage(page, descriptor);
+  } catch (error) {
+    await screenshot(page, config, `${viewport.name}-${descriptor.id}-interactions`);
+    throw error;
+  } finally {
+    visit.durationMs = Date.now() - startedAt;
+  }
+  return visit;
+}
+
+async function prepareInteractionHarness(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const state = window as typeof window & { __operatorConsoleSoakSeq?: number; __operatorConsoleSoakWindowOpen?: unknown[] };
+    state.__operatorConsoleSoakSeq ??= 0;
+    state.__operatorConsoleSoakWindowOpen ??= [];
+    if (!('__operatorConsoleSoakOriginalOpen' in state)) {
+      const originalOpen = window.open.bind(window);
+      Object.defineProperty(state, '__operatorConsoleSoakOriginalOpen', { value: originalOpen });
+      window.open = ((url?: string | URL) => {
+        state.__operatorConsoleSoakWindowOpen?.push(String(url ?? ''));
+        return null;
+      }) as typeof window.open;
+    }
+  });
+}
+
+async function exerciseVisibleControls(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport,
+  visit: InteractionVisit,
+  scope: InteractionScope
+): Promise<void> {
+  await exerciseTextInputs(page, config, visit, scope);
+  await exerciseTextareas(page, config, visit, scope);
+  await exerciseNativeSelects(page, config, visit, scope);
+  await exerciseAntSelects(page, config, visit, scope);
+  await exerciseCheckboxes(page, config, visit, scope);
+  await exerciseRadios(page, config, visit, scope);
+  await exerciseSwitches(page, config, visit, scope);
+  await exerciseUploads(page, config, runContext, interactions, visit, scope);
+}
+
+async function exerciseTabs(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport,
+  visit: InteractionVisit
+): Promise<void> {
+  const tabs = await collectElements(page, '.ant-tabs-tab:not(.ant-tabs-tab-disabled)', 'all');
+  visit.tabsSeen += tabs.length;
+  for (const tab of tabs) {
+    if (!(await clickMarkedElement(page, tab.id))) {
+      continue;
+    }
+    visit.tabsClicked += 1;
+    await settleAfterInteraction(page, config);
+    await exerciseVisibleControls(page, config, runContext, interactions, visit, 'all');
+  }
+}
+
+async function exerciseTextInputs(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
+  const inputs = await collectElements(page, [
+    'input:not([type])',
+    'input[type="text"]',
+    'input[type="search"]',
+    'input[type="url"]',
+    'input[type="email"]',
+    'input[type="password"]',
+    'input[type="number"]',
+    'input[type="tel"]'
+  ].join(','), scope);
+  const editable = inputs.filter((input) => !input.classes.includes('ant-select-selection-search-input'));
+  visit.inputsSeen += editable.length;
+  for (const input of editable) {
+    if (input.disabled) {
+      continue;
+    }
+    if (!(await fillMarkedElement(page, input.id, valueForInput(input)))) {
+      continue;
+    }
+    visit.inputsChanged += 1;
+    await settleAfterInteraction(page, config);
+  }
+}
+
+async function exerciseTextareas(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
+  const textareas = await collectElements(page, 'textarea', scope);
+  visit.textareasSeen += textareas.length;
+  for (const textarea of textareas) {
+    if (textarea.disabled) {
+      continue;
+    }
+    if (!(await fillMarkedElement(page, textarea.id, 'operator console soak test'))) {
+      continue;
+    }
+    visit.textareasChanged += 1;
+    await settleAfterInteraction(page, config);
+  }
+}
+
+async function exerciseNativeSelects(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
+  const selects = await collectElements(page, 'select', scope);
+  visit.nativeSelectsSeen += selects.length;
+  for (const select of selects) {
+    const optionValue = await page.evaluate((id) => {
+      const element = document.querySelector(`[data-operator-soak-id="${id}"]`);
+      if (!(element instanceof HTMLSelectElement)) {
+        return null;
+      }
+      return Array.from(element.options).find((option) => !option.disabled)?.value ?? null;
+    }, select.id);
+    if (!optionValue) {
+      continue;
+    }
+    await page.select(`[data-operator-soak-id="${select.id}"]`, optionValue);
+    visit.nativeSelectsChanged += 1;
+    await settleAfterInteraction(page, config);
+  }
+}
+
+async function exerciseAntSelects(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
+  const selects = await collectElements(page, '.ant-select:not(.ant-select-disabled)', scope);
+  visit.antSelectsSeen += selects.length;
+  for (const select of selects) {
+    if (!(await clickMarkedElement(page, select.id))) {
+      continue;
+    }
+    await sleep(100);
+    const options = await collectElements(page, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option:not(.ant-select-item-option-disabled)', 'all');
+    const option = options.find((candidate) => !candidate.classes.includes('ant-select-item-option-selected')) ?? options[0];
+    if (option) {
+      if (await clickMarkedElement(page, option.id)) {
+        visit.antSelectsChanged += 1;
+      }
+    } else {
+      await page.keyboard.type('soak-tag');
+      await page.keyboard.press('Enter');
+      visit.antSelectsChanged += 1;
+    }
+    await page.keyboard.press('Escape').catch(() => undefined);
+    await settleAfterInteraction(page, config);
+  }
+}
+
+async function exerciseCheckboxes(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
+  const checkboxes = await collectElements(page, '.ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled), input[type="checkbox"]:not(:disabled)', scope);
+  const unique = uniqueElements(checkboxes);
+  visit.checkboxesSeen += unique.length;
+  for (const checkbox of unique) {
+    if (checkbox.disabled) {
+      continue;
+    }
+    if (await clickMarkedElement(page, checkbox.id)) {
+      visit.checkboxesToggled += 1;
+      await settleAfterInteraction(page, config);
+    }
+  }
+}
+
+async function exerciseRadios(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
+  const radios = await collectElements(page, '.ant-radio-wrapper:not(.ant-radio-wrapper-disabled), input[type="radio"]:not(:disabled)', scope);
+  const unique = uniqueElements(radios);
+  visit.radiosSeen += unique.length;
+  for (const radio of unique) {
+    if (radio.disabled) {
+      continue;
+    }
+    if (await clickMarkedElement(page, radio.id)) {
+      visit.radiosSelected += 1;
+      await settleAfterInteraction(page, config);
+    }
+  }
+}
+
+async function exerciseSwitches(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
+  const switches = await collectElements(page, '.ant-switch:not(.ant-switch-disabled)', scope);
+  visit.switchesSeen += switches.length;
+  for (const switchElement of switches) {
+    if (switchElement.disabled) {
+      continue;
+    }
+    if (await clickMarkedElement(page, switchElement.id)) {
+      visit.switchesToggled += 1;
+      await settleAfterInteraction(page, config);
+    }
+  }
+}
+
+async function exerciseUploads(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport,
+  visit: InteractionVisit,
+  scope: InteractionScope
+): Promise<void> {
+  const uploads = await collectElements(page, 'input[type="file"]', scope, { includeHidden: true });
+  visit.uploadsSeen += uploads.length;
+  const uploadProbe = path.resolve(config.artifactsDir, 'upload-probe.txt');
+  writeFileSync(uploadProbe, 'operator-console-soak-upload-probe\n', 'utf8');
+  for (const upload of uploads) {
+    const handle = await page.$(`[data-operator-soak-id="${upload.id}"]`);
+    if (!handle) {
+      continue;
+    }
+    await handle.uploadFile(uploadProbe);
+    visit.uploadsAttached += 1;
+    await settleAfterInteraction(page, config);
+  }
+}
+
+async function exerciseButtons(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport,
+  visit: InteractionVisit,
+  scope: InteractionScope,
+  depth: number
+): Promise<void> {
+  if (depth > 2) {
+    return;
+  }
+  const buttons = uniqueElements(await collectElements(page, 'button:not([disabled]), [role="button"]:not([aria-disabled="true"])', scope));
+  visit.buttonsSeen += buttons.length;
+  for (const button of buttons) {
+    const skipReason = skipReasonForButton(button);
+    if (skipReason) {
+      visit.buttonsSkipped += 1;
+      recordSkip(interactions, runContext, 'button', elementLabel(button), skipReason);
+      continue;
+    }
+    const before = await surfaceCounts(page);
+    if (!(await clickMarkedElement(page, button.id))) {
+      continue;
+    }
+    visit.buttonsClicked += 1;
+    if (button.type === 'submit' || button.classes.includes('ant-btn-primary')) {
+      visit.submitButtonsClicked += button.type === 'submit' ? 1 : 0;
+    }
+    await settleAfterInteraction(page, config);
+    await recordNewSurfaces(page, before, visit);
+    if ((await hasOpenSurfaces(page)) && depth < 2) {
+      await exerciseVisibleControls(page, config, runContext, interactions, visit, 'overlay');
+      await exerciseButtons(page, config, runContext, interactions, visit, 'overlay', depth + 1);
+      await closeTransientSurfaces(page, config, visit);
+    }
+  }
+}
+
+async function exerciseActionRunner(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport,
+  visit: InteractionVisit
+): Promise<void> {
+  const hasRunner = await page.evaluate(() => (document.querySelector('.operator-content')?.textContent ?? '').includes('Action Runner'));
+  if (!hasRunner) {
+    return;
+  }
+  const actionSelectId = await page.evaluate(() => {
+    const selects = Array.from(document.querySelectorAll('.operator-content .ant-form-item .ant-select:not(.ant-select-disabled)'));
+    const actionSelect = selects.find((select) => {
+      const label = select.closest('.ant-form-item')?.querySelector('.ant-form-item-label')?.textContent ?? '';
+      return /\bAction\b/.test(label);
+    });
+    if (!(actionSelect instanceof HTMLElement)) {
+      return null;
+    }
+    const state = window as typeof window & { __operatorConsoleSoakSeq?: number };
+    state.__operatorConsoleSoakSeq = (state.__operatorConsoleSoakSeq ?? 0) + 1;
+    const id = actionSelect.getAttribute('data-operator-soak-id') ?? `operator-soak-${state.__operatorConsoleSoakSeq}`;
+    actionSelect.setAttribute('data-operator-soak-id', id);
+    return id;
+  });
+  if (!actionSelectId) {
+    recordSkip(interactions, runContext, 'action-runner', 'Action select', 'Action Runner select was not found.');
+    return;
+  }
+  if (!(await clickMarkedElement(page, actionSelectId))) {
+    return;
+  }
+  await sleep(150);
+  const options = await collectElements(page, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option:not(.ant-select-item-option-disabled)', 'all');
+  visit.actionRunnerOptionsSeen += options.length;
+  await page.keyboard.press('Escape').catch(() => undefined);
+  for (const option of options) {
+    if (!(await clickMarkedElement(page, actionSelectId))) {
+      continue;
+    }
+    await sleep(100);
+    const visibleOptions = await collectElements(page, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option:not(.ant-select-item-option-disabled)', 'all');
+    const matching = visibleOptions.find((candidate) => candidate.label === option.label || candidate.text === option.text) ?? visibleOptions[0];
+    if (!matching || !(await clickMarkedElement(page, matching.id))) {
+      await page.keyboard.press('Escape').catch(() => undefined);
+      continue;
+    }
+    await settleAfterInteraction(page, config);
+    await exerciseVisibleControls(page, config, runContext, interactions, visit, 'page');
+    const runButtons = (await collectElements(page, 'button:not([disabled])', 'page')).filter((button) => /^run$/i.test(elementLabel(button)));
+    const runButton = runButtons[0];
+    if (runButton && await clickMarkedElement(page, runButton.id)) {
+      visit.buttonsClicked += 1;
+      visit.submitButtonsClicked += 1;
+      visit.actionRunnerSubmissions += 1;
+      await settleAfterInteraction(page, config);
+    }
+  }
+}
+
+async function restoreOperatorRoute(
+  page: Page,
+  descriptor: OperatorConsolePageDescriptor,
+  viewport: ViewportProfile,
+  config: Config
+): Promise<void> {
+  const route = routeForPage(descriptor);
+  const currentUrl = new URL(page.url());
+  const base = new URL(config.baseUrl);
+  if (currentUrl.origin !== base.origin || currentUrl.pathname !== route) {
+    await page.setViewport({
+      width: viewport.width,
+      height: viewport.height,
+      isMobile: viewport.isMobile,
+      hasTouch: viewport.hasTouch,
+      deviceScaleFactor: viewport.isMobile ? 2 : 1
+    });
+    await page.goto(`${config.baseUrl}${route}`, { waitUntil: 'domcontentloaded', timeout: config.requestTimeoutMs });
+    await waitForSettledShell(page, config);
+  }
+}
+
+async function installSafeMutationBlocker(page: Page, runContext: RunContext, interactions: InteractionReport): Promise<void> {
+  if (interactions.mode === 'off') {
+    return;
+  }
+  await page.setRequestInterception(true);
+  page.on('request', (request) => {
+    void (async () => {
+      if (!shouldBlockMutationRequest(request.method(), request.url())) {
+        await request.continue();
+        return;
+      }
+      interactions.blockedMutations.push({
+        at: new Date().toISOString(),
+        pageId: runContext.currentPageId,
+        viewport: runContext.currentViewport,
+        method: request.method(),
+        url: pathAndQuery(request.url()),
+        postDataBytes: request.postData()?.length ?? 0
+      });
+      await request.respond({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          soakBlocked: true,
+          id: 'operator-console-soak-blocked',
+          sessionId: 'operator-console-soak-blocked-session',
+          botProfileId: 'operator-console-soak-blocked-profile',
+          envFile: '.env.operator-console-soak'
+        })
+      });
+    })().catch(() => undefined);
+  });
+}
+
+function shouldBlockMutationRequest(method: string, url: string): boolean {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())) {
+    return false;
+  }
+  const parsed = new URL(url);
+  return parsed.pathname.startsWith('/api/');
+}
+
+function attachDialogCapture(page: Page, runContext: RunContext, interactions: InteractionReport): void {
+  page.on('dialog', (dialog) => {
+    interactions.dialogs.push({
+      at: new Date().toISOString(),
+      pageId: runContext.currentPageId,
+      viewport: runContext.currentViewport,
+      type: dialog.type(),
+      message: dialog.message(),
+      action: 'accepted'
+    });
+    void dialog.accept().catch(() => undefined);
+  });
+}
+
 function attachBrowserEventCapture(page: Page, runContext: RunContext): void {
   page.on('console', (message) => {
     if (consoleMessageIsFailure(message)) {
@@ -599,6 +1147,409 @@ function attachBrowserEventCapture(page: Page, runContext: RunContext): void {
       });
     }
   });
+}
+
+async function collectElements(page: Page, selector: string, scope: InteractionScope, options: { includeHidden?: boolean } = {}): Promise<InteractiveElement[]> {
+  return page.evaluate(({ selector: selectorText, scope: scopeName, includeHidden }) => {
+    const state = window as typeof window & { __operatorConsoleSoakSeq?: number };
+    state.__operatorConsoleSoakSeq ??= 0;
+    const roots = rootsForScope(scopeName as InteractionScope);
+    const elements = uniqueDomElements(roots.flatMap((root) => Array.from(root.querySelectorAll(selectorText))));
+    return elements
+      .filter((element): element is HTMLElement => element instanceof HTMLElement)
+      .filter((element) => Boolean(includeHidden) || isVisibleForSoak(element))
+      .map((element) => {
+        state.__operatorConsoleSoakSeq = (state.__operatorConsoleSoakSeq ?? 0) + 1;
+        const id = element.getAttribute('data-operator-soak-id') ?? `operator-soak-${state.__operatorConsoleSoakSeq}`;
+        element.setAttribute('data-operator-soak-id', id);
+        const input = element instanceof HTMLInputElement ? element : null;
+        const anchor = element instanceof HTMLAnchorElement ? element : null;
+        return {
+          id,
+          tag: element.tagName.toLowerCase(),
+          type: input?.type ?? element.getAttribute('type') ?? '',
+          role: element.getAttribute('role') ?? '',
+          text: compactText(element.textContent ?? ''),
+          label: elementLabelForSoak(element),
+          ariaLabel: element.getAttribute('aria-label') ?? '',
+          title: element.getAttribute('title') ?? '',
+          placeholder: input?.placeholder ?? (element instanceof HTMLTextAreaElement ? element.placeholder : '') ?? '',
+          name: input?.name ?? element.getAttribute('name') ?? '',
+          value: input?.value ?? (element instanceof HTMLTextAreaElement ? element.value : '') ?? '',
+          classes: element.className.toString(),
+          disabled: isDisabledForSoak(element),
+          checked: input?.checked ?? element.getAttribute('aria-checked') === 'true',
+          href: anchor?.href ?? ''
+        };
+      });
+
+    function rootsForScope(currentScope: InteractionScope): HTMLElement[] {
+      const selectors = currentScope === 'page'
+        ? ['.operator-content']
+        : currentScope === 'overlay'
+          ? ['.ant-drawer', '.ant-modal']
+          : ['.operator-content', '.ant-drawer', '.ant-modal', '.ant-select-dropdown:not(.ant-select-dropdown-hidden)'];
+      const resolved = selectors.flatMap((rootSelector) => Array.from(document.querySelectorAll(rootSelector))).filter((root): root is HTMLElement => root instanceof HTMLElement);
+      return resolved.length ? resolved : [document.body];
+    }
+
+    function uniqueDomElements(values: Element[]): Element[] {
+      return [...new Set(values)];
+    }
+
+    function compactText(value: string): string {
+      return value.replace(/\s+/g, ' ').trim();
+    }
+
+    function elementLabelForSoak(element: HTMLElement): string {
+      const aria = element.getAttribute('aria-label')?.trim();
+      if (aria) return aria;
+      const title = element.getAttribute('title')?.trim();
+      if (title) return title;
+      const ownText = compactText(element.textContent ?? '');
+      if (ownText) return ownText;
+      const placeholder = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.placeholder.trim() : '';
+      if (placeholder) return placeholder;
+      const formItemLabel = element.closest('.ant-form-item')?.querySelector('.ant-form-item-label')?.textContent;
+      if (formItemLabel?.trim()) return compactText(formItemLabel);
+      const label = element.closest('label')?.textContent;
+      if (label?.trim()) return compactText(label);
+      return element.getAttribute('name') ?? element.id ?? element.tagName.toLowerCase();
+    }
+
+    function isVisibleForSoak(element: HTMLElement): boolean {
+      if (element.closest('[hidden], .ant-select-dropdown-hidden')) {
+        return false;
+      }
+      const style = window.getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+        return false;
+      }
+      const rects = Array.from(element.getClientRects());
+      return rects.some((rect) => rect.width > 0 && rect.height > 0);
+    }
+
+    function isDisabledForSoak(element: HTMLElement): boolean {
+      if ('disabled' in element && Boolean((element as HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).disabled)) {
+        return true;
+      }
+      return element.getAttribute('aria-disabled') === 'true' ||
+        element.classList.contains('ant-btn-disabled') ||
+        element.classList.contains('ant-select-disabled') ||
+        element.classList.contains('ant-switch-disabled') ||
+        Boolean(element.closest('.ant-select-disabled, .ant-checkbox-wrapper-disabled, .ant-radio-wrapper-disabled'));
+    }
+  }, { selector, scope, includeHidden: options.includeHidden === true });
+}
+
+async function countVisibleElements(page: Page, selector: string, scope: InteractionScope): Promise<number> {
+  return (await collectElements(page, selector, scope)).length;
+}
+
+async function clickMarkedElement(page: Page, id: string): Promise<boolean> {
+  const selector = `[data-operator-soak-id="${id}"]`;
+  const handle = await page.$(selector);
+  if (!handle) {
+    return false;
+  }
+  await handle.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center' })).catch(() => undefined);
+  await handle.click({ delay: 10 }).catch(async () => {
+    await page.evaluate((currentSelector) => {
+      const element = document.querySelector(currentSelector);
+      if (element instanceof HTMLElement) {
+        element.click();
+      }
+    }, selector);
+  });
+  return true;
+}
+
+async function fillMarkedElement(page: Page, id: string, value: string): Promise<boolean> {
+  const selector = `[data-operator-soak-id="${id}"]`;
+  const handle = await page.$(selector);
+  if (!handle) {
+    return false;
+  }
+  await handle.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center' })).catch(() => undefined);
+  await handle.click({ clickCount: 3 }).catch(() => undefined);
+  await page.keyboard.down('Control').catch(() => undefined);
+  await page.keyboard.press('A').catch(() => undefined);
+  await page.keyboard.up('Control').catch(() => undefined);
+  await page.keyboard.press('Backspace').catch(() => undefined);
+  if (value) {
+    await page.keyboard.type(value, { delay: 2 }).catch(() => undefined);
+  }
+  await page.keyboard.press('Tab').catch(() => undefined);
+  return true;
+}
+
+function valueForInput(input: InteractiveElement): string {
+  const label = elementLabel(input).toLowerCase();
+  const descriptor = `${label} ${input.name} ${input.placeholder}`.toLowerCase();
+  if (input.type === 'number' || descriptor.includes('port')) {
+    return descriptor.includes('port') ? '3999' : '7';
+  }
+  if (descriptor.includes('url') || descriptor.includes('origin') || descriptor.includes('endpoint')) {
+    return 'https://example.invalid/operator-console-soak';
+  }
+  if (descriptor.includes('directory') || descriptor.includes('path') || descriptor.includes('file') || descriptor.includes('source uri')) {
+    return '/tmp/operator-console-soak';
+  }
+  if (descriptor.includes('locale')) {
+    return 'en-US';
+  }
+  if (descriptor.includes('version')) {
+    return '0.0.0-soak';
+  }
+  if (descriptor.includes('token') || descriptor.includes('secret') || input.type === 'password') {
+    return 'soak-secret-value';
+  }
+  if (descriptor.includes('email')) {
+    return 'soak@example.invalid';
+  }
+  return 'soak-test';
+}
+
+function uniqueElements(elements: InteractiveElement[]): InteractiveElement[] {
+  const seen = new Set<string>();
+  const unique: InteractiveElement[] = [];
+  for (const element of elements) {
+    const key = element.id || `${element.tag}:${element.label}:${element.text}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    unique.push(element);
+  }
+  return unique;
+}
+
+function elementLabel(element: InteractiveElement): string {
+  return [element.label, element.ariaLabel, element.text, element.title, element.placeholder, element.name, element.id].find((value) => value.trim())?.trim() ?? element.tag;
+}
+
+function skipReasonForButton(button: InteractiveElement): string | null {
+  const label = elementLabel(button).toLowerCase();
+  if (label.includes('log out')) {
+    return 'Logging out would end the authenticated soak session.';
+  }
+  if (label === 'txt' || label === 'json' || label.includes('download') || label.includes('export')) {
+    return 'Export/download controls navigate away from the console instead of exercising an in-page UI path.';
+  }
+  if (label === 'open' || label.includes('open url') || label.includes('external')) {
+    return 'External navigation is recorded as skipped to keep the soak on the operator-console origin.';
+  }
+  if (label.includes('copy')) {
+    return 'Clipboard writes depend on browser permissions and are not a durable frontend path.';
+  }
+  if (label.includes('refresh this browser tab')) {
+    return 'Browser-tab reload controls would interrupt the current crawl.';
+  }
+  return null;
+}
+
+async function surfaceCounts(page: Page): Promise<SurfaceCounts> {
+  return page.evaluate(() => {
+    const drawers = Array.from(document.querySelectorAll('.ant-drawer')).filter((element) => {
+      if (!(element instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(element);
+      return style.display !== 'none' &&
+        style.visibility !== 'hidden' &&
+        Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
+    }).length;
+    const modals = Array.from(document.querySelectorAll('.ant-modal')).filter((element) => {
+      if (!(element instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(element);
+      return style.display !== 'none' &&
+        style.visibility !== 'hidden' &&
+        Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
+    }).length;
+    return {
+      drawers,
+      modals
+    };
+  });
+}
+
+async function hasOpenSurfaces(page: Page): Promise<boolean> {
+  const counts = await surfaceCounts(page);
+  return counts.drawers > 0 || counts.modals > 0;
+}
+
+async function recordNewSurfaces(page: Page, before: SurfaceCounts, visit: InteractionVisit): Promise<void> {
+  const after = await surfaceCounts(page);
+  visit.drawersOpened += Math.max(0, after.drawers - before.drawers);
+  visit.modalsOpened += Math.max(0, after.modals - before.modals);
+}
+
+async function closeTransientSurfaces(page: Page, config: Config, visit?: InteractionVisit): Promise<void> {
+  for (let attempt = 0; attempt < 5 && await hasOpenSurfaces(page); attempt += 1) {
+    const closeButtons = await collectElements(page, '.ant-modal-confirm-btns .ant-btn-default, .ant-modal-close, .ant-drawer-close', 'overlay');
+    if (closeButtons.length === 0) {
+      await page.keyboard.press('Escape').catch(() => undefined);
+      await settleAfterInteraction(page, config);
+      continue;
+    }
+    for (const button of closeButtons) {
+      if (await clickMarkedElement(page, button.id)) {
+        if (visit) {
+          visit.buttonsClicked += 1;
+        }
+        await settleAfterInteraction(page, config);
+      }
+    }
+  }
+}
+
+async function settleAfterInteraction(_page: Page, config: Config): Promise<void> {
+  if (config.interactionDelayMs > 0) {
+    await sleep(config.interactionDelayMs);
+  }
+}
+
+function recordSkip(
+  interactions: InteractionReport,
+  runContext: RunContext,
+  kind: InteractionSkip['kind'],
+  label: string,
+  reason: string
+): void {
+  interactions.skipped.push({
+    at: new Date().toISOString(),
+    pageId: runContext.currentPageId,
+    viewport: runContext.currentViewport,
+    kind,
+    label,
+    reason
+  });
+}
+
+function emptyInteractionReport(mode: InteractionMode): InteractionReport {
+  return {
+    mode,
+    visits: [],
+    totals: zeroInteractionTotals(),
+    skipped: [],
+    blockedMutations: [],
+    dialogs: []
+  };
+}
+
+function emptyInteractionVisit(descriptor: OperatorConsolePageDescriptor, viewport: ViewportProfile, route: string): InteractionVisit {
+  return {
+    at: new Date().toISOString(),
+    pageId: descriptor.id,
+    title: descriptor.title,
+    path: route,
+    viewport: viewport.name,
+    durationMs: 0,
+    formsSeen: 0,
+    tabsSeen: 0,
+    tabsClicked: 0,
+    inputsSeen: 0,
+    inputsChanged: 0,
+    textareasSeen: 0,
+    textareasChanged: 0,
+    nativeSelectsSeen: 0,
+    nativeSelectsChanged: 0,
+    antSelectsSeen: 0,
+    antSelectsChanged: 0,
+    checkboxesSeen: 0,
+    checkboxesToggled: 0,
+    radiosSeen: 0,
+    radiosSelected: 0,
+    switchesSeen: 0,
+    switchesToggled: 0,
+    uploadsSeen: 0,
+    uploadsAttached: 0,
+    buttonsSeen: 0,
+    buttonsClicked: 0,
+    submitButtonsClicked: 0,
+    buttonsSkipped: 0,
+    drawersOpened: 0,
+    modalsOpened: 0,
+    actionRunnerOptionsSeen: 0,
+    actionRunnerSubmissions: 0
+  };
+}
+
+function interactionTotals(report: InteractionReport): InteractionTotals {
+  const totals = zeroInteractionTotals();
+  totals.visits = report.visits.length;
+  totals.mutationRequestsBlocked = report.blockedMutations.length;
+  totals.dialogsAccepted = report.dialogs.length;
+  totals.skipped = report.skipped.length;
+  for (const visit of report.visits) {
+    totals.formsSeen += visit.formsSeen;
+    totals.tabsSeen += visit.tabsSeen;
+    totals.tabsClicked += visit.tabsClicked;
+    totals.inputsSeen += visit.inputsSeen;
+    totals.inputsChanged += visit.inputsChanged;
+    totals.textareasSeen += visit.textareasSeen;
+    totals.textareasChanged += visit.textareasChanged;
+    totals.nativeSelectsSeen += visit.nativeSelectsSeen;
+    totals.nativeSelectsChanged += visit.nativeSelectsChanged;
+    totals.antSelectsSeen += visit.antSelectsSeen;
+    totals.antSelectsChanged += visit.antSelectsChanged;
+    totals.checkboxesSeen += visit.checkboxesSeen;
+    totals.checkboxesToggled += visit.checkboxesToggled;
+    totals.radiosSeen += visit.radiosSeen;
+    totals.radiosSelected += visit.radiosSelected;
+    totals.switchesSeen += visit.switchesSeen;
+    totals.switchesToggled += visit.switchesToggled;
+    totals.uploadsSeen += visit.uploadsSeen;
+    totals.uploadsAttached += visit.uploadsAttached;
+    totals.buttonsSeen += visit.buttonsSeen;
+    totals.buttonsClicked += visit.buttonsClicked;
+    totals.submitButtonsClicked += visit.submitButtonsClicked;
+    totals.buttonsSkipped += visit.buttonsSkipped;
+    totals.drawersOpened += visit.drawersOpened;
+    totals.modalsOpened += visit.modalsOpened;
+    totals.actionRunnerOptionsSeen += visit.actionRunnerOptionsSeen;
+    totals.actionRunnerSubmissions += visit.actionRunnerSubmissions;
+  }
+  return totals;
+}
+
+function zeroInteractionTotals(): InteractionTotals {
+  return {
+    visits: 0,
+    formsSeen: 0,
+    tabsSeen: 0,
+    tabsClicked: 0,
+    inputsSeen: 0,
+    inputsChanged: 0,
+    textareasSeen: 0,
+    textareasChanged: 0,
+    nativeSelectsSeen: 0,
+    nativeSelectsChanged: 0,
+    antSelectsSeen: 0,
+    antSelectsChanged: 0,
+    checkboxesSeen: 0,
+    checkboxesToggled: 0,
+    radiosSeen: 0,
+    radiosSelected: 0,
+    switchesSeen: 0,
+    switchesToggled: 0,
+    uploadsSeen: 0,
+    uploadsAttached: 0,
+    buttonsSeen: 0,
+    buttonsClicked: 0,
+    submitButtonsClicked: 0,
+    buttonsSkipped: 0,
+    drawersOpened: 0,
+    modalsOpened: 0,
+    actionRunnerOptionsSeen: 0,
+    actionRunnerSubmissions: 0,
+    mutationRequestsBlocked: 0,
+    dialogsAccepted: 0,
+    skipped: 0
+  };
+}
+
+function pathAndQuery(url: string): string {
+  const parsed = new URL(url);
+  return `${parsed.pathname}${parsed.search}`;
 }
 
 function responseIsUnexpectedFailure(response: HTTPResponse): boolean {
@@ -665,6 +1616,17 @@ function envAuthMode(name: string, fallback: Config['authMode']): Config['authMo
     return raw;
   }
   throw new Error(`${name} must be one of: auto, browser, api.`);
+}
+
+function envInteractionMode(name: string, fallback: InteractionMode): InteractionMode {
+  const raw = process.env[name]?.trim();
+  if (!raw) {
+    return fallback;
+  }
+  if (raw === 'safe' || raw === 'off') {
+    return raw;
+  }
+  throw new Error(`${name} must be one of: safe, off.`);
 }
 
 function withoutTrailingSlash(value: string): string {

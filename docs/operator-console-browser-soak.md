@@ -22,7 +22,7 @@ For a headed browser:
 npm run operator-console:soak:browser:headed
 ```
 
-The default run lasts five minutes and visits every page declared by the private operator-console manifest on desktop and mobile viewports. The runner writes `report.json` and failure screenshots under `tmp/operator-console-browser-soak/<timestamp>/`.
+The default run lasts five minutes and visits every page declared by the private operator-console manifest on desktop and mobile viewports. During the first manifest pass for each viewport it also runs a safe interaction crawl across visible frontend controls. The runner writes `report.json` and failure screenshots under `tmp/operator-console-browser-soak/<timestamp>/`.
 
 ## Configuration
 
@@ -31,6 +31,8 @@ The default run lasts five minutes and visits every page declared by the private
 - `OPERATOR_CONSOLE_SOAK_AUTH_MODE`: `auto`, `browser`, or `api`. `auto` tries browser login and falls back to local API session creation when a loopback origin is intentionally untrusted.
 - `OPERATOR_CONSOLE_SOAK_DURATION_MS`: total soak duration. A full desktop and mobile manifest pass always completes even if it exceeds this duration.
 - `OPERATOR_CONSOLE_SOAK_PAGE_DWELL_MS`: delay after each page visit.
+- `OPERATOR_CONSOLE_SOAK_INTERACTIONS`: `safe` or `off`. `safe` is the default and exercises controls while stubbing mutation requests in the browser. `off` preserves the older page-load-only behavior.
+- `OPERATOR_CONSOLE_SOAK_INTERACTION_DELAY_MS`: bounded delay after each interaction. Defaults to `75`.
 - `OPERATOR_CONSOLE_SOAK_VIEWPORTS`: comma-separated subset of `desktop,mobile`.
 - `OPERATOR_CONSOLE_SOAK_ARTIFACTS_DIR`: output directory.
 - `PUPPETEER_EXECUTABLE_PATH`: explicit Chromium path.
@@ -44,6 +46,9 @@ The runner verifies:
 - private manifest page discovery
 - desktop sidebar and mobile drawer shell behavior
 - every declared page renders non-empty content without error/404 markers
+- visible tabs, drawers, modals, text inputs, textareas, numeric fields, Ant Design selectors, native selectors, checkboxes, switches, radios, form submit buttons, action-runner selections, and in-page buttons
+- upload inputs when the rendered frontend exposes them; pages without upload inputs are recorded as skipped upload coverage
+- frontend mutation paths without changing backend state, by responding to browser `POST`, `PUT`, `PATCH`, and `DELETE` requests under `/api/` with a soak stub response
 - unexpected browser console errors, request failures, and HTTP 4xx/5xx responses are absent
 
-The soak is read-only. It does not invoke dangerous Docker lifecycle actions, reset data, remove volumes, or mutate operator-console state intentionally.
+The safe interaction crawl is read-only from the backend's perspective. It deliberately skips logout, external navigation, export/download, browser-reload, and clipboard-only controls, and records those skips in the report. It does not invoke dangerous Docker lifecycle actions, reset data, remove volumes, or intentionally mutate operator-console state.
