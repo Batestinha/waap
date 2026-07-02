@@ -47,6 +47,7 @@ describe('tailscale operator-console access', () => {
       }
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve status --json')) return ok('{"TCP":{"443":{"HTTPS":true}}}\n');
       if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --https=443 http://127.0.0.1:3100')) return ok('');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve --yes --http=80 off')) return ok('');
       if (key === 'compose up -d tailscale-operator-console') return ok('');
       return ok('');
     };
@@ -64,7 +65,8 @@ describe('tailscale operator-console access', () => {
     });
     expect(calls).toEqual(expect.arrayContaining([
       'compose up -d tailscale-operator-console',
-      'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --https=443 http://127.0.0.1:3100'
+      'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --https=443 http://127.0.0.1:3100',
+      'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --http=80 off'
     ]));
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
     expect(envText).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=https://wa-bot-operator-console.example.ts.net');

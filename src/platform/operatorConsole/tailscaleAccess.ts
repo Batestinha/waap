@@ -18,6 +18,7 @@ const TAILSCALE_START_ON_BOOT_KEY = 'TAILSCALE_OPERATOR_START_ON_BOOT';
 const TAILSCALE_RESTART_POLICY_KEY = 'TAILSCALE_OPERATOR_RESTART_POLICY';
 const TAILSCALE_ENV_KEYS = [TAILSCALE_START_ON_BOOT_KEY, TAILSCALE_RESTART_POLICY_KEY] as const;
 const TAILSCALE_SERVE_HTTPS_PORT = 443;
+const TAILSCALE_LEGACY_SERVE_HTTP_PORT = 80;
 const TAILSCALE_SERVE_TIMEOUT_MS = 20_000;
 const LOGIN_URL_PATTERN = /https:\/\/login\.tailscale\.com\/[A-Za-z0-9/?=._~:+-]+/;
 
@@ -165,6 +166,8 @@ export class TailscaleAccessService {
       };
     }
 
+    await this.disableLegacyHttpServe();
+
     status = await this.tailscaleStatus();
     const publicOrigin = this.urlFromStatus(status);
     if (publicOrigin) {
@@ -293,6 +296,23 @@ export class TailscaleAccessService {
       return `https://${status.dnsName}`;
     }
     return null;
+  }
+
+  private async disableLegacyHttpServe(): Promise<void> {
+    await this.runCompose([
+      'exec',
+      '-T',
+      SERVICE_NAME,
+      'tailscale',
+      TAILSCALE_SOCKET_ARG,
+      'serve',
+      '--yes',
+      `--http=${TAILSCALE_LEGACY_SERVE_HTTP_PORT}`,
+      'off'
+    ], {
+      rejectOnError: false,
+      timeoutMs: TAILSCALE_SERVE_TIMEOUT_MS
+    });
   }
 
   private persistRemoteAccess(publicOrigin: string): void {
