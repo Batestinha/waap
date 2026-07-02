@@ -1380,7 +1380,7 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
     }
 
     function isVisibleForSoak(element: HTMLElement): boolean {
-      if (element.closest('[hidden], .ant-select-dropdown-hidden')) {
+      if (element.closest('[hidden], [aria-hidden="true"], .ant-select-dropdown-hidden, .ant-tabs-tabpane-hidden, .ant-collapse-content-hidden, .ant-popover-hidden')) {
         return false;
       }
       const style = window.getComputedStyle(element);
