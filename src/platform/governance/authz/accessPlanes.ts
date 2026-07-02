@@ -10,7 +10,7 @@ import { prisma } from '../../db/prisma';
 import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityResolver } from '../../identity/identityResolver';
 import type { GroupParticipant } from '../../transport/transportTypes';
-import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
+import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveBotProfileId, resolveWhatsAppSessionId } from '../../tenancy/botProfileTenant';
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
 
@@ -36,7 +36,8 @@ export class IdentityAccessService {
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly botProfileId: string = resolveBotProfileId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId)
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, botProfileId),
+    private readonly whatsAppSessionId: string = resolveWhatsAppSessionId()
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
@@ -421,7 +422,7 @@ export class IdentityAccessService {
     scopeId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<void> {
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await this.ensureAccessRuntimeBinding();
     const existing = await this.db.identityAccessRecord.findFirst({
       where: {
         runtimeBindingId: this.runtimeBindingId,
@@ -453,6 +454,35 @@ export class IdentityAccessService {
         lastSeenAt: new Date()
       }
     });
+  }
+
+  private async ensureAccessRuntimeBinding(): Promise<void> {
+    const bindingId = this.runtimeBindingId.trim();
+    if (!bindingId) {
+      throw new Error('Cannot remember access record without RUNTIME_BINDING_ID.');
+    }
+
+    const sessionId = this.whatsAppSessionId.trim();
+    const profileId = this.botProfileId.trim();
+    if (sessionId && profileId) {
+      await ensureRuntimeBinding(this.db, bindingId, sessionId, profileId);
+      return;
+    }
+
+    const runtimeBindings = (this.db as PrismaClient & { runtimeBinding?: PrismaClient['runtimeBinding'] }).runtimeBinding;
+    if (runtimeBindings?.findUnique) {
+      const existing = await runtimeBindings.findUnique({
+        where: { id: bindingId },
+        select: { id: true }
+      });
+      if (existing) {
+        return;
+      }
+    }
+
+    throw new Error(
+      `Cannot remember access record for runtime binding "${bindingId}" because WHATSAPP_SESSION_ID is not configured and the runtime binding does not exist.`
+    );
   }
 
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {

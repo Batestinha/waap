@@ -57,7 +57,7 @@ export class OwnerManager {
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
-    this.access = new IdentityAccessService(db, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+    this.access = new IdentityAccessService(db, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   }
 
   async handleBotReady(botWid: string): Promise<void> {
@@ -66,10 +66,10 @@ export class OwnerManager {
     }
 
     const isMockRuntime = !this.config.ENABLE_WHATSAPP_RUNTIME;
+    await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.BOT_PROFILE_ID);
     await this.identities.ensureIdentity(botWid);
     await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });
     const now = new Date();
-    await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.BOT_PROFILE_ID);
     const existing = await this.db.whatsAppSession.findUnique({ where: { id: this.config.WHATSAPP_SESSION_ID } });
 
     if (isMockRuntime) {

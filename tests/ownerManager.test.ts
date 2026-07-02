@@ -79,6 +79,14 @@ interface FakeBotProfile {
   lastReadyAt: Date | null;
 }
 
+interface FakeRuntimeBinding {
+  id: string;
+  whatsAppSessionId: string;
+  botProfileId: string;
+  createdAt: Date;
+  lastReadyAt?: Date | null;
+}
+
 describe('OwnerManager owner onboarding gate', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -256,6 +264,12 @@ describe('OwnerManager owner onboarding gate', () => {
 
     await fixture.manager.handleBotReady('bot@mock');
 
+    expect(fixture.runtimeBindings.find((row) => row.id === 'test-bot')).toMatchObject({
+      id: 'test-bot',
+      whatsAppSessionId: 'test-bot',
+      botProfileId: 'test-bot'
+    });
+    expect(fixture.runtimeEvents[0]).toBe('runtimeBinding.upsert:test-bot');
     expect(fixture.whatsAppSessions.find((row) => row.id === 'test-bot')).toMatchObject({
       id: 'test-bot',
       wid: null,
@@ -731,6 +745,8 @@ function createBotReadyFixture(input: {
   const identityAliases: FakeIdentityAlias[] = [];
   const whatsAppSessions: FakeWhatsAppSession[] = input.whatsAppSession ? [{ ...input.whatsAppSession }] : [];
   const botProfiles: FakeBotProfile[] = input.botProfile ? [{ ...input.botProfile }] : [];
+  const runtimeBindings: FakeRuntimeBinding[] = [];
+  const runtimeEvents: string[] = [];
   const accessRecords: any[] = [];
   const auditRecords: AuditRecordInput[] = [];
   let identitySequence = 1;
@@ -809,6 +825,10 @@ function createBotReadyFixture(input: {
     identityAccessRecord: {
       findFirst: async () => null,
       create: async (args: any) => {
+        if (!runtimeBindings.some((row) => row.id === args.data.runtimeBindingId)) {
+          throw new Error(`Missing fake runtime binding ${args.data.runtimeBindingId}`);
+        }
+        runtimeEvents.push(`access.create:${args.data.runtimeBindingId}`);
         const record = {
           id: `access-${accessRecordSequence}`,
           ...args.data
@@ -896,7 +916,31 @@ function createBotReadyFixture(input: {
       }
     },
     runtimeBinding: {
-      update: async () => ({})
+      findUnique: async (args: any) => runtimeBindings.find((row) => row.id === args.where.id) ?? null,
+      upsert: async (args: any) => {
+        runtimeEvents.push(`runtimeBinding.upsert:${args.where.id}`);
+        let binding = runtimeBindings.find((row) => row.id === args.where.id);
+        if (!binding) {
+          binding = {
+            id: args.create.id,
+            whatsAppSessionId: args.create.whatsAppSessionId,
+            botProfileId: args.create.botProfileId,
+            createdAt: new Date(),
+            lastReadyAt: null
+          };
+          runtimeBindings.push(binding);
+        }
+        Object.assign(binding, args.update ?? {});
+        return binding;
+      },
+      update: async (args: any) => {
+        const binding = runtimeBindings.find((row) => row.id === args.where.id);
+        if (!binding) {
+          throw new Error(`Missing fake runtime binding ${args.where.id}`);
+        }
+        Object.assign(binding, args.data);
+        return binding;
+      }
     }
   };
 
@@ -907,7 +951,17 @@ function createBotReadyFixture(input: {
   };
   const manager = new OwnerManager({ ...testConfig(), ...input.config }, db as PrismaClient, audit);
 
-  return { manager, identities, identityAliases, whatsAppSessions, botProfiles, accessRecords, auditRecords };
+  return {
+    manager,
+    identities,
+    identityAliases,
+    whatsAppSessions,
+    botProfiles,
+    runtimeBindings,
+    runtimeEvents,
+    accessRecords,
+    auditRecords
+  };
 }
 
 function testConfig(): AppConfig {

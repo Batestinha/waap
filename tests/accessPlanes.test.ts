@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { KnownAccessSourceKind } from '@prisma/client';
 import { IdentityAccessService } from '../src/platform/governance/authz/accessPlanes';
 
 describe('IdentityAccessService', () => {
@@ -107,4 +108,37 @@ describe('IdentityAccessService', () => {
       })
     }));
   });
+
+  it('fails access writes with a clear error when the runtime binding is not configured', async () => {
+    const db = createAccessWriteDb();
+    const service = new IdentityAccessService(db as never, 'bot-1', '', 'session-1');
+
+    await expect(service.rememberBotAdmin({
+      wid: 'owner@c.us',
+      sourceKind: KnownAccessSourceKind.OWNER
+    })).rejects.toThrow('RUNTIME_BINDING_ID');
+  });
 });
+
+function createAccessWriteDb() {
+  return {
+    waIdentity: {
+      findFirst: vi.fn(async () => null),
+      create: vi.fn(async () => ({
+        id: 'identity-1',
+        wid: 'owner@c.us',
+        displayName: null,
+        firstSeenAt: new Date('2026-06-10T00:00:00.000Z'),
+        lastSeenAt: new Date('2026-06-10T00:00:00.000Z')
+      }))
+    },
+    waIdentityAlias: {
+      findFirst: vi.fn(async () => null),
+      upsert: vi.fn(async () => ({}))
+    },
+    identityAccessRecord: {
+      findFirst: vi.fn(async () => null),
+      create: vi.fn(async () => ({}))
+    }
+  };
+}

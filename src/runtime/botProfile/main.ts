@@ -147,7 +147,7 @@ async function main(): Promise<void> {
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
-  const identityAccess = new IdentityAccessService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
+  const identityAccess = new IdentityAccessService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   const actorInScope = async (input: {
     actorWid: string;
     scopeId: string;
