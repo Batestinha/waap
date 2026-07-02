@@ -1307,19 +1307,23 @@ function DangerZone(props: {
       okText: 'Forget account',
       okType: 'danger',
       async onOk() {
-        const result = await api<{ deleted?: boolean; deletePending?: boolean }>(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}`, {
-          method: 'DELETE',
-          bodyJson: { confirm: true, stopRunningRuntime: runtimeRunning }
-        });
-        message.success(linked ? 'Account unlink and forget requested.' : 'Account forgotten.');
-        props.onChanged();
-        if (result.deleted || !linked) {
-          props.onClose();
-          return;
-        }
-        if (result.deletePending) {
-          window.setTimeout(props.onChanged, 1500);
-          window.setTimeout(props.onChanged, 5000);
+        try {
+          const result = await api<{ deleted?: boolean; deletePending?: boolean }>(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}`, {
+            method: 'DELETE',
+            bodyJson: { confirm: true, stopRunningRuntime: runtimeRunning }
+          });
+          message.success(linked ? 'Account unlink and forget requested.' : 'Account forgotten.');
+          props.onChanged();
+          if (result.deleted || !linked) {
+            props.onClose();
+            return;
+          }
+          if (result.deletePending) {
+            window.setTimeout(props.onChanged, 1500);
+            window.setTimeout(props.onChanged, 5000);
+          }
+        } catch (error) {
+          message.error(errorMessage(error));
         }
       }
     });
