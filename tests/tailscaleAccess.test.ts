@@ -45,8 +45,8 @@ describe('tailscale operator-console access', () => {
           }
         }));
       }
-      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve status --json')) return ok('{"TCP":{}}\n');
-      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --http=80 http://127.0.0.1:3100')) return ok('');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve status --json')) return ok('{"TCP":{"443":{"HTTPS":true}}}\n');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --https=443 http://127.0.0.1:3100')) return ok('');
       if (key === 'compose up -d tailscale-operator-console') return ok('');
       return ok('');
     };
@@ -59,18 +59,55 @@ describe('tailscale operator-console access', () => {
       loggedIn: true,
       serving: true,
       startOnBoot: true,
-      url: 'http://wa-bot-operator-console.example.ts.net',
-      publicOrigin: 'http://wa-bot-operator-console.example.ts.net'
+      url: 'https://wa-bot-operator-console.example.ts.net',
+      publicOrigin: 'https://wa-bot-operator-console.example.ts.net'
     });
     expect(calls).toEqual(expect.arrayContaining([
       'compose up -d tailscale-operator-console',
-      'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --http=80 http://127.0.0.1:3100'
+      'compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock serve --yes --bg --https=443 http://127.0.0.1:3100'
     ]));
     const envText = readFileSync(path.join(repoRoot, '.env'), 'utf8');
-    expect(envText).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://wa-bot-operator-console.example.ts.net');
+    expect(envText).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=https://wa-bot-operator-console.example.ts.net');
     expect(envText).not.toContain('OPERATOR_CONSOLE_REMOTE_ENABLED');
     expect(envText).not.toContain('OPERATOR_CONSOLE_AUTH_REQUIRED');
-    expect(config.allowedOrigins).toContain('http://wa-bot-operator-console.example.ts.net');
+    expect(config.allowedOrigins).toContain('https://wa-bot-operator-console.example.ts.net');
+  });
+
+  it('does not report an older HTTP-only Serve config as HTTPS serving', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token'
+      } as NodeJS.ProcessEnv
+    });
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
+      if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
+      if (key === 'compose logs --no-color --tail 80 tailscale-operator-console') return ok('');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock status --json')) {
+        return ok(JSON.stringify({
+          BackendState: 'Running',
+          Self: {
+            Online: true,
+            DNSName: 'wa-bot-operator-console.example.ts.net.'
+          }
+        }));
+      }
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock serve status --json')) return ok('{"TCP":{"80":{"HTTP":true}}}\n');
+      return ok('');
+    };
+
+    const state = await new TailscaleAccessService(config, { runCommand, env: {} as NodeJS.ProcessEnv }).state();
+
+    expect(state).toMatchObject({
+      loggedIn: true,
+      serving: false,
+      url: null,
+      publicOrigin: null
+    });
+    expect(state.message).toContain('HTTPS Serve is not configured');
   });
 
   it('returns a login URL when the sidecar still needs tailnet approval', async () => {

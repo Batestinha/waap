@@ -17,6 +17,7 @@ const TAILSCALE_SOCKET_ARG = '--socket=/tmp/tailscaled.sock';
 const TAILSCALE_START_ON_BOOT_KEY = 'TAILSCALE_OPERATOR_START_ON_BOOT';
 const TAILSCALE_RESTART_POLICY_KEY = 'TAILSCALE_OPERATOR_RESTART_POLICY';
 const TAILSCALE_ENV_KEYS = [TAILSCALE_START_ON_BOOT_KEY, TAILSCALE_RESTART_POLICY_KEY] as const;
+const TAILSCALE_SERVE_HTTPS_PORT = 443;
 const TAILSCALE_SERVE_TIMEOUT_MS = 20_000;
 const LOGIN_URL_PATTERN = /https:\/\/login\.tailscale\.com\/[A-Za-z0-9/?=._~:+-]+/;
 
@@ -92,7 +93,7 @@ export class TailscaleAccessService {
       tailscaleIp: status.tailscaleIp,
       dnsName: status.dnsName,
       message: status.loggedIn
-        ? serving ? 'Tailscale Serve is active for the operator console.' : 'Tailscale is logged in but Serve is not configured yet.'
+        ? serving ? 'Tailscale HTTPS Serve is active for the operator console.' : 'Tailscale is logged in but HTTPS Serve is not configured yet.'
         : 'Tailscale sidecar is waiting for login.'
     });
   }
@@ -144,7 +145,7 @@ export class TailscaleAccessService {
       'serve',
       '--yes',
       '--bg',
-      '--http=80',
+      `--https=${TAILSCALE_SERVE_HTTPS_PORT}`,
       `http://127.0.0.1:${this.config.port}`
     ], {
       rejectOnError: false,
@@ -158,8 +159,8 @@ export class TailscaleAccessService {
         ...current,
         loginUrl: authUrl ?? current.loginUrl,
         message: authUrl
-          ? 'Open the Tailscale URL to enable Serve for this tailnet, then retry connecting.'
-          : 'Tailscale Serve failed to configure for the operator console.',
+          ? 'Open the Tailscale URL to enable HTTPS Serve for this tailnet, then retry connecting.'
+          : 'Tailscale HTTPS Serve failed to configure for the operator console.',
         lastError: output || current.lastError
       };
     }
@@ -178,8 +179,8 @@ export class TailscaleAccessService {
       publicOrigin: publicOrigin ?? current.publicOrigin,
       serving: true,
       message: publicOrigin
-        ? 'Tailscale Serve is active for the operator console.'
-        : 'Tailscale Serve was configured, but no MagicDNS or Tailscale IP URL could be derived yet.'
+        ? 'Tailscale HTTPS Serve is active for the operator console.'
+        : 'Tailscale HTTPS Serve was configured, but no MagicDNS HTTPS URL could be derived yet.'
     };
   }
 
@@ -277,15 +278,19 @@ export class TailscaleAccessService {
       return false;
     }
     const output = result.stdout.trim();
-    return output.length > 2 && output !== 'null' && output !== '{}';
+    if (output.length <= 2 || output === 'null' || output === '{}') {
+      return false;
+    }
+    try {
+      return hasHttpsServeOnPort(JSON.parse(output), TAILSCALE_SERVE_HTTPS_PORT);
+    } catch {
+      return output.includes(`https://`) || output.includes(`:${TAILSCALE_SERVE_HTTPS_PORT}`);
+    }
   }
 
   private urlFromStatus(status: ParsedTailscaleStatus): string | null {
     if (status.dnsName) {
-      return `http://${status.dnsName}`;
-    }
-    if (status.tailscaleIp) {
-      return `http://${status.tailscaleIp}`;
+      return `https://${status.dnsName}`;
     }
     return null;
   }
@@ -295,11 +300,13 @@ export class TailscaleAccessService {
     const envPath = path.resolve(this.config.repoRoot, envFile);
     const sourceText = readEnvText(envPath, this.config.exampleEnvPath);
     const envMap = readEnvMap(envPath, this.config.exampleEnvPath);
+    const previousPublicOrigin = this.config.publicOrigin;
     const allowedOrigins = unique([
       publicOrigin,
       ...(envMap.OPERATOR_CONSOLE_ALLOWED_ORIGINS || '')
         .split(',')
         .map((entry) => entry.trim())
+        .filter((entry) => entry !== previousPublicOrigin)
         .filter(Boolean)
     ]).join(', ');
 
@@ -309,7 +316,10 @@ export class TailscaleAccessService {
     }, REMOTE_ACCESS_ENV_KEYS);
 
     this.config.publicOrigin = publicOrigin;
-    this.config.allowedOrigins = unique([...this.config.allowedOrigins, publicOrigin]);
+    this.config.allowedOrigins = unique([
+      ...this.config.allowedOrigins.filter((origin) => origin !== previousPublicOrigin),
+      publicOrigin
+    ]);
   }
 
   private persistTailscaleEnv(updates: Record<string, string>): void {
@@ -400,6 +410,37 @@ function normalizeDnsName(value: string | undefined): string | null {
 
 function extractLoginUrl(text: string): string | null {
   return text.match(LOGIN_URL_PATTERN)?.[0] ?? null;
+}
+
+function hasHttpsServeOnPort(value: unknown, port: number): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  const tcp = record.TCP;
+  if (tcp && typeof tcp === 'object') {
+    const handler = (tcp as Record<string, unknown>)[String(port)];
+    if (handler && typeof handler === 'object' && (handler as Record<string, unknown>).HTTPS === true) {
+      return true;
+    }
+  }
+  const foreground = record.Foreground;
+  if (foreground && typeof foreground === 'object') {
+    for (const child of Object.values(foreground as Record<string, unknown>)) {
+      if (hasHttpsServeOnPort(child, port)) {
+        return true;
+      }
+    }
+  }
+  const services = record.Services;
+  if (services && typeof services === 'object') {
+    for (const service of Object.values(services as Record<string, unknown>)) {
+      if (hasHttpsServeOnPort(service, port)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function combinedOutput(result: CommandResult): string {
