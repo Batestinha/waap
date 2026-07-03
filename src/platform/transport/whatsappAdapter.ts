@@ -919,6 +919,30 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await this.callGroupChatMethod(chatId, 'setAddMembersAdminsOnly', [enabled]);
   }
 
+  async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
+    await this.setVerifiedGroupProperty(chatId, ['membership_approval_mode'], enabled, (raw) =>
+      booleanLike(raw.membershipApprovalMode) === enabled
+    );
+  }
+
+  async setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void> {
+    await this.setVerifiedGroupProperty(chatId, ['ephemeral'], durationSeconds, (raw) =>
+      Number(raw.ephemeralDuration) === durationSeconds
+    );
+  }
+
+  async setGroupReportToAdminMode(chatId: string, enabled: boolean): Promise<void> {
+    await this.setVerifiedGroupProperty(chatId, ['report_to_admin_mode'], enabled, (raw) =>
+      booleanLike(raw.reportToAdminMode) === enabled
+    );
+  }
+
+  async setCommunityGroupAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    await this.setVerifiedGroupProperty(chatId, ['allow_non_admin_sub_group_creation'], enabled, (raw) =>
+      booleanLike(raw.allowNonAdminSubGroupCreation) === enabled
+    );
+  }
+
   async setGroupSubject(chatId: string, subject: string): Promise<void> {
     await this.callGroupChatMethod(chatId, 'setSubject', [subject]);
   }
@@ -953,11 +977,26 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async revokeGroupInvite(chatId: string): Promise<string | null> {
-    const chat = await this.requireClient().getChatById(chatId);
-    if (!chat.revokeInvite) {
+    const page = this.requireClient().pupPage;
+    if (!page?.evaluate) {
       return null;
     }
-    return chat.revokeInvite();
+    const code = await page.evaluate<string | null>(async (groupId: string) => {
+      const runtime = globalThis as Record<string, any>;
+      const requireModule = runtime.require;
+      if (typeof requireModule !== 'function') {
+        throw new Error('WhatsApp runtime module loader is unavailable.');
+      }
+      const widFactory = requireModule('WAWebWidFactory');
+      const inviteJob = requireModule('WAWebGroupInviteJob');
+      if (typeof widFactory?.createWid !== 'function' || typeof inviteJob?.resetGroupInviteCode !== 'function') {
+        throw new Error('WhatsApp group invite reset modules are unavailable.');
+      }
+      const codeResult = await inviteJob.resetGroupInviteCode(widFactory.createWid(groupId));
+      const inviteCode = typeof codeResult === 'string' ? codeResult : codeResult?.code;
+      return typeof inviteCode === 'string' && inviteCode.trim() ? inviteCode : null;
+    }, chatId);
+    return code;
   }
 
   async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
@@ -1068,6 +1107,64 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error(`${operation} requires either an in-memory buffer or a file path.`);
     }
     return new wwebjs.MessageMedia(file.mimeType, buffer.toString('base64'), file.filename);
+  }
+
+  private async setVerifiedGroupProperty(
+    chatId: string,
+    propertyCandidates: string[],
+    propertyValue: string | number | boolean,
+    verify: (raw: Record<string, unknown>) => boolean
+  ): Promise<void> {
+    const failures: string[] = [];
+    for (const propertyName of propertyCandidates) {
+      try {
+        const success = await this.setGroupPropertyViaPrivateApi(chatId, propertyName, propertyValue);
+        if (success !== true) {
+          failures.push(`${propertyName}: rejected`);
+          continue;
+        }
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          if (attempt > 0) {
+            await sleep(500);
+          }
+          const snapshot = await this.getGroupMetadataSnapshot(chatId);
+          const raw = isRecord(snapshot.raw) ? snapshot.raw : {};
+          if (verify(raw)) {
+            return;
+          }
+        }
+        failures.push(`${propertyName}: metadata did not change`);
+      } catch (error) {
+        failures.push(`${propertyName}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    throw new Error(`WhatsApp group property update failed for ${chatId}: ${failures.join('; ')}`);
+  }
+
+  private async setGroupPropertyViaPrivateApi(chatId: string, propertyName: string, propertyValue: string | number | boolean): Promise<boolean> {
+    const page = this.requireClient().pupPage;
+    if (!page?.evaluate) {
+      throw new Error('Transport method not supported by current whatsapp-web.js Client: setGroupProperty');
+    }
+    return page.evaluate<boolean>(
+      async (groupId: string, name: string, value: string | number | boolean) => {
+        const chat = await (globalThis as any).WWebJS.getChat(groupId, { getAsModel: false });
+        try {
+          await (globalThis as any)
+            .require('WAWebSetPropertyGroupAction')
+            .setGroupProperty(chat, name, value);
+          return true;
+        } catch (err: any) {
+          if (err?.name === 'ServerStatusCodeError') {
+            return false;
+          }
+          throw err;
+        }
+      },
+      chatId,
+      propertyName,
+      propertyValue
+    );
   }
 
   private async runEventHandler(event: string, handler: () => Promise<void>): Promise<void> {
@@ -1524,6 +1621,23 @@ function toJsonValue(value: unknown, seen = new WeakSet<object>()): JsonValue | 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function booleanLike(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (value === 1 || value === '1' || value === 'on' || value === 'true') {
+    return true;
+  }
+  if (value === 0 || value === '0' || value === 'off' || value === 'false') {
+    return false;
+  }
+  return undefined;
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function normalizeCreatedGroupChatId(gid: unknown): string {

@@ -39,7 +39,7 @@ import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../.
 import { PluginRuntimeLoader } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
-import { nativeControlByRuntimeActionId, nativeControlStates, nativeControlTargetKind, parseNativeControlValue } from '../../platform/whatsappControls/nativeControls';
+import { nativeControlById, nativeControlByRuntimeActionId, nativeControlStates, nativeControlTargetKind, parseNativeControlValue } from '../../platform/whatsappControls/nativeControls';
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
@@ -1145,6 +1145,7 @@ const runtimeActionSchemas = {
     deleteChildren: z.boolean().optional()
   }).strict(),
   nativeControlMutation: z.object({
+    controlId: z.string().trim().min(1).optional(),
     chatId: runtimeGroupChatIdSchema,
     value: z.unknown().optional()
   }).strict(),
@@ -1342,6 +1343,9 @@ function createRuntimeAdminActions(input: {
         case 'native.community.icon.set':
         case 'native.community.childGroup.create':
         case 'native.community.group.unlink':
+        case 'native.community.groupAddPermission.set':
+        case 'native.community.inviteLink.reset':
+        case 'native.community.memberAddPermission.set':
         case 'native.community.deactivate':
         case 'native.message.send':
         case 'native.message.delete':
@@ -1354,9 +1358,12 @@ function createRuntimeAdminActions(input: {
         case 'native.group.admins.demote':
         case 'native.group.inviteLink.view':
         case 'native.group.inviteLink.reset':
+        case 'native.group.joinApproval.set':
         case 'native.group.infoEditPermission.set':
         case 'native.group.sendMessagesPermission.set':
         case 'native.group.memberAddPermission.set':
+        case 'native.group.disappearingMessages.set':
+        case 'native.group.sendForAdminReview.set':
         case 'native.group.deleteForEveryone':
           return executeNativeControlMutation(actionId, body, {
             transport: input.transport,
@@ -1524,11 +1531,18 @@ async function executeNativeControlMutation(
   body: unknown,
   deps: { transport: TransportAdapter; groups: GroupManager }
 ): Promise<unknown> {
-  const descriptor = nativeControlByRuntimeActionId(actionId);
+  const parsed = runtimeActionSchemas.nativeControlMutation.parse(body);
+  const requestedDescriptor = parsed.controlId ? nativeControlById(parsed.controlId) : undefined;
+  if (parsed.controlId && !requestedDescriptor) {
+    throw httpError(400, `Unknown native control runtime controlId: ${parsed.controlId}`);
+  }
+  if (requestedDescriptor && requestedDescriptor.runtimeActionId !== actionId) {
+    throw httpError(400, `Native control ${requestedDescriptor.id} does not match runtime action ${actionId}.`);
+  }
+  const descriptor = requestedDescriptor ?? nativeControlByRuntimeActionId(actionId);
   if (!descriptor) {
     throw httpError(400, `Unknown native control runtime action: ${actionId}`);
   }
-  const parsed = runtimeActionSchemas.nativeControlMutation.parse(body);
   const value = parseNativeControlValue(descriptor, parsed.value);
 
   switch (actionId) {
@@ -1570,6 +1584,16 @@ async function executeNativeControlMutation(
       const metadata = await deps.groups.syncGroupCommunityMetadata(parsed.chatId, deps.transport);
       return { chatId: parsed.chatId, controlId: descriptor.id, parentCommunityChatId, unlinked: true, metadata };
     }
+    case 'native.community.groupAddPermission.set':
+      await deps.transport.setCommunityGroupAddEveryoneAllowed(parsed.chatId, stringValue(value) === 'everyone');
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.community.inviteLink.reset': {
+      const inviteCode = await deps.transport.revokeGroupInvite(parsed.chatId);
+      return { chatId: parsed.chatId, controlId: descriptor.id, inviteCode };
+    }
+    case 'native.community.memberAddPermission.set':
+      await deps.transport.setGroupAddMembersAdminsOnly(parsed.chatId, stringValue(value) === 'community_admins');
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.community.deactivate':
     case 'native.group.deleteForEveryone': {
       const result = await deleteGroupForEveryone({ transport: deps.transport, chatId: parsed.chatId });
@@ -1629,6 +1653,9 @@ async function executeNativeControlMutation(
         inviteUrl: inviteCode ? `https://chat.whatsapp.com/${inviteCode}` : null
       };
     }
+    case 'native.group.joinApproval.set':
+      await deps.transport.setGroupMembershipApprovalMode(parsed.chatId, value === true);
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.group.infoEditPermission.set':
       await deps.transport.setGroupInfoAdminsOnly(parsed.chatId, stringValue(value) === 'admins_only');
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
@@ -1637,6 +1664,12 @@ async function executeNativeControlMutation(
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.group.memberAddPermission.set':
       await deps.transport.setGroupAddMembersAdminsOnly(parsed.chatId, stringValue(value) === 'admins_only');
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.group.disappearingMessages.set':
+      await deps.transport.setGroupDisappearingMessages(parsed.chatId, disappearingDurationSeconds(stringValue(value)));
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.group.sendForAdminReview.set':
+      await deps.transport.setGroupReportToAdminMode(parsed.chatId, value === true);
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     default:
       throw httpError(501, `Native control runtime action is not implemented: ${actionId}`);
@@ -1676,6 +1709,21 @@ function imageMimeTypeFromPath(imagePath: string): string {
       return 'image/webp';
     default:
       return 'application/octet-stream';
+  }
+}
+
+function disappearingDurationSeconds(value: string): number {
+  switch (value) {
+    case 'off':
+      return 0;
+    case '24h':
+      return 86400;
+    case '7d':
+      return 604800;
+    case '90d':
+      return 7776000;
+    default:
+      throw httpError(400, `Unsupported disappearing message duration: ${value}`);
   }
 }
 

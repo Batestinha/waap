@@ -27,7 +27,12 @@ describe('native WhatsApp controls', () => {
       'group.memberAddPermission',
       'group.icon',
       'group.inviteLink.view',
+      'group.joinApproval',
+      'group.disappearingMessages',
+      'group.sendForAdminReview',
       'community.icon',
+      'community.groupAddPermission',
+      'community.memberAddPermission',
       'community.deactivate'
     ]));
   });

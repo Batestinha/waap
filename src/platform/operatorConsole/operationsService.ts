@@ -805,6 +805,7 @@ export class OperatorConsoleOperationsService {
       throw httpError(409, availability.reason ?? `${descriptor.label} is not available for ${parsed.chatId}.`);
     }
     const result = await this.executeRuntimeBridgeActionForBinding(descriptor.runtimeActionId, {
+      controlId: descriptor.id,
       chatId: parsed.chatId,
       value
     }, parsed.runtimeBindingId);
@@ -871,6 +872,7 @@ export class OperatorConsoleOperationsService {
           continue;
         }
         const result = await this.executeRuntimeBridgeActionForBinding(descriptor.runtimeActionId, {
+          controlId: descriptor.id,
           chatId,
           value
         }, parsed.runtimeBindingId);

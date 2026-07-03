@@ -150,8 +150,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['everyone', 'Everyone'],
     ['community_admins', 'Only community admins']
   ]), {
-    implementation: 'experimental',
-    unsupportedReason: 'No implemented transport method for community group-add permission.',
+    runtimeActionId: 'native.community.groupAddPermission.set',
     currentValuePaths: ['raw.allowNonAdminSubGroupCreation']
   }),
   control('community.groupVisibility', 'Group visibility', 'Group visibility', 'Set child group visibility within the community.', 'Community Admission', 80, ['community_child'], 'community_admin', 'enum', enumSchema([
@@ -162,8 +161,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['hidden', 'Hidden']
   ]), {
     implementation: 'experimental',
-    unsupportedReason: 'No implemented transport method for community child-group visibility.',
-    currentValuePaths: ['raw.hiddenSubgroup']
+    currentValuePaths: ['raw.hiddenSubgroup'],
+    unsupportedReason: 'Child group visibility uses WhatsApp Web community internals that are not implemented yet.'
   }),
   control('community.members.add', 'Member growth', 'Invite/add members', 'Invite or add members to this community.', 'Community Members', 90, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     implementation: 'experimental',
@@ -171,10 +170,9 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     unsupportedReason: 'Community-level member invite/add is not implemented separately from group participants.'
   }),
   control('community.inviteLink.reset', 'Member growth', 'Reset community invite link', 'Revoke/reset the current community invite link.', 'Community Members', 100, ['community'], 'community_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
-    implementation: 'experimental',
+    runtimeActionId: 'native.community.inviteLink.reset',
     requiredCapabilities: ['canManageInvite'],
-    dangerous: true,
-    unsupportedReason: 'Community invite link reset is not implemented separately from group invite reset.'
+    dangerous: true
   }),
   control('community.memberAddPermission', 'Member admission', 'Who can add new members', 'Choose who can add new members to this community.', 'Community Members', 110, ['community'], 'community_admin', 'enum', enumSchema([
     ['everyone', 'Everyone'],
@@ -183,8 +181,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['everyone', 'Everyone'],
     ['community_admins', 'Only community admins']
   ]), {
-    implementation: 'experimental',
-    unsupportedReason: 'No implemented transport method for community member-add permission.',
+    runtimeActionId: 'native.community.memberAddPermission.set',
+    requiredCapabilities: ['canAddMembers'],
     currentValuePaths: ['raw.memberAddMode']
   }),
   control('community.members.remove', 'Member management', 'Remove community members', 'Remove one or more members from this community.', 'Community Members', 120, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
@@ -239,8 +237,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     unsupportedReason: 'General-chat-specific admin mapping is not implemented yet.'
   }),
   control('community.generalChat.joinApproval', 'General chat', 'General-chat join approval', 'Turn general-chat approval for new members on or off.', 'General Chat', 200, ['general_chat'], 'community_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
-    implementation: 'experimental',
-    unsupportedReason: 'General-chat-specific join approval is not implemented yet.',
+    runtimeActionId: 'native.group.joinApproval.set',
+    requiredCapabilities: ['canApproveMembers'],
     currentValuePaths: ['raw.membershipApprovalMode']
   }),
 
@@ -275,9 +273,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     dangerous: true
   }),
   control('group.joinApproval', 'Join control', 'Approve new members', 'Require admins to approve people requesting to join.', 'Join Control', 370, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
-    implementation: 'experimental',
+    runtimeActionId: 'native.group.joinApproval.set',
     requiredCapabilities: ['canApproveMembers'],
-    unsupportedReason: 'Membership approval mode mutation is not implemented yet.',
     currentValuePaths: ['raw.membershipApprovalMode']
   }),
   control('group.messageHistoryOnAdd', 'Join control', 'Send message history', 'Control whether recent message history is sent when adding someone.', 'Join Control', 380, ['group', 'community_child', 'general_chat'], 'group_admin', 'enum', enumSchema([
@@ -347,8 +344,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['7d', '7 days'],
     ['90d', '90 days']
   ]), {
-    implementation: 'experimental',
-    unsupportedReason: 'Disappearing-message mutation is not implemented yet.',
+    runtimeActionId: 'native.group.disappearingMessages.set',
     currentValuePaths: ['raw.ephemeralDuration']
   }),
   control('group.keepMessagesPermission', 'Message retention', 'Keep messages permission', 'Choose who can keep messages in disappearing-message chats.', 'Retention & Privacy', 450, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
@@ -372,8 +368,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     unsupportedReason: 'Pin permission mutation is not implemented yet.'
   }),
   control('group.sendForAdminReview', 'Moderation', 'Send for admin review', 'Allow members to send messages to admins for review.', 'Moderation', 470, ['group', 'community_child', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
-    implementation: 'experimental',
-    unsupportedReason: 'Send-for-admin-review mutation is not implemented yet.',
+    runtimeActionId: 'native.group.sendForAdminReview.set',
     currentValuePaths: ['raw.reportToAdminMode']
   }),
   control('group.message.deleteForEveryone', 'Moderation', 'Delete messages for everyone', 'Delete a message for everyone as a group admin.', 'Moderation', 480, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', {

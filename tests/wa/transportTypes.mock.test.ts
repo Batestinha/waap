@@ -23,6 +23,10 @@ describe('MockTransportAdapter plugin runtime support', () => {
     await transport.approveMembershipRequest('group@g.us', 'user@c.us');
     await transport.rejectMembershipRequest('group@g.us', 'user@c.us');
     await transport.setGroupAddMembersAdminsOnly('group@g.us', true);
+    await transport.setGroupMembershipApprovalMode('group@g.us', true);
+    await transport.setGroupDisappearingMessages('group@g.us', 604800);
+    await transport.setGroupReportToAdminMode('group@g.us', true);
+    await transport.setCommunityGroupAddEveryoneAllowed('community@g.us', true);
     await transport.setGroupSubject('group@g.us', 'Subject');
     await transport.setGroupDescription('group@g.us', 'Description');
     await transport.setGroupPicture('group@g.us', { filename: 'icon.png', mimeType: 'image/png', buffer: Buffer.from('icon') });
@@ -40,6 +44,10 @@ describe('MockTransportAdapter plugin runtime support', () => {
       'approveMembershipRequest',
       'rejectMembershipRequest',
       'setGroupAddMembersAdminsOnly',
+      'setGroupMembershipApprovalMode',
+      'setGroupDisappearingMessages',
+      'setGroupReportToAdminMode',
+      'setCommunityGroupAddEveryoneAllowed',
       'setGroupSubject',
       'setGroupDescription',
       'setGroupPicture',
