@@ -327,12 +327,7 @@ const actionSchemas = {
   pluginReload: z.object({ pluginId: z.string().trim().min(1).optional() }),
   scopeDelete: z.object({
     scopeId: z.string().trim().min(1),
-    confirm: z.boolean().optional(),
-    detachGroups: z.boolean().optional(),
-    deleteChildren: z.boolean().optional(),
-    clearPluginConfig: z.boolean().optional(),
-    clearPermissions: z.boolean().optional(),
-    clearRuntimeData: z.boolean().optional()
+    confirm: z.boolean().optional()
   })
 };
 

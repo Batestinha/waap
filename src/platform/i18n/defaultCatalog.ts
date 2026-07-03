@@ -73,7 +73,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'help.description.scopeList': 'List scopes and attached group counts.',
   'help.description.scopeDump': 'Dump all scope state, or one scope when scopeId is provided.',
   'help.description.scopeTree': 'Show the scope hierarchy.',
-  'help.description.scopeDelete': 'Delete a scope with explicit cleanup flags.',
+  'help.description.scopeDelete': 'Delete a scope and related scope data.',
   'help.description.auditRecent': 'Show recent sanitized audit events.',
   'help.description.auditSearch': 'Search sanitized audit events with bounded filters.',
   'help.description.auditShow': 'Show one sanitized audit event in detail.',
@@ -176,11 +176,11 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'group.communityPolicyUpdated': 'Updated community inheritance policy: {policy}',
 
   'scope.empty': 'No scopes found.',
-  'scope.usageDelete': 'Usage: /scope delete scopeId [--confirm] [--detach-groups] [--delete-children] [--clear-plugin-config] [--clear-permissions] [--clear-runtime-data]',
+  'scope.usageDelete': 'Usage: /scope delete scopeId [--confirm]',
   'scope.notFound': 'Scope not found: {scopeId}',
   'scope.treeTruncated': 'Scope tree truncated after {limit} line(s).',
   'scope.deleteBlocked': 'Refusing to delete scope {scopeId}.',
-  'scope.deleteHint': 'Re-run with --confirm and the cleanup flags needed for the listed blockers.',
+  'scope.deleteHint': 'Re-run with --confirm to delete the scope and related data.',
   'scope.deleted': 'Deleted {count} scope(s), starting with {scopeId}.',
 
   'audit.systemActor': 'system',

@@ -115,7 +115,7 @@ export function registerScopeCommands(router: CommandRouter, scopes: ScopeManage
       familyKey: 'core.help.family.scopes',
       familyOrder: 52,
       order: 40,
-      usage: '/scope delete scopeId [--confirm] [--detach-groups] [--delete-children] [--clear-plugin-config] [--clear-permissions] [--clear-runtime-data]',
+      usage: '/scope delete scopeId [--confirm]',
       descriptionKey: 'core.help.description.scopeDelete'
     }
   }, async ({ command, t }) => {
@@ -455,12 +455,7 @@ function appendNode(
 function parseDeleteOptions(args: string[]): ScopeDeleteOptions {
   const flags = new Set(args);
   return {
-    confirm: flags.has('--confirm'),
-    detachGroups: flags.has('--detach-groups'),
-    deleteChildren: flags.has('--delete-children'),
-    clearPluginConfig: flags.has('--clear-plugin-config'),
-    clearPermissions: flags.has('--clear-permissions'),
-    clearRuntimeData: flags.has('--clear-runtime-data')
+    confirm: flags.has('--confirm')
   };
 }
 

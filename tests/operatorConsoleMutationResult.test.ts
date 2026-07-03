@@ -38,6 +38,6 @@ describe('operator console mutation result validation', () => {
         roleAssignments: 1
       },
       deletedScopeIds: []
-    })).toBe('Scope scope-1 was not deleted. Select the required cleanup options for: children=1, groups=2, role assignments=1.');
+    })).toBe('Scope scope-1 was not deleted. Related scope data remains: children=1, groups=2, role assignments=1.');
   });
 });

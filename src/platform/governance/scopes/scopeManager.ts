@@ -454,11 +454,6 @@ export interface ScopeTree {
 }
 
 export interface ScopeDeleteOptions {
-  detachGroups?: boolean | undefined;
-  deleteChildren?: boolean | undefined;
-  clearPluginConfig?: boolean | undefined;
-  clearPermissions?: boolean | undefined;
-  clearRuntimeData?: boolean | undefined;
   confirm?: boolean | undefined;
 }
 
@@ -611,10 +606,9 @@ export class ScopeManager {
       return null;
     }
 
-    const scopeIds = options.deleteChildren ? await this.descendantScopeIds(scopeId) : [scopeId];
+    const scopeIds = await this.descendantScopeIds(scopeId);
     const blockers = await this.deleteBlockers(scopeIds);
-    const unresolved = unresolvedBlockers(blockers, options);
-    if (!options.confirm || unresolved.length > 0) {
+    if (!options.confirm) {
       return {
         deleted: false,
         scopeId,
@@ -624,26 +618,18 @@ export class ScopeManager {
     }
 
     await this.db.$transaction(async (tx) => {
-      if (options.detachGroups) {
-        await tx.scopeGroup.deleteMany({ where: { scopeId: { in: scopeIds } } });
-      }
-      if (options.clearPluginConfig) {
-        await tx.pluginInstance.deleteMany({ where: { scopeId: { in: scopeIds } } });
-        await tx.pluginIdentityConfig.deleteMany({ where: { botProfileId: this.botProfileId, scopeId: { in: scopeIds } } });
-        await tx.pluginDataRecord.deleteMany({ where: { scopeId: { in: scopeIds } } });
-      }
-      if (options.clearPermissions) {
-        await tx.roleAssignment.deleteMany({ where: { scopeId: { in: scopeIds } } });
-        await tx.permissionOverride.deleteMany({ where: { scopeId: { in: scopeIds } } });
-      }
-      if (options.clearRuntimeData) {
-        await tx.languagePackInstallation.deleteMany({
-          where: { botProfileId: this.botProfileId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
-        });
-        await tx.localePreference.deleteMany({
-          where: { botProfileId: this.botProfileId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
-        });
-      }
+      await tx.scopeGroup.deleteMany({ where: { scopeId: { in: scopeIds } } });
+      await tx.pluginInstance.deleteMany({ where: { scopeId: { in: scopeIds } } });
+      await tx.pluginIdentityConfig.deleteMany({ where: { botProfileId: this.botProfileId, scopeId: { in: scopeIds } } });
+      await tx.pluginDataRecord.deleteMany({ where: { scopeId: { in: scopeIds } } });
+      await tx.roleAssignment.deleteMany({ where: { scopeId: { in: scopeIds } } });
+      await tx.permissionOverride.deleteMany({ where: { scopeId: { in: scopeIds } } });
+      await tx.languagePackInstallation.deleteMany({
+        where: { botProfileId: this.botProfileId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+      });
+      await tx.localePreference.deleteMany({
+        where: { botProfileId: this.botProfileId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+      });
       await tx.scope.deleteMany({ where: { id: { in: scopeIds }, botProfileId: this.botProfileId } });
     });
 
@@ -802,26 +788,6 @@ export class ScopeManager {
       actionRateLimit?: PrismaClient['actionRateLimit'] | undefined;
     };
   }
-}
-
-function unresolvedBlockers(blockers: ScopeDeleteBlockers, options: ScopeDeleteOptions): string[] {
-  const unresolved: string[] = [];
-  if (blockers.children > 0 && !options.deleteChildren) {
-    unresolved.push('children');
-  }
-  if (blockers.groups > 0 && !options.detachGroups) {
-    unresolved.push('groups');
-  }
-  if ((blockers.pluginInstances > 0 || blockers.pluginIdentityConfigs > 0 || blockers.pluginDataRecords > 0) && !options.clearPluginConfig) {
-    unresolved.push('pluginConfig');
-  }
-  if ((blockers.roleAssignments > 0 || blockers.permissionOverrides > 0) && !options.clearPermissions) {
-    unresolved.push('permissions');
-  }
-  if ((blockers.languagePackInstallations > 0 || blockers.localePreferences > 0) && !options.clearRuntimeData) {
-    unresolved.push('runtimeData');
-  }
-  return unresolved;
 }
 
 function buildNode(

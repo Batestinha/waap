@@ -361,7 +361,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'scope.delete',
     title: 'Delete scope',
-    description: 'Delete a scope with explicit cleanup options.',
+    description: 'Delete a scope and related scope data.',
     domain: 'scopes',
     commands: ['/scope delete'],
     mutation: 'durable',

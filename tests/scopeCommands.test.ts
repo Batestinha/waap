@@ -25,7 +25,7 @@ describe('scope inspection commands', () => {
     expect(adminHelp).toContain('/scope list - List scopes.');
     expect(adminHelp).toContain('/scope dump [scopeId] - Dump scope.');
     expect(adminHelp).toContain('/scope tree [scopeId] - Show scope tree.');
-    expect(adminHelp).toContain('/scope delete scopeId [--confirm] [--detach-groups] [--delete-children] [--clear-plugin-config] [--clear-permissions] [--clear-runtime-data] - Delete scope. [dangerous]');
+    expect(adminHelp).toContain('/scope delete scopeId [--confirm] - Delete scope. [dangerous]');
     expect(contactHelp).not.toContain('/scope');
   });
 
@@ -237,7 +237,7 @@ describe('scope inspection commands', () => {
     await expect(route(router, '/scope delete')).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'Usage: /scope delete scopeId [--confirm] [--detach-groups] [--delete-children] [--clear-plugin-config] [--clear-permissions] [--clear-runtime-data]'
+        text: 'Usage: /scope delete scopeId [--confirm]'
       }
     });
     expect(deleteScope).not.toHaveBeenCalled();
@@ -248,32 +248,22 @@ describe('scope inspection commands', () => {
         text: [
           'Refusing to delete scope scope-a.',
           'children=1 groups=2 pluginInstances=1 permissionOverrides=1',
-          'Re-run with --confirm and the cleanup flags needed for the listed blockers.'
+          'Re-run with --confirm to delete the scope and related data.'
         ].join('\n')
       }
     });
     expect(deleteScope).toHaveBeenLastCalledWith('scope-a', {
-      confirm: false,
-      detachGroups: false,
-      deleteChildren: false,
-      clearPluginConfig: false,
-      clearPermissions: false,
-      clearRuntimeData: false
+      confirm: false
     });
 
-    await expect(route(router, '/scope delete scope-a --confirm --detach-groups --delete-children --clear-plugin-config --clear-permissions --clear-runtime-data')).resolves.toMatchObject({
+    await expect(route(router, '/scope delete scope-a --confirm')).resolves.toMatchObject({
       response: {
         kind: 'text',
         text: 'Deleted 2 scope(s), starting with scope-a.'
       }
     });
     expect(deleteScope).toHaveBeenLastCalledWith('scope-a', {
-      confirm: true,
-      detachGroups: true,
-      deleteChildren: true,
-      clearPluginConfig: true,
-      clearPermissions: true,
-      clearRuntimeData: true
+      confirm: true
     });
   });
 });

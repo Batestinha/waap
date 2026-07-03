@@ -255,7 +255,7 @@ function scopeDeleteFailureMessage(payload: Record<string, unknown>): string | n
   const scopeId = stringField(payload, 'scopeId') ?? 'the selected scope';
   const blockers = blockerSummary(payload.blockers);
   return blockers
-    ? `Scope ${scopeId} was not deleted. Select the required cleanup options for: ${blockers}.`
+    ? `Scope ${scopeId} was not deleted. Related scope data remains: ${blockers}.`
     : `Scope ${scopeId} was not deleted.`;
 }
 

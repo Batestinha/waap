@@ -131,18 +131,11 @@ function DeleteScopeCard(props: { scopes: JsonRecord[]; runAction: ReturnType<ty
         body: values,
         confirm: true,
         confirmTitle: 'Delete scope',
-        confirmContent: `Delete ${values.scopeId}?`,
+        confirmContent: `Delete ${values.scopeId} and its related scope data?`,
         successMessage: 'Scope deleted.',
         validateResult: validateScopeDeleteResult
       })}>
         <Form.Item name="scopeId" label="Scope" rules={[{ required: true }]}><Select options={deletable.map((scope) => ({ value: stringValue(scope.id), label: scopeLabel(scope) }))} /></Form.Item>
-        <div className="checkbox-grid">
-          <Form.Item name="detachGroups" valuePropName="checked"><Checkbox>Detach groups</Checkbox></Form.Item>
-          <Form.Item name="deleteChildren" valuePropName="checked"><Checkbox>Delete children</Checkbox></Form.Item>
-          <Form.Item name="clearPluginConfig" valuePropName="checked"><Checkbox>Clear plugin config</Checkbox></Form.Item>
-          <Form.Item name="clearPermissions" valuePropName="checked"><Checkbox>Clear permissions</Checkbox></Form.Item>
-          <Form.Item name="clearRuntimeData" valuePropName="checked"><Checkbox>Clear runtime data</Checkbox></Form.Item>
-        </div>
         <Button danger htmlType="submit" icon={<Trash2 size={16} />}>Delete Scope</Button>
       </Form>
     </Card>
@@ -158,7 +151,7 @@ function validateScopeDeleteResult(result: unknown): string | null {
   const scopeId = stringValue(record.scopeId, 'the selected scope');
   const blockers = formatScopeDeleteBlockers(asRecord(record.blockers));
   return blockers
-    ? `Scope ${scopeId} was not deleted. Select the required cleanup options for: ${blockers}.`
+    ? `Scope ${scopeId} was not deleted. Related scope data remains: ${blockers}.`
     : `Scope ${scopeId} was not deleted.`;
 }
 
