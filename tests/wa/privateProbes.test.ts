@@ -79,6 +79,69 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('detects the group history bundle sender modules', async () => {
+    await withPageGlobals({
+      require: historyBundleRequire()
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'group.historyBundle.check')).resolves.toMatchObject({
+        status: 'available'
+      });
+      await expect(detectPrivateProbe(fakePage(), 'group.historyBundle.send')).resolves.toMatchObject({
+        status: 'available'
+      });
+    });
+  });
+
+  it('checks whether group history sending is enabled for a target', async () => {
+    await withPageGlobals({
+      require: historyBundleRequire({ isGroupHistorySenderEnabled: () => false })
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'group.historyBundle.check', {
+        groupId: 'group@g.us'
+      })).resolves.toMatchObject({
+        enabled: false
+      });
+    });
+  });
+
+  it('sends a group history bundle through the managed probe', async () => {
+    const sendHistoryBundleAction = vi.fn(async () => undefined);
+    await withPageGlobals({
+      require: historyBundleRequire({ sendHistoryBundleAction })
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'group.historyBundle.send', {
+        groupId: 'group@g.us',
+        participantWids: ['user@c.us'],
+        selectedMessageCount: '50'
+      })).resolves.toMatchObject({
+        selectedMessageCount: 50,
+        requestedParticipantWids: ['user@c.us'],
+        historyReceiverCount: 1,
+        nonHistoryReceiverCount: 0
+      });
+    });
+
+    expect(sendHistoryBundleAction).toHaveBeenCalledWith(
+      'group@g.us',
+      [{ _serialized: 'user@c.us' }],
+      [],
+      50,
+      expect.any(Number)
+    );
+  });
+
+  it('fails closed when group history sending is gated off', async () => {
+    await withPageGlobals({
+      require: historyBundleRequire({ isGroupHistorySenderEnabled: () => false })
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'group.historyBundle.send', {
+        groupId: 'group@g.us',
+        participantWids: ['user@c.us'],
+        selectedMessageCount: 25
+      })).rejects.toThrow('WhatsApp group-history sender is not enabled for this group.');
+    });
+  });
+
   it('keeps raw Puppeteer page evaluation inside the private probe layer', () => {
     const offenders = sourceFiles(join(process.cwd(), 'src/platform/transport'))
       .filter((filePath) => !filePath.includes('/privateProbes/'))
@@ -97,6 +160,42 @@ function fakePage(): PrivateProbePage {
   return {
     evaluate: async <T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> =>
       pageFunction(...args)
+  };
+}
+
+function historyBundleRequire(overrides: {
+  sendHistoryBundleAction?: ReturnType<typeof vi.fn> | undefined;
+  isGroupHistorySenderEnabled?: ((groupWid: unknown) => boolean) | undefined;
+} = {}) {
+  return (moduleName: string) => {
+    switch (moduleName) {
+      case 'WAWebWidFactory':
+        return {
+          createWid: (wid: string) => ({ _serialized: wid }),
+          asGroupWidOrThrow: (wid: unknown) => wid
+        };
+      case 'WAWebWidToJid':
+        return {
+          widToGroupJid: (wid: { _serialized?: string }) => wid._serialized
+        };
+      case 'WAWebGroupHistoryGating':
+        return {
+          isGroupHistorySenderEnabled: overrides.isGroupHistorySenderEnabled ?? (() => true)
+        };
+      case 'WAWebGroupHistoryRestrictionHelper':
+        return {
+          filterParticipants: (participants: unknown[]) => ({
+            historyReceivers: participants,
+            nonHistoryReceivers: []
+          })
+        };
+      case 'WAWebSendHistoryBundleAction':
+        return {
+          sendHistoryBundleAction: overrides.sendHistoryBundleAction ?? vi.fn(async () => undefined)
+        };
+      default:
+        throw new Error(`missing ${moduleName}`);
+    }
   };
 }
 

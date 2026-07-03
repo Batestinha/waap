@@ -88,6 +88,33 @@ export interface CreatedGroup {
   participants: Record<string, CreatedGroupParticipantResult>;
 }
 
+export type GroupHistoryMessageCount = 25 | 50 | 100;
+
+export interface AddParticipantsWithHistoryOptions {
+  selectedMessageCount: GroupHistoryMessageCount;
+  autoSendInviteV4?: boolean | undefined;
+  comment?: string | undefined;
+}
+
+export interface AddParticipantWithHistoryResult {
+  participantWid: string;
+  code?: number | undefined;
+  message?: string | undefined;
+  isInviteV4Sent: boolean;
+  historyRequested: boolean;
+}
+
+export interface AddParticipantsWithHistoryResult {
+  chatId: string;
+  participants: AddParticipantWithHistoryResult[];
+  history?: {
+    selectedMessageCount: GroupHistoryMessageCount;
+    requestedParticipantWids: string[];
+    historyReceiverCount: number;
+    nonHistoryReceiverCount: number;
+  } | undefined;
+}
+
 export interface CreatedCommunity {
   chatId: string;
   title: string;
@@ -288,7 +315,9 @@ export interface TransportAdapter {
   getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot>;
   getGroupParticipants(chatId: string): Promise<GroupParticipant[]>;
   getGroupCapabilities(chatId: string): Promise<GroupCapabilities>;
+  canSendGroupHistoryBundle(chatId: string): Promise<boolean>;
   addParticipant(chatId: string, participantWid: string): Promise<void>;
+  addParticipantsWithHistory(chatId: string, participantWids: string[], options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
   promoteParticipant(chatId: string, participantWid: string): Promise<void>;
   demoteParticipant(chatId: string, participantWid: string): Promise<void>;
@@ -389,7 +418,7 @@ export class MockTransportAdapter implements TransportAdapter {
         id,
         risk: id.includes('unlink') || id.includes('invite.reset')
           ? 'dangerous-mutation'
-          : id.includes('.set') || id.includes('.create') || id.includes('.request')
+          : id.includes('.set') || id.includes('.create') || id.includes('.request') || id.includes('.send')
             ? 'mutation'
             : 'read-only',
         modules: ['mock'],
@@ -513,8 +542,32 @@ export class MockTransportAdapter implements TransportAdapter {
     return this.capabilities;
   }
 
+  async canSendGroupHistoryBundle(): Promise<boolean> {
+    return true;
+  }
+
   async addParticipant(chatId: string, participantWid: string): Promise<void> {
     this.sent.push({ chatId, kind: 'addParticipant', payload: { participantWid } });
+  }
+
+  async addParticipantsWithHistory(chatId: string, participantWids: string[], options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
+    this.sent.push({ chatId, kind: 'addParticipantsWithHistory', payload: { participantWids, options } });
+    return {
+      chatId,
+      participants: participantWids.map((participantWid) => ({
+        participantWid,
+        code: 200,
+        message: 'The participant was added successfully',
+        isInviteV4Sent: false,
+        historyRequested: true
+      })),
+      history: {
+        selectedMessageCount: options.selectedMessageCount,
+        requestedParticipantWids: participantWids,
+        historyReceiverCount: participantWids.length,
+        nonHistoryReceiverCount: 0
+      }
+    };
   }
 
   async removeParticipant(chatId: string, participantWid: string): Promise<void> {
@@ -650,6 +703,8 @@ function mockPrivateProbeIds(): string[] {
     'community.create',
     'community.group.unlink',
     'group.invite.reset',
+    'group.historyBundle.check',
+    'group.historyBundle.send',
     'group.property.set'
   ];
 }

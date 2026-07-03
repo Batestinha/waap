@@ -63,6 +63,25 @@ async function main(): Promise<void> {
   } else {
     console.log('mutating group.invite.reset canary skipped; set PROBES_MUTATING_RESET_INVITE=1 to reset the disposable group invite link.');
   }
+
+  const historyParticipantWids = (process.env.PROBES_MUTATING_HISTORY_PARTICIPANT_WIDS ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (historyParticipantWids.length > 0) {
+    const historyResult = await postRuntimeAction(baseUrl, token, 'native.group.members.addWithHistory', {
+      controlId: 'group.messageHistoryOnAdd',
+      chatId: groupId,
+      value: {
+        participantWids: historyParticipantWids,
+        selectedMessageCount: process.env.PROBES_MUTATING_HISTORY_MESSAGE_COUNT ?? '25',
+        autoSendInviteV4: process.env.PROBES_MUTATING_HISTORY_AUTO_INVITE !== '0'
+      }
+    });
+    console.log(`mutating group.historyBundle.send canary: ${JSON.stringify(historyResult)}`);
+  } else {
+    console.log('mutating group.historyBundle.send canary skipped; set PROBES_MUTATING_HISTORY_PARTICIPANT_WIDS to add disposable test participants with history.');
+  }
 }
 
 async function postRuntimeAction<T = unknown>(

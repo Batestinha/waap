@@ -16,6 +16,8 @@ export type PrivateProbeId =
   | 'community.create'
   | 'community.group.unlink'
   | 'group.invite.reset'
+  | 'group.historyBundle.check'
+  | 'group.historyBundle.send'
   | 'group.property.set';
 
 export interface PrivateProbeDescriptor {
@@ -47,6 +49,17 @@ export interface PrivateProbeCreatedCommunity {
   title?: string | undefined;
   description?: string | undefined;
   announcementGroupChatId?: string | undefined;
+}
+
+export interface PrivateProbeHistoryBundleResult {
+  selectedMessageCount: 25 | 50 | 100;
+  requestedParticipantWids: string[];
+  historyReceiverCount: number;
+  nonHistoryReceiverCount: number;
+}
+
+export interface PrivateProbeHistoryBundleCheckResult {
+  enabled: boolean;
 }
 
 export interface SerializedPrivateProbeError {
@@ -131,6 +144,27 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'dangerous-mutation',
     modules: ['WAWebWidFactory', 'WAWebGroupInviteJob'],
     fallback: 'Unsupported; fail closed for destructive invite-link reset operations.'
+  },
+  {
+    id: 'group.historyBundle.check',
+    risk: 'read-only',
+    modules: [
+      'WAWebWidFactory',
+      'WAWebGroupHistoryGating'
+    ],
+    fallback: 'Unsupported when WhatsApp Web group-history sender gating modules are unavailable.'
+  },
+  {
+    id: 'group.historyBundle.send',
+    risk: 'mutation',
+    modules: [
+      'WAWebWidFactory',
+      'WAWebWidToJid',
+      'WAWebGroupHistoryGating',
+      'WAWebGroupHistoryRestrictionHelper',
+      'WAWebSendHistoryBundleAction'
+    ],
+    fallback: 'Unsupported when WhatsApp Web group-history sender modules are unavailable.'
   },
   {
     id: 'group.property.set',
@@ -345,6 +379,19 @@ export async function runPrivateProbeInPage(
           ['WAWebWidFactory', ['createWid']],
           ['WAWebGroupInviteJob', ['resetGroupInviteCode']]
         ]);
+      case 'group.historyBundle.check':
+        return requireMethods([
+          ['WAWebWidFactory', ['createWid', 'asGroupWidOrThrow']],
+          ['WAWebGroupHistoryGating', ['isGroupHistorySenderEnabled']]
+        ]);
+      case 'group.historyBundle.send':
+        return requireMethods([
+          ['WAWebWidFactory', ['createWid', 'asGroupWidOrThrow']],
+          ['WAWebWidToJid', ['widToGroupJid']],
+          ['WAWebGroupHistoryGating', ['isGroupHistorySenderEnabled']],
+          ['WAWebGroupHistoryRestrictionHelper', ['filterParticipants']],
+          ['WAWebSendHistoryBundleAction', ['sendHistoryBundleAction']]
+        ]);
       case 'group.property.set': {
         const runtime = globalThis as Record<string, any>;
         if (typeof runtime.WWebJS?.getChat !== 'function') {
@@ -380,6 +427,10 @@ export async function runPrivateProbeInPage(
         return null;
       case 'group.invite.reset':
         return resetGroupInvite(input);
+      case 'group.historyBundle.check':
+        return checkGroupHistoryBundle(input);
+      case 'group.historyBundle.send':
+        return sendGroupHistoryBundle(input);
       case 'group.property.set':
         return setGroupProperty(input);
       default:
@@ -727,6 +778,88 @@ export async function runPrivateProbeInPage(
     return typeof inviteCode === 'string' && inviteCode.trim() ? inviteCode : null;
   }
 
+  async function sendGroupHistoryBundle(input: unknown): Promise<PrivateProbeHistoryBundleResult> {
+    const record = isRecord(input) ? input : {};
+    const groupId = String(record.groupId ?? '');
+    const selectedMessageCount = historyMessageCount(record.selectedMessageCount);
+    const participantWids = stringArray(record.participantWids);
+    if (!groupId || participantWids.length === 0) {
+      throw new Error('group.historyBundle.send requires groupId and participantWids.');
+    }
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const widFactory = requireModule('WAWebWidFactory');
+    const widToJid = requireModule('WAWebWidToJid');
+    const gating = requireModule('WAWebGroupHistoryGating');
+    const restriction = requireModule('WAWebGroupHistoryRestrictionHelper');
+    const sender = requireModule('WAWebSendHistoryBundleAction');
+    if (
+      typeof widFactory?.createWid !== 'function' ||
+      typeof widFactory?.asGroupWidOrThrow !== 'function' ||
+      typeof widToJid?.widToGroupJid !== 'function' ||
+      typeof gating?.isGroupHistorySenderEnabled !== 'function' ||
+      typeof restriction?.filterParticipants !== 'function' ||
+      typeof sender?.sendHistoryBundleAction !== 'function'
+    ) {
+      throw new Error('WhatsApp group-history sender modules are unavailable.');
+    }
+
+    const groupWid = widFactory.asGroupWidOrThrow(widFactory.createWid(groupId));
+    if (gating.isGroupHistorySenderEnabled(groupWid) !== true) {
+      throw new Error('WhatsApp group-history sender is not enabled for this group.');
+    }
+    const participantWidObjects = participantWids.map((participantWid) => widFactory.createWid(participantWid));
+    const filtered = restriction.filterParticipants(participantWidObjects);
+    const historyReceivers = Array.isArray(filtered?.historyReceivers) ? filtered.historyReceivers : participantWidObjects;
+    const nonHistoryReceivers = Array.isArray(filtered?.nonHistoryReceivers) ? filtered.nonHistoryReceivers : [];
+    if (historyReceivers.length === 0) {
+      return {
+        selectedMessageCount,
+        requestedParticipantWids: participantWids,
+        historyReceiverCount: 0,
+        nonHistoryReceiverCount: nonHistoryReceivers.length
+      };
+    }
+    await sender.sendHistoryBundleAction(
+      widToJid.widToGroupJid(groupWid),
+      historyReceivers,
+      nonHistoryReceivers,
+      selectedMessageCount,
+      Date.now()
+    );
+    return {
+      selectedMessageCount,
+      requestedParticipantWids: participantWids,
+      historyReceiverCount: historyReceivers.length,
+      nonHistoryReceiverCount: nonHistoryReceivers.length
+    };
+  }
+
+  function checkGroupHistoryBundle(input: unknown): PrivateProbeHistoryBundleCheckResult {
+    const record = isRecord(input) ? input : {};
+    const groupId = String(record.groupId ?? '');
+    if (!groupId) {
+      throw new Error('group.historyBundle.check requires groupId.');
+    }
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const widFactory = requireModule('WAWebWidFactory');
+    const gating = requireModule('WAWebGroupHistoryGating');
+    if (
+      typeof widFactory?.createWid !== 'function' ||
+      typeof widFactory?.asGroupWidOrThrow !== 'function' ||
+      typeof gating?.isGroupHistorySenderEnabled !== 'function'
+    ) {
+      throw new Error('WhatsApp group-history sender gating modules are unavailable.');
+    }
+    const groupWid = widFactory.asGroupWidOrThrow(widFactory.createWid(groupId));
+    return { enabled: gating.isGroupHistorySenderEnabled(groupWid) === true };
+  }
+
   async function setGroupProperty(input: unknown): Promise<boolean> {
     const record = isRecord(input) ? input : {};
     const groupId = String(record.groupId ?? '');
@@ -841,6 +974,32 @@ export async function runPrivateProbeInPage(
       return undefined;
     }
     return value.endsWith('@g.us') ? value : value + '@g.us';
+  }
+
+  function historyMessageCount(value: unknown): 25 | 50 | 100 {
+    const numeric = typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+    if (numeric === 25 || numeric === 50 || numeric === 100) {
+      return numeric;
+    }
+    throw new Error('selectedMessageCount must be 25, 50, or 100.');
+  }
+
+  function stringArray(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const entry of value) {
+      const stringValue = String(entry ?? '').trim();
+      if (stringValue && !seen.has(stringValue)) {
+        seen.add(stringValue);
+        result.push(stringValue);
+      }
+    }
+    return result;
   }
 
   function isRecord(value: unknown): value is Record<string, any> {

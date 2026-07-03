@@ -1195,7 +1195,7 @@ function createRuntimeAdminActions(input: {
         case 'group.liveDetail': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
           const errors: string[] = [];
-          const [status, metadata, participants, capabilities, contacts, botWid, privateProbes] = await Promise.all([
+          const [status, metadata, participants, capabilities, contacts, botWid, privateProbes, groupHistoryBundleSend] = await Promise.all([
             liveDetailValue('cached status', input.groups.getGroupStatus(parsed.chatId), null, errors),
             liveDetailValue('metadata', input.transport.getGroupMetadataSnapshot(parsed.chatId), undefined, errors),
             liveDetailValue('participants', input.transport.getGroupParticipants(parsed.chatId), [], errors),
@@ -1209,7 +1209,8 @@ function createRuntimeAdminActions(input: {
                 : Promise.resolve(undefined as TransportPrivateProbeHealthReport | undefined),
               undefined as TransportPrivateProbeHealthReport | undefined,
               errors
-            )
+            ),
+            liveDetailValue('group history sender gate', input.transport.canSendGroupHistoryBundle(parsed.chatId), undefined, errors)
           ]);
           const targetKind = nativeControlTargetKind(metadata);
           return {
@@ -1225,7 +1226,10 @@ function createRuntimeAdminActions(input: {
               participants,
               capabilities,
               botWid,
-              privateProbeStatuses: privateProbes?.probes
+              privateProbeStatuses: privateProbes?.probes,
+              targetFeatures: {
+                groupHistoryBundleSend
+              }
             }),
             ...(privateProbes ? { privateProbes } : {}),
             ...(errors.length ? { liveError: liveDetailErrorMessage(errors) } : {})
@@ -1360,8 +1364,11 @@ function createRuntimeAdminActions(input: {
         case 'native.community.childGroup.create':
         case 'native.community.group.unlink':
         case 'native.community.groupAddPermission.set':
+        case 'native.community.members.add':
         case 'native.community.inviteLink.reset':
         case 'native.community.memberAddPermission.set':
+        case 'native.community.members.remove':
+        case 'native.community.generalChat.admins.set':
         case 'native.community.deactivate':
         case 'native.message.send':
         case 'native.message.delete':
@@ -1369,6 +1376,7 @@ function createRuntimeAdminActions(input: {
         case 'native.group.icon.set':
         case 'native.group.description.set':
         case 'native.group.members.add':
+        case 'native.group.members.addWithHistory':
         case 'native.group.members.remove':
         case 'native.group.admins.promote':
         case 'native.group.admins.demote':
@@ -1616,6 +1624,36 @@ async function executeNativeControlMutation(
     case 'native.community.memberAddPermission.set':
       await deps.transport.setGroupAddMembersAdminsOnly(parsed.chatId, stringValue(value) === 'community_admins');
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.community.members.add': {
+      const participantWids = stringArrayValue(value);
+      for (const participantWid of participantWids) {
+        await deps.transport.addParticipant(parsed.chatId, participantWid);
+      }
+      return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, added: true };
+    }
+    case 'native.community.members.remove': {
+      const participantWids = stringArrayValue(value);
+      for (const participantWid of participantWids) {
+        await deps.transport.removeParticipant(parsed.chatId, participantWid);
+      }
+      return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, removed: true };
+    }
+    case 'native.community.generalChat.admins.set': {
+      const input = objectValue(value);
+      const participantWids = stringArrayValue(input.participantWids);
+      const operation = stringValue(input.operation);
+      if (operation !== 'promote' && operation !== 'dismiss') {
+        throw httpError(400, 'operation must be promote or dismiss.');
+      }
+      for (const participantWid of participantWids) {
+        if (operation === 'promote') {
+          await deps.transport.promoteParticipant(parsed.chatId, participantWid);
+        } else {
+          await deps.transport.demoteParticipant(parsed.chatId, participantWid);
+        }
+      }
+      return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, operation, updated: true };
+    }
     case 'native.community.deactivate':
     case 'native.group.deleteForEveryone': {
       const result = await deleteGroupForEveryone({ transport: deps.transport, chatId: parsed.chatId });
@@ -1640,6 +1678,15 @@ async function executeNativeControlMutation(
         await deps.transport.addParticipant(parsed.chatId, participantWid);
       }
       return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, added: true };
+    }
+    case 'native.group.members.addWithHistory': {
+      const input = objectValue(value);
+      const participantWids = stringArrayValue(input.participantWids);
+      const result = await deps.transport.addParticipantsWithHistory(parsed.chatId, participantWids, {
+        selectedMessageCount: groupHistoryMessageCount(input.selectedMessageCount),
+        autoSendInviteV4: input.autoSendInviteV4 !== false
+      });
+      return { chatId: parsed.chatId, controlId: descriptor.id, result };
     }
     case 'native.group.members.remove': {
       const participantWids = stringArrayValue(value);
@@ -1769,6 +1816,16 @@ function disappearingDurationSeconds(value: string): number {
     default:
       throw httpError(400, `Unsupported disappearing message duration: ${value}`);
   }
+}
+
+function groupHistoryMessageCount(value: unknown): 25 | 50 | 100 {
+  const numeric = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+  if (numeric === 25 || numeric === 50 || numeric === 100) {
+    return numeric;
+  }
+  throw httpError(400, 'selectedMessageCount must be 25, 50, or 100.');
 }
 
 function stringArrayValue(value: unknown): string[] {

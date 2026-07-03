@@ -6,6 +6,7 @@ import {
   nativeControlAvailability,
   nativeControlRoleSnapshot,
   nativeControlStates,
+  nativeControlTargetKind,
   parseNativeControlValue
 } from '../src/platform/whatsappControls/nativeControls';
 import type { GroupCapabilities, GroupMetadataSnapshot, GroupParticipant } from '../src/platform/transport/transportTypes';
@@ -28,11 +29,15 @@ describe('native WhatsApp controls', () => {
       'group.icon',
       'group.inviteLink.view',
       'group.joinApproval',
+      'group.messageHistoryOnAdd',
       'group.disappearingMessages',
       'group.sendForAdminReview',
       'community.icon',
+      'community.members.add',
+      'community.members.remove',
       'community.groupAddPermission',
       'community.memberAddPermission',
+      'community.generalChat.admins',
       'community.deactivate'
     ]));
   });
@@ -147,6 +152,37 @@ describe('native WhatsApp controls', () => {
     });
   });
 
+  it('disables add-with-history when the target group history sender gate is off', () => {
+    const role = nativeControlRoleSnapshot({
+      targetKind: 'group',
+      botWid: 'bot@c.us',
+      participants: [participant('bot@c.us', true, false)],
+      capabilities: capabilities()
+    });
+    const descriptor = nativeControlById('group.messageHistoryOnAdd');
+
+    expect(nativeControlAvailability(descriptor!, {
+      targetKind: 'group',
+      role,
+      capabilities: capabilities(),
+      targetFeatures: {
+        groupHistoryBundleSend: false
+      },
+      privateProbeStatuses: [{
+        id: 'group.historyBundle.send',
+        risk: 'mutation',
+        modules: ['WAWebSendHistoryBundleAction'],
+        fallback: 'unsupported',
+        status: 'available',
+        lastCheckedAt: '2026-07-03T00:00:00.000Z'
+      }]
+    })).toMatchObject({
+      visible: true,
+      enabled: false,
+      reason: 'WhatsApp group-history sender is not enabled for this chat.'
+    });
+  });
+
   it('derives current control values from WhatsApp metadata fields', () => {
     const metadata: GroupMetadataSnapshot = {
       chatId: 'group@g.us',
@@ -179,15 +215,37 @@ describe('native WhatsApp controls', () => {
     expect(values.get('group.sendForAdminReview')).toBe(false);
   });
 
+  it('classifies general chats before ordinary community children', () => {
+    expect(nativeControlTargetKind({
+      chatId: 'general@g.us',
+      linkedParent: 'community@g.us',
+      metadataKeys: [],
+      source: 'chat.groupMetadata',
+      raw: {
+        generalSubgroup: true
+      }
+    })).toBe('general_chat');
+  });
+
   it('validates native control values from catalog schemas', () => {
     const descriptor = nativeControlById('group.sendMessagesPermission');
     const iconDescriptor = nativeControlById('group.icon');
+    const historyDescriptor = nativeControlById('group.messageHistoryOnAdd');
 
     expect(parseNativeControlValue(descriptor!, 'admins_only')).toBe('admins_only');
     expect(() => parseNativeControlValue(descriptor!, 'owner_only')).toThrow();
     expect(parseNativeControlValue(iconDescriptor!, { imagePath: '/tmp/icon.png', remove: false })).toMatchObject({
       imagePath: '/tmp/icon.png',
       remove: false
+    });
+    expect(parseNativeControlValue(historyDescriptor!, {
+      participantWids: ['user@c.us'],
+      selectedMessageCount: '50',
+      autoSendInviteV4: true
+    })).toMatchObject({
+      participantWids: ['user@c.us'],
+      selectedMessageCount: '50',
+      autoSendInviteV4: true
     });
   });
 });

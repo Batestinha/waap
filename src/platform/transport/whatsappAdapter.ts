@@ -12,10 +12,15 @@ import {
   installedWhatsappWebJsVersion,
   type PrivateProbeCommunityLinkedGroup,
   type PrivateProbeCreatedCommunity,
+  type PrivateProbeHistoryBundleCheckResult,
+  type PrivateProbeHistoryBundleResult,
   type PrivateProbeId,
   type PrivateProbeState
 } from './privateProbes';
 import type {
+  AddParticipantWithHistoryResult,
+  AddParticipantsWithHistoryOptions,
+  AddParticipantsWithHistoryResult,
   ChatMessageFetchOptions,
   CommunityLinkedGroup,
   CreateCommunityOptions,
@@ -614,8 +619,61 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     };
   }
 
+  async canSendGroupHistoryBundle(chatId: string): Promise<boolean> {
+    const result = await this.executePrivateProbe<PrivateProbeHistoryBundleCheckResult>('group.historyBundle.check', {
+      groupId: chatId
+    });
+    return result.enabled === true;
+  }
+
   async addParticipant(chatId: string, participantWid: string): Promise<void> {
     await this.callGroupChatMethod(chatId, 'addParticipants', [[participantWid]]);
+  }
+
+  async addParticipantsWithHistory(
+    chatId: string,
+    participantWids: string[],
+    options: AddParticipantsWithHistoryOptions
+  ): Promise<AddParticipantsWithHistoryResult> {
+    const uniqueParticipantWids = uniqueStrings(participantWids);
+    if (uniqueParticipantWids.length === 0) {
+      return { chatId, participants: [] };
+    }
+    if (await this.canSendGroupHistoryBundle(chatId) !== true) {
+      const message = 'WhatsApp group-history sender is not enabled for this group.';
+      this.notePrivateProbeError('group.historyBundle.send', message);
+      throw new Error(message);
+    }
+    const chat = await this.requireClient().getChatById(chatId);
+    if (typeof chat?.addParticipants !== 'function') {
+      throw new Error('Transport method not supported by current whatsapp-web.js GroupChat: addParticipants');
+    }
+    const raw = await chat.addParticipants(uniqueParticipantWids, {
+      autoSendInviteV4: options.autoSendInviteV4 !== false,
+      ...(options.comment ? { comment: options.comment } : {})
+    });
+    const participants = normalizeAddParticipantsWithHistoryResult(raw, uniqueParticipantWids);
+    const addedParticipantWids = participants
+      .filter((participant) => participant.code === 200)
+      .map((participant) => participant.participantWid);
+    let history: PrivateProbeHistoryBundleResult | undefined;
+    if (addedParticipantWids.length > 0) {
+      await this.verifyParticipantsPresent(chatId, addedParticipantWids);
+      history = await this.executePrivateProbe<PrivateProbeHistoryBundleResult>('group.historyBundle.send', {
+        groupId: chatId,
+        participantWids: addedParticipantWids,
+        selectedMessageCount: options.selectedMessageCount
+      });
+      this.notePrivateProbeVerified('group.historyBundle.send');
+    }
+    return {
+      chatId,
+      participants: participants.map((participant) => ({
+        ...participant,
+        historyRequested: addedParticipantWids.includes(participant.participantWid)
+      })),
+      ...(history ? { history } : {})
+    };
   }
 
   async removeParticipant(chatId: string, participantWid: string): Promise<void> {
@@ -890,6 +948,22 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       propertyName,
       propertyValue
     });
+  }
+
+  private async verifyParticipantsPresent(chatId: string, participantWids: string[]): Promise<void> {
+    const expectedAliases = await Promise.all(participantWids.map(async (participantWid) =>
+      new Set(await this.getContactAliases(participantWid).catch(() => [participantWid]))
+    ));
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      if (attempt > 0) {
+        await sleep(500);
+      }
+      const current = new Set((await this.getGroupParticipants(chatId)).map((participant) => participant.wid));
+      if (expectedAliases.every((aliases) => [...aliases].some((participantWid) => current.has(participantWid)))) {
+        return;
+      }
+    }
+    throw new Error(`WhatsApp participant add verification failed for ${chatId}: ${participantWids.join(', ')} were not all present.`);
   }
 
   private async runEventHandler(event: string, handler: () => Promise<void>): Promise<void> {
@@ -1271,6 +1345,46 @@ function normalizeCreateGroupParticipants(raw: unknown): Record<string, CreatedG
     }
     return [participantWid, participant];
   }));
+}
+
+function normalizeAddParticipantsWithHistoryResult(
+  raw: unknown,
+  requestedParticipantWids: string[]
+): AddParticipantWithHistoryResult[] {
+  if (typeof raw === 'string') {
+    return requestedParticipantWids.map((participantWid) => ({
+      participantWid,
+      message: raw,
+      isInviteV4Sent: false,
+      historyRequested: false
+    }));
+  }
+  if (!isRecord(raw)) {
+    return requestedParticipantWids.map((participantWid) => ({
+      participantWid,
+      isInviteV4Sent: false,
+      historyRequested: false
+    }));
+  }
+  return requestedParticipantWids.map((participantWid) => {
+    const row = isRecord(raw[participantWid]) ? raw[participantWid] : {};
+    const code = typeof row.code === 'number'
+      ? row.code
+      : typeof row.statusCode === 'number'
+        ? row.statusCode
+        : undefined;
+    return {
+      participantWid,
+      ...(code !== undefined ? { code } : {}),
+      ...(typeof row.message === 'string' ? { message: row.message } : {}),
+      isInviteV4Sent: Boolean(row.isInviteV4Sent),
+      historyRequested: false
+    };
+  });
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
