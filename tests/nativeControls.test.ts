@@ -93,6 +93,38 @@ describe('native WhatsApp controls', () => {
     });
   });
 
+  it('derives current control values from WhatsApp metadata fields', () => {
+    const metadata: GroupMetadataSnapshot = {
+      chatId: 'group@g.us',
+      isCommunity: false,
+      metadataKeys: [],
+      source: 'chat.groupMetadata',
+      raw: {
+        announce: true,
+        restrict: false,
+        memberAddMode: 'admin_add',
+        membershipApprovalMode: true,
+        ephemeralDuration: 604800,
+        reportToAdminMode: false
+      }
+    };
+    const states = nativeControlStates({
+      targetKind: 'group',
+      metadata,
+      botWid: 'bot@c.us',
+      participants: [participant('bot@c.us', true, false)],
+      capabilities: capabilities()
+    });
+    const values = new Map(states.controls.map((state) => [state.descriptor.id, state.currentValue]));
+
+    expect(values.get('group.sendMessagesPermission')).toBe('admins_only');
+    expect(values.get('group.infoEditPermission')).toBe('all_members');
+    expect(values.get('group.memberAddPermission')).toBe('admins_only');
+    expect(values.get('group.joinApproval')).toBe(true);
+    expect(values.get('group.disappearingMessages')).toBe('7d');
+    expect(values.get('group.sendForAdminReview')).toBe(false);
+  });
+
   it('validates native control values from catalog schemas', () => {
     const descriptor = nativeControlById('group.sendMessagesPermission');
 

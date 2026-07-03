@@ -143,7 +143,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['community_admins', 'Only community admins']
   ]), {
     implementation: 'experimental',
-    unsupportedReason: 'No implemented transport method for community group-add permission.'
+    unsupportedReason: 'No implemented transport method for community group-add permission.',
+    currentValuePaths: ['raw.allowNonAdminSubGroupCreation']
   }),
   control('community.groupVisibility', 'Group visibility', 'Group visibility', 'Set child group visibility within the community.', 'Community Admission', 80, ['community_child'], 'community_admin', 'enum', enumSchema([
     ['visible', 'Visible'],
@@ -153,7 +154,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['hidden', 'Hidden']
   ]), {
     implementation: 'experimental',
-    unsupportedReason: 'No implemented transport method for community child-group visibility.'
+    unsupportedReason: 'No implemented transport method for community child-group visibility.',
+    currentValuePaths: ['raw.hiddenSubgroup']
   }),
   control('community.members.add', 'Member growth', 'Invite/add members', 'Invite or add members to this community.', 'Community Members', 90, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     implementation: 'experimental',
@@ -174,7 +176,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['community_admins', 'Only community admins']
   ]), {
     implementation: 'experimental',
-    unsupportedReason: 'No implemented transport method for community member-add permission.'
+    unsupportedReason: 'No implemented transport method for community member-add permission.',
+    currentValuePaths: ['raw.memberAddMode']
   }),
   control('community.members.remove', 'Member management', 'Remove community members', 'Remove one or more members from this community.', 'Community Members', 120, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     implementation: 'experimental',
@@ -229,7 +232,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('community.generalChat.joinApproval', 'General chat', 'General-chat join approval', 'Turn general-chat approval for new members on or off.', 'General Chat', 200, ['general_chat'], 'community_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     implementation: 'experimental',
-    unsupportedReason: 'General-chat-specific join approval is not implemented yet.'
+    unsupportedReason: 'General-chat-specific join approval is not implemented yet.',
+    currentValuePaths: ['raw.membershipApprovalMode']
   }),
 
   control('group.subject', 'Group identity', 'Group name/subject', 'Set or edit the group visible name.', 'Group Identity', 300, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'text', STRING_SCHEMA, TEXTAREA_UI, {
@@ -266,7 +270,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   control('group.joinApproval', 'Join control', 'Approve new members', 'Require admins to approve people requesting to join.', 'Join Control', 370, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     implementation: 'experimental',
     requiredCapabilities: ['canApproveMembers'],
-    unsupportedReason: 'Membership approval mode mutation is not implemented yet.'
+    unsupportedReason: 'Membership approval mode mutation is not implemented yet.',
+    currentValuePaths: ['raw.membershipApprovalMode']
   }),
   control('group.messageHistoryOnAdd', 'Join control', 'Send message history', 'Control whether recent message history is sent when adding someone.', 'Join Control', 380, ['group', 'community_child', 'general_chat'], 'group_admin', 'enum', enumSchema([
     ['off', 'Off'],
@@ -290,7 +295,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['admins_only', 'Only admins']
   ]), {
     runtimeActionId: 'native.group.infoEditPermission.set',
-    requiredCapabilities: ['canChangeInfo']
+    requiredCapabilities: ['canChangeInfo'],
+    currentValuePaths: ['raw.restrict']
   }),
   control('group.sendMessagesPermission', 'Permissions', 'Send messages', 'Choose whether all members or only admins can send messages.', 'Permissions', 400, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
     ['all_members', 'All members'],
@@ -299,7 +305,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['all_members', 'All members'],
     ['admins_only', 'Only admins']
   ]), {
-    runtimeActionId: 'native.group.sendMessagesPermission.set'
+    runtimeActionId: 'native.group.sendMessagesPermission.set',
+    currentValuePaths: ['raw.announce']
   }),
   control('group.memberAddPermission', 'Permissions', 'Add other members / send invite links', 'Choose whether members can add people and create/share invite links.', 'Permissions', 410, ['group', 'community_child', 'general_chat'], 'group_admin', 'enum', enumSchema([
     ['all_members', 'All members'],
@@ -309,7 +316,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['admins_only', 'Only admins']
   ]), {
     runtimeActionId: 'native.group.memberAddPermission.set',
-    requiredCapabilities: ['canAddMembers']
+    requiredCapabilities: ['canAddMembers'],
+    currentValuePaths: ['raw.memberAddMode', 'raw.memberLinkMode']
   }),
   control('group.admins.promote', 'Admin roles', 'Promote group admins', 'Promote members to group admin.', 'Group Admins', 420, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.admins.promote',
@@ -333,7 +341,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['90d', '90 days']
   ]), {
     implementation: 'experimental',
-    unsupportedReason: 'Disappearing-message mutation is not implemented yet.'
+    unsupportedReason: 'Disappearing-message mutation is not implemented yet.',
+    currentValuePaths: ['raw.ephemeralDuration']
   }),
   control('group.keepMessagesPermission', 'Message retention', 'Keep messages permission', 'Choose who can keep messages in disappearing-message chats.', 'Retention & Privacy', 450, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
     ['all_members', 'All members'],
@@ -357,7 +366,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('group.sendForAdminReview', 'Moderation', 'Send for admin review', 'Allow members to send messages to admins for review.', 'Moderation', 470, ['group', 'community_child', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     implementation: 'experimental',
-    unsupportedReason: 'Send-for-admin-review mutation is not implemented yet.'
+    unsupportedReason: 'Send-for-admin-review mutation is not implemented yet.',
+    currentValuePaths: ['raw.reportToAdminMode']
   }),
   control('group.message.deleteForEveryone', 'Moderation', 'Delete messages for everyone', 'Delete a message for everyone as a group admin.', 'Moderation', 480, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', {
     type: 'object',
@@ -615,10 +625,77 @@ function currentValueField(
   descriptor: NativeControlDescriptor,
   metadata: GroupMetadataSnapshot | undefined
 ): { currentValue?: unknown } {
-  const value = descriptor.currentValuePaths
+  const rawValue = descriptor.currentValuePaths
     ?.map((path) => valueAtPath({ ...metadata, raw: metadata?.raw }, path))
     .find((candidate) => candidate !== undefined);
+  const value = normalizeCurrentValue(descriptor.id, rawValue);
   return value === undefined ? {} : { currentValue: value };
+}
+
+function normalizeCurrentValue(controlId: string, value: unknown): unknown {
+  switch (controlId) {
+    case 'community.groupAddPermission':
+      return typeof value === 'boolean'
+        ? value ? 'everyone' : 'community_admins'
+        : undefined;
+    case 'community.groupVisibility':
+      return typeof value === 'boolean'
+        ? value ? 'hidden' : 'visible'
+        : undefined;
+    case 'community.memberAddPermission':
+      return memberAddModeValue(value, 'community_admins', 'everyone');
+    case 'community.generalChat.joinApproval':
+    case 'group.joinApproval':
+    case 'group.sendForAdminReview':
+      return typeof value === 'boolean' ? value : undefined;
+    case 'group.infoEditPermission':
+      return typeof value === 'boolean'
+        ? value ? 'admins_only' : 'all_members'
+        : undefined;
+    case 'group.sendMessagesPermission':
+      return typeof value === 'boolean'
+        ? value ? 'admins_only' : 'all_members'
+        : undefined;
+    case 'group.memberAddPermission':
+      return memberAddModeValue(value, 'admins_only', 'all_members');
+    case 'group.disappearingMessages':
+      return disappearingMessagesValue(value);
+    default:
+      return value;
+  }
+}
+
+function memberAddModeValue(value: unknown, adminValue: 'admins_only' | 'community_admins', allValue: 'all_members' | 'everyone'): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  if (value.startsWith('all_member')) {
+    return allValue;
+  }
+  if (value.startsWith('admin')) {
+    return adminValue;
+  }
+  return undefined;
+}
+
+function disappearingMessagesValue(value: unknown): string | undefined {
+  const seconds = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && value.trim() !== ''
+      ? Number(value)
+      : NaN;
+  switch (seconds) {
+    case 0:
+      return 'off';
+    case 86400:
+      return '24h';
+    case 604800:
+      return '7d';
+    case 7776000:
+      return '90d';
+    default:
+      return undefined;
+  }
 }
 
 function valueAtPath(source: unknown, path: string): unknown {
