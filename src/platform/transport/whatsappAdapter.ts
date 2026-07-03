@@ -923,6 +923,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await this.callGroupChatMethod(chatId, 'setInfoAdminsOnly', [enabled]);
   }
 
+  async setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    await this.callGroupChatMethod(chatId, 'setAddMembersAdminsOnly', [enabled]);
+  }
+
   async setGroupSubject(chatId: string, subject: string): Promise<void> {
     await this.callGroupChatMethod(chatId, 'setSubject', [subject]);
   }

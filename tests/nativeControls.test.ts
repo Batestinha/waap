@@ -24,6 +24,7 @@ describe('native WhatsApp controls', () => {
       'group.subject',
       'group.members.add',
       'group.sendMessagesPermission',
+      'group.memberAddPermission',
       'community.deactivate'
     ]));
   });

@@ -271,6 +271,7 @@ export interface TransportAdapter {
   rejectMembershipRequest(chatId: string, participantWid: string): Promise<void>;
   setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
   setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
+  setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
   setGroupSubject(chatId: string, subject: string): Promise<void>;
   setGroupDescription(chatId: string, description: string): Promise<void>;
   revokeGroupInvite(chatId: string): Promise<string | null>;
@@ -488,6 +489,10 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
     this.sent.push({ chatId, kind: 'setGroupInfoAdminsOnly', payload: { enabled } });
+  }
+
+  async setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupAddMembersAdminsOnly', payload: { enabled } });
   }
 
   async setGroupSubject(chatId: string, subject: string): Promise<void> {

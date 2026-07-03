@@ -22,6 +22,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
     await transport.demoteParticipant('group@g.us', 'user@c.us');
     await transport.approveMembershipRequest('group@g.us', 'user@c.us');
     await transport.rejectMembershipRequest('group@g.us', 'user@c.us');
+    await transport.setGroupAddMembersAdminsOnly('group@g.us', true);
     await transport.setGroupSubject('group@g.us', 'Subject');
     await transport.setGroupDescription('group@g.us', 'Description');
     await transport.leaveGroup('group@g.us');
@@ -35,6 +36,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
       'demoteParticipant',
       'approveMembershipRequest',
       'rejectMembershipRequest',
+      'setGroupAddMembersAdminsOnly',
       'setGroupSubject',
       'setGroupDescription',
       'leaveGroup',

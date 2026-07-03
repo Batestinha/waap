@@ -308,8 +308,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['all_members', 'All members'],
     ['admins_only', 'Only admins']
   ]), {
-    implementation: 'experimental',
-    unsupportedReason: 'Member-add permission mutation is not implemented yet.'
+    runtimeActionId: 'native.group.memberAddPermission.set',
+    requiredCapabilities: ['canAddMembers']
   }),
   control('group.admins.promote', 'Admin roles', 'Promote group admins', 'Promote members to group admin.', 'Group Admins', 420, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.admins.promote',

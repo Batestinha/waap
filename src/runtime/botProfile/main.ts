@@ -1352,6 +1352,7 @@ function createRuntimeAdminActions(input: {
         case 'native.group.inviteLink.reset':
         case 'native.group.infoEditPermission.set':
         case 'native.group.sendMessagesPermission.set':
+        case 'native.group.memberAddPermission.set':
         case 'native.group.deleteForEveryone':
           return executeNativeControlMutation(actionId, body, {
             transport: input.transport,
@@ -1610,6 +1611,9 @@ async function executeNativeControlMutation(
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.group.sendMessagesPermission.set':
       await deps.transport.setGroupMessagesAdminsOnly(parsed.chatId, stringValue(value) === 'admins_only');
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.group.memberAddPermission.set':
+      await deps.transport.setGroupAddMembersAdminsOnly(parsed.chatId, stringValue(value) === 'admins_only');
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     default:
       throw httpError(501, `Native control runtime action is not implemented: ${actionId}`);
