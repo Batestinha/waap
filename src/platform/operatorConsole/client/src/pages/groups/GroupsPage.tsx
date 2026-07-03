@@ -303,7 +303,7 @@ function GroupCard(props: {
       <div className="group-card-header">
         <GroupTitle group={props.group} kind={props.kind} />
         <Tooltip title="Manage">
-          <Button size="small" type="text" icon={<Settings size={15} />} onClick={() => props.onInspect({ group: props.group, kind: props.kind })} />
+          <Button aria-label="Manage group" size="small" type="text" icon={<Settings size={15} />} onClick={() => props.onInspect({ group: props.group, kind: props.kind })} />
         </Tooltip>
       </div>
       <GroupMeta group={props.group} />
@@ -791,9 +791,9 @@ function CreateGroupDrawer(props: {
         <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
         <Form.Item name="participantWids" label="Initial members"><Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Known contact, phone, or WID" /></Form.Item>
         <Form.Item name="parentCommunityChatId" label="Parent community">
-          <Select allowClear options={props.communities.map((community) => ({ value: community.chatId, label: community.displayName || community.chatId }))} />
+          <Select allowClear showSearch optionFilterProp="label" options={props.communities.map((community) => ({ value: community.chatId, label: community.displayName || community.chatId }))} />
         </Form.Item>
-        <Form.Item name="scopeId" label="Attach to scope"><Select allowClear options={props.scopes} /></Form.Item>
+        <Form.Item name="scopeId" label="Attach to scope"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
         <Form.Item name="autoSendInviteV4" label="Send private invite when direct add is blocked" valuePropName="checked" initialValue><Switch /></Form.Item>
         <Button type="primary" htmlType="submit" loading={saving}>Create group</Button>
       </Form>

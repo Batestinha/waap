@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 import { Alert, Button, Card, Checkbox, Form, Input, Select, Space, Typography } from 'antd';
+import { Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -139,7 +140,7 @@ function InstalledPacksCard(props: { data: JsonRecord; runAction: ReturnType<typ
             <Space size={4}>
               <Button size="small" onClick={() => void run(pack.enabled ? 'language.disable' : 'language.enable', pack, pack.enabled ? 'Language pack disabled.' : 'Language pack enabled.')}>{pack.enabled ? 'Disable' : 'Enable'}</Button>
               <Button size="small" onClick={() => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'GLOBAL', subjectId: 'global', locale: stringValue(pack.locale) }, confirm: true, successMessage: 'Platform language updated.' })}>Set Global</Button>
-              <Button size="small" danger onClick={() => void run('language.uninstall', pack, 'Language pack deleted.')}>Delete</Button>
+              <Button size="small" danger icon={<Trash2 size={15} />} onClick={() => void run('language.uninstall', pack, 'Language pack deleted.')}>Delete</Button>
             </Space>
           );
         }}

@@ -4,12 +4,12 @@ import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { ResourceTable } from '../../components/ResourceTable';
+import { ResourceList } from '../../components/ResourceList';
 import { ResourceView } from '../../components/ResourceView';
 import { asArray, asRecord } from '../../components/value';
 import { QuickActions } from '../../pages/developer/QuickActions';
 
-type WorkbenchSection = WorkbenchResourceSection | WorkbenchTableSection;
+type WorkbenchSection = WorkbenchResourceSection | WorkbenchListSection;
 
 interface WorkbenchResourceSection {
   kind: 'resource';
@@ -17,8 +17,8 @@ interface WorkbenchResourceSection {
   valuePath?: string | undefined;
 }
 
-interface WorkbenchTableSection {
-  kind: 'table';
+interface WorkbenchListSection {
+  kind: 'list';
   title?: string | undefined;
   valuePath?: string | undefined;
   preferredColumns?: string[] | undefined;
@@ -59,11 +59,11 @@ export function WorkbenchPage(props: RoutedPageProps): ReactElement {
 function renderSection(section: WorkbenchSection, data: unknown, index: number, pageTitle: string): ReactElement {
   const title = section.title ?? (index === 0 ? pageTitle : undefined);
   const value = valueAt(data, section.valuePath);
-  if (section.kind === 'table') {
+  if (section.kind === 'list') {
     const rows = asArray(value);
     return (
       <Card key={`${section.kind}-${section.valuePath ?? index}`} {...(title ? { title } : {})}>
-        <ResourceTable
+        <ResourceList
           rows={rows}
           {...(section.preferredColumns ? { preferredColumns: section.preferredColumns } : {})}
           {...(section.hiddenColumns ? { hiddenColumns: section.hiddenColumns } : {})}
@@ -90,7 +90,11 @@ function workbenchOptions(value: unknown, pageTitle: string): WorkbenchOptions {
 
 function parseSection(value: unknown): WorkbenchSection | null {
   const record = asRecord(value);
-  const kind = record.kind === 'table' ? 'table' : record.kind === 'resource' ? 'resource' : '';
+  const kind = record.kind === 'table' || record.kind === 'list'
+    ? 'list'
+    : record.kind === 'resource'
+      ? 'resource'
+      : '';
   if (!kind) {
     return null;
   }
@@ -98,7 +102,7 @@ function parseSection(value: unknown): WorkbenchSection | null {
     title: typeof record.title === 'string' && record.title.trim() ? record.title : undefined,
     valuePath: typeof record.valuePath === 'string' && record.valuePath.trim() ? record.valuePath : undefined
   };
-  if (kind === 'table') {
+  if (kind === 'list') {
     return {
       kind,
       ...base,

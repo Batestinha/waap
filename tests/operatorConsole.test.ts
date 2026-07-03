@@ -1513,15 +1513,16 @@ describe('operator console', () => {
   it('renders normal operator arrays as responsive lists instead of tables', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain('function ResourceList');
     expect(app).toContain('<ResourceList');
-    expect(app).toContain('function ResourceTable');
-    expect(app).toContain('ResourceTable rows={data.controls}');
-    expect(app).not.toContain('ResourceTable rows={results}');
-    expect(app).not.toContain('ResourceTable rows={asArray(data.preferences)}');
-    expect(app).not.toContain('ResourceTable rows={props.rows}');
-    expect(app).not.toContain('ResourceTable rows={props.auditRows}');
+    expect(app).toContain('ResourceList rows={data.controls}');
+    expect(app).toContain('Search by name, label, or ID');
+    expect(app).not.toContain('function ResourceTable');
+    expect(app).not.toContain('ResourceTable rows=');
+    expect(modules).toContain("kind: 'list'");
+    expect(modules).not.toContain("kind: 'table'");
     expect(app).toContain('data.metrics');
     expect(app).toContain('MetricCard title={stringValue(metric.label)}');
     expect(app).not.toContain('MetricCard title="Bots Running"');
@@ -1739,7 +1740,7 @@ describe('operator console', () => {
     expect(app).not.toContain("page === 'platform-settings'");
     expect(app).not.toContain("page === 'language'");
     expect(app).toContain('DeveloperToolsPage');
-    expect(app).toContain('ResourceTable rows={data.controls}');
+    expect(app).toContain('ResourceList rows={data.controls}');
     expect(app).not.toContain('refreshContactsButton');
     expect(app).not.toContain('account.refreshContacts');
   });

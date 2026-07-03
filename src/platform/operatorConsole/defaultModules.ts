@@ -621,7 +621,7 @@ function commandParityModule(): OperatorConsoleModule {
     renderer: 'workbench',
     rendererOptions: {
       sections: [{
-        kind: 'table',
+        kind: 'list',
         title: 'Command Parity',
         preferredColumns: ['command', 'plane', 'mutation', 'operatorConsoleStatus', 'operatorConsoleActionIds']
       }]
@@ -660,13 +660,13 @@ function advancedCatalogModule(): OperatorConsoleModule {
           rendererOptions: {
             sections: [
               {
-                kind: 'table',
+                kind: 'list',
                 title: 'Controls',
                 valuePath: 'controls',
                 preferredColumns: ['id', 'label', 'domain', 'section', 'plane', 'visibility', 'configurable', 'dangerous']
               },
               {
-                kind: 'table',
+                kind: 'list',
                 title: 'Actions',
                 valuePath: 'actions',
                 preferredColumns: ['id', 'label', 'domain', 'section', 'plane', 'visibility', 'dangerous']

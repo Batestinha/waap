@@ -1,7 +1,8 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Button, Empty, Space, Typography } from 'antd';
+import { useMemo, useState } from 'react';
+import { Button, Empty, Input, Space, Typography } from 'antd';
 import { Eye } from 'lucide-react';
-import { asRecord, formatCell, rowKey, stringValue, titleCase } from './value';
+import { asRecord, displayNameForRecord, formatCell, referenceIdsForRecord, rowKey, searchableText, titleCase } from './value';
 
 export function ResourceList(props: {
   rows: unknown[];
@@ -9,40 +10,66 @@ export function ResourceList(props: {
   hiddenColumns?: string[];
   actions?: (row: unknown) => ReactNode;
   onInspect?: (row: unknown) => void;
+  searchable?: boolean | 'auto';
+  searchPlaceholder?: string;
+  searchThreshold?: number;
 }): ReactElement {
+  const [query, setQuery] = useState('');
+  const searchable = props.searchable === true || (props.searchable !== false && props.rows.length >= (props.searchThreshold ?? 8));
+  const filteredRows = useMemo(() => {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) {
+      return props.rows;
+    }
+    return props.rows.filter((row) => searchableText(row).toLowerCase().includes(normalized));
+  }, [props.rows, query]);
   if (!props.rows.length) {
     return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No rows" />;
   }
-  const fields = buildFields(props.rows, props.preferredColumns, props.hiddenColumns);
+  const fields = buildFields(filteredRows.length ? filteredRows : props.rows, props.preferredColumns, props.hiddenColumns);
   return (
-    <div className="resource-list">
-      {props.rows.map((row, index) => (
-        <article className="resource-list-item" key={rowKey(row, index)}>
-          <div className="resource-list-heading">
-            <div className="resource-list-title">
-              <Typography.Text strong>{resourceTitle(row, index)}</Typography.Text>
-              <Typography.Text type="secondary">{resourceSubtitle(row)}</Typography.Text>
-            </div>
-            {props.actions || props.onInspect ? (
-              <Space size={4} wrap>
-                {props.onInspect ? (
-                  <Button type="text" size="small" icon={<Eye size={16} />} aria-label="Inspect row" onClick={() => props.onInspect?.(row)} />
+    <Space direction="vertical" size="middle" className="full-width resource-list-frame">
+      {searchable ? (
+        <Input.Search
+          allowClear
+          value={query}
+          placeholder={props.searchPlaceholder ?? 'Search by name, label, or ID'}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      ) : null}
+      {filteredRows.length ? (
+        <div className="resource-list">
+          {filteredRows.map((row, index) => (
+            <article className="resource-list-item" key={rowKey(row, index)}>
+              <div className="resource-list-heading">
+                <div className="resource-list-title">
+                  <Typography.Text strong>{resourceTitle(row, index)}</Typography.Text>
+                  <Typography.Text type="secondary">{resourceSubtitle(row)}</Typography.Text>
+                </div>
+                {props.actions || props.onInspect ? (
+                  <Space size={4} wrap>
+                    {props.onInspect ? (
+                      <Button type="text" size="small" icon={<Eye size={16} />} aria-label="Inspect row" onClick={() => props.onInspect?.(row)} />
+                    ) : null}
+                    {props.actions?.(row)}
+                  </Space>
                 ) : null}
-                {props.actions?.(row)}
-              </Space>
-            ) : null}
-          </div>
-          <dl className="resource-list-fields">
-            {fields.map((field) => (
-              <div className="resource-list-field" key={field}>
-                <dt>{titleCase(field)}</dt>
-                <dd>{formatCell(asRecord(row)[field])}</dd>
               </div>
-            ))}
-          </dl>
-        </article>
-      ))}
-    </div>
+              <dl className="resource-list-fields">
+                {fields.map((field) => (
+                  <div className="resource-list-field" key={field}>
+                    <dt>{titleCase(field)}</dt>
+                    <dd>{formatCell(asRecord(row)[field])}</dd>
+                  </div>
+                ))}
+              </dl>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching rows" />
+      )}
+    </Space>
   );
 }
 
@@ -63,28 +90,19 @@ function buildFields(rows: unknown[], preferredColumns: string[] = [], hiddenCol
 }
 
 function resourceTitle(row: unknown, index: number): string {
-  const record = asRecord(row);
-  return stringValue(
-    record.displayName ??
-    record.name ??
-    record.title ??
-    record.pluginId ??
-    record.scopeId ??
-    record.id ??
-    record.chatId ??
-    record.wid,
-    `Item ${index + 1}`
-  );
+  return displayNameForRecord(row, `Item ${index + 1}`);
 }
 
 function resourceSubtitle(row: unknown): string {
   const record = asRecord(row);
-  const parts = [
+  const title = resourceTitle(row, 0);
+  const references = referenceIdsForRecord(row).filter((id) => id !== title);
+  const statuses = [
     record.kind,
     record.status,
     record.enrollmentStatus,
     record.managementMode,
     record.createdAt
-  ].filter((value) => value !== undefined && value !== null && value !== '');
-  return parts.map(String).join(' / ');
+  ].filter((value) => value !== undefined && value !== null && value !== '').map(String);
+  return [...statuses, ...references.slice(0, 3)].join(' / ');
 }

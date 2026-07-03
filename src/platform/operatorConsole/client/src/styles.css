@@ -607,6 +607,33 @@ select {
   overflow-wrap: anywhere;
 }
 
+.known-account-card {
+  display: grid;
+  gap: 12px;
+}
+
+.known-account-scopes {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.known-account-scope-row {
+  width: 100%;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 12px;
+}
+
+.known-account-scope-label {
+  display: grid;
+  min-width: 0;
+}
+
+.known-account-role-select {
+  min-width: min(180px, 100%);
+}
+
 .scope-chip-list {
   display: flex;
   flex-wrap: wrap;

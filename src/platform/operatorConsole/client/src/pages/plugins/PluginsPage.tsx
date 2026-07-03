@@ -69,12 +69,12 @@ function PluginRowActions(props: { plugin: JsonRecord; onChanged: () => void }):
   };
   return (
     <Space size={4}>
-      {!props.plugin.installed ? <Button size="small" type="text" icon={<Download size={15} />} onClick={() => void run('/api/v1/plugins/install', { pluginId })} /> : null}
-      {props.plugin.updateAvailable ? <Button size="small" type="text" icon={<RefreshCw size={15} />} onClick={() => void run('/api/v1/plugins/update', { pluginId })} /> : null}
+      {!props.plugin.installed ? <Button aria-label="Install plugin" size="small" type="text" icon={<Download size={15} />} onClick={() => void run('/api/v1/plugins/install', { pluginId })} /> : null}
+      {props.plugin.updateAvailable ? <Button aria-label="Update plugin" size="small" type="text" icon={<RefreshCw size={15} />} onClick={() => void run('/api/v1/plugins/update', { pluginId })} /> : null}
       {props.plugin.installed ? (
         <>
-          <Button size="small" type="text" icon={<ShieldCheck size={15} />} onClick={() => void run('/api/v1/plugins/verify', { pluginId })} />
-          <Button size="small" danger type="text" icon={<Trash2 size={15} />} onClick={() => void run('/api/v1/plugins/remove', { pluginId, force: false, purgeData: false })} />
+          <Button aria-label="Verify plugin" size="small" type="text" icon={<ShieldCheck size={15} />} onClick={() => void run('/api/v1/plugins/verify', { pluginId })} />
+          <Button aria-label="Remove plugin" size="small" danger type="text" icon={<Trash2 size={15} />} onClick={() => void run('/api/v1/plugins/remove', { pluginId, force: false, purgeData: false })} />
         </>
       ) : null}
     </Space>
@@ -163,8 +163,8 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
       </Form>
       {props.registry.lastError ? <Typography.Text type="danger">{stringValue(props.registry.lastError)}</Typography.Text> : null}
       <Space wrap>
-        <Button onClick={() => void check()}>Check</Button>
-        <Button danger disabled={!mutable} onClick={remove}>Delete</Button>
+        <Button icon={<CheckCircle2 size={15} />} onClick={() => void check()}>Check</Button>
+        <Button danger disabled={!mutable} icon={<Trash2 size={15} />} onClick={remove}>Delete</Button>
       </Space>
     </Card>
   );
@@ -172,8 +172,10 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
 
 function PluginDetailDrawer(props: { pluginId: string; open: boolean; onClose: () => void; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const detail = useOptionalPageData<Record<string, unknown>>(props.pluginId ? `/api/v1/plugin-store/${encodeURIComponent(props.pluginId)}` : null, props.refreshKey, props.onAuthLost);
+  const storePlugin = pluginFromStore(props.store, props.pluginId);
+  const title = stringValue(storePlugin.name ?? props.pluginId, 'Plugin');
   return (
-    <Drawer title={props.pluginId || 'Plugin'} open={props.open} onClose={props.onClose} width={980}>
+    <Drawer title={title} open={props.open} onClose={props.onClose} width={980}>
       <AsyncBoundary state={detail}>
         {(data) => {
           const plugin = { ...asRecord(data.plugin), ...pluginFromStore(props.store, props.pluginId) };

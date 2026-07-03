@@ -5,7 +5,7 @@ import { Play } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { ResourceTable } from '../../components/ResourceTable';
+import { ResourceList } from '../../components/ResourceList';
 import { ResourceView } from '../../components/ResourceView';
 import { SchemaValueInput } from '../../components/SchemaForm';
 import type { ActionDescriptor, CatalogResponse } from '../../types';
@@ -35,7 +35,7 @@ export function DeveloperToolsPage(props: RoutedPageProps & { mode: 'catalog' | 
               <AsyncBoundary state={catalog}>
                 {(data) => (
                   <Space direction="vertical" size="large" className="full-width">
-                    <ResourceTable rows={data.controls} preferredColumns={['id', 'label', 'domain', 'section', 'plane', 'visibility', 'configurable', 'dangerous']} />
+                    <ResourceList rows={data.controls} preferredColumns={['label', 'id', 'domain', 'section', 'plane', 'visibility', 'configurable', 'dangerous']} />
                     <ResourceView value={{ actions: data.actions, planes: data.planes, generatedAt: data.generatedAt }} />
                   </Space>
                 )}
@@ -48,7 +48,7 @@ export function DeveloperToolsPage(props: RoutedPageProps & { mode: 'catalog' | 
           label: 'Command Parity',
           children: (
             <Card title="Command Parity">
-              <AsyncBoundary state={commands}>{(data) => <ResourceTable rows={data} />}</AsyncBoundary>
+              <AsyncBoundary state={commands}>{(data) => <ResourceList rows={data} />}</AsyncBoundary>
             </Card>
           )
         },

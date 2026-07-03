@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
-import { Download, Eye, FileJson, FileText, History, RefreshCw, Trash2 } from 'lucide-react';
+import { Download, Eye, FileJson, FileText, History, RefreshCw, Search, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -374,7 +374,7 @@ function ArchiveSearchCard(props: {
         <Input placeholder="Author WID" value={props.filters.authorWid} onChange={(event) => props.setFilters((current) => ({ ...current, authorWid: event.target.value }))} />
         <InputNumber min={1} max={100} value={Number(props.filters.limit || 50)} onChange={(value) => props.setFilters((current) => ({ ...current, limit: value ? String(value) : '' }))} addonAfter="results" />
         <DatePicker.RangePicker onChange={(_dates, strings) => props.setFilters((current) => ({ ...current, since: strings[0] ?? '', until: strings[1] ?? '' }))} />
-        <Button type="primary" onClick={props.onSearch}>Search</Button>
+        <Button type="primary" icon={<Search size={15} />} onClick={props.onSearch}>Search</Button>
         <Button onClick={props.onClear}>Clear</Button>
       </Space>
     </Card>
@@ -602,7 +602,7 @@ function ArchiveChatCard(props: { chat: Record<string, unknown>; filters: Archiv
           <Typography.Text type="secondary">{chatId}</Typography.Text>
         </div>
         <Space size={4} wrap>
-          <Button size="small" type="text" onClick={() => props.onSelectChat(chatId)}>Search</Button>
+          <Button size="small" type="text" icon={<Search size={15} />} onClick={() => props.onSelectChat(chatId)}>Search</Button>
           <ArchiveExportButtons chatId={chatId} filters={props.filters} runtimeBindingId={props.runtimeBindingId} />
           <Tooltip title="Delete archived chat">
             <Button
@@ -658,8 +658,8 @@ function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters; 
   };
   return (
     <Space size={4}>
-      <Button size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html', 'inline'), '_blank', 'noopener,noreferrer')} />
-      <Button size="small" type="text" icon={<Download size={15} />} onClick={() => window.location.assign(exportUrl('html'))} />
+      <Button aria-label="View HTML export" size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html', 'inline'), '_blank', 'noopener,noreferrer')} />
+      <Button aria-label="Download HTML export" size="small" type="text" icon={<Download size={15} />} onClick={() => window.location.assign(exportUrl('html'))} />
       <Button size="small" type="text" icon={<FileText size={15} />} onClick={() => window.location.assign(exportUrl('txt'))}>TXT</Button>
       <Button size="small" type="text" icon={<FileJson size={15} />} onClick={() => window.location.assign(exportUrl('json'))}>JSON</Button>
     </Space>

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Empty, Form, Input, Select, Space, Spin, Table, Tabs, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Empty, Form, Input, Select, Space, Spin, Tabs, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -9,7 +9,7 @@ import { ApiError, errorMessage, runOperatorAction, withQueryParams } from '../.
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
-import { asArray, asRecord, rowKey, stringValue, type JsonRecord } from '../../components/value';
+import { asArray, asRecord, displayNameForRecord, rowKey, searchableText, stringValue, type JsonRecord } from '../../components/value';
 
 export function AccessPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
@@ -216,6 +216,11 @@ function KnownAccountsPanel(props: { inventory: JsonRecord; roles: string[]; run
   const rows = asArray(props.inventory.rows).map(asRecord);
   const knownTypes = stringList(props.inventory.knownTypes);
   const accessPlanes = stringList(props.inventory.accessPlanes);
+  const [filter, setFilter] = useState('');
+  const normalizedFilter = filter.trim().toLowerCase();
+  const filteredRows = normalizedFilter
+    ? rows.filter((account) => searchableText(account).toLowerCase().includes(normalizedFilter))
+    : rows;
   const runKnownAccountAction = (actionId: string, body: Record<string, unknown>, label: string) => props.runAction({
     actionId,
     body,
@@ -225,57 +230,99 @@ function KnownAccountsPanel(props: { inventory: JsonRecord; roles: string[]; run
     successMessage: `${label} saved.`
   });
 
-  const columns = [
-    { title: 'Display Name', dataIndex: 'displayName', key: 'displayName' },
-    { title: 'WID', dataIndex: 'wid', key: 'wid', render: (value: unknown) => <Typography.Text code>{stringValue(value)}</Typography.Text> },
-    { title: 'LID', dataIndex: 'lid', key: 'lid', render: (value: unknown) => <Typography.Text code>{stringValue(value)}</Typography.Text> },
-    {
-      title: 'Known Type',
-      key: 'knownType',
-      render: (_value: unknown, row: JsonRecord) => {
-        const wid = accountWid(row);
-        return <Select disabled={!wid || !knownTypes.length} value={stringValue(row.knownType)} style={{ minWidth: 150 }} options={knownTypes.map((value) => ({ value, label: value }))} onChange={(knownType) => void runKnownAccountAction('account.setKnownType', { wid, knownType, confirm: true }, 'known type')} />;
-      }
-    },
-    {
-      title: 'Access Plane',
-      key: 'accessPlane',
-      render: (_value: unknown, row: JsonRecord) => {
-        const wid = accountWid(row);
-        return <Select disabled={!wid || !accessPlanes.length} value={stringValue(row.accessPlane, 'none')} style={{ minWidth: 150 }} options={accessPlanes.map((value) => ({ value, label: value }))} onChange={(accessPlane) => void runKnownAccountAction('account.setAccessPlane', { wid, accessPlane, confirm: true }, 'access plane')} />;
-      }
-    },
-    {
-      title: 'Scopes & Roles',
-      key: 'scopesAndRoles',
-      render: (_value: unknown, row: JsonRecord) => {
-        const wid = accountWid(row);
-        const scopes = asArray(row.scopesAndRoles).map(asRecord);
-        if (!scopes.length) return <Typography.Text type="secondary">none</Typography.Text>;
-        return (
-          <Space direction="vertical" size={4}>
+  return (
+    <Card title="Known Accounts" extra={<Button icon={<RefreshCw size={16} />} onClick={() => void props.runAction<JsonRecord>({ actionId: 'account.refreshKnownAccounts', successMessage: 'Known accounts refreshed.' })}>Refresh contacts & group members</Button>}>
+      <Space direction="vertical" size="middle" className="full-width">
+        <Input.Search placeholder="Search by display name, WID, LID, scope, or role" value={filter} onChange={(event) => setFilter(event.target.value)} allowClear />
+        {filteredRows.length ? (
+          <div className="resource-list known-account-list">
+            {filteredRows.map((row, index) => (
+              <KnownAccountCard
+                key={rowKey(row, index)}
+                row={row}
+                roles={props.roles}
+                knownTypes={knownTypes}
+                accessPlanes={accessPlanes}
+                runKnownAccountAction={runKnownAccountAction}
+              />
+            ))}
+          </div>
+        ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching accounts" />}
+      </Space>
+    </Card>
+  );
+}
+
+function KnownAccountCard(props: {
+  row: JsonRecord;
+  roles: string[];
+  knownTypes: string[];
+  accessPlanes: string[];
+  runKnownAccountAction: (actionId: string, body: Record<string, unknown>, label: string) => Promise<unknown>;
+}): ReactElement {
+  const wid = accountWid(props.row);
+  const scopes = asArray(props.row.scopesAndRoles).map(asRecord);
+  return (
+    <article className="resource-list-item known-account-card">
+      <div className="resource-list-heading">
+        <div className="resource-list-title">
+          <Typography.Text strong>{displayNameForRecord(props.row, 'Unknown account')}</Typography.Text>
+          <Typography.Text type="secondary">{accountReference(props.row) || 'No account ID'}</Typography.Text>
+        </div>
+        <Space wrap size={4}>
+          {props.row.knownType ? <Typography.Text code>{stringValue(props.row.knownType)}</Typography.Text> : null}
+          {props.row.accessPlane ? <Typography.Text code>{stringValue(props.row.accessPlane)}</Typography.Text> : null}
+        </Space>
+      </div>
+      <dl className="resource-list-fields">
+        <div className="resource-list-field">
+          <dt>Known Type</dt>
+          <dd>
+            <Select
+              className="full-width"
+              disabled={!wid || !props.knownTypes.length}
+              value={stringValue(props.row.knownType)}
+              options={props.knownTypes.map((value) => ({ value, label: value }))}
+              onChange={(knownType) => void props.runKnownAccountAction('account.setKnownType', { wid, knownType, confirm: true }, 'known type')}
+            />
+          </dd>
+        </div>
+        <div className="resource-list-field">
+          <dt>Access Plane</dt>
+          <dd>
+            <Select
+              className="full-width"
+              disabled={!wid || !props.accessPlanes.length}
+              value={stringValue(props.row.accessPlane, 'none')}
+              options={props.accessPlanes.map((value) => ({ value, label: value }))}
+              onChange={(accessPlane) => void props.runKnownAccountAction('account.setAccessPlane', { wid, accessPlane, confirm: true }, 'access plane')}
+            />
+          </dd>
+        </div>
+      </dl>
+      <div className="known-account-scopes">
+        <Typography.Text type="secondary">Scopes & Roles</Typography.Text>
+        {scopes.length ? (
+          <Space direction="vertical" size={8} className="full-width">
             {scopes.map((scope, index) => (
-              <Space key={`${stringValue(scope.scopeId, String(index))}:${stringValue(scope.roleName)}`} wrap>
-                <Typography.Text>{stringValue(scope.scopeName ?? scope.scopeId)}</Typography.Text>
+              <Space key={`${stringValue(scope.scopeId, String(index))}:${stringValue(scope.roleName)}`} wrap className="known-account-scope-row">
+                <span className="known-account-scope-label">
+                  <Typography.Text>{stringValue(scope.scopeName ?? scope.scopeId, 'Scope')}</Typography.Text>
+                  {scope.scopeName && scope.scopeId ? <Typography.Text type="secondary">{stringValue(scope.scopeId)}</Typography.Text> : null}
+                </span>
                 <Select
                   disabled={!wid || !props.roles.length}
                   value={stringValue(scope.roleName, 'none')}
-                  style={{ minWidth: 150 }}
+                  className="known-account-role-select"
                   options={[{ value: 'none', label: 'none' }, ...props.roles.map((role) => ({ value: role, label: role }))]}
-                  onChange={(roleName) => void runKnownAccountAction('account.setScopedRole', { wid, scopeId: stringValue(scope.scopeId), roleName, confirm: true }, 'scoped role')}
+                  onChange={(roleName) => void props.runKnownAccountAction('account.setScopedRole', { wid, scopeId: stringValue(scope.scopeId), roleName, confirm: true }, 'scoped role')}
                 />
               </Space>
             ))}
           </Space>
-        );
-      }
-    }
-  ];
-
-  return (
-    <Card title="Known Accounts" extra={<Button icon={<RefreshCw size={16} />} onClick={() => void props.runAction<JsonRecord>({ actionId: 'account.refreshKnownAccounts', successMessage: 'Known accounts refreshed.' })}>Refresh contacts & group members</Button>}>
-      <Table<JsonRecord> size="middle" rowKey={(row, index) => rowKey(row, index ?? 0)} dataSource={rows} columns={columns} pagination={{ pageSize: 25, showSizeChanger: true }} scroll={{ x: 'max-content' }} />
-    </Card>
+        ) : <Typography.Text type="secondary">None</Typography.Text>}
+      </div>
+    </article>
   );
 }
 
@@ -356,6 +403,10 @@ function compactBody(input: Record<string, unknown>): Record<string, unknown> {
 
 function accountWid(account: JsonRecord): string {
   return stringValue(account.wid || account.lid || account.targetWid || account.principalWid);
+}
+
+function accountReference(account: JsonRecord): string {
+  return [account.wid, account.lid].filter(Boolean).map(String).join(' / ');
 }
 
 function accountMatchesFilter(account: JsonRecord, filter: string): boolean {

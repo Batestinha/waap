@@ -298,7 +298,7 @@ function ArrayInput(props: {
           size="small"
           key={index}
           className="schema-array-item"
-          extra={<Button disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />}
+          extra={<Button aria-label="Remove entry" disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />}
         >
           <SchemaValueInput
             schema={itemSchema}
@@ -392,7 +392,7 @@ function KeyValueObjectInput(props: {
             onChange={(event) => update(index, { value: event.target.value })}
             onBlur={() => update(index, {}, true)}
           />
-          <Button disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />
+          <Button aria-label="Remove field" disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />
         </div>
       ))}
       {!rows.length ? <Typography.Text type="secondary">No fields.</Typography.Text> : null}
