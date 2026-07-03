@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Badge, Button, Card, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
-import { GitBranch, Plus, RefreshCw, Settings, ShieldAlert, Trash2, UserMinus, UserPlus } from 'lucide-react';
+import { Alert, App, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { GitBranch, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, errorMessage, withQueryParams } from '../../api/client';
@@ -9,6 +9,8 @@ import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceView } from '../../components/ResourceView';
 import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
 import type { JsonRecord } from '../../components/value';
+import { SchemaValueInput } from '../../components/SchemaForm';
+import type { ControlSchemaMetadata, ControlUiHint } from '../../types';
 
 type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
 
@@ -81,7 +83,55 @@ interface LiveDetail {
   participants?: Array<{ wid: string; displayName?: string; isAdmin: boolean; isSuperAdmin: boolean }> | undefined;
   capabilities?: JsonRecord | undefined;
   contacts?: Array<{ wid: string; displayName?: string }> | undefined;
+  botWid?: string | undefined;
+  nativeControls?: NativeControlsState | undefined;
   liveError?: string | undefined;
+}
+
+interface NativeCatalogResponse {
+  generatedAt: string;
+  controls: NativeControlDescriptor[];
+}
+
+interface NativeControlsState {
+  targetKind: string;
+  role: JsonRecord;
+  controls: NativeControlState[];
+}
+
+interface NativeControlState {
+  descriptor: NativeControlDescriptor;
+  availability: NativeControlAvailability;
+  currentValue?: unknown;
+}
+
+interface NativeControlDescriptor {
+  id: string;
+  area: string;
+  label: string;
+  description: string;
+  section: string;
+  order: number;
+  targetKinds: string[];
+  requiredRole: string;
+  requiredCapabilities: string[];
+  mutationKind: string;
+  schema: ControlSchemaMetadata;
+  ui: ControlUiHint;
+  implementation: string;
+  bulkSupported: boolean;
+  dangerous: boolean;
+  runtimeActionId?: string | undefined;
+  unsupportedReason?: string | undefined;
+}
+
+interface NativeControlAvailability {
+  visible: boolean;
+  enabled: boolean;
+  reason?: string | undefined;
+  targetKind: string;
+  requiredRole: string;
+  implementation: string;
 }
 
 export function GroupsPage(props: RoutedPageProps): ReactElement {
@@ -92,6 +142,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const tree = useOptionalPageData<GroupTreeState>(runtimeBindingId ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const scopes = useOptionalPageData<ScopeTreeState>(runtimeBindingId ? withQueryParams('/api/v1/scopes/tree', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const nativeCatalog = useOptionalPageData<NativeCatalogResponse>(runtimeBindingId ? withQueryParams('/api/v1/whatsapp/native-controls', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const scopeChoices = useMemo(() => flattenScopeOptions(scopes.data?.roots ?? []), [scopes.data?.roots]);
 
   useEffect(() => {
@@ -136,6 +187,16 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
             />
           ) : null}
         </Card>
+
+        {runtimeBindingId && tree.data && nativeCatalog.data ? (
+          <BulkNativeControlsCard
+            runtimeBindingId={runtimeBindingId}
+            groups={tree.data.groups}
+            controls={nativeCatalog.data.controls}
+            modal={modal}
+            onChanged={tree.reload}
+          />
+        ) : null}
 
         {runtimeBindingId ? (
           <AsyncBoundary state={tree}>
@@ -335,6 +396,289 @@ function GroupMeta(props: { group: GroupSummary }): ReactElement {
   );
 }
 
+function BulkNativeControlsCard(props: {
+  runtimeBindingId: string;
+  groups: GroupSummary[];
+  controls: NativeControlDescriptor[];
+  modal: ReturnType<typeof App.useApp>['modal'];
+  onChanged: () => void;
+}): ReactElement {
+  const { message } = App.useApp();
+  const [targetChatIds, setTargetChatIds] = useState<string[]>([]);
+  const [controlId, setControlId] = useState<string | undefined>();
+  const [draft, setDraft] = useState<unknown>({});
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<unknown>(null);
+  const controls = props.controls
+    .filter((control) => control.bulkSupported)
+    .sort((left, right) => left.section.localeCompare(right.section) || left.order - right.order);
+  const selectedControl = controls.find((control) => control.id === controlId);
+  const groupOptions = props.groups.map((group) => ({
+    value: group.chatId,
+    label: `${group.displayName || group.chatId} / ${group.chatId}`
+  }));
+
+  useEffect(() => {
+    if (selectedControl) {
+      setDraft(defaultForNativeSchema(selectedControl.schema));
+      setResult(null);
+    }
+  }, [selectedControl?.id]);
+
+  const execute = async (dryRun: boolean) => {
+    if (!selectedControl || !targetChatIds.length) {
+      message.warning('Choose a control and at least one target.');
+      return;
+    }
+    const work = async (confirm = false) => {
+      setRunning(true);
+      try {
+        const response = await api('/api/v1/whatsapp/native-controls/bulk', {
+          method: 'POST',
+          bodyJson: {
+            runtimeBindingId: props.runtimeBindingId,
+            controlId: selectedControl.id,
+            targetChatIds,
+            value: draft,
+            dryRun,
+            continueOnError: true,
+            confirm
+          }
+        });
+        setResult(response);
+        message.success(dryRun ? 'Bulk preview complete.' : 'Bulk mutation complete.');
+        props.onChanged();
+      } catch (error) {
+        message.error(errorMessage(error));
+      } finally {
+        setRunning(false);
+      }
+    };
+    if (!dryRun && selectedControl.dangerous) {
+      props.modal.confirm({
+        title: `Apply ${selectedControl.label}?`,
+        content: `This will attempt ${selectedControl.label} on ${targetChatIds.length} target(s).`,
+        okText: 'Apply',
+        okButtonProps: { danger: true },
+        onOk: () => work(true)
+      });
+      return;
+    }
+    await work(false);
+  };
+
+  return (
+    <Card title="Bulk Native Controls">
+      <Space direction="vertical" size="middle" className="full-width">
+        <Select
+          mode="multiple"
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          placeholder="Select groups or communities"
+          value={targetChatIds}
+          options={groupOptions}
+          onChange={setTargetChatIds}
+        />
+        <Select
+          showSearch
+          optionFilterProp="label"
+          placeholder="Choose a native control"
+          value={controlId}
+          options={controls.map((control) => ({
+            value: control.id,
+            label: `${control.section} / ${control.label}${control.implementation === 'implemented' ? '' : ' (unavailable)'}`
+          }))}
+          onChange={setControlId}
+        />
+        {selectedControl ? (
+          <NativeControlInput
+            descriptor={selectedControl}
+            draft={draft}
+            disabled={running || selectedControl.implementation !== 'implemented'}
+            onChange={setDraft}
+            onCommit={setDraft}
+          />
+        ) : null}
+        {selectedControl?.implementation !== 'implemented' ? (
+          <Alert type="info" showIcon message={selectedControl?.unsupportedReason ?? 'This native control is not implemented by the selected runtime yet.'} />
+        ) : null}
+        <Space wrap>
+          <Button disabled={!selectedControl || !targetChatIds.length || running} loading={running} icon={<RefreshCw size={15} />} onClick={() => void execute(true)}>Preview</Button>
+          <Button disabled={!selectedControl || !targetChatIds.length || running || selectedControl.implementation !== 'implemented'} loading={running} danger={Boolean(selectedControl?.dangerous)} type="primary" icon={selectedControl?.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />} onClick={() => void execute(false)}>Apply</Button>
+        </Space>
+        {result ? <ResourceView value={result as JsonRecord} /> : null}
+      </Space>
+    </Card>
+  );
+}
+
+function NativeControlsPanel(props: {
+  chatId: string;
+  runtimeBindingId?: string | undefined;
+  nativeControls?: NativeControlsState | undefined;
+  sections?: string[] | undefined;
+  excludeSections?: string[] | undefined;
+  defaults?: Record<string, unknown> | undefined;
+  modal: ReturnType<typeof App.useApp>['modal'];
+  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+}): ReactElement {
+  const included = new Set(props.sections ?? []);
+  const excluded = new Set(props.excludeSections ?? []);
+  const controls = (props.nativeControls?.controls ?? [])
+    .filter((control) => (!included.size || included.has(control.descriptor.section)) && !excluded.has(control.descriptor.section))
+    .sort((left, right) => left.descriptor.section.localeCompare(right.descriptor.section) || left.descriptor.order - right.descriptor.order);
+  if (!props.nativeControls) {
+    return <Alert type="info" showIcon message="Refresh live details to load native WhatsApp controls." />;
+  }
+  if (!controls.length) {
+    return <Alert type="info" showIcon message="No native controls apply to this chat section." />;
+  }
+  const bySection = new Map<string, NativeControlState[]>();
+  for (const control of controls) {
+    const rows = bySection.get(control.descriptor.section) ?? [];
+    rows.push(control);
+    bySection.set(control.descriptor.section, rows);
+  }
+  return (
+    <Collapse
+      className="native-control-collapse"
+      defaultActiveKey={[...bySection.keys()].slice(0, 2)}
+      items={[...bySection.entries()].map(([section, rows]) => ({
+        key: section,
+        label: section,
+        children: (
+          <Space direction="vertical" size="middle" className="full-width">
+            {rows.map((control) => (
+              <NativeControlField
+                key={control.descriptor.id}
+                chatId={props.chatId}
+                runtimeBindingId={props.runtimeBindingId}
+                control={control}
+                defaultValue={props.defaults?.[control.descriptor.id]}
+                modal={props.modal}
+                run={props.run}
+              />
+            ))}
+          </Space>
+        )
+      }))}
+    />
+  );
+}
+
+function NativeControlField(props: {
+  chatId: string;
+  runtimeBindingId?: string | undefined;
+  control: NativeControlState;
+  defaultValue?: unknown;
+  modal: ReturnType<typeof App.useApp>['modal'];
+  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+}): ReactElement {
+  const { descriptor, availability } = props.control;
+  const [draft, setDraft] = useState<unknown>(() => nativeControlDraft(props.control, props.defaultValue));
+  useEffect(() => {
+    setDraft(nativeControlDraft(props.control, props.defaultValue));
+  }, [props.control, props.defaultValue]);
+  const disabled = !availability.enabled;
+  const actionLike = descriptor.mutationKind === 'action' ||
+    descriptor.mutationKind === 'destructive' ||
+    descriptor.ui.widget === 'action';
+
+  const commit = async (value: unknown = draft) => {
+    if (disabled) {
+      return;
+    }
+    const work = () => api('/api/v1/whatsapp/native-controls/mutate', {
+      method: 'POST',
+      bodyJson: {
+        runtimeBindingId: props.runtimeBindingId,
+        chatId: props.chatId,
+        controlId: descriptor.id,
+        value,
+        confirm: descriptor.dangerous
+      }
+    });
+    if (descriptor.dangerous) {
+      props.modal.confirm({
+        title: `Apply ${descriptor.label}?`,
+        content: descriptor.description,
+        okText: 'Apply',
+        okButtonProps: { danger: true },
+        onOk: () => props.run(work, `${descriptor.label} applied.`)
+      });
+      return;
+    }
+    await props.run(work, `${descriptor.label} applied.`);
+  };
+
+  return (
+    <Card size="small" className="native-control-card">
+      <Space direction="vertical" size="small" className="full-width">
+        <Space wrap>
+          <Typography.Text strong>{descriptor.label}</Typography.Text>
+          <Tag>{descriptor.area}</Tag>
+          <Tag color={descriptor.implementation === 'implemented' ? 'green' : descriptor.implementation === 'experimental' ? 'orange' : 'default'}>{descriptor.implementation}</Tag>
+          {descriptor.dangerous ? <Tag color="red">dangerous</Tag> : null}
+        </Space>
+        <Typography.Text type="secondary">{descriptor.description}</Typography.Text>
+        {!availability.enabled ? <Alert type="warning" showIcon message={availability.reason ?? 'Unavailable for this target.'} /> : null}
+        {!actionLike ? (
+          <NativeControlInput
+            descriptor={descriptor}
+            draft={draft}
+            disabled={disabled}
+            onChange={setDraft}
+            onCommit={(value) => void commit(value)}
+          />
+        ) : null}
+        <Button
+          disabled={disabled}
+          danger={descriptor.dangerous}
+          icon={descriptor.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />}
+          onClick={() => void commit()}
+        >
+          {actionLike ? 'Run' : 'Apply'}
+        </Button>
+      </Space>
+    </Card>
+  );
+}
+
+function NativeControlInput(props: {
+  descriptor: NativeControlDescriptor;
+  draft: unknown;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+  onCommit: (value: unknown) => void;
+}): ReactElement {
+  return (
+    <SchemaValueInput
+      schema={props.descriptor.schema}
+      ui={props.descriptor.ui.widget === 'action' ? { widget: 'text' } : props.descriptor.ui}
+      value={props.draft}
+      disabled={props.disabled}
+      onChange={props.onChange}
+      onCommit={props.onCommit}
+    />
+  );
+}
+
+function nativeControlDraft(control: NativeControlState, defaultValue: unknown): unknown {
+  return control.currentValue ?? defaultValue ?? defaultForNativeSchema(control.descriptor.schema);
+}
+
+function defaultForNativeSchema(schema: ControlSchemaMetadata): unknown {
+  if (schema.type === 'array') return [];
+  if (schema.type === 'boolean') return false;
+  if (schema.type === 'number') return 0;
+  if (schema.type === 'object') {
+    return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([key, child]) => [key, defaultForNativeSchema(child)]));
+  }
+  if (schema.type === 'enum') return schema.enum?.[0]?.value ?? '';
+  return '';
+}
+
 function GroupDetailWorkspace(props: {
   selected: { group: GroupSummary; kind: GroupKind } | null;
   runtimeBindingId?: string | undefined;
@@ -399,17 +743,17 @@ function GroupDetailWorkspace(props: {
             {
               key: 'members',
               label: 'Members',
-              children: <MembersTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} loading={loading} run={run} />
+              children: <MembersTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} loading={loading} modal={props.modal} run={run} />
             },
             {
               key: 'settings',
               label: 'WhatsApp Settings',
-              children: <SettingsTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} run={run} />
+              children: <SettingsTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} modal={props.modal} run={run} />
             },
             {
               key: 'community',
               label: 'Community Links',
-              children: <CommunityLinksTab group={group} runtimeBindingId={props.runtimeBindingId} run={run} />
+              children: <CommunityLinksTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} modal={props.modal} run={run} />
             },
             {
               key: 'scopes',
@@ -419,7 +763,7 @@ function GroupDetailWorkspace(props: {
             {
               key: 'danger',
               label: 'Danger Zone',
-              children: <DangerTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} modal={props.modal} run={run} />
+              children: <DangerTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} live={live} modal={props.modal} run={run} />
             }
           ]}
         />
@@ -537,32 +881,20 @@ function MembersTab(props: {
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
   loading: boolean;
+  modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
-  const [form] = Form.useForm<{ participantWids: string[] }>();
   const participants = props.live?.participants ?? [];
-  const contactOptions = (props.live?.contacts ?? []).map((contact) => ({
-    value: contact.wid,
-    label: contact.displayName ? `${contact.displayName} / ${contact.wid}` : contact.wid
-  }));
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Form
-        layout="vertical"
-        form={form}
-        onFinish={(values) => void props.run(async () => {
-          await api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/participants`, {
-            method: 'POST',
-            bodyJson: { runtimeBindingId: props.runtimeBindingId, participantWids: values.participantWids }
-          });
-          form.resetFields();
-        }, 'Participants added.')}
-      >
-        <Form.Item name="participantWids" label="Add members" rules={[{ required: true, message: 'Choose or enter at least one member.' }]}>
-          <Select mode="tags" options={contactOptions} tokenSeparators={[',', ' ']} placeholder="Known contact, phone, or WID" />
-        </Form.Item>
-        <Button type="primary" htmlType="submit" icon={<UserPlus size={15} />}>Add members</Button>
-      </Form>
+      <NativeControlsPanel
+        chatId={props.group.chatId}
+        runtimeBindingId={props.runtimeBindingId}
+        nativeControls={props.live?.nativeControls}
+        sections={['Group Members', 'Group Admins', 'Community Members', 'Community Admins']}
+        modal={props.modal}
+        run={props.run}
+      />
       {participants.length ? (
         <div className="member-list">
           {participants.map((participant) => (
@@ -573,8 +905,6 @@ function MembersTab(props: {
               </div>
               <Space wrap>
                 {participant.isSuperAdmin ? <Tag color="gold">super admin</Tag> : participant.isAdmin ? <Tag color="green">admin</Tag> : <Tag>member</Tag>}
-                <Button size="small" onClick={() => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/participants/${encodeURIComponent(participant.wid)}/${participant.isAdmin ? 'demote' : 'promote'}`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }), participant.isAdmin ? 'Member demoted.' : 'Member promoted.')}>{participant.isAdmin ? 'Demote' : 'Promote'}</Button>
-                <Button size="small" danger icon={<UserMinus size={15} />} onClick={() => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/participants/${encodeURIComponent(participant.wid)}?${runtimeBindingQuery(props.runtimeBindingId)}`, { method: 'DELETE' }), 'Member removed.')}>Remove</Button>
               </Space>
             </article>
           ))}
@@ -588,30 +918,20 @@ function SettingsTab(props: {
   group: GroupSummary;
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
+  modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
-  const [form] = Form.useForm();
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Alert type="info" showIcon message="Only settings exposed by the active WhatsApp runtime can be changed here." />
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{ subject: props.group.displayName, description: '', messagesAdminsOnly: false, infoAdminsOnly: false }}
-        onFinish={(values) => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/settings`, {
-          method: 'PATCH',
-          bodyJson: { runtimeBindingId: props.runtimeBindingId, ...values }
-        }), 'WhatsApp settings updated.')}
-      >
-        <Form.Item name="subject" label="Subject" rules={[{ required: true, message: 'Subject is required.' }]}><Input /></Form.Item>
-        <Form.Item name="description" label="Description"><Input.TextArea autoSize={{ minRows: 3, maxRows: 8 }} /></Form.Item>
-        <Form.Item name="messagesAdminsOnly" label="Only admins can send messages" valuePropName="checked"><Switch /></Form.Item>
-        <Form.Item name="infoAdminsOnly" label="Only admins can edit group info" valuePropName="checked"><Switch /></Form.Item>
-        <Space wrap>
-          <Button type="primary" htmlType="submit" icon={<Settings size={15} />}>Save settings</Button>
-          <Button danger icon={<ShieldAlert size={15} />} onClick={() => void props.run(() => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/revoke-invite`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }), 'Invite link revoked.')}>Revoke invite</Button>
-        </Space>
-      </Form>
+      <Alert type="info" showIcon message="Controls are shown according to the selected chat type, live bot role, runtime capabilities, and experimental feature support." />
+      <NativeControlsPanel
+        chatId={props.group.chatId}
+        runtimeBindingId={props.runtimeBindingId}
+        nativeControls={props.live?.nativeControls}
+        excludeSections={['Group Members', 'Group Admins', 'Community Members', 'Community Admins', 'Community Structure', 'Danger Zone']}
+        modal={props.modal}
+        run={props.run}
+      />
       <Card title="Current Live Settings">
         <ResourceView value={props.live?.metadata ?? {}} />
       </Card>
@@ -622,6 +942,8 @@ function SettingsTab(props: {
 function CommunityLinksTab(props: {
   group: GroupSummary;
   runtimeBindingId?: string | undefined;
+  live: LiveDetail | null;
+  modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
   const parent = props.group.communityMetadata?.linkedParentChatId;
@@ -632,9 +954,18 @@ function CommunityLinksTab(props: {
         <Descriptions.Item label="Is community">{String(Boolean(props.group.communityMetadata?.isCommunity))}</Descriptions.Item>
         <Descriptions.Item label="Announcement group">{String(Boolean(props.group.communityMetadata?.isCommunityAnnounce))}</Descriptions.Item>
       </Descriptions>
-      {parent ? (
-        <Button danger icon={<GitBranch size={15} />} onClick={() => void props.run(() => api(`/api/v1/communities/${encodeURIComponent(parent)}/groups/${encodeURIComponent(props.group.chatId)}?${runtimeBindingQuery(props.runtimeBindingId)}`, { method: 'DELETE' }), 'Group detached from community.')}>Detach from community</Button>
-      ) : <Alert type="info" showIcon message="This group is not linked to a parent community." />}
+      <NativeControlsPanel
+        chatId={props.group.chatId}
+        runtimeBindingId={props.runtimeBindingId}
+        nativeControls={props.live?.nativeControls}
+        sections={['Community Structure', 'Community Admission', 'General Chat']}
+        defaults={{
+          'community.groups.unlink': { parentCommunityChatId: parent ?? '' }
+        }}
+        modal={props.modal}
+        run={props.run}
+      />
+      {!parent && !props.group.communityMetadata?.isCommunity ? <Alert type="info" showIcon message="This group is not linked to a parent community." /> : null}
     </Space>
   );
 }
@@ -705,6 +1036,7 @@ function DangerTab(props: {
   group: GroupSummary;
   kind: GroupKind;
   runtimeBindingId?: string | undefined;
+  live: LiveDetail | null;
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<void>;
 }): ReactElement {
@@ -717,7 +1049,6 @@ function DangerTab(props: {
       onOk: () => props.run(work, success)
     });
   };
-  const isCommunity = props.kind === 'community';
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Alert type="warning" showIcon message="These actions mutate WhatsApp state through the selected WhatsApp session." />
@@ -727,28 +1058,14 @@ function DangerTab(props: {
         () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/leave`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }),
         'Group left.'
       )}>Leave group</Button>
-      <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
-        'Delete group',
-        'If this WhatsApp session is an admin for the group or linked community, it first removes other members and unlinks the group. If it is not an admin, or the group is already LEFT, it leaves if needed and deletes the chat from the bot client. Live discovery then decides whether to remove it from management.',
-        () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/delete-for-everyone`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }),
-        'Group deletion started.'
-      )}>Delete group from bot client</Button>
-      {isCommunity ? (
-        <>
-          <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
-            'Delete community',
-            'This removes removable members from the community parent and leaves it. Child groups are preserved.',
-            () => api(`/api/v1/communities/${encodeURIComponent(props.group.chatId)}/delete`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId, deleteChildren: false } }),
-            'Community deletion started.'
-          )}>Delete community only</Button>
-          <Button danger icon={<Trash2 size={15} />} onClick={() => confirm(
-            'Delete community and children',
-            'This deletes child groups first, then removes removable community members and leaves the community.',
-            () => api(`/api/v1/communities/${encodeURIComponent(props.group.chatId)}/delete`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId, deleteChildren: true } }),
-            'Community recursive deletion started.'
-          )}>Delete community + all children</Button>
-        </>
-      ) : null}
+      <NativeControlsPanel
+        chatId={props.group.chatId}
+        runtimeBindingId={props.runtimeBindingId}
+        nativeControls={props.live?.nativeControls}
+        sections={['Danger Zone']}
+        modal={props.modal}
+        run={props.run}
+      />
     </Space>
   );
 }

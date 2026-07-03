@@ -835,7 +835,7 @@ export class OperatorConsoleOperationsService {
     if (!descriptor.runtimeActionId) {
       throw httpError(501, descriptor.unsupportedReason ?? `Native WhatsApp control is not implemented: ${descriptor.id}`);
     }
-    if (descriptor.dangerous && parsed.confirm !== true) {
+    if (descriptor.dangerous && parsed.confirm !== true && parsed.dryRun !== true) {
       throw httpError(409, `Confirmation is required before mutating ${descriptor.label}.`);
     }
     const value = parseNativeControlValue(descriptor, parsed.value);
