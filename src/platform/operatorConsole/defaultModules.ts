@@ -919,6 +919,15 @@ function groupsModule(): OperatorConsoleModule {
           ...(request.body as Record<string, unknown> | undefined)
         })
       );
+      server.get('/api/v1/whatsapp/native-controls', async (request) =>
+        deps.operations.nativeControlCatalog(request.query ?? {})
+      );
+      server.post('/api/v1/whatsapp/native-controls/mutate', async (request) =>
+        deps.operations.mutateNativeControl(request.body ?? {})
+      );
+      server.post('/api/v1/whatsapp/native-controls/bulk', async (request) =>
+        deps.operations.bulkMutateNativeControl(request.body ?? {})
+      );
     }
   });
 }

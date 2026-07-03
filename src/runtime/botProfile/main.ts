@@ -38,6 +38,7 @@ import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../.
 import { PluginRuntimeLoader } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
+import { nativeControlByRuntimeActionId, nativeControlStates, nativeControlTargetKind, parseNativeControlValue } from '../../platform/whatsappControls/nativeControls';
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
@@ -1142,6 +1143,10 @@ const runtimeActionSchemas = {
     chatId: runtimeGroupChatIdSchema,
     deleteChildren: z.boolean().optional()
   }).strict(),
+  nativeControlMutation: z.object({
+    chatId: runtimeGroupChatIdSchema,
+    value: z.unknown().optional()
+  }).strict(),
   groupScopeLink: z.object({
     scopeId: z.string().trim().min(1),
     chatId: runtimeGroupChatIdSchema
@@ -1182,19 +1187,29 @@ function createRuntimeAdminActions(input: {
         case 'group.liveDetail': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
           const errors: string[] = [];
-          const [status, metadata, participants, capabilities, contacts] = await Promise.all([
+          const [status, metadata, participants, capabilities, contacts, botWid] = await Promise.all([
             liveDetailValue('cached status', input.groups.getGroupStatus(parsed.chatId), null, errors),
             liveDetailValue('metadata', input.transport.getGroupMetadataSnapshot(parsed.chatId), undefined, errors),
             liveDetailValue('participants', input.transport.getGroupParticipants(parsed.chatId), [], errors),
             liveDetailValue('capabilities', input.transport.getGroupCapabilities(parsed.chatId), undefined, errors),
-            liveDetailValue('contacts', input.transport.getKnownContacts(), [], errors)
+            liveDetailValue('contacts', input.transport.getKnownContacts(), [], errors),
+            liveDetailValue('bot identity', input.transport.getCurrentBotWid(), undefined, errors)
           ]);
+          const targetKind = nativeControlTargetKind(metadata);
           return {
             status,
             metadata,
             participants,
             capabilities,
             contacts,
+            botWid,
+            nativeControls: nativeControlStates({
+              targetKind,
+              metadata,
+              participants,
+              capabilities,
+              botWid
+            }),
             ...(errors.length ? { liveError: liveDetailErrorMessage(errors) } : {})
           };
         }
@@ -1321,6 +1336,27 @@ function createRuntimeAdminActions(input: {
           await removeDeletedGroupsFromManagementIfAbsent(input.groups, input.transport, result);
           return result;
         }
+        case 'native.community.name.set':
+        case 'native.community.description.set':
+        case 'native.community.childGroup.create':
+        case 'native.community.group.unlink':
+        case 'native.community.deactivate':
+        case 'native.message.send':
+        case 'native.message.delete':
+        case 'native.group.subject.set':
+        case 'native.group.description.set':
+        case 'native.group.members.add':
+        case 'native.group.members.remove':
+        case 'native.group.admins.promote':
+        case 'native.group.admins.demote':
+        case 'native.group.inviteLink.reset':
+        case 'native.group.infoEditPermission.set':
+        case 'native.group.sendMessagesPermission.set':
+        case 'native.group.deleteForEveryone':
+          return executeNativeControlMutation(actionId, body, {
+            transport: input.transport,
+            groups: input.groups
+          });
         case 'chatArchive.replayNow': {
           const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
           const chatIds = await replayTargetChatIds(input.groups, parsed.chatId, parsed.chatIds);
@@ -1476,6 +1512,124 @@ async function removeDeletedGroupResultFromManagement(
         : 'group absent from live discovery after delete flow'
     );
   }
+}
+
+async function executeNativeControlMutation(
+  actionId: string,
+  body: unknown,
+  deps: { transport: TransportAdapter; groups: GroupManager }
+): Promise<unknown> {
+  const descriptor = nativeControlByRuntimeActionId(actionId);
+  if (!descriptor) {
+    throw httpError(400, `Unknown native control runtime action: ${actionId}`);
+  }
+  const parsed = runtimeActionSchemas.nativeControlMutation.parse(body);
+  const value = parseNativeControlValue(descriptor, parsed.value);
+
+  switch (actionId) {
+    case 'native.community.name.set':
+    case 'native.group.subject.set':
+      await deps.transport.setGroupSubject(parsed.chatId, stringValue(value));
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.community.description.set':
+    case 'native.group.description.set':
+      await deps.transport.setGroupDescription(parsed.chatId, stringValue(value));
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.community.childGroup.create': {
+      const input = objectValue(value);
+      const title = stringValue(input.title);
+      if (!title.trim()) {
+        throw httpError(400, 'Child group title is required.');
+      }
+      const created = await deps.transport.createGroup(title, stringArrayValue(input.participantWids), {
+        parentGroupId: parsed.chatId,
+        autoSendInviteV4: input.autoSendInviteV4 === true
+      });
+      await deps.groups.syncGroupCommunityMetadata(created.chatId, deps.transport, created.title);
+      const group = await deps.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
+      return { chatId: parsed.chatId, controlId: descriptor.id, created, group };
+    }
+    case 'native.community.group.unlink': {
+      const parentCommunityChatId = runtimeGroupChatIdSchema.parse(stringValue(objectValue(value).parentCommunityChatId));
+      await deps.transport.unlinkCommunityGroup(parsed.chatId, parentCommunityChatId);
+      const metadata = await deps.groups.syncGroupCommunityMetadata(parsed.chatId, deps.transport);
+      return { chatId: parsed.chatId, controlId: descriptor.id, parentCommunityChatId, unlinked: true, metadata };
+    }
+    case 'native.community.deactivate':
+    case 'native.group.deleteForEveryone': {
+      const result = await deleteGroupForEveryone({ transport: deps.transport, chatId: parsed.chatId });
+      await removeDeletedGroupsFromManagementIfAbsent(deps.groups, deps.transport, result);
+      return { controlId: descriptor.id, ...result };
+    }
+    case 'native.message.send': {
+      const sent = await deps.transport.sendText(parsed.chatId, stringValue(value));
+      return { chatId: parsed.chatId, controlId: descriptor.id, sent };
+    }
+    case 'native.message.delete': {
+      const messageId = stringValue(objectValue(value).messageId);
+      if (!messageId.trim()) {
+        throw httpError(400, 'messageId is required.');
+      }
+      await deps.transport.deleteMessage(messageId);
+      return { chatId: parsed.chatId, controlId: descriptor.id, messageId, deleted: true };
+    }
+    case 'native.group.members.add': {
+      const participantWids = stringArrayValue(value);
+      for (const participantWid of participantWids) {
+        await deps.transport.addParticipant(parsed.chatId, participantWid);
+      }
+      return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, added: true };
+    }
+    case 'native.group.members.remove': {
+      const participantWids = stringArrayValue(value);
+      for (const participantWid of participantWids) {
+        await deps.transport.removeParticipant(parsed.chatId, participantWid);
+      }
+      return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, removed: true };
+    }
+    case 'native.group.admins.promote': {
+      const participantWids = stringArrayValue(value);
+      for (const participantWid of participantWids) {
+        await deps.transport.promoteParticipant(parsed.chatId, participantWid);
+      }
+      return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, promoted: true };
+    }
+    case 'native.group.admins.demote': {
+      const participantWids = stringArrayValue(value);
+      for (const participantWid of participantWids) {
+        await deps.transport.demoteParticipant(parsed.chatId, participantWid);
+      }
+      return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, demoted: true };
+    }
+    case 'native.group.inviteLink.reset': {
+      const inviteCode = await deps.transport.revokeGroupInvite(parsed.chatId);
+      return { chatId: parsed.chatId, controlId: descriptor.id, inviteCode };
+    }
+    case 'native.group.infoEditPermission.set':
+      await deps.transport.setGroupInfoAdminsOnly(parsed.chatId, stringValue(value) === 'admins_only');
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.group.sendMessagesPermission.set':
+      await deps.transport.setGroupMessagesAdminsOnly(parsed.chatId, stringValue(value) === 'admins_only');
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    default:
+      throw httpError(501, `Native control runtime action is not implemented: ${actionId}`);
+  }
+}
+
+function objectValue(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function stringValue(value: unknown): string {
+  return typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
+}
+
+function stringArrayValue(value: unknown): string[] {
+  return [...new Set((Array.isArray(value) ? value : [])
+    .map((entry) => stringValue(entry).trim())
+    .filter(Boolean))];
 }
 
 function summarizeChatArchiveReplay(

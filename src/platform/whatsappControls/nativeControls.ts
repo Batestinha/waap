@@ -1,0 +1,715 @@
+import { z } from 'zod';
+import type { ControlSchemaMetadata, ControlUiHint } from '../operatorConsole/controlCatalog/types';
+import type { GroupCapabilities, GroupMetadataSnapshot, GroupParticipant, JsonValue } from '../transport/transportTypes';
+
+export type NativeControlTargetKind =
+  | 'group'
+  | 'community'
+  | 'community_child'
+  | 'announcement'
+  | 'general_chat';
+
+export type NativeControlRequiredRole =
+  | 'member'
+  | 'group_admin'
+  | 'group_super_admin'
+  | 'community_admin'
+  | 'community_owner';
+
+export type NativeControlImplementation = 'implemented' | 'experimental' | 'planned';
+
+export type NativeControlMutationKind =
+  | 'text'
+  | 'long_text'
+  | 'toggle'
+  | 'enum'
+  | 'members'
+  | 'image'
+  | 'message'
+  | 'action'
+  | 'destructive';
+
+export interface NativeControlDescriptor {
+  id: string;
+  area: string;
+  label: string;
+  description: string;
+  section: string;
+  order: number;
+  targetKinds: NativeControlTargetKind[];
+  requiredRole: NativeControlRequiredRole;
+  requiredCapabilities: Array<keyof GroupCapabilities>;
+  mutationKind: NativeControlMutationKind;
+  schema: ControlSchemaMetadata;
+  ui: ControlUiHint;
+  implementation: NativeControlImplementation;
+  bulkSupported: boolean;
+  dangerous: boolean;
+  runtimeActionId?: string | undefined;
+  currentValuePaths?: string[] | undefined;
+  unsupportedReason?: string | undefined;
+}
+
+export interface NativeControlAvailability {
+  visible: boolean;
+  enabled: boolean;
+  reason?: string | undefined;
+  targetKind: NativeControlTargetKind;
+  requiredRole: NativeControlRequiredRole;
+  implementation: NativeControlImplementation;
+}
+
+export interface NativeControlRoleSnapshot {
+  botWid?: string | undefined;
+  botIsMember: boolean;
+  botGroupRole: 'none' | 'member' | 'admin' | 'super_admin';
+  botCommunityRole: 'none' | 'member' | 'admin' | 'owner';
+  evidence: string[];
+}
+
+export interface NativeControlState {
+  descriptor: NativeControlDescriptor;
+  availability: NativeControlAvailability;
+  currentValue?: unknown;
+}
+
+type NativeControlInput = Omit<NativeControlDescriptor, 'requiredCapabilities' | 'bulkSupported' | 'dangerous' | 'implementation'> & {
+  requiredCapabilities?: Array<keyof GroupCapabilities> | undefined;
+  bulkSupported?: boolean | undefined;
+  dangerous?: boolean | undefined;
+  implementation?: NativeControlImplementation | undefined;
+};
+
+const STRING_SCHEMA: ControlSchemaMetadata = { type: 'string' };
+const TEXTAREA_UI: ControlUiHint = { widget: 'text' };
+const BOOLEAN_SCHEMA: ControlSchemaMetadata = { type: 'boolean' };
+const TOGGLE_UI: ControlUiHint = { widget: 'toggle' };
+const WID_ARRAY_SCHEMA: ControlSchemaMetadata = {
+  type: 'array',
+  items: { type: 'string' }
+};
+const WID_TAGS_UI: ControlUiHint = {
+  widget: 'tags',
+  label: 'WhatsApp IDs'
+};
+
+const CONTROL_INPUTS: NativeControlInput[] = [
+  control('community.name', 'Community identity', 'Community name', 'Set or edit the community name.', 'Community Identity', 10, ['community'], 'community_admin', 'text', STRING_SCHEMA, TEXTAREA_UI, {
+    runtimeActionId: 'native.community.name.set',
+    currentValuePaths: ['displayName']
+  }),
+  control('community.description', 'Community identity', 'Community description', 'Set or edit the community description.', 'Community Identity', 20, ['community'], 'community_admin', 'long_text', STRING_SCHEMA, TEXTAREA_UI, {
+    runtimeActionId: 'native.community.description.set',
+    currentValuePaths: ['raw.description', 'raw.desc']
+  }),
+  control('community.icon', 'Community identity', 'Community icon/photo', 'Set or remove the community icon/photo.', 'Community Identity', 30, ['community'], 'community_admin', 'image', STRING_SCHEMA, { widget: 'path', label: 'Image path' }, {
+    implementation: 'experimental',
+    unsupportedReason: 'No stable whatsapp-web.js method is available; private WhatsApp Web probing is required.'
+  }),
+  control('community.childGroups.create', 'Community structure', 'Create child group', 'Create a new group inside this community.', 'Community Structure', 40, ['community'], 'community_admin', 'members', {
+    type: 'object',
+    properties: {
+      title: { type: 'string', required: true },
+      participantWids: WID_ARRAY_SCHEMA,
+      autoSendInviteV4: { type: 'boolean' }
+    }
+  }, { widget: 'builder' }, {
+    runtimeActionId: 'native.community.childGroup.create',
+    bulkSupported: false
+  }),
+  control('community.groups.attachExisting', 'Community structure', 'Add existing group', 'Link an existing WhatsApp group into this community.', 'Community Structure', 50, ['community'], 'community_admin', 'members', {
+    type: 'object',
+    properties: {
+      childChatId: { type: 'string', required: true }
+    }
+  }, { widget: 'builder' }, {
+    implementation: 'experimental',
+    unsupportedReason: 'Requires private WhatsApp Web community link internals that are not implemented yet.'
+  }),
+  control('community.groups.unlink', 'Community structure', 'Remove/unlink group', 'Detach a child group from its parent community.', 'Community Structure', 60, ['community_child', 'announcement'], 'community_admin', 'action', {
+    type: 'object',
+    properties: {
+      parentCommunityChatId: { type: 'string', required: true }
+    }
+  }, { widget: 'builder' }, {
+    runtimeActionId: 'native.community.group.unlink',
+    dangerous: true
+  }),
+  control('community.groupAddPermission', 'Group admission into community', 'Who can add groups', 'Choose who can add groups to this community.', 'Community Admission', 70, ['community'], 'community_admin', 'enum', enumSchema([
+    ['everyone', 'Everyone'],
+    ['community_admins', 'Only community admins']
+  ]), selectUi([
+    ['everyone', 'Everyone'],
+    ['community_admins', 'Only community admins']
+  ]), {
+    implementation: 'experimental',
+    unsupportedReason: 'No implemented transport method for community group-add permission.'
+  }),
+  control('community.groupVisibility', 'Group visibility', 'Group visibility', 'Set child group visibility within the community.', 'Community Admission', 80, ['community_child'], 'community_admin', 'enum', enumSchema([
+    ['visible', 'Visible'],
+    ['hidden', 'Hidden']
+  ]), selectUi([
+    ['visible', 'Visible'],
+    ['hidden', 'Hidden']
+  ]), {
+    implementation: 'experimental',
+    unsupportedReason: 'No implemented transport method for community child-group visibility.'
+  }),
+  control('community.members.add', 'Member growth', 'Invite/add members', 'Invite or add members to this community.', 'Community Members', 90, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
+    implementation: 'experimental',
+    requiredCapabilities: ['canAddMembers'],
+    unsupportedReason: 'Community-level member invite/add is not implemented separately from group participants.'
+  }),
+  control('community.inviteLink.reset', 'Member growth', 'Reset community invite link', 'Revoke/reset the current community invite link.', 'Community Members', 100, ['community'], 'community_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
+    implementation: 'experimental',
+    requiredCapabilities: ['canManageInvite'],
+    dangerous: true,
+    unsupportedReason: 'Community invite link reset is not implemented separately from group invite reset.'
+  }),
+  control('community.memberAddPermission', 'Member admission', 'Who can add new members', 'Choose who can add new members to this community.', 'Community Members', 110, ['community'], 'community_admin', 'enum', enumSchema([
+    ['everyone', 'Everyone'],
+    ['community_admins', 'Only community admins']
+  ]), selectUi([
+    ['everyone', 'Everyone'],
+    ['community_admins', 'Only community admins']
+  ]), {
+    implementation: 'experimental',
+    unsupportedReason: 'No implemented transport method for community member-add permission.'
+  }),
+  control('community.members.remove', 'Member management', 'Remove community members', 'Remove one or more members from this community.', 'Community Members', 120, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
+    implementation: 'experimental',
+    requiredCapabilities: ['canRemoveMembers'],
+    dangerous: true,
+    unsupportedReason: 'Community-level removal is not implemented separately from group participant removal.'
+  }),
+  control('community.admins.promote', 'Admin management', 'Promote community admins', 'Promote members to community admin.', 'Community Admins', 130, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
+    runtimeActionId: 'native.group.admins.promote',
+    requiredCapabilities: ['canPromoteDemote'],
+    dangerous: true
+  }),
+  control('community.admins.dismiss', 'Admin management', 'Dismiss community admins', 'Dismiss community admins back to members.', 'Community Admins', 140, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
+    runtimeActionId: 'native.group.admins.demote',
+    requiredCapabilities: ['canPromoteDemote'],
+    dangerous: true
+  }),
+  control('community.owner.transfer', 'Ownership', 'Transfer community ownership', 'Assign another community admin as owner.', 'Community Admins', 150, ['community'], 'community_owner', 'members', {
+    type: 'object',
+    properties: {
+      ownerWid: { type: 'string', required: true }
+    }
+  }, { widget: 'builder' }, {
+    implementation: 'experimental',
+    dangerous: true,
+    unsupportedReason: 'No implemented transport method for community ownership transfer.'
+  }),
+  control('community.deactivate', 'Owner-only destructive action', 'Deactivate community', 'Deactivate the community and unlink groups.', 'Danger Zone', 160, ['community'], 'community_owner', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
+    runtimeActionId: 'native.community.deactivate',
+    dangerous: true,
+    bulkSupported: false
+  }),
+  control('community.announcements.send', 'Announcements', 'Send announcement', 'Send an announcement to the announcements group.', 'Announcements', 170, ['announcement'], 'community_admin', 'message', STRING_SCHEMA, TEXTAREA_UI, {
+    runtimeActionId: 'native.message.send',
+    bulkSupported: true
+  }),
+  control('community.announcementReply.delete', 'Announcement replies', 'Delete announcement replies', 'Delete member replies to announcements.', 'Announcements', 180, ['announcement'], 'community_admin', 'action', {
+    type: 'object',
+    properties: {
+      messageId: { type: 'string', required: true }
+    }
+  }, { widget: 'builder' }, {
+    runtimeActionId: 'native.message.delete',
+    requiredCapabilities: ['canDeleteMessages'],
+    dangerous: true
+  }),
+  control('community.generalChat.admins', 'General chat', 'Manage general-chat admins', 'Promote or dismiss admins in a community general chat.', 'General Chat', 190, ['general_chat'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
+    implementation: 'experimental',
+    requiredCapabilities: ['canPromoteDemote'],
+    dangerous: true,
+    unsupportedReason: 'General-chat-specific admin mapping is not implemented yet.'
+  }),
+  control('community.generalChat.joinApproval', 'General chat', 'General-chat join approval', 'Turn general-chat approval for new members on or off.', 'General Chat', 200, ['general_chat'], 'community_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
+    implementation: 'experimental',
+    unsupportedReason: 'General-chat-specific join approval is not implemented yet.'
+  }),
+
+  control('group.subject', 'Group identity', 'Group name/subject', 'Set or edit the group visible name.', 'Group Identity', 300, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'text', STRING_SCHEMA, TEXTAREA_UI, {
+    runtimeActionId: 'native.group.subject.set',
+    currentValuePaths: ['displayName']
+  }),
+  control('group.icon', 'Group identity', 'Group icon/photo', 'Set or remove the group icon/photo.', 'Group Identity', 310, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'image', STRING_SCHEMA, { widget: 'path', label: 'Image path' }, {
+    implementation: 'experimental',
+    unsupportedReason: 'No implemented transport method for group icon/photo mutation.'
+  }),
+  control('group.description', 'Group identity', 'Group description', 'Set or edit the group description.', 'Group Identity', 320, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'long_text', STRING_SCHEMA, TEXTAREA_UI, {
+    runtimeActionId: 'native.group.description.set',
+    currentValuePaths: ['raw.description', 'raw.desc']
+  }),
+  control('group.members.add', 'Group membership', 'Add members', 'Add contacts, phone numbers, or WIDs to the group.', 'Group Members', 330, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
+    runtimeActionId: 'native.group.members.add',
+    requiredCapabilities: ['canAddMembers']
+  }),
+  control('group.members.remove', 'Group membership', 'Remove members', 'Remove one or more participants from the group.', 'Group Members', 340, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
+    runtimeActionId: 'native.group.members.remove',
+    requiredCapabilities: ['canRemoveMembers'],
+    dangerous: true
+  }),
+  control('group.inviteLink.view', 'Invites', 'Invite link / QR code', 'Read or share the group invite link.', 'Invites', 350, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
+    implementation: 'experimental',
+    requiredCapabilities: ['canManageInvite'],
+    unsupportedReason: 'Reading invite links and QR payloads is not implemented yet.'
+  }),
+  control('group.inviteLink.reset', 'Invites', 'Reset/deactivate invite link', 'Invalidate the previous invite link and create a new one.', 'Invites', 360, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
+    runtimeActionId: 'native.group.inviteLink.reset',
+    requiredCapabilities: ['canManageInvite'],
+    dangerous: true
+  }),
+  control('group.joinApproval', 'Join control', 'Approve new members', 'Require admins to approve people requesting to join.', 'Join Control', 370, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
+    implementation: 'experimental',
+    requiredCapabilities: ['canApproveMembers'],
+    unsupportedReason: 'Membership approval mode mutation is not implemented yet.'
+  }),
+  control('group.messageHistoryOnAdd', 'Join control', 'Send message history', 'Control whether recent message history is sent when adding someone.', 'Join Control', 380, ['group', 'community_child', 'general_chat'], 'group_admin', 'enum', enumSchema([
+    ['off', 'Off'],
+    ['25', '25 messages'],
+    ['50', '50 messages'],
+    ['100', '100 messages']
+  ]), selectUi([
+    ['off', 'Off'],
+    ['25', '25 messages'],
+    ['50', '50 messages'],
+    ['100', '100 messages']
+  ]), {
+    implementation: 'experimental',
+    unsupportedReason: 'Message-history-on-add controls are not implemented yet.'
+  }),
+  control('group.infoEditPermission', 'Permissions', 'Edit group info', 'Choose who can edit group name, icon, description, and related settings.', 'Permissions', 390, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), selectUi([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), {
+    runtimeActionId: 'native.group.infoEditPermission.set',
+    requiredCapabilities: ['canChangeInfo']
+  }),
+  control('group.sendMessagesPermission', 'Permissions', 'Send messages', 'Choose whether all members or only admins can send messages.', 'Permissions', 400, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), selectUi([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), {
+    runtimeActionId: 'native.group.sendMessagesPermission.set'
+  }),
+  control('group.memberAddPermission', 'Permissions', 'Add other members / send invite links', 'Choose whether members can add people and create/share invite links.', 'Permissions', 410, ['group', 'community_child', 'general_chat'], 'group_admin', 'enum', enumSchema([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), selectUi([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), {
+    implementation: 'experimental',
+    unsupportedReason: 'Member-add permission mutation is not implemented yet.'
+  }),
+  control('group.admins.promote', 'Admin roles', 'Promote group admins', 'Promote members to group admin.', 'Group Admins', 420, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
+    runtimeActionId: 'native.group.admins.promote',
+    requiredCapabilities: ['canPromoteDemote'],
+    dangerous: true
+  }),
+  control('group.admins.dismiss', 'Admin roles', 'Dismiss group admins', 'Dismiss group admins back to members.', 'Group Admins', 430, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
+    runtimeActionId: 'native.group.admins.demote',
+    requiredCapabilities: ['canPromoteDemote'],
+    dangerous: true
+  }),
+  control('group.disappearingMessages', 'Message retention', 'Disappearing messages', 'Set the disappearing-message timer.', 'Retention & Privacy', 440, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
+    ['off', 'Off'],
+    ['24h', '24 hours'],
+    ['7d', '7 days'],
+    ['90d', '90 days']
+  ]), selectUi([
+    ['off', 'Off'],
+    ['24h', '24 hours'],
+    ['7d', '7 days'],
+    ['90d', '90 days']
+  ]), {
+    implementation: 'experimental',
+    unsupportedReason: 'Disappearing-message mutation is not implemented yet.'
+  }),
+  control('group.keepMessagesPermission', 'Message retention', 'Keep messages permission', 'Choose who can keep messages in disappearing-message chats.', 'Retention & Privacy', 450, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), selectUi([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), {
+    implementation: 'experimental',
+    unsupportedReason: 'Kept-message permission mutation is not implemented yet.'
+  }),
+  control('group.pinPermission', 'Pinning', 'Who can pin messages', 'Choose who can pin messages in the group.', 'Moderation', 460, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), selectUi([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), {
+    implementation: 'experimental',
+    unsupportedReason: 'Pin permission mutation is not implemented yet.'
+  }),
+  control('group.sendForAdminReview', 'Moderation', 'Send for admin review', 'Allow members to send messages to admins for review.', 'Moderation', 470, ['group', 'community_child', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
+    implementation: 'experimental',
+    unsupportedReason: 'Send-for-admin-review mutation is not implemented yet.'
+  }),
+  control('group.message.deleteForEveryone', 'Moderation', 'Delete messages for everyone', 'Delete a message for everyone as a group admin.', 'Moderation', 480, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', {
+    type: 'object',
+    properties: {
+      messageId: { type: 'string', required: true }
+    }
+  }, { widget: 'builder' }, {
+    runtimeActionId: 'native.message.delete',
+    requiredCapabilities: ['canDeleteMessages'],
+    dangerous: true
+  }),
+  control('group.advancedChatPrivacy', 'Privacy', 'Advanced Chat Privacy', 'Turn Advanced Chat Privacy on or off for this chat.', 'Retention & Privacy', 490, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
+    implementation: 'experimental',
+    unsupportedReason: 'Advanced Chat Privacy mutation is not implemented yet.'
+  }),
+  control('group.metaAi.remove', 'AI-related', 'Remove Meta AI', 'Remove Meta AI from this group when present.', 'Moderation', 500, ['group', 'community_child', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
+    implementation: 'experimental',
+    dangerous: true,
+    unsupportedReason: 'Meta AI participant detection/removal is not implemented yet.'
+  }),
+  control('group.deleteForEveryone', 'Lifecycle', 'Delete group for all members', 'Remove members, leave, and delete the group chat from the bot client.', 'Danger Zone', 510, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
+    runtimeActionId: 'native.group.deleteForEveryone',
+    requiredCapabilities: ['canRemoveMembers'],
+    dangerous: true,
+    bulkSupported: true
+  })
+];
+
+export const NATIVE_CONTROL_CATALOG: NativeControlDescriptor[] = CONTROL_INPUTS.map((entry) => ({
+  ...entry,
+  requiredCapabilities: entry.requiredCapabilities ?? [],
+  implementation: entry.runtimeActionId ? 'implemented' : entry.implementation ?? 'planned',
+  bulkSupported: entry.bulkSupported ?? true,
+  dangerous: entry.dangerous ?? false
+}));
+
+export function nativeControlById(id: string): NativeControlDescriptor | undefined {
+  return NATIVE_CONTROL_CATALOG.find((controlEntry) => controlEntry.id === id);
+}
+
+export function nativeControlByRuntimeActionId(runtimeActionId: string): NativeControlDescriptor | undefined {
+  return NATIVE_CONTROL_CATALOG.find((controlEntry) => controlEntry.runtimeActionId === runtimeActionId);
+}
+
+export function implementedNativeControlIds(): string[] {
+  return NATIVE_CONTROL_CATALOG
+    .filter((controlEntry) => controlEntry.implementation === 'implemented' && Boolean(controlEntry.runtimeActionId))
+    .map((controlEntry) => controlEntry.id);
+}
+
+export function nativeControlTargetKind(metadata: GroupMetadataSnapshot | undefined, fallback: NativeControlTargetKind = 'group'): NativeControlTargetKind {
+  if (metadata?.isCommunity) {
+    return 'community';
+  }
+  if (metadata?.isCommunityAnnounce) {
+    return 'announcement';
+  }
+  if (metadata?.linkedParent) {
+    return 'community_child';
+  }
+  return fallback;
+}
+
+export function nativeControlStates(input: {
+  targetKind: NativeControlTargetKind;
+  metadata?: GroupMetadataSnapshot | undefined;
+  participants?: GroupParticipant[] | undefined;
+  capabilities?: GroupCapabilities | undefined;
+  botWid?: string | undefined;
+}): { targetKind: NativeControlTargetKind; role: NativeControlRoleSnapshot; controls: NativeControlState[] } {
+  const role = nativeControlRoleSnapshot(input);
+  return {
+    targetKind: input.targetKind,
+    role,
+    controls: NATIVE_CONTROL_CATALOG
+      .map((descriptor) => {
+        const availability = nativeControlAvailability(descriptor, {
+          targetKind: input.targetKind,
+          role,
+          capabilities: input.capabilities
+        });
+        return {
+          descriptor,
+          availability,
+          ...currentValueField(descriptor, input.metadata)
+        };
+      })
+      .filter((state) => state.availability.visible)
+  };
+}
+
+export function nativeControlRoleSnapshot(input: {
+  targetKind: NativeControlTargetKind;
+  metadata?: GroupMetadataSnapshot | undefined;
+  participants?: GroupParticipant[] | undefined;
+  capabilities?: GroupCapabilities | undefined;
+  botWid?: string | undefined;
+}): NativeControlRoleSnapshot {
+  const botWid = input.botWid;
+  const botParticipant = botWid
+    ? input.participants?.find((participant) => participant.wid === botWid)
+    : undefined;
+  const botIsMember = Boolean(botParticipant) || input.capabilities?.botIsMember === true;
+  const botIsSuperAdmin = botParticipant?.isSuperAdmin === true;
+  const botIsAdmin = botIsSuperAdmin || botParticipant?.isAdmin === true || input.capabilities?.botIsAdmin === true;
+  const evidence = [
+    botParticipant ? 'participant-list' : undefined,
+    input.capabilities ? 'capability-snapshot' : undefined,
+    botIsSuperAdmin ? 'participant.isSuperAdmin' : undefined,
+    input.metadata?.source ? `metadata.${input.metadata.source}` : undefined
+  ].filter((value): value is string => Boolean(value));
+
+  const communityOwner = input.targetKind === 'community' && (botIsSuperAdmin || metadataOwnerMatches(input.metadata?.raw, botWid));
+  return {
+    ...(botWid ? { botWid } : {}),
+    botIsMember,
+    botGroupRole: botIsSuperAdmin ? 'super_admin' : botIsAdmin ? 'admin' : botIsMember ? 'member' : 'none',
+    botCommunityRole: communityOwner
+      ? 'owner'
+      : input.targetKind === 'community' && botIsAdmin
+        ? 'admin'
+        : input.targetKind === 'community' && botIsMember
+          ? 'member'
+          : 'none',
+    evidence
+  };
+}
+
+export function nativeControlAvailability(descriptor: NativeControlDescriptor, input: {
+  targetKind: NativeControlTargetKind;
+  role: NativeControlRoleSnapshot;
+  capabilities?: GroupCapabilities | undefined;
+}): NativeControlAvailability {
+  if (!descriptor.targetKinds.includes(input.targetKind)) {
+    return {
+      visible: false,
+      enabled: false,
+      reason: `Control does not apply to ${input.targetKind}.`,
+      targetKind: input.targetKind,
+      requiredRole: descriptor.requiredRole,
+      implementation: descriptor.implementation
+    };
+  }
+  const roleReason = missingRoleReason(descriptor.requiredRole, input.role);
+  if (roleReason) {
+    return disabled(descriptor, input.targetKind, roleReason);
+  }
+  for (const capability of descriptor.requiredCapabilities) {
+    if (!input.capabilities) {
+      return disabled(descriptor, input.targetKind, 'Live capability snapshot is unavailable.');
+    }
+    if (input.capabilities[capability] !== true) {
+      return disabled(descriptor, input.targetKind, `Bot capability missing: ${capability}.`);
+    }
+  }
+  if (descriptor.implementation !== 'implemented' || !descriptor.runtimeActionId) {
+    return disabled(descriptor, input.targetKind, descriptor.unsupportedReason ?? 'Runtime mutation is not implemented yet.');
+  }
+  return {
+    visible: true,
+    enabled: true,
+    targetKind: input.targetKind,
+    requiredRole: descriptor.requiredRole,
+    implementation: descriptor.implementation
+  };
+}
+
+export function parseNativeControlValue(descriptor: NativeControlDescriptor, value: unknown): unknown {
+  return schemaForControl(descriptor.schema).parse(value ?? defaultForSchema(descriptor.schema));
+}
+
+function control(
+  id: string,
+  area: string,
+  label: string,
+  description: string,
+  section: string,
+  order: number,
+  targetKinds: NativeControlTargetKind[],
+  requiredRole: NativeControlRequiredRole,
+  mutationKind: NativeControlMutationKind,
+  schema: ControlSchemaMetadata,
+  ui: ControlUiHint,
+  extra: Partial<NativeControlInput> = {}
+): NativeControlInput {
+  return {
+    id,
+    area,
+    label,
+    description,
+    section,
+    order,
+    targetKinds,
+    requiredRole,
+    mutationKind,
+    schema,
+    ui,
+    ...extra
+  };
+}
+
+function enumSchema(options: Array<[string, string]>): ControlSchemaMetadata {
+  return {
+    type: 'enum',
+    enum: options.map(([value, label]) => ({ value, label }))
+  };
+}
+
+function selectUi(options: Array<[string, string]>): ControlUiHint {
+  return {
+    widget: 'select',
+    options: options.map(([value, label]) => ({ value, label }))
+  };
+}
+
+function disabled(
+  descriptor: NativeControlDescriptor,
+  targetKind: NativeControlTargetKind,
+  reason: string
+): NativeControlAvailability {
+  return {
+    visible: true,
+    enabled: false,
+    reason,
+    targetKind,
+    requiredRole: descriptor.requiredRole,
+    implementation: descriptor.implementation
+  };
+}
+
+function missingRoleReason(requiredRole: NativeControlRequiredRole, role: NativeControlRoleSnapshot): string | undefined {
+  switch (requiredRole) {
+    case 'member':
+      return role.botIsMember ? undefined : 'Bot is not a member of this chat.';
+    case 'group_admin':
+      return role.botGroupRole === 'admin' || role.botGroupRole === 'super_admin'
+        ? undefined
+        : 'Bot is not a group admin.';
+    case 'group_super_admin':
+      return role.botGroupRole === 'super_admin'
+        ? undefined
+        : 'Bot is not the group super admin/creator.';
+    case 'community_admin':
+      return role.botCommunityRole === 'admin' || role.botCommunityRole === 'owner' || role.botGroupRole === 'admin' || role.botGroupRole === 'super_admin'
+        ? undefined
+        : 'Bot is not a community admin.';
+    case 'community_owner':
+      return role.botCommunityRole === 'owner'
+        ? undefined
+        : 'Bot is not the community owner.';
+  }
+}
+
+function currentValueField(
+  descriptor: NativeControlDescriptor,
+  metadata: GroupMetadataSnapshot | undefined
+): { currentValue?: unknown } {
+  const value = descriptor.currentValuePaths
+    ?.map((path) => valueAtPath({ ...metadata, raw: metadata?.raw }, path))
+    .find((candidate) => candidate !== undefined);
+  return value === undefined ? {} : { currentValue: value };
+}
+
+function valueAtPath(source: unknown, path: string): unknown {
+  let cursor: unknown = source;
+  for (const segment of path.split('.')) {
+    if (!isRecord(cursor)) {
+      return undefined;
+    }
+    cursor = cursor[segment];
+  }
+  return cursor;
+}
+
+function schemaForControl(schema: ControlSchemaMetadata): z.ZodTypeAny {
+  switch (schema.type) {
+    case 'string':
+    case 'secret':
+      return z.string();
+    case 'number':
+      return z.coerce.number();
+    case 'boolean':
+      return z.boolean();
+    case 'enum':
+      return z.enum(enumValues(schema));
+    case 'array':
+      return z.array(schemaForControl(schema.items ?? { type: 'string' }));
+    case 'object':
+      return z.object(Object.fromEntries(Object.entries(schema.properties ?? {}).map(([key, childSchema]) => [
+        key,
+        childSchema.required ? schemaForControl(childSchema) : schemaForControl(childSchema).optional()
+      ]))).passthrough();
+  }
+}
+
+function enumValues(schema: ControlSchemaMetadata): [string, ...string[]] {
+  const values = (schema.enum ?? []).map((option) => option.value);
+  return values.length ? values as [string, ...string[]] : [''] as [string, ...string[]];
+}
+
+function defaultForSchema(schema: ControlSchemaMetadata): unknown {
+  switch (schema.type) {
+    case 'array':
+      return [];
+    case 'boolean':
+      return false;
+    case 'number':
+      return 0;
+    case 'object':
+      return {};
+    case 'enum':
+      return schema.enum?.[0]?.value ?? '';
+    default:
+      return '';
+  }
+}
+
+function metadataOwnerMatches(raw: JsonValue | undefined, botWid: string | undefined): boolean {
+  if (!botWid || !raw || !isRecord(raw)) {
+    return false;
+  }
+  const candidates = [
+    raw.owner,
+    raw.ownerWid,
+    raw.communityOwner,
+    raw.creator,
+    raw.createdBy,
+    raw.superadmin,
+    raw.superAdmin
+  ];
+  return candidates.some((candidate) => serializedWid(candidate) === botWid);
+}
+
+function serializedWid(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const serialized = value._serialized;
+  if (typeof serialized === 'string') {
+    return serialized;
+  }
+  const user = value.user;
+  const server = value.server;
+  if (typeof user === 'string' && typeof server === 'string') {
+    return `${user}@${server}`;
+  }
+  return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}

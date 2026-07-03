@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import {
+  NATIVE_CONTROL_CATALOG,
+  implementedNativeControlIds,
+  nativeControlById,
+  nativeControlAvailability,
+  nativeControlRoleSnapshot,
+  nativeControlStates,
+  parseNativeControlValue
+} from '../src/platform/whatsappControls/nativeControls';
+import type { GroupCapabilities, GroupMetadataSnapshot, GroupParticipant } from '../src/platform/transport/transportTypes';
+
+describe('native WhatsApp controls', () => {
+  it('catalogs the full group and community surface with implemented controls marked', () => {
+    const ids = NATIVE_CONTROL_CATALOG.map((control) => control.id);
+
+    expect(ids).toContain('community.owner.transfer');
+    expect(ids).toContain('community.deactivate');
+    expect(ids).toContain('community.groupVisibility');
+    expect(ids).toContain('group.disappearingMessages');
+    expect(ids).toContain('group.advancedChatPrivacy');
+    expect(ids).toContain('group.deleteForEveryone');
+    expect(implementedNativeControlIds()).toEqual(expect.arrayContaining([
+      'group.subject',
+      'group.members.add',
+      'group.sendMessagesPermission',
+      'community.deactivate'
+    ]));
+  });
+
+  it('disables owner-only controls for community admins that are not owners', () => {
+    const role = nativeControlRoleSnapshot({
+      targetKind: 'community',
+      botWid: 'bot@c.us',
+      participants: [participant('bot@c.us', true, false)],
+      capabilities: capabilities()
+    });
+    const descriptor = nativeControlById('community.deactivate');
+
+    expect(descriptor).toBeDefined();
+    expect(nativeControlAvailability(descriptor!, {
+      targetKind: 'community',
+      role,
+      capabilities: capabilities()
+    })).toMatchObject({
+      visible: true,
+      enabled: false,
+      reason: 'Bot is not the community owner.'
+    });
+  });
+
+  it('enables owner-only controls when super-admin evidence is present', () => {
+    const role = nativeControlRoleSnapshot({
+      targetKind: 'community',
+      botWid: 'bot@c.us',
+      participants: [participant('bot@c.us', true, true)],
+      capabilities: capabilities()
+    });
+    const descriptor = nativeControlById('community.deactivate');
+
+    expect(nativeControlAvailability(descriptor!, {
+      targetKind: 'community',
+      role,
+      capabilities: capabilities()
+    })).toMatchObject({
+      visible: true,
+      enabled: true
+    });
+  });
+
+  it('filters controls by target kind and reports unsupported experimental controls', () => {
+    const metadata: GroupMetadataSnapshot = {
+      chatId: 'group@g.us',
+      isCommunity: true,
+      metadataKeys: [],
+      source: 'chat.groupMetadata'
+    };
+    const states = nativeControlStates({
+      targetKind: 'community',
+      metadata,
+      botWid: 'bot@c.us',
+      participants: [participant('bot@c.us', true, true)],
+      capabilities: capabilities()
+    });
+
+    expect(states.controls.some((state) => state.descriptor.id === 'group.subject')).toBe(false);
+    expect(states.controls.find((state) => state.descriptor.id === 'community.icon')).toMatchObject({
+      availability: {
+        visible: true,
+        enabled: false
+      }
+    });
+  });
+
+  it('validates native control values from catalog schemas', () => {
+    const descriptor = nativeControlById('group.sendMessagesPermission');
+
+    expect(parseNativeControlValue(descriptor!, 'admins_only')).toBe('admins_only');
+    expect(() => parseNativeControlValue(descriptor!, 'owner_only')).toThrow();
+  });
+});
+
+function participant(wid: string, isAdmin: boolean, isSuperAdmin: boolean): GroupParticipant {
+  return { wid, isAdmin, isSuperAdmin };
+}
+
+function capabilities(): GroupCapabilities {
+  return {
+    botIsMember: true,
+    botIsAdmin: true,
+    canSend: true,
+    canChangeInfo: true,
+    canAddMembers: true,
+    canRemoveMembers: true,
+    canPromoteDemote: true,
+    canDeleteMessages: true,
+    canApproveMembers: true,
+    canManageInvite: true,
+    canSetSubject: true,
+    canSetDescription: true
+  };
+}

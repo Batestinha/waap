@@ -78,6 +78,11 @@ import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { validatePluginManifest } from '../pluginRuntime/manifest';
 import type { TransportAdapter } from '../transport/transportTypes';
+import {
+  NATIVE_CONTROL_CATALOG,
+  nativeControlById,
+  parseNativeControlValue
+} from '../whatsappControls/nativeControls';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/events/manifest';
 import { parseEventsConfig } from '../../plugins/official/events/config';
 import { scopeCalendarPath } from '../../plugins/official/events/ics';
@@ -387,6 +392,22 @@ const communityChildCreateInputSchema = groupCreateInputSchema.omit({ parentComm
 
 const communityDeleteInputSchema = groupRuntimeInputSchema.extend({
   deleteChildren: z.boolean().optional()
+}).strict();
+
+const nativeControlMutationInputSchema = groupRuntimeInputSchema.extend({
+  controlId: z.string().trim().min(1),
+  chatId: groupChatIdSchema,
+  value: z.unknown().optional(),
+  confirm: z.boolean().optional()
+}).strict();
+
+const nativeControlBulkMutationInputSchema = groupRuntimeInputSchema.extend({
+  controlId: z.string().trim().min(1),
+  targetChatIds: z.array(groupChatIdSchema).min(1),
+  value: z.unknown().optional(),
+  dryRun: z.boolean().optional(),
+  continueOnError: z.boolean().optional(),
+  confirm: z.boolean().optional()
 }).strict();
 
 type LanguageGenerateInput = z.infer<typeof actionSchemas.languageGenerate> & { runtimeBindingId: string };
@@ -757,6 +778,127 @@ export class OperatorConsoleOperationsService {
       chatId: parsed.chatId,
       deleteChildren: parsed.deleteChildren === true
     }, parsed.runtimeBindingId);
+  }
+
+  async nativeControlCatalog(_input: unknown = {}) {
+    return {
+      generatedAt: new Date().toISOString(),
+      controls: NATIVE_CONTROL_CATALOG
+    };
+  }
+
+  async mutateNativeControl(input: unknown = {}) {
+    const parsed = nativeControlMutationInputSchema.parse(input ?? {});
+    const descriptor = nativeControlById(parsed.controlId);
+    if (!descriptor) {
+      throw httpError(404, `Unknown native WhatsApp control: ${parsed.controlId}`);
+    }
+    if (!descriptor.runtimeActionId) {
+      throw httpError(501, descriptor.unsupportedReason ?? `Native WhatsApp control is not implemented: ${descriptor.id}`);
+    }
+    if (descriptor.dangerous && parsed.confirm !== true) {
+      throw httpError(409, `Confirmation is required before mutating ${descriptor.label}.`);
+    }
+    const value = parseNativeControlValue(descriptor, parsed.value);
+    const availability = await this.nativeControlAvailabilityForTarget(parsed.runtimeBindingId, parsed.chatId, descriptor.id);
+    if (!availability.enabled) {
+      throw httpError(409, availability.reason ?? `${descriptor.label} is not available for ${parsed.chatId}.`);
+    }
+    const result = await this.executeRuntimeBridgeActionForBinding(descriptor.runtimeActionId, {
+      chatId: parsed.chatId,
+      value
+    }, parsed.runtimeBindingId);
+    await this.recordNativeControlAudit({
+      runtimeBindingId: parsed.runtimeBindingId,
+      chatId: parsed.chatId,
+      controlId: descriptor.id,
+      bulk: false,
+      result
+    });
+    return {
+      controlId: descriptor.id,
+      chatId: parsed.chatId,
+      status: 'succeeded',
+      result
+    };
+  }
+
+  async bulkMutateNativeControl(input: unknown = {}) {
+    const parsed = nativeControlBulkMutationInputSchema.parse(input ?? {});
+    const descriptor = nativeControlById(parsed.controlId);
+    if (!descriptor) {
+      throw httpError(404, `Unknown native WhatsApp control: ${parsed.controlId}`);
+    }
+    if (!descriptor.bulkSupported) {
+      throw httpError(409, `${descriptor.label} is not marked safe for bulk mutation.`);
+    }
+    if (!descriptor.runtimeActionId) {
+      throw httpError(501, descriptor.unsupportedReason ?? `Native WhatsApp control is not implemented: ${descriptor.id}`);
+    }
+    if (descriptor.dangerous && parsed.confirm !== true) {
+      throw httpError(409, `Confirmation is required before mutating ${descriptor.label}.`);
+    }
+    const value = parseNativeControlValue(descriptor, parsed.value);
+    const dryRun = parsed.dryRun === true;
+    const continueOnError = parsed.continueOnError !== false;
+    const targetChatIds = uniqueStrings(parsed.targetChatIds);
+    const bulkId = `native-control-${Date.now()}-${randomBytes(4).toString('hex')}`;
+    await new PrismaAuditLogger(this.db).record({
+      action: dryRun ? 'whatsapp.native_control.bulk.dry_run' : 'whatsapp.native_control.bulk.started',
+      targetJson: {
+        bulkId,
+        runtimeBindingId: parsed.runtimeBindingId,
+        controlId: descriptor.id,
+        targetCount: targetChatIds.length
+      },
+      metadataJson: summarizeNativeControlValue(value)
+    });
+
+    const results = [];
+    for (const chatId of targetChatIds) {
+      try {
+        const availability = await this.nativeControlAvailabilityForTarget(parsed.runtimeBindingId, chatId, descriptor.id);
+        if (!availability.enabled) {
+          results.push({
+            chatId,
+            status: 'skipped',
+            reason: availability.reason ?? `${descriptor.label} is not available for this target.`
+          });
+          continue;
+        }
+        if (dryRun) {
+          results.push({ chatId, status: 'would_run' });
+          continue;
+        }
+        const result = await this.executeRuntimeBridgeActionForBinding(descriptor.runtimeActionId, {
+          chatId,
+          value
+        }, parsed.runtimeBindingId);
+        await this.recordNativeControlAudit({
+          runtimeBindingId: parsed.runtimeBindingId,
+          chatId,
+          controlId: descriptor.id,
+          bulk: true,
+          bulkId,
+          result
+        });
+        results.push({ chatId, status: 'succeeded', result });
+      } catch (error) {
+        results.push({ chatId, status: 'failed', reason: errorMessageText(error) });
+        if (!continueOnError) {
+          break;
+        }
+      }
+    }
+
+    return {
+      bulkId,
+      dryRun,
+      controlId: descriptor.id,
+      targetCount: targetChatIds.length,
+      results,
+      summary: summarizeNativeBulkResults(results)
+    };
   }
 
   async updateGroupEnrollment(input: unknown = {}) {
@@ -1534,6 +1676,58 @@ export class OperatorConsoleOperationsService {
     return this.groupManagerForBinding(await this.resolveGroupBinding(input));
   }
 
+  private async nativeControlAvailabilityForTarget(
+    runtimeBindingId: string,
+    chatId: string,
+    controlId: string
+  ): Promise<{ enabled: boolean; reason?: string | undefined }> {
+    const detail = await this.executeRuntimeBridgeActionForBinding('group.liveDetail', { chatId }, runtimeBindingId);
+    const detailRecord = isRecord(detail) ? detail : {};
+    const nativeControls = isRecord(detailRecord.nativeControls) ? detailRecord.nativeControls : {};
+    const controls = Array.isArray(nativeControls.controls) ? nativeControls.controls : [];
+    const state = controls
+      .filter(isRecord)
+      .find((entry) => isRecord(entry.descriptor) && entry.descriptor.id === controlId);
+    const availability = state && isRecord(state.availability) ? state.availability : undefined;
+    if (!availability) {
+      return { enabled: false, reason: 'Control is not applicable to this target.' };
+    }
+    return {
+      enabled: availability.enabled === true,
+      ...(typeof availability.reason === 'string' ? { reason: availability.reason } : {})
+    };
+  }
+
+  private async recordNativeControlAudit(input: {
+    runtimeBindingId: string;
+    chatId: string;
+    controlId: string;
+    bulk: boolean;
+    bulkId?: string | undefined;
+    result: unknown;
+  }): Promise<void> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: {
+        runtimeBindingId_chatId: {
+          runtimeBindingId: input.runtimeBindingId,
+          chatId: input.chatId
+        }
+      },
+      select: { id: true }
+    }).catch(() => null);
+    await new PrismaAuditLogger(this.db).record({
+      ...(group?.id ? { groupId: group.id } : {}),
+      action: input.bulk ? 'whatsapp.native_control.bulk.target_mutated' : 'whatsapp.native_control.mutated',
+      targetJson: {
+        runtimeBindingId: input.runtimeBindingId,
+        chatId: input.chatId,
+        controlId: input.controlId,
+        ...(input.bulkId ? { bulkId: input.bulkId } : {})
+      },
+      metadataJson: summarizeNativeControlResult(input.result)
+    });
+  }
+
   private async groupBindingOptions(): Promise<GroupBindingOption[]> {
     const bindings = await this.db.runtimeBinding.findMany({
       include: {
@@ -2229,6 +2423,36 @@ function isPathInside(root: string, candidate: string): boolean {
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && 'code' in error;
+}
+
+function summarizeNativeControlValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return { kind: 'array', count: value.length };
+  }
+  if (isRecord(value)) {
+    return { kind: 'object', keys: Object.keys(value).sort() };
+  }
+  return { kind: typeof value };
+}
+
+function summarizeNativeControlResult(result: unknown): unknown {
+  if (!isRecord(result)) {
+    return { kind: typeof result };
+  }
+  return {
+    kind: 'object',
+    keys: Object.keys(result).sort(),
+    ...(typeof result.chatId === 'string' ? { chatId: result.chatId } : {}),
+    ...(typeof result.controlId === 'string' ? { controlId: result.controlId } : {})
+  };
+}
+
+function summarizeNativeBulkResults(results: Array<{ status?: unknown }>): Record<string, number> {
+  return results.reduce<Record<string, number>>((summary, result) => {
+    const status = typeof result.status === 'string' ? result.status : 'unknown';
+    summary[status] = (summary[status] ?? 0) + 1;
+    return summary;
+  }, {});
 }
 
 function errorMessageText(error: unknown): string {
