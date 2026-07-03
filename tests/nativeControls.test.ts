@@ -25,6 +25,9 @@ describe('native WhatsApp controls', () => {
       'group.members.add',
       'group.sendMessagesPermission',
       'group.memberAddPermission',
+      'group.icon',
+      'group.inviteLink.view',
+      'community.icon',
       'community.deactivate'
     ]));
   });
@@ -85,7 +88,7 @@ describe('native WhatsApp controls', () => {
     });
 
     expect(states.controls.some((state) => state.descriptor.id === 'group.subject')).toBe(false);
-    expect(states.controls.find((state) => state.descriptor.id === 'community.icon')).toMatchObject({
+    expect(states.controls.find((state) => state.descriptor.id === 'community.owner.transfer')).toMatchObject({
       availability: {
         visible: true,
         enabled: false
@@ -127,9 +130,14 @@ describe('native WhatsApp controls', () => {
 
   it('validates native control values from catalog schemas', () => {
     const descriptor = nativeControlById('group.sendMessagesPermission');
+    const iconDescriptor = nativeControlById('group.icon');
 
     expect(parseNativeControlValue(descriptor!, 'admins_only')).toBe('admins_only');
     expect(() => parseNativeControlValue(descriptor!, 'owner_only')).toThrow();
+    expect(parseNativeControlValue(iconDescriptor!, { imagePath: '/tmp/icon.png', remove: false })).toMatchObject({
+      imagePath: '/tmp/icon.png',
+      remove: false
+    });
   });
 });
 

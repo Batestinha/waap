@@ -25,6 +25,9 @@ describe('MockTransportAdapter plugin runtime support', () => {
     await transport.setGroupAddMembersAdminsOnly('group@g.us', true);
     await transport.setGroupSubject('group@g.us', 'Subject');
     await transport.setGroupDescription('group@g.us', 'Description');
+    await transport.setGroupPicture('group@g.us', { filename: 'icon.png', mimeType: 'image/png', buffer: Buffer.from('icon') });
+    await transport.deleteGroupPicture('group@g.us');
+    await expect(transport.getGroupInviteCode('group@g.us')).resolves.toBe('mock-invite-code');
     await transport.leaveGroup('group@g.us');
     await transport.deleteChat('group@g.us');
 
@@ -39,6 +42,9 @@ describe('MockTransportAdapter plugin runtime support', () => {
       'setGroupAddMembersAdminsOnly',
       'setGroupSubject',
       'setGroupDescription',
+      'setGroupPicture',
+      'deleteGroupPicture',
+      'getGroupInviteCode',
       'leaveGroup',
       'deleteChat'
     ]);

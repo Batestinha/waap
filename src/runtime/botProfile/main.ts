@@ -1,3 +1,4 @@
+import { basename, extname } from 'node:path';
 import { z } from 'zod';
 import { Prisma, WhatsAppSessionState } from '@prisma/client';
 import { loadConfigWithDbOverrides, RuntimeConfigService } from '../../platform/config/configModel';
@@ -5,7 +6,7 @@ import { logger } from '../../platform/logging/logger';
 import { createServer, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
 import { OutboxService } from '../../platform/outbox/outboxService';
 import { WhatsappWebJsAdapter } from '../../platform/transport/whatsappAdapter';
-import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter } from '../../platform/transport/transportTypes';
+import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter, type TransportFile } from '../../platform/transport/transportTypes';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '../../adminBot/router/replyRouter';
@@ -1338,17 +1339,20 @@ function createRuntimeAdminActions(input: {
         }
         case 'native.community.name.set':
         case 'native.community.description.set':
+        case 'native.community.icon.set':
         case 'native.community.childGroup.create':
         case 'native.community.group.unlink':
         case 'native.community.deactivate':
         case 'native.message.send':
         case 'native.message.delete':
         case 'native.group.subject.set':
+        case 'native.group.icon.set':
         case 'native.group.description.set':
         case 'native.group.members.add':
         case 'native.group.members.remove':
         case 'native.group.admins.promote':
         case 'native.group.admins.demote':
+        case 'native.group.inviteLink.view':
         case 'native.group.inviteLink.reset':
         case 'native.group.infoEditPermission.set':
         case 'native.group.sendMessagesPermission.set':
@@ -1536,6 +1540,16 @@ async function executeNativeControlMutation(
     case 'native.group.description.set':
       await deps.transport.setGroupDescription(parsed.chatId, stringValue(value));
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.community.icon.set':
+    case 'native.group.icon.set': {
+      const input = objectValue(value);
+      if (input.remove === true) {
+        await deps.transport.deleteGroupPicture(parsed.chatId);
+        return { chatId: parsed.chatId, controlId: descriptor.id, removed: true };
+      }
+      await deps.transport.setGroupPicture(parsed.chatId, transportImageFile(stringValue(input.imagePath)));
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    }
     case 'native.community.childGroup.create': {
       const input = objectValue(value);
       const title = stringValue(input.title);
@@ -1606,6 +1620,15 @@ async function executeNativeControlMutation(
       const inviteCode = await deps.transport.revokeGroupInvite(parsed.chatId);
       return { chatId: parsed.chatId, controlId: descriptor.id, inviteCode };
     }
+    case 'native.group.inviteLink.view': {
+      const inviteCode = await deps.transport.getGroupInviteCode(parsed.chatId);
+      return {
+        chatId: parsed.chatId,
+        controlId: descriptor.id,
+        inviteCode,
+        inviteUrl: inviteCode ? `https://chat.whatsapp.com/${inviteCode}` : null
+      };
+    }
     case 'native.group.infoEditPermission.set':
       await deps.transport.setGroupInfoAdminsOnly(parsed.chatId, stringValue(value) === 'admins_only');
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
@@ -1628,6 +1651,32 @@ function objectValue(value: unknown): Record<string, unknown> {
 
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
+}
+
+function transportImageFile(imagePath: string): TransportFile {
+  const trimmed = imagePath.trim();
+  if (!trimmed) {
+    throw httpError(400, 'imagePath is required unless remove is true.');
+  }
+  return {
+    path: trimmed,
+    filename: basename(trimmed),
+    mimeType: imageMimeTypeFromPath(trimmed)
+  };
+}
+
+function imageMimeTypeFromPath(imagePath: string): string {
+  switch (extname(imagePath).toLowerCase()) {
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.png':
+      return 'image/png';
+    case '.webp':
+      return 'image/webp';
+    default:
+      return 'application/octet-stream';
+  }
 }
 
 function stringArrayValue(value: unknown): string[] {

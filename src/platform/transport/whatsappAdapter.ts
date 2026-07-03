@@ -435,15 +435,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult> {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const wwebjs = require('whatsapp-web.js') as {
-      MessageMedia: new (mimeType: string, data: string, filename?: string) => unknown;
-    };
-    const buffer = file.buffer ?? (file.path ? await readFile(file.path) : undefined);
-    if (!buffer) {
-      throw new Error('sendDocument requires either an in-memory buffer or a file path.');
-    }
-    const media = new wwebjs.MessageMedia(file.mimeType, buffer.toString('base64'), file.filename);
+    const media = await this.messageMediaFromTransportFile(file, 'sendDocument');
     const sent = await this.requireClient().sendMessage(chatId, media, {
       sendMediaAsDocument: true,
       quotedMessageId: options?.quotedMessageId
@@ -935,6 +927,31 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await this.callGroupChatMethod(chatId, 'setDescription', [description]);
   }
 
+  async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
+    const success = await this.callGroupChatMethod(chatId, 'setPicture', [
+      await this.messageMediaFromTransportFile(file, 'setGroupPicture')
+    ]);
+    if (success !== true) {
+      throw new Error('WhatsApp rejected the group/community picture update.');
+    }
+  }
+
+  async deleteGroupPicture(chatId: string): Promise<void> {
+    const success = await this.callGroupChatMethod(chatId, 'deletePicture', []);
+    if (success !== true) {
+      throw new Error('WhatsApp rejected the group/community picture removal.');
+    }
+  }
+
+  async getGroupInviteCode(chatId: string): Promise<string | null> {
+    const chat = await this.requireClient().getChatById(chatId);
+    if (!chat.getInviteCode) {
+      return null;
+    }
+    const inviteCode = await chat.getInviteCode();
+    return typeof inviteCode === 'string' && inviteCode.trim() ? inviteCode : null;
+  }
+
   async revokeGroupInvite(chatId: string): Promise<string | null> {
     const chat = await this.requireClient().getChatById(chatId);
     if (!chat.revokeInvite) {
@@ -1039,6 +1056,18 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error(`Transport method not supported by current whatsapp-web.js GroupChat: ${method}`);
     }
     return fn.apply(chat, args);
+  }
+
+  private async messageMediaFromTransportFile(file: TransportFile, operation: string): Promise<unknown> {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const wwebjs = require('whatsapp-web.js') as {
+      MessageMedia: new (mimeType: string, data: string, filename?: string) => unknown;
+    };
+    const buffer = file.buffer ?? (file.path ? await readFile(file.path) : undefined);
+    if (!buffer) {
+      throw new Error(`${operation} requires either an in-memory buffer or a file path.`);
+    }
+    return new wwebjs.MessageMedia(file.mimeType, buffer.toString('base64'), file.filename);
   }
 
   private async runEventHandler(event: string, handler: () => Promise<void>): Promise<void> {

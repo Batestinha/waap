@@ -92,6 +92,14 @@ const WID_TAGS_UI: ControlUiHint = {
   widget: 'tags',
   label: 'WhatsApp IDs'
 };
+const ICON_SCHEMA: ControlSchemaMetadata = {
+  type: 'object',
+  properties: {
+    imagePath: { type: 'string' },
+    remove: { type: 'boolean' }
+  }
+};
+const ICON_UI: ControlUiHint = { widget: 'builder' };
 
 const CONTROL_INPUTS: NativeControlInput[] = [
   control('community.name', 'Community identity', 'Community name', 'Set or edit the community name.', 'Community Identity', 10, ['community'], 'community_admin', 'text', STRING_SCHEMA, TEXTAREA_UI, {
@@ -102,9 +110,9 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     runtimeActionId: 'native.community.description.set',
     currentValuePaths: ['raw.description', 'raw.desc']
   }),
-  control('community.icon', 'Community identity', 'Community icon/photo', 'Set or remove the community icon/photo.', 'Community Identity', 30, ['community'], 'community_admin', 'image', STRING_SCHEMA, { widget: 'path', label: 'Image path' }, {
-    implementation: 'experimental',
-    unsupportedReason: 'No stable whatsapp-web.js method is available; private WhatsApp Web probing is required.'
+  control('community.icon', 'Community identity', 'Community icon/photo', 'Set or remove the community icon/photo.', 'Community Identity', 30, ['community'], 'community_admin', 'image', ICON_SCHEMA, ICON_UI, {
+    runtimeActionId: 'native.community.icon.set',
+    requiredCapabilities: ['canChangeInfo']
   }),
   control('community.childGroups.create', 'Community structure', 'Create child group', 'Create a new group inside this community.', 'Community Structure', 40, ['community'], 'community_admin', 'members', {
     type: 'object',
@@ -240,9 +248,9 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     runtimeActionId: 'native.group.subject.set',
     currentValuePaths: ['displayName']
   }),
-  control('group.icon', 'Group identity', 'Group icon/photo', 'Set or remove the group icon/photo.', 'Group Identity', 310, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'image', STRING_SCHEMA, { widget: 'path', label: 'Image path' }, {
-    implementation: 'experimental',
-    unsupportedReason: 'No implemented transport method for group icon/photo mutation.'
+  control('group.icon', 'Group identity', 'Group icon/photo', 'Set or remove the group icon/photo.', 'Group Identity', 310, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'image', ICON_SCHEMA, ICON_UI, {
+    runtimeActionId: 'native.group.icon.set',
+    requiredCapabilities: ['canChangeInfo']
   }),
   control('group.description', 'Group identity', 'Group description', 'Set or edit the group description.', 'Group Identity', 320, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'long_text', STRING_SCHEMA, TEXTAREA_UI, {
     runtimeActionId: 'native.group.description.set',
@@ -258,9 +266,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     dangerous: true
   }),
   control('group.inviteLink.view', 'Invites', 'Invite link / QR code', 'Read or share the group invite link.', 'Invites', 350, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
-    implementation: 'experimental',
     requiredCapabilities: ['canManageInvite'],
-    unsupportedReason: 'Reading invite links and QR payloads is not implemented yet.'
+    runtimeActionId: 'native.group.inviteLink.view'
   }),
   control('group.inviteLink.reset', 'Invites', 'Reset/deactivate invite link', 'Invalidate the previous invite link and create a new one.', 'Invites', 360, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.group.inviteLink.reset',

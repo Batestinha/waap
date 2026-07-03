@@ -274,6 +274,9 @@ export interface TransportAdapter {
   setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
   setGroupSubject(chatId: string, subject: string): Promise<void>;
   setGroupDescription(chatId: string, description: string): Promise<void>;
+  setGroupPicture(chatId: string, file: TransportFile): Promise<void>;
+  deleteGroupPicture(chatId: string): Promise<void>;
+  getGroupInviteCode(chatId: string): Promise<string | null>;
   revokeGroupInvite(chatId: string): Promise<string | null>;
   unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
@@ -501,6 +504,19 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async setGroupDescription(chatId: string, description: string): Promise<void> {
     this.sent.push({ chatId, kind: 'setGroupDescription', payload: { description } });
+  }
+
+  async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupPicture', payload: { filename: file.filename, mimeType: file.mimeType } });
+  }
+
+  async deleteGroupPicture(chatId: string): Promise<void> {
+    this.sent.push({ chatId, kind: 'deleteGroupPicture', payload: {} });
+  }
+
+  async getGroupInviteCode(chatId: string): Promise<string | null> {
+    this.sent.push({ chatId, kind: 'getGroupInviteCode', payload: {} });
+    return 'mock-invite-code';
   }
 
   async revokeGroupInvite(chatId: string): Promise<string | null> {

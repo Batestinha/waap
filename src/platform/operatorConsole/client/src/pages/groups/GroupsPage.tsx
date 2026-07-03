@@ -159,13 +159,15 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
     setSelected(null);
   }, [runtimeBindingId]);
 
-  const run = async (work: () => Promise<unknown>, success: string) => {
+  const run = async (work: () => Promise<unknown>, success: string): Promise<unknown | undefined> => {
     try {
-      await work();
+      const result = await work();
       message.success(success);
       tree.reload();
+      return result;
     } catch (error) {
       message.error(errorMessage(error));
+      return undefined;
     }
   };
 
@@ -521,7 +523,7 @@ function NativeControlsPanel(props: {
   excludeSections?: string[] | undefined;
   defaults?: Record<string, unknown> | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
-  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const included = new Set(props.sections ?? []);
   const excluded = new Set(props.excludeSections ?? []);
@@ -573,12 +575,14 @@ function NativeControlField(props: {
   control: NativeControlState;
   defaultValue?: unknown;
   modal: ReturnType<typeof App.useApp>['modal'];
-  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const { descriptor, availability } = props.control;
   const [draft, setDraft] = useState<unknown>(() => nativeControlDraft(props.control, props.defaultValue));
+  const [lastResult, setLastResult] = useState<unknown>(undefined);
   useEffect(() => {
     setDraft(nativeControlDraft(props.control, props.defaultValue));
+    setLastResult(undefined);
   }, [props.control, props.defaultValue]);
   const disabled = !availability.enabled;
   const actionLike = descriptor.mutationKind === 'action' ||
@@ -599,17 +603,21 @@ function NativeControlField(props: {
         confirm: descriptor.dangerous
       }
     });
+    const runAndRemember = async () => {
+      const result = await props.run(work, `${descriptor.label} applied.`);
+      setLastResult(result);
+    };
     if (descriptor.dangerous) {
       props.modal.confirm({
         title: `Apply ${descriptor.label}?`,
         content: descriptor.description,
         okText: 'Apply',
         okButtonProps: { danger: true },
-        onOk: () => props.run(work, `${descriptor.label} applied.`)
+        onOk: runAndRemember
       });
       return;
     }
-    await props.run(work, `${descriptor.label} applied.`);
+    await runAndRemember();
   };
 
   return (
@@ -629,7 +637,11 @@ function NativeControlField(props: {
             draft={draft}
             disabled={disabled}
             onChange={setDraft}
-            onCommit={(value) => void commit(value)}
+            onCommit={(value) => {
+              if (descriptor.mutationKind !== 'image') {
+                void commit(value);
+              }
+            }}
           />
         ) : null}
         <Button
@@ -640,6 +652,7 @@ function NativeControlField(props: {
         >
           {actionLike ? 'Run' : 'Apply'}
         </Button>
+        {lastResult !== undefined ? <ResourceView value={lastResult as JsonRecord} /> : null}
       </Space>
     </Card>
   );
@@ -710,14 +723,16 @@ function GroupDetailWorkspace(props: {
     if (group) void loadLive();
   }, [group?.chatId, props.runtimeBindingId]);
 
-  const run = async (work: () => Promise<unknown>, success: string) => {
+  const run = async (work: () => Promise<unknown>, success: string): Promise<unknown | undefined> => {
     try {
-      await work();
+      const result = await work();
       message.success(success);
       props.onChanged();
       await loadLive();
+      return result;
     } catch (error) {
       message.error(errorMessage(error));
+      return undefined;
     }
   };
 
@@ -806,7 +821,7 @@ function OverviewTab(props: {
 function ManagementTab(props: {
   group: GroupSummary;
   runtimeBindingId?: string | undefined;
-  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const target = groupManagementBody(props.runtimeBindingId);
   const patchEnrollment = (action: 'enroll' | 'unenroll' | 'ignore' | 'unignore' | 'restore' | 'markLeft', success: string) =>
@@ -882,7 +897,7 @@ function MembersTab(props: {
   live: LiveDetail | null;
   loading: boolean;
   modal: ReturnType<typeof App.useApp>['modal'];
-  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const participants = props.live?.participants ?? [];
   return (
@@ -919,7 +934,7 @@ function SettingsTab(props: {
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
   modal: ReturnType<typeof App.useApp>['modal'];
-  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   return (
     <Space direction="vertical" size="middle" className="full-width">
@@ -944,7 +959,7 @@ function CommunityLinksTab(props: {
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
   modal: ReturnType<typeof App.useApp>['modal'];
-  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const parent = props.group.communityMetadata?.linkedParentChatId;
   return (
@@ -974,7 +989,7 @@ function ScopesTab(props: {
   group: GroupSummary;
   scopes: ScopeOption[];
   runtimeBindingId?: string | undefined;
-  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const [form] = Form.useForm<{ scopeId: string }>();
   const attached = props.group.scopes ?? [];
@@ -1038,7 +1053,7 @@ function DangerTab(props: {
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
   modal: ReturnType<typeof App.useApp>['modal'];
-  run: (work: () => Promise<unknown>, success: string) => Promise<void>;
+  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const confirm = (title: string, content: string, work: () => Promise<unknown>, success: string) => {
     props.modal.confirm({
