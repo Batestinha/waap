@@ -1,0 +1,849 @@
+import type {
+  PollCharacterLimits,
+  TransportPrivateProbeHealthReport,
+  TransportPrivateProbeRisk,
+  TransportPrivateProbeStatus,
+  TransportPrivateProbeStatusKind
+} from '../transportTypes';
+
+export type PrivateProbeId =
+  | 'session.webVersion.read'
+  | 'session.pairingCode.request'
+  | 'poll.limits.detect'
+  | 'metadata.chatModel.read'
+  | 'metadata.groupCollection.read'
+  | 'community.linkedGroups.list'
+  | 'community.create'
+  | 'community.group.unlink'
+  | 'group.invite.reset'
+  | 'group.property.set';
+
+export interface PrivateProbeDescriptor {
+  id: PrivateProbeId;
+  risk: TransportPrivateProbeRisk;
+  modules: string[];
+  fallback: string;
+}
+
+export interface PrivateProbePage {
+  evaluate<T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T>;
+}
+
+export interface PrivateProbeState {
+  lastError?: string | undefined;
+  lastVerificationAt?: string | undefined;
+}
+
+export type PrivateProbeStateMap = ReadonlyMap<string, PrivateProbeState>;
+
+export interface PrivateProbeCommunityLinkedGroup {
+  chatId: string;
+  displayName?: string | undefined;
+  participantCount?: number | undefined;
+}
+
+export interface PrivateProbeCreatedCommunity {
+  chatId: string;
+  title?: string | undefined;
+  description?: string | undefined;
+  announcementGroupChatId?: string | undefined;
+}
+
+export interface SerializedPrivateProbeError {
+  name?: string | undefined;
+  message?: string | undefined;
+  string?: string | undefined;
+  typeName?: string | undefined;
+  typeText?: string | undefined;
+  typeCode?: number | string | undefined;
+}
+
+type PrivateProbePageResult<T> = {
+  ok: true;
+  value: T;
+} | {
+  ok: false;
+  error: SerializedPrivateProbeError;
+};
+
+type PrivateProbePageRequest = {
+  probeId: PrivateProbeId;
+  mode: 'detect' | 'execute';
+  input?: unknown;
+};
+
+type PrivateProbeDetection = {
+  status: TransportPrivateProbeStatusKind;
+  detail?: string | undefined;
+};
+
+export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
+  {
+    id: 'session.webVersion.read',
+    risk: 'read-only',
+    modules: ['Debug.VERSION', 'Debug.VERSION_STR'],
+    fallback: 'Unsupported when WhatsApp Web does not expose a build/version global.'
+  },
+  {
+    id: 'session.pairingCode.request',
+    risk: 'mutation',
+    modules: ['AuthStore.PairingCodeLinkUtils', 'WAWebAltDeviceLinkingApi'],
+    fallback: 'whatsapp-web.js Client.requestPairingCode when available.'
+  },
+  {
+    id: 'poll.limits.detect',
+    risk: 'read-only',
+    modules: ['Store', 'WWebJS'],
+    fallback: 'Static platform defaults and server-side validation.'
+  },
+  {
+    id: 'metadata.chatModel.read',
+    risk: 'read-only',
+    modules: ['WAWebCollections', 'WAWebWidFactory', 'WAWebFindChatAction', 'WWebJS.getChatModel'],
+    fallback: 'chat.groupMetadata from the public whatsapp-web.js chat object.'
+  },
+  {
+    id: 'metadata.groupCollection.read',
+    risk: 'read-only',
+    modules: ['WAWebCollections', 'WAWebWidFactory'],
+    fallback: 'chat.groupMetadata and WWebJS chat model metadata readers.'
+  },
+  {
+    id: 'community.linkedGroups.list',
+    risk: 'read-only',
+    modules: ['WAWap', 'WADeprecatedSendIq'],
+    fallback: 'Unsupported when WhatsApp Web community IQ modules are unavailable.'
+  },
+  {
+    id: 'community.create',
+    risk: 'mutation',
+    modules: ['WAWebCommunityCreateJob', 'WAWebCommunityCreateUtils', 'WAWebCommunityCreateStore'],
+    fallback: 'Unsupported when WhatsApp Web community creation modules are unavailable.'
+  },
+  {
+    id: 'community.group.unlink',
+    risk: 'dangerous-mutation',
+    modules: ['WAWap', 'WADeprecatedSendIq'],
+    fallback: 'Unsupported; fail closed for destructive community unlink operations.'
+  },
+  {
+    id: 'group.invite.reset',
+    risk: 'dangerous-mutation',
+    modules: ['WAWebWidFactory', 'WAWebGroupInviteJob'],
+    fallback: 'Unsupported; fail closed for destructive invite-link reset operations.'
+  },
+  {
+    id: 'group.property.set',
+    risk: 'mutation',
+    modules: ['WWebJS.getChat', 'WAWebSetPropertyGroupAction'],
+    fallback: 'Use public whatsapp-web.js group setters when they exist; otherwise unsupported.'
+  }
+];
+
+export async function detectPrivateProbe(
+  page: PrivateProbePage,
+  probeId: PrivateProbeId
+): Promise<PrivateProbeDetection> {
+  const result = await page.evaluate(runPrivateProbeInPage, {
+    probeId,
+    mode: 'detect'
+  }) as PrivateProbePageResult<PrivateProbeDetection>;
+  if (!result.ok) {
+    throw new Error(formatSerializedPrivateProbeError(result.error));
+  }
+  return result.value;
+}
+
+export async function executePrivateProbe<T>(
+  page: PrivateProbePage,
+  probeId: PrivateProbeId,
+  input?: unknown
+): Promise<T> {
+  const result = await page.evaluate(runPrivateProbeInPage, {
+    probeId,
+    mode: 'execute',
+    input
+  }) as PrivateProbePageResult<T>;
+  if (!result.ok) {
+    throw new Error(formatSerializedPrivateProbeError(result.error));
+  }
+  return result.value;
+}
+
+export async function getPrivateProbeHealthReport(input: {
+  page?: PrivateProbePage | undefined;
+  sessionReadyState: string;
+  whatsappWebJsVersion?: string | undefined;
+  probeState?: PrivateProbeStateMap | undefined;
+}): Promise<TransportPrivateProbeHealthReport> {
+  const generatedAt = new Date().toISOString();
+  let whatsappWebBuild: string | undefined;
+  const probes: TransportPrivateProbeStatus[] = [];
+
+  if (input.page?.evaluate) {
+    try {
+      const detectedBuild = await executePrivateProbe<string | null>(input.page, 'session.webVersion.read');
+      if (detectedBuild) {
+        whatsappWebBuild = detectedBuild;
+      }
+    } catch {
+      // The per-probe status below carries the failure detail.
+    }
+  }
+
+  for (const descriptor of PRIVATE_PROBES) {
+    const persisted = input.probeState?.get(descriptor.id);
+    if (!input.page?.evaluate) {
+      probes.push(statusForDescriptor(descriptor, 'unsupported', generatedAt, 'WhatsApp page runtime is unavailable.', persisted));
+      continue;
+    }
+    try {
+      const detected = await detectPrivateProbe(input.page, descriptor.id);
+      probes.push(statusForDescriptor(descriptor, detected.status, generatedAt, detected.detail, persisted));
+    } catch (error) {
+      probes.push(statusForDescriptor(descriptor, 'failed', generatedAt, errorMessage(error), persisted));
+    }
+  }
+
+  return {
+    generatedAt,
+    sessionReadyState: input.sessionReadyState,
+    ...(input.whatsappWebJsVersion ? { whatsappWebJsVersion: input.whatsappWebJsVersion } : {}),
+    ...(whatsappWebBuild ? { whatsappWebBuild } : {}),
+    probes
+  };
+}
+
+export function privateProbeDescriptor(probeId: string): PrivateProbeDescriptor | undefined {
+  return PRIVATE_PROBES.find((probe) => probe.id === probeId);
+}
+
+export function installedWhatsappWebJsVersion(): string | undefined {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const pkg = require('whatsapp-web.js/package.json') as { version?: string | undefined };
+    return typeof pkg.version === 'string' ? pkg.version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function formatSerializedPrivateProbeError(
+  error: SerializedPrivateProbeError,
+  rejectedMessage = 'WhatsApp rejected private probe request'
+): string {
+  if (error.typeText || error.typeCode) {
+    const type = error.typeText && error.typeCode
+      ? `${error.typeText} (${String(error.typeCode)})`
+      : String(error.typeText ?? error.typeCode);
+    const waitHint = String(error.typeCode) === '429' ? ' Wait before trying again.' : '';
+    return rejectedMessage + ': ' + type + '.' + waitHint;
+  }
+  const message = [error.name, error.message].filter(Boolean).join(': ');
+  if (message) {
+    return message;
+  }
+  return error.string || 'Unknown WhatsApp private probe error.';
+}
+
+function statusForDescriptor(
+  descriptor: PrivateProbeDescriptor,
+  status: TransportPrivateProbeStatusKind,
+  checkedAt: string,
+  detail: string | undefined,
+  persisted: PrivateProbeState | undefined
+): TransportPrivateProbeStatus {
+  return {
+    id: descriptor.id,
+    risk: descriptor.risk,
+    modules: descriptor.modules,
+    fallback: descriptor.fallback,
+    status,
+    lastCheckedAt: checkedAt,
+    ...(detail ? { detail } : {}),
+    ...(persisted?.lastError ? { lastError: persisted.lastError } : {}),
+    ...(persisted?.lastVerificationAt ? { lastVerificationAt: persisted.lastVerificationAt } : {})
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function runPrivateProbeInPage(
+  request: PrivateProbePageRequest
+): Promise<PrivateProbePageResult<unknown>> {
+  const serializeError = (error: any): SerializedPrivateProbeError => ({
+    name: typeof error?.name === 'string' ? error.name : undefined,
+    message: typeof error?.message === 'string' ? error.message : undefined,
+    string: String(error),
+    typeName: typeof error?.type?.name === 'string' ? error.type.name : undefined,
+    typeText: typeof error?.type?.value?.text === 'string' ? error.type.value.text : undefined,
+    typeCode: typeof error?.type?.value?.code === 'number' || typeof error?.type?.value?.code === 'string'
+      ? error.type.value.code
+      : undefined
+  });
+
+  try {
+    if (request.mode === 'detect') {
+      return { ok: true, value: detectProbe(request.probeId) };
+    }
+    return { ok: true, value: await executeProbe(request.probeId, request.input) };
+  } catch (error) {
+    return { ok: false, error: serializeError(error) };
+  }
+
+  function detectProbe(probeId: PrivateProbeId): PrivateProbeDetection {
+    switch (probeId) {
+      case 'session.webVersion.read': {
+        const version = readWhatsAppWebBuild();
+        return version
+          ? { status: 'available', detail: `Detected WhatsApp Web build ${version}.` }
+          : { status: 'degraded', detail: 'WhatsApp Web build/version global is unavailable.' };
+      }
+      case 'session.pairingCode.request':
+        return resolvePairingCodeApi()
+          ? { status: 'available' }
+          : { status: 'unsupported', detail: 'Pairing code API is unavailable.' };
+      case 'poll.limits.detect':
+        return ((globalThis as Record<string, any>).Store || (globalThis as Record<string, any>).WWebJS)
+          ? { status: 'available' }
+          : { status: 'degraded', detail: 'Poll limit roots are unavailable; static validation will be used.' };
+      case 'metadata.chatModel.read': {
+        const runtime = globalThis as Record<string, any>;
+        const requireModule = runtime.require;
+        if (typeof requireModule !== 'function') {
+          return { status: 'unsupported', detail: 'WhatsApp runtime module loader is unavailable.' };
+        }
+        if (typeof runtime.WWebJS?.getChatModel !== 'function') {
+          return { status: 'degraded', detail: 'WWebJS.getChatModel is unavailable.' };
+        }
+        return requireAnyModules([
+          ['WAWebCollections'],
+          ['WAWebWidFactory']
+        ]);
+      }
+      case 'metadata.groupCollection.read':
+        return requireAnyModules([
+          ['WAWebCollections'],
+          ['WAWebWidFactory']
+        ]);
+      case 'community.linkedGroups.list':
+      case 'community.group.unlink':
+        return requireMethods([
+          ['WAWap', ['wap']],
+          ['WADeprecatedSendIq', ['deprecatedCastStanza']]
+        ]);
+      case 'community.create':
+        return requireAnyModuleMethod([
+          ['WAWebCommunityCreateJob', ['createCommunity', 'create']],
+          ['WAWebCommunityCreateUtils', ['createCommunity', 'create']],
+          ['WAWebCommunityCreateStore', ['createCommunity', 'create']]
+        ]);
+      case 'group.invite.reset':
+        return requireMethods([
+          ['WAWebWidFactory', ['createWid']],
+          ['WAWebGroupInviteJob', ['resetGroupInviteCode']]
+        ]);
+      case 'group.property.set': {
+        const runtime = globalThis as Record<string, any>;
+        if (typeof runtime.WWebJS?.getChat !== 'function') {
+          return { status: 'degraded', detail: 'WWebJS.getChat is unavailable.' };
+        }
+        return requireMethods([
+          ['WAWebSetPropertyGroupAction', ['setGroupProperty']]
+        ]);
+      }
+      default:
+        return { status: 'unsupported', detail: `Unknown private probe: ${String(probeId)}` };
+    }
+  }
+
+  async function executeProbe(probeId: PrivateProbeId, input: unknown): Promise<unknown> {
+    switch (probeId) {
+      case 'session.webVersion.read':
+        return readWhatsAppWebBuild();
+      case 'session.pairingCode.request':
+        return requestPairingCode(input);
+      case 'poll.limits.detect':
+        return detectPollLimits();
+      case 'metadata.chatModel.read':
+        return readGroupMetadataFromChatModel(input);
+      case 'metadata.groupCollection.read':
+        return readGroupMetadataFromCollection(input);
+      case 'community.linkedGroups.list':
+        return listCommunityLinkedGroups(input);
+      case 'community.create':
+        return createCommunity(input);
+      case 'community.group.unlink':
+        await unlinkCommunityGroup(input);
+        return null;
+      case 'group.invite.reset':
+        return resetGroupInvite(input);
+      case 'group.property.set':
+        return setGroupProperty(input);
+      default:
+        throw new Error(`Unknown private probe: ${String(probeId)}`);
+    }
+  }
+
+  function getRequire(): ((moduleName: string) => any) | undefined {
+    const requireModule = (globalThis as Record<string, any>).require;
+    return typeof requireModule === 'function' ? requireModule : undefined;
+  }
+
+  function requireOptional(moduleName: string): any {
+    const requireModule = getRequire();
+    if (!requireModule) {
+      return undefined;
+    }
+    try {
+      return requireModule(moduleName);
+    } catch {
+      return undefined;
+    }
+  }
+
+  function requireAnyModules(groups: string[][]): PrivateProbeDetection {
+    const requireModule = getRequire();
+    if (!requireModule) {
+      return { status: 'unsupported', detail: 'WhatsApp runtime module loader is unavailable.' };
+    }
+    for (const moduleNames of groups) {
+      if (!moduleNames.some((moduleName) => Boolean(requireOptional(moduleName)))) {
+        return { status: 'unsupported', detail: `Missing module: ${moduleNames.join(' or ')}.` };
+      }
+    }
+    return { status: 'available' };
+  }
+
+  function requireMethods(specs: Array<[string, string[]]>): PrivateProbeDetection {
+    const requireModule = getRequire();
+    if (!requireModule) {
+      return { status: 'unsupported', detail: 'WhatsApp runtime module loader is unavailable.' };
+    }
+    for (const [moduleName, methodNames] of specs) {
+      const moduleValue = requireOptional(moduleName);
+      if (!moduleValue) {
+        return { status: 'unsupported', detail: `Missing module: ${moduleName}.` };
+      }
+      for (const methodName of methodNames) {
+        if (typeof moduleValue?.[methodName] !== 'function') {
+          return { status: 'unsupported', detail: `Missing method: ${moduleName}.${methodName}.` };
+        }
+      }
+    }
+    return { status: 'available' };
+  }
+
+  function requireAnyModuleMethod(specs: Array<[string, string[]]>): PrivateProbeDetection {
+    const requireModule = getRequire();
+    if (!requireModule) {
+      return { status: 'unsupported', detail: 'WhatsApp runtime module loader is unavailable.' };
+    }
+    const missing: string[] = [];
+    for (const [moduleName, methodNames] of specs) {
+      const moduleValue = requireOptional(moduleName);
+      if (!moduleValue) {
+        missing.push(moduleName);
+        continue;
+      }
+      if (methodNames.some((methodName) => typeof moduleValue?.[methodName] === 'function')) {
+        return { status: 'available', detail: `Using ${moduleName}.` };
+      }
+      missing.push(`${moduleName}.${methodNames.join('|')}`);
+    }
+    return { status: 'unsupported', detail: `No compatible module/method found: ${missing.join(', ')}.` };
+  }
+
+  function readWhatsAppWebBuild(): string | null {
+    const runtime = globalThis as Record<string, any>;
+    const candidates = [
+      runtime.Debug?.VERSION,
+      runtime.Debug?.VERSION_STR,
+      runtime.Store?.Conn?.waVersion,
+      runtime.Store?.Conn?.webVersion,
+      runtime.WWebJS?.version
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim();
+      }
+      if (Array.isArray(candidate) && candidate.length > 0) {
+        return candidate.join('.');
+      }
+    }
+    return null;
+  }
+
+  async function requestPairingCode(input: unknown): Promise<{ code: string }> {
+    const record = isRecord(input) ? input : {};
+    const phoneNumber = String(record.phoneNumber ?? '');
+    const showNotification = record.showNotification === true;
+    const runtime = globalThis as Record<string, any>;
+    let pairing = resolvePairingCodeApi();
+    const startedAt = Date.now();
+    while (!pairing && Date.now() - startedAt < 15000) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      pairing = resolvePairingCodeApi();
+    }
+    if (!pairing) {
+      throw new Error('WhatsApp pairing API is not available.');
+    }
+
+    if (runtime.codeInterval) {
+      clearInterval(runtime.codeInterval);
+      runtime.codeInterval = undefined;
+    }
+    pairing.setPairingType('ALT_DEVICE_LINKING');
+    await pairing.initializeAltDeviceLinking();
+    const code = await pairing.startAltLinkingFlow(phoneNumber, showNotification);
+    return { code: String(code) };
+  }
+
+  function resolvePairingCodeApi(): any {
+    const runtime = globalThis as Record<string, any>;
+    const authStore = runtime.AuthStore as Record<string, any> | undefined;
+    return authStore?.PairingCodeLinkUtils ?? requireOptional('WAWebAltDeviceLinkingApi');
+  }
+
+  function detectPollLimits(): PollCharacterLimits {
+    const roots = [
+      (globalThis as Record<string, any>).Store,
+      (globalThis as Record<string, any>).WWebJS
+    ].filter(Boolean);
+    const titleNumbers: number[] = [];
+    const optionNumbers: number[] = [];
+    const visited = new Set<unknown>();
+
+    const visit = (value: unknown, path: string, depth: number): void => {
+      if (!value || depth > 5 || visited.has(value)) {
+        return;
+      }
+      if (typeof value !== 'object' && typeof value !== 'function') {
+        return;
+      }
+      visited.add(value);
+
+      for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+        const keyPath = `${path}.${key}`;
+        const normalized = keyPath.toLowerCase();
+        if (
+          typeof child === 'number' &&
+          Number.isSafeInteger(child) &&
+          child > 0 &&
+          child < 10_000 &&
+          normalized.includes('poll') &&
+          /(max|limit|length|chars?|characters?)/.test(normalized)
+        ) {
+          if (/(title|name|question)/.test(normalized)) {
+            titleNumbers.push(child);
+          }
+          if (/(option|choice|answer)/.test(normalized)) {
+            optionNumbers.push(child);
+          }
+        }
+        if (
+          child &&
+          (typeof child === 'object' || typeof child === 'function') &&
+          (normalized.includes('poll') || path.toLowerCase().includes('poll'))
+        ) {
+          visit(child, keyPath, depth + 1);
+        }
+      }
+    };
+
+    for (const root of roots) {
+      visit(root, 'root', 0);
+    }
+
+    const pickSmallest = (values: number[]): number | undefined =>
+      values.length > 0 ? Math.min(...values) : undefined;
+
+    return {
+      ...(pickSmallest(titleNumbers) ? { titleMaxCharacters: pickSmallest(titleNumbers) } : {}),
+      ...(pickSmallest(optionNumbers) ? { optionMaxCharacters: pickSmallest(optionNumbers) } : {})
+    };
+  }
+
+  async function readGroupMetadataFromChatModel(input: unknown): Promise<unknown | null> {
+    const targetChatId = String(isRecord(input) ? input.chatId ?? '' : '');
+    const runtime = globalThis as Record<string, any>;
+    const requireModule = getRequire();
+    const wwebjs = runtime.WWebJS;
+    if (!requireModule || typeof wwebjs?.getChatModel !== 'function') {
+      return null;
+    }
+
+    const collections = requireModule('WAWebCollections');
+    const widFactory = requireModule('WAWebWidFactory');
+    const chatWid = typeof widFactory?.createWid === 'function'
+      ? widFactory.createWid(targetChatId)
+      : targetChatId;
+    let chat = collections?.Chat?.get?.(chatWid) ?? collections?.Chat?.get?.(targetChatId);
+    if (!chat) {
+      const findResult = await requireModule('WAWebFindChatAction')?.findOrCreateLatestChat?.(chatWid);
+      chat = findResult?.chat;
+    }
+    return chat ? wwebjs.getChatModel(chat) : null;
+  }
+
+  async function readGroupMetadataFromCollection(input: unknown): Promise<unknown | null> {
+    const targetChatId = String(isRecord(input) ? input.chatId ?? '' : '');
+    const requireModule = getRequire();
+    if (!requireModule) {
+      return null;
+    }
+
+    const collections = requireModule('WAWebCollections');
+    const widFactory = requireModule('WAWebWidFactory');
+    const chatWid = typeof widFactory?.createWid === 'function'
+      ? widFactory.createWid(targetChatId)
+      : targetChatId;
+    const collection = collections?.GroupMetadata ?? collections?.WAWebGroupMetadataCollection;
+    if (!collection) {
+      return null;
+    }
+
+    if (typeof collection.update === 'function') {
+      await collection.update(chatWid);
+    }
+
+    const model = collection.get?.(chatWid) ?? collection.get?.(targetChatId);
+    if (!model) {
+      return null;
+    }
+
+    return typeof model.serialize === 'function' ? model.serialize() : model;
+  }
+
+  async function listCommunityLinkedGroups(input: unknown): Promise<PrivateProbeCommunityLinkedGroup[]> {
+    const communityJid = String(isRecord(input) ? input.communityJid ?? '' : '');
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const wap = requireModule('WAWap');
+    const sendIq = requireModule('WADeprecatedSendIq');
+    if (typeof wap?.wap !== 'function' || typeof sendIq?.deprecatedCastStanza !== 'function') {
+      throw new Error('WhatsApp community query modules are unavailable.');
+    }
+    const stanza = wap.wap('iq', {
+      id: typeof wap.generateId === 'function' ? wap.generateId() : 'community-' + Date.now(),
+      to: communityJid,
+      type: 'get',
+      xmlns: 'w:g2'
+    }, [wap.wap('sub_groups', {})]);
+    const response = await sendIq.deprecatedCastStanza(stanza);
+    return parseCommunityLinkedGroups(response);
+  }
+
+  async function createCommunity(input: unknown): Promise<PrivateProbeCreatedCommunity> {
+    const record = isRecord(input) ? input : {};
+    const communityTitle = String(record.title ?? '');
+    const communityOptions = isRecord(record.options) ? record.options : {};
+    const description = typeof communityOptions.description === 'string' ? communityOptions.description : undefined;
+    const candidates = [
+      { moduleName: 'WAWebCommunityCreateJob', methodNames: ['createCommunity', 'create'] },
+      { moduleName: 'WAWebCommunityCreateUtils', methodNames: ['createCommunity', 'create'] },
+      { moduleName: 'WAWebCommunityCreateStore', methodNames: ['createCommunity', 'create'] }
+    ];
+    let lastError: any;
+    for (const candidate of candidates) {
+      let moduleValue: any;
+      try {
+        moduleValue = requireOptional(candidate.moduleName);
+      } catch (error) {
+        lastError = error;
+        continue;
+      }
+      for (const methodName of candidate.methodNames) {
+        const create = moduleValue?.[methodName];
+        if (typeof create !== 'function') {
+          continue;
+        }
+        try {
+          const raw = await create.call(moduleValue, {
+            title: communityTitle,
+            subject: communityTitle,
+            name: communityTitle,
+            description: description ?? ''
+          });
+          const normalized = normalizeCreatedCommunity(raw, communityTitle, description);
+          if (!normalized.chatId) {
+            throw new Error('WhatsApp private createCommunity returned no community chat id.');
+          }
+          return normalized;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+    }
+    throw new Error(
+      'WhatsApp Web community creation modules are unavailable or rejected the request.' +
+      (lastError ? ' Last error: ' + String(lastError?.message ?? lastError) : '')
+    );
+  }
+
+  async function unlinkCommunityGroup(input: unknown): Promise<void> {
+    const record = isRecord(input) ? input : {};
+    const groupJid = String(record.groupJid ?? '');
+    const communityJid = String(record.communityJid ?? '');
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const wap = requireModule('WAWap');
+    const sendIq = requireModule('WADeprecatedSendIq');
+    if (typeof wap?.wap !== 'function' || typeof sendIq?.deprecatedCastStanza !== 'function') {
+      throw new Error('WhatsApp community unlink modules are unavailable.');
+    }
+    const stanza = wap.wap('iq', {
+      id: typeof wap.generateId === 'function' ? wap.generateId() : 'community-' + Date.now(),
+      to: communityJid,
+      type: 'set',
+      xmlns: 'w:g2'
+    }, [
+      wap.wap('unlink', { unlink_type: 'sub_group' }, [
+        wap.wap('group', { jid: groupJid })
+      ])
+    ]);
+    await sendIq.deprecatedCastStanza(stanza);
+  }
+
+  async function resetGroupInvite(input: unknown): Promise<string | null> {
+    const groupId = String(isRecord(input) ? input.groupId ?? '' : '');
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const widFactory = requireModule('WAWebWidFactory');
+    const inviteJob = requireModule('WAWebGroupInviteJob');
+    if (typeof widFactory?.createWid !== 'function' || typeof inviteJob?.resetGroupInviteCode !== 'function') {
+      throw new Error('WhatsApp group invite reset modules are unavailable.');
+    }
+    const codeResult = await inviteJob.resetGroupInviteCode(widFactory.createWid(groupId));
+    const inviteCode = typeof codeResult === 'string' ? codeResult : codeResult?.code;
+    return typeof inviteCode === 'string' && inviteCode.trim() ? inviteCode : null;
+  }
+
+  async function setGroupProperty(input: unknown): Promise<boolean> {
+    const record = isRecord(input) ? input : {};
+    const groupId = String(record.groupId ?? '');
+    const propertyName = String(record.propertyName ?? '');
+    const propertyValue = record.propertyValue as string | number | boolean;
+    const runtime = globalThis as Record<string, any>;
+    const chat = await runtime.WWebJS.getChat(groupId, { getAsModel: false });
+    try {
+      await runtime
+        .require('WAWebSetPropertyGroupAction')
+        .setGroupProperty(chat, propertyName, propertyValue);
+      return true;
+    } catch (err: any) {
+      if (err?.name === 'ServerStatusCodeError') {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  function parseCommunityLinkedGroups(node: unknown): PrivateProbeCommunityLinkedGroup[] {
+    const subGroupsNode = findChild(node, 'sub_groups');
+    const groups = children(subGroupsNode, 'group');
+    return groups.flatMap((groupNode) => {
+      const attrs = recordAttr(groupNode, 'attrs');
+      const chatId = groupJidFromAttr(attrs.id);
+      if (!chatId) {
+        return [];
+      }
+      const subject = typeof attrs.subject === 'string' ? attrs.subject.trim() : '';
+      const size = Number(attrs.size);
+      return [{
+        chatId,
+        ...(subject ? { displayName: subject } : {}),
+        ...(Number.isFinite(size) ? { participantCount: size } : {})
+      }];
+    });
+  }
+
+  function normalizeCreatedCommunity(raw: any, fallbackTitle: string, fallbackDescription: string | undefined): PrivateProbeCreatedCommunity {
+    const chatId = normalizeWid(
+      raw?.wid ??
+      raw?.communityWid ??
+      raw?.communityJid ??
+      raw?.jid ??
+      raw?.id ??
+      raw?.gid
+    );
+    const announcementGroupChatId = normalizeWid(
+      raw?.announcementGroupWid ??
+      raw?.announcementGroupJid ??
+      raw?.defaultSubGroupWid ??
+      raw?.defaultSubGroupJid ??
+      raw?.default_sub_group
+    );
+    return {
+      chatId,
+      title: typeof raw?.title === 'string'
+        ? raw.title
+        : typeof raw?.subject === 'string'
+          ? raw.subject
+          : fallbackTitle,
+      ...(typeof raw?.description === 'string'
+        ? { description: raw.description }
+        : fallbackDescription
+          ? { description: fallbackDescription }
+          : {}),
+      ...(announcementGroupChatId ? { announcementGroupChatId } : {})
+    };
+  }
+
+  function normalizeWid(value: any): string {
+    if (typeof value === 'string') {
+      return value.endsWith('@g.us') ? value : value.includes('@') ? value : `${value}@g.us`;
+    }
+    if (typeof value?._serialized === 'string') {
+      return value._serialized;
+    }
+    if (typeof value?.user === 'string' && typeof value?.server === 'string') {
+      return `${value.user}@${value.server}`;
+    }
+    if (typeof value?.id === 'string') {
+      return value.id.endsWith('@g.us') ? value.id : `${value.id}@g.us`;
+    }
+    return '';
+  }
+
+  function findChild(node: unknown, tag: string): unknown {
+    if (!isRecord(node)) {
+      return undefined;
+    }
+    if (node.tag === tag) {
+      return node;
+    }
+    return children(node).find((child) => isRecord(child) && child.tag === tag);
+  }
+
+  function children(node: unknown, tag?: string): unknown[] {
+    if (!isRecord(node) || !Array.isArray(node.content)) {
+      return [];
+    }
+    return tag ? node.content.filter((child) => isRecord(child) && child.tag === tag) : node.content;
+  }
+
+  function recordAttr(node: unknown, key: string): Record<string, any> {
+    const value = isRecord(node) ? node[key] : undefined;
+    return isRecord(value) ? value : {};
+  }
+
+  function groupJidFromAttr(value: unknown): string | undefined {
+    if (typeof value !== 'string' || value.length === 0) {
+      return undefined;
+    }
+    return value.endsWith('@g.us') ? value : value + '@g.us';
+  }
+
+  function isRecord(value: unknown): value is Record<string, any> {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  }
+}

@@ -573,6 +573,42 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
+  it('fails private group property mutations when metadata verification does not change', async () => {
+    vi.useFakeTimers();
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      groupMetadata: {
+        membershipApprovalMode: false,
+        participants: []
+      }
+    };
+    const setGroupProperty = vi.fn(async () => undefined);
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    try {
+      await withPageGlobals({
+        WWebJS: {
+          getChat: vi.fn(async () => ({ id: 'group@g.us' }))
+        },
+        require: (moduleName: string) => {
+          if (moduleName === 'WAWebSetPropertyGroupAction') {
+            return { setGroupProperty };
+          }
+          throw new Error(`Unexpected module ${moduleName}`);
+        }
+      }, async () => {
+        await adapter.start({});
+        const pending = adapter.setGroupMembershipApprovalMode('group@g.us', true);
+        const assertion = expect(pending).rejects.toThrow('metadata did not change');
+
+        await vi.advanceTimersByTimeAsync(4000);
+        await assertion;
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('leaves groups through the group chat', async () => {
     const leave = vi.fn(async () => undefined);
     fake.client = new FakeWhatsappClient();

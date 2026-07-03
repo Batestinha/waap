@@ -6,7 +6,13 @@ import { logger } from '../../platform/logging/logger';
 import { createServer, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
 import { OutboxService } from '../../platform/outbox/outboxService';
 import { WhatsappWebJsAdapter } from '../../platform/transport/whatsappAdapter';
-import { MockTransportAdapter, type NormalizedMessage, type TransportAdapter, type TransportFile } from '../../platform/transport/transportTypes';
+import {
+  MockTransportAdapter,
+  type NormalizedMessage,
+  type TransportAdapter,
+  type TransportFile,
+  type TransportPrivateProbeHealthReport
+} from '../../platform/transport/transportTypes';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '../../adminBot/router/replyRouter';
@@ -1189,13 +1195,21 @@ function createRuntimeAdminActions(input: {
         case 'group.liveDetail': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
           const errors: string[] = [];
-          const [status, metadata, participants, capabilities, contacts, botWid] = await Promise.all([
+          const [status, metadata, participants, capabilities, contacts, botWid, privateProbes] = await Promise.all([
             liveDetailValue('cached status', input.groups.getGroupStatus(parsed.chatId), null, errors),
             liveDetailValue('metadata', input.transport.getGroupMetadataSnapshot(parsed.chatId), undefined, errors),
             liveDetailValue('participants', input.transport.getGroupParticipants(parsed.chatId), [], errors),
             liveDetailValue('capabilities', input.transport.getGroupCapabilities(parsed.chatId), undefined, errors),
             liveDetailValue('contacts', input.transport.getKnownContacts(), [], errors),
-            liveDetailValue('bot identity', input.transport.getCurrentBotWid(), undefined, errors)
+            liveDetailValue('bot identity', input.transport.getCurrentBotWid(), undefined, errors),
+            liveDetailValue(
+              'private probes',
+              input.transport.getPrivateProbeStatuses
+                ? input.transport.getPrivateProbeStatuses()
+                : Promise.resolve(undefined as TransportPrivateProbeHealthReport | undefined),
+              undefined as TransportPrivateProbeHealthReport | undefined,
+              errors
+            )
           ]);
           const targetKind = nativeControlTargetKind(metadata);
           return {
@@ -1210,8 +1224,10 @@ function createRuntimeAdminActions(input: {
               metadata,
               participants,
               capabilities,
-              botWid
+              botWid,
+              privateProbeStatuses: privateProbes?.probes
             }),
+            ...(privateProbes ? { privateProbes } : {}),
             ...(errors.length ? { liveError: liveDetailErrorMessage(errors) } : {})
           };
         }
@@ -1369,6 +1385,11 @@ function createRuntimeAdminActions(input: {
             transport: input.transport,
             groups: input.groups
           });
+        case 'transport.privateProbes.status':
+          if (!input.transport.getPrivateProbeStatuses) {
+            throw httpError(501, 'Current transport does not expose private probe status.');
+          }
+          return input.transport.getPrivateProbeStatuses();
         case 'chatArchive.replayNow': {
           const parsed = runtimeActionSchemas.chatArchiveReplay.parse(body);
           const chatIds = await replayTargetChatIds(input.groups, parsed.chatId, parsed.chatIds);
@@ -1544,6 +1565,7 @@ async function executeNativeControlMutation(
     throw httpError(400, `Unknown native control runtime action: ${actionId}`);
   }
   const value = parseNativeControlValue(descriptor, parsed.value);
+  await assertNativeControlPrivateProbeAvailable(descriptor, deps.transport);
 
   switch (actionId) {
     case 'native.community.name.set':
@@ -1673,6 +1695,28 @@ async function executeNativeControlMutation(
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     default:
       throw httpError(501, `Native control runtime action is not implemented: ${actionId}`);
+  }
+}
+
+async function assertNativeControlPrivateProbeAvailable(
+  descriptor: NonNullable<ReturnType<typeof nativeControlByRuntimeActionId>>,
+  transport: TransportAdapter
+): Promise<void> {
+  if (!descriptor.privateProbeId) {
+    return;
+  }
+  if (!transport.getPrivateProbeStatuses) {
+    throw httpError(503, `Private WhatsApp Web probe status is unavailable: ${descriptor.privateProbeId}.`);
+  }
+  const report = await transport.getPrivateProbeStatuses();
+  const probe = report.probes.find((entry) => entry.id === descriptor.privateProbeId);
+  if (!probe) {
+    throw httpError(503, `Private WhatsApp Web probe status is unavailable: ${descriptor.privateProbeId}.`);
+  }
+  if (probe.status !== 'available') {
+    const detail = probe.detail ? `: ${probe.detail}` : '';
+    const code = probe.status === 'unsupported' ? 501 : 503;
+    throw httpError(code, `Private WhatsApp Web probe ${descriptor.privateProbeId} is ${probe.status}${detail}.`);
   }
 }
 

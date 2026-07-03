@@ -28,6 +28,8 @@
     "lint": "npm run typecheck",
     "outbox:status": "tsx scripts/outbox-status.ts",
     "outbox:retry": "tsx scripts/outbox-retry.ts",
+    "probes:check": "tsx scripts/check-whatsapp-private-probes.ts",
+    "probes:check:mutating": "tsx scripts/check-whatsapp-private-probes.ts --mutating",
     "prisma:generate": "XDG_CACHE_HOME=.cache prisma generate",
     "prisma:migrate": "XDG_CACHE_HOME=.cache prisma migrate deploy",
     "prisma:migrate:dev": "XDG_CACHE_HOME=.cache prisma migrate dev",

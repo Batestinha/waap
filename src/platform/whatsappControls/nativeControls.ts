@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import type { ControlSchemaMetadata, ControlUiHint } from '../operatorConsole/controlCatalog/types';
-import type { GroupCapabilities, GroupMetadataSnapshot, GroupParticipant, JsonValue } from '../transport/transportTypes';
+import type {
+  GroupCapabilities,
+  GroupMetadataSnapshot,
+  GroupParticipant,
+  JsonValue,
+  TransportPrivateProbeStatus
+} from '../transport/transportTypes';
 
 export type NativeControlTargetKind =
   | 'group'
@@ -46,6 +52,7 @@ export interface NativeControlDescriptor {
   bulkSupported: boolean;
   dangerous: boolean;
   runtimeActionId?: string | undefined;
+  privateProbeId?: string | undefined;
   currentValuePaths?: string[] | undefined;
   unsupportedReason?: string | undefined;
 }
@@ -57,6 +64,7 @@ export interface NativeControlAvailability {
   targetKind: NativeControlTargetKind;
   requiredRole: NativeControlRequiredRole;
   implementation: NativeControlImplementation;
+  privateProbe?: Pick<TransportPrivateProbeStatus, 'id' | 'status' | 'detail'> | undefined;
 }
 
 export interface NativeControlRoleSnapshot {
@@ -141,6 +149,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     }
   }, { widget: 'builder' }, {
     runtimeActionId: 'native.community.group.unlink',
+    privateProbeId: 'community.group.unlink',
     dangerous: true
   }),
   control('community.groupAddPermission', 'Group admission into community', 'Who can add groups', 'Choose who can add groups to this community.', 'Community Admission', 70, ['community'], 'community_admin', 'enum', enumSchema([
@@ -151,6 +160,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['community_admins', 'Only community admins']
   ]), {
     runtimeActionId: 'native.community.groupAddPermission.set',
+    privateProbeId: 'group.property.set',
     currentValuePaths: ['raw.allowNonAdminSubGroupCreation']
   }),
   control('community.groupVisibility', 'Group visibility', 'Group visibility', 'Set child group visibility within the community.', 'Community Admission', 80, ['community_child'], 'community_admin', 'enum', enumSchema([
@@ -171,6 +181,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('community.inviteLink.reset', 'Member growth', 'Reset community invite link', 'Revoke/reset the current community invite link.', 'Community Members', 100, ['community'], 'community_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.community.inviteLink.reset',
+    privateProbeId: 'group.invite.reset',
     requiredCapabilities: ['canManageInvite'],
     dangerous: true
   }),
@@ -238,6 +249,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('community.generalChat.joinApproval', 'General chat', 'General-chat join approval', 'Turn general-chat approval for new members on or off.', 'General Chat', 200, ['general_chat'], 'community_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     runtimeActionId: 'native.group.joinApproval.set',
+    privateProbeId: 'group.property.set',
     requiredCapabilities: ['canApproveMembers'],
     currentValuePaths: ['raw.membershipApprovalMode']
   }),
@@ -269,11 +281,13 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('group.inviteLink.reset', 'Invites', 'Reset/deactivate invite link', 'Invalidate the previous invite link and create a new one.', 'Invites', 360, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.group.inviteLink.reset',
+    privateProbeId: 'group.invite.reset',
     requiredCapabilities: ['canManageInvite'],
     dangerous: true
   }),
   control('group.joinApproval', 'Join control', 'Approve new members', 'Require admins to approve people requesting to join.', 'Join Control', 370, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     runtimeActionId: 'native.group.joinApproval.set',
+    privateProbeId: 'group.property.set',
     requiredCapabilities: ['canApproveMembers'],
     currentValuePaths: ['raw.membershipApprovalMode']
   }),
@@ -345,6 +359,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['90d', '90 days']
   ]), {
     runtimeActionId: 'native.group.disappearingMessages.set',
+    privateProbeId: 'group.property.set',
     currentValuePaths: ['raw.ephemeralDuration']
   }),
   control('group.keepMessagesPermission', 'Message retention', 'Keep messages permission', 'Choose who can keep messages in disappearing-message chats.', 'Retention & Privacy', 450, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
@@ -369,6 +384,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('group.sendForAdminReview', 'Moderation', 'Send for admin review', 'Allow members to send messages to admins for review.', 'Moderation', 470, ['group', 'community_child', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     runtimeActionId: 'native.group.sendForAdminReview.set',
+    privateProbeId: 'group.property.set',
     currentValuePaths: ['raw.reportToAdminMode']
   }),
   control('group.message.deleteForEveryone', 'Moderation', 'Delete messages for everyone', 'Delete a message for everyone as a group admin.', 'Moderation', 480, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', {
@@ -439,6 +455,7 @@ export function nativeControlStates(input: {
   participants?: GroupParticipant[] | undefined;
   capabilities?: GroupCapabilities | undefined;
   botWid?: string | undefined;
+  privateProbeStatuses?: TransportPrivateProbeStatus[] | undefined;
 }): { targetKind: NativeControlTargetKind; role: NativeControlRoleSnapshot; controls: NativeControlState[] } {
   const role = nativeControlRoleSnapshot(input);
   return {
@@ -449,7 +466,8 @@ export function nativeControlStates(input: {
         const availability = nativeControlAvailability(descriptor, {
           targetKind: input.targetKind,
           role,
-          capabilities: input.capabilities
+          capabilities: input.capabilities,
+          privateProbeStatuses: input.privateProbeStatuses
         });
         return {
           descriptor,
@@ -502,6 +520,7 @@ export function nativeControlAvailability(descriptor: NativeControlDescriptor, i
   targetKind: NativeControlTargetKind;
   role: NativeControlRoleSnapshot;
   capabilities?: GroupCapabilities | undefined;
+  privateProbeStatuses?: TransportPrivateProbeStatus[] | undefined;
 }): NativeControlAvailability {
   if (!descriptor.targetKinds.includes(input.targetKind)) {
     return {
@@ -527,6 +546,20 @@ export function nativeControlAvailability(descriptor: NativeControlDescriptor, i
   }
   if (descriptor.implementation !== 'implemented' || !descriptor.runtimeActionId) {
     return disabled(descriptor, input.targetKind, descriptor.unsupportedReason ?? 'Runtime mutation is not implemented yet.');
+  }
+  if (descriptor.privateProbeId) {
+    const probe = input.privateProbeStatuses?.find((entry) => entry.id === descriptor.privateProbeId);
+    if (!probe) {
+      return disabled(descriptor, input.targetKind, `Private WhatsApp Web probe status is unavailable: ${descriptor.privateProbeId}.`);
+    }
+    if (probe.status !== 'available') {
+      return disabled(
+        descriptor,
+        input.targetKind,
+        `Private WhatsApp Web probe ${descriptor.privateProbeId} is ${probe.status}${probe.detail ? `: ${probe.detail}` : '.'}`,
+        probe
+      );
+    }
   }
   return {
     visible: true,
@@ -588,7 +621,8 @@ function selectUi(options: Array<[string, string]>): ControlUiHint {
 function disabled(
   descriptor: NativeControlDescriptor,
   targetKind: NativeControlTargetKind,
-  reason: string
+  reason: string,
+  privateProbe?: TransportPrivateProbeStatus | undefined
 ): NativeControlAvailability {
   return {
     visible: true,
@@ -596,7 +630,8 @@ function disabled(
     reason,
     targetKind,
     requiredRole: descriptor.requiredRole,
-    implementation: descriptor.implementation
+    implementation: descriptor.implementation,
+    ...(privateProbe ? { privateProbe: { id: privateProbe.id, status: privateProbe.status, ...(privateProbe.detail ? { detail: privateProbe.detail } : {}) } } : {})
   };
 }
 

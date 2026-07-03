@@ -1,0 +1,136 @@
+import { describe, expect, it, vi } from 'vitest';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import {
+  detectPrivateProbe,
+  executePrivateProbe,
+  type PrivateProbePage
+} from '../../src/platform/transport/privateProbes';
+
+describe('WhatsApp private probes', () => {
+  it('detects community creation under the current module name', async () => {
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        if (moduleName === 'WAWebCommunityCreateJob') {
+          return { createCommunity: vi.fn() };
+        }
+        throw new Error(`missing ${moduleName}`);
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'community.create')).resolves.toMatchObject({
+        status: 'available',
+        detail: 'Using WAWebCommunityCreateJob.'
+      });
+    });
+  });
+
+  it('detects community creation under an alternate module name', async () => {
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        if (moduleName === 'WAWebCommunityCreateUtils') {
+          return { create: vi.fn() };
+        }
+        throw new Error(`missing ${moduleName}`);
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'community.create')).resolves.toMatchObject({
+        status: 'available',
+        detail: 'Using WAWebCommunityCreateUtils.'
+      });
+    });
+  });
+
+  it('reports unsupported when required private modules are absent', async () => {
+    await withPageGlobals({
+      require: () => {
+        throw new Error('missing');
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'group.invite.reset')).resolves.toMatchObject({
+        status: 'unsupported',
+        detail: 'Missing module: WAWebWidFactory.'
+      });
+    });
+  });
+
+  it('turns WhatsApp server status errors into rejected private property writes', async () => {
+    await withPageGlobals({
+      WWebJS: {
+        getChat: vi.fn(async () => ({ id: 'group@g.us' }))
+      },
+      require: (moduleName: string) => {
+        if (moduleName === 'WAWebSetPropertyGroupAction') {
+          return {
+            setGroupProperty: vi.fn(async () => {
+              const error = new Error('server rejected');
+              error.name = 'ServerStatusCodeError';
+              throw error;
+            })
+          };
+        }
+        throw new Error(`missing ${moduleName}`);
+      }
+    }, async () => {
+      await expect(executePrivateProbe<boolean>(fakePage(), 'group.property.set', {
+        groupId: 'group@g.us',
+        propertyName: 'membership_approval_mode',
+        propertyValue: true
+      })).resolves.toBe(false);
+    });
+  });
+
+  it('keeps raw Puppeteer page evaluation inside the private probe layer', () => {
+    const offenders = sourceFiles(join(process.cwd(), 'src/platform/transport'))
+      .filter((filePath) => !filePath.includes('/privateProbes/'))
+      .flatMap((filePath) => {
+        const source = readFileSync(filePath, 'utf8');
+        return /(?:pupPage|page|client\.pupPage)\.evaluate\s*\(/.test(source)
+          ? [relative(process.cwd(), filePath)]
+          : [];
+      });
+
+    expect(offenders).toEqual([]);
+  });
+});
+
+function fakePage(): PrivateProbePage {
+  return {
+    evaluate: async <T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> =>
+      pageFunction(...args)
+  };
+}
+
+async function withPageGlobals(globals: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
+  const runtime = globalThis as Record<string, unknown>;
+  const hadKey = new Map<string, boolean>();
+  const previousValue = new Map<string, unknown>();
+
+  for (const [key, value] of Object.entries(globals)) {
+    hadKey.set(key, Object.prototype.hasOwnProperty.call(runtime, key));
+    previousValue.set(key, runtime[key]);
+    runtime[key] = value;
+  }
+
+  try {
+    await run();
+  } finally {
+    for (const key of Object.keys(globals)) {
+      if (hadKey.get(key)) {
+        runtime[key] = previousValue.get(key);
+      } else {
+        delete runtime[key];
+      }
+    }
+  }
+}
+
+function sourceFiles(root: string): string[] {
+  return readdirSync(root).flatMap((entry) => {
+    const filePath = join(root, entry);
+    const stat = statSync(filePath);
+    if (stat.isDirectory()) {
+      return sourceFiles(filePath);
+    }
+    return filePath.endsWith('.ts') ? [filePath] : [];
+  });
+}

@@ -101,6 +101,52 @@ describe('native WhatsApp controls', () => {
     });
   });
 
+  it('gates private-backed controls on probe health', () => {
+    const role = nativeControlRoleSnapshot({
+      targetKind: 'group',
+      botWid: 'bot@c.us',
+      participants: [participant('bot@c.us', true, false)],
+      capabilities: capabilities()
+    });
+    const descriptor = nativeControlById('group.joinApproval');
+
+    expect(nativeControlAvailability(descriptor!, {
+      targetKind: 'group',
+      role,
+      capabilities: capabilities(),
+      privateProbeStatuses: [{
+        id: 'group.property.set',
+        risk: 'mutation',
+        modules: ['WAWebSetPropertyGroupAction'],
+        fallback: 'unsupported',
+        status: 'degraded',
+        detail: 'WWebJS.getChat is unavailable.',
+        lastCheckedAt: '2026-07-03T00:00:00.000Z'
+      }]
+    })).toMatchObject({
+      visible: true,
+      enabled: false,
+      reason: 'Private WhatsApp Web probe group.property.set is degraded: WWebJS.getChat is unavailable.'
+    });
+
+    expect(nativeControlAvailability(descriptor!, {
+      targetKind: 'group',
+      role,
+      capabilities: capabilities(),
+      privateProbeStatuses: [{
+        id: 'group.property.set',
+        risk: 'mutation',
+        modules: ['WAWebSetPropertyGroupAction'],
+        fallback: 'unsupported',
+        status: 'available',
+        lastCheckedAt: '2026-07-03T00:00:00.000Z'
+      }]
+    })).toMatchObject({
+      visible: true,
+      enabled: true
+    });
+  });
+
   it('derives current control values from WhatsApp metadata fields', () => {
     const metadata: GroupMetadataSnapshot = {
       chatId: 'group@g.us',

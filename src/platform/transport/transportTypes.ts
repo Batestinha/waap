@@ -29,6 +29,30 @@ export interface PollContentValidation {
   limits?: PollCharacterLimits | undefined;
 }
 
+export type TransportPrivateProbeRisk = 'read-only' | 'mutation' | 'dangerous-mutation';
+
+export type TransportPrivateProbeStatusKind = 'available' | 'degraded' | 'unsupported' | 'failed';
+
+export interface TransportPrivateProbeStatus {
+  id: string;
+  risk: TransportPrivateProbeRisk;
+  modules: string[];
+  fallback: string;
+  status: TransportPrivateProbeStatusKind;
+  lastCheckedAt: string;
+  detail?: string | undefined;
+  lastError?: string | undefined;
+  lastVerificationAt?: string | undefined;
+}
+
+export interface TransportPrivateProbeHealthReport {
+  generatedAt: string;
+  sessionReadyState: string;
+  whatsappWebJsVersion?: string | undefined;
+  whatsappWebBuild?: string | undefined;
+  probes: TransportPrivateProbeStatus[];
+}
+
 export interface TransportFile {
   filename: string;
   mimeType: string;
@@ -247,6 +271,7 @@ export interface TransportAdapter {
     config?: SendPollConfig
   ): Promise<OutboundSendResult>;
   validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
+  getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
   getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;
   sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
@@ -350,6 +375,28 @@ export class MockTransportAdapter implements TransportAdapter {
       titleFits: fitsCharacterLimit(question, this.pollLimits.titleMaxCharacters),
       optionsFit: options.every((option) => fitsCharacterLimit(option, this.pollLimits.optionMaxCharacters)),
       limits: this.pollLimits
+    };
+  }
+
+  async getPrivateProbeStatuses(): Promise<TransportPrivateProbeHealthReport> {
+    const generatedAt = new Date().toISOString();
+    return {
+      generatedAt,
+      sessionReadyState: 'mock',
+      whatsappWebJsVersion: 'mock',
+      whatsappWebBuild: 'mock',
+      probes: mockPrivateProbeIds().map((id) => ({
+        id,
+        risk: id.includes('unlink') || id.includes('invite.reset')
+          ? 'dangerous-mutation'
+          : id.includes('.set') || id.includes('.create') || id.includes('.request')
+            ? 'mutation'
+            : 'read-only',
+        modules: ['mock'],
+        fallback: 'Mock transport probe.',
+        status: 'available',
+        lastCheckedAt: generatedAt
+      }))
     };
   }
 
@@ -590,6 +637,21 @@ function defaultMockGroupCapabilities(): GroupCapabilities {
     canSetSubject: true,
     canSetDescription: true
   };
+}
+
+function mockPrivateProbeIds(): string[] {
+  return [
+    'session.webVersion.read',
+    'session.pairingCode.request',
+    'poll.limits.detect',
+    'metadata.chatModel.read',
+    'metadata.groupCollection.read',
+    'community.linkedGroups.list',
+    'community.create',
+    'community.group.unlink',
+    'group.invite.reset',
+    'group.property.set'
+  ];
 }
 
 function unique(values: string[]): string[] {
