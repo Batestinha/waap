@@ -251,6 +251,31 @@ select {
   gap: 12px;
 }
 
+.resource-scalar-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.resource-scalar-item {
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  padding: 5px 9px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.resource-scalar-value,
+.resource-scalar-value .ant-typography {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .resource-list-item {
   min-width: 0;
   overflow: hidden;
