@@ -145,6 +145,10 @@ export type GroupCommunityTreeResult =
     }
   | { ok: false; filter: string; statuses: string[] };
 
+export interface GroupListOptions {
+  includeInactive?: boolean | undefined;
+}
+
 export type GroupStateMutationResult =
   | { kind: 'not-found'; chatId: string }
   | {
@@ -189,7 +193,7 @@ export class GroupManager {
     this.access = new IdentityAccessService(db, botProfileId, this.runtimeBindingId);
   }
 
-  async listGroups(filterInput?: string | undefined): Promise<GroupListResult> {
+  async listGroups(filterInput?: string | undefined, options: GroupListOptions = { includeInactive: true }): Promise<GroupListResult> {
     const filter = await this.resolveListFilter(filterInput);
     if (!filter.ok) {
       return filter;
@@ -200,6 +204,9 @@ export class GroupManager {
         : filter.filter?.kind === 'scope'
           ? { runtimeBindingId: this.runtimeBindingId, scopes: { some: { scopeId: filter.filter.scopeId } } }
           : { runtimeBindingId: this.runtimeBindingId };
+    if (options.includeInactive !== true && filter.filter?.kind !== 'status') {
+      where.enrollmentStatus = { not: EnrollmentStatus.LEFT };
+    }
     const groups = await this.db.groupRegistry.findMany({
       where,
       include: groupInspectionInclude
@@ -214,8 +221,8 @@ export class GroupManager {
     };
   }
 
-  async communityTree(filterInput?: string | undefined): Promise<GroupCommunityTreeResult> {
-    const listed = await this.listGroups(filterInput);
+  async communityTree(filterInput?: string | undefined, options: GroupListOptions = {}): Promise<GroupCommunityTreeResult> {
+    const listed = await this.listGroups(filterInput, { includeInactive: options.includeInactive === true });
     if (!listed.ok) {
       return listed;
     }

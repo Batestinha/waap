@@ -2430,6 +2430,37 @@ describe('operator console', () => {
     });
   });
 
+  it('passes the inactive group tree query flag to the selected binding manager', async () => {
+    const operations = new OperatorConsoleOperationsService(runtimeBindingDb({ envFile: '.env' }) as never, appConfig({ BOT_PROFILE_ID: 'docker-local' }));
+    const communityTree = vi.fn(async () => ({
+      ok: true,
+      groups: [],
+      communities: [],
+      standaloneGroups: [],
+      orphanChildGroups: []
+    }));
+    const operationHooks = operations as unknown as {
+      databaseStatus: ReturnType<typeof vi.fn>;
+      groupBindingOptions: ReturnType<typeof vi.fn>;
+      groupManagerForBinding: ReturnType<typeof vi.fn>;
+    };
+    operationHooks.databaseStatus = vi.fn(async () => ({ ok: true }));
+    operationHooks.groupBindingOptions = vi.fn(async () => [{
+      runtimeBindingId: 'docker-local',
+      whatsAppSessionId: 'docker-local',
+      botProfileId: 'docker-local',
+      envFile: '.env',
+      label: 'docker-local'
+    }]);
+    operationHooks.groupManagerForBinding = vi.fn(() => ({ communityTree }));
+
+    await operations.groupCommunityTree({ runtimeBindingId: 'docker-local', includeInactive: 'true' });
+    expect(communityTree).toHaveBeenLastCalledWith(undefined, { includeInactive: true });
+
+    await operations.groupCommunityTree({ runtimeBindingId: 'docker-local', includeInactive: 'false' });
+    expect(communityTree).toHaveBeenLastCalledWith(undefined, { includeInactive: false });
+  });
+
   it('routes runtime actions to the selected bot profile bridge', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')

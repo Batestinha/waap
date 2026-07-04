@@ -423,6 +423,72 @@ describe('group inspection commands', () => {
     });
   });
 
+  it('omits left groups from community trees unless inactive groups are requested', async () => {
+    const records = [
+      groupRecord({ displayName: 'Current Group', chatId: '120363000000000001@g.us', enrollmentStatus: EnrollmentStatus.ENROLLED }),
+      groupRecord({ displayName: 'Left Group', chatId: '120363000000000002@g.us', enrollmentStatus: EnrollmentStatus.LEFT })
+    ];
+    const findMany = vi.fn(async ({ where }: { where: { enrollmentStatus?: EnrollmentStatus | { not?: EnrollmentStatus } } }) => {
+      const enrollmentStatus = where.enrollmentStatus;
+      if (!enrollmentStatus) {
+        return records;
+      }
+      if (typeof enrollmentStatus === 'string') {
+        return records.filter((record) => record.enrollmentStatus === enrollmentStatus);
+      }
+      if (enrollmentStatus.not) {
+        return records.filter((record) => record.enrollmentStatus !== enrollmentStatus.not);
+      }
+      return records;
+    });
+    const db = {
+      groupRegistry: {
+        findMany,
+        findUnique: vi.fn()
+      }
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    const current = await manager.communityTree();
+    expect(current).toMatchObject({
+      ok: true,
+      groups: [
+        expect.objectContaining({ chatId: '120363000000000001@g.us' })
+      ]
+    });
+    expect(current).toMatchObject({
+      groups: expect.not.arrayContaining([
+        expect.objectContaining({ chatId: '120363000000000002@g.us' })
+      ])
+    });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { runtimeBindingId: 'test-bot', enrollmentStatus: { not: EnrollmentStatus.LEFT } }
+    }));
+
+    const inactive = await manager.communityTree(undefined, { includeInactive: true });
+    expect(inactive).toMatchObject({
+      ok: true,
+      groups: expect.arrayContaining([
+        expect.objectContaining({ chatId: '120363000000000001@g.us' }),
+        expect.objectContaining({ chatId: '120363000000000002@g.us' })
+      ])
+    });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { runtimeBindingId: 'test-bot' }
+    }));
+
+    const leftOnly = await manager.communityTree('LEFT');
+    expect(leftOnly).toMatchObject({
+      ok: true,
+      groups: [
+        expect.objectContaining({ chatId: '120363000000000002@g.us' })
+      ]
+    });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { runtimeBindingId: 'test-bot', enrollmentStatus: EnrollmentStatus.LEFT }
+    }));
+  });
+
   it('treats suppressed deleted groups as missing for direct status lookups', async () => {
     const db = {
       groupRegistry: {

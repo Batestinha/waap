@@ -205,9 +205,12 @@ export function createPluginCommunityOperations(
       const chatDeleted = await deps.transport.deleteChat(input.chatId);
       const liveGroups = await deps.groups.discover(deps.transport);
       const stillKnownToTransport = liveGroups.some((group) => group.chatId === input.chatId);
-      const managementDeleted = stillKnownToTransport
-        ? false
-        : await deps.groups.deleteFromManagement(input.chatId, 'deleted WhatsApp chat absent from live discovery');
+      const managementDeleted = await deps.groups.deleteFromManagement(
+        input.chatId,
+        stillKnownToTransport
+          ? 'bot left WhatsApp chat after delete flow'
+          : 'deleted WhatsApp chat absent from live discovery'
+      );
       return {
         chatId: input.chatId,
         removedWids,

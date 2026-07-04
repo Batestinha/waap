@@ -105,6 +105,7 @@ const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
 const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1).optional())
   .transform((value) => value || undefined);
 const requiredRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1));
+const optionalBooleanQueryParam = z.preprocess(booleanQueryValue, z.boolean().optional());
 
 const actionEnvelopeSchema = z.object({
   confirm: z.boolean().optional(),
@@ -338,7 +339,8 @@ const actionSchemas = {
 
 const groupTreeInputSchema = z.object({
   runtimeBindingId: z.string().trim().min(1).optional(),
-  filter: z.string().trim().min(1).optional()
+  filter: z.string().trim().min(1).optional(),
+  includeInactive: optionalBooleanQueryParam
 }).strict();
 
 const groupRuntimeInputSchema = z.object({
@@ -633,7 +635,9 @@ export class OperatorConsoleOperationsService {
     }
     const bindings = await this.groupBindingOptions();
     const selectedBinding = await this.resolveGroupBinding(parsed, bindings);
-    const tree = await this.groupManagerForBinding(selectedBinding).communityTree(parsed.filter);
+    const tree = await this.groupManagerForBinding(selectedBinding).communityTree(parsed.filter, {
+      includeInactive: parsed.includeInactive === true
+    });
     return {
       ...tree,
       bindings,
@@ -2583,6 +2587,26 @@ function boundedLimit(value: number | undefined, fallback: number, max: number):
 
 function firstQueryValue(value: unknown): unknown {
   return Array.isArray(value) ? value[0] : value;
+}
+
+function booleanQueryValue(value: unknown): unknown {
+  const queryValue = firstQueryValue(value);
+  if (queryValue === undefined || queryValue === null || queryValue === '') {
+    return undefined;
+  }
+  if (typeof queryValue === 'boolean') {
+    return queryValue;
+  }
+  if (typeof queryValue === 'string') {
+    const normalized = queryValue.trim().toLowerCase();
+    if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+      return true;
+    }
+    if (['0', 'false', 'no', 'off'].includes(normalized)) {
+      return false;
+    }
+  }
+  return queryValue;
 }
 
 function parseIsoDate(value: string, label: string): Date {

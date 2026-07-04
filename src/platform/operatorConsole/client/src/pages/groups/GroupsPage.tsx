@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { GitBranch, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -13,6 +13,7 @@ import { SchemaValueInput } from '../../components/SchemaForm';
 import type { ControlSchemaMetadata, ControlUiHint } from '../../types';
 
 type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
+type GroupInventoryView = 'current' | 'managed' | 'discovered' | 'ignored' | 'left' | 'all';
 
 interface GroupBindingOption {
   runtimeBindingId: string;
@@ -149,8 +150,13 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
   const [selected, setSelected] = useState<{ group: GroupSummary; kind: GroupKind } | null>(null);
   const [createGroupOpen, setCreateGroupOpen] = useState<{ open: boolean; parentCommunityChatId?: string | undefined }>({ open: false });
   const [createCommunityOpen, setCreateCommunityOpen] = useState(false);
+  const [inventoryView, setInventoryView] = useState<GroupInventoryView>('current');
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
-  const tree = useOptionalPageData<GroupTreeState>(runtimeBindingId ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const treePath = useMemo(
+    () => runtimeBindingId ? withQueryParams('/api/v1/groups/tree', groupTreeQueryParams(runtimeBindingId, inventoryView)) : null,
+    [runtimeBindingId, inventoryView]
+  );
+  const tree = useOptionalPageData<GroupTreeState>(treePath, props.refreshKey, props.onAuthLost);
   const scopes = useOptionalPageData<ScopeTreeState>(runtimeBindingId ? withQueryParams('/api/v1/scopes/tree', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const nativeCatalog = useOptionalPageData<NativeCatalogResponse>(runtimeBindingId ? withQueryParams('/api/v1/whatsapp/native-controls', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const scopeChoices = useMemo(() => flattenScopeOptions(scopes.data?.roots ?? []), [scopes.data?.roots]);
@@ -162,12 +168,14 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
     const next = groupSelectionForChatId(tree.data, selected.group.chatId);
     if (next && (next.group !== selected.group || next.kind !== selected.kind)) {
       setSelected(next);
+    } else if (!next) {
+      setSelected(null);
     }
   }, [selected?.group.chatId, selected?.group, selected?.kind, tree.data]);
 
   useEffect(() => {
     setSelected(null);
-  }, [runtimeBindingId]);
+  }, [runtimeBindingId, inventoryView]);
 
   const run = async (work: () => Promise<unknown>, success: string): Promise<unknown | undefined> => {
     try {
@@ -189,6 +197,18 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
             <Button disabled={!runtimeBindingId} icon={<RefreshCw size={16} />} onClick={() => void run(() => api('/api/v1/groups/discover', { method: 'POST', bodyJson: { runtimeBindingId } }), 'WhatsApp groups refreshed.')}>Refresh from WhatsApp</Button>
             <Button disabled={!runtimeBindingId} type="primary" icon={<Plus size={16} />} onClick={() => setCreateGroupOpen({ open: true })}>Create group</Button>
             <Button disabled={!runtimeBindingId} icon={<GitBranch size={16} />} onClick={() => setCreateCommunityOpen(true)}>Create community</Button>
+            <Segmented
+              value={inventoryView}
+              options={[
+                { label: 'Current', value: 'current' },
+                { label: 'Enrolled', value: 'managed' },
+                { label: 'Discovered', value: 'discovered' },
+                { label: 'Ignored', value: 'ignored' },
+                { label: 'Left', value: 'left' },
+                { label: 'All', value: 'all' }
+              ]}
+              onChange={(value) => setInventoryView(value as GroupInventoryView)}
+            />
           </Space>
           {!runtimeBindingId ? (
             <Alert
@@ -403,6 +423,7 @@ function GroupMeta(props: { group: GroupSummary }): ReactElement {
     <Space direction="vertical" size={2} className="group-card-meta">
       <Typography.Text type="secondary" copyable>{props.group.chatId}</Typography.Text>
       <Space wrap>
+        <Tag color={enrollmentStatusColor(props.group.enrollmentStatus)}>{props.group.enrollmentStatus}</Tag>
         <Tag>{props.group.managementMode}</Tag>
         <BotRoleTag capability={props.group.latestCapability} />
         {scopeNames.slice(0, 3).map((scope) => <Tag key={scope}>{scope}</Tag>)}
@@ -1455,6 +1476,23 @@ function groupManagementBody(runtimeBindingId: string | undefined): Record<strin
   return runtimeBindingId ? { runtimeBindingId } : {};
 }
 
+function groupTreeQueryParams(runtimeBindingId: string, view: GroupInventoryView): Record<string, string | boolean | undefined> {
+  switch (view) {
+    case 'managed':
+      return { runtimeBindingId, filter: 'ENROLLED' };
+    case 'discovered':
+      return { runtimeBindingId, filter: 'DISCOVERED' };
+    case 'ignored':
+      return { runtimeBindingId, filter: 'IGNORED' };
+    case 'left':
+      return { runtimeBindingId, filter: 'LEFT', includeInactive: true };
+    case 'all':
+      return { runtimeBindingId, includeInactive: true };
+    case 'current':
+      return { runtimeBindingId };
+  }
+}
+
 function runtimeBindingQuery(runtimeBindingId: string | undefined): string {
   const params = new URLSearchParams();
   if (runtimeBindingId) params.set('runtimeBindingId', runtimeBindingId);
@@ -1487,6 +1525,21 @@ function kindColor(kind: GroupKind): string {
     case 'orphan':
       return 'orange';
     case 'standalone':
+      return 'default';
+  }
+}
+
+function enrollmentStatusColor(status: string): string {
+  switch (status) {
+    case 'ENROLLED':
+      return 'green';
+    case 'DISCOVERED':
+      return 'blue';
+    case 'IGNORED':
+      return 'orange';
+    case 'LEFT':
+      return 'red';
+    default:
       return 'default';
   }
 }

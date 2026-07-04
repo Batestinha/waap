@@ -83,6 +83,51 @@ describe('PluginCommunityOperations', () => {
     expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'leave', 'deleteChat', 'discover', 'deleteFromManagement']);
   });
 
+  it('removes management after leaving even when live discovery still returns the chat', async () => {
+    const deleteFromManagement = vi.fn(async () => true);
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      botProfileId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: {
+        discover: vi.fn(async () => [{ chatId: 'event-group@g.us', displayName: 'Event Group' }]),
+        deleteFromManagement
+      } as never,
+      transport: {
+        getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
+        getGroupParticipants: vi.fn(async () => [{ wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false }]),
+        getGroupMetadataSnapshot: vi.fn(async () => ({ chatId: 'event-group@g.us', metadataKeys: [], source: 'not-found' })),
+        leaveGroup: vi.fn(async () => {}),
+        deleteChat: vi.fn(async () => true)
+      } as never,
+      chatArchive: {
+        replayChatHistoryIfEligible: vi.fn(async () => ({
+          chatId: 'event-group@g.us',
+          fetched: 0,
+          considered: 0,
+          archived: 0,
+          skipped: 0,
+          skippedReasons: {}
+        }))
+      } as never
+    });
+
+    await expect(ops.deleteGroupForAllMembers({
+      scopeId: 'scope-1',
+      chatId: 'event-group@g.us'
+    })).resolves.toMatchObject({
+      left: true,
+      chatDeleted: true,
+      managementDeleted: true,
+      detached: true
+    });
+    expect(deleteFromManagement).toHaveBeenCalledWith('event-group@g.us', 'bot left WhatsApp chat after delete flow');
+  });
+
   it('unlinks a community child group after participant removals and before leaving', async () => {
     const calls: string[] = [];
     const ops = createPluginCommunityOperations({

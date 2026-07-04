@@ -1548,12 +1548,15 @@ async function removeDeletedGroupResultFromManagement(
   for (const child of result.childResults ?? []) {
     await removeDeletedGroupResultFromManagement(groups, child, liveChatIds);
   }
-  if (!liveChatIds.has(result.chatId)) {
+  const absentFromDiscovery = !liveChatIds.has(result.chatId);
+  if (absentFromDiscovery || result.left) {
     await groups.deleteFromManagement(
       result.chatId,
-      result.chatDeleted
+      absentFromDiscovery && result.chatDeleted
         ? 'deleted WhatsApp chat absent from live discovery'
-        : 'group absent from live discovery after delete flow'
+        : result.left
+          ? 'bot left WhatsApp chat after delete flow'
+          : 'group absent from live discovery after delete flow'
     );
   }
 }
