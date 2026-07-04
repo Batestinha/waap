@@ -1190,8 +1190,11 @@ function createRuntimeAdminActions(input: {
         return piwigoRuntimeActions.execute(actionId, body);
       }
       switch (actionId) {
-        case 'group.discover':
-          return input.groups.discover(input.transport);
+        case 'group.discover': {
+          const groups = await input.groups.discover(input.transport);
+          await input.groups.refreshCapabilitySnapshots(input.transport);
+          return groups;
+        }
         case 'group.liveDetail': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
           const errors: string[] = [];

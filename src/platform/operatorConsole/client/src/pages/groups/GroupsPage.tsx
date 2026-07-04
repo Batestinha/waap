@@ -39,6 +39,7 @@ interface GroupSummary {
   latestCapability?: {
     botIsMember: boolean;
     botIsAdmin: boolean;
+    botIsSuperAdmin: boolean;
     checkedAt: string;
   } | undefined;
 }
@@ -385,7 +386,6 @@ function GroupTitle(props: { group: GroupSummary; kind: GroupKind }): ReactEleme
     <Space size={6} wrap>
       <Typography.Text strong>{props.group.displayName || props.group.chatId}</Typography.Text>
       <Tag color={kindColor(props.kind)}>{kindLabel(props.kind)}</Tag>
-      <Tag>{props.group.enrollmentStatus}</Tag>
     </Space>
   );
 }
@@ -397,11 +397,27 @@ function GroupMeta(props: { group: GroupSummary }): ReactElement {
       <Typography.Text type="secondary" copyable>{props.group.chatId}</Typography.Text>
       <Space wrap>
         <Tag>{props.group.managementMode}</Tag>
-        {props.group.latestCapability?.botIsAdmin ? <Tag color="green">bot admin</Tag> : props.group.latestCapability ? <Tag color="orange">bot not admin</Tag> : <Tag>capability unknown</Tag>}
+        <BotRoleTag capability={props.group.latestCapability} />
         {scopeNames.slice(0, 3).map((scope) => <Tag key={scope}>{scope}</Tag>)}
       </Space>
     </Space>
   );
+}
+
+function BotRoleTag(props: { capability: GroupSummary["latestCapability"] }): ReactElement {
+  if (!props.capability) {
+    return <Tag>capability unknown</Tag>;
+  }
+  if (props.capability.botIsSuperAdmin) {
+    return <Tag color="gold">super admin</Tag>;
+  }
+  if (props.capability.botIsAdmin) {
+    return <Tag color="green">admin</Tag>;
+  }
+  if (props.capability.botIsMember) {
+    return <Tag color="blue">member</Tag>;
+  }
+  return <Tag color="orange">not member</Tag>;
 }
 
 function BulkNativeControlsCard(props: {

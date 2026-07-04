@@ -180,6 +180,7 @@ export interface GroupParticipant {
 export interface GroupCapabilities {
   botIsMember: boolean;
   botIsAdmin: boolean;
+  botIsSuperAdmin: boolean;
   canSend: boolean;
   canChangeInfo: boolean;
   canAddMembers: boolean;
@@ -679,6 +680,7 @@ function defaultMockGroupCapabilities(): GroupCapabilities {
   return {
     botIsMember: true,
     botIsAdmin: true,
+    botIsSuperAdmin: false,
     canSend: true,
     canChangeInfo: true,
     canAddMembers: true,

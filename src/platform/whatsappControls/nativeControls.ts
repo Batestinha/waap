@@ -515,7 +515,7 @@ export function nativeControlRoleSnapshot(input: {
     ? input.participants?.find((participant) => participant.wid === botWid)
     : undefined;
   const botIsMember = Boolean(botParticipant) || input.capabilities?.botIsMember === true;
-  const botIsSuperAdmin = botParticipant?.isSuperAdmin === true;
+  const botIsSuperAdmin = botParticipant?.isSuperAdmin === true || input.capabilities?.botIsSuperAdmin === true;
   const botIsAdmin = botIsSuperAdmin || botParticipant?.isAdmin === true || input.capabilities?.botIsAdmin === true;
   const evidence = [
     botParticipant ? 'participant-list' : undefined,

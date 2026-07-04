@@ -283,6 +283,7 @@ export interface ScopeDumpGroupSummary extends ScopeGroupSummary {
   latestCapability?: {
     botIsMember: boolean;
     botIsAdmin: boolean;
+    botIsSuperAdmin: boolean;
     canSend: boolean;
     canChangeInfo: boolean;
     canAddMembers: boolean;
@@ -987,6 +988,7 @@ function toDumpGroup(group: ScopeDumpRecord['groups'][number]['group']): ScopeDu
       latestCapability: {
         botIsMember: latestCapability.botIsMember,
         botIsAdmin: latestCapability.botIsAdmin,
+        botIsSuperAdmin: latestCapability.botIsSuperAdmin,
         canSend: latestCapability.canSend,
         canChangeInfo: latestCapability.canChangeInfo,
         canAddMembers: latestCapability.canAddMembers,

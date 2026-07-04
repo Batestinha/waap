@@ -601,11 +601,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const botWid = await this.getCurrentBotWid();
     const participants = await this.getGroupParticipants(chatId);
     const botParticipant = participants.find((participant) => participant.wid === botWid);
-    const botIsAdmin = Boolean(botParticipant?.isAdmin || botParticipant?.isSuperAdmin);
+    const botIsSuperAdmin = Boolean(botParticipant?.isSuperAdmin);
+    const botIsAdmin = Boolean(botParticipant?.isAdmin || botIsSuperAdmin);
 
     return {
       botIsMember: Boolean(botParticipant),
       botIsAdmin,
+      botIsSuperAdmin,
       canSend: Boolean(botParticipant),
       canChangeInfo: botIsAdmin,
       canAddMembers: botIsAdmin,

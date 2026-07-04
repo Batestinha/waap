@@ -612,6 +612,7 @@ model GroupCapabilitySnapshot {
   groupId           String
   botIsMember       Boolean       @default(false)
   botIsAdmin        Boolean       @default(false)
+  botIsSuperAdmin   Boolean       @default(false)
   canSend           Boolean       @default(false)
   canChangeInfo     Boolean       @default(false)
   canAddMembers     Boolean       @default(false)

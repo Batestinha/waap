@@ -355,6 +355,7 @@ export class CommandGuard {
       ? {
           botIsMember: snapshot.botIsMember,
           botIsAdmin: snapshot.botIsAdmin,
+          botIsSuperAdmin: snapshot.botIsSuperAdmin,
           canSend: snapshot.canSend,
           canChangeInfo: snapshot.canChangeInfo,
           canAddMembers: snapshot.canAddMembers,

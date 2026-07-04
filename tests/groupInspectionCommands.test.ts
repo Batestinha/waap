@@ -181,6 +181,7 @@ describe('group inspection commands', () => {
             latestCapability: {
               botIsMember: true,
               botIsAdmin: false,
+              botIsSuperAdmin: false,
               checkedAt: new Date('2026-06-10T02:00:00.000Z')
             },
             communityMetadata: {
@@ -1080,6 +1081,7 @@ function fullGroupCapabilities() {
   return {
     botIsMember: true,
     botIsAdmin: true,
+    botIsSuperAdmin: false,
     canSend: true,
     canChangeInfo: true,
     canAddMembers: true,

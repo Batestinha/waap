@@ -68,6 +68,7 @@ export interface GroupScopeSummary {
 export interface GroupCapabilitySummary {
   botIsMember: boolean;
   botIsAdmin: boolean;
+  botIsSuperAdmin: boolean;
   checkedAt: Date;
 }
 
@@ -1349,6 +1350,7 @@ function toGroupInspectionSummary(group: GroupInspectionRecord): GroupInspection
           latestCapability: {
             botIsMember: latestCapability.botIsMember,
             botIsAdmin: latestCapability.botIsAdmin,
+            botIsSuperAdmin: latestCapability.botIsSuperAdmin,
             checkedAt: latestCapability.checkedAt
           }
         }

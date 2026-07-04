@@ -95,6 +95,7 @@ function capabilities(overrides: Partial<GroupCapabilities> = {}): GroupCapabili
   return {
     botIsMember: true,
     botIsAdmin: true,
+    botIsSuperAdmin: false,
     canSend: true,
     canChangeInfo: true,
     canAddMembers: true,

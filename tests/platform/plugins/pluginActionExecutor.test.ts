@@ -433,6 +433,7 @@ function capabilities(): GroupCapabilities {
   return {
     botIsMember: true,
     botIsAdmin: true,
+    botIsSuperAdmin: false,
     canSend: true,
     canChangeInfo: true,
     canAddMembers: true,
