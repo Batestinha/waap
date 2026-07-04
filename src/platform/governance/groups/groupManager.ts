@@ -541,7 +541,7 @@ export class GroupManager {
       });
       await this.syncGroupCommunityMetadataByGroupId(record.id, group.chatId, transport);
     }
-    const linkedChildren = await this.discoverConfiguredCommunityChildren(transport);
+    const linkedChildren = await this.discoverKnownCommunityChildren(transport);
     return uniqueKnownGroups([...discoverableGroups, ...linkedChildren]);
   }
 
@@ -1003,7 +1003,7 @@ export class GroupManager {
     }
   }
 
-  private async discoverConfiguredCommunityChildren(transport: TransportAdapter): Promise<KnownGroup[]> {
+  private async discoverKnownCommunityChildren(transport: TransportAdapter): Promise<KnownGroup[]> {
     const groupRegistry = this.db.groupRegistry as PrismaClient['groupRegistry'] & {
       findMany?: PrismaClient['groupRegistry']['findMany'];
     };
@@ -1013,20 +1013,23 @@ export class GroupManager {
     const communities = await groupRegistry.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
-        communityPolicy: {
-          is: {
-            enabled: true,
-            communityScopeId: { not: null }
-          }
-        }
+        enrollmentStatus: { not: EnrollmentStatus.LEFT },
+        OR: [
+          { communityMetadata: { is: { isCommunity: true } } },
+          { communityPolicy: { isNot: null } }
+        ]
       },
       select: {
         chatId: true,
         displayName: true
       }
     });
+    const suppressedCommunityChatIds = await this.suppressedDiscoveryChatIds(communities.map((community) => community.chatId));
     const discovered: KnownGroup[] = [];
     for (const community of communities) {
+      if (suppressedCommunityChatIds.has(community.chatId)) {
+        continue;
+      }
       discovered.push(...(await this.discoverLinkedCommunityChildren(community, transport)));
     }
     return discovered;
