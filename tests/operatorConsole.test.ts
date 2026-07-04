@@ -1603,6 +1603,9 @@ describe('operator console', () => {
     expect(app).toContain('Remove from management');
     expect(app).toContain('Enroll in management');
     expect(app).toContain('/management-mode');
+    expect(app).toContain('Inherit child modes');
+    expect(app).toContain("api(`/api/v1/operator-console/actions/${actionId}`");
+    expect(app).toContain("actionId: 'group.communityMap' | 'group.communityInherit'");
     expect(app).toContain('bulkMemberLiveDetails');
     expect(app).toContain('Loading member options...');
     expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(control.descriptor, props.live)}');

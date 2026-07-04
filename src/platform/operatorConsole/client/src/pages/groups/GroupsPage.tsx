@@ -29,6 +29,13 @@ interface GroupSummary {
   enrollmentStatus: string;
   managementMode: string;
   scopes?: Array<{ id: string; name: string; kind: string }> | undefined;
+  communityPolicy?: {
+    enabled: boolean;
+    communityScopeId?: string | undefined;
+    communityScopeName?: string | undefined;
+    createdAt?: string | undefined;
+    updatedAt?: string | undefined;
+  } | undefined;
   communityMetadata?: {
     linkedParentChatId?: string | undefined;
     isCommunity?: boolean | undefined;
@@ -884,7 +891,7 @@ function GroupDetailWorkspace(props: {
             {
               key: 'management',
               label: 'Management',
-              children: <ManagementTab group={group} runtimeBindingId={props.runtimeBindingId} run={run} />
+              children: <ManagementTab group={group} kind={props.selected?.kind ?? 'standalone'} scopes={props.scopes} runtimeBindingId={props.runtimeBindingId} run={run} />
             },
             {
               key: 'members',
@@ -951,10 +958,58 @@ function OverviewTab(props: {
 
 function ManagementTab(props: {
   group: GroupSummary;
+  kind: GroupKind;
+  scopes: ScopeOption[];
   runtimeBindingId?: string | undefined;
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
+  const { modal } = App.useApp();
+  const [savingInheritance, setSavingInheritance] = useState(false);
+  const isCommunity = props.kind === 'community' || props.group.communityMetadata?.isCommunity === true;
+  const communityScopeOptions = props.scopes
+    .filter((scope) => scope.kind === 'COMMUNITY_LIKE')
+    .map((scope) => ({ value: scope.value, label: scope.label }));
+  const communityScopeId = props.group.communityPolicy?.communityScopeId;
   const target = groupManagementBody(props.runtimeBindingId);
+  const runCommunityPolicyAction = async (actionId: 'group.communityMap' | 'group.communityInherit', body: Record<string, unknown>, success: string) => {
+    setSavingInheritance(true);
+    try {
+      await props.run(
+        () => api(`/api/v1/operator-console/actions/${actionId}`, {
+          method: 'POST',
+          bodyJson: {
+            ...target,
+            ...body,
+            chatId: props.group.chatId,
+            confirm: true
+          }
+        }),
+        success
+      );
+    } finally {
+      setSavingInheritance(false);
+    }
+  };
+  const confirmCommunityScope = (scopeId: string) => {
+    modal.confirm({
+      title: 'Map community scope',
+      content: 'Use this community-like scope for inherited child groups.',
+      okText: 'Map scope',
+      okButtonProps: { danger: true },
+      onOk: () => runCommunityPolicyAction('group.communityMap', { scopeId }, 'Community scope mapped.')
+    });
+  };
+  const confirmCommunityInheritance = (enabled: boolean) => {
+    modal.confirm({
+      title: enabled ? 'Enable community inheritance' : 'Disable community inheritance',
+      content: enabled
+        ? 'Child groups linked to this community will inherit this community management mode.'
+        : 'Child groups will keep their current management mode unless changed directly.',
+      okText: enabled ? 'Enable' : 'Disable',
+      okButtonProps: { danger: true },
+      onOk: () => runCommunityPolicyAction('group.communityInherit', { enabled }, enabled ? 'Community inheritance enabled.' : 'Community inheritance disabled.')
+    });
+  };
   const patchEnrollment = (action: 'enroll' | 'unenroll' | 'ignore' | 'unignore' | 'restore' | 'markLeft', success: string) =>
     props.run(
       () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/enrollment`, {
@@ -985,6 +1040,34 @@ function ManagementTab(props: {
             )}
           />
         </Descriptions.Item>
+        {isCommunity ? (
+          <>
+            <Descriptions.Item label="Inheritance scope">
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                value={communityScopeId}
+                loading={savingInheritance}
+                disabled={savingInheritance || communityScopeOptions.length === 0}
+                placeholder={communityScopeOptions.length ? 'Choose a community scope' : 'No community scopes'}
+                style={{ minWidth: 240 }}
+                options={communityScopeOptions}
+                onChange={(scopeId) => {
+                  if (scopeId) confirmCommunityScope(scopeId);
+                }}
+              />
+            </Descriptions.Item>
+            <Descriptions.Item label="Inherit child modes">
+              <Switch
+                checked={props.group.communityPolicy?.enabled === true}
+                loading={savingInheritance}
+                disabled={savingInheritance || !communityScopeId}
+                onChange={confirmCommunityInheritance}
+              />
+            </Descriptions.Item>
+          </>
+        ) : null}
       </Descriptions>
       <Space wrap>
         {props.group.enrollmentStatus === 'ENROLLED' ? (

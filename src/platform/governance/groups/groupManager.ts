@@ -29,7 +29,17 @@ const groupInspectionInclude = Prisma.validator<Prisma.GroupRegistryInclude>()({
     take: 1,
     orderBy: { checkedAt: 'desc' }
   },
-  communityMetadata: true
+  communityMetadata: true,
+  communityPolicy: {
+    include: {
+      communityScope: {
+        select: {
+          id: true,
+          name: true
+        }
+      }
+    }
+  }
 });
 
 const groupCommunityMetadataSelect = Prisma.validator<Prisma.GroupCommunityMetadataSelect>()({
@@ -103,6 +113,13 @@ export interface GroupInspectionSummary {
   createdAt: Date;
   updatedAt: Date;
   communityMetadata?: GroupCommunityMetadataSummary | undefined;
+  communityPolicy?: {
+    enabled: boolean;
+    communityScopeId?: string | undefined;
+    communityScopeName?: string | undefined;
+    createdAt?: Date | undefined;
+    updatedAt?: Date | undefined;
+  } | undefined;
   latestCapability?: GroupCapabilitySummary | undefined;
 }
 
@@ -1360,6 +1377,17 @@ function toGroupInspectionSummary(group: GroupInspectionRecord): GroupInspection
     updatedAt: group.updatedAt,
     ...(group.communityMetadata
       ? { communityMetadata: toGroupCommunityMetadataSummary(group.communityMetadata) }
+      : {}),
+    ...(group.communityPolicy
+      ? {
+          communityPolicy: {
+            enabled: group.communityPolicy.enabled,
+            communityScopeId: group.communityPolicy.communityScopeId ?? undefined,
+            communityScopeName: group.communityPolicy.communityScope?.name,
+            createdAt: group.communityPolicy.createdAt,
+            updatedAt: group.communityPolicy.updatedAt
+          }
+        }
       : {}),
     ...(latestCapability
       ? {
