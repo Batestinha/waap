@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Form, Input, InputNumber, Select, Space, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -107,10 +107,18 @@ function CreateScopeCard(props: { runAction: ReturnType<typeof useOperatorAction
   const [form] = Form.useForm();
   return (
     <Card title="Create Scope">
-      <Form layout="vertical" form={form} initialValues={{ kind: 'SINGLE_GROUP' }} onFinish={(values) => void props.runAction({ actionId: 'group.newScope', body: values, successMessage: 'Scope created.', onSuccess: () => form.resetFields() })}>
+      <Form layout="vertical" form={form} initialValues={{ kind: 'SINGLE_GROUP' }} onFinish={(values) => void props.runAction({
+        actionId: 'group.newScope',
+        body: values,
+        confirm: true,
+        confirmTitle: 'Create scope',
+        confirmContent: `Create ${values.kind} scope "${values.name}"?`,
+        successMessage: 'Scope created.',
+        onSuccess: () => form.resetFields()
+      })}>
         <Form.Item name="kind" label="Kind" rules={[{ required: true }]}><Select options={SCOPE_KINDS.map((value) => ({ value, label: value }))} /></Form.Item>
         <Form.Item name="name" label="Name" rules={[{ required: true }]}><Input /></Form.Item>
-        <Button type="primary" htmlType="submit">Create scope</Button>
+        <Button type="primary" htmlType="submit" icon={<Plus size={16} />}>Create scope</Button>
       </Form>
     </Card>
   );
