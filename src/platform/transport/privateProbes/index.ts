@@ -124,8 +124,8 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
   {
     id: 'community.linkedGroups.list',
     risk: 'read-only',
-    modules: ['WAWap', 'WADeprecatedSendIq'],
-    fallback: 'Unsupported when WhatsApp Web community IQ modules are unavailable.'
+    modules: ['WAWap', 'WADeprecatedSendIq', 'WAWebWidFactory', 'WAWebQuerySubGroupAction', 'WAWebCollections.WAWebUnjoinedSubgroupMetadataCollection'],
+    fallback: 'Unsupported when WhatsApp Web community IQ and unjoined-subgroup modules are unavailable.'
   },
   {
     id: 'community.create',
@@ -674,19 +674,37 @@ export async function runPrivateProbeInPage(
     if (!requireModule) {
       throw new Error('WhatsApp runtime module loader is unavailable.');
     }
-    const wap = requireModule('WAWap');
-    const sendIq = requireModule('WADeprecatedSendIq');
-    if (typeof wap?.wap !== 'function' || typeof sendIq?.deprecatedCastStanza !== 'function') {
-      throw new Error('WhatsApp community query modules are unavailable.');
+    const errors: string[] = [];
+    const groups: PrivateProbeCommunityLinkedGroup[] = [];
+
+    try {
+      const wap = requireModule('WAWap');
+      const sendIq = requireModule('WADeprecatedSendIq');
+      if (typeof wap?.wap !== 'function' || typeof sendIq?.deprecatedCastStanza !== 'function') {
+        throw new Error('WhatsApp community query modules are unavailable.');
+      }
+      const stanza = wap.wap('iq', {
+        id: typeof wap.generateId === 'function' ? wap.generateId() : 'community-' + Date.now(),
+        to: communityJid,
+        type: 'get',
+        xmlns: 'w:g2'
+      }, [wap.wap('sub_groups', {})]);
+      groups.push(...parseCommunityLinkedGroups(await sendIq.deprecatedCastStanza(stanza)));
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
     }
-    const stanza = wap.wap('iq', {
-      id: typeof wap.generateId === 'function' ? wap.generateId() : 'community-' + Date.now(),
-      to: communityJid,
-      type: 'get',
-      xmlns: 'w:g2'
-    }, [wap.wap('sub_groups', {})]);
-    const response = await sendIq.deprecatedCastStanza(stanza);
-    return parseCommunityLinkedGroups(response);
+
+    try {
+      groups.push(...(await listUnjoinedCommunitySubgroups(requireModule, communityJid)));
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+    }
+
+    const uniqueGroups = uniqueLinkedGroups(groups);
+    if (uniqueGroups.length === 0 && errors.length > 0) {
+      throw new Error(errors.join(' '));
+    }
+    return uniqueGroups;
   }
 
   async function createCommunity(input: unknown): Promise<PrivateProbeCreatedCommunity> {
@@ -885,18 +903,64 @@ export async function runPrivateProbeInPage(
     const groups = children(subGroupsNode, 'group');
     return groups.flatMap((groupNode) => {
       const attrs = recordAttr(groupNode, 'attrs');
-      const chatId = groupJidFromAttr(attrs.id);
+      const chatId = groupJidFromAttr(attrs.id ?? attrs.jid ?? attrs.gid);
       if (!chatId) {
         return [];
       }
-      const subject = typeof attrs.subject === 'string' ? attrs.subject.trim() : '';
-      const size = Number(attrs.size);
+      const subject = firstStringAttr(attrs, ['subject', 'name', 'title']);
+      const size = firstNumberAttr(attrs, ['size', 'participant_count', 'participants_count', 'participantCount']);
       return [{
         chatId,
         ...(subject ? { displayName: subject } : {}),
         ...(Number.isFinite(size) ? { participantCount: size } : {})
       }];
     });
+  }
+
+  async function listUnjoinedCommunitySubgroups(
+    requireModule: (moduleName: string) => any,
+    communityJid: string
+  ): Promise<PrivateProbeCommunityLinkedGroup[]> {
+    const widFactory = requireModule('WAWebWidFactory');
+    const querySubGroups = requireModule('WAWebQuerySubGroupAction');
+    const collections = requireModule('WAWebCollections');
+    const collection = collections?.WAWebUnjoinedSubgroupMetadataCollection;
+    if (typeof widFactory?.createWid !== 'function' || typeof querySubGroups?.queryAndUpdateSubgroupsMetadata !== 'function' || !collection) {
+      return [];
+    }
+
+    const communityWid = widFactory.createWid(communityJid);
+    await querySubGroups.queryAndUpdateSubgroupsMetadata(communityWid);
+    const models = Array.isArray(collection._models) ? collection._models : [];
+    return models.flatMap((model: any) => {
+      const raw = typeof model?.serialize === 'function' ? model.serialize() : model;
+      const parentGroupId = normalizeWid(raw?.parentGroupId ?? raw?.parentGroup ?? raw?.parent_group);
+      if (parentGroupId !== communityJid) {
+        return [];
+      }
+      const chatId = normalizeWid(raw?.id ?? raw?.jid ?? raw?.gid);
+      if (!chatId || chatId === communityJid) {
+        return [];
+      }
+      const displayName = firstStringAttr(raw ?? {}, ['subject', 'name', 'title']);
+      const participantCount = firstNumberAttr(raw ?? {}, ['size', 'participant_count', 'participants_count', 'participantCount']);
+      return [{
+        chatId,
+        ...(displayName ? { displayName } : {}),
+        ...(Number.isFinite(participantCount) ? { participantCount } : {})
+      }];
+    });
+  }
+
+  function uniqueLinkedGroups(groups: PrivateProbeCommunityLinkedGroup[]): PrivateProbeCommunityLinkedGroup[] {
+    const byChatId = new Map<string, PrivateProbeCommunityLinkedGroup>();
+    for (const group of groups) {
+      if (!group.chatId) {
+        continue;
+      }
+      byChatId.set(group.chatId, { ...byChatId.get(group.chatId), ...group });
+    }
+    return [...byChatId.values()];
   }
 
   function normalizeCreatedCommunity(raw: any, fallbackTitle: string, fallbackDescription: string | undefined): PrivateProbeCreatedCommunity {
@@ -967,6 +1031,26 @@ export async function runPrivateProbeInPage(
   function recordAttr(node: unknown, key: string): Record<string, any> {
     const value = isRecord(node) ? node[key] : undefined;
     return isRecord(value) ? value : {};
+  }
+
+  function firstStringAttr(record: Record<string, any>, keys: string[]): string {
+    for (const key of keys) {
+      const value = record[key];
+      if (typeof value === 'string' && value.trim()) {
+        return value.trim();
+      }
+    }
+    return '';
+  }
+
+  function firstNumberAttr(record: Record<string, any>, keys: string[]): number {
+    for (const key of keys) {
+      const value = Number(record[key]);
+      if (Number.isFinite(value)) {
+        return value;
+      }
+    }
+    return Number.NaN;
   }
 
   function groupJidFromAttr(value: unknown): string | undefined {

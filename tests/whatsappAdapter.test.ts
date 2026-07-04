@@ -670,7 +670,8 @@ describe('WhatsappWebJsAdapter', () => {
         attrs: {},
         content: [
           { tag: 'group', attrs: { id: 'child-a', subject: 'Child A', size: '12' }, content: [] },
-          { tag: 'group', attrs: { id: 'child-b@g.us', subject: 'Child B' }, content: [] }
+          { tag: 'group', attrs: { id: 'child-b@g.us', subject: 'Child B' }, content: [] },
+          { tag: 'group', attrs: { jid: 'child-c@g.us', name: 'Child C', participant_count: '7' }, content: [] }
         ]
       }]
     }));
@@ -678,6 +679,22 @@ describe('WhatsappWebJsAdapter', () => {
     const requireModule = vi.fn((moduleName: string) => {
       if (moduleName === 'WAWap') return wap;
       if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+      if (moduleName === 'WAWebWidFactory') return { createWid: (wid: string) => ({ _serialized: wid, toString: () => wid }) };
+      if (moduleName === 'WAWebQuerySubGroupAction') return { queryAndUpdateSubgroupsMetadata: vi.fn(async () => undefined) };
+      if (moduleName === 'WAWebCollections') {
+        return {
+          WAWebUnjoinedSubgroupMetadataCollection: {
+            _models: [{
+              serialize: () => ({
+                id: 'child-d@g.us',
+                parentGroupId: 'community@g.us',
+                subject: 'Child D',
+                size: 9
+              })
+            }]
+          }
+        };
+      }
       throw new Error();
     });
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -686,7 +703,9 @@ describe('WhatsappWebJsAdapter', () => {
       await adapter.start({});
       await expect(adapter.getCommunityLinkedGroups('community@g.us')).resolves.toEqual([
         { chatId: 'child-a@g.us', displayName: 'Child A', participantCount: 12 },
-        { chatId: 'child-b@g.us', displayName: 'Child B' }
+        { chatId: 'child-b@g.us', displayName: 'Child B' },
+        { chatId: 'child-c@g.us', displayName: 'Child C', participantCount: 7 },
+        { chatId: 'child-d@g.us', displayName: 'Child D', participantCount: 9 }
       ]);
     });
 
