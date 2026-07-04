@@ -308,7 +308,12 @@ function CommunityCard(props: {
   return (
     <Card
       className="community-card"
-      title={<GroupTitle group={props.node.community} kind="community" />}
+      title={
+        <Space direction="vertical" size={2} className="full-width">
+          <GroupTitle group={props.node.community} kind="community" />
+          <GroupMeta group={props.node.community} />
+        </Space>
+      }
       extra={
         <Space wrap>
           <Badge count={childCount} size="small"><Tag>child groups</Tag></Badge>
@@ -318,7 +323,6 @@ function CommunityCard(props: {
       }
     >
       <Space direction="vertical" size="small" className="full-width">
-        <GroupMeta group={props.node.community} />
         {announcementCount ? (
           <div className="group-card-grid">
             {props.node.announcementGroups.map((group) => (

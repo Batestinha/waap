@@ -556,6 +556,11 @@ select {
   min-width: 0;
 }
 
+.ant-card .ant-card-head .ant-card-head-title {
+  overflow: visible;
+  white-space: normal;
+}
+
 .ant-card-extra {
   white-space: normal;
 }
