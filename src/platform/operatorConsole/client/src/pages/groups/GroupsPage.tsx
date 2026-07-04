@@ -566,7 +566,7 @@ function BulkNativeControlsCard(props: {
           />
         ) : null}
         {bulkMemberOptionsLoading ? <Typography.Text type="secondary">Loading member options...</Typography.Text> : null}
-        {selectedControl?.implementation !== 'implemented' ? (
+        {selectedControl && selectedControl.implementation !== 'implemented' ? (
           <Alert type="info" showIcon message={selectedControl?.unsupportedReason ?? 'This native control is not implemented by the selected runtime yet.'} />
         ) : null}
         <Space wrap>
