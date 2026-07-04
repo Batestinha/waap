@@ -127,6 +127,37 @@ interface BrowserDialogRecord {
   action: 'accepted';
 }
 
+interface ScrollLayoutCheck {
+  at: string;
+  pageId?: string | undefined;
+  viewport?: string | undefined;
+  name: string;
+  selector: string;
+  required: boolean;
+  present: boolean;
+  scrolled: boolean;
+  elementScrollDelta: number;
+  windowScrollDelta: number;
+  clientHeight: number;
+  scrollHeight: number;
+  overflowY: string;
+}
+
+interface ScrollLayoutFailure {
+  at: string;
+  pageId?: string | undefined;
+  viewport?: string | undefined;
+  name: string;
+  selector: string;
+  details: string;
+  metadata?: Record<string, string | number | boolean | null> | undefined;
+}
+
+interface ScrollLayoutReport {
+  checks: ScrollLayoutCheck[];
+  failures: ScrollLayoutFailure[];
+}
+
 interface SemanticInteractionFailure {
   at: string;
   pageId?: string | undefined;
@@ -194,6 +225,7 @@ interface SoakReport {
     pageCount: number;
   } | undefined;
   visits: PageVisit[];
+  layout: ScrollLayoutReport;
   interactions: InteractionReport;
   events: BrowserEvent[];
   artifactsDir: string;
@@ -296,6 +328,7 @@ async function main(): Promise<void> {
       authTokenSource: config.authTokenSource
     },
     visits: [],
+    layout: { checks: [], failures: [] },
     interactions: emptyInteractionReport(config.interactionMode),
     events: [],
     artifactsDir: config.artifactsDir
@@ -329,8 +362,9 @@ async function main(): Promise<void> {
       }
 
       await installSafeMutationBlocker(page, runContext, report.interactions);
-      await verifyResponsiveShell(page, config, runContext);
+      await verifyResponsiveShell(page, config, runContext, report.layout);
       await runPageLoop(page, pages, config, runContext, report);
+      assertNoScrollLayoutFailures(report.layout.failures);
       assertNoBrowserEvents(report.events);
       assertNoSemanticInteractionFailures(report.interactions.semanticFailures);
       report.status = 'passed';
@@ -349,6 +383,8 @@ async function main(): Promise<void> {
     console.log(JSON.stringify({
       status: report.status,
       pagesVisited: report.visits.length,
+      layoutChecks: report.layout.checks.length,
+      layoutFailures: report.layout.failures.length,
       interactionVisits: report.interactions.visits.length,
       interactions: report.interactions.totals,
       semanticFailures: report.interactions.semanticFailures.length,
@@ -590,9 +626,15 @@ async function fetchPrivateManifest(page: Page): Promise<OperatorConsoleManifest
   });
 }
 
-async function verifyResponsiveShell(page: Page, config: Config, runContext: RunContext): Promise<void> {
+async function verifyResponsiveShell(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  layout: ScrollLayoutReport
+): Promise<void> {
   for (const viewport of config.viewports) {
     runContext.currentViewport = viewport.name;
+    runContext.currentPageId = 'shell';
     try {
       await page.setViewport({
         width: viewport.width,
@@ -610,15 +652,28 @@ async function verifyResponsiveShell(page: Page, config: Config, runContext: Run
         );
         await page.click('button[aria-label="Toggle navigation"]');
         await page.waitForSelector('.operator-mobile-nav', { visible: true, timeout: config.requestTimeoutMs });
+        await verifyScrollProbe(page, {
+          name: 'mobile navigation drawer',
+          selector: '.operator-mobile-nav .ant-drawer-body',
+          required: true
+        }, runContext, layout);
         await page.keyboard.press('Escape');
       } else {
         await page.waitForSelector('.operator-sider .ant-menu', { visible: true, timeout: config.requestTimeoutMs });
+        await verifyScrollProbe(page, {
+          name: 'desktop navigation sidebar',
+          selector: '.operator-sider .ant-layout-sider-children',
+          required: true
+        }, runContext, layout);
       }
     } catch (error) {
       await screenshot(page, config, `${viewport.name}-responsive-shell`);
       throw error;
+    } finally {
+      await cleanupScrollProbes(page);
     }
   }
+  runContext.currentPageId = undefined;
 }
 
 async function runPageLoop(
@@ -646,6 +701,7 @@ async function runPageLoop(
         console.error(`[operator-console-soak] visit ${viewport.name} ${descriptor.id}`);
         const visit = await visitOperatorPage(page, descriptor, viewport, config);
         report.visits.push(visit);
+        await verifyScrollLayout(page, viewport, runContext, report.layout);
         const exerciseKey = `${descriptor.id}:${viewport.name}`;
         if (config.interactionMode !== 'off' && !exercised.has(exerciseKey)) {
           console.error(`[operator-console-soak] interact ${viewport.name} ${descriptor.id}`);
@@ -729,6 +785,238 @@ async function assertHealthyPage(page: Page, descriptor: OperatorConsolePageDesc
   }
 }
 
+interface ScrollProbeSpec {
+  name: string;
+  selector: string;
+  required: boolean;
+}
+
+interface PreparedScrollProbe {
+  id: string;
+  name: string;
+  selector: string;
+  required: boolean;
+  beforeElementScrollTop: number;
+  beforeWindowScrollY: number;
+  clientHeight: number;
+  scrollHeight: number;
+  overflowY: string;
+  centerX: number;
+  centerY: number;
+}
+
+async function verifyScrollLayout(
+  page: Page,
+  viewport: ViewportProfile,
+  runContext: RunContext,
+  layout: ScrollLayoutReport
+): Promise<void> {
+  if (viewport.isMobile) {
+    return;
+  }
+  await verifyScrollProbe(page, {
+    name: 'desktop navigation sidebar',
+    selector: '.operator-sider .ant-layout-sider-children',
+    required: true
+  }, runContext, layout);
+  await verifyScrollProbe(page, {
+    name: 'workbench rail',
+    selector: '.operator-workbench-rail',
+    required: false
+  }, runContext, layout);
+  await verifyScrollProbe(page, {
+    name: 'log/output block',
+    selector: '.log-block',
+    required: false
+  }, runContext, layout);
+  await verifyScrollProbe(page, {
+    name: 'bounded picker list',
+    selector: '.account-picker-list',
+    required: false
+  }, runContext, layout);
+  await cleanupScrollProbes(page);
+}
+
+async function verifyScrollProbe(
+  page: Page,
+  spec: ScrollProbeSpec,
+  runContext: RunContext,
+  layout: ScrollLayoutReport
+): Promise<void> {
+  const prepared = await prepareScrollProbe(page, spec);
+  if (!prepared) {
+    const check = scrollLayoutCheck(runContext, spec, {
+      present: false,
+      scrolled: false,
+      elementScrollDelta: 0,
+      windowScrollDelta: 0,
+      clientHeight: 0,
+      scrollHeight: 0,
+      overflowY: ''
+    });
+    layout.checks.push(check);
+    if (spec.required) {
+      layout.failures.push({
+        at: check.at,
+        pageId: check.pageId,
+        viewport: check.viewport,
+        name: spec.name,
+        selector: spec.selector,
+        details: 'Required scroll region was not present.'
+      });
+    }
+    return;
+  }
+
+  await page.mouse.move(prepared.centerX, prepared.centerY);
+  await page.mouse.wheel({ deltaY: 420 });
+  await sleep(100);
+
+  const result = await page.evaluate((id) => {
+    const element = document.querySelector(`[data-operator-scroll-probe-id="${id}"]`);
+    if (!(element instanceof HTMLElement)) {
+      return null;
+    }
+    return {
+      elementScrollTop: element.scrollTop,
+      windowScrollY: window.scrollY,
+      clientHeight: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+      overflowY: window.getComputedStyle(element).overflowY
+    };
+  }, prepared.id);
+  if (!result) {
+    layout.failures.push({
+      at: new Date().toISOString(),
+      pageId: runContext.currentPageId,
+      viewport: runContext.currentViewport,
+      name: spec.name,
+      selector: spec.selector,
+      details: 'Scroll probe target disappeared before verification.'
+    });
+    return;
+  }
+
+  const elementScrollDelta = result.elementScrollTop - prepared.beforeElementScrollTop;
+  const windowScrollDelta = result.windowScrollY - prepared.beforeWindowScrollY;
+  const scrolled = elementScrollDelta >= 24 && Math.abs(windowScrollDelta) <= 4;
+  const check = scrollLayoutCheck(runContext, spec, {
+    present: true,
+    scrolled,
+    elementScrollDelta,
+    windowScrollDelta,
+    clientHeight: result.clientHeight,
+    scrollHeight: result.scrollHeight,
+    overflowY: result.overflowY
+  });
+  layout.checks.push(check);
+  if (!scrolled) {
+    layout.failures.push({
+      at: check.at,
+      pageId: check.pageId,
+      viewport: check.viewport,
+      name: spec.name,
+      selector: spec.selector,
+      details: 'Expected this bounded UI region to consume wheel scrolling without moving the top-level page.',
+      metadata: {
+        elementScrollDelta,
+        windowScrollDelta,
+        clientHeight: result.clientHeight,
+        scrollHeight: result.scrollHeight,
+        overflowY: result.overflowY,
+        required: spec.required
+      }
+    });
+  }
+}
+
+async function prepareScrollProbe(page: Page, spec: ScrollProbeSpec): Promise<PreparedScrollProbe | null> {
+  return page.evaluate((probeSpec) => {
+    const target = Array.from(document.querySelectorAll(probeSpec.selector))
+      .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisibleForScrollProbe(candidate));
+    if (!target) {
+      return null;
+    }
+    const id = `operator-scroll-probe-${Math.random().toString(36).slice(2)}`;
+    target.setAttribute('data-operator-scroll-probe-id', id);
+    target.querySelectorAll('[data-operator-scroll-probe-filler="true"]').forEach((node) => node.remove());
+    const filler = document.createElement('span');
+    filler.setAttribute('data-operator-scroll-probe-filler', 'true');
+    filler.textContent = 'Operator console scroll probe';
+    Object.assign(filler.style, {
+      display: 'block',
+      width: '1px',
+      height: '1800px',
+      minHeight: '1800px',
+      pointerEvents: 'none'
+    });
+    target.appendChild(filler);
+    target.scrollTop = 0;
+    target.scrollLeft = 0;
+    target.scrollIntoView({ block: 'center', inline: 'center' });
+    const rect = target.getBoundingClientRect();
+    const centerX = clamp(rect.left + Math.min(rect.width / 2, 120), 2, window.innerWidth - 2);
+    const centerY = clamp(rect.top + Math.min(rect.height / 2, 120), 2, window.innerHeight - 2);
+    return {
+      id,
+      name: probeSpec.name,
+      selector: probeSpec.selector,
+      required: probeSpec.required,
+      beforeElementScrollTop: target.scrollTop,
+      beforeWindowScrollY: window.scrollY,
+      clientHeight: target.clientHeight,
+      scrollHeight: target.scrollHeight,
+      overflowY: window.getComputedStyle(target).overflowY,
+      centerX,
+      centerY
+    };
+
+    function clamp(value: number, min: number, max: number): number {
+      return Math.min(Math.max(value, min), max);
+    }
+
+    function isVisibleForScrollProbe(element: HTMLElement): boolean {
+      if (element.closest('[hidden], [aria-hidden="true"], .ant-drawer-hidden, .ant-select-dropdown-hidden')) {
+        return false;
+      }
+      const style = window.getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+        return false;
+      }
+      return Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
+    }
+  }, spec);
+}
+
+async function cleanupScrollProbes(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    document.querySelectorAll('[data-operator-scroll-probe-filler="true"]').forEach((node) => node.remove());
+    document.querySelectorAll('[data-operator-scroll-probe-id]').forEach((node) => {
+      if (node instanceof HTMLElement) {
+        node.removeAttribute('data-operator-scroll-probe-id');
+        node.scrollTop = 0;
+      }
+    });
+    window.scrollTo(window.scrollX, 0);
+  }).catch(() => undefined);
+}
+
+function scrollLayoutCheck(
+  runContext: RunContext,
+  spec: ScrollProbeSpec,
+  result: Omit<ScrollLayoutCheck, 'at' | 'pageId' | 'viewport' | 'name' | 'selector' | 'required'>
+): ScrollLayoutCheck {
+  return {
+    at: new Date().toISOString(),
+    pageId: runContext.currentPageId,
+    viewport: runContext.currentViewport,
+    name: spec.name,
+    selector: spec.selector,
+    required: spec.required,
+    ...result
+  };
+}
+
 async function exerciseOperatorPage(
   page: Page,
   descriptor: OperatorConsolePageDescriptor,
@@ -747,7 +1035,8 @@ async function exerciseOperatorPage(
     await exerciseVisibleControls(page, config, runContext, interactions, visit, 'all');
     await exerciseTabs(page, config, runContext, interactions, visit);
     await exerciseActionRunner(page, config, runContext, interactions, visit);
-    await exerciseButtons(page, config, runContext, interactions, visit, 'all', 0);
+    await closeTransientSurfaces(page, config, visit);
+    await exerciseButtons(page, config, runContext, interactions, visit, 'page', 0);
     if (visit.uploadsSeen === 0) {
       recordSkip(interactions, runContext, 'upload', 'file input', 'No upload controls are rendered on this page.');
     }
@@ -1582,6 +1871,9 @@ function elementLabel(element: InteractiveElement): string {
 
 function skipReasonForButton(button: InteractiveElement): string | null {
   const label = elementLabel(button).toLowerCase();
+  if (button.role === 'switch' || button.classes.includes('ant-switch')) {
+    return 'Switch controls are exercised by the dedicated switch probe.';
+  }
   if (label.includes('log out')) {
     return 'Logging out would end the authenticated soak session.';
   }
@@ -2051,6 +2343,17 @@ function assertNoBrowserEvents(events: BrowserEvent[]): void {
   }
   const preview = events.slice(0, 5).map((event) => `${event.kind}: ${event.message}`).join('\n');
   throw new Error(`Browser soak captured ${events.length} unexpected browser/API event(s):\n${preview}`);
+}
+
+function assertNoScrollLayoutFailures(failures: ScrollLayoutFailure[]): void {
+  if (failures.length === 0) {
+    return;
+  }
+  const preview = failures.slice(0, 20).map((failure) => {
+    const metadata = failure.metadata ? ` ${JSON.stringify(failure.metadata)}` : '';
+    return `${failure.viewport ?? '-'} ${failure.pageId ?? '-'} ${failure.name} (${failure.selector}): ${failure.details}${metadata}`;
+  }).join('\n');
+  throw new Error(`Browser soak captured ${failures.length} scroll layout failure(s):\n${preview}`);
 }
 
 function assertNoSemanticInteractionFailures(failures: SemanticInteractionFailure[]): void {

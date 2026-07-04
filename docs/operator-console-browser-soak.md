@@ -46,9 +46,12 @@ The runner verifies:
 - private manifest page discovery
 - desktop sidebar and mobile drawer shell behavior
 - every declared page renders non-empty content without error/404 markers
+- bounded viewport scrolling for the desktop navigation sidebar, mobile navigation drawer, workbench rails, log/output blocks, and long picker lists when those regions are rendered
 - visible tabs, drawers, modals, text inputs, textareas, numeric fields, Ant Design selectors, native selectors, checkboxes, switches, radios, form submit buttons, action-runner selections, and in-page buttons
 - upload inputs when the rendered frontend exposes them; pages without upload inputs are recorded as skipped upload coverage
 - frontend mutation paths without changing backend state, by responding to browser `POST`, `PUT`, `PATCH`, and `DELETE` requests under `/api/` with a soak stub response
 - unexpected browser console errors, request failures, and HTTP 4xx/5xx responses are absent
 
 The safe interaction crawl is read-only from the backend's perspective. It deliberately skips logout, external navigation, export/download, browser-reload, and clipboard-only controls, and records those skips in the report. It does not invoke dangerous Docker lifecycle actions, reset data, remove volumes, or intentionally mutate operator-console state.
+
+The scroll layout probe temporarily adds overflow content to expected bounded regions and uses browser wheel input to verify the region consumes scroll independently from the top-level page. Results are written to `layout.checks`; failures are written to `layout.failures`.

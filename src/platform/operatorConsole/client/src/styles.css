@@ -1,6 +1,7 @@
 html,
 body,
 #root {
+  height: 100%;
   min-height: 100%;
   margin: 0;
   background: #0f141b;
@@ -29,6 +30,7 @@ select {
 .operator-sider .ant-layout-sider-children {
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
 }
 
 .operator-brand {
@@ -521,8 +523,10 @@ select {
 
 .log-block {
   max-width: 100%;
+  max-height: min(56vh, 680px);
   overflow: auto;
   margin: 0;
+  overscroll-behavior: contain;
 }
 
 .log-block {
@@ -539,6 +543,16 @@ select {
 .ant-drawer-content,
 .ant-modal-content {
   box-shadow: none;
+}
+
+.ant-drawer-body,
+.ant-modal-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ant-modal-body {
+  max-height: calc(100vh - 180px);
 }
 
 .ant-card-head {
@@ -777,6 +791,31 @@ select {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 12px;
+}
+
+@media (min-width: 768px) {
+  .operator-sider {
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .operator-sider .ant-layout-sider-children {
+    height: 100%;
+    max-height: 100vh;
+  }
+
+  .operator-workbench-rail {
+    position: sticky;
+    top: 84px;
+    max-height: calc(100vh - 104px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
 }
 
 @media (min-width: 1200px) {

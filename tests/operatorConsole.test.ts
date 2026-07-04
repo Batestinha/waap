@@ -1531,6 +1531,7 @@ describe('operator console', () => {
     expect(app).not.toContain('bots running');
     expect(app).not.toContain('numberValue(profiles.running)');
     expect(css).toContain('@media (max-width: 767px)');
+    expect(css).toContain('@media (min-width: 768px)');
     expect(css).toContain('.operator-content');
     expect(css).toContain('.schema-object-grid');
     expect(css).toContain('.schema-key-value-row');
@@ -1543,6 +1544,11 @@ describe('operator console', () => {
     expect(css).toContain('.ant-drawer-content');
     expect(css).toContain('.ant-menu-dark');
     expect(css).toContain('.resource-list-item');
+    expect(css).toContain('.operator-sider .ant-layout-sider-children');
+    expect(css).toContain('height: 100vh;');
+    expect(css).toContain('.operator-workbench-rail');
+    expect(css).toContain('max-height: calc(100vh - 104px);');
+    expect(css).toContain('overscroll-behavior: contain;');
     expect(app).not.toContain('className="data-table"');
   });
 
