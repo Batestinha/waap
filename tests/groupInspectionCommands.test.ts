@@ -905,6 +905,212 @@ describe('group inspection commands', () => {
     }));
   });
 
+  it('updates already-enrolled child modes when community inheritance is enabled', async () => {
+    const communityChatId = '120363111111111111@g.us';
+    const observedAt = new Date('2026-06-10T04:00:00.000Z');
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = {
+      waIdentity: {
+        findFirst: vi.fn(async () => null),
+        create: vi.fn(async () => ({
+          id: 'actor-1',
+          wid: 'admin@c.us',
+          displayName: null,
+          firstSeenAt: observedAt,
+          lastSeenAt: observedAt
+        })),
+        update: vi.fn()
+      },
+      waIdentityAlias: {
+        findFirst: vi.fn(async () => null),
+        upsert: vi.fn(async () => ({}))
+      },
+      groupRegistry: {
+        findMany: vi.fn(async () => [{
+          id: 'child-group',
+          chatId: GROUP_CHAT_ID,
+          communityMetadata: {
+            linkedParentChatId: communityChatId,
+            isCommunity: false,
+            isCommunityAnnounce: false,
+            metadataSource: 'chat.groupMetadata',
+            observedAt
+          }
+        }]),
+        findUnique: vi.fn(async ({ where }: {
+          where: {
+            id?: string;
+            runtimeBindingId_chatId?: { chatId: string };
+          };
+        }) => {
+          if (where.id === 'child-group') {
+            return {
+              id: 'child-group',
+              chatId: GROUP_CHAT_ID,
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.ASSIST
+            };
+          }
+          if (where.runtimeBindingId_chatId?.chatId === communityChatId) {
+            return {
+              id: 'community-group',
+              chatId: communityChatId,
+              displayName: 'Ops Community',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.MANAGE,
+              communityPolicy: {
+                enabled: true,
+                communityScopeId: 'scope-community',
+                communityScope: {
+                  id: 'scope-community',
+                  botProfileId: 'test-bot'
+                }
+              }
+            };
+          }
+          return null;
+        }),
+        update: vi.fn(async () => ({}))
+      },
+      communityInheritancePolicy: {
+        upsert: vi.fn(async () => ({
+          communityGroupId: 'community-group',
+          enabled: true,
+          communityScopeId: 'scope-community',
+          createdAt: observedAt,
+          updatedAt: observedAt,
+          communityGroup: {
+            id: 'community-group',
+            chatId: communityChatId,
+            displayName: 'Ops Community',
+            managementMode: ManagementMode.MANAGE
+          },
+          communityScope: {
+            id: 'scope-community',
+            name: 'Ops'
+          }
+        }))
+      },
+      scopeGroup: {
+        findUnique: vi.fn(async () => ({ scopeId: 'scope-community', groupId: 'child-group' })),
+        upsert: vi.fn(async () => ({}))
+      }
+    };
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
+
+    await manager.setCommunityInheritanceEnabled(communityChatId, true, 'admin@c.us');
+
+    expect(db.groupRegistry.update).toHaveBeenCalledWith({
+      where: { id: 'child-group' },
+      data: {
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        managementMode: ManagementMode.MANAGE
+      }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-community',
+      groupId: 'child-group',
+      action: 'group.community.mode_inherited',
+      targetJson: expect.objectContaining({
+        chatId: GROUP_CHAT_ID,
+        communityChatId,
+        previousManagementMode: ManagementMode.ASSIST,
+        newManagementMode: ManagementMode.MANAGE,
+        mode: ManagementMode.MANAGE
+      })
+    }));
+  });
+
+  it('resyncs enrolled child modes when an inherited community mode changes', async () => {
+    const communityChatId = '120363111111111111@g.us';
+    const observedAt = new Date('2026-06-10T04:00:00.000Z');
+    const audit = { record: vi.fn(async () => undefined) };
+    const db = {
+      groupRegistry: {
+        upsert: vi.fn(async () => ({
+          id: 'community-group',
+          chatId: communityChatId,
+          communityPolicy: {
+            enabled: true,
+            communityScopeId: 'scope-community'
+          }
+        })),
+        findMany: vi.fn(async () => [{
+          id: 'child-group',
+          chatId: GROUP_CHAT_ID,
+          communityMetadata: {
+            linkedParentChatId: communityChatId,
+            isCommunity: false,
+            isCommunityAnnounce: false,
+            metadataSource: 'chat.groupMetadata',
+            observedAt
+          }
+        }]),
+        findUnique: vi.fn(async ({ where }: {
+          where: {
+            id?: string;
+            runtimeBindingId_chatId?: { chatId: string };
+          };
+        }) => {
+          if (where.id === 'child-group') {
+            return {
+              id: 'child-group',
+              chatId: GROUP_CHAT_ID,
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.ASSIST
+            };
+          }
+          if (where.runtimeBindingId_chatId?.chatId === communityChatId) {
+            return {
+              id: 'community-group',
+              chatId: communityChatId,
+              displayName: 'Ops Community',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.MANAGE,
+              communityPolicy: {
+                enabled: true,
+                communityScopeId: 'scope-community',
+                communityScope: {
+                  id: 'scope-community',
+                  botProfileId: 'test-bot'
+                }
+              }
+            };
+          }
+          return null;
+        }),
+        update: vi.fn(async () => ({}))
+      },
+      scopeGroup: {
+        findUnique: vi.fn(async () => ({ scopeId: 'scope-community', groupId: 'child-group' })),
+        upsert: vi.fn(async () => ({}))
+      }
+    };
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
+
+    await manager.setMode(communityChatId, ManagementMode.MANAGE);
+
+    expect(db.groupRegistry.update).toHaveBeenCalledWith({
+      where: { id: 'child-group' },
+      data: {
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        managementMode: ManagementMode.MANAGE
+      }
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-community',
+      groupId: 'child-group',
+      action: 'group.community.mode_inherited',
+      targetJson: expect.objectContaining({
+        chatId: GROUP_CHAT_ID,
+        communityChatId,
+        previousManagementMode: ManagementMode.ASSIST,
+        newManagementMode: ManagementMode.MANAGE,
+        mode: ManagementMode.MANAGE
+      })
+    }));
+  });
+
   it('discovers and auto-enrolls community children from the parent transport query', async () => {
     const communityChatId = '120363111111111111@g.us';
     const audit = { record: vi.fn(async () => undefined) };

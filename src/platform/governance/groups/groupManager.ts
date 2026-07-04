@@ -734,7 +734,7 @@ export class GroupManager {
 
   async setMode(chatId: string, mode: ManagementMode): Promise<void> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
-    await this.db.groupRegistry.upsert({
+    const group = await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(chatId),
       create: {
         runtimeBindingId: this.runtimeBindingId,
@@ -743,8 +743,21 @@ export class GroupManager {
         enrollmentStatus: EnrollmentStatus.ENROLLED,
         managementMode: mode
       },
-      update: { managementMode: mode }
+      update: { managementMode: mode },
+      select: {
+        id: true,
+        chatId: true,
+        communityPolicy: {
+          select: {
+            enabled: true,
+            communityScopeId: true
+          }
+        }
+      }
     });
+    if (group.communityPolicy?.enabled && group.communityPolicy.communityScopeId) {
+      await this.autoEnrollKnownCommunityChildren(group);
+    }
   }
 
   async health(chatId: string, transport: TransportAdapter): Promise<string> {
@@ -1194,7 +1207,8 @@ export class GroupManager {
       }
     });
     const shouldEnroll = group.enrollmentStatus !== EnrollmentStatus.ENROLLED;
-    if (shouldEnroll) {
+    const shouldInheritMode = group.managementMode !== communityGroup.managementMode;
+    if (shouldEnroll || shouldInheritMode) {
       await this.db.groupRegistry.update({
         where: { id: group.id },
         data: {
@@ -1217,18 +1231,20 @@ export class GroupManager {
       update: {}
     });
 
-    if (shouldEnroll || !existingLink) {
+    if (shouldEnroll || !existingLink || shouldInheritMode) {
       await this.audit.record({
         scopeId: communityScope.id,
         groupId: group.id,
-        action: 'group.community.auto_enrolled',
+        action: shouldEnroll || !existingLink ? 'group.community.auto_enrolled' : 'group.community.mode_inherited',
         targetJson: {
           chatId,
           communityChatId: communityGroup.chatId,
           communityScopeId: communityScope.id,
           previousStatus: group.enrollmentStatus,
           newStatus: shouldEnroll ? EnrollmentStatus.ENROLLED : group.enrollmentStatus,
-          mode: shouldEnroll ? communityGroup.managementMode : group.managementMode,
+          previousManagementMode: group.managementMode,
+          newManagementMode: shouldEnroll || shouldInheritMode ? communityGroup.managementMode : group.managementMode,
+          mode: shouldEnroll || shouldInheritMode ? communityGroup.managementMode : group.managementMode,
           linkedParentChatId
         }
       });
