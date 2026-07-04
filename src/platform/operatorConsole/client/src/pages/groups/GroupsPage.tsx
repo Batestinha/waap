@@ -535,6 +535,7 @@ function BulkNativeControlsCard(props: {
     <Card title="Bulk Native Controls">
       <Space direction="vertical" size="middle" className="full-width">
         <Select
+          className="full-width"
           mode="multiple"
           allowClear
           showSearch
@@ -545,6 +546,7 @@ function BulkNativeControlsCard(props: {
           onChange={setTargetChatIds}
         />
         <Select
+          className="full-width"
           showSearch
           optionFilterProp="label"
           placeholder="Choose a native control"
