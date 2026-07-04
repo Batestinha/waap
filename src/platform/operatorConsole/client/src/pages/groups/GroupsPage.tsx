@@ -134,6 +134,8 @@ interface NativeControlAvailability {
   implementation: string;
 }
 
+type WidSelectOption = { value: string; label: string };
+
 export function GroupsPage(props: RoutedPageProps): ReactElement {
   const { message, modal } = App.useApp();
   const [selected, setSelected] = useState<{ group: GroupSummary; kind: GroupKind } | null>(null);
@@ -415,6 +417,8 @@ function BulkNativeControlsCard(props: {
   const [draft, setDraft] = useState<unknown>({});
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<unknown>(null);
+  const [bulkMemberLiveDetails, setBulkMemberLiveDetails] = useState<LiveDetail[]>([]);
+  const [bulkMemberOptionsLoading, setBulkMemberOptionsLoading] = useState(false);
   const controls = props.controls
     .filter((control) => control.bulkSupported)
     .sort((left, right) => left.section.localeCompare(right.section) || left.order - right.order);
@@ -430,6 +434,37 @@ function BulkNativeControlsCard(props: {
       setResult(null);
     }
   }, [selectedControl?.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (selectedControl?.mutationKind !== 'members' || !targetChatIds.length) {
+      setBulkMemberLiveDetails([]);
+      setBulkMemberOptionsLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+    setBulkMemberOptionsLoading(true);
+    void Promise.all(targetChatIds.map(async (chatId) => {
+      try {
+        const query = runtimeBindingQuery(props.runtimeBindingId);
+        return await api<LiveDetail>(`/api/v1/groups/${encodeURIComponent(chatId)}/live${query ? `?${query}` : ''}`);
+      } catch {
+        return null;
+      }
+    })).then((details) => {
+      if (!cancelled) {
+        setBulkMemberLiveDetails(details.filter((detail): detail is LiveDetail => Boolean(detail)));
+      }
+    }).finally(() => {
+      if (!cancelled) {
+        setBulkMemberOptionsLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedControl?.id, selectedControl?.mutationKind, targetChatIds.join('\n'), props.runtimeBindingId]);
 
   const execute = async (dryRun: boolean) => {
     if (!selectedControl || !targetChatIds.length) {
@@ -502,10 +537,12 @@ function BulkNativeControlsCard(props: {
             descriptor={selectedControl}
             draft={draft}
             disabled={running || selectedControl.implementation !== 'implemented'}
+            stringOptionsByPath={nativeControlStringOptions(selectedControl, bulkMemberLiveDetails)}
             onChange={setDraft}
             onCommit={setDraft}
           />
         ) : null}
+        {bulkMemberOptionsLoading ? <Typography.Text type="secondary">Loading member options...</Typography.Text> : null}
         {selectedControl?.implementation !== 'implemented' ? (
           <Alert type="info" showIcon message={selectedControl?.unsupportedReason ?? 'This native control is not implemented by the selected runtime yet.'} />
         ) : null}
@@ -522,6 +559,7 @@ function BulkNativeControlsCard(props: {
 function NativeControlsPanel(props: {
   chatId: string;
   runtimeBindingId?: string | undefined;
+  live?: LiveDetail | null | undefined;
   nativeControls?: NativeControlsState | undefined;
   sections?: string[] | undefined;
   excludeSections?: string[] | undefined;
@@ -562,6 +600,7 @@ function NativeControlsPanel(props: {
                 runtimeBindingId={props.runtimeBindingId}
                 control={control}
                 defaultValue={props.defaults?.[control.descriptor.id]}
+                stringOptionsByPath={nativeControlStringOptions(control.descriptor, props.live)}
                 modal={props.modal}
                 run={props.run}
               />
@@ -578,6 +617,7 @@ function NativeControlField(props: {
   runtimeBindingId?: string | undefined;
   control: NativeControlState;
   defaultValue?: unknown;
+  stringOptionsByPath?: Record<string, WidSelectOption[]> | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
@@ -640,6 +680,7 @@ function NativeControlField(props: {
             descriptor={descriptor}
             draft={draft}
             disabled={disabled}
+            stringOptionsByPath={props.stringOptionsByPath}
             onChange={setDraft}
             onCommit={(value) => {
               if (descriptor.mutationKind !== 'image') {
@@ -666,6 +707,7 @@ function NativeControlInput(props: {
   descriptor: NativeControlDescriptor;
   draft: unknown;
   disabled: boolean;
+  stringOptionsByPath?: Record<string, WidSelectOption[]> | undefined;
   onChange: (value: unknown) => void;
   onCommit: (value: unknown) => void;
 }): ReactElement {
@@ -675,6 +717,7 @@ function NativeControlInput(props: {
       ui={props.descriptor.ui.widget === 'action' ? { widget: 'text' } : props.descriptor.ui}
       value={props.draft}
       disabled={props.disabled}
+      stringOptionsByPath={props.stringOptionsByPath}
       onChange={props.onChange}
       onCommit={props.onCommit}
     />
@@ -694,6 +737,74 @@ function defaultForNativeSchema(schema: ControlSchemaMetadata): unknown {
   }
   if (schema.type === 'enum') return schema.enum?.[0]?.value ?? '';
   return '';
+}
+
+function nativeControlStringOptions(control: NativeControlDescriptor, live: LiveDetail | LiveDetail[] | null | undefined): Record<string, WidSelectOption[]> | undefined {
+  if (control.mutationKind !== 'members') {
+    return undefined;
+  }
+  const options = widOptionsForNativeControl(control, live);
+  if (!options.length) {
+    return undefined;
+  }
+  return {
+    '': options,
+    participantWids: options,
+    ownerWid: options
+  };
+}
+
+function widOptionsForNativeControl(control: NativeControlDescriptor, live: LiveDetail | LiveDetail[] | null | undefined): WidSelectOption[] {
+  const liveDetails = Array.isArray(live) ? live : live ? [live] : [];
+  const multiTarget = liveDetails.length > 1;
+  const includeContacts = control.id.includes('.members.add') ||
+    control.id === 'group.messageHistoryOnAdd' ||
+    control.id === 'community.childGroups.create';
+  const rows = new Map<string, { wid: string; displayName?: string | undefined; details: Set<string> }>();
+  for (const detail of liveDetails) {
+    const targetName = detail.status?.displayName || detail.status?.chatId;
+    for (const participant of detail.participants ?? []) {
+      const row = rows.get(participant.wid) ?? { wid: participant.wid, displayName: participant.displayName, details: new Set<string>() };
+      row.displayName = row.displayName ?? participant.displayName;
+      const role = participant.wid === detail.botWid
+        ? 'bot'
+        : participant.isSuperAdmin
+          ? 'super admin'
+          : participant.isAdmin
+            ? 'admin'
+            : 'member';
+      row.details.add(multiTarget && targetName ? `${targetName}: ${role}` : role);
+      rows.set(participant.wid, row);
+    }
+  }
+  if (includeContacts) {
+    for (const detail of liveDetails) {
+      for (const contact of detail.contacts ?? []) {
+        if (!contact.wid) {
+          continue;
+        }
+        const row = rows.get(contact.wid) ?? { wid: contact.wid, displayName: contact.displayName, details: new Set<string>() };
+        row.displayName = row.displayName ?? contact.displayName;
+        if (!row.details.size) {
+          row.details.add('known contact');
+        }
+        rows.set(contact.wid, row);
+      }
+    }
+  }
+  return [...rows.values()]
+    .map((entry) => ({
+      value: entry.wid,
+      label: [entry.displayName || entry.wid, entry.wid, widOptionDetail([...entry.details])].filter(Boolean).join(' / ')
+    }))
+    .sort((left, right) => left.label.localeCompare(right.label));
+}
+
+function widOptionDetail(details: string[]): string {
+  if (details.length <= 3) {
+    return details.join(', ');
+  }
+  return `${details.slice(0, 2).join(', ')} + ${details.length - 2} more`;
 }
 
 function GroupDetailWorkspace(props: {
@@ -909,6 +1020,7 @@ function MembersTab(props: {
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}
+        live={props.live}
         nativeControls={props.live?.nativeControls}
         sections={['Group Members', 'Group Admins', 'Community Members', 'Community Admins']}
         modal={props.modal}
@@ -946,6 +1058,7 @@ function SettingsTab(props: {
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}
+        live={props.live}
         nativeControls={props.live?.nativeControls}
         excludeSections={['Group Members', 'Group Admins', 'Community Members', 'Community Admins', 'Community Structure', 'Danger Zone']}
         modal={props.modal}
@@ -976,6 +1089,7 @@ function CommunityLinksTab(props: {
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}
+        live={props.live}
         nativeControls={props.live?.nativeControls}
         sections={['Community Structure', 'Community Admission', 'General Chat']}
         defaults={{
@@ -1080,6 +1194,7 @@ function DangerTab(props: {
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}
+        live={props.live}
         nativeControls={props.live?.nativeControls}
         sections={['Danger Zone']}
         modal={props.modal}

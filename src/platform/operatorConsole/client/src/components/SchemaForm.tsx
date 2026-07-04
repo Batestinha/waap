@@ -145,16 +145,20 @@ export function SchemaValueInput(props: {
   value: unknown;
   disabled?: boolean | undefined;
   redacted?: boolean | undefined;
+  stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
+  path?: string[] | undefined;
   onChange: (value: unknown) => void;
   onCommit: (value: unknown) => void;
 }): ReactElement {
   const options = props.ui?.options ?? props.schema.enum ?? [];
+  const stringOptions = props.stringOptionsByPath?.[(props.path ?? []).join('.')];
   if (props.schema.type === 'secret' && props.schema.format === 'json') {
     return (
       <StringListInput
         value={jsonStringArray(props.value)}
         disabled={Boolean(props.disabled)}
         placeholder={props.redacted ? 'Configured; add replacement values' : 'Add values'}
+        options={stringOptions}
         onChange={(value) => props.onChange(value)}
         onCommit={(value) => props.onCommit(value)}
       />
@@ -166,6 +170,7 @@ export function SchemaValueInput(props: {
         <StringListInput
           value={arrayDraft(props.value).map(String)}
           disabled={Boolean(props.disabled)}
+          options={stringOptions}
           onChange={(value) => props.onChange(value)}
           onCommit={(value) => props.onCommit(value)}
         />
@@ -177,6 +182,8 @@ export function SchemaValueInput(props: {
         ui={props.ui}
         value={arrayDraft(props.value)}
         disabled={Boolean(props.disabled)}
+        stringOptionsByPath={props.stringOptionsByPath}
+        path={props.path ?? []}
         onChange={props.onChange}
         onCommit={props.onCommit}
       />
@@ -188,6 +195,8 @@ export function SchemaValueInput(props: {
         schema={props.schema}
         value={recordDraft(props.value)}
         disabled={Boolean(props.disabled)}
+        stringOptionsByPath={props.stringOptionsByPath}
+        path={props.path ?? []}
         onChange={props.onChange}
         onCommit={props.onCommit}
       />
@@ -247,6 +256,7 @@ function StringListInput(props: {
   value: string[];
   disabled?: boolean | undefined;
   placeholder?: string | undefined;
+  options?: Array<{ value: string; label: string }> | undefined;
   onChange: (value: string[]) => void;
   onCommit: (value: string[]) => void;
 }): ReactElement {
@@ -255,6 +265,9 @@ function StringListInput(props: {
       mode="tags"
       disabled={Boolean(props.disabled)}
       value={props.value}
+      {...(props.options ? { options: props.options } : {})}
+      showSearch
+      optionFilterProp="label"
       tokenSeparators={[',', '\n']}
       placeholder={props.placeholder ?? 'Add values'}
       className="full-width"
@@ -272,6 +285,8 @@ function ArrayInput(props: {
   ui?: ControlUiHint | undefined;
   value: unknown[];
   disabled?: boolean | undefined;
+  stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
+  path: string[];
   onChange: (value: unknown[]) => void;
   onCommit: (value: unknown[]) => void;
 }): ReactElement {
@@ -305,6 +320,8 @@ function ArrayInput(props: {
             ui={props.ui}
             value={entry}
             disabled={Boolean(props.disabled)}
+            stringOptionsByPath={props.stringOptionsByPath}
+            path={[...props.path, String(index)]}
             onChange={(value) => update(index, value)}
             onCommit={(value) => update(index, value, true)}
           />
@@ -320,6 +337,8 @@ function ObjectInput(props: {
   schema: ControlSchemaMetadata;
   value: Record<string, unknown>;
   disabled?: boolean | undefined;
+  stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
+  path: string[];
   onChange: (value: Record<string, unknown>) => void;
   onCommit: (value: Record<string, unknown>) => void;
 }): ReactElement {
@@ -342,6 +361,8 @@ function ObjectInput(props: {
             schema={schema}
             value={props.value[key] ?? defaultForSchema(schema)}
             disabled={Boolean(props.disabled)}
+            stringOptionsByPath={props.stringOptionsByPath}
+            path={[...props.path, key]}
             onChange={(value) => update(key, value)}
             onCommit={(value) => update(key, value, true)}
           />

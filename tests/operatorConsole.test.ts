@@ -1597,6 +1597,13 @@ describe('operator console', () => {
     expect(app).toContain('Remove from management');
     expect(app).toContain('Enroll in management');
     expect(app).toContain('/management-mode');
+    expect(app).toContain('bulkMemberLiveDetails');
+    expect(app).toContain('Loading member options...');
+    expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(control.descriptor, props.live)}');
+    expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(selectedControl, bulkMemberLiveDetails)}');
+    expect(app).toContain('function widOptionsForNativeControl');
+    expect(app).toContain('participantWids: options');
+    expect(app).toContain('optionFilterProp="label"');
     expect(app).toContain('Live WhatsApp details are unavailable');
     expect(app).toContain('Attach scope');
     expect(modules).toContain('Groups & Communities');
