@@ -72,8 +72,12 @@ interface InteractionVisit {
   textareasChanged: number;
   nativeSelectsSeen: number;
   nativeSelectsChanged: number;
+  nativeSelectOptionsSeen: number;
+  nativeSelectOptionsSelected: number;
   antSelectsSeen: number;
   antSelectsChanged: number;
+  antSelectOptionsSeen: number;
+  antSelectOptionsClicked: number;
   checkboxesSeen: number;
   checkboxesToggled: number;
   radiosSeen: number;
@@ -86,6 +90,7 @@ interface InteractionVisit {
   buttonsClicked: number;
   submitButtonsClicked: number;
   buttonsSkipped: number;
+  residualButtonPasses: number;
   drawersOpened: number;
   modalsOpened: number;
   actionRunnerOptionsSeen: number;
@@ -227,6 +232,8 @@ interface SoakReport {
     headed: boolean;
     interactionMode: InteractionMode;
     driftMode: boolean;
+    uiDepth: UiDepth;
+    uiOptionLimit: number;
     adminToken: 'configured' | 'missing';
     authTokenSource: AuthTokenSource;
   };
@@ -265,6 +272,8 @@ interface Config {
   headed: boolean;
   interactionMode: InteractionMode;
   driftMode: boolean;
+  uiDepth: UiDepth;
+  uiOptionLimit: number;
   viewports: ViewportProfile[];
   artifactsDir: string;
   executablePath?: string | undefined;
@@ -274,6 +283,7 @@ type AuthTokenSource = 'env' | 'default' | 'launcher';
 type BaseUrlSource = 'env' | 'default' | 'launcher-public-origin';
 type InteractionMode = 'safe' | 'off';
 type InteractionScope = 'page' | 'overlay' | 'all';
+type UiDepth = 'standard' | 'deep';
 
 interface InteractiveElement {
   id: string;
@@ -313,6 +323,7 @@ const DEFAULT_DURATION_MS = 5 * 60 * 1000;
 const DEFAULT_PAGE_DWELL_MS = 1000;
 const DEFAULT_INTERACTION_DELAY_MS = 75;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const MAX_UNLIMITED_UI_OPTION_CLICKS = 250;
 const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
 const FRONTEND_BUILD_RESPONSE_HEADER = 'x-operator-console-served-frontend-build-id';
 const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
@@ -343,6 +354,8 @@ async function main(): Promise<void> {
       headed: config.headed,
       interactionMode: config.interactionMode,
       driftMode: config.driftMode,
+      uiDepth: config.uiDepth,
+      uiOptionLimit: config.uiOptionLimit,
       adminToken: config.adminToken ? 'configured' : 'missing',
       authTokenSource: config.authTokenSource
     },
@@ -440,6 +453,8 @@ function loadConfig(startedAt: Date): Config {
   const headed = process.env.OPERATOR_CONSOLE_SOAK_HEADED === '1';
   const interactionMode = envInteractionMode('OPERATOR_CONSOLE_SOAK_INTERACTIONS', 'safe');
   const driftMode = process.env.OPERATOR_CONSOLE_SOAK_DRIFT === '1';
+  const uiDepth = envUiDepth('OPERATOR_CONSOLE_SOAK_UI_DEPTH', 'standard');
+  const uiOptionLimit = envInteger('OPERATOR_CONSOLE_SOAK_UI_OPTION_LIMIT', uiDepth === 'deep' ? 12 : 1, 0, 1_000);
   const viewportNames = (process.env.OPERATOR_CONSOLE_SOAK_VIEWPORTS ?? 'desktop,mobile')
     .split(',')
     .map((value) => value.trim())
@@ -469,6 +484,8 @@ function loadConfig(startedAt: Date): Config {
     headed,
     interactionMode,
     driftMode,
+    uiDepth,
+    uiOptionLimit,
     viewports,
     artifactsDir: process.env.OPERATOR_CONSOLE_SOAK_ARTIFACTS_DIR ?? path.join('tmp', 'operator-console-browser-soak', timestamp),
     executablePath: process.env.PUPPETEER_EXECUTABLE_PATH
@@ -1219,6 +1236,9 @@ async function exerciseOperatorPage(
     await exerciseActionRunner(page, config, runContext, interactions, visit);
     await closeTransientSurfaces(page, config, visit);
     await exerciseButtons(page, config, runContext, interactions, visit, 'page', 0);
+    if (config.uiDepth === 'deep') {
+      await exerciseResidualPageButtons(page, config, runContext, interactions, visit);
+    }
     if (visit.uploadsSeen === 0) {
       recordSkip(interactions, runContext, 'upload', 'file input', 'No upload controls are rendered on this page.');
     }
@@ -1260,8 +1280,8 @@ async function exerciseVisibleControls(
 ): Promise<void> {
   await exerciseTextInputs(page, config, visit, scope);
   await exerciseTextareas(page, config, visit, scope);
-  await exerciseNativeSelects(page, config, visit, scope);
-  await exerciseAntSelects(page, config, visit, scope);
+  await exerciseNativeSelects(page, config, runContext, interactions, visit, scope);
+  await exerciseAntSelects(page, config, runContext, interactions, visit, scope);
   await exerciseCheckboxes(page, config, visit, scope);
   await exerciseRadios(page, config, visit, scope);
   await exerciseSwitches(page, config, visit, scope);
@@ -1327,44 +1347,100 @@ async function exerciseTextareas(page: Page, config: Config, visit: InteractionV
   }
 }
 
-async function exerciseNativeSelects(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
+async function exerciseNativeSelects(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport,
+  visit: InteractionVisit,
+  scope: InteractionScope
+): Promise<void> {
   const selects = await collectElements(page, 'select', scope);
   visit.nativeSelectsSeen += selects.length;
   for (const select of selects) {
-    const optionValue = await page.evaluate((id) => {
+    const optionValues = await page.evaluate((id) => {
       const element = document.querySelector(`[data-operator-soak-id="${id}"]`);
       if (!(element instanceof HTMLSelectElement)) {
-        return null;
+        return [];
       }
-      return Array.from(element.options).find((option) => !option.disabled)?.value ?? null;
+      return Array.from(element.options)
+        .filter((option) => !option.disabled)
+        .map((option) => option.value);
     }, select.id);
-    if (!optionValue) {
+    visit.nativeSelectOptionsSeen += optionValues.length;
+    const exercised = optionValuesForDepth(optionValues, config);
+    if (config.uiDepth === 'deep' && config.uiOptionLimit > 0 && optionValues.length > exercised.length) {
+      recordSkip(interactions, runContext, 'element', elementLabel(select), `Native select has ${optionValues.length} options; exercised first ${exercised.length}.`);
+    }
+    if (exercised.length === 0) {
       continue;
     }
-    await page.select(`[data-operator-soak-id="${select.id}"]`, optionValue);
-    visit.nativeSelectsChanged += 1;
-    await settleAfterInteraction(page, config);
+    for (const optionValue of exercised) {
+      await page.select(`[data-operator-soak-id="${select.id}"]`, optionValue);
+      visit.nativeSelectsChanged += 1;
+      visit.nativeSelectOptionsSelected += 1;
+      await settleAfterInteraction(page, config);
+    }
   }
 }
 
-async function exerciseAntSelects(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
+async function exerciseAntSelects(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport,
+  visit: InteractionVisit,
+  scope: InteractionScope
+): Promise<void> {
   const selects = await collectElements(page, '.ant-select:not(.ant-select-disabled)', scope);
   visit.antSelectsSeen += selects.length;
   for (const select of selects) {
-    if (!(await clickMarkedElement(page, select.id))) {
-      continue;
-    }
-    await sleep(100);
-    const options = await collectElements(page, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option:not(.ant-select-item-option-disabled)', 'all');
-    const option = options.find((candidate) => !candidate.classes.includes('ant-select-item-option-selected')) ?? options[0];
-    if (option) {
-      if (await clickMarkedElement(page, option.id)) {
-        visit.antSelectsChanged += 1;
+    const clickedOptionLabels = new Set<string>();
+    const maxOptionClicks = config.uiDepth === 'deep'
+      ? config.uiOptionLimit === 0 ? MAX_UNLIMITED_UI_OPTION_CLICKS : config.uiOptionLimit
+      : 1;
+    let optionCountRecorded = false;
+    let clickedAnyOption = false;
+    for (let attempt = 0; attempt < Math.max(1, maxOptionClicks || 1); attempt += 1) {
+      if (!(await clickMarkedElement(page, select.id))) {
+        break;
       }
-    } else {
-      await page.keyboard.type('soak-tag');
-      await page.keyboard.press('Enter');
-      visit.antSelectsChanged += 1;
+      await sleep(100);
+      const options = await collectElements(page, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option:not(.ant-select-item-option-disabled)', 'all');
+      if (!optionCountRecorded) {
+        visit.antSelectOptionsSeen += options.length;
+        optionCountRecorded = true;
+        if (config.uiDepth === 'deep' && config.uiOptionLimit > 0 && options.length > config.uiOptionLimit) {
+          recordSkip(interactions, runContext, 'element', elementLabel(select), `Ant select has ${options.length} options; exercised first ${config.uiOptionLimit}.`);
+        }
+      }
+      const option = options.find((candidate) =>
+        !candidate.classes.includes('ant-select-item-option-selected') &&
+        !clickedOptionLabels.has(optionIdentity(candidate))
+      ) ?? (clickedAnyOption ? null : options[0]);
+      if (!option) {
+        if (!clickedAnyOption && options.length === 0) {
+          await page.keyboard.type('soak-tag');
+          await page.keyboard.press('Enter');
+          visit.antSelectsChanged += 1;
+          visit.antSelectOptionsClicked += 1;
+        }
+        break;
+      }
+      if (await clickMarkedElement(page, option.id)) {
+        clickedAnyOption = true;
+        clickedOptionLabels.add(optionIdentity(option));
+        visit.antSelectsChanged += 1;
+        visit.antSelectOptionsClicked += 1;
+      }
+      await page.keyboard.press('Escape').catch(() => undefined);
+      await settleAfterInteraction(page, config);
+      if (config.uiDepth !== 'deep') {
+        break;
+      }
+      if (config.uiOptionLimit > 0 && clickedOptionLabels.size >= config.uiOptionLimit) {
+        break;
+      }
     }
     await page.keyboard.press('Escape').catch(() => undefined);
     await settleAfterInteraction(page, config);
@@ -1445,7 +1521,8 @@ async function exerciseButtons(
   interactions: InteractionReport,
   visit: InteractionVisit,
   scope: InteractionScope,
-  depth: number
+  depth: number,
+  labelFilter?: Set<string>
 ): Promise<void> {
   if (depth > 2) {
     return;
@@ -1453,7 +1530,8 @@ async function exerciseButtons(
   if (scope === 'page' && await hasOpenSurfaces(page)) {
     await closeTransientSurfaces(page, config, visit);
   }
-  const buttons = uniqueElements(await collectElements(page, 'button:not([disabled]), [role="button"]:not([aria-disabled="true"])', scope));
+  const buttons = uniqueElements(await collectElements(page, 'button:not([disabled]), [role="button"]:not([aria-disabled="true"])', scope))
+    .filter((button) => !labelFilter || labelFilter.has(elementLabel(button)));
   visit.buttonsSeen += buttons.length;
   for (const button of buttons) {
     if (scope === 'page' && await hasOpenSurfaces(page)) {
@@ -1484,8 +1562,26 @@ async function exerciseButtons(
       visit.submitButtonsClicked += button.type === 'submit' ? 1 : 0;
     }
     await settleAfterInteraction(page, config);
-    const after = await interactionSignal(page, interactions);
+    let after = await interactionSignal(page, interactions);
     recordNewSurfacesFromSignals(before, after, visit);
+    if (shouldRetryInertButton(button, before, after)) {
+      if (await clickMarkedElement(page, button.id)) {
+        visit.buttonsClicked += 1;
+        await settleAfterInteraction(page, config);
+        const retryAfter = await interactionSignal(page, interactions);
+        recordNewSurfacesFromSignals(after, retryAfter, visit);
+        after = retryAfter;
+      }
+    }
+    if (shouldRetryInertButton(button, before, after)) {
+      if (await dispatchMarkedElementClick(page, button.id)) {
+        visit.buttonsClicked += 1;
+        await settleAfterInteraction(page, config);
+        const retryAfter = await interactionSignal(page, interactions);
+        recordNewSurfacesFromSignals(after, retryAfter, visit);
+        after = retryAfter;
+      }
+    }
     recordButtonSemanticFailures(interactions, runContext, button, before, after);
     if ((await hasOpenSurfaces(page)) && depth < 2) {
       await exerciseVisibleControls(page, config, runContext, interactions, visit, 'overlay');
@@ -1493,6 +1589,25 @@ async function exerciseButtons(
       await closeTransientSurfaces(page, config, visit);
     }
   }
+}
+
+async function exerciseResidualPageButtons(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  interactions: InteractionReport,
+  visit: InteractionVisit
+): Promise<void> {
+  const labels = skippedOpenSurfaceButtonLabels(interactions, runContext);
+  if (labels.size === 0) {
+    return;
+  }
+  await closeTransientSurfaces(page, config, visit);
+  if (await hasOpenSurfaces(page)) {
+    return;
+  }
+  visit.residualButtonPasses += 1;
+  await exerciseButtons(page, config, runContext, interactions, visit, 'page', 0, labels);
 }
 
 async function exerciseTargetedSemanticProbes(
@@ -1987,6 +2102,18 @@ async function clickMarkedElement(page: Page, id: string): Promise<boolean> {
   return true;
 }
 
+async function dispatchMarkedElementClick(page: Page, id: string): Promise<boolean> {
+  return page.evaluate((soakId) => {
+    const element = document.querySelector(`[data-operator-soak-id="${soakId}"]`);
+    if (!(element instanceof HTMLElement)) {
+      return false;
+    }
+    element.scrollIntoView({ block: 'center', inline: 'center' });
+    element.click();
+    return true;
+  }, id).catch(() => false);
+}
+
 async function fillMarkedElement(page: Page, id: string, value: string): Promise<boolean> {
   const selector = `[data-operator-soak-id="${id}"]`;
   const handle = await page.$(selector);
@@ -2045,6 +2172,17 @@ function uniqueElements(elements: InteractiveElement[]): InteractiveElement[] {
     unique.push(element);
   }
   return unique;
+}
+
+function optionValuesForDepth<T>(options: T[], config: Config): T[] {
+  if (config.uiDepth !== 'deep') {
+    return options.slice(0, 1);
+  }
+  return config.uiOptionLimit === 0 ? options : options.slice(0, config.uiOptionLimit);
+}
+
+function optionIdentity(option: InteractiveElement): string {
+  return [elementLabel(option), option.value, option.text, option.domPath].find((value) => value.trim())?.trim() ?? 'option';
 }
 
 function elementLabel(element: InteractiveElement): string {
@@ -2144,6 +2282,12 @@ function recordButtonSemanticFailures(
 
 function signalHasOpenSurface(signal: InteractionSignal): boolean {
   return signal.surfaces.drawers > 0 || signal.surfaces.modals > 0 || signal.surfaces.popovers > 0;
+}
+
+function shouldRetryInertButton(button: InteractiveElement, before: InteractionSignal, after: InteractionSignal): boolean {
+  return isCommandLikeButton(button) &&
+    after.blockedMutationCount === before.blockedMutationCount &&
+    !interactionChanged(before, after);
 }
 
 function recordSemanticFailure(
@@ -2325,9 +2469,11 @@ function recordNewSurfacesFromSignals(before: InteractionSignal, after: Interact
 
 async function closeTransientSurfaces(page: Page, config: Config, visit?: InteractionVisit): Promise<void> {
   for (let attempt = 0; attempt < 5 && await hasOpenSurfaces(page); attempt += 1) {
-    const closeButtons = await collectElements(page, '.ant-modal-confirm-btns .ant-btn-default, .ant-modal-close, .ant-drawer-close', 'overlay');
+    const closeButtons = (await collectElements(page, '.ant-modal-confirm-btns .ant-btn-default, .ant-modal-close, .ant-drawer-close, .ant-popover .ant-btn-default', 'overlay'))
+      .filter((button) => /^(cancel|close|no)$/i.test(elementLabel(button)) || button.classes.includes('ant-modal-close') || button.classes.includes('ant-drawer-close'));
     if (closeButtons.length === 0) {
       await page.keyboard.press('Escape').catch(() => undefined);
+      await page.mouse.click(4, 4).catch(() => undefined);
       await settleAfterInteraction(page, config);
       continue;
     }
@@ -2339,6 +2485,9 @@ async function closeTransientSurfaces(page: Page, config: Config, visit?: Intera
         await settleAfterInteraction(page, config);
       }
     }
+    await page.keyboard.press('Escape').catch(() => undefined);
+    await page.mouse.click(4, 4).catch(() => undefined);
+    await settleAfterInteraction(page, config);
   }
 }
 
@@ -2368,6 +2517,17 @@ function recordSkip(
     label,
     reason
   });
+}
+
+function skippedOpenSurfaceButtonLabels(interactions: InteractionReport, runContext: RunContext): Set<string> {
+  return new Set(interactions.skipped
+    .filter((skip) =>
+      skip.kind === 'button' &&
+      skip.pageId === runContext.currentPageId &&
+      skip.viewport === runContext.currentViewport &&
+      /modal|drawer|popover/.test(skip.reason)
+    )
+    .map((skip) => skip.label));
 }
 
 function emptyInteractionReport(mode: InteractionMode): InteractionReport {
@@ -2412,8 +2572,12 @@ function emptyInteractionVisit(descriptor: OperatorConsolePageDescriptor, viewpo
     textareasChanged: 0,
     nativeSelectsSeen: 0,
     nativeSelectsChanged: 0,
+    nativeSelectOptionsSeen: 0,
+    nativeSelectOptionsSelected: 0,
     antSelectsSeen: 0,
     antSelectsChanged: 0,
+    antSelectOptionsSeen: 0,
+    antSelectOptionsClicked: 0,
     checkboxesSeen: 0,
     checkboxesToggled: 0,
     radiosSeen: 0,
@@ -2426,6 +2590,7 @@ function emptyInteractionVisit(descriptor: OperatorConsolePageDescriptor, viewpo
     buttonsClicked: 0,
     submitButtonsClicked: 0,
     buttonsSkipped: 0,
+    residualButtonPasses: 0,
     drawersOpened: 0,
     modalsOpened: 0,
     actionRunnerOptionsSeen: 0,
@@ -2449,8 +2614,12 @@ function interactionTotals(report: InteractionReport): InteractionTotals {
     totals.textareasChanged += visit.textareasChanged;
     totals.nativeSelectsSeen += visit.nativeSelectsSeen;
     totals.nativeSelectsChanged += visit.nativeSelectsChanged;
+    totals.nativeSelectOptionsSeen += visit.nativeSelectOptionsSeen;
+    totals.nativeSelectOptionsSelected += visit.nativeSelectOptionsSelected;
     totals.antSelectsSeen += visit.antSelectsSeen;
     totals.antSelectsChanged += visit.antSelectsChanged;
+    totals.antSelectOptionsSeen += visit.antSelectOptionsSeen;
+    totals.antSelectOptionsClicked += visit.antSelectOptionsClicked;
     totals.checkboxesSeen += visit.checkboxesSeen;
     totals.checkboxesToggled += visit.checkboxesToggled;
     totals.radiosSeen += visit.radiosSeen;
@@ -2463,6 +2632,7 @@ function interactionTotals(report: InteractionReport): InteractionTotals {
     totals.buttonsClicked += visit.buttonsClicked;
     totals.submitButtonsClicked += visit.submitButtonsClicked;
     totals.buttonsSkipped += visit.buttonsSkipped;
+    totals.residualButtonPasses += visit.residualButtonPasses;
     totals.drawersOpened += visit.drawersOpened;
     totals.modalsOpened += visit.modalsOpened;
     totals.actionRunnerOptionsSeen += visit.actionRunnerOptionsSeen;
@@ -2483,8 +2653,12 @@ function zeroInteractionTotals(): InteractionTotals {
     textareasChanged: 0,
     nativeSelectsSeen: 0,
     nativeSelectsChanged: 0,
+    nativeSelectOptionsSeen: 0,
+    nativeSelectOptionsSelected: 0,
     antSelectsSeen: 0,
     antSelectsChanged: 0,
+    antSelectOptionsSeen: 0,
+    antSelectOptionsClicked: 0,
     checkboxesSeen: 0,
     checkboxesToggled: 0,
     radiosSeen: 0,
@@ -2497,6 +2671,7 @@ function zeroInteractionTotals(): InteractionTotals {
     buttonsClicked: 0,
     submitButtonsClicked: 0,
     buttonsSkipped: 0,
+    residualButtonPasses: 0,
     drawersOpened: 0,
     modalsOpened: 0,
     actionRunnerOptionsSeen: 0,
@@ -2610,6 +2785,17 @@ function envInteractionMode(name: string, fallback: InteractionMode): Interactio
     return raw;
   }
   throw new Error(`${name} must be one of: safe, off.`);
+}
+
+function envUiDepth(name: string, fallback: UiDepth): UiDepth {
+  const raw = process.env[name]?.trim();
+  if (!raw) {
+    return fallback;
+  }
+  if (raw === 'standard' || raw === 'deep') {
+    return raw;
+  }
+  throw new Error(`${name} must be one of: standard, deep.`);
 }
 
 function withoutTrailingSlash(value: string): string {
