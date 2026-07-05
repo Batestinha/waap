@@ -11,6 +11,7 @@ import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '..
 import type { JsonRecord } from '../../components/value';
 import { SchemaValueInput } from '../../components/SchemaForm';
 import type { ControlSchemaMetadata, ControlUiHint } from '../../types';
+import { memberDisplayName, memberOptionsForNativeControl, type WidSelectOption } from './memberOptions';
 
 type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
 type GroupInventoryView = 'current' | 'managed' | 'discovered' | 'ignored' | 'left' | 'all';
@@ -142,8 +143,6 @@ interface NativeControlAvailability {
   requiredRole: string;
   implementation: string;
 }
-
-type WidSelectOption = { value: string; label: string };
 
 export function GroupsPage(props: RoutedPageProps): ReactElement {
   const { message, modal } = App.useApp();
@@ -801,56 +800,7 @@ function nativeControlStringOptions(control: NativeControlDescriptor, live: Live
 }
 
 function widOptionsForNativeControl(control: NativeControlDescriptor, live: LiveDetail | LiveDetail[] | null | undefined): WidSelectOption[] {
-  const liveDetails = Array.isArray(live) ? live : live ? [live] : [];
-  const multiTarget = liveDetails.length > 1;
-  const includeContacts = control.id.includes('.members.add') ||
-    control.id === 'group.messageHistoryOnAdd' ||
-    control.id === 'community.childGroups.create';
-  const rows = new Map<string, { wid: string; displayName?: string | undefined; details: Set<string> }>();
-  for (const detail of liveDetails) {
-    const targetName = detail.status?.displayName || detail.status?.chatId;
-    for (const participant of detail.participants ?? []) {
-      const row = rows.get(participant.wid) ?? { wid: participant.wid, displayName: participant.displayName, details: new Set<string>() };
-      row.displayName = row.displayName ?? participant.displayName;
-      const role = participant.wid === detail.botWid
-        ? 'bot'
-        : participant.isSuperAdmin
-          ? 'super admin'
-          : participant.isAdmin
-            ? 'admin'
-            : 'member';
-      row.details.add(multiTarget && targetName ? `${targetName}: ${role}` : role);
-      rows.set(participant.wid, row);
-    }
-  }
-  if (includeContacts) {
-    for (const detail of liveDetails) {
-      for (const contact of detail.contacts ?? []) {
-        if (!contact.wid) {
-          continue;
-        }
-        const row = rows.get(contact.wid) ?? { wid: contact.wid, displayName: contact.displayName, details: new Set<string>() };
-        row.displayName = row.displayName ?? contact.displayName;
-        if (!row.details.size) {
-          row.details.add('known contact');
-        }
-        rows.set(contact.wid, row);
-      }
-    }
-  }
-  return [...rows.values()]
-    .map((entry) => ({
-      value: entry.wid,
-      label: [entry.displayName || entry.wid, entry.wid, widOptionDetail([...entry.details])].filter(Boolean).join(' / ')
-    }))
-    .sort((left, right) => left.label.localeCompare(right.label));
-}
-
-function widOptionDetail(details: string[]): string {
-  if (details.length <= 3) {
-    return details.join(', ');
-  }
-  return `${details.slice(0, 2).join(', ')} + ${details.length - 2} more`;
+  return memberOptionsForNativeControl(control, live);
 }
 
 function GroupDetailWorkspace(props: {
@@ -1150,17 +1100,20 @@ function MembersTab(props: {
       />
       {participants.length ? (
         <div className="member-list">
-          {participants.map((participant) => (
-            <article className="member-row" key={participant.wid}>
-              <div>
-                <Typography.Text strong>{participant.displayName || participant.wid}</Typography.Text>
-                <Typography.Text type="secondary">{participant.wid}</Typography.Text>
-              </div>
-              <Space wrap>
-                {participant.isSuperAdmin ? <Tag color="gold">super admin</Tag> : participant.isAdmin ? <Tag color="green">admin</Tag> : <Tag>member</Tag>}
-              </Space>
-            </article>
-          ))}
+          {participants.map((participant) => {
+            const displayName = memberDisplayName(participant, props.live?.contacts);
+            return (
+              <article className="member-row" key={participant.wid}>
+                <div>
+                  <Typography.Text strong>{displayName}</Typography.Text>
+                  {displayName !== participant.wid ? <Typography.Text type="secondary">{participant.wid}</Typography.Text> : null}
+                </div>
+                <Space wrap>
+                  {participant.isSuperAdmin ? <Tag color="gold">super admin</Tag> : participant.isAdmin ? <Tag color="green">admin</Tag> : <Tag>member</Tag>}
+                </Space>
+              </article>
+            );
+          })}
         </div>
       ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.loading ? 'Loading members' : 'No live member data'} />}
     </Space>
