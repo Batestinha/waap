@@ -222,6 +222,17 @@ select {
   min-width: 0;
 }
 
+.access-summary-grid .ant-card-head {
+  min-height: 52px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.access-summary-grid .ant-card-head-title {
+  padding: 0;
+  line-height: 1.35;
+}
+
 .checkbox-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

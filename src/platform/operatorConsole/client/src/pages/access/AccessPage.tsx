@@ -150,7 +150,7 @@ function SubownerPanel(props: {
   inventory: JsonRecord;
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
 }): ReactElement {
-  const accounts = asArray(props.inventory.rows).map(asRecord);
+  const accounts = asArray(props.inventory.rows).map(asRecord).filter((account) => isSubownerTargetWid(accountWid(account)));
   const [filter, setFilter] = useState('');
   const [selectedWids, setSelectedWids] = useState<string[]>([]);
   const activeSubowners = useMemo(() => new Set(props.rows.map((row) => accountWid(asRecord(row))).filter(Boolean)), [props.rows]);
@@ -175,7 +175,7 @@ function SubownerPanel(props: {
 
   return (
     <div className="page-stack">
-      <div className="page-grid two-column">
+      <div className="page-grid two-column access-summary-grid">
         <Card title="Active Subowners"><ResourceList rows={props.rows} preferredColumns={['displayName', 'wid', 'lid', 'createdAt']} /></Card>
         <Card title="Recent Subowner Audit"><ResourceList rows={props.auditRows} preferredColumns={['action', 'targetWid', 'actorWid', 'createdAt']} /></Card>
       </div>
@@ -185,12 +185,14 @@ function SubownerPanel(props: {
           <div className="account-picker-list">
             {filteredAccounts.map((account, index) => {
               const wid = accountWid(account);
+              const label = accountDisplayLabel(account);
+              const reference = accountReference(account);
               return (
                 <label className="account-picker-row" key={wid || rowKey(account, index)}>
                   <Checkbox disabled={!wid} checked={Boolean(wid && selectedWids.includes(wid))} onChange={(event) => wid ? toggle(wid, event.target.checked) : undefined} />
                   <span className="account-picker-main">
-                    <Typography.Text strong>{stringValue(account.displayName ?? wid, 'Unknown account')}</Typography.Text>
-                    <Typography.Text type="secondary">{[account.wid, account.lid].filter(Boolean).map(String).join(' / ') || 'No account id'}</Typography.Text>
+                    <Typography.Text strong>{label}</Typography.Text>
+                    {reference && reference !== label ? <Typography.Text type="secondary">{reference}</Typography.Text> : null}
                   </span>
                   <Space wrap size={4}>
                     {account.knownType ? <Typography.Text code>{stringValue(account.knownType)}</Typography.Text> : null}
@@ -266,7 +268,7 @@ function KnownAccountCard(props: {
     <article className="resource-list-item known-account-card">
       <div className="resource-list-heading">
         <div className="resource-list-title">
-          <Typography.Text strong>{displayNameForRecord(props.row, 'Unknown account')}</Typography.Text>
+          <Typography.Text strong>{accountDisplayLabel(props.row)}</Typography.Text>
           <Typography.Text type="secondary">{accountReference(props.row) || 'No account ID'}</Typography.Text>
         </div>
         <Space wrap size={4}>
@@ -412,7 +414,40 @@ function accountReference(account: JsonRecord): string {
 function accountMatchesFilter(account: JsonRecord, filter: string): boolean {
   const query = filter.trim().toLowerCase();
   if (!query) return true;
-  return [account.displayName, account.wid, account.lid, account.knownType, account.accessPlane].filter(Boolean).some((value) => String(value).toLowerCase().includes(query));
+  return [accountDisplayLabel(account), account.displayName, account.wid, account.lid, account.knownType, account.accessPlane].filter(Boolean).some((value) => String(value).toLowerCase().includes(query));
+}
+
+function accountDisplayLabel(account: JsonRecord): string {
+  const references = [account.wid, account.lid].filter(Boolean).map(String);
+  const displayName = stringValue(account.displayName).trim();
+  if (displayName && !references.includes(displayName)) {
+    return displayName;
+  }
+  return phoneLabelFromWid(accountWid(account)) ?? groupLabelFromWid(accountWid(account)) ?? displayNameForRecord(account, 'Unknown account');
+}
+
+function phoneLabelFromWid(wid: string): string | undefined {
+  const [user = '', server = ''] = wid.split('@', 2);
+  if (server !== 'c.us') {
+    return undefined;
+  }
+  if (!/^\d{7,15}$/.test(user)) {
+    return undefined;
+  }
+  return `+${user}`;
+}
+
+function groupLabelFromWid(wid: string): string | undefined {
+  const [user = '', server = ''] = wid.split('@', 2);
+  if (server !== 'g.us' || !user) {
+    return undefined;
+  }
+  return `WhatsApp group ${user.slice(-6)}`;
+}
+
+function isSubownerTargetWid(wid: string): boolean {
+  const server = wid.split('@', 2)[1];
+  return server === 'c.us' || server === 'lid';
 }
 
 function stringList(value: unknown): string[] {

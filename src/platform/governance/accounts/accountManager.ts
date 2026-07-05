@@ -260,6 +260,7 @@ export class AccountManager {
     await this.contacts.refresh(transport);
     const contacts = await this.contacts.activeContacts(transport);
     const contactNames = new Map(contacts.map((contact) => [contact.wid, contact.displayName]));
+    const groupNames = await this.groupDisplayNames();
     const contactWids = new Set(contacts.map((contact) => contact.wid));
     const cachedContactTransport = {
       getKnownContacts: async () => contacts,
@@ -291,7 +292,7 @@ export class AccountManager {
       );
       const lid = allWids.find((wid) => wid.endsWith('@lid')) ?? profile.wid;
       rows.push(formatAccountInventoryRow({
-        displayName: profile.displayName ?? firstDisplayName(allWids, contactNames) ?? '',
+        displayName: profile.displayName ?? firstDisplayName(allWids, contactNames) ?? firstDisplayName(allWids, groupNames) ?? '',
         lid,
         knownType: profile.strongestKnownType,
         accessPlanes: profile.accessPlanes
@@ -305,6 +306,7 @@ export class AccountManager {
     await this.contacts.refresh(transport);
     const contacts = await this.contacts.activeContacts(transport);
     const contactNames = new Map(contacts.map((contact) => [contact.wid, contact.displayName]));
+    const groupNames = await this.groupDisplayNames();
     const contactWids = new Set(contacts.map((contact) => contact.wid));
     const cachedContactTransport = {
       getKnownContacts: async () => contacts,
@@ -341,7 +343,7 @@ export class AccountManager {
       );
       rows.push({
         identityId: identity?.id,
-        displayName: profile.displayName ?? firstDisplayName(allWids, contactNames) ?? '',
+        displayName: profile.displayName ?? firstDisplayName(allWids, contactNames) ?? firstDisplayName(allWids, groupNames) ?? '',
         wid: preferredWid(allWids, 'c.us') ?? profile.wid,
         lid: preferredWid(allWids, 'lid') ?? '',
         knownType: profile.strongestKnownType,
@@ -438,6 +440,16 @@ export class AccountManager {
       participantSyncStatus: group.participantSyncStatus ?? undefined,
       participantSyncError: group.participantSyncError ?? undefined
     }));
+  }
+
+  private async groupDisplayNames(): Promise<Map<string, string>> {
+    const groups = await this.db.groupRegistry.findMany({
+      where: { runtimeBindingId: this.runtimeBindingId },
+      select: { chatId: true, displayName: true }
+    });
+    return new Map(groups
+      .map((group) => [group.chatId, group.displayName.trim()] as const)
+      .filter(([, displayName]) => displayName.length > 0));
   }
 
   private async markParticipantSyncFailed(chatId: string, error: unknown): Promise<void> {
