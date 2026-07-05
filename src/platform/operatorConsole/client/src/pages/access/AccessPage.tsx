@@ -34,6 +34,15 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
             <Tabs
               items={[
                 {
+                  key: 'known-accounts',
+                  label: 'Known Accounts',
+                  children: (
+                    <AccessWorkflowFrame workflow={workflow}>
+                      <KnownAccountsPanel inventory={workflow.inventory} roles={roles} runAction={actions.runAction} />
+                    </AccessWorkflowFrame>
+                  )
+                },
+                {
                   key: 'subowners',
                   label: 'Subowners',
                   children: (
@@ -44,15 +53,6 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
                         inventory={workflow.inventory}
                         runAction={actions.runAction}
                       />
-                    </AccessWorkflowFrame>
-                  )
-                },
-                {
-                  key: 'known-accounts',
-                  label: 'Known Accounts',
-                  children: (
-                    <AccessWorkflowFrame workflow={workflow}>
-                      <KnownAccountsPanel inventory={workflow.inventory} roles={roles} runAction={actions.runAction} />
                     </AccessWorkflowFrame>
                   )
                 },
