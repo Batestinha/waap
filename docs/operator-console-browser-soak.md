@@ -33,6 +33,7 @@ The default run lasts five minutes and visits every page declared by the private
 - `OPERATOR_CONSOLE_SOAK_PAGE_DWELL_MS`: delay after each page visit.
 - `OPERATOR_CONSOLE_SOAK_INTERACTIONS`: `safe` or `off`. `safe` is the default and exercises controls while stubbing mutation requests in the browser. `off` preserves the older page-load-only behavior.
 - `OPERATOR_CONSOLE_SOAK_INTERACTION_DELAY_MS`: bounded delay after each interaction. Defaults to `75`.
+- `OPERATOR_CONSOLE_SOAK_DRIFT`: set to `1` to run the stale-frontend drift probe before the page loop.
 - `OPERATOR_CONSOLE_SOAK_VIEWPORTS`: comma-separated subset of `desktop,mobile`.
 - `OPERATOR_CONSOLE_SOAK_ARTIFACTS_DIR`: output directory.
 - `PUPPETEER_EXECUTABLE_PATH`: explicit Chromium path.
@@ -50,8 +51,11 @@ The runner verifies:
 - visible tabs, drawers, modals, text inputs, textareas, numeric fields, Ant Design selectors, native selectors, checkboxes, switches, radios, form submit buttons, action-runner selections, and in-page buttons
 - upload inputs when the rendered frontend exposes them; pages without upload inputs are recorded as skipped upload coverage
 - frontend mutation paths without changing backend state, by responding to browser `POST`, `PUT`, `PATCH`, and `DELETE` requests under `/api/` with a soak stub response
+- optional stale-tab deploy drift handling: with `OPERATOR_CONSOLE_SOAK_DRIFT=1`, the runner injects a fake old frontend build ID into one real frontend API request, verifies the backend marks the response stale, verifies the browser shows the update notification, clicks Refresh, and confirms the refreshed tab recovers without stale API responses
 - unexpected browser console errors, request failures, and HTTP 4xx/5xx responses are absent
 
 The safe interaction crawl is read-only from the backend's perspective. It deliberately skips logout, external navigation, export/download, browser-reload, and clipboard-only controls, and records those skips in the report. It does not invoke dangerous Docker lifecycle actions, reset data, remove volumes, or intentionally mutate operator-console state.
 
 The scroll layout probe temporarily adds overflow content to expected bounded regions and uses browser wheel input to verify the region consumes scroll independently from the top-level page. Results are written to `layout.checks`; failures are written to `layout.failures`.
+
+The drift probe uses request-header injection instead of rebuilding the container mid-run. That keeps the check deterministic and still exercises the same backend/client contract used by a real stale browser tab: the frontend build ID request header, the stale response header, the persistent update notification, and the refresh recovery path.

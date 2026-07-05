@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import puppeteer, { type Browser, type ConsoleMessage, type HTTPResponse, type Page } from 'puppeteer';
+import puppeteer, { type Browser, type ConsoleMessage, type HTTPRequest, type HTTPResponse, type Page } from 'puppeteer';
 
 interface OperatorConsoleManifest {
   product: {
@@ -180,6 +180,17 @@ interface InteractionReport {
   semanticFailures: SemanticInteractionFailure[];
 }
 
+interface DriftReport {
+  enabled: boolean;
+  initialBuildId: string | null;
+  injectedBuildId: string | null;
+  staleHeaderSeen: boolean;
+  notificationSeen: boolean;
+  refreshClicked: boolean;
+  recovered: boolean;
+  failures: string[];
+}
+
 interface NoticeSnapshot {
   kind: 'success' | 'error' | 'warning' | 'info' | 'unknown';
   text: string;
@@ -215,6 +226,7 @@ interface SoakReport {
     viewportNames: string[];
     headed: boolean;
     interactionMode: InteractionMode;
+    driftMode: boolean;
     adminToken: 'configured' | 'missing';
     authTokenSource: AuthTokenSource;
   };
@@ -227,6 +239,7 @@ interface SoakReport {
   visits: PageVisit[];
   layout: ScrollLayoutReport;
   interactions: InteractionReport;
+  drift: DriftReport;
   events: BrowserEvent[];
   artifactsDir: string;
   error?: string | undefined;
@@ -251,6 +264,7 @@ interface Config {
   requestTimeoutMs: number;
   headed: boolean;
   interactionMode: InteractionMode;
+  driftMode: boolean;
   viewports: ViewportProfile[];
   artifactsDir: string;
   executablePath?: string | undefined;
@@ -299,6 +313,10 @@ const DEFAULT_DURATION_MS = 5 * 60 * 1000;
 const DEFAULT_PAGE_DWELL_MS = 1000;
 const DEFAULT_INTERACTION_DELAY_MS = 75;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
+const FRONTEND_BUILD_RESPONSE_HEADER = 'x-operator-console-served-frontend-build-id';
+const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
+const FRONTEND_UPDATE_NOTICE_MESSAGE = 'Operator console update available';
 
 const VIEWPORTS: Record<string, ViewportProfile> = {
   desktop: { name: 'desktop', width: 1440, height: 1000, isMobile: false, hasTouch: false },
@@ -324,12 +342,14 @@ async function main(): Promise<void> {
       viewportNames: config.viewports.map((viewport) => viewport.name),
       headed: config.headed,
       interactionMode: config.interactionMode,
+      driftMode: config.driftMode,
       adminToken: config.adminToken ? 'configured' : 'missing',
       authTokenSource: config.authTokenSource
     },
     visits: [],
     layout: { checks: [], failures: [] },
     interactions: emptyInteractionReport(config.interactionMode),
+    drift: emptyDriftReport(config.driftMode),
     events: [],
     artifactsDir: config.artifactsDir
   };
@@ -361,6 +381,9 @@ async function main(): Promise<void> {
         throw new Error('Operator console private manifest did not declare any pages.');
       }
 
+      if (config.driftMode) {
+        await verifyFrontendDrift(page, config, runContext, report.drift);
+      }
       await installSafeMutationBlocker(page, runContext, report.interactions);
       await verifyResponsiveShell(page, config, runContext, report.layout);
       await runPageLoop(page, pages, config, runContext, report);
@@ -387,6 +410,14 @@ async function main(): Promise<void> {
       layoutFailures: report.layout.failures.length,
       interactionVisits: report.interactions.visits.length,
       interactions: report.interactions.totals,
+      drift: report.drift.enabled ? {
+        initialBuildId: report.drift.initialBuildId,
+        staleHeaderSeen: report.drift.staleHeaderSeen,
+        notificationSeen: report.drift.notificationSeen,
+        refreshClicked: report.drift.refreshClicked,
+        recovered: report.drift.recovered,
+        failures: report.drift.failures.length
+      } : undefined,
       semanticFailures: report.interactions.semanticFailures.length,
       browserEvents: report.events.length,
       artifactsDir: report.artifactsDir,
@@ -408,6 +439,7 @@ function loadConfig(startedAt: Date): Config {
   const requestTimeoutMs = envInteger('OPERATOR_CONSOLE_SOAK_REQUEST_TIMEOUT_MS', DEFAULT_REQUEST_TIMEOUT_MS, 1_000, 120_000);
   const headed = process.env.OPERATOR_CONSOLE_SOAK_HEADED === '1';
   const interactionMode = envInteractionMode('OPERATOR_CONSOLE_SOAK_INTERACTIONS', 'safe');
+  const driftMode = process.env.OPERATOR_CONSOLE_SOAK_DRIFT === '1';
   const viewportNames = (process.env.OPERATOR_CONSOLE_SOAK_VIEWPORTS ?? 'desktop,mobile')
     .split(',')
     .map((value) => value.trim())
@@ -436,6 +468,7 @@ function loadConfig(startedAt: Date): Config {
     requestTimeoutMs,
     headed,
     interactionMode,
+    driftMode,
     viewports,
     artifactsDir: process.env.OPERATOR_CONSOLE_SOAK_ARTIFACTS_DIR ?? path.join('tmp', 'operator-console-browser-soak', timestamp),
     executablePath: process.env.PUPPETEER_EXECUTABLE_PATH
@@ -624,6 +657,155 @@ async function fetchPrivateManifest(page: Page): Promise<OperatorConsoleManifest
     }
     return await response.json() as OperatorConsoleManifest;
   });
+}
+
+async function verifyFrontendDrift(
+  page: Page,
+  config: Config,
+  runContext: RunContext,
+  drift: DriftReport
+): Promise<void> {
+  const viewport = config.viewports[0] ?? VIEWPORTS.desktop;
+  runContext.currentPageId = 'frontend-drift';
+  runContext.currentViewport = viewport.name;
+  await page.setViewport({
+    width: viewport.width,
+    height: viewport.height,
+    isMobile: viewport.isMobile,
+    hasTouch: viewport.hasTouch,
+    deviceScaleFactor: viewport.isMobile ? 2 : 1
+  });
+
+  const initialBuildId = await readServedFrontendBuildId(page);
+  drift.initialBuildId = initialBuildId;
+  if (!initialBuildId) {
+    failDrift(drift, `API responses did not include ${FRONTEND_BUILD_RESPONSE_HEADER}.`);
+  }
+
+  const injectedBuildId = `operator-console-soak-stale-${Date.now()}`;
+  drift.injectedBuildId = injectedBuildId;
+  let staleRequest: HTTPRequest | null = null;
+  const requestHandler = (request: HTTPRequest) => {
+    void (async () => {
+      if (!staleRequest && shouldInjectStaleBuildHeader(request, config)) {
+        staleRequest = request;
+        await request.continue({
+          headers: {
+            ...request.headers(),
+            [FRONTEND_BUILD_REQUEST_HEADER]: injectedBuildId
+          }
+        });
+        return;
+      }
+      await request.continue();
+    })().catch(() => undefined);
+  };
+  const responseHandler = (response: HTTPResponse) => {
+    if (staleRequest && response.request() === staleRequest) {
+      drift.staleHeaderSeen = responseHeader(response, FRONTEND_STALE_RESPONSE_HEADER) === 'true';
+    }
+  };
+
+  await page.setRequestInterception(true);
+  page.on('request', requestHandler);
+  page.on('response', responseHandler);
+  try {
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: config.requestTimeoutMs });
+    await waitForSettledShell(page, config);
+    if (!staleRequest) {
+      failDrift(drift, 'No frontend API request was available for stale build injection.');
+    }
+    if (!drift.staleHeaderSeen) {
+      failDrift(drift, `Injected stale build request did not receive ${FRONTEND_STALE_RESPONSE_HEADER}: true.`);
+    }
+    await waitForFrontendUpdateNotice(page, config);
+    drift.notificationSeen = true;
+    await clickFrontendUpdateRefresh(page, config, drift);
+    await waitForSettledShell(page, config);
+    await assertRecoveredFrontendApi(page, initialBuildId, drift);
+    drift.recovered = true;
+  } finally {
+    page.off('request', requestHandler);
+    page.off('response', responseHandler);
+    await page.setRequestInterception(false).catch(() => undefined);
+    runContext.currentPageId = undefined;
+    runContext.currentViewport = undefined;
+  }
+}
+
+async function readServedFrontendBuildId(page: Page): Promise<string | null> {
+  return page.evaluate(async ({ responseHeaderName }) => {
+    const response = await fetch('/api/v1/health', { cache: 'no-store' });
+    return response.headers.get(responseHeaderName);
+  }, { responseHeaderName: FRONTEND_BUILD_RESPONSE_HEADER });
+}
+
+function shouldInjectStaleBuildHeader(request: HTTPRequest, config: Config): boolean {
+  if (request.method().toUpperCase() !== 'GET') {
+    return false;
+  }
+  const base = new URL(config.baseUrl);
+  const parsed = new URL(request.url());
+  return parsed.origin === base.origin && parsed.pathname.startsWith('/api/');
+}
+
+async function waitForFrontendUpdateNotice(page: Page, config: Config): Promise<void> {
+  await page.waitForFunction((message) => {
+    return Array.from(document.querySelectorAll('.ant-notification-notice'))
+      .some((notice) => {
+        const text = notice.textContent ?? '';
+        return text.includes(message) && text.includes('Refresh');
+      });
+  }, { timeout: config.requestTimeoutMs }, FRONTEND_UPDATE_NOTICE_MESSAGE);
+}
+
+async function clickFrontendUpdateRefresh(page: Page, config: Config, drift: DriftReport): Promise<void> {
+  const clicked = await page.evaluate((message) => {
+    const notice = Array.from(document.querySelectorAll('.ant-notification-notice'))
+      .find((candidate) => (candidate.textContent ?? '').includes(message));
+    const button = Array.from(notice?.querySelectorAll('button') ?? [])
+      .find((candidate) => (candidate.textContent ?? '').trim() === 'Refresh');
+    if (!(button instanceof HTMLButtonElement)) {
+      return false;
+    }
+    button.click();
+    return true;
+  }, FRONTEND_UPDATE_NOTICE_MESSAGE);
+  if (!clicked) {
+    failDrift(drift, 'Frontend update notification did not expose a Refresh button.');
+  }
+  drift.refreshClicked = true;
+  await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: config.requestTimeoutMs }).catch(() => undefined);
+}
+
+async function assertRecoveredFrontendApi(page: Page, buildId: string, drift: DriftReport): Promise<void> {
+  const result = await page.evaluate(async ({ requestHeaderName, responseHeaderName, currentBuildId }) => {
+    const response = await fetch('/api/v1/health', {
+      cache: 'no-store',
+      headers: {
+        [requestHeaderName]: currentBuildId
+      }
+    });
+    return {
+      ok: response.ok,
+      stale: response.headers.get(responseHeaderName)
+    };
+  }, {
+    requestHeaderName: FRONTEND_BUILD_REQUEST_HEADER,
+    responseHeaderName: FRONTEND_STALE_RESPONSE_HEADER,
+    currentBuildId: buildId
+  });
+  if (!result.ok) {
+    failDrift(drift, 'Post-refresh health check failed.');
+  }
+  if (result.stale === 'true') {
+    failDrift(drift, 'Post-refresh API request was still marked stale.');
+  }
+}
+
+function failDrift(drift: DriftReport, message: string): never {
+  drift.failures.push(message);
+  throw new Error(`Frontend drift soak failed: ${message}`);
 }
 
 async function verifyResponsiveShell(
@@ -2200,6 +2382,19 @@ function emptyInteractionReport(mode: InteractionMode): InteractionReport {
   };
 }
 
+function emptyDriftReport(enabled: boolean): DriftReport {
+  return {
+    enabled,
+    initialBuildId: null,
+    injectedBuildId: null,
+    staleHeaderSeen: false,
+    notificationSeen: false,
+    refreshClicked: false,
+    recovered: false,
+    failures: []
+  };
+}
+
 function emptyInteractionVisit(descriptor: OperatorConsolePageDescriptor, viewport: ViewportProfile, route: string): InteractionVisit {
   return {
     at: new Date().toISOString(),
@@ -2315,6 +2510,10 @@ function zeroInteractionTotals(): InteractionTotals {
 function pathAndQuery(url: string): string {
   const parsed = new URL(url);
   return `${parsed.pathname}${parsed.search}`;
+}
+
+function responseHeader(response: HTTPResponse, name: string): string | undefined {
+  return response.headers()[name.toLowerCase()];
 }
 
 function responseIsUnexpectedFailure(response: HTTPResponse): boolean {
