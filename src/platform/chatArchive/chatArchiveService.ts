@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
 import { prisma } from '../db/prisma';
-import type { ChatContext, DownloadedMedia, JsonValue, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
+import type { ChatContext, ChatHistorySyncResult, DownloadedMedia, JsonValue, NormalizedMessage, TransportAdapter } from '../transport/transportTypes';
 import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveBotProfileId } from '../tenancy/botProfileTenant';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 
@@ -169,10 +169,13 @@ export interface ChatArchiveReplayOptions {
   until?: Date | undefined;
   limit?: number | undefined;
   fromMe?: boolean | undefined;
+  syncHistory?: boolean | undefined;
+  syncWaitMs?: number | undefined;
 }
 
 export interface ChatArchiveReplayResult {
   chatId: string;
+  historySync?: ChatHistorySyncResult | undefined;
   fetched: number;
   considered: number;
   archived: number;
@@ -186,6 +189,8 @@ const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 100;
 const DEFAULT_REPLAY_LIMIT = 500;
 const MAX_REPLAY_LIMIT = 5_000;
+const DEFAULT_HISTORY_SYNC_WAIT_MS = 4_000;
+const MAX_HISTORY_SYNC_WAIT_MS = 30_000;
 const MAX_MESSAGE_LIST_LIMIT = 25_000;
 const MEDIA_BULKY_THRESHOLD_BYTES = 5 * 1024 * 1024;
 const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -270,6 +275,7 @@ export class ChatArchiveService {
     policy: ChatArchivePolicy = {},
     options: ChatArchiveReplayOptions = {}
   ): Promise<ChatArchiveReplayResult> {
+    const historySync = await this.syncChatHistoryBeforeReplay(transport, chatId, options);
     const messages = await transport.getChatMessages(chatId, {
       limit: normalizeReplayLimit(options.limit),
       ...(options.fromMe !== undefined ? { fromMe: options.fromMe } : {})
@@ -301,6 +307,7 @@ export class ChatArchiveService {
 
     return {
       chatId,
+      ...(historySync ? { historySync } : {}),
       fetched: messages.length,
       considered,
       archived,
@@ -309,6 +316,29 @@ export class ChatArchiveService {
       ...(options.since ? { since: options.since } : {}),
       ...(options.until ? { until: options.until } : {})
     };
+  }
+
+  private async syncChatHistoryBeforeReplay(
+    transport: TransportAdapter,
+    chatId: string,
+    options: ChatArchiveReplayOptions
+  ): Promise<ChatHistorySyncResult | undefined> {
+    if (options.syncHistory === false || !transport.syncChatHistory) {
+      return undefined;
+    }
+    try {
+      const started = await transport.syncChatHistory(chatId);
+      if (started) {
+        await delay(normalizeHistorySyncWaitMs(options.syncWaitMs));
+      }
+      return { requested: true, started };
+    } catch (error) {
+      return {
+        requested: true,
+        started: false,
+        error: error instanceof Error ? error.message : String(error)
+      };
+    }
   }
 
   async archiveMessage(
@@ -1535,6 +1565,14 @@ function clampMessageListLimit(limit: number | undefined): number {
 
 function normalizeReplayLimit(limit: number | undefined): number {
   return clampPositiveInt(limit, DEFAULT_REPLAY_LIMIT, MAX_REPLAY_LIMIT);
+}
+
+function normalizeHistorySyncWaitMs(value: number | undefined): number {
+  return clampPositiveInt(value, DEFAULT_HISTORY_SYNC_WAIT_MS, MAX_HISTORY_SYNC_WAIT_MS);
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function clampPositiveInt(value: number | undefined, fallback: number, max: number): number {

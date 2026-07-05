@@ -65,6 +65,7 @@ type WhatsappClientLike = {
   getChatById(chatId: string): Promise<any>;
   getContactById?(contactId: string): Promise<any>;
   getPollVotes?(messageId: string): Promise<any[]>;
+  syncHistory?(chatId: string): Promise<boolean>;
   pupPage?: {
     evaluate<T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T>;
   };
@@ -383,6 +384,28 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       const normalized = normalizePollVote(vote);
       return normalized ? [normalized] : [];
     });
+  }
+
+  async syncChatHistory(chatId: string): Promise<boolean> {
+    const client = this.requireClient();
+    if (typeof client.syncHistory === 'function') {
+      const started = Boolean(await client.syncHistory(chatId));
+      if (started) {
+        return true;
+      }
+    }
+    const chat = await client.getChatById(chatId);
+    if (typeof chat?.syncHistory === 'function') {
+      const started = Boolean(await chat.syncHistory());
+      if (started) {
+        return true;
+      }
+    }
+    return this.executePrivateProbe<boolean>('chat.historySync.request', { chatId })
+      .catch((error) => {
+        logger.debug({ error, chatId }, 'Unable to request WhatsApp peer history sync');
+        return false;
+      });
   }
 
   async sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult> {

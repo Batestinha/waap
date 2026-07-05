@@ -402,6 +402,82 @@ describe('ChatArchiveService', () => {
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
   });
 
+  it('requests WhatsApp history sync before replaying fetched messages', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const calls: string[] = [];
+    const syncChatHistory = vi.fn(async () => {
+      calls.push('sync');
+      return true;
+    });
+    const getChatMessages = vi.fn(async () => {
+      calls.push('fetch');
+      return [
+        message({ id: 'synced-history-msg', body: 'message from shared history' })
+      ];
+    });
+
+    await expect(service.replayChatHistoryIfEligible(
+      { syncChatHistory, getChatMessages } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      { limit: 25, syncWaitMs: 1 }
+    )).resolves.toMatchObject({
+      chatId: 'group@g.us',
+      historySync: { requested: true, started: true },
+      fetched: 1,
+      considered: 1,
+      archived: 1
+    });
+    expect(calls).toEqual(['sync', 'fetch']);
+    expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
+  });
+
+  it('still replays available fetched messages when WhatsApp history sync fails', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          communityMetadata: null,
+          scopes: [{ scopeId: 'scope-1' }]
+        }))
+      },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot');
+    const syncChatHistory = vi.fn(async () => {
+      throw new Error('sync unavailable');
+    });
+    const getChatMessages = vi.fn(async () => [
+      message({ id: 'available-msg', body: 'available archive message' })
+    ]);
+
+    await expect(service.replayChatHistoryIfEligible(
+      { syncChatHistory, getChatMessages } as never,
+      'group@g.us',
+      { scopeIds: ['scope-1'] },
+      { limit: 25 }
+    )).resolves.toMatchObject({
+      historySync: { requested: true, started: false, error: 'sync unavailable' },
+      fetched: 1,
+      archived: 1
+    });
+    expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
+  });
+
   it('searches within scope group chat ids and maps archive rows', async () => {
     const findMany = vi.fn(async () => [
       {

@@ -10,6 +10,7 @@ export type PrivateProbeId =
   | 'session.webVersion.read'
   | 'session.pairingCode.request'
   | 'poll.limits.detect'
+  | 'chat.historySync.request'
   | 'metadata.chatModel.read'
   | 'metadata.groupCollection.read'
   | 'community.linkedGroups.list'
@@ -108,6 +109,12 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'read-only',
     modules: ['Store', 'WWebJS'],
     fallback: 'Static platform defaults and server-side validation.'
+  },
+  {
+    id: 'chat.historySync.request',
+    risk: 'read-only',
+    modules: ['WAWebWidFactory', 'WAWebCollections', 'WAWebSendNonMessageDataRequest'],
+    fallback: 'Use already-loaded WhatsApp Web chat messages when peer history sync is unavailable.'
   },
   {
     id: 'metadata.chatModel.read',
@@ -343,6 +350,12 @@ export async function runPrivateProbeInPage(
         return ((globalThis as Record<string, any>).Store || (globalThis as Record<string, any>).WWebJS)
           ? { status: 'available' }
           : { status: 'degraded', detail: 'Poll limit roots are unavailable; static validation will be used.' };
+      case 'chat.historySync.request':
+        return requireMethods([
+          ['WAWebWidFactory', ['createWid']],
+          ['WAWebCollections', []],
+          ['WAWebSendNonMessageDataRequest', ['sendPeerDataOperationRequest']]
+        ]);
       case 'metadata.chatModel.read': {
         const runtime = globalThis as Record<string, any>;
         const requireModule = runtime.require;
@@ -414,6 +427,8 @@ export async function runPrivateProbeInPage(
         return requestPairingCode(input);
       case 'poll.limits.detect':
         return detectPollLimits();
+      case 'chat.historySync.request':
+        return requestChatHistorySync(input);
       case 'metadata.chatModel.read':
         return readGroupMetadataFromChatModel(input);
       case 'metadata.groupCollection.read':
@@ -876,6 +891,34 @@ export async function runPrivateProbeInPage(
     }
     const groupWid = widFactory.asGroupWidOrThrow(widFactory.createWid(groupId));
     return { enabled: gating.isGroupHistorySenderEnabled(groupWid) === true };
+  }
+
+  async function requestChatHistorySync(input: unknown): Promise<boolean> {
+    const record = isRecord(input) ? input : {};
+    const chatId = String(record.chatId ?? '');
+    if (!chatId) {
+      throw new Error('chat.historySync.request requires chatId.');
+    }
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const widFactory = requireModule('WAWebWidFactory');
+    const collections = requireModule('WAWebCollections');
+    const dataRequest = requireModule('WAWebSendNonMessageDataRequest');
+    if (
+      typeof widFactory?.createWid !== 'function' ||
+      typeof dataRequest?.sendPeerDataOperationRequest !== 'function'
+    ) {
+      throw new Error('WhatsApp peer history sync modules are unavailable.');
+    }
+    const chatWid = widFactory.createWid(chatId);
+    const chat = collections?.Chat?.get?.(chatWid) ?? await collections?.Chat?.find?.(chatWid);
+    if (!chat?.id) {
+      return false;
+    }
+    await dataRequest.sendPeerDataOperationRequest(3, { chatId: chat.id });
+    return true;
   }
 
   async function setGroupProperty(input: unknown): Promise<boolean> {

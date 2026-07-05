@@ -104,6 +104,33 @@ describe('WhatsApp private probes', () => {
     });
   });
 
+  it('requests peer chat history sync through the private probe layer', async () => {
+    const sendPeerDataOperationRequest = vi.fn(async () => undefined);
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebWidFactory':
+            return { createWid: (wid: string) => ({ _serialized: wid }) };
+          case 'WAWebCollections':
+            return { Chat: { get: vi.fn(() => ({ id: 'group@g.us' })) } };
+          case 'WAWebSendNonMessageDataRequest':
+            return { sendPeerDataOperationRequest };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await expect(detectPrivateProbe(fakePage(), 'chat.historySync.request')).resolves.toMatchObject({
+        status: 'available'
+      });
+      await expect(executePrivateProbe(fakePage(), 'chat.historySync.request', {
+        chatId: 'group@g.us'
+      })).resolves.toBe(true);
+    });
+
+    expect(sendPeerDataOperationRequest).toHaveBeenCalledWith(3, { chatId: 'group@g.us' });
+  });
+
   it('sends a group history bundle through the managed probe', async () => {
     const sendHistoryBundleAction = vi.fn(async () => undefined);
     await withPageGlobals({

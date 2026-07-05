@@ -315,6 +315,39 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('requests chat history sync through the WhatsApp client', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.syncHistoryResult = true;
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.syncChatHistory('group@g.us')).resolves.toBe(true);
+    expect(fake.client.syncHistoryCalls).toEqual(['group@g.us']);
+  });
+
+  it('falls back to peer data history sync when the client wrapper does not start sync', async () => {
+    fake.client = new FakeWhatsappClient();
+    const evaluate = vi.fn();
+    fake.client.pupPage = {
+      evaluate: async <T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> => {
+        evaluate(pageFunction, ...args);
+        return { ok: true, value: true } as T;
+      }
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.syncChatHistory('group@g.us')).resolves.toBe(true);
+    expect(fake.client.syncHistoryCalls).toEqual(['group@g.us']);
+    expect(evaluate).toHaveBeenCalledWith(expect.any(Function), {
+      probeId: 'chat.historySync.request',
+      mode: 'execute',
+      input: { chatId: 'group@g.us' }
+    });
+  });
+
   it('treats failed contact lookups as not known contacts', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.getContactByIdResult = new Error('lookup failed');
@@ -822,6 +855,8 @@ class FakeWhatsappClient {
   initializeError: Error | undefined;
   requestPairingCodeError: Error | undefined;
   requestPairingCodeResult = 'ABCD1234';
+  syncHistoryCalls: string[] = [];
+  syncHistoryResult = false;
   createGroupResult: unknown = {
     title: 'Created Group',
     gid: { _serialized: 'created-group@g.us' },
@@ -866,6 +901,11 @@ class FakeWhatsappClient {
     }
     await this.emit('code', this.requestPairingCodeResult);
     return this.requestPairingCodeResult;
+  }
+
+  async syncHistory(chatId: string): Promise<boolean> {
+    this.syncHistoryCalls.push(chatId);
+    return this.syncHistoryResult;
   }
 
   async sendMessage(chatId: string, content: unknown, options?: Record<string, unknown>): Promise<unknown> {

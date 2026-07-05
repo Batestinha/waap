@@ -13,6 +13,12 @@ export interface ChatMessageFetchOptions {
   fromMe?: boolean | undefined;
 }
 
+export interface ChatHistorySyncResult {
+  requested: boolean;
+  started: boolean;
+  error?: string | undefined;
+}
+
 export interface SendPollConfig {
   allowMultipleAnswers?: boolean;
   messageSecret?: Uint8Array;
@@ -301,6 +307,7 @@ export interface TransportAdapter {
   validatePollContent(question: string, options: string[]): Promise<PollContentValidation>;
   getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
   getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
+  syncChatHistory?(chatId: string): Promise<boolean>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;
   sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
@@ -432,6 +439,10 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]> {
     return this.pollVotes.get(pollWaMsgId) ?? [];
+  }
+
+  async syncChatHistory(): Promise<boolean> {
+    return false;
   }
 
   seedChatMessages(chatId: string, messages: NormalizedMessage[]): void {
