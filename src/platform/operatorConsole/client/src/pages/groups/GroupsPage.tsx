@@ -677,6 +677,7 @@ function NativeControlField(props: {
   const actionLike = descriptor.mutationKind === 'action' ||
     descriptor.mutationKind === 'destructive' ||
     descriptor.ui.widget === 'action';
+  const explicitApplyOnly = descriptor.dangerous && nativeControlUsesStringListInput(descriptor);
 
   const commit = async (value: unknown = draft) => {
     if (disabled) {
@@ -726,11 +727,14 @@ function NativeControlField(props: {
             draft={draft}
             disabled={disabled}
             stringOptionsByPath={props.stringOptionsByPath}
+            autoCommitStringLists={!explicitApplyOnly}
             onChange={setDraft}
             onCommit={(value) => {
-              if (descriptor.mutationKind !== 'image') {
-                void commit(value);
+              if (descriptor.mutationKind === 'image' || explicitApplyOnly) {
+                setDraft(value);
+                return;
               }
+              void commit(value);
             }}
           />
         ) : null}
@@ -753,6 +757,7 @@ function NativeControlInput(props: {
   draft: unknown;
   disabled: boolean;
   stringOptionsByPath?: Record<string, WidSelectOption[]> | undefined;
+  autoCommitStringLists?: boolean | undefined;
   onChange: (value: unknown) => void;
   onCommit: (value: unknown) => void;
 }): ReactElement {
@@ -763,9 +768,18 @@ function NativeControlInput(props: {
       value={props.draft}
       disabled={props.disabled}
       stringOptionsByPath={props.stringOptionsByPath}
+      autoCommitStringLists={props.autoCommitStringLists}
       onChange={props.onChange}
       onCommit={props.onCommit}
     />
+  );
+}
+
+function nativeControlUsesStringListInput(descriptor: NativeControlDescriptor): boolean {
+  return (
+    (descriptor.schema.type === 'secret' && descriptor.schema.format === 'json') ||
+    descriptor.ui.widget === 'tags' ||
+    (descriptor.schema.type === 'array' && (!descriptor.schema.items || descriptor.schema.items.type === 'string'))
   );
 }
 

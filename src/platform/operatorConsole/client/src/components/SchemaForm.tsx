@@ -145,6 +145,7 @@ export function SchemaValueInput(props: {
   value: unknown;
   disabled?: boolean | undefined;
   redacted?: boolean | undefined;
+  autoCommitStringLists?: boolean | undefined;
   stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
   path?: string[] | undefined;
   onChange: (value: unknown) => void;
@@ -159,6 +160,7 @@ export function SchemaValueInput(props: {
         disabled={Boolean(props.disabled)}
         placeholder={props.redacted ? 'Configured; add replacement values' : 'Add values'}
         options={stringOptions}
+        autoCommit={props.autoCommitStringLists}
         onChange={(value) => props.onChange(value)}
         onCommit={(value) => props.onCommit(value)}
       />
@@ -171,6 +173,7 @@ export function SchemaValueInput(props: {
           value={arrayDraft(props.value).map(String)}
           disabled={Boolean(props.disabled)}
           options={stringOptions}
+          autoCommit={props.autoCommitStringLists}
           onChange={(value) => props.onChange(value)}
           onCommit={(value) => props.onCommit(value)}
         />
@@ -184,6 +187,7 @@ export function SchemaValueInput(props: {
         disabled={Boolean(props.disabled)}
         stringOptionsByPath={props.stringOptionsByPath}
         path={props.path ?? []}
+        autoCommitStringLists={props.autoCommitStringLists}
         onChange={props.onChange}
         onCommit={props.onCommit}
       />
@@ -197,6 +201,7 @@ export function SchemaValueInput(props: {
         disabled={Boolean(props.disabled)}
         stringOptionsByPath={props.stringOptionsByPath}
         path={props.path ?? []}
+        autoCommitStringLists={props.autoCommitStringLists}
         onChange={props.onChange}
         onCommit={props.onCommit}
       />
@@ -257,6 +262,7 @@ function StringListInput(props: {
   disabled?: boolean | undefined;
   placeholder?: string | undefined;
   options?: Array<{ value: string; label: string }> | undefined;
+  autoCommit?: boolean | undefined;
   onChange: (value: string[]) => void;
   onCommit: (value: string[]) => void;
 }): ReactElement {
@@ -274,7 +280,9 @@ function StringListInput(props: {
       onChange={(value) => {
         const next = value.map((item) => item.trim()).filter(Boolean);
         props.onChange(next);
-        props.onCommit(next);
+        if (props.autoCommit !== false) {
+          props.onCommit(next);
+        }
       }}
     />
   );
@@ -287,6 +295,7 @@ function ArrayInput(props: {
   disabled?: boolean | undefined;
   stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
   path: string[];
+  autoCommitStringLists?: boolean | undefined;
   onChange: (value: unknown[]) => void;
   onCommit: (value: unknown[]) => void;
 }): ReactElement {
@@ -322,6 +331,7 @@ function ArrayInput(props: {
             disabled={Boolean(props.disabled)}
             stringOptionsByPath={props.stringOptionsByPath}
             path={[...props.path, String(index)]}
+            autoCommitStringLists={props.autoCommitStringLists}
             onChange={(value) => update(index, value)}
             onCommit={(value) => update(index, value, true)}
           />
@@ -339,6 +349,7 @@ function ObjectInput(props: {
   disabled?: boolean | undefined;
   stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
   path: string[];
+  autoCommitStringLists?: boolean | undefined;
   onChange: (value: Record<string, unknown>) => void;
   onCommit: (value: Record<string, unknown>) => void;
 }): ReactElement {
@@ -363,6 +374,7 @@ function ObjectInput(props: {
             disabled={Boolean(props.disabled)}
             stringOptionsByPath={props.stringOptionsByPath}
             path={[...props.path, key]}
+            autoCommitStringLists={props.autoCommitStringLists}
             onChange={(value) => update(key, value)}
             onCommit={(value) => update(key, value, true)}
           />
