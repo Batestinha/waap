@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { IdentityRepository } from '../governance/owners/identityRepository';
 import type { AssistantConfig, AssistantQuotaConfig } from './config';
-import { ensureBotProfile, resolveBotProfileId } from '../tenancy/botProfileTenant';
+import { ensureRuntimeBinding, resolveBotProfileId, resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
 import type { AssistantAuditRecord } from './audit';
 
 const globalScopeKey = '__global__';
@@ -75,18 +75,21 @@ export type AssistantQuotaCheckResult =
 export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
   private readonly identities: IdentityRepository;
   private readonly fallbackBotProfileId: string;
+  private readonly runtimeBindingId: string;
 
   constructor(
     private readonly db: PrismaClient = prisma,
-    botProfileId?: string | undefined
+    botProfileId?: string | undefined,
+    runtimeBindingId?: string | undefined
   ) {
     this.identities = new IdentityRepository(db);
     this.fallbackBotProfileId = resolveBotProfileId(botProfileId);
+    this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId, this.fallbackBotProfileId) || this.fallbackBotProfileId;
   }
 
   async reserve(input: AssistantQuotaReservationInput): Promise<AssistantQuotaReservation> {
     const botProfileId = await this.resolveQuotaBotProfileId(input.scopeId);
-    await ensureBotProfile(this.db, botProfileId);
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, botProfileId);
     const identity = await this.identities.ensureIdentity(input.actorWid);
     const dimensions = assistantQuotaDimensions(input.scopeId, input.quota, input.now);
 
@@ -94,7 +97,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
       const records = await this.db.$transaction(async (tx) =>
         Promise.all(dimensions.map((dimension) => incrementUsage(tx, {
           pluginId: input.quotaKey,
-          botProfileId,
+          runtimeBindingId: this.runtimeBindingId,
           identityId: identity.id,
           provider: input.provider,
           dimension
@@ -116,7 +119,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
         for (const dimension of dimensions) {
           reserved.push(await incrementUsage(tx, {
             pluginId: input.quotaKey,
-            botProfileId,
+            runtimeBindingId: this.runtimeBindingId,
             identityId: identity.id,
             provider: input.provider,
             dimension,
@@ -312,7 +315,7 @@ async function incrementUsage(
   tx: Prisma.TransactionClient,
   input: {
     pluginId: string;
-    botProfileId: string;
+    runtimeBindingId: string;
     identityId: string;
     provider: string;
     dimension: AssistantQuotaDimension;
@@ -330,7 +333,7 @@ async function incrementUsage(
     ? await tx.$queryRaw<Array<{ requestCount: number }>>`
         INSERT INTO "PluginQuotaUsage" (
           "id",
-          "botProfileId",
+          "runtimeBindingId",
           "pluginId",
           "identityId",
           "scopeId",
@@ -344,7 +347,7 @@ async function incrementUsage(
         )
         VALUES (
           ${randomUUID()},
-          ${input.botProfileId},
+          ${input.runtimeBindingId},
           ${input.pluginId},
           ${input.identityId},
           ${input.dimension.scopeId},
@@ -356,7 +359,7 @@ async function incrementUsage(
           CURRENT_TIMESTAMP,
           CURRENT_TIMESTAMP
         )
-        ON CONFLICT ("botProfileId", "pluginId", "identityId", "scopeKey", "provider", "periodKind", "periodKey")
+        ON CONFLICT ("runtimeBindingId", "pluginId", "identityId", "scopeKey", "provider", "periodKind", "periodKey")
         DO UPDATE SET
           "requestCount" = "PluginQuotaUsage"."requestCount" + 1,
           "updatedAt" = CURRENT_TIMESTAMP
@@ -366,7 +369,7 @@ async function incrementUsage(
     : await tx.$queryRaw<Array<{ requestCount: number }>>`
         INSERT INTO "PluginQuotaUsage" (
           "id",
-          "botProfileId",
+          "runtimeBindingId",
           "pluginId",
           "identityId",
           "scopeId",
@@ -380,7 +383,7 @@ async function incrementUsage(
         )
         VALUES (
           ${randomUUID()},
-          ${input.botProfileId},
+          ${input.runtimeBindingId},
           ${input.pluginId},
           ${input.identityId},
           ${input.dimension.scopeId},
@@ -392,7 +395,7 @@ async function incrementUsage(
           CURRENT_TIMESTAMP,
           CURRENT_TIMESTAMP
         )
-        ON CONFLICT ("botProfileId", "pluginId", "identityId", "scopeKey", "provider", "periodKind", "periodKey")
+        ON CONFLICT ("runtimeBindingId", "pluginId", "identityId", "scopeKey", "provider", "periodKind", "periodKey")
         DO UPDATE SET
           "requestCount" = "PluginQuotaUsage"."requestCount" + 1,
           "updatedAt" = CURRENT_TIMESTAMP
@@ -416,7 +419,7 @@ async function currentUsageCount(
   tx: Prisma.TransactionClient,
   input: {
     pluginId: string;
-    botProfileId: string;
+    runtimeBindingId: string;
     identityId: string;
     provider: string;
     dimension: AssistantQuotaDimension;
@@ -427,7 +430,7 @@ async function currentUsageCount(
     FROM "PluginQuotaUsage"
     WHERE
       "pluginId" = ${input.pluginId} AND
-      "botProfileId" = ${input.botProfileId} AND
+      "runtimeBindingId" = ${input.runtimeBindingId} AND
       "identityId" = ${input.identityId} AND
       "scopeKey" = ${scopeKey(input.dimension.scopeId)} AND
       "provider" = ${input.provider} AND
