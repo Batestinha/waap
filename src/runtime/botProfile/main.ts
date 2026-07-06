@@ -1258,8 +1258,11 @@ function createRuntimeAdminActions(input: {
             ...(parsed.description ? { description: parsed.description } : {})
           });
           await input.groups.syncGroupCommunityMetadata(created.chatId, input.transport, created.title);
+          const announcementMetadata = created.announcementGroupChatId
+            ? await input.groups.registerCommunityAnnouncementGroup(created.chatId, created.announcementGroupChatId, created.title)
+            : null;
           const group = await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
-          return { created, group };
+          return { created, group, announcementMetadata };
         }
         case 'group.addGroup': {
           const parsed = runtimeActionSchemas.groupAdd.parse(body);

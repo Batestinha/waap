@@ -43,6 +43,9 @@ export interface PrivateProbeCommunityLinkedGroup {
   chatId: string;
   displayName?: string | undefined;
   participantCount?: number | undefined;
+  isCommunityAnnounce?: boolean | undefined;
+  isDefaultSubgroup?: boolean | undefined;
+  isGeneralSubgroup?: boolean | undefined;
 }
 
 export interface PrivateProbeCreatedCommunity {
@@ -704,7 +707,7 @@ export async function runPrivateProbeInPage(
         type: 'get',
         xmlns: 'w:g2'
       }, [wap.wap('sub_groups', {})]);
-      groups.push(...parseCommunityLinkedGroups(await sendIq.deprecatedCastStanza(stanza)));
+      groups.push(...parseCommunityLinkedGroups(await sendIq.deprecatedCastStanza(stanza), communityJid));
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
     }
@@ -941,23 +944,29 @@ export async function runPrivateProbeInPage(
     }
   }
 
-  function parseCommunityLinkedGroups(node: unknown): PrivateProbeCommunityLinkedGroup[] {
+  function parseCommunityLinkedGroups(node: unknown, communityJid: string): PrivateProbeCommunityLinkedGroup[] {
     const subGroupsNode = findChild(node, 'sub_groups');
-    const groups = children(subGroupsNode, 'group');
-    return groups.flatMap((groupNode) => {
+    const explicitGroups = children(subGroupsNode, 'group')
+      .flatMap((groupNode) => linkedGroupFromRecord(recordAttr(groupNode, 'attrs'), communityJid));
+    const alternateGroups = taggedDescendants(node, new Set([
+      'announcement_group',
+      'announcement_group_metadata',
+      'announce_group',
+      'default_sub_group',
+      'default_subgroup',
+      'default_subgroup_metadata',
+      'linked_group',
+      'sub_group',
+      'subgroup'
+    ])).flatMap((groupNode) => {
       const attrs = recordAttr(groupNode, 'attrs');
-      const chatId = groupJidFromAttr(attrs.id ?? attrs.jid ?? attrs.gid);
-      if (!chatId) {
-        return [];
-      }
-      const subject = firstStringAttr(attrs, ['subject', 'name', 'title']);
-      const size = firstNumberAttr(attrs, ['size', 'participant_count', 'participants_count', 'participantCount']);
-      return [{
-        chatId,
-        ...(subject ? { displayName: subject } : {}),
-        ...(Number.isFinite(size) ? { participantCount: size } : {})
-      }];
+      const tag = isRecord(groupNode) && typeof groupNode.tag === 'string' ? groupNode.tag : '';
+      return linkedGroupFromRecord(attrs, communityJid, {
+        ...(tag.includes('default') ? { isDefaultSubgroup: true } : {}),
+        ...(tag.includes('announce') || tag.includes('announcement') || tag.includes('default') ? { isCommunityAnnounce: true } : {})
+      });
     });
+    return uniqueLinkedGroups([...explicitGroups, ...alternateGroups]);
   }
 
   async function listUnjoinedCommunitySubgroups(
@@ -990,9 +999,69 @@ export async function runPrivateProbeInPage(
       return [{
         chatId,
         ...(displayName ? { displayName } : {}),
-        ...(Number.isFinite(participantCount) ? { participantCount } : {})
+        ...(Number.isFinite(participantCount) ? { participantCount } : {}),
+        ...linkedGroupFlags(raw ?? {})
       }];
     });
+  }
+
+  function linkedGroupFromRecord(
+    attrs: Record<string, any>,
+    communityJid: string,
+    defaults: Partial<Pick<PrivateProbeCommunityLinkedGroup, 'isCommunityAnnounce' | 'isDefaultSubgroup' | 'isGeneralSubgroup'>> = {}
+  ): PrivateProbeCommunityLinkedGroup[] {
+    const chatId = normalizeWid(
+      attrs.id ??
+      attrs.jid ??
+      attrs.gid ??
+      attrs.wid ??
+      attrs.groupId ??
+      attrs.groupJid ??
+      attrs.group_jid
+    );
+    if (!chatId || chatId === communityJid) {
+      return [];
+    }
+    const parentGroupId = normalizeWid(attrs.parentGroupId ?? attrs.parentGroup ?? attrs.parent_group);
+    if (parentGroupId && parentGroupId !== communityJid) {
+      return [];
+    }
+    const displayName = firstStringAttr(attrs, ['subject', 'name', 'title']);
+    const participantCount = firstNumberAttr(attrs, ['size', 'participant_count', 'participants_count', 'participantCount']);
+    const flags = linkedGroupFlags(attrs);
+    return [{
+      chatId,
+      ...(displayName ? { displayName } : {}),
+      ...(Number.isFinite(participantCount) ? { participantCount } : {}),
+      ...defaults,
+      ...flags
+    }];
+  }
+
+  function linkedGroupFlags(record: Record<string, any>): Pick<PrivateProbeCommunityLinkedGroup, 'isCommunityAnnounce' | 'isDefaultSubgroup' | 'isGeneralSubgroup'> {
+    const isDefaultSubgroup = firstBooleanAttr(record, [
+      'defaultSubgroup',
+      'default_subgroup',
+      'defaultSubGroup',
+      'default_sub_group'
+    ]);
+    const isGeneralSubgroup = firstBooleanAttr(record, [
+      'generalSubgroup',
+      'general_subgroup',
+      'generalSubGroup',
+      'general_sub_group'
+    ]);
+    const isCommunityAnnounce = firstBooleanAttr(record, [
+      'isCommunityAnnounce',
+      'is_community_announce',
+      'announcement',
+      'announce'
+    ]) ?? isDefaultSubgroup;
+    return {
+      ...(isCommunityAnnounce !== undefined ? { isCommunityAnnounce } : {}),
+      ...(isDefaultSubgroup !== undefined ? { isDefaultSubgroup } : {}),
+      ...(isGeneralSubgroup !== undefined ? { isGeneralSubgroup } : {})
+    };
   }
 
   function uniqueLinkedGroups(groups: PrivateProbeCommunityLinkedGroup[]): PrivateProbeCommunityLinkedGroup[] {
@@ -1071,6 +1140,23 @@ export async function runPrivateProbeInPage(
     return tag ? node.content.filter((child) => isRecord(child) && child.tag === tag) : node.content;
   }
 
+  function taggedDescendants(node: unknown, tags: Set<string>): unknown[] {
+    const result: unknown[] = [];
+    const visit = (current: unknown) => {
+      if (!isRecord(current)) {
+        return;
+      }
+      if (typeof current.tag === 'string' && tags.has(current.tag)) {
+        result.push(current);
+      }
+      for (const child of children(current)) {
+        visit(child);
+      }
+    };
+    visit(node);
+    return result;
+  }
+
   function recordAttr(node: unknown, key: string): Record<string, any> {
     const value = isRecord(node) ? node[key] : undefined;
     return isRecord(value) ? value : {};
@@ -1094,6 +1180,28 @@ export async function runPrivateProbeInPage(
       }
     }
     return Number.NaN;
+  }
+
+  function firstBooleanAttr(record: Record<string, any>, keys: string[]): boolean | undefined {
+    for (const key of keys) {
+      const value = record[key];
+      if (typeof value === 'boolean') {
+        return value;
+      }
+      if (typeof value === 'string') {
+        const normalized = value.trim().toLowerCase();
+        if (['true', '1', 'yes'].includes(normalized)) {
+          return true;
+        }
+        if (['false', '0', 'no'].includes(normalized)) {
+          return false;
+        }
+      }
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return value !== 0;
+      }
+    }
+    return undefined;
   }
 
   function groupJidFromAttr(value: unknown): string | undefined {

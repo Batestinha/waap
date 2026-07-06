@@ -1289,7 +1289,7 @@ describe('group inspection commands', () => {
     const transport = {
       getKnownGroups: vi.fn(async () => []),
       getCommunityLinkedGroups: vi.fn(async () => [
-        { chatId: GROUP_CHAT_ID, displayName: 'Child From Parent', participantCount: 4 }
+        { chatId: GROUP_CHAT_ID, displayName: 'Child From Parent', participantCount: 4, isDefaultSubgroup: true }
       ])
     };
     const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
@@ -1323,12 +1323,85 @@ describe('group inspection commands', () => {
     expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({
         linkedParentChatId: communityChatId,
+        isCommunityAnnounce: true,
         metadataSource: 'transport.communityLinkedGroups',
-        rawJson: expect.objectContaining({ participantCount: 4 })
+        rawJson: expect.objectContaining({ participantCount: 4, isDefaultSubgroup: true })
       })
     }));
     expect(db.groupRegistry.update).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('persists announcement group links returned by community creation', async () => {
+    const communityChatId = '120363111111111111@g.us';
+    const announcementChatId = '120363222222222222@g.us';
+    const db = {
+      groupRegistry: {
+        upsert: vi.fn(async () => ({ id: 'announcement-group' })),
+        findUnique: vi.fn(async ({ where }: { where: { id?: string; runtimeBindingId_chatId?: { chatId: string } } }) => {
+          if (where.id === 'announcement-group') {
+            return {
+              id: 'announcement-group',
+              chatId: announcementChatId,
+              enrollmentStatus: EnrollmentStatus.DISCOVERED,
+              managementMode: ManagementMode.OBSERVE
+            };
+          }
+          if (where.runtimeBindingId_chatId?.chatId === communityChatId) {
+            return {
+              id: 'community-group',
+              chatId: communityChatId,
+              displayName: 'Launch Community',
+              enrollmentStatus: EnrollmentStatus.ENROLLED,
+              managementMode: ManagementMode.OBSERVE,
+              communityPolicy: null
+            };
+          }
+          return null;
+        }),
+        update: vi.fn(async () => ({}))
+      },
+      groupCommunityMetadata: {
+        upsert: vi.fn(async (input: { create: { linkedParentChatId: string | null; isCommunity: boolean | null; isCommunityAnnounce: boolean | null; metadataSource: string; observedAt: Date } }) => ({
+          linkedParentChatId: input.create.linkedParentChatId,
+          isCommunity: input.create.isCommunity,
+          isCommunityAnnounce: input.create.isCommunityAnnounce,
+          metadataSource: input.create.metadataSource,
+          observedAt: input.create.observedAt
+        }))
+      }
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    await expect(manager.registerCommunityAnnouncementGroup(communityChatId, announcementChatId, 'Launch Community')).resolves.toMatchObject({
+      linkedParentChatId: communityChatId,
+      isCommunity: false,
+      isCommunityAnnounce: true,
+      metadataSource: 'transport.communityCreate'
+    });
+
+    expect(db.groupRegistry.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: announcementChatId } },
+      create: expect.objectContaining({
+        chatId: announcementChatId,
+        displayName: 'Launch Community',
+        enrollmentStatus: EnrollmentStatus.DISCOVERED
+      })
+    }));
+    expect(db.groupCommunityMetadata.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { groupId: 'announcement-group' },
+      create: expect.objectContaining({
+        linkedParentChatId: communityChatId,
+        isCommunity: false,
+        isCommunityAnnounce: true,
+        metadataSource: 'transport.communityCreate',
+        rawJson: expect.objectContaining({
+          announcementGroupChatId: announcementChatId,
+          parentCommunityChatId: communityChatId
+        })
+      })
+    }));
+    expect(db.groupRegistry.update).not.toHaveBeenCalled();
   });
 
   it('discovers and auto-enrolls community children from the parent transport query', async () => {

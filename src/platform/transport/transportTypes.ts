@@ -79,6 +79,9 @@ export interface KnownGroup {
 
 export interface CommunityLinkedGroup extends KnownGroup {
   participantCount?: number | undefined;
+  isCommunityAnnounce?: boolean | undefined;
+  isDefaultSubgroup?: boolean | undefined;
+  isGeneralSubgroup?: boolean | undefined;
 }
 
 export interface CreatedGroupParticipantResult {
@@ -489,7 +492,14 @@ export class MockTransportAdapter implements TransportAdapter {
   async getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
     return this.groups
       .filter((group) => this.groupMetadataSnapshots[group.chatId]?.linkedParent === parentCommunityJid)
-      .map((group) => ({ ...group }));
+      .map((group) => {
+        const snapshot = this.groupMetadataSnapshots[group.chatId];
+        return {
+          ...group,
+          ...(snapshot?.isCommunityAnnounce !== undefined ? { isCommunityAnnounce: snapshot.isCommunityAnnounce } : {}),
+          ...(snapshot?.isCommunityAnnounce !== undefined ? { isDefaultSubgroup: snapshot.isCommunityAnnounce } : {})
+        };
+      });
   }
 
   async getKnownContacts(): Promise<KnownContact[]> {

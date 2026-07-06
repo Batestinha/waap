@@ -546,7 +546,44 @@ export class GroupManager {
       await this.syncGroupCommunityMetadataByGroupId(record.id, group.chatId, transport);
     }
     const linkedChildren = await this.discoverKnownCommunityChildren(transport);
-    return uniqueKnownGroups([...discoverableGroups, ...linkedChildren]);
+    const repairedAnnouncementGroups = await this.repairOrphanCommunityAnnouncements(transport);
+    return uniqueKnownGroups([...discoverableGroups, ...linkedChildren, ...repairedAnnouncementGroups]);
+  }
+
+  async registerCommunityAnnouncementGroup(
+    parentCommunityChatId: string,
+    announcementGroupChatId: string,
+    displayName?: string | undefined
+  ): Promise<GroupCommunityMetadataSummary | null> {
+    if (!parentCommunityChatId || !announcementGroupChatId || parentCommunityChatId === announcementGroupChatId) {
+      return null;
+    }
+    if (await this.isDiscoverySuppressed(announcementGroupChatId)) {
+      return null;
+    }
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    const normalizedDisplayName = cleanGroupDisplayName(announcementGroupChatId, displayName) ?? announcementGroupChatId;
+    const group = await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(announcementGroupChatId),
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: announcementGroupChatId,
+        displayName: normalizedDisplayName,
+        enrollmentStatus: EnrollmentStatus.DISCOVERED
+      },
+      update: isPlaceholderGroupDisplayName(normalizedDisplayName, announcementGroupChatId)
+        ? {}
+        : { displayName: normalizedDisplayName },
+      select: groupCommunityMetadataUpsertSelect
+    });
+    const metadata = await this.db.groupCommunityMetadata.upsert({
+      where: { groupId: group.id },
+      create: linkedCommunityAnnouncementMetadataData(group.id, parentCommunityChatId, announcementGroupChatId, displayName, 'transport.communityCreate'),
+      update: linkedCommunityAnnouncementMetadataData(group.id, parentCommunityChatId, announcementGroupChatId, displayName, 'transport.communityCreate'),
+      select: groupCommunityMetadataSelect
+    });
+    await this.autoEnrollInheritedCommunityGroup(group.id, announcementGroupChatId, metadata);
+    return toGroupCommunityMetadataSummary(metadata);
   }
 
   async ensureCommunityInheritanceForGroup(
@@ -1085,6 +1122,98 @@ export class GroupManager {
     return discovered;
   }
 
+  private async repairOrphanCommunityAnnouncements(transport: TransportAdapter): Promise<KnownGroup[]> {
+    const groupRegistry = this.db.groupRegistry as PrismaClient['groupRegistry'] & {
+      findMany?: PrismaClient['groupRegistry']['findMany'];
+    };
+    if (!groupRegistry.findMany) {
+      return [];
+    }
+    const [communities, orphanAnnouncements] = await Promise.all([
+      groupRegistry.findMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          enrollmentStatus: { not: EnrollmentStatus.LEFT },
+          OR: [
+            { communityMetadata: { is: { isCommunity: true } } },
+            { communityPolicy: { isNot: null } }
+          ]
+        },
+        select: {
+          id: true,
+          chatId: true,
+          displayName: true
+        }
+      }),
+      groupRegistry.findMany({
+        where: {
+          runtimeBindingId: this.runtimeBindingId,
+          enrollmentStatus: { not: EnrollmentStatus.LEFT },
+          communityMetadata: {
+            is: {
+              linkedParentChatId: null,
+              isCommunityAnnounce: true
+            }
+          }
+        },
+        select: {
+          id: true,
+          chatId: true,
+          displayName: true
+        }
+      })
+    ]);
+    if (communities.length === 0 || orphanAnnouncements.length === 0) {
+      return [];
+    }
+
+    const suppressedCommunityChatIds = await this.suppressedDiscoveryChatIds(communities.map((community) => community.chatId));
+    const suppressedOrphanChatIds = await this.suppressedDiscoveryChatIds(orphanAnnouncements.map((group) => group.chatId));
+    const orphanByChatId = new Map(
+      orphanAnnouncements
+        .filter((group) => !suppressedOrphanChatIds.has(group.chatId))
+        .map((group) => [group.chatId, group])
+    );
+    const repaired: KnownGroup[] = [];
+    for (const community of communities) {
+      if (suppressedCommunityChatIds.has(community.chatId) || orphanByChatId.size === 0) {
+        continue;
+      }
+
+      let linkedGroups: CommunityLinkedGroup[];
+      try {
+        linkedGroups = await transport.getCommunityLinkedGroups(community.chatId);
+      } catch (error) {
+        logger.debug({ error, chatId: community.chatId }, 'Unable to repair orphan community announcement links');
+        continue;
+      }
+
+      for (const linkedGroup of linkedGroups) {
+        const orphan = orphanByChatId.get(linkedGroup.chatId);
+        if (!orphan) {
+          continue;
+        }
+        const displayName = linkedGroup.displayName?.trim() || orphan.displayName || linkedGroup.chatId;
+        const metadata = await this.db.groupCommunityMetadata.upsert({
+          where: { groupId: orphan.id },
+          create: linkedCommunityAnnouncementMetadataData(orphan.id, community.chatId, linkedGroup.chatId, displayName, 'transport.communityLinkedGroups.repair', linkedGroup),
+          update: linkedCommunityAnnouncementMetadataData(orphan.id, community.chatId, linkedGroup.chatId, displayName, 'transport.communityLinkedGroups.repair', linkedGroup),
+          select: groupCommunityMetadataSelect
+        });
+        if (isPlaceholderGroupDisplayName(orphan.displayName, linkedGroup.chatId) && displayName !== linkedGroup.chatId) {
+          await this.db.groupRegistry.update({
+            where: { id: orphan.id },
+            data: { displayName }
+          });
+        }
+        await this.autoEnrollInheritedCommunityGroup(orphan.id, linkedGroup.chatId, metadata);
+        orphanByChatId.delete(linkedGroup.chatId);
+        repaired.push({ chatId: linkedGroup.chatId, displayName });
+      }
+    }
+    return repaired;
+  }
+
   private async suppressedDiscoveryChatIds(chatIds: string[]): Promise<Set<string>> {
     const delegate = this.discoverySuppressionDelegate();
     const uniqueChatIds = [...new Set(chatIds.filter(Boolean))];
@@ -1447,17 +1576,48 @@ function linkedCommunityMetadataData(
   linkedParentChatId: string,
   linkedGroup: CommunityLinkedGroup
 ): Prisma.GroupCommunityMetadataUncheckedCreateInput {
+  const isCommunityAnnounce = linkedGroup.isCommunityAnnounce ?? linkedGroup.isDefaultSubgroup ?? null;
   return {
     groupId,
     linkedParentChatId,
     isCommunity: false,
-    isCommunityAnnounce: null,
+    isCommunityAnnounce,
     metadataSource: 'transport.communityLinkedGroups',
     metadataKeysJson: ['id', 'subject', 'size'],
     rawJson: {
       chatId: linkedGroup.chatId,
       ...(linkedGroup.displayName ? { displayName: linkedGroup.displayName } : {}),
-      ...(linkedGroup.participantCount !== undefined ? { participantCount: linkedGroup.participantCount } : {})
+      ...(linkedGroup.participantCount !== undefined ? { participantCount: linkedGroup.participantCount } : {}),
+      ...(linkedGroup.isCommunityAnnounce !== undefined ? { isCommunityAnnounce: linkedGroup.isCommunityAnnounce } : {}),
+      ...(linkedGroup.isDefaultSubgroup !== undefined ? { isDefaultSubgroup: linkedGroup.isDefaultSubgroup } : {}),
+      ...(linkedGroup.isGeneralSubgroup !== undefined ? { isGeneralSubgroup: linkedGroup.isGeneralSubgroup } : {})
+    },
+    observedAt: new Date()
+  };
+}
+
+function linkedCommunityAnnouncementMetadataData(
+  groupId: string,
+  linkedParentChatId: string,
+  announcementGroupChatId: string,
+  displayName: string | undefined,
+  metadataSource: string,
+  linkedGroup?: CommunityLinkedGroup | undefined
+): Prisma.GroupCommunityMetadataUncheckedCreateInput {
+  return {
+    groupId,
+    linkedParentChatId,
+    isCommunity: false,
+    isCommunityAnnounce: true,
+    metadataSource,
+    metadataKeysJson: ['announcementGroupChatId', 'parentCommunityChatId'],
+    rawJson: {
+      announcementGroupChatId,
+      parentCommunityChatId: linkedParentChatId,
+      ...(displayName ? { displayName } : {}),
+      ...(linkedGroup?.participantCount !== undefined ? { participantCount: linkedGroup.participantCount } : {}),
+      ...(linkedGroup?.isDefaultSubgroup !== undefined ? { isDefaultSubgroup: linkedGroup.isDefaultSubgroup } : {}),
+      ...(linkedGroup?.isGeneralSubgroup !== undefined ? { isGeneralSubgroup: linkedGroup.isGeneralSubgroup } : {})
     },
     observedAt: new Date()
   };

@@ -490,7 +490,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return result.map((group) => ({
       chatId: group.chatId,
       displayName: group.displayName?.trim() || group.chatId,
-      ...(group.participantCount !== undefined ? { participantCount: group.participantCount } : {})
+      ...(group.participantCount !== undefined ? { participantCount: group.participantCount } : {}),
+      ...(group.isCommunityAnnounce !== undefined ? { isCommunityAnnounce: group.isCommunityAnnounce } : {}),
+      ...(group.isDefaultSubgroup !== undefined ? { isDefaultSubgroup: group.isDefaultSubgroup } : {}),
+      ...(group.isGeneralSubgroup !== undefined ? { isGeneralSubgroup: group.isGeneralSubgroup } : {})
     }));
   }
 

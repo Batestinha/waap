@@ -797,6 +797,22 @@ describe('WhatsappWebJsAdapter', () => {
           { tag: 'group', attrs: { id: 'child-b@g.us', subject: 'Child B' }, content: [] },
           { tag: 'group', attrs: { jid: 'child-c@g.us', name: 'Child C', participant_count: '7' }, content: [] }
         ]
+      }, {
+        tag: 'default_sub_group',
+        attrs: { id: 'announce@g.us', subject: 'Announcements' },
+        content: []
+      }, {
+        tag: 'linked_group',
+        attrs: { id: 'general@g.us', subject: 'General', generalSubgroup: 'true' },
+        content: []
+      }, {
+        tag: 'linked_group',
+        attrs: { id: 'other-parent-child@g.us', subject: 'Other', parentGroupId: 'other-community@g.us' },
+        content: []
+      }, {
+        tag: 'linked_group',
+        attrs: { id: 'community@g.us', subject: 'Parent' },
+        content: []
       }]
     }));
     const wap = wapTestModule();
@@ -829,6 +845,8 @@ describe('WhatsappWebJsAdapter', () => {
         { chatId: 'child-a@g.us', displayName: 'Child A', participantCount: 12 },
         { chatId: 'child-b@g.us', displayName: 'Child B' },
         { chatId: 'child-c@g.us', displayName: 'Child C', participantCount: 7 },
+        { chatId: 'announce@g.us', displayName: 'Announcements', isCommunityAnnounce: true, isDefaultSubgroup: true },
+        { chatId: 'general@g.us', displayName: 'General', isGeneralSubgroup: true },
         { chatId: 'child-d@g.us', displayName: 'Child D', participantCount: 9 }
       ]);
     });
