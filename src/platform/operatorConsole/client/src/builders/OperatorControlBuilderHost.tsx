@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { App, Button, Card, Checkbox, Descriptions, Input, InputNumber, Select, Space } from 'antd';
-import { CheckCircle2, Copy, ExternalLink, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { useOptionalPageData } from '../app/hooks';
 import { api, errorMessage } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
@@ -157,21 +158,49 @@ function builderContextValue(context: JsonRecord, key: string): string {
 
 function NlAssistantProviderPanel(props: { control: ControlValueResponse; controls: ControlValueResponse[] }): ReactElement {
   const { message } = App.useApp();
+  const navigate = useNavigate();
   const providerControl = controlById(props.controls, 'plugin.official.nl-assistant.model.provider');
   const endpointControl = controlById(props.controls, 'plugin.official.nl-assistant.model.endpoint');
   const provider = stringValue(providerControl?.effectiveValue, 'deterministic');
+  const endpoint = stringValue(endpointControl?.effectiveValue);
+  const credentialControl = controlById(props.controls, `botSetting.modelCredentials.${provider}.apiKey`);
+  const credentialStatus = provider === 'deterministic'
+    ? 'not required'
+    : secretConfigured(credentialControl)
+      ? 'configured'
+      : 'missing';
   const testProvider = async () => {
     try {
       const result = await api<JsonRecord>(builderEndpoint(props.control, 'test'), {
         method: 'POST',
-        bodyJson: { provider, ...(endpointControl?.effectiveValue ? { endpoint: String(endpointControl.effectiveValue) } : {}) }
+        bodyJson: { provider, ...(endpoint ? { endpoint } : {}) }
       });
       message[result.ok === true ? 'success' : 'error'](result.ok === true ? 'Provider test succeeded.' : stringValue(result.error, 'Provider test failed.'));
     } catch (error) {
       message.error(errorMessage(error));
     }
   };
-  return <Card title="Model Provider"><Button onClick={() => void testProvider()}>Test provider</Button></Card>;
+  return (
+    <Card title="Model Provider">
+      <Space direction="vertical" className="full-width">
+        <Descriptions bordered size="small" column={1}>
+          <Descriptions.Item label="Provider">{provider}</Descriptions.Item>
+          <Descriptions.Item label="Global credential">
+            <StatusTag value={credentialStatus} positive={['configured', 'not required']} />
+          </Descriptions.Item>
+          <Descriptions.Item label="Endpoint">{endpoint || 'Default endpoint'}</Descriptions.Item>
+        </Descriptions>
+        <Space wrap>
+          <Button icon={<Settings size={15} />} onClick={() => navigate('/runtime/model-providers')}>Configure credentials</Button>
+          <Button icon={<Play size={15} />} onClick={() => void testProvider()}>Test provider</Button>
+        </Space>
+      </Space>
+    </Card>
+  );
+}
+
+function secretConfigured(control: ControlValueResponse | undefined): boolean {
+  return asRecord(control?.effectiveValue).configured === true;
 }
 
 function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: string; refreshKey: number; onAuthLost: () => void }): ReactElement {

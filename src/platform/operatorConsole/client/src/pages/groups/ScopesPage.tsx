@@ -6,6 +6,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
+import { builderControlsFor, OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
@@ -256,17 +257,61 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeB
         if (!pluginControls.length) {
           return <Typography.Text type="secondary">No UI controls are registered for this plugin scope.</Typography.Text>;
         }
+        const formControls = pluginControls.filter((control) => control.descriptor.ui.widget !== 'builder');
+        const config = pluginConfigFromControls(pluginControls);
+        const saveBuilderConfig = async (nextConfig: JsonRecord, successMessage?: string | undefined) => {
+          const currentConfig = pluginConfigFromControls(pluginControls);
+          const changedControls = pluginControls.filter((control) => {
+            const path = pluginConfigPath(control);
+            return Boolean(path && control.descriptor.configurable && hasConfigPath(nextConfig, path) && !sameConfigValue(valueAtConfigPath(currentConfig, path), valueAtConfigPath(nextConfig, path)));
+          });
+          if (!changedControls.length) {
+            return;
+          }
+          try {
+            await Promise.all(changedControls.map((control) => api(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}`, {
+              method: 'PATCH',
+              bodyJson: {
+                value: valueAtConfigPath(nextConfig, pluginConfigPath(control) ?? ''),
+                runtimeBindingId: props.runtimeBindingId,
+                scopeId: props.scopeId
+              }
+            })));
+            message.success(successMessage ?? 'Plugin configuration saved.');
+            controls.reload();
+            props.onChanged();
+          } catch (error) {
+            message.error(errorMessage(error));
+          }
+        };
         return (
-          <SchemaForm
-            controls={pluginControls}
-            runtimeBindingId={props.runtimeBindingId}
-            scopeId={props.scopeId}
-            onChanged={() => {
-              controls.reload();
-              props.onChanged();
-            }}
-            onMessage={(type, content) => void message[type](content)}
-          />
+          <Space direction="vertical" size="middle" className="full-width">
+            <OperatorControlBuilderHost
+              context={{ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId }}
+              config={config}
+              controls={data.controls}
+              builderControls={builderControlsFor(pluginControls)}
+              refreshKey={props.refreshKey}
+              onAuthLost={props.onAuthLost}
+              onChanged={() => {
+                controls.reload();
+                props.onChanged();
+              }}
+              onConfigSaved={(nextConfig, successMessage) => void saveBuilderConfig(nextConfig, successMessage)}
+            />
+            {formControls.length ? (
+              <SchemaForm
+                controls={formControls}
+                runtimeBindingId={props.runtimeBindingId}
+                scopeId={props.scopeId}
+                onChanged={() => {
+                  controls.reload();
+                  props.onChanged();
+                }}
+                onMessage={(type, content) => void message[type](content)}
+              />
+            ) : null}
+          </Space>
         );
       }}
     </AsyncBoundary>
@@ -279,6 +324,57 @@ function pluginScopeControls(controls: ControlValueResponse[], pluginId: string)
     const matchesPlugin = stringValue(storage.pluginId) === pluginId || control.descriptor.id.includes(pluginId);
     return matchesPlugin && stringValue(storage.path) !== 'enabled';
   });
+}
+
+function pluginConfigFromControls(controls: ControlValueResponse[]): JsonRecord {
+  const config: JsonRecord = {};
+  for (const control of controls) {
+    const path = pluginConfigPath(control);
+    if (path) {
+      setConfigPath(config, path, control.effectiveValue);
+    }
+  }
+  return config;
+}
+
+function pluginConfigPath(control: ControlValueResponse): string | undefined {
+  const storage = asRecord(control.descriptor.storage);
+  return stringValue(storage.kind) === 'plugin-scope-config' ? stringValue(storage.path) : undefined;
+}
+
+function setConfigPath(config: JsonRecord, path: string, value: unknown): void {
+  const segments = path.split('.').filter(Boolean);
+  let current = config;
+  for (const segment of segments.slice(0, -1)) {
+    const next = asRecord(current[segment]);
+    current[segment] = next;
+    current = next;
+  }
+  const key = segments.at(-1);
+  if (key) {
+    current[key] = value;
+  }
+}
+
+function valueAtConfigPath(config: JsonRecord, path: string): unknown {
+  return path.split('.').filter(Boolean).reduce<unknown>((current, segment) => asRecord(current)[segment], config);
+}
+
+function hasConfigPath(config: JsonRecord, path: string): boolean {
+  const segments = path.split('.').filter(Boolean);
+  let current: unknown = config;
+  for (const segment of segments) {
+    const record = asRecord(current);
+    if (!(segment in record)) {
+      return false;
+    }
+    current = record[segment];
+  }
+  return true;
+}
+
+function sameConfigValue(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function ScopeRolesPanel(props: { scope: JsonRecord; roles: string[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
