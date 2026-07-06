@@ -293,12 +293,18 @@ async function main(): Promise<void> {
   let currentBotWid: string | undefined;
   let currentBotWids: string[] | undefined;
   const resolveCurrentBotWids = async (botWid: string): Promise<string[]> => {
+    const aliases = [botWid];
     try {
-      return uniqueNonEmptyStrings([botWid, ...(await transport.getContactAliases(botWid))]);
+      aliases.push(...await transport.getContactAliases(botWid));
     } catch (error) {
       logger.debug({ error, botWid }, 'Unable to resolve current bot aliases');
-      return uniqueNonEmptyStrings([botWid]);
     }
+    try {
+      aliases.push(...await identityResolver.aliasesFor(botWid));
+    } catch (error) {
+      logger.debug({ error, botWid }, 'Unable to load current bot identity aliases');
+    }
+    return uniqueNonEmptyStrings(aliases);
   };
   const runtimeStatus: RuntimeStatus = {
     runtime: config.ENABLE_WHATSAPP_RUNTIME ? 'whatsapp-web.js' : 'mock',
