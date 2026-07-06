@@ -685,7 +685,7 @@ const assistantTurnJsonSchema = {
   additionalProperties: false,
   required: ['kind', 'text', 'question', 'reason', 'calls'],
   properties: {
-    kind: { enum: ['final', 'clarify', 'refusal', 'tool_calls'] },
+    kind: { type: 'string', enum: ['final', 'clarify', 'refusal', 'tool_calls'] },
     text: nullableString(4000),
     question: nullableString(1000),
     reason: nullableString(2000),

@@ -860,7 +860,9 @@ describe('official.nl-assistant', () => {
       }
     });
     const schema = (((body.text as Record<string, unknown>).format as Record<string, unknown>).schema as Record<string, unknown>);
-    const calls = (schema.properties as Record<string, unknown>).calls as Record<string, unknown>;
+    const properties = schema.properties as Record<string, unknown>;
+    expect(properties.kind).toMatchObject({ type: 'string' });
+    const calls = properties.calls as Record<string, unknown>;
     const callsArray = (calls.anyOf as Record<string, unknown>[])[0] as Record<string, unknown>;
     const callItem = callsArray.items as Record<string, unknown>;
     const callProperties = callItem.properties as Record<string, unknown>;
