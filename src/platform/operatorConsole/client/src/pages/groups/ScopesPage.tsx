@@ -257,7 +257,10 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeB
         if (!pluginControls.length) {
           return <Typography.Text type="secondary">No UI controls are registered for this plugin scope.</Typography.Text>;
         }
-        const formControls = pluginControls.filter((control) => control.descriptor.ui.widget !== 'builder');
+        const formControls = pluginControls.filter((control) =>
+          control.descriptor.ui.widget !== 'builder' &&
+          !(control.descriptor.ui.builderId && control.descriptor.ui.hideWhenBuilderMounted)
+        );
         const config = pluginConfigFromControls(pluginControls);
         const saveBuilderConfig = async (nextConfig: JsonRecord, successMessage?: string | undefined) => {
           const currentConfig = pluginConfigFromControls(pluginControls);

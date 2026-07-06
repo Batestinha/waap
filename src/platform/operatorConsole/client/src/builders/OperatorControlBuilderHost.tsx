@@ -1,12 +1,12 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { App, Button, Card, Checkbox, Descriptions, Input, InputNumber, Select, Space } from 'antd';
+import { App, Button, Card, Checkbox, Descriptions, Drawer, Input, InputNumber, Select, Space } from 'antd';
 import { CheckCircle2, Copy, ExternalLink, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
 import { useOptionalPageData } from '../app/hooks';
 import { api, errorMessage } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
+import { SchemaForm } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
@@ -96,7 +96,12 @@ registerOperatorControlBuilder('official.events.calendar-subscription.v1', (prop
 ));
 
 registerOperatorControlBuilder('official.nl-assistant.model-provider-test.v1', (props) => (
-    <NlAssistantProviderPanel control={props.control} controls={props.controls} />
+    <NlAssistantProviderPanel
+      context={props.context}
+      control={props.control}
+      controls={props.controls}
+      onChanged={props.onChanged}
+    />
 ));
 
 export function OperatorControlBuilderHost(props: {
@@ -156,19 +161,58 @@ function builderContextValue(context: JsonRecord, key: string): string {
   return stringValue(context[key]);
 }
 
-function NlAssistantProviderPanel(props: { control: ControlValueResponse; controls: ControlValueResponse[] }): ReactElement {
+function NlAssistantProviderPanel(props: {
+  context: JsonRecord;
+  control: ControlValueResponse;
+  controls: ControlValueResponse[];
+  onChanged: () => void;
+}): ReactElement {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const providerControl = controlById(props.controls, 'plugin.official.nl-assistant.model.provider');
   const endpointControl = controlById(props.controls, 'plugin.official.nl-assistant.model.endpoint');
-  const provider = stringValue(providerControl?.effectiveValue, 'deterministic');
+  const [credentialsOpen, setCredentialsOpen] = useState(false);
+  const [provider, setProvider] = useState(() => stringValue(providerControl?.effectiveValue, 'deterministic'));
+  const [savingProvider, setSavingProvider] = useState(false);
   const endpoint = stringValue(endpointControl?.effectiveValue);
   const credentialControl = controlById(props.controls, `botSetting.modelCredentials.${provider}.apiKey`);
+  const credentialControls = props.controls.filter((control) => control.descriptor.domain === 'model-providers');
   const credentialStatus = provider === 'deterministic'
     ? 'not required'
     : secretConfigured(credentialControl)
       ? 'configured'
       : 'missing';
+  const providerOptions = providerControl?.descriptor.schema.enum ?? [];
+
+  useEffect(() => {
+    setProvider(stringValue(providerControl?.effectiveValue, 'deterministic'));
+  }, [providerControl?.effectiveValue]);
+
+  const saveProvider = async (nextProvider: string) => {
+    if (!providerControl || savingProvider) {
+      return;
+    }
+    const previous = provider;
+    setProvider(nextProvider);
+    setSavingProvider(true);
+    try {
+      await api(`/api/v1/operator-console/controls/${encodeURIComponent(providerControl.descriptor.id)}`, {
+        method: 'PATCH',
+        bodyJson: {
+          value: nextProvider,
+          ...(builderContextValue(props.context, 'runtimeBindingId') ? { runtimeBindingId: builderContextValue(props.context, 'runtimeBindingId') } : {}),
+          ...(builderContextValue(props.context, 'scopeId') ? { scopeId: builderContextValue(props.context, 'scopeId') } : {})
+        }
+      });
+      message.success('Saved model provider.');
+      props.onChanged();
+    } catch (error) {
+      setProvider(previous);
+      message.error(errorMessage(error));
+    } finally {
+      setSavingProvider(false);
+    }
+  };
+
   const testProvider = async () => {
     try {
       const result = await api<JsonRecord>(builderEndpoint(props.control, 'test'), {
@@ -184,17 +228,38 @@ function NlAssistantProviderPanel(props: { control: ControlValueResponse; contro
     <Card title="Model Provider">
       <Space direction="vertical" className="full-width">
         <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Provider">{provider}</Descriptions.Item>
+          <Descriptions.Item label="Provider">
+            <Select
+              className="full-width"
+              disabled={!providerControl?.descriptor.configurable || savingProvider}
+              value={provider}
+              options={providerOptions.map((option) => ({ value: option.value, label: option.label }))}
+              onChange={(value) => void saveProvider(value)}
+            />
+          </Descriptions.Item>
           <Descriptions.Item label="Global credential">
             <StatusTag value={credentialStatus} positive={['configured', 'not required']} />
           </Descriptions.Item>
           <Descriptions.Item label="Endpoint">{endpoint || 'Default endpoint'}</Descriptions.Item>
         </Descriptions>
         <Space wrap>
-          <Button icon={<Settings size={15} />} onClick={() => navigate('/runtime/model-providers')}>Configure credentials</Button>
+          <Button icon={<Settings size={15} />} onClick={() => setCredentialsOpen(true)}>Configure credentials</Button>
           <Button icon={<Play size={15} />} onClick={() => void testProvider()}>Test provider</Button>
         </Space>
       </Space>
+      <Drawer
+        title="Model Provider Credentials"
+        width={560}
+        open={credentialsOpen}
+        onClose={() => setCredentialsOpen(false)}
+        destroyOnHidden
+      >
+        <SchemaForm
+          controls={credentialControls}
+          onChanged={props.onChanged}
+          onMessage={(type, content) => void message[type](content)}
+        />
+      </Drawer>
     </Card>
   );
 }

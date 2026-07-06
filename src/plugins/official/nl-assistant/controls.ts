@@ -45,6 +45,7 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('model.provider', 'Model provider', 'Assistant model provider: deterministic, OpenAI, Anthropic, Google Gemini, OpenRouter, or Ollama.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {
     widget: 'segmented',
     builderId: 'official.nl-assistant.model-provider-test.v1',
+    hideWhenBuilderMounted: true,
     builderEndpoints: {
       test: '/api/v1/plugins/official.nl-assistant/model-provider/test'
     }

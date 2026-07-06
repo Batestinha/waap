@@ -64,6 +64,7 @@ export interface ControlUiHint {
   options?: SchemaEnumOption[] | undefined;
   builderId?: string | undefined;
   builderEndpoints?: Record<string, string> | undefined;
+  hideWhenBuilderMounted?: boolean | undefined;
 }
 
 export interface ConfirmationMetadata {
