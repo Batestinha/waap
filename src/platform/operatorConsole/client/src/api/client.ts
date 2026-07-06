@@ -218,8 +218,11 @@ function mutationCompletionErrorFor(payload: unknown, seen: Set<object>): string
   if (payload.soakBlocked === true) {
     return mutationFailureMessage(payload, 'Mutation was blocked before changing backend state.');
   }
-  if (isFailureStatus(payload.status)) {
+  if (isFailureStatus(payload.status) && !isNativeControlMutationEnvelope(payload)) {
     return mutationFailureMessage(payload, 'Action failed.');
+  }
+  if (isNativeControlMutationEnvelope(payload)) {
+    return null;
   }
   if (Object.hasOwn(payload, 'result')) {
     return mutationCompletionErrorFor(payload.result, seen);
@@ -304,6 +307,17 @@ function isFailureStatus(value: unknown): boolean {
     return false;
   }
   return ['blocked', 'denied', 'error', 'failed', 'failure', 'refused'].includes(value.toLowerCase());
+}
+
+function isNativeControlMutationEnvelope(payload: Record<string, unknown>): boolean {
+  if (typeof payload.controlId !== 'string') {
+    return false;
+  }
+  const result = payload.result;
+  if (!isPlainRecord(result)) {
+    return false;
+  }
+  return Array.isArray(result.results) || typeof result.status === 'string';
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

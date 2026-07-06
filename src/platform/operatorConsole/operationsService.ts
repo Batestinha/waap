@@ -820,10 +820,11 @@ export class OperatorConsoleOperationsService {
       bulk: false,
       result
     });
+    const status = nativeControlMutationStatus(result);
     return {
       controlId: descriptor.id,
       chatId: parsed.chatId,
-      status: 'succeeded',
+      status,
       result
     };
   }
@@ -888,7 +889,7 @@ export class OperatorConsoleOperationsService {
           bulkId,
           result
         });
-        results.push({ chatId, status: 'succeeded', result });
+        results.push({ chatId, status: nativeControlMutationStatus(result), result });
       } catch (error) {
         results.push({ chatId, status: 'failed', reason: errorMessageText(error) });
         if (!continueOnError) {
@@ -2446,13 +2447,32 @@ function summarizeNativeControlResult(result: unknown): unknown {
     return { kind: typeof result };
   }
   const stepSummary = summarizeOperationSteps(result.steps);
+  const participantSummary = summarizeParticipantResults(result.results);
   return {
     kind: 'object',
     keys: Object.keys(result).sort(),
     ...(typeof result.chatId === 'string' ? { chatId: result.chatId } : {}),
     ...(typeof result.controlId === 'string' ? { controlId: result.controlId } : {}),
-    ...(stepSummary ? { steps: stepSummary } : {})
+    ...(typeof result.status === 'string' ? { status: result.status } : {}),
+    ...(stepSummary ? { steps: stepSummary } : {}),
+    ...(participantSummary ? { participants: participantSummary } : {})
   };
+}
+
+type NativeControlMutationStatus = 'succeeded' | 'partial' | 'failed';
+
+function nativeControlMutationStatus(result: unknown): NativeControlMutationStatus {
+  if (!isRecord(result)) {
+    return 'succeeded';
+  }
+  if (result.status === 'partial' || result.status === 'failed' || result.status === 'succeeded') {
+    return result.status;
+  }
+  const participantSummary = summarizeParticipantResults(result.results);
+  if (participantSummary && participantSummary.failedCount > 0) {
+    return participantSummary.failedCount === participantSummary.count ? 'failed' : 'partial';
+  }
+  return 'succeeded';
 }
 
 function summarizeOperationSteps(value: unknown): unknown {
@@ -2468,6 +2488,34 @@ function summarizeOperationSteps(value: unknown): unknown {
     }));
   return {
     count: value.length,
+    failedCount: failed.length,
+    ...(failed.length ? { failed } : {})
+  };
+}
+
+function summarizeParticipantResults(value: unknown): {
+  count: number;
+  failedCount: number;
+  failed?: Array<{ participantWid: string; status: string; message?: string | undefined }> | undefined;
+} | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const participantResults = value.filter((entry): entry is Record<string, unknown> =>
+    isRecord(entry) && typeof entry.participantWid === 'string'
+  );
+  if (!participantResults.length) {
+    return undefined;
+  }
+  const failed = participantResults
+    .filter((entry) => entry.status === 'failed' || entry.status === 'partial')
+    .map((entry) => ({
+      participantWid: typeof entry.participantWid === 'string' ? entry.participantWid : 'unknown',
+      status: typeof entry.status === 'string' ? entry.status : 'unknown',
+      ...(typeof entry.message === 'string' ? { message: entry.message } : {})
+    }));
+  return {
+    count: participantResults.length,
     failedCount: failed.length,
     ...(failed.length ? { failed } : {})
   };

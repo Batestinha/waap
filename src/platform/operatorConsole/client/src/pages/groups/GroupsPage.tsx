@@ -541,7 +541,12 @@ function BulkNativeControlsCard(props: {
           }
         });
         setResult(response);
-        message.success(dryRun ? 'Bulk preview complete.' : 'Bulk mutation complete.');
+        const failedSteps = failedOperationSteps(response);
+        if (failedSteps.length) {
+          message.warning(`${dryRun ? 'Bulk preview complete.' : 'Bulk mutation complete.'} ${failedSteps.length} target(s) need attention.`);
+        } else {
+          message.success(dryRun ? 'Bulk preview complete.' : 'Bulk mutation complete.');
+        }
         props.onChanged();
       } catch (error) {
         message.error(errorMessage(error));
@@ -606,7 +611,12 @@ function BulkNativeControlsCard(props: {
           <Button disabled={!selectedControl || !targetChatIds.length || running} loading={running} icon={<RefreshCw size={15} />} onClick={() => void execute(true)}>Preview</Button>
           <Button disabled={!selectedControl || !targetChatIds.length || running || selectedControl.implementation !== 'implemented'} loading={running} danger={Boolean(selectedControl?.dangerous)} type="primary" icon={selectedControl?.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />} onClick={() => void execute(false)}>Apply</Button>
         </Space>
-        {result ? <ResourceView value={result as JsonRecord} /> : null}
+        {result ? (
+          <>
+            <OperationResultSummary result={result} />
+            <ResourceView value={result as JsonRecord} />
+          </>
+        ) : null}
       </Space>
     </Card>
   );
@@ -782,24 +792,26 @@ function NativeControlField(props: {
 }
 
 function OperationResultSummary(props: { result: unknown }): ReactElement | null {
-  const steps = operationSteps(props.result);
+  const steps = operationAttentionSteps(props.result);
   if (!steps.length) {
     return null;
   }
   const failedSteps = steps.filter((step) => step.status === 'failed' || step.status === 'partial');
+  const participantSteps = steps.filter((step) => step.kind === 'participant');
   return (
     <Space direction="vertical" size="small" className="full-width">
       <Alert
-        type={failedSteps.length ? 'warning' : 'success'}
+        type={operationSummaryAlertType(steps, failedSteps)}
         showIcon
-        message={failedSteps.length ? 'Some delete steps need attention.' : 'All delete steps completed.'}
-        description={failedSteps.length ? failedSteps.map((step) => step.message || step.name).join(' ') : undefined}
+        message={operationSummaryMessage(steps, failedSteps, participantSteps)}
+        description={failedSteps.length ? failedSteps.map(operationStepFailureDescription).join(' ') : undefined}
       />
       <Space direction="vertical" size={4} className="full-width">
         {steps.map((step, index) => (
           <Space key={`${step.name}-${index}`} wrap size="small">
             <Tag color={operationStepColor(step.status)}>{step.status}</Tag>
-            <Typography.Text>{operationStepLabel(step.name)}</Typography.Text>
+            <Typography.Text>{step.label ?? operationStepLabel(step.name)}</Typography.Text>
+            {step.detail ? <Typography.Text type="secondary" copyable>{step.detail}</Typography.Text> : null}
             {step.message ? <Typography.Text type="secondary">{step.message}</Typography.Text> : null}
           </Space>
         ))}
@@ -811,11 +823,22 @@ function OperationResultSummary(props: { result: unknown }): ReactElement | null
 interface OperationStepView {
   name: string;
   status: string;
+  kind?: 'operation' | 'participant' | 'bulk-target' | undefined;
+  label?: string | undefined;
+  detail?: string | undefined;
   message?: string | undefined;
 }
 
 function failedOperationSteps(result: unknown): OperationStepView[] {
-  return operationSteps(result).filter((step) => step.status === 'failed' || step.status === 'partial');
+  return operationAttentionSteps(result).filter((step) => step.status === 'failed' || step.status === 'partial');
+}
+
+function operationAttentionSteps(result: unknown): OperationStepView[] {
+  return [
+    ...operationSteps(result),
+    ...participantResultSteps(result),
+    ...bulkTargetSteps(result)
+  ];
 }
 
 function operationSteps(result: unknown): OperationStepView[] {
@@ -839,9 +862,94 @@ function operationSteps(result: unknown): OperationStepView[] {
     return [{
       name,
       status,
+      kind: 'operation',
       ...(typeof stepRecord.message === 'string' ? { message: stepRecord.message } : {})
     }];
   });
+}
+
+function participantResultSteps(result: unknown): OperationStepView[] {
+  return resultRecords(result).flatMap((record) => {
+    const rawResults = Array.isArray(record.results) ? record.results : [];
+    return rawResults.flatMap((entry) => {
+      const entryRecord = recordValue(entry);
+      if (!entryRecord || typeof entryRecord.participantWid !== 'string' || typeof entryRecord.status !== 'string') {
+        return [];
+      }
+      const displayName = typeof entryRecord.displayName === 'string' && entryRecord.displayName.trim()
+        ? entryRecord.displayName.trim()
+        : undefined;
+      const operation = typeof entryRecord.operation === 'string' ? entryRecord.operation : 'role change';
+      return [{
+        name: `${operation}:${entryRecord.participantWid}`,
+        status: entryRecord.status,
+        kind: 'participant',
+        label: displayName ?? entryRecord.participantWid,
+        ...(displayName ? { detail: entryRecord.participantWid } : {}),
+        ...(typeof entryRecord.message === 'string' ? { message: entryRecord.message } : {})
+      }];
+    });
+  });
+}
+
+function bulkTargetSteps(result: unknown): OperationStepView[] {
+  const record = recordValue(result);
+  const rawResults = Array.isArray(record?.results) ? record.results : [];
+  return rawResults.flatMap((entry) => {
+    const entryRecord = recordValue(entry);
+    if (!entryRecord || typeof entryRecord.chatId !== 'string' || typeof entryRecord.status !== 'string') {
+      return [];
+    }
+    if (entryRecord.status === 'succeeded' || entryRecord.status === 'would_run' || entryRecord.status === 'skipped') {
+      return [];
+    }
+    return [{
+      name: `bulk:${entryRecord.chatId}`,
+      status: entryRecord.status,
+      kind: 'bulk-target',
+      label: entryRecord.chatId,
+      ...(typeof entryRecord.reason === 'string' ? { message: entryRecord.reason } : {})
+    }];
+  });
+}
+
+function resultRecords(result: unknown): Record<string, unknown>[] {
+  const record = recordValue(result);
+  const nested = recordValue(record?.result);
+  return [record, nested].filter((entry): entry is Record<string, unknown> => Boolean(entry));
+}
+
+function operationSummaryAlertType(
+  steps: OperationStepView[],
+  failedSteps: OperationStepView[]
+): 'success' | 'warning' | 'error' {
+  if (!failedSteps.length) {
+    return 'success';
+  }
+  return failedSteps.length === steps.length && failedSteps.some((step) => step.status === 'failed')
+    ? 'error'
+    : 'warning';
+}
+
+function operationSummaryMessage(
+  steps: OperationStepView[],
+  failedSteps: OperationStepView[],
+  participantSteps: OperationStepView[]
+): string {
+  if (participantSteps.length) {
+    const failedParticipants = participantSteps.filter((step) => step.status === 'failed' || step.status === 'partial');
+    return failedParticipants.length
+      ? `${failedParticipants.length} of ${participantSteps.length} participant role changes need attention.`
+      : `All ${participantSteps.length} participant role changes completed.`;
+  }
+  return failedSteps.length
+    ? `${failedSteps.length} of ${steps.length} operation items need attention.`
+    : `All ${steps.length} operation items completed.`;
+}
+
+function operationStepFailureDescription(step: OperationStepView): string {
+  const label = step.label ?? operationStepLabel(step.name);
+  return step.message ? `${label}: ${step.message}` : label;
 }
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {

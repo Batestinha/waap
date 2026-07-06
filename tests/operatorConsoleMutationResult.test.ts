@@ -13,6 +13,7 @@ describe('operator console mutation result validation', () => {
     expect(mutationCompletionError({ completed: false })).toBe('Action was not completed.');
     expect(mutationCompletionError({ saved: false })).toBe('Save did not complete.');
     expect(mutationCompletionError({ changed: false })).toBe('Change did not complete.');
+    expect(mutationCompletionError({ status: 'failed', reason: 'Runtime refused action.' })).toBe('Runtime refused action.');
   });
 
   it('rejects non-completion inside action result wrappers', () => {
@@ -25,6 +26,25 @@ describe('operator console mutation result validation', () => {
         error: 'Mutation blocked by operator-console browser soak; no backend state changed.'
       }
     })).toBe('Mutation blocked by operator-console browser soak; no backend state changed.');
+  });
+
+  it('allows native control mutation envelopes to surface structured failures in the UI', () => {
+    expect(mutationCompletionError({
+      controlId: 'native.group.admins.demote',
+      chatId: 'group@g.us',
+      status: 'failed',
+      result: {
+        chatId: 'group@g.us',
+        controlId: 'native.group.admins.demote',
+        status: 'failed',
+        failedCount: 1,
+        results: [{
+          participantWid: 'user@c.us',
+          status: 'failed',
+          message: 'Participant is still a group admin after demote.'
+        }]
+      }
+    })).toBeNull();
   });
 
   it('formats blocked scope deletes with cleanup blockers', () => {

@@ -74,6 +74,7 @@ import { askAssistant } from '../../plugins/official/nl-assistant/service';
 import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
+import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
 const GROUP_PARTICIPANT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
@@ -1696,14 +1697,21 @@ async function executeNativeControlMutation(
       if (operation !== 'promote' && operation !== 'dismiss') {
         throw httpError(400, 'operation must be promote or dismiss.');
       }
-      for (const participantWid of participantWids) {
-        if (operation === 'promote') {
-          await deps.transport.promoteParticipant(parsed.chatId, participantWid);
-        } else {
-          await deps.transport.demoteParticipant(parsed.chatId, participantWid);
-        }
-      }
-      return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, operation, updated: true };
+      const adminOperation: AdminRoleOperation = operation === 'promote' ? 'promote' : 'demote';
+      const result = await executeVerifiedAdminRoleMutation({
+        transport: deps.transport,
+        chatId: parsed.chatId,
+        controlId: descriptor.id,
+        participantWids,
+        operation: adminOperation
+      });
+      const participantCount = await deps.groups.syncCurrentGroupMembers(parsed.chatId, deps.transport).catch(() => undefined);
+      return {
+        ...result,
+        requestedOperation: operation,
+        updated: result.status === 'succeeded',
+        ...(participantCount !== undefined ? { participantCount } : {})
+      };
     }
     case 'native.community.deactivate':
     case 'native.group.deleteForEveryone': {
@@ -1748,17 +1756,35 @@ async function executeNativeControlMutation(
     }
     case 'native.group.admins.promote': {
       const participantWids = stringArrayValue(value);
-      for (const participantWid of participantWids) {
-        await deps.transport.promoteParticipant(parsed.chatId, participantWid);
-      }
-      return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, promoted: true };
+      const result = await executeVerifiedAdminRoleMutation({
+        transport: deps.transport,
+        chatId: parsed.chatId,
+        controlId: descriptor.id,
+        participantWids,
+        operation: 'promote'
+      });
+      const participantCount = await deps.groups.syncCurrentGroupMembers(parsed.chatId, deps.transport).catch(() => undefined);
+      return {
+        ...result,
+        promoted: result.status === 'succeeded',
+        ...(participantCount !== undefined ? { participantCount } : {})
+      };
     }
     case 'native.group.admins.demote': {
       const participantWids = stringArrayValue(value);
-      for (const participantWid of participantWids) {
-        await deps.transport.demoteParticipant(parsed.chatId, participantWid);
-      }
-      return { chatId: parsed.chatId, controlId: descriptor.id, participantWids, demoted: true };
+      const result = await executeVerifiedAdminRoleMutation({
+        transport: deps.transport,
+        chatId: parsed.chatId,
+        controlId: descriptor.id,
+        participantWids,
+        operation: 'demote'
+      });
+      const participantCount = await deps.groups.syncCurrentGroupMembers(parsed.chatId, deps.transport).catch(() => undefined);
+      return {
+        ...result,
+        demoted: result.status === 'succeeded',
+        ...(participantCount !== undefined ? { participantCount } : {})
+      };
     }
     case 'native.group.inviteLink.reset': {
       const inviteCode = await deps.transport.revokeGroupInvite(parsed.chatId);
