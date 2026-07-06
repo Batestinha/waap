@@ -2445,11 +2445,31 @@ function summarizeNativeControlResult(result: unknown): unknown {
   if (!isRecord(result)) {
     return { kind: typeof result };
   }
+  const stepSummary = summarizeOperationSteps(result.steps);
   return {
     kind: 'object',
     keys: Object.keys(result).sort(),
     ...(typeof result.chatId === 'string' ? { chatId: result.chatId } : {}),
-    ...(typeof result.controlId === 'string' ? { controlId: result.controlId } : {})
+    ...(typeof result.controlId === 'string' ? { controlId: result.controlId } : {}),
+    ...(stepSummary ? { steps: stepSummary } : {})
+  };
+}
+
+function summarizeOperationSteps(value: unknown): unknown {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const failed = value
+    .filter((step) => isRecord(step) && (step.status === 'failed' || step.status === 'partial'))
+    .map((step) => ({
+      name: typeof step.name === 'string' ? step.name : 'unknown',
+      status: typeof step.status === 'string' ? step.status : 'unknown',
+      ...(typeof step.message === 'string' ? { message: step.message } : {})
+    }));
+  return {
+    count: value.length,
+    failedCount: failed.length,
+    ...(failed.length ? { failed } : {})
   };
 }
 

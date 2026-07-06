@@ -1535,7 +1535,13 @@ async function removeDeletedGroupsFromManagementIfAbsent(
   transport: TransportAdapter,
   result: DeleteGroupForEveryoneResult
 ): Promise<void> {
-  const discoveredGroups = await groups.discover(transport);
+  const discoveredGroups = await groups.discover(transport).catch((error) => {
+    appendManagementCleanupFailure(result, `Live discovery failed after delete flow: ${runtimeErrorMessage(error)}`);
+    return null;
+  });
+  if (!discoveredGroups) {
+    return;
+  }
   const liveChatIds = new Set(discoveredGroups.map((group) => group.chatId));
   await removeDeletedGroupResultFromManagement(groups, result, liveChatIds);
 }
@@ -1550,15 +1556,54 @@ async function removeDeletedGroupResultFromManagement(
   }
   const absentFromDiscovery = !liveChatIds.has(result.chatId);
   if (absentFromDiscovery || result.left) {
-    await groups.deleteFromManagement(
-      result.chatId,
-      absentFromDiscovery && result.chatDeleted
-        ? 'deleted WhatsApp chat absent from live discovery'
-        : result.left
-          ? 'bot left WhatsApp chat after delete flow'
-          : 'group absent from live discovery after delete flow'
-    );
+    const reason = absentFromDiscovery && result.chatDeleted
+      ? 'deleted WhatsApp chat absent from live discovery'
+      : result.left
+        ? 'bot left WhatsApp chat after delete flow'
+        : 'group absent from live discovery after delete flow';
+    try {
+      const managementDeleted = await groups.deleteFromManagement(result.chatId, reason);
+      result.managementDeleted = managementDeleted;
+      result.steps.push({
+        name: 'managementCleanup',
+        status: managementDeleted ? 'succeeded' : 'failed',
+        details: { reason, absentFromDiscovery },
+        ...(managementDeleted ? {} : { message: 'Group was not removed from management.' })
+      });
+      if (!managementDeleted) {
+        result.managementDeleteFailed = 'Group was not removed from management.';
+      }
+    } catch (error) {
+      result.managementDeleted = false;
+      result.managementDeleteFailed = runtimeErrorMessage(error);
+      result.steps.push({
+        name: 'managementCleanup',
+        status: 'failed',
+        message: result.managementDeleteFailed,
+        details: { reason, absentFromDiscovery }
+      });
+    }
+    return;
   }
+  result.managementDeleted = false;
+  result.steps.push({
+    name: 'managementCleanup',
+    status: 'skipped',
+    message: 'Group still appears live and the bot did not leave.'
+  });
+}
+
+function appendManagementCleanupFailure(result: DeleteGroupForEveryoneResult, message: string): void {
+  for (const child of result.childResults ?? []) {
+    appendManagementCleanupFailure(child, message);
+  }
+  result.managementDeleted = false;
+  result.managementDeleteFailed = message;
+  result.steps.push({
+    name: 'managementCleanup',
+    status: 'failed',
+    message
+  });
 }
 
 async function executeNativeControlMutation(

@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { Logger } from 'pino';
 import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../chatArchive';
 import type { AppConfig } from '../config/runtimeConfig';
+import type { DeleteGroupForEveryoneStep } from '../governance/groups/groupLifecycle';
 import type { I18nService } from '../i18n';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
@@ -137,11 +138,16 @@ export interface PluginGroupDeletionResult {
   removedWids: string[];
   failedRemovals: Array<{ wid: string; reason: string }>;
   archiveReplay: ChatArchiveReplayResult;
+  steps: DeleteGroupForEveryoneStep[];
   linkedParentChatId?: string | undefined;
   communityUnlinked: boolean;
+  communityUnlinkFailed?: string | undefined;
   left: boolean;
+  leaveFailed?: string | undefined;
   chatDeleted: boolean;
+  chatDeleteFailed?: string | undefined;
   managementDeleted: boolean;
+  managementDeleteFailed?: string | undefined;
   detached: boolean;
 }
 

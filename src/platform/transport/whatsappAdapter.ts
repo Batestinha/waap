@@ -818,22 +818,46 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
     assertGroupJid(childGroupJid, "childGroupJid");
     assertGroupJid(parentCommunityJid, "parentCommunityJid");
-    await this.executePrivateProbe<null>('community.group.unlink', {
-      groupJid: childGroupJid,
-      communityJid: parentCommunityJid
-    });
+    const failures: string[] = [];
+    for (let mutationAttempt = 0; mutationAttempt < 3; mutationAttempt += 1) {
+      if (mutationAttempt > 0) {
+        await sleep(750);
+      }
+      try {
+        await this.executePrivateProbe<null>('community.group.unlink', {
+          groupJid: childGroupJid,
+          communityJid: parentCommunityJid
+        });
+      } catch (error) {
+        failures.push(errorMessage(error));
+        continue;
+      }
+      if (await this.verifyCommunityGroupUnlinked(childGroupJid, parentCommunityJid)) {
+        this.notePrivateProbeVerified('community.group.unlink');
+        return;
+      }
+      failures.push('Community unlink verification failed.');
+    }
+    const detail = failures.length > 0 ? ` ${failures.join(' ')}` : '';
+    this.notePrivateProbeError('community.group.unlink', 'Community unlink verification failed.');
+    throw new Error(`WhatsApp community unlink verification failed: ${childGroupJid} is still linked to ${parentCommunityJid}.${detail}`);
+  }
+
+  private async verifyCommunityGroupUnlinked(childGroupJid: string, parentCommunityJid: string): Promise<boolean> {
     for (let attempt = 0; attempt < 8; attempt += 1) {
       if (attempt > 0) {
         await sleep(500);
       }
-      const metadata = await this.getGroupMetadataSnapshot(childGroupJid);
-      if (metadata.linkedParent !== parentCommunityJid) {
-        this.notePrivateProbeVerified('community.group.unlink');
-        return;
+      const metadata = await this.getGroupMetadataSnapshot(childGroupJid).catch(() => null);
+      if (metadata && metadata.linkedParent !== parentCommunityJid) {
+        return true;
+      }
+      const linkedGroups = await this.getCommunityLinkedGroups(parentCommunityJid).catch(() => undefined);
+      if (linkedGroups && !linkedGroups.some((group) => group.chatId === childGroupJid)) {
+        return true;
       }
     }
-    this.notePrivateProbeError('community.group.unlink', 'Community unlink verification failed.');
-    throw new Error(`WhatsApp community unlink verification failed: ${childGroupJid} is still linked to ${parentCommunityJid}.`);
+    return false;
   }
 
   async leaveGroup(chatId: string): Promise<void> {

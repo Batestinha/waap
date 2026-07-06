@@ -3,6 +3,7 @@ import { EnrollmentStatus } from '@prisma/client';
 import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
+import { deleteGroupForEveryone, type DeleteGroupForEveryoneResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type { CreatedGroup, TransportAdapter } from '../../transport/transportTypes';
 
@@ -47,11 +48,16 @@ export interface PluginCommunityOperations {
     removedWids: string[];
     failedRemovals: Array<{ wid: string; reason: string }>;
     archiveReplay: ChatArchiveReplayResult;
+    steps: DeleteGroupForEveryoneResult['steps'];
     linkedParentChatId?: string | undefined;
     communityUnlinked: boolean;
+    communityUnlinkFailed?: string | undefined;
     left: boolean;
+    leaveFailed?: string | undefined;
     chatDeleted: boolean;
+    chatDeleteFailed?: string | undefined;
     managementDeleted: boolean;
+    managementDeleteFailed?: string | undefined;
     detached: boolean;
   }>;
 }
@@ -161,66 +167,70 @@ export function createPluginCommunityOperations(
           limit: DELETION_ARCHIVE_REPLAY_LIMIT
         }
       );
-      const metadata = await deps.transport.getGroupMetadataSnapshot(input.chatId);
-      const linkedParentChatId = metadata.linkedParent;
-      const botWid = await deps.transport.getCurrentBotWid();
-      const participants = await deps.transport.getGroupParticipants(input.chatId);
-      const removedWids: string[] = [];
-      const failedRemovals: Array<{ wid: string; reason: string }> = [];
-
-      for (const participant of participants) {
-        if (!participant.wid || participant.wid === botWid) {
-          continue;
-        }
+      const lifecycle = await deleteGroupForEveryone({
+        transport: deps.transport,
+        chatId: input.chatId
+      });
+      const liveGroups = await deps.groups.discover(deps.transport).catch((error) => {
+        const message = `Live discovery failed after delete flow: ${errorMessage(error)}`;
+        lifecycle.managementDeleted = false;
+        lifecycle.managementDeleteFailed = message;
+        lifecycle.steps.push({ name: 'managementCleanup', status: 'failed', message });
+        return null;
+      });
+      const stillKnownToTransport = liveGroups?.some((group) => group.chatId === input.chatId) ?? true;
+      let managementDeleted = false;
+      if (liveGroups) {
+        const managementReason = stillKnownToTransport
+          ? 'bot left WhatsApp chat after delete flow'
+          : 'deleted WhatsApp chat absent from live discovery';
         try {
-          await deps.transport.removeParticipant(input.chatId, participant.wid);
-          removedWids.push(participant.wid);
+          managementDeleted = await deps.groups.deleteFromManagement(input.chatId, managementReason);
+          lifecycle.managementDeleted = managementDeleted;
+          if (!managementDeleted) {
+            lifecycle.managementDeleteFailed = 'Group was not removed from management.';
+          }
+          lifecycle.steps.push({
+            name: 'managementCleanup',
+            status: managementDeleted ? 'succeeded' : 'failed',
+            details: {
+              stillKnownToTransport,
+              reason: managementReason
+            },
+            ...(managementDeleted ? {} : { message: 'Group was not removed from management.' })
+          });
         } catch (error) {
-          failedRemovals.push({
-            wid: participant.wid,
-            reason: error instanceof Error ? error.message : String(error)
+          lifecycle.managementDeleted = false;
+          lifecycle.managementDeleteFailed = errorMessage(error);
+          lifecycle.steps.push({
+            name: 'managementCleanup',
+            status: 'failed',
+            message: lifecycle.managementDeleteFailed,
+            details: {
+              stillKnownToTransport,
+              reason: managementReason
+            }
           });
         }
       }
-
-      if (failedRemovals.length > 0) {
-        return {
-          chatId: input.chatId,
-          removedWids,
-          failedRemovals,
-          archiveReplay,
-          ...(linkedParentChatId ? { linkedParentChatId } : {}),
-          communityUnlinked: false,
-          left: false,
-          chatDeleted: false,
-          managementDeleted: false,
-          detached: false
-        };
-      }
-
-      if (linkedParentChatId) {
-        await deps.transport.unlinkCommunityGroup(input.chatId, linkedParentChatId);
-      }
-      await deps.transport.leaveGroup(input.chatId);
-      const chatDeleted = await deps.transport.deleteChat(input.chatId);
-      const liveGroups = await deps.groups.discover(deps.transport);
-      const stillKnownToTransport = liveGroups.some((group) => group.chatId === input.chatId);
-      const managementDeleted = await deps.groups.deleteFromManagement(
-        input.chatId,
-        stillKnownToTransport
-          ? 'bot left WhatsApp chat after delete flow'
-          : 'deleted WhatsApp chat absent from live discovery'
-      );
       return {
         chatId: input.chatId,
-        removedWids,
-        failedRemovals,
+        removedWids: lifecycle.removedParticipantWids,
+        failedRemovals: lifecycle.failedParticipantRemovals.map((failure) => ({
+          wid: failure.wid,
+          reason: failure.message
+        })),
         archiveReplay,
-        ...(linkedParentChatId ? { linkedParentChatId } : {}),
-        communityUnlinked: Boolean(linkedParentChatId),
-        left: true,
-        chatDeleted,
+        steps: lifecycle.steps,
+        ...(lifecycle.linkedParentChatId ? { linkedParentChatId: lifecycle.linkedParentChatId } : {}),
+        communityUnlinked: lifecycle.communityUnlinked,
+        ...(lifecycle.communityUnlinkFailed ? { communityUnlinkFailed: lifecycle.communityUnlinkFailed } : {}),
+        left: lifecycle.left,
+        ...(lifecycle.leaveFailed ? { leaveFailed: lifecycle.leaveFailed } : {}),
+        chatDeleted: lifecycle.chatDeleted,
+        ...(lifecycle.chatDeleteFailed ? { chatDeleteFailed: lifecycle.chatDeleteFailed } : {}),
         managementDeleted,
+        ...(lifecycle.managementDeleteFailed ? { managementDeleteFailed: lifecycle.managementDeleteFailed } : {}),
         detached: managementDeleted
       };
     }
@@ -236,4 +246,8 @@ function sameStringSet(left: string[], right: string[]): boolean {
   const normalizedRight = uniqueStrings(right);
   return normalizedLeft.length === normalizedRight.length &&
     normalizedLeft.every((value, index) => value === normalizedRight[index]);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

@@ -32,6 +32,7 @@ describe('PluginCommunityOperations', () => {
       } as never,
       transport: {
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
+        getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupParticipants: vi.fn(async () => {
           calls.push('participants');
           return [
@@ -99,6 +100,7 @@ describe('PluginCommunityOperations', () => {
       } as never,
       transport: {
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
+        getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupParticipants: vi.fn(async () => [{ wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false }]),
         getGroupMetadataSnapshot: vi.fn(async () => ({ chatId: 'event-group@g.us', metadataKeys: [], source: 'not-found' })),
         leaveGroup: vi.fn(async () => {}),
@@ -150,6 +152,7 @@ describe('PluginCommunityOperations', () => {
       } as never,
       transport: {
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
+        getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupMetadataSnapshot: vi.fn(async () => {
           calls.push('metadata');
           return { chatId: 'event-group@g.us', linkedParent: 'community@g.us', metadataKeys: ['linkedParent'], source: 'chat.groupMetadata' };
@@ -244,10 +247,10 @@ describe('PluginCommunityOperations', () => {
     expect(leaveGroup).not.toHaveBeenCalled();
   });
 
-  it('does not leave or detach a group when participant removal partially fails', async () => {
+  it('reports participant removal failures while continuing the delete flow', async () => {
     const leaveGroup = vi.fn();
-    const detach = vi.fn();
-    const markLeft = vi.fn();
+    const deleteChat = vi.fn(async () => true);
+    const deleteFromManagement = vi.fn(async () => true);
     const ops = createPluginCommunityOperations({
       db: {} as never,
       botProfileId: 'profile-1',
@@ -257,11 +260,12 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        detach,
-        markLeft
+        discover: vi.fn(async () => []),
+        deleteFromManagement
       } as never,
       transport: {
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
+        getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupMetadataSnapshot: vi.fn(async () => ({
           chatId: 'event-group@g.us',
           linkedParent: 'community@g.us',
@@ -279,7 +283,8 @@ describe('PluginCommunityOperations', () => {
           }
         }),
         unlinkCommunityGroup: vi.fn(),
-        leaveGroup
+        leaveGroup,
+        deleteChat
       } as never,
       chatArchive: {
         replayChatHistoryIfEligible: vi.fn(async () => ({
@@ -299,19 +304,24 @@ describe('PluginCommunityOperations', () => {
     })).resolves.toMatchObject({
       removedWids: ['alice@c.us'],
       failedRemovals: [{ wid: 'bob@c.us', reason: 'cannot remove bob' }],
-      communityUnlinked: false,
-      left: false,
-      detached: false
+      communityUnlinked: true,
+      left: true,
+      chatDeleted: true,
+      managementDeleted: true,
+      detached: true,
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'removeParticipants', status: 'partial' })
+      ])
     });
-    expect(leaveGroup).not.toHaveBeenCalled();
-    expect(detach).not.toHaveBeenCalled();
-    expect(markLeft).not.toHaveBeenCalled();
+    expect(leaveGroup).toHaveBeenCalledWith('event-group@g.us');
+    expect(deleteChat).toHaveBeenCalledWith('event-group@g.us');
+    expect(deleteFromManagement).toHaveBeenCalledWith('event-group@g.us', 'deleted WhatsApp chat absent from live discovery');
   });
 
-  it('does not leave or detach when community unlink fails', async () => {
+  it('reports community unlink failure while continuing the delete flow', async () => {
     const leaveGroup = vi.fn();
-    const detach = vi.fn();
-    const markLeft = vi.fn();
+    const deleteChat = vi.fn(async () => true);
+    const deleteFromManagement = vi.fn(async () => true);
     const ops = createPluginCommunityOperations({
       db: {} as never,
       botProfileId: 'profile-1',
@@ -320,9 +330,13 @@ describe('PluginCommunityOperations', () => {
         chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
         setChatArchivePolicy: vi.fn()
       } as never,
-      groups: { detach, markLeft } as never,
+      groups: {
+        discover: vi.fn(async () => []),
+        deleteFromManagement
+      } as never,
       transport: {
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
+        getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupMetadataSnapshot: vi.fn(async () => ({
           chatId: 'event-group@g.us',
           linkedParent: 'community@g.us',
@@ -336,7 +350,8 @@ describe('PluginCommunityOperations', () => {
         unlinkCommunityGroup: vi.fn(async () => {
           throw new Error('unlink rejected');
         }),
-        leaveGroup
+        leaveGroup,
+        deleteChat
       } as never,
       chatArchive: {
         replayChatHistoryIfEligible: vi.fn(async () => ({
@@ -353,9 +368,38 @@ describe('PluginCommunityOperations', () => {
     await expect(ops.deleteGroupForAllMembers({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
-    })).rejects.toThrow('unlink rejected');
-    expect(leaveGroup).not.toHaveBeenCalled();
-    expect(detach).not.toHaveBeenCalled();
-    expect(markLeft).not.toHaveBeenCalled();
+    })).resolves.toMatchObject({
+      linkedParentChatId: 'community@g.us',
+      communityUnlinked: false,
+      communityUnlinkFailed: 'unlink rejected',
+      left: true,
+      chatDeleted: true,
+      managementDeleted: true,
+      detached: true,
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'unlinkCommunity', status: 'failed', message: 'unlink rejected' })
+      ])
+    });
+    expect(leaveGroup).toHaveBeenCalledWith('event-group@g.us');
+    expect(deleteChat).toHaveBeenCalledWith('event-group@g.us');
+    expect(deleteFromManagement).toHaveBeenCalledWith('event-group@g.us', 'deleted WhatsApp chat absent from live discovery');
   });
 });
+
+function capabilities() {
+  return {
+    botIsMember: true,
+    botIsAdmin: true,
+    botIsSuperAdmin: false,
+    canSend: true,
+    canChangeInfo: true,
+    canAddMembers: true,
+    canRemoveMembers: true,
+    canPromoteDemote: true,
+    canDeleteMessages: true,
+    canApproveMembers: true,
+    canManageInvite: true,
+    canSetSubject: true,
+    canSetDescription: true
+  };
+}

@@ -179,7 +179,12 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
   const run = async (work: () => Promise<unknown>, success: string): Promise<unknown | undefined> => {
     try {
       const result = await work();
-      message.success(success);
+      const failedSteps = failedOperationSteps(result);
+      if (failedSteps.length > 0) {
+        message.warning(`${success} ${failedSteps.length} step(s) need attention.`);
+      } else {
+        message.success(success);
+      }
       tree.reload();
       return result;
     } catch (error) {
@@ -746,10 +751,114 @@ function NativeControlField(props: {
         >
           {actionLike ? 'Run' : 'Apply'}
         </Button>
-        {lastResult !== undefined ? <ResourceView value={lastResult as JsonRecord} /> : null}
+        {lastResult !== undefined ? (
+          <>
+            <OperationResultSummary result={lastResult} />
+            <ResourceView value={lastResult as JsonRecord} />
+          </>
+        ) : null}
       </Space>
     </Card>
   );
+}
+
+function OperationResultSummary(props: { result: unknown }): ReactElement | null {
+  const steps = operationSteps(props.result);
+  if (!steps.length) {
+    return null;
+  }
+  const failedSteps = steps.filter((step) => step.status === 'failed' || step.status === 'partial');
+  return (
+    <Space direction="vertical" size="small" className="full-width">
+      <Alert
+        type={failedSteps.length ? 'warning' : 'success'}
+        showIcon
+        message={failedSteps.length ? 'Some delete steps need attention.' : 'All delete steps completed.'}
+        description={failedSteps.length ? failedSteps.map((step) => step.message || step.name).join(' ') : undefined}
+      />
+      <Space direction="vertical" size={4} className="full-width">
+        {steps.map((step, index) => (
+          <Space key={`${step.name}-${index}`} wrap size="small">
+            <Tag color={operationStepColor(step.status)}>{step.status}</Tag>
+            <Typography.Text>{operationStepLabel(step.name)}</Typography.Text>
+            {step.message ? <Typography.Text type="secondary">{step.message}</Typography.Text> : null}
+          </Space>
+        ))}
+      </Space>
+    </Space>
+  );
+}
+
+interface OperationStepView {
+  name: string;
+  status: string;
+  message?: string | undefined;
+}
+
+function failedOperationSteps(result: unknown): OperationStepView[] {
+  return operationSteps(result).filter((step) => step.status === 'failed' || step.status === 'partial');
+}
+
+function operationSteps(result: unknown): OperationStepView[] {
+  const record = recordValue(result);
+  const nested = recordValue(record?.result);
+  const rawSteps = Array.isArray(record?.steps)
+    ? record.steps
+    : Array.isArray(nested?.steps)
+      ? nested.steps
+      : [];
+  return rawSteps.flatMap((step) => {
+    const stepRecord = recordValue(step);
+    if (!stepRecord) {
+      return [];
+    }
+    const name = typeof stepRecord?.name === 'string' ? stepRecord.name : undefined;
+    const status = typeof stepRecord?.status === 'string' ? stepRecord.status : undefined;
+    if (!name || !status) {
+      return [];
+    }
+    return [{
+      name,
+      status,
+      ...(typeof stepRecord.message === 'string' ? { message: stepRecord.message } : {})
+    }];
+  });
+}
+
+function recordValue(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function operationStepColor(status: string): string {
+  switch (status) {
+    case 'succeeded':
+      return 'green';
+    case 'failed':
+      return 'red';
+    case 'partial':
+      return 'orange';
+    case 'skipped':
+      return 'default';
+    default:
+      return 'blue';
+  }
+}
+
+function operationStepLabel(name: string): string {
+  const labels: Record<string, string> = {
+    listCommunityChildren: 'List community children',
+    deleteCommunityChild: 'Delete community child',
+    readMetadata: 'Read metadata',
+    checkCapabilities: 'Check capabilities',
+    resolveBotIdentity: 'Resolve bot identity',
+    fetchParticipants: 'Fetch participants',
+    removeParticipants: 'Remove participants',
+    unlinkCommunity: 'Unlink from community',
+    leaveGroup: 'Leave group',
+    deleteChat: 'Delete chat',
+    managementCleanup: 'Management cleanup'
+  };
+  return labels[name] ?? name;
 }
 
 function NativeControlInput(props: {
@@ -851,7 +960,12 @@ function GroupDetailWorkspace(props: {
   const run = async (work: () => Promise<unknown>, success: string): Promise<unknown | undefined> => {
     try {
       const result = await work();
-      message.success(success);
+      const failedSteps = failedOperationSteps(result);
+      if (failedSteps.length > 0) {
+        message.warning(`${success} ${failedSteps.length} step(s) need attention.`);
+      } else {
+        message.success(success);
+      }
       props.onChanged();
       await loadLive();
       return result;

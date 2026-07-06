@@ -296,6 +296,9 @@ describe('official.events', () => {
             skipped: 0,
             skippedReasons: {}
           },
+          steps: [
+            { name: 'deleteChat' as const, status: 'succeeded' as const }
+          ],
           communityUnlinked: false,
           left: true,
           chatDeleted: true,

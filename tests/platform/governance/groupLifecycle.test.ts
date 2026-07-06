@@ -89,6 +89,95 @@ describe('deleteGroupForEveryone', () => {
     ]);
     await expect(transport.getKnownGroups()).resolves.toEqual([]);
   });
+
+  it('continues with leave and chat deletion when community unlink verification fails', async () => {
+    class UnlinkFailsTransport extends MockTransportAdapter {
+      override async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+        await super.unlinkCommunityGroup(childGroupJid, parentCommunityJid);
+        throw new Error('unlink verification failed');
+      }
+    }
+    const transport = new UnlinkFailsTransport(
+      'bot@mock',
+      [{ chatId: 'child@g.us', displayName: 'Community Child' }],
+      [],
+      {},
+      {},
+      {
+        'child@g.us': {
+          chatId: 'child@g.us',
+          linkedParent: 'community@g.us',
+          metadataKeys: ['linkedParent'],
+          source: 'chat.groupMetadata'
+        }
+      }
+    );
+
+    await expect(deleteGroupForEveryone({
+      transport,
+      chatId: 'child@g.us'
+    })).resolves.toMatchObject({
+      linkedParentChatId: 'community@g.us',
+      communityUnlinked: false,
+      communityUnlinkFailed: 'unlink verification failed',
+      left: true,
+      chatDeleted: true,
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'unlinkCommunity', status: 'failed', message: 'unlink verification failed' }),
+        expect.objectContaining({ name: 'leaveGroup', status: 'succeeded' }),
+        expect.objectContaining({ name: 'deleteChat', status: 'succeeded' })
+      ])
+    });
+
+    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'unlinkCommunityGroup',
+      'leaveGroup',
+      'deleteChat'
+    ]);
+  });
+
+  it('continues with unlink, leave, and chat deletion when participant removal partially fails', async () => {
+    class RemovalFailsTransport extends MockTransportAdapter {
+      override async getGroupParticipants() {
+        return [
+          { wid: 'bot@mock', isAdmin: true, isSuperAdmin: false },
+          { wid: 'alice@c.us', isAdmin: false, isSuperAdmin: false },
+          { wid: 'bob@c.us', isAdmin: false, isSuperAdmin: false }
+        ];
+      }
+
+      override async removeParticipant(chatId: string, participantWid: string): Promise<void> {
+        if (participantWid === 'bob@c.us') {
+          throw new Error('cannot remove bob');
+        }
+        await super.removeParticipant(chatId, participantWid);
+      }
+    }
+    const transport = new RemovalFailsTransport('bot@mock', [
+      { chatId: 'group@g.us', displayName: 'Managed Group' }
+    ]);
+
+    await expect(deleteGroupForEveryone({
+      transport,
+      chatId: 'group@g.us'
+    })).resolves.toMatchObject({
+      removedParticipantWids: ['alice@c.us'],
+      failedParticipantRemovals: [{ wid: 'bob@c.us', message: 'cannot remove bob' }],
+      left: true,
+      chatDeleted: true,
+      steps: expect.arrayContaining([
+        expect.objectContaining({ name: 'removeParticipants', status: 'partial' }),
+        expect.objectContaining({ name: 'leaveGroup', status: 'succeeded' }),
+        expect.objectContaining({ name: 'deleteChat', status: 'succeeded' })
+      ])
+    });
+
+    expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
+      'removeParticipant',
+      'leaveGroup',
+      'deleteChat'
+    ]);
+  });
 });
 
 function capabilities(overrides: Partial<GroupCapabilities> = {}): GroupCapabilities {

@@ -693,6 +693,49 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
+  it('accepts community unlink when parent linked-group list no longer includes child despite stale child metadata', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      groupMetadata: {
+        linkedParent: { _serialized: 'community@g.us' },
+        participants: []
+      }
+    };
+    const deprecatedCastStanza = vi.fn(async (stanza: { attrs?: { type?: string } }) => {
+      if (stanza.attrs?.type === 'get') {
+        return {
+          tag: 'iq',
+          attrs: {},
+          content: [{
+            tag: 'sub_groups',
+            attrs: {},
+            content: [{ tag: 'group', attrs: { id: 'other-child@g.us', subject: 'Other Child' }, content: [] }]
+          }]
+        };
+      }
+      return { tag: 'iq', attrs: {}, content: [] };
+    });
+    const wap = wapTestModule();
+    const requireModule = vi.fn((moduleName: string) => {
+      if (moduleName === 'WAWap') return wap;
+      if (moduleName === 'WADeprecatedSendIq') return { deprecatedCastStanza };
+      if (moduleName === 'WAWebWidFactory') return { createWid: (wid: string) => ({ _serialized: wid, toString: () => wid }) };
+      if (moduleName === 'WAWebQuerySubGroupAction') return { queryAndUpdateSubgroupsMetadata: vi.fn(async () => undefined) };
+      if (moduleName === 'WAWebCollections') {
+        return { WAWebUnjoinedSubgroupMetadataCollection: { _models: [] } };
+      }
+      throw new Error(`Unexpected module ${moduleName}`);
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({ require: requireModule }, async () => {
+      await adapter.start({});
+      await expect(adapter.unlinkCommunityGroup('child@g.us', 'community@g.us')).resolves.toBeUndefined();
+    });
+
+    expect(deprecatedCastStanza).toHaveBeenCalledTimes(2);
+  });
+
   it('discovers community linked groups through a WhatsApp community iq stanza', async () => {
     fake.client = new FakeWhatsappClient();
     const deprecatedCastStanza = vi.fn(async () => ({
