@@ -213,6 +213,14 @@ function platformSettingsModule(): OperatorConsoleModule {
       renderer: 'language' as const
     },
     {
+      id: 'model-providers',
+      title: 'Model Providers',
+      description: 'Encrypted assistant model-provider credentials used by natural-language integrations.',
+      path: '/runtime/model-providers',
+      order: 22.2,
+      controlFilter: { domains: ['model-providers'] }
+    },
+    {
       id: 'chat-archive',
       title: 'Chat Archive',
       description: 'Browse archived chats, export transcripts, and configure archive capture and access policy.',

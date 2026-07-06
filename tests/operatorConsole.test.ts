@@ -121,6 +121,7 @@ describe('operator console', () => {
       'operator-console-settings',
       'platform-remote-access',
       'platform-language',
+      'model-providers',
       'chat-archive',
       'secret-resolution',
       'app-bootstrap',
@@ -170,11 +171,20 @@ describe('operator console', () => {
       title: 'Language',
       renderer: 'language'
     });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'model-providers')).toMatchObject({
+      title: 'Model Providers',
+      apiPath: '/api/v1/operator-console/controls',
+      renderer: 'controls',
+      path: '/runtime/model-providers',
+      navGroup: { label: 'Runtime' },
+      controlFilter: { domains: ['model-providers'] }
+    });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Runtime').map((page) => page.title)).toEqual([
       'Database',
       'Operator Console Settings',
       'Remote Access',
       'Language',
+      'Model Providers',
       'Secret Resolution',
       'App Bootstrap',
       'Database Settings',
