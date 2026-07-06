@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { App, Button, Card, Checkbox, Descriptions, Drawer, Input, InputNumber, Select, Space } from 'antd';
 import { CheckCircle2, Copy, ExternalLink, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
-import { api, errorMessage } from '../api/client';
+import { api, errorMessage, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
 import { SchemaForm } from '../components/SchemaForm';
@@ -90,6 +90,7 @@ registerOperatorControlBuilder('official.events.calendar-subscription.v1', (prop
     <EventsCalendarCard
       control={props.control}
       scopeId={builderContextValue(props.context, 'scopeId')}
+      runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
       refreshKey={props.refreshKey}
       onAuthLost={props.onAuthLost}
     />
@@ -268,9 +269,11 @@ function secretConfigured(control: ControlValueResponse | undefined): boolean {
   return asRecord(control?.effectiveValue).configured === true;
 }
 
-function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: string; refreshKey: number; onAuthLost: () => void }): ReactElement {
+function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void }): ReactElement {
   const { message } = App.useApp();
-  const statePath = props.scopeId ? builderEndpoint(props.control, 'state', { scopeId: props.scopeId }) : null;
+  const statePath = props.scopeId && props.runtimeBindingId
+    ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
+    : null;
   const info = useOptionalPageData<JsonRecord>(
     statePath,
     props.refreshKey,
@@ -278,7 +281,7 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
   );
   const rotate = async () => {
     try {
-      await api(builderEndpoint(props.control, 'rotateToken', { scopeId: props.scopeId }), { method: 'POST' });
+      await api(withQueryParams(builderEndpoint(props.control, 'rotateToken', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
       message.success('Calendar token rotated.');
       info.reload();
     } catch (error) {

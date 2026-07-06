@@ -172,6 +172,7 @@ const chatArchiveMediaParamsSchema = z.object({
 const eventCalendarParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
+const eventCalendarRuntimeParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
 const eventCalendarSubscriptionQuerySchema = z.object({
   token: z.preprocess(firstQueryValue, z.string().trim().min(1))
 }).strict();
@@ -2152,8 +2153,9 @@ export class OperatorConsoleOperationsService {
   }
 
   async eventsCalendarSubscriptionInfo(input: unknown = {}) {
-    const { scopeId } = eventCalendarParamsSchema.parse(input ?? {});
-    const config = await this.eventsConfigForScope(scopeId);
+    const { scopeId, runtimeBindingId } = eventCalendarRuntimeParamsSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext({ runtimeBindingId });
+    const config = await this.eventsConfigForScope(scopeId, context);
     const token = config.calendar.subscriptionToken.trim();
     return {
       scopeId,
@@ -2164,8 +2166,9 @@ export class OperatorConsoleOperationsService {
   }
 
   async rotateEventsCalendarSubscriptionToken(input: unknown = {}) {
-    const { scopeId } = eventCalendarParamsSchema.parse(input ?? {});
-    const manager = await this.pluginStore.createPluginManager();
+    const { scopeId, runtimeBindingId } = eventCalendarRuntimeParamsSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext({ runtimeBindingId });
+    const manager = await this.pluginStore.createPluginManager(context);
     const current = parseEventsConfig((await manager.resolveConfig(EVENTS_PLUGIN_ID, scopeId)).config);
     const token = randomBytes(32).toString('base64url');
     await manager.configure(EVENTS_PLUGIN_ID, scopeId, {
@@ -2175,7 +2178,7 @@ export class OperatorConsoleOperationsService {
         subscriptionToken: token
       }
     });
-    await this.auditOperatorConsoleAction('official.events.calendar.token.rotated', { scopeId });
+    await this.auditOperatorConsoleAction('official.events.calendar.token.rotated', { scopeId, runtimeBindingId });
     return {
       scopeId,
       enabled: current.calendar.enabled,
@@ -2214,8 +2217,8 @@ export class OperatorConsoleOperationsService {
     };
   }
 
-  private async eventsConfigForScope(scopeId: string) {
-    const manager = await this.pluginStore.createPluginManager();
+  private async eventsConfigForScope(scopeId: string, context?: SelectedRuntimeContext | undefined) {
+    const manager = await this.pluginStore.createPluginManager(context);
     return parseEventsConfig((await manager.resolveConfig(EVENTS_PLUGIN_ID, scopeId)).config);
   }
 

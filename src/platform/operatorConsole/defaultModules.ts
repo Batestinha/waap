@@ -114,6 +114,7 @@ const pluginScopeConfigBodySchema = pluginScopeBodySchema.extend({
 const eventCalendarScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
+const eventCalendarScopeContextSchema = eventCalendarScopeParamsSchema.merge(runtimeBindingQuerySchema);
 
 const assistantProviderTestSchema = z.object({
   provider: z.enum(ASSISTANT_MODEL_PROVIDERS),
@@ -315,9 +316,15 @@ function platformSettingsModule(): OperatorConsoleModule {
       server.get('/api/v1/chat/archive-policy', async (request) => deps.operations.chatArchivePolicy(request.query ?? {}));
       server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
       server.get('/api/v1/plugins/official.events/calendar/:scopeId', async (request) =>
-        deps.operations.eventsCalendarSubscriptionInfo(eventCalendarScopeParamsSchema.parse(request.params)));
+        deps.operations.eventsCalendarSubscriptionInfo(eventCalendarScopeContextSchema.parse({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        })));
       server.post('/api/v1/plugins/official.events/calendar/:scopeId/token', async (request) =>
-        deps.operations.rotateEventsCalendarSubscriptionToken(eventCalendarScopeParamsSchema.parse(request.params)));
+        deps.operations.rotateEventsCalendarSubscriptionToken(eventCalendarScopeContextSchema.parse({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        })));
       server.get('/api/v1/plugins/official.events/calendar/:scopeId.ics', async (request, reply) => {
         const document = await deps.operations.eventsCalendarSubscriptionDocument(request.params, request.query);
         reply.header('Content-Disposition', `inline; filename="${document.filename}"`);

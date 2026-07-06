@@ -1253,6 +1253,14 @@ describe('operator console', () => {
     };
     vi.spyOn(PluginStoreService.prototype, 'createPluginManager').mockResolvedValue(manager as never);
     const db = {
+      runtimeBinding: {
+        findUnique: vi.fn(async () => ({
+          id: 'runtime-1',
+          whatsAppSessionId: 'session-1',
+          botProfileId: 'bot-profile-1',
+          envFile: null
+        }))
+      },
       waIdentity: {
         upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
       },
@@ -1267,7 +1275,7 @@ describe('operator console', () => {
       { publicOrigin: 'https://console.example.test' }
     );
 
-    await expect(operations.eventsCalendarSubscriptionInfo({ scopeId: 'scope-1' })).resolves.toMatchObject({
+    await expect(operations.eventsCalendarSubscriptionInfo({ scopeId: 'scope-1', runtimeBindingId: 'runtime-1' })).resolves.toMatchObject({
       tokenConfigured: true,
       url: 'https://console.example.test/api/v1/plugins/official.events/calendar/scope-1.ics?token=calendar-token'
     });
@@ -1275,13 +1283,71 @@ describe('operator console', () => {
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1' }, { token: 'wrong' }))
       .rejects.toMatchObject({ statusCode: 403 });
-    await expect(operations.rotateEventsCalendarSubscriptionToken({ scopeId: 'scope-1' }))
+    await expect(operations.rotateEventsCalendarSubscriptionToken({ scopeId: 'scope-1', runtimeBindingId: 'runtime-1' }))
       .resolves.toMatchObject({ tokenConfigured: true, url: expect.stringContaining('token=') });
+    expect(PluginStoreService.prototype.createPluginManager).toHaveBeenCalledWith(expect.objectContaining({
+      runtimeBindingId: 'runtime-1',
+      botProfileId: 'bot-profile-1'
+    }));
     expect(manager.configure).toHaveBeenCalledWith('official.events', 'scope-1', expect.objectContaining({
       calendar: expect.objectContaining({
         subscriptionToken: expect.any(String)
       })
     }));
+  });
+
+  it('passes selected runtime context to official events calendar management routes', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const operations = {
+      eventsCalendarSubscriptionInfo: vi.fn(async () => ({
+        scopeId: 'scope-1',
+        enabled: true,
+        tokenConfigured: true,
+        url: '/api/v1/plugins/official.events/calendar/scope-1.ics?token=calendar-token'
+      })),
+      rotateEventsCalendarSubscriptionToken: vi.fn(async () => ({
+        scopeId: 'scope-1',
+        enabled: true,
+        tokenConfigured: true,
+        url: '/api/v1/plugins/official.events/calendar/scope-1.ics?token=next-token'
+      }))
+    };
+    const server = createOperatorConsoleServer({
+      config,
+      auth: new OperatorConsoleAuth(config),
+      registry,
+      profiles: { launcherState: vi.fn() } as never,
+      operations: operations as never
+    });
+    const headers = await authenticatedHeaders(server);
+
+    const stateResponse = await server.inject({
+      method: 'GET',
+      url: '/api/v1/plugins/official.events/calendar/scope-1?runtimeBindingId=runtime-1',
+      headers
+    });
+    const rotateResponse = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/official.events/calendar/scope-1/token?runtimeBindingId=runtime-1',
+      headers
+    });
+    await server.close();
+
+    expect(stateResponse.statusCode).toBe(200);
+    expect(rotateResponse.statusCode).toBe(200);
+    expect(operations.eventsCalendarSubscriptionInfo).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      runtimeBindingId: 'runtime-1'
+    });
+    expect(operations.rotateEventsCalendarSubscriptionToken).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      runtimeBindingId: 'runtime-1'
+    });
   });
 
   it('serves official events calendar feeds without operator-console auth when tokenized', async () => {
