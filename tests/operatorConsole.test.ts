@@ -1613,6 +1613,8 @@ describe('operator console', () => {
     expect(app).toContain('nativeControlStatesWithCatalogDescriptors(props.nativeControls?.controls ?? [], props.catalogControls)');
     expect(app).toContain('nativeCatalogControls={nativeCatalog.data?.controls}');
     expect(app).toContain('catalogControls={props.nativeCatalogControls}');
+    expect(app).toContain('const draftResetKey = nativeControlDraftResetKey(props.control, props.defaultValue);');
+    expect(app).toContain('}, [draftResetKey]);');
     expect(app).toContain('function widOptionsForNativeControl');
     expect(app).toContain('memberOptionPathsForNativeControl(control)');
     expect(app).toContain('optionsByPath[path] = options');

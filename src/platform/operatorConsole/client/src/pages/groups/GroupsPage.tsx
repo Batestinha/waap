@@ -692,10 +692,11 @@ function NativeControlField(props: {
   const { descriptor, availability } = props.control;
   const [draft, setDraft] = useState<unknown>(() => nativeControlDraft(props.control, props.defaultValue));
   const [lastResult, setLastResult] = useState<unknown>(undefined);
+  const draftResetKey = nativeControlDraftResetKey(props.control, props.defaultValue);
   useEffect(() => {
     setDraft(nativeControlDraft(props.control, props.defaultValue));
     setLastResult(undefined);
-  }, [props.control, props.defaultValue]);
+  }, [draftResetKey]);
   const disabled = !availability.enabled;
   const actionLike = descriptor.mutationKind === 'action' ||
     descriptor.mutationKind === 'destructive' ||
@@ -912,6 +913,25 @@ function nativeControlUsesStringListInput(descriptor: NativeControlDescriptor): 
 
 function nativeControlDraft(control: NativeControlState, defaultValue: unknown): unknown {
   return control.currentValue ?? defaultValue ?? defaultForNativeSchema(control.descriptor.schema);
+}
+
+function nativeControlDraftResetKey(control: NativeControlState, defaultValue: unknown): string {
+  return [
+    control.descriptor.id,
+    stableUnknownKey(control.currentValue),
+    stableUnknownKey(defaultValue)
+  ].join('\n');
+}
+
+function stableUnknownKey(value: unknown): string {
+  if (value === undefined) {
+    return 'undefined';
+  }
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
 }
 
 function defaultForNativeSchema(schema: ControlSchemaMetadata): unknown {
