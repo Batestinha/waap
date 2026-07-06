@@ -306,6 +306,17 @@ async function main(): Promise<void> {
     }
     return uniqueNonEmptyStrings(aliases);
   };
+  const actorWithKnownAliases = async (actor: MessageActor): Promise<MessageActor> => {
+    try {
+      return {
+        ...actor,
+        aliases: await identityResolver.aliasesFor(actor)
+      };
+    } catch (error) {
+      logger.debug({ error, actorWid: actor.wid }, 'Unable to load actor identity aliases');
+      return actor;
+    }
+  };
   const runtimeStatus: RuntimeStatus = {
     runtime: config.ENABLE_WHATSAPP_RUNTIME ? 'whatsapp-web.js' : 'mock',
     whatsAppSessionId: config.WHATSAPP_SESSION_ID,
@@ -996,12 +1007,13 @@ async function main(): Promise<void> {
           displayName: actorMessage.senderDisplayName,
           source: actorMessage.fromMe ? 'self_message' : 'message'
         });
+        const knownActor = await actorWithKnownAliases(actor);
 
         if (actorMessage.context === 'group') {
           await groupManager.ensureCommunityInheritanceForGroup(actorMessage.chatId, transport);
           await identityAccess.rememberManagedGroupParticipant({
             wid: actorMessage.senderWid,
-            aliases: actor.aliases,
+            aliases: knownActor.aliases,
             displayName: actorMessage.senderDisplayName,
             chatId: actorMessage.chatId
           });
@@ -1015,7 +1027,7 @@ async function main(): Promise<void> {
           await pluginEventDispatcher.dispatchMessage({
             message: actorMessage,
             actorWid: actorMessage.senderWid,
-            actorAliases: actor.aliases,
+            actorAliases: knownActor.aliases,
             isCommandLike: actorMessage.body.trim().startsWith('/'),
             isQuoteReplyToBot,
             ...(currentBotWid ? { botWid: currentBotWid } : {}),
@@ -1026,6 +1038,7 @@ async function main(): Promise<void> {
 
         await routeReplyOrCommand({
           message: actorMessage,
+          actor: knownActor,
           commandRouter: router,
           flowLookup: flowEngine,
           transport,

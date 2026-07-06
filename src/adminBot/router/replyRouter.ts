@@ -33,6 +33,7 @@ export interface ActiveFlowLookup {
 
 export async function routeReplyOrCommand(input: {
   message: NormalizedMessage;
+  actor?: MessageActor | undefined;
   commandRouter: CommandRouter;
   flowLookup?: ActiveFlowLookup;
   transport: TransportAdapter;
@@ -47,7 +48,7 @@ export async function routeReplyOrCommand(input: {
     text: string;
   }) => Promise<boolean>) | undefined;
 }): Promise<void> {
-  const actor = await resolveMessageActor(input.message, input.transport);
+  const actor = input.actor ?? await resolveMessageActor(input.message, input.transport);
   const message = messageWithActor(input.message, actor);
 
   if (message.quotedMsgId) {
