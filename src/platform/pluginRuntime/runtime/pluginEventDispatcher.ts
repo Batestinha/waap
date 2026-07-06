@@ -102,6 +102,7 @@ export interface DispatchPluginMessageInput {
   isCommandLike: boolean;
   isQuoteReplyToBot?: boolean | undefined;
   botWid?: string | undefined;
+  botWids?: string[] | undefined;
   receivedAt?: Date | undefined;
 }
 
@@ -177,7 +178,8 @@ export class PluginEventDispatcher {
         actorWid: input.actorWid,
         isCommandLike: input.isCommandLike,
         ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
-        ...(input.botWid ? { botWid: input.botWid } : {})
+        ...(input.botWid ? { botWid: input.botWid } : {}),
+        ...(input.botWids ? { botWids: input.botWids } : {})
       })
     });
   }

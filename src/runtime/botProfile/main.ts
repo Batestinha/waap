@@ -291,6 +291,15 @@ async function main(): Promise<void> {
   const accountRouting = new WhatsAppAccountRoutingService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   const pluginPolicy = new PolicyEngine(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   let currentBotWid: string | undefined;
+  let currentBotWids: string[] | undefined;
+  const resolveCurrentBotWids = async (botWid: string): Promise<string[]> => {
+    try {
+      return uniqueNonEmptyStrings([botWid, ...(await transport.getContactAliases(botWid))]);
+    } catch (error) {
+      logger.debug({ error, botWid }, 'Unable to resolve current bot aliases');
+      return uniqueNonEmptyStrings([botWid]);
+    }
+  };
   const runtimeStatus: RuntimeStatus = {
     runtime: config.ENABLE_WHATSAPP_RUNTIME ? 'whatsapp-web.js' : 'mock',
     whatsAppSessionId: config.WHATSAPP_SESSION_ID,
@@ -348,6 +357,7 @@ async function main(): Promise<void> {
       runtimeConfig,
       markWhatsappUnpaired: () => {
         currentBotWid = undefined;
+        currentBotWids = undefined;
         runtimeStatus.whatsappReady = false;
         runtimeStatus.state = 'disconnected';
         runtimeStatus.lastDisconnectedAt = new Date().toISOString();
@@ -901,6 +911,7 @@ async function main(): Promise<void> {
       },
       onReady: async (botWid) => {
         currentBotWid = botWid;
+        currentBotWids = await resolveCurrentBotWids(botWid);
         runtimeStatus.whatsappReady = true;
         runtimeStatus.state = 'ready';
         runtimeStatus.botWid = botWid;
@@ -918,6 +929,7 @@ async function main(): Promise<void> {
       },
       onDisconnected: async (reason) => {
         currentBotWid = undefined;
+        currentBotWids = undefined;
         runtimeStatus.whatsappReady = false;
         runtimeStatus.state = 'disconnected';
         runtimeStatus.lastDisconnectedAt = new Date().toISOString();
@@ -993,12 +1005,14 @@ async function main(): Promise<void> {
                 chatId: actorMessage.chatId
               })
             : false;
+          const botWids = currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined);
           await pluginEventDispatcher.dispatchMessage({
             message: actorMessage,
             actorWid: actorMessage.senderWid,
             isCommandLike: actorMessage.body.trim().startsWith('/'),
             isQuoteReplyToBot,
             ...(currentBotWid ? { botWid: currentBotWid } : {}),
+            ...(botWids ? { botWids } : {}),
             receivedAt: new Date()
           });
         }
@@ -1943,6 +1957,10 @@ function summarizeChatArchiveReplay(
 }
 
 function uniqueRuntimeChatIds(values: Array<string | undefined>): string[] {
+  return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
+}
+
+function uniqueNonEmptyStrings(values: Array<string | undefined>): string[] {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
 

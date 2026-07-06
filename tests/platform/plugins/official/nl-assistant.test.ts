@@ -109,6 +109,37 @@ describe('official.nl-assistant', () => {
       type: 'message.sendText',
       text: 'assistant answer'
     }));
+    expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
+      context: expect.objectContaining({
+        message: expect.objectContaining({
+          mentionedBot: true
+        })
+      })
+    }));
+  });
+
+  it('handles mention aliases for bot LID and phone WIDs', async () => {
+    const model = fakeModel({ kind: 'final', text: 'assistant answer' });
+    const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
+
+    const actions = await enabled.onMessage?.(messageEvent({
+      body: '@Magnélson como funciona o plugin de piwigo?',
+      mentionedWids: ['219606660714619@lid'],
+      botWid: '351920121402@c.us',
+      botWids: ['351920121402@c.us', '219606660714619@lid']
+    }));
+
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: 'assistant answer'
+    }));
+    expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
+      context: expect.objectContaining({
+        message: expect.objectContaining({
+          mentionedBot: true
+        })
+      })
+    }));
   });
 
   it('answers quote-replies to bot messages without requiring a mention', async () => {
@@ -1112,7 +1143,13 @@ function assistantRuntime(config: Record<string, unknown>) {
   };
 }
 
-function messageEvent(overrides: { body: string; mentionedWids: string[]; isQuoteReplyToBot?: boolean | undefined }) {
+function messageEvent(overrides: {
+  body: string;
+  mentionedWids: string[];
+  isQuoteReplyToBot?: boolean | undefined;
+  botWid?: string | undefined;
+  botWids?: string[] | undefined;
+}) {
   return {
     pluginId: assistantManifest.pluginId,
     scopeId: 'scope-1',
@@ -1127,7 +1164,8 @@ function messageEvent(overrides: { body: string; mentionedWids: string[]; isQuot
     actorWid: 'admin@c.us',
     isCommandLike: false,
     ...(overrides.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: overrides.isQuoteReplyToBot } : {}),
-    botWid: 'bot@mock'
+    botWid: overrides.botWid ?? 'bot@mock',
+    ...(overrides.botWids ? { botWids: overrides.botWids } : {})
   };
 }
 

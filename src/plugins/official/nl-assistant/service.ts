@@ -69,6 +69,7 @@ export interface AssistantConversationInput {
   quotaStore?: AssistantQuotaStore | undefined;
   now?: Date | undefined;
   botWid?: string | undefined;
+  botWids?: string[] | undefined;
   isQuoteReplyToBot?: boolean | undefined;
 }
 
@@ -135,6 +136,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     commandInventory,
     message: input.message,
     ...(input.botWid ? { botWid: input.botWid } : {}),
+    ...(input.botWids ? { botWids: input.botWids } : {}),
     ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
     tools,
     ...(input.plane === 'platform_admin' && input.runtime.assistantPlatformContext

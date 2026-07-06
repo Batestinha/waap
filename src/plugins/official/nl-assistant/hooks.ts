@@ -95,6 +95,7 @@ export function createAssistantHooks(
       quotaStore: options.quotaStore,
       now: options.now?.() ?? event.receivedAt,
       ...(event.botWid ? { botWid: event.botWid } : {}),
+      ...(event.botWids ? { botWids: event.botWids } : {}),
       ...(event.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: event.isQuoteReplyToBot } : {})
     });
 
@@ -113,7 +114,8 @@ export function createAssistantHooks(
 }
 
 function isBotMention(event: PluginMessageEvent): boolean {
-  return Boolean(event.botWid && event.message.mentionedWids.includes(event.botWid));
+  const botWids = uniqueWids([event.botWid, ...(event.botWids ?? [])]);
+  return botWids.length > 0 && event.message.mentionedWids.some((wid) => botWids.includes(wid));
 }
 
 function questionFromMention(event: PluginMessageEvent): string {
@@ -121,4 +123,8 @@ function questionFromMention(event: PluginMessageEvent): string {
     .replace(/@\S+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function uniqueWids(wids: Array<string | undefined>): string[] {
+  return [...new Set(wids.filter((wid): wid is string => Boolean(wid)))];
 }

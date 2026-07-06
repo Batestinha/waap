@@ -174,6 +174,7 @@ export interface PluginMessageEvent extends PluginBaseEvent {
   isCommandLike: boolean;
   isQuoteReplyToBot?: boolean | undefined;
   botWid?: string | undefined;
+  botWids?: string[] | undefined;
 }
 
 export interface PluginParticipantChangeEvent extends PluginBaseEvent {

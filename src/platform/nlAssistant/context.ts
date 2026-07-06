@@ -115,6 +115,7 @@ export async function buildAssistantContext(input: {
   platform?: AssistantPlatformContext | undefined;
   message?: NormalizedMessage | undefined;
   botWid?: string | undefined;
+  botWids?: string[] | undefined;
   isQuoteReplyToBot?: boolean | undefined;
   tools?: AssistantToolDescriptor[] | undefined;
   summarizePluginConfig?: AssistantPluginConfigSummarizer | undefined;
@@ -141,7 +142,7 @@ export async function buildAssistantContext(input: {
       },
       model: input.assistantConfig.model
     },
-    ...(input.message ? { message: summarizeMessage(input.message, input.botWid, input.isQuoteReplyToBot) } : {}),
+    ...(input.message ? { message: summarizeMessage(input.message, input.botWid, input.botWids, input.isQuoteReplyToBot) } : {}),
     ...(input.botCapabilities ? { botCapabilities: input.botCapabilities } : {}),
     ...(input.platform ? { platform: input.platform } : {}),
     tools: input.tools ?? [],
@@ -256,8 +257,10 @@ function summarizeCommandHelp(help: CommandHelpMetadata): CommandHelpSummary {
 function summarizeMessage(
   message: NormalizedMessage,
   botWid: string | undefined,
+  botWids: string[] | undefined,
   isQuoteReplyToBot: boolean | undefined
 ): AssistantMessageSummary {
+  const knownBotWids = uniqueWids([botWid, ...(botWids ?? [])]);
   return {
     context: message.context,
     chatId: message.chatId,
@@ -266,10 +269,14 @@ function summarizeMessage(
     type: message.type,
     hasMedia: message.hasMedia,
     ...(message.mediaMimeType ? { mediaMimeType: message.mediaMimeType } : {}),
-    mentionedBot: Boolean(botWid && message.mentionedWids.includes(botWid)),
+    mentionedBot: knownBotWids.length > 0 && message.mentionedWids.some((wid) => knownBotWids.includes(wid)),
     isQuoteReplyToBot: Boolean(isQuoteReplyToBot),
     linkHostnames: message.links.map((link) => link.hostname).filter((hostname): hostname is string => Boolean(hostname))
   };
+}
+
+function uniqueWids(wids: Array<string | undefined>): string[] {
+  return [...new Set(wids.filter((wid): wid is string => Boolean(wid)))];
 }
 
 export function knownCommandUsages(context: AssistantContext): Set<string> {
