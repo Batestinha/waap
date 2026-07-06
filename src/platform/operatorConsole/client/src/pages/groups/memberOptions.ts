@@ -1,6 +1,19 @@
 export interface MemberOptionControl {
   id: string;
   mutationKind: string;
+  memberOptionRules?: MemberOptionRule[] | undefined;
+}
+
+export type MemberOptionEligibility =
+  | 'known-non-participants'
+  | 'participants'
+  | 'non-admin-participants'
+  | 'admin-participants';
+
+export interface MemberOptionRule {
+  path: string;
+  eligibility: MemberOptionEligibility;
+  when?: { path: string; equals: string } | undefined;
 }
 
 export interface MemberOptionLiveDetail {
@@ -23,19 +36,30 @@ interface WidOptionEntry {
 
 export function memberOptionsForNativeControl(
   control: MemberOptionControl,
-  live: MemberOptionLiveDetail | MemberOptionLiveDetail[] | null | undefined
+  live: MemberOptionLiveDetail | MemberOptionLiveDetail[] | null | undefined,
+  draft: unknown = undefined,
+  path = ''
 ): WidSelectOption[] {
+  const rule = memberOptionRuleForPath(control.memberOptionRules, path, draft);
+  if (!rule) {
+    return [];
+  }
   const liveDetails = Array.isArray(live) ? live : live ? [live] : [];
+  if (!liveDetails.length) {
+    return [];
+  }
   const multiTarget = liveDetails.length > 1;
-  const includeContactOnlyRows = control.id.includes('.members.add') ||
-    control.id === 'group.messageHistoryOnAdd' ||
-    control.id === 'community.childGroups.create';
   const contactNames = contactNamesByWid(liveDetails);
   const rows = new Map<string, WidOptionEntry>();
+  const eligibleParticipantWids = eligibleParticipantWidsForLiveDetails(liveDetails, rule.eligibility);
+  const participantWids = participantWidsForLiveDetails(liveDetails);
 
   for (const detail of liveDetails) {
     const targetName = detail.status?.displayName || detail.status?.chatId;
     for (const participant of detail.participants ?? []) {
+      if (!eligibleParticipantWids.has(participant.wid)) {
+        continue;
+      }
       const row = rows.get(participant.wid) ?? { wid: participant.wid, details: new Set<string>() };
       row.displayName = readableName(row.displayName, participant.wid) ?? readableName(participant.displayName, participant.wid) ?? contactNames.get(participant.wid);
       const role = participant.wid === detail.botWid
@@ -61,7 +85,7 @@ export function memberOptionsForNativeControl(
         rows.set(contact.wid, row);
         continue;
       }
-      if (!includeContactOnlyRows) {
+      if (rule.eligibility !== 'known-non-participants' || participantWids.has(contact.wid)) {
         continue;
       }
       const displayName = readableName(contact.displayName, contact.wid);
@@ -81,11 +105,89 @@ export function memberOptionsForNativeControl(
     .sort((left, right) => left.label.localeCompare(right.label));
 }
 
+export function memberOptionPathsForNativeControl(control: MemberOptionControl): string[] {
+  return [...new Set((control.memberOptionRules ?? []).map((rule) => rule.path))];
+}
+
 export function memberDisplayName(
   participant: { wid: string; displayName?: string | undefined },
   contacts: Array<{ wid: string; displayName?: string | undefined }> | undefined
 ): string {
   return readableName(participant.displayName, participant.wid) ?? contactNamesByWid([{ contacts }]).get(participant.wid) ?? participant.wid;
+}
+
+function memberOptionRuleForPath(rules: MemberOptionRule[] | undefined, path: string, draft: unknown): MemberOptionRule | undefined {
+  const pathRules = (rules ?? []).filter((rule) => rule.path === path);
+  return pathRules.find((rule) => rule.when && ruleConditionMatches(rule.when, draft)) ??
+    pathRules.find((rule) => !rule.when);
+}
+
+function ruleConditionMatches(when: { path: string; equals: string }, draft: unknown): boolean {
+  return valueAtPath(draft, when.path) === when.equals;
+}
+
+function valueAtPath(value: unknown, path: string): string | undefined {
+  if (!path) {
+    return typeof value === 'string' ? value : undefined;
+  }
+  const current = path.split('.').reduce<unknown>((entry, segment) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return undefined;
+    }
+    return (entry as Record<string, unknown>)[segment];
+  }, value);
+  return typeof current === 'string' ? current : undefined;
+}
+
+function participantWidsForLiveDetails(liveDetails: MemberOptionLiveDetail[]): Set<string> {
+  const wids = new Set<string>();
+  for (const detail of liveDetails) {
+    for (const participant of detail.participants ?? []) {
+      wids.add(participant.wid);
+    }
+  }
+  return wids;
+}
+
+function eligibleParticipantWidsForLiveDetails(liveDetails: MemberOptionLiveDetail[], eligibility: MemberOptionEligibility): Set<string> {
+  if (eligibility === 'known-non-participants') {
+    return new Set<string>();
+  }
+  const eligibleCounts = new Map<string, number>();
+  for (const detail of liveDetails) {
+    const eligibleInDetail = new Set<string>();
+    for (const participant of detail.participants ?? []) {
+      if (participantIsEligible(participant, detail.botWid, eligibility)) {
+        eligibleInDetail.add(participant.wid);
+      }
+    }
+    for (const wid of eligibleInDetail) {
+      eligibleCounts.set(wid, (eligibleCounts.get(wid) ?? 0) + 1);
+    }
+  }
+  return new Set([...eligibleCounts.entries()]
+    .filter(([, count]) => count === liveDetails.length)
+    .map(([wid]) => wid));
+}
+
+function participantIsEligible(
+  participant: { wid: string; isAdmin: boolean; isSuperAdmin: boolean },
+  botWid: string | undefined,
+  eligibility: MemberOptionEligibility
+): boolean {
+  if (participant.wid === botWid) {
+    return false;
+  }
+  switch (eligibility) {
+    case 'participants':
+      return true;
+    case 'non-admin-participants':
+      return !participant.isAdmin && !participant.isSuperAdmin;
+    case 'admin-participants':
+      return participant.isAdmin && !participant.isSuperAdmin;
+    case 'known-non-participants':
+      return false;
+  }
 }
 
 function contactNamesByWid(liveDetails: MemberOptionLiveDetail[]): Map<string, string> {

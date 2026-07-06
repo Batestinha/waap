@@ -42,6 +42,49 @@ describe('native WhatsApp controls', () => {
     ]));
   });
 
+  it('declares member option eligibility for every member-selector control', () => {
+    const memberControls = NATIVE_CONTROL_CATALOG
+      .filter((control) => control.mutationKind === 'members')
+      .filter((control) => control.id !== 'community.groups.attachExisting');
+
+    expect(memberControls.map((control) => control.id)).toEqual(expect.arrayContaining([
+      'community.childGroups.create',
+      'community.members.add',
+      'community.members.remove',
+      'community.admins.promote',
+      'community.admins.dismiss',
+      'community.owner.transfer',
+      'community.generalChat.admins',
+      'group.members.add',
+      'group.members.remove',
+      'group.messageHistoryOnAdd',
+      'group.admins.promote',
+      'group.admins.dismiss'
+    ]));
+    for (const control of memberControls) {
+      expect(control.memberOptionRules?.length, control.id).toBeGreaterThan(0);
+    }
+    expect(nativeControlById('group.members.add')?.memberOptionRules).toEqual([
+      { path: '', eligibility: 'known-non-participants' }
+    ]);
+    expect(nativeControlById('community.childGroups.create')?.memberOptionRules).toEqual([
+      { path: 'participantWids', eligibility: 'known-non-participants' }
+    ]);
+    expect(nativeControlById('group.members.remove')?.memberOptionRules).toEqual([
+      { path: '', eligibility: 'participants' }
+    ]);
+    expect(nativeControlById('group.admins.promote')?.memberOptionRules).toEqual([
+      { path: '', eligibility: 'non-admin-participants' }
+    ]);
+    expect(nativeControlById('group.admins.dismiss')?.memberOptionRules).toEqual([
+      { path: '', eligibility: 'admin-participants' }
+    ]);
+    expect(nativeControlById('community.generalChat.admins')?.memberOptionRules).toEqual(expect.arrayContaining([
+      { path: 'participantWids', eligibility: 'non-admin-participants', when: { path: 'operation', equals: 'promote' } },
+      { path: 'participantWids', eligibility: 'admin-participants', when: { path: 'operation', equals: 'dismiss' } }
+    ]));
+  });
+
   it('disables owner-only controls for community admins that are not owners', () => {
     const role = nativeControlRoleSnapshot({
       targetKind: 'community',

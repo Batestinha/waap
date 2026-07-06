@@ -11,7 +11,7 @@ import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '..
 import type { JsonRecord } from '../../components/value';
 import { SchemaValueInput } from '../../components/SchemaForm';
 import type { ControlSchemaMetadata, ControlUiHint } from '../../types';
-import { memberDisplayName, memberOptionsForNativeControl, type WidSelectOption } from './memberOptions';
+import { memberDisplayName, memberOptionPathsForNativeControl, memberOptionsForNativeControl, type WidSelectOption } from './memberOptions';
 
 type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
 type GroupInventoryView = 'current' | 'managed' | 'discovered' | 'ignored' | 'left' | 'all';
@@ -132,6 +132,11 @@ interface NativeControlDescriptor {
   bulkSupported: boolean;
   dangerous: boolean;
   runtimeActionId?: string | undefined;
+  memberOptionRules?: Array<{
+    path: string;
+    eligibility: 'known-non-participants' | 'participants' | 'non-admin-participants' | 'admin-participants';
+    when?: { path: string; equals: string } | undefined;
+  }> | undefined;
   unsupportedReason?: string | undefined;
 }
 
@@ -587,7 +592,7 @@ function BulkNativeControlsCard(props: {
             descriptor={selectedControl}
             draft={draft}
             disabled={running || selectedControl.implementation !== 'implemented'}
-            stringOptionsByPath={nativeControlStringOptions(selectedControl, bulkMemberLiveDetails)}
+            stringOptionsByPath={nativeControlStringOptions(selectedControl, bulkMemberLiveDetails, draft)}
             onChange={setDraft}
             onCommit={setDraft}
           />
@@ -650,7 +655,7 @@ function NativeControlsPanel(props: {
                 runtimeBindingId={props.runtimeBindingId}
                 control={control}
                 defaultValue={props.defaults?.[control.descriptor.id]}
-                stringOptionsByPath={nativeControlStringOptions(control.descriptor, props.live)}
+                live={props.live}
                 modal={props.modal}
                 run={props.run}
               />
@@ -667,7 +672,7 @@ function NativeControlField(props: {
   runtimeBindingId?: string | undefined;
   control: NativeControlState;
   defaultValue?: unknown;
-  stringOptionsByPath?: Record<string, WidSelectOption[]> | undefined;
+  live?: LiveDetail | LiveDetail[] | null | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
@@ -731,7 +736,7 @@ function NativeControlField(props: {
             descriptor={descriptor}
             draft={draft}
             disabled={disabled}
-            stringOptionsByPath={props.stringOptionsByPath}
+            stringOptionsByPath={nativeControlStringOptions(descriptor, props.live, draft)}
             autoCommitStringLists={!explicitApplyOnly}
             onChange={setDraft}
             onCommit={(value) => {
@@ -907,23 +912,22 @@ function defaultForNativeSchema(schema: ControlSchemaMetadata): unknown {
   return '';
 }
 
-function nativeControlStringOptions(control: NativeControlDescriptor, live: LiveDetail | LiveDetail[] | null | undefined): Record<string, WidSelectOption[]> | undefined {
+function nativeControlStringOptions(control: NativeControlDescriptor, live: LiveDetail | LiveDetail[] | null | undefined, draft: unknown): Record<string, WidSelectOption[]> | undefined {
   if (control.mutationKind !== 'members') {
     return undefined;
   }
-  const options = widOptionsForNativeControl(control, live);
-  if (!options.length) {
-    return undefined;
+  const optionsByPath: Record<string, WidSelectOption[]> = {};
+  for (const path of memberOptionPathsForNativeControl(control)) {
+    const options = widOptionsForNativeControl(control, live, draft, path);
+    if (options.length) {
+      optionsByPath[path] = options;
+    }
   }
-  return {
-    '': options,
-    participantWids: options,
-    ownerWid: options
-  };
+  return Object.keys(optionsByPath).length ? optionsByPath : undefined;
 }
 
-function widOptionsForNativeControl(control: NativeControlDescriptor, live: LiveDetail | LiveDetail[] | null | undefined): WidSelectOption[] {
-  return memberOptionsForNativeControl(control, live);
+function widOptionsForNativeControl(control: NativeControlDescriptor, live: LiveDetail | LiveDetail[] | null | undefined, draft: unknown, path: string): WidSelectOption[] {
+  return memberOptionsForNativeControl(control, live, draft, path);
 }
 
 function GroupDetailWorkspace(props: {

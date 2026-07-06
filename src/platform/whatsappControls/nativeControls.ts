@@ -35,6 +35,18 @@ export type NativeControlMutationKind =
   | 'action'
   | 'destructive';
 
+export type NativeControlMemberOptionEligibility =
+  | 'known-non-participants'
+  | 'participants'
+  | 'non-admin-participants'
+  | 'admin-participants';
+
+export interface NativeControlMemberOptionRule {
+  path: string;
+  eligibility: NativeControlMemberOptionEligibility;
+  when?: { path: string; equals: string } | undefined;
+}
+
 export interface NativeControlDescriptor {
   id: string;
   area: string;
@@ -54,6 +66,7 @@ export interface NativeControlDescriptor {
   runtimeActionId?: string | undefined;
   privateProbeId?: string | undefined;
   currentValuePaths?: string[] | undefined;
+  memberOptionRules?: NativeControlMemberOptionRule[] | undefined;
   unsupportedReason?: string | undefined;
 }
 
@@ -135,6 +148,18 @@ const ADMIN_OPERATION_SCHEMA: ControlSchemaMetadata = {
   }
 };
 
+function memberOptionRules(eligibility: NativeControlMemberOptionEligibility, path = ''): NativeControlMemberOptionRule[] {
+  return [{ path, eligibility }];
+}
+
+function adminOperationMemberOptionRules(path: string): NativeControlMemberOptionRule[] {
+  return [
+    { path, eligibility: 'non-admin-participants' },
+    { path, eligibility: 'non-admin-participants', when: { path: 'operation', equals: 'promote' } },
+    { path, eligibility: 'admin-participants', when: { path: 'operation', equals: 'dismiss' } }
+  ];
+}
+
 const CONTROL_INPUTS: NativeControlInput[] = [
   control('community.name', 'Community identity', 'Community name', 'Set or edit the community name.', 'Community Identity', 10, ['community'], 'community_admin', 'text', STRING_SCHEMA, TEXTAREA_UI, {
     runtimeActionId: 'native.community.name.set',
@@ -157,6 +182,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     }
   }, { widget: 'builder' }, {
     runtimeActionId: 'native.community.childGroup.create',
+    memberOptionRules: memberOptionRules('known-non-participants', 'participantWids'),
     bulkSupported: false
   }),
   control('community.groups.attachExisting', 'Community structure', 'Add existing group', 'Link an existing WhatsApp group into this community.', 'Community Structure', 50, ['community'], 'community_admin', 'members', {
@@ -203,6 +229,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   control('community.members.add', 'Member growth', 'Invite/add members', 'Invite or add members to this community.', 'Community Members', 90, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.community.members.add',
     requiredCapabilities: ['canAddMembers'],
+    memberOptionRules: memberOptionRules('known-non-participants'),
     unsupportedReason: 'Community-level member add uses the same verified participant transport as group add.'
   }),
   control('community.inviteLink.reset', 'Member growth', 'Reset community invite link', 'Revoke/reset the current community invite link.', 'Community Members', 100, ['community'], 'community_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
@@ -225,17 +252,20 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   control('community.members.remove', 'Member management', 'Remove community members', 'Remove one or more members from this community.', 'Community Members', 120, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.community.members.remove',
     requiredCapabilities: ['canRemoveMembers'],
+    memberOptionRules: memberOptionRules('participants'),
     dangerous: true,
     unsupportedReason: 'Community-level member removal uses the same verified participant transport as group removal.'
   }),
   control('community.admins.promote', 'Admin management', 'Promote community admins', 'Promote members to community admin.', 'Community Admins', 130, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.admins.promote',
     requiredCapabilities: ['canPromoteDemote'],
+    memberOptionRules: memberOptionRules('non-admin-participants'),
     dangerous: true
   }),
   control('community.admins.dismiss', 'Admin management', 'Dismiss community admins', 'Dismiss community admins back to members.', 'Community Admins', 140, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.admins.demote',
     requiredCapabilities: ['canPromoteDemote'],
+    memberOptionRules: memberOptionRules('admin-participants'),
     dangerous: true
   }),
   control('community.owner.transfer', 'Ownership', 'Transfer community ownership', 'Assign another community admin as owner.', 'Community Admins', 150, ['community'], 'community_owner', 'members', {
@@ -245,6 +275,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     }
   }, { widget: 'builder' }, {
     implementation: 'experimental',
+    memberOptionRules: memberOptionRules('admin-participants', 'ownerWid'),
     dangerous: true,
     unsupportedReason: 'No implemented transport method for community ownership transfer.'
   }),
@@ -270,6 +301,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   control('community.generalChat.admins', 'General chat', 'Manage general-chat admins', 'Promote or dismiss admins in a community general chat.', 'General Chat', 190, ['general_chat'], 'community_admin', 'members', ADMIN_OPERATION_SCHEMA, { widget: 'builder' }, {
     runtimeActionId: 'native.community.generalChat.admins.set',
     requiredCapabilities: ['canPromoteDemote'],
+    memberOptionRules: adminOperationMemberOptionRules('participantWids'),
     dangerous: true,
     unsupportedReason: 'General-chat admin changes use the verified group admin transport.'
   }),
@@ -294,11 +326,13 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('group.members.add', 'Group membership', 'Add members', 'Add contacts, phone numbers, or WIDs to the group.', 'Group Members', 330, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.members.add',
-    requiredCapabilities: ['canAddMembers']
+    requiredCapabilities: ['canAddMembers'],
+    memberOptionRules: memberOptionRules('known-non-participants')
   }),
   control('group.members.remove', 'Group membership', 'Remove members', 'Remove one or more participants from the group.', 'Group Members', 340, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.members.remove',
     requiredCapabilities: ['canRemoveMembers'],
+    memberOptionRules: memberOptionRules('participants'),
     dangerous: true
   }),
   control('group.inviteLink.view', 'Invites', 'Invite link / QR code', 'Read or share the group invite link.', 'Invites', 350, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
@@ -321,6 +355,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     runtimeActionId: 'native.group.members.addWithHistory',
     privateProbeId: 'group.historyBundle.send',
     requiredCapabilities: ['canAddMembers'],
+    memberOptionRules: memberOptionRules('known-non-participants', 'participantWids'),
     unsupportedReason: 'Requires WhatsApp Web group-history sender internals.'
   }),
   control('group.infoEditPermission', 'Permissions', 'Edit group info', 'Choose who can edit group name, icon, description, and related settings.', 'Permissions', 390, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
@@ -358,11 +393,13 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   control('group.admins.promote', 'Admin roles', 'Promote group admins', 'Promote members to group admin.', 'Group Admins', 420, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.admins.promote',
     requiredCapabilities: ['canPromoteDemote'],
+    memberOptionRules: memberOptionRules('non-admin-participants'),
     dangerous: true
   }),
   control('group.admins.dismiss', 'Admin roles', 'Dismiss group admins', 'Dismiss group admins back to members.', 'Group Admins', 430, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.admins.demote',
     requiredCapabilities: ['canPromoteDemote'],
+    memberOptionRules: memberOptionRules('admin-participants'),
     dangerous: true
   }),
   control('group.disappearingMessages', 'Message retention', 'Disappearing messages', 'Set the disappearing-message timer.', 'Retention & Privacy', 440, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([

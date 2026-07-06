@@ -1608,10 +1608,11 @@ describe('operator console', () => {
     expect(app).toContain("actionId: 'group.communityMap' | 'group.communityInherit'");
     expect(app).toContain('bulkMemberLiveDetails');
     expect(app).toContain('Loading member options...');
-    expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(control.descriptor, props.live)}');
-    expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(selectedControl, bulkMemberLiveDetails)}');
+    expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(descriptor, props.live, draft)}');
+    expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(selectedControl, bulkMemberLiveDetails, draft)}');
     expect(app).toContain('function widOptionsForNativeControl');
-    expect(app).toContain('participantWids: options');
+    expect(app).toContain('memberOptionPathsForNativeControl(control)');
+    expect(app).toContain('optionsByPath[path] = options');
     expect(app).toContain('optionFilterProp="label"');
     expect(app).toContain('Live WhatsApp details are unavailable');
     expect(app).toContain('Attach scope');
