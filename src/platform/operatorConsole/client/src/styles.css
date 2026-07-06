@@ -147,6 +147,18 @@ select {
   margin-top: 12px;
 }
 
+.pairing-code-request-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 8px;
+  width: 100%;
+  align-items: center;
+}
+
+.pairing-code-request-row .ant-btn {
+  white-space: nowrap;
+}
+
 .page-grid.three-column {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1040,8 +1052,13 @@ select {
   }
 
   .group-card-grid,
-  .member-row {
+  .member-row,
+  .pairing-code-request-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pairing-code-request-row .ant-btn {
+    width: 100%;
   }
 
   .member-row {

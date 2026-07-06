@@ -717,15 +717,15 @@ function SessionLinkingPanel(props: {
             {!linked ? (
               <Card title="Manual Pairing Code" size="small">
                 <Space direction="vertical" className="full-width">
-                  <Space.Compact className="full-width">
+                  <div className="pairing-code-request-row">
                     <Input
                       value={phoneNumber}
                       onChange={(event) => setPhoneNumber(event.target.value)}
                       placeholder="Phone number with country code"
                       disabled={!data.session?.active}
                     />
-                    <Button onClick={() => void requestPairingCode()} disabled={!data.session?.active || !phoneNumber.trim()}>Request code</Button>
-                  </Space.Compact>
+                    <Button type="primary" onClick={() => void requestPairingCode()} disabled={!data.session?.active || !phoneNumber.trim()}>Request code</Button>
+                  </div>
                   <Descriptions bordered size="small" column={1}>
                     <Descriptions.Item label="Pairing code">{data.session?.pairingCode?.code ?? 'Unset'}</Descriptions.Item>
                     <Descriptions.Item label="Received">{data.session?.pairingCode?.receivedAt ?? 'Unset'}</Descriptions.Item>
