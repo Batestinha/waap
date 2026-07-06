@@ -423,6 +423,70 @@ describe('group inspection commands', () => {
     });
   });
 
+  it('classifies parentless announcement groups as orphan community children instead of standalone groups', async () => {
+    const communityChatId = '120363000000000001@g.us';
+    const childChatId = '120363000000000002@g.us';
+    const announcementChatId = '120363000000000003@g.us';
+    const standaloneChatId = '120363000000000004@g.us';
+    const records = [
+      groupRecord({
+        displayName: 'Test Community',
+        chatId: communityChatId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        communityMetadata: communityMetadata({ isCommunity: true, isCommunityAnnounce: false })
+      }),
+      groupRecord({
+        displayName: 'General',
+        chatId: childChatId,
+        enrollmentStatus: EnrollmentStatus.DISCOVERED,
+        communityMetadata: communityMetadata({ linkedParentChatId: communityChatId, isCommunity: false, isCommunityAnnounce: false })
+      }),
+      groupRecord({
+        displayName: 'Test Community',
+        chatId: announcementChatId,
+        enrollmentStatus: EnrollmentStatus.DISCOVERED,
+        communityMetadata: communityMetadata({ isCommunity: false, isCommunityAnnounce: true })
+      }),
+      groupRecord({
+        displayName: 'Standalone',
+        chatId: standaloneChatId,
+        enrollmentStatus: EnrollmentStatus.DISCOVERED
+      })
+    ];
+    const db = {
+      groupRegistry: {
+        findMany: vi.fn(async () => records),
+        findUnique: vi.fn()
+      }
+    };
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+
+    const tree = await manager.communityTree();
+
+    expect(tree).toMatchObject({
+      ok: true,
+      communities: [
+        expect.objectContaining({
+          community: expect.objectContaining({ chatId: communityChatId }),
+          childGroups: [
+            expect.objectContaining({ chatId: childChatId })
+          ]
+        })
+      ],
+      orphanChildGroups: [
+        expect.objectContaining({ chatId: announcementChatId })
+      ],
+      standaloneGroups: [
+        expect.objectContaining({ chatId: standaloneChatId })
+      ]
+    });
+    expect(tree).toMatchObject({
+      standaloneGroups: expect.not.arrayContaining([
+        expect.objectContaining({ chatId: announcementChatId })
+      ])
+    });
+  });
+
   it('omits left groups from community trees unless inactive groups are requested', async () => {
     const records = [
       groupRecord({ displayName: 'Current Group', chatId: '120363000000000001@g.us', enrollmentStatus: EnrollmentStatus.ENROLLED }),
@@ -1407,6 +1471,7 @@ function groupRecord(input: {
   displayName: string;
   chatId: string;
   enrollmentStatus: EnrollmentStatus;
+  communityMetadata?: ReturnType<typeof communityMetadata> | undefined;
 }) {
   return {
     id: input.chatId,
@@ -1427,8 +1492,22 @@ function groupRecord(input: {
         }
       }
     ],
-    communityMetadata: null,
+    communityMetadata: input.communityMetadata ?? null,
     capabilitySnapshots: []
+  };
+}
+
+function communityMetadata(input: {
+  linkedParentChatId?: string | null | undefined;
+  isCommunity?: boolean | null | undefined;
+  isCommunityAnnounce?: boolean | null | undefined;
+}) {
+  return {
+    linkedParentChatId: input.linkedParentChatId ?? null,
+    isCommunity: input.isCommunity ?? null,
+    isCommunityAnnounce: input.isCommunityAnnounce ?? null,
+    metadataSource: 'chat.groupMetadata',
+    observedAt: new Date('2026-06-10T02:00:00.000Z')
   };
 }
 

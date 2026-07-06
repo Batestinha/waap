@@ -565,20 +565,31 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async getGroupMetadataSnapshot(chatId: string): Promise<GroupMetadataSnapshot> {
+    const snapshots: GroupMetadataSnapshot[] = [];
     const client = this.requireClient();
     const fromChat = await this.readGroupMetadataFromChat(chatId, client);
     if (fromChat) {
-      return fromChat;
+      snapshots.push(fromChat);
+      if (!needsGroupMetadataFallback(fromChat)) {
+        return fromChat;
+      }
     }
 
     const fromChatModel = await this.readGroupMetadataFromChatModel(chatId);
     if (fromChatModel) {
-      return fromChatModel;
+      snapshots.push(fromChatModel);
+      const merged = mergeGroupMetadataSnapshots(chatId, snapshots);
+      if (!needsGroupMetadataFallback(merged)) {
+        return merged;
+      }
     }
 
     const fromCollection = await this.readGroupMetadataFromCollection(chatId);
     if (fromCollection) {
-      return fromCollection;
+      snapshots.push(fromCollection);
+    }
+    if (snapshots.length > 0) {
+      return mergeGroupMetadataSnapshots(chatId, snapshots);
     }
 
     return {
@@ -1135,7 +1146,12 @@ function snapshotFromGroupMetadata(
     metadata.name,
     metadata.title
   ]);
-  const linkedParent = normalizeSerializedWid(metadata.linkedParent) ?? normalizeSerializedWid(metadata.parentGroup);
+  const linkedParent = normalizeSerializedWid(metadata.linkedParent) ??
+    normalizeSerializedWid(metadata.parentGroup) ??
+    normalizeSerializedWid(metadata.parentGroupId) ??
+    normalizeSerializedWid(metadata.parent_group) ??
+    normalizeSerializedWid(metadata.parentGroupJid) ??
+    normalizeSerializedWid(metadata.parent_group_jid);
   const isCommunity = optionalBoolean(metadata.isCommunity) ?? optionalBoolean(metadata.isParentGroup);
   const isCommunityAnnounce = optionalBoolean(metadata.isCommunityAnnounce) ?? optionalBoolean(metadata.defaultSubgroup);
   const raw = toJsonValue(metadata);
@@ -1149,6 +1165,38 @@ function snapshotFromGroupMetadata(
     ...(isCommunity !== undefined ? { isCommunity } : {}),
     ...(isCommunityAnnounce !== undefined ? { isCommunityAnnounce } : {}),
     ...(raw !== undefined ? { raw } : {})
+  };
+}
+
+function needsGroupMetadataFallback(snapshot: GroupMetadataSnapshot): boolean {
+  return snapshot.isCommunityAnnounce === true && !snapshot.linkedParent;
+}
+
+function mergeGroupMetadataSnapshots(chatId: string, snapshots: GroupMetadataSnapshot[]): GroupMetadataSnapshot {
+  const primary = snapshots[0];
+  if (!primary) {
+    return { chatId, metadataKeys: [], source: 'not-found' };
+  }
+
+  const linkedParentSnapshot = snapshots.find((snapshot) => snapshot.linkedParent);
+  const sourceSnapshot = linkedParentSnapshot ?? primary;
+  const rawSnapshot = sourceSnapshot.raw !== undefined
+    ? sourceSnapshot
+    : snapshots.find((snapshot) => snapshot.raw !== undefined);
+  const displayName = snapshots.find((snapshot) => snapshot.displayName)?.displayName;
+  const linkedParent = linkedParentSnapshot?.linkedParent;
+  const isCommunity = snapshots.find((snapshot) => snapshot.isCommunity !== undefined)?.isCommunity;
+  const isCommunityAnnounce = snapshots.find((snapshot) => snapshot.isCommunityAnnounce !== undefined)?.isCommunityAnnounce;
+
+  return {
+    chatId,
+    metadataKeys: unique(snapshots.flatMap((snapshot) => snapshot.metadataKeys)).sort(),
+    source: sourceSnapshot.source,
+    ...(displayName !== undefined ? { displayName } : {}),
+    ...(linkedParent !== undefined ? { linkedParent } : {}),
+    ...(isCommunity !== undefined ? { isCommunity } : {}),
+    ...(isCommunityAnnounce !== undefined ? { isCommunityAnnounce } : {}),
+    ...(rawSnapshot?.raw !== undefined ? { raw: rawSnapshot.raw } : {})
   };
 }
 

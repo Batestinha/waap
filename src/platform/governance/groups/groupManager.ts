@@ -265,14 +265,18 @@ export class GroupManager {
     const orphanChildGroups = groups
       .filter((group) => {
         const parentChatId = group.communityMetadata?.linkedParentChatId;
-        return Boolean(parentChatId && parentChatId !== group.chatId && !byChatId.has(parentChatId));
+        if (parentChatId && parentChatId !== group.chatId) {
+          return !byChatId.has(parentChatId);
+        }
+        return group.communityMetadata?.isCommunityAnnounce === true && group.communityMetadata?.isCommunity !== true;
       })
       .sort(compareGroups);
+    const orphanChildChatIds = new Set(orphanChildGroups.map((group) => group.chatId));
     const standaloneGroups = groups
       .filter((group) => (
         !communityChatIds.has(group.chatId) &&
         !communityChildChatIds.has(group.chatId) &&
-        !orphanChildGroups.some((orphan) => orphan.chatId === group.chatId)
+        !orphanChildChatIds.has(group.chatId)
       ))
       .sort(compareGroups);
 

@@ -448,6 +448,54 @@ describe('WhatsappWebJsAdapter', () => {
     ]);
   });
 
+  it('enriches parentless default subgroup metadata from the chat model fallback', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdResult = {
+      groupMetadata: {
+        subject: 'Test Community',
+        defaultSubgroup: true
+      }
+    };
+    const getChatModel = vi.fn(async () => ({
+      groupMetadata: {
+        parentGroupId: 'community@g.us',
+        isParentGroup: false
+      }
+    }));
+    const chat = { id: { _serialized: 'default-subgroup@g.us' } };
+    const requireModule = vi.fn((moduleName: string) => {
+      if (moduleName === 'WAWebCollections') {
+        return { Chat: { get: () => chat } };
+      }
+      if (moduleName === 'WAWebWidFactory') {
+        return { createWid: (chatId: string) => ({ _serialized: chatId }) };
+      }
+      throw new Error(`Unexpected module ${moduleName}`);
+    });
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({ require: requireModule, WWebJS: { getChatModel } }, async () => {
+      await adapter.start({});
+      const snapshot = await adapter.getGroupMetadataSnapshot('default-subgroup@g.us');
+
+      expect(snapshot).toMatchObject({
+        chatId: 'default-subgroup@g.us',
+        displayName: 'Test Community',
+        linkedParent: 'community@g.us',
+        isCommunity: false,
+        isCommunityAnnounce: true,
+        source: 'pupPage.WWebJS.getChatModel'
+      });
+      expect(snapshot.metadataKeys).toEqual([
+        'defaultSubgroup',
+        'isParentGroup',
+        'parentGroupId',
+        'subject'
+      ]);
+      expect(getChatModel).toHaveBeenCalledWith(chat);
+    });
+  });
+
   it('falls back to WWebJS chat model groupMetadata from the page', async () => {
     fake.client = new FakeWhatsappClient();
     const getChatModel = vi.fn(async () => ({
