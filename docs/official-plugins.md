@@ -165,21 +165,21 @@ Dangerous actions: none
 
 Jobs: `piwigo-gallery.finalize`
 
-Safety defaults: `enabled=false`, no gallery URL or bot secret configured, auto-finalize after 30 minutes, max file size 512 MiB.
+Safety defaults: `enabled=false`, internal gallery URL and shared secret from deployment config, auto-finalize after 30 minutes, max file size 512 MiB.
 
 Commands:
 
 - `/gallery status`
-- `/gallery configure enabled=yes url=https://gallery.example secret=SECRET auto=30 max=536870912`
+- `/gallery configure enabled=yes auto=30 max=536870912`
 - `/send gallery`
 - `/upload`
 - `/cancel`
-- `/confirm gallery TOKEN`
-- `/deny gallery TOKEN`
+- `/accept`
+- `/refuse`
 - `/login gallery CODE`
 - `/register gallery Your Name`
 
-Notes: the plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. Gallery URL and secret are scoped operator-console controls and command config fields; the secret is redacted in operator-console responses. There is no bot-profile-global gallery fallback: every upload, link, and registration path resolves through a Piwigo-enabled scope. Existing-account link confirmations and WhatsApp-originated registration requests are accepted only from WhatsApp identities that belong to an enrolled managed group where this plugin is enabled and `enabled=true` on the group scope or an ancestor scope. The matching Piwigo-side plugin is `piwigo-wabp-integration`, exposed to the bot at `http://piwigo-gallery` in the local Docker deployment and serving the `wabp.piwigo.*` webservice namespace.
+Notes: the plugin expects users to send photos/videos as WhatsApp documents so original quality is preserved. The gallery URL is an internal deployment setting (`PIWIGO_GALLERY_DEFAULT_BASE_URL`, `http://piwigo-gallery` in the local Docker deployment); the bot-to-Piwigo shared secret comes from `PIWIGO_GALLERY_DEFAULT_BOT_SECRET` or `PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE`. There is no bot-profile-global gallery fallback: every upload, link, and registration path resolves through a Piwigo-enabled scope. Existing-account link confirmations and WhatsApp-originated registration requests are accepted only from WhatsApp identities that belong to an enrolled managed group where this plugin is enabled and `enabled=true` on the group scope or an ancestor scope. The matching Piwigo-side plugin is `piwigo-wabp-integration`, exposed to the bot at `http://piwigo-gallery` in the local Docker deployment and serving the `wabp.piwigo.*` webservice namespace.
 
 ## `official.climbing-guide`
 

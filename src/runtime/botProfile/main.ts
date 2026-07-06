@@ -1183,7 +1183,7 @@ function createRuntimeAdminActions(input: {
   runtimeConfig: RuntimeConfigService;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
-  const piwigoRuntimeActions = new PiwigoRuntimeActions({ transport: input.transport });
+  const piwigoRuntimeActions = new PiwigoRuntimeActions({ transport: input.transport, config: input.config, i18n: input.i18n });
   return {
     async execute(actionId, body) {
       if (piwigoRuntimeActions.handles(actionId)) {

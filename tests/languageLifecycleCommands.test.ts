@@ -284,11 +284,9 @@ describe('language lifecycle commands', () => {
     const i18n = new I18nService({ db: db as unknown as PrismaClient, audit: audit as AuditLogger });
 
     await i18n.installFromDirectory(sourcePath);
-    packs[0]!.catalogsJson = {
-      core: {
-        'router.unknownCommand': 'Comando atualizado.'
-      }
-    };
+    await writeFile(path.join(sourcePath, 'core.json'), JSON.stringify({
+      'router.unknownCommand': 'Comando atualizado.'
+    }), 'utf8');
 
     await expect(i18n.reloadLanguagePacks({ locale: 'pt', actorWid: 'admin@c.us' })).resolves.toEqual({
       kind: 'reloaded',
@@ -306,7 +304,7 @@ describe('language lifecycle commands', () => {
       })
     }));
 
-    packs[0]!.manifestJson = 'bad-data';
+    await writeFile(path.join(sourcePath, 'language-pack.json'), '{', 'utf8');
     await expect(i18n.reloadLanguagePacks({ actorWid: 'admin@c.us' })).resolves.toMatchObject({
       kind: 'failed',
       preservedPreviousCatalogs: true
@@ -383,6 +381,8 @@ async function createLanguagePack(input: {
 
 function createI18nDb(seed: {
   packs?: Array<{
+    id?: string;
+    botProfileId?: string;
     scopeKind: 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
     scopeId: string;
     packId: string;
@@ -400,7 +400,7 @@ function createI18nDb(seed: {
     locale: string;
   }>;
 } = {}) {
-  const packs = [...(seed.packs ?? [])];
+  const packs = seed.packs?.map((pack, index) => ({ id: pack.id ?? `pack-${index + 1}`, ...pack })) ?? [];
   const preferences = [...(seed.preferences ?? [])];
 
   return {
@@ -421,23 +421,28 @@ function createI18nDb(seed: {
             Object.assign(existing, update);
             return { ...existing };
           }
-          packs.push({ ...create });
-          return { ...create };
+          const row = { id: `pack-${packs.length + 1}`, ...create };
+          packs.push(row);
+          return { ...row };
         }),
         findMany: vi.fn(async ({ where, orderBy }: {
           where?: {
+            botProfileId?: string;
             enabled?: boolean;
             scopeKind?: 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
             scopeId?: string;
             locale?: string;
+            source?: { not?: null };
           };
           orderBy?: unknown;
         } = {}) => {
           const rows = packs.filter((pack) =>
+            (where?.botProfileId === undefined || pack.botProfileId === where.botProfileId) &&
             (where?.enabled === undefined || pack.enabled === where.enabled) &&
             (where?.scopeKind === undefined || pack.scopeKind === where.scopeKind) &&
             (where?.scopeId === undefined || pack.scopeId === where.scopeId) &&
-            (where?.locale === undefined || pack.locale === where.locale)
+            (where?.locale === undefined || pack.locale === where.locale) &&
+            (where?.source?.not === undefined || pack.source != null)
           );
           const sorted = orderBy
             ? [...rows].sort((left, right) =>
@@ -448,6 +453,22 @@ function createI18nDb(seed: {
               left.version.localeCompare(right.version))
             : rows;
           return sorted.map((row) => ({ ...row }));
+        }),
+        update: vi.fn(async ({ where, data }: {
+          where: { id: string };
+          data: Partial<{
+            displayName: string;
+            source: string | null;
+            manifestJson: unknown;
+            catalogsJson: unknown;
+          }>;
+        }) => {
+          const match = packs.find((pack) => pack.id === where.id);
+          if (!match) {
+            throw new Error(`missing language pack ${where.id}`);
+          }
+          Object.assign(match, data);
+          return { ...match };
         }),
         updateMany: vi.fn(async ({ where, data }: {
           where: {

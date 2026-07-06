@@ -1,37 +1,23 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
+import type { AppConfig } from '../../platform/config/runtimeConfig';
 import { prisma } from '../../platform/db/prisma';
+import type { I18nService, TranslateFn } from '../../platform/i18n';
 import type { PluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import type { TransportAdapter } from '../../platform/transport/transportTypes';
 import { resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
 import {
+  linkChoiceCountForScopes,
   listConfiguredPiwigoGalleryEligibleScopes
 } from '../../plugins/official/piwigo-gallery/eligibility';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
+import { piwigoGalleryMessages } from '../../plugins/official/piwigo-gallery/messages';
 import { saveLinkRequest } from '../../plugins/official/piwigo-gallery/store';
 
 const WHATSAPP_REGISTRATION_OTP_EXPIRY_MS = 10 * 60 * 1000;
 const WHATSAPP_REGISTRATION_OTP_MAX_ATTEMPTS = 5;
-
-const WHATSAPP_REGISTRATION_OTP_MESSAGE = (otp: string) =>
-  `Codigo Piwigo: ${otp}\n\nIntroduz este codigo na pagina de registo Piwigo. Expira em 10 minutos.`;
-
-const WHATSAPP_LINK_REQUEST_MESSAGE = (username: string, token: string, expiresInMinutes: number, scopeCount: number) => [
-  `Pedido para ligar este WhatsApp a conta Piwigo "${username}".`,
-  '',
-  'Para aceitar, responde:',
-  `/confirm gallery ${token}`,
-  '',
-  'Para recusar, responde:',
-  `/deny gallery ${token}`,
-  '',
-  scopeCount > 1
-    ? 'Depois de aceitares, volta ao Piwigo para escolher o grupo associado a esta ligacao.'
-    : undefined,
-  `Expira em ${expiresInMinutes} minutos.`
-].filter((line): line is string => line !== undefined).join('\n');
 
 const schemas = {
   whatsappLinkRequestStart: z.object({
@@ -39,8 +25,8 @@ const schemas = {
     requestToken: z.string().trim().min(1),
     phone: z.string().trim().min(1),
     username: z.string().trim().min(1).max(100),
-    expiresInMinutes: z.number().int().min(1).max(60).default(10),
-    piwigoBaseUrl: z.string().trim().url().optional()
+    siteLabel: z.string().trim().min(1).max(120).default('Piwigo'),
+    expiresInMinutes: z.number().int().min(1).max(60).default(10)
   }),
   whatsappRegistrationOtpStart: z.object({
     phone: z.string().trim().min(1),
@@ -56,45 +42,51 @@ const schemas = {
     code: z.string().trim().regex(/^\d{6}$/),
     username: z.string().trim().min(1).max(100).optional(),
     expiresInMinutes: z.number().int().min(1).max(60).default(10),
-    piwigoBaseUrl: z.string().trim().url().optional(),
+    scopeId: z.string().trim().min(1).optional(),
     ip: z.string().trim().max(80).optional(),
     location: z.string().trim().max(120).optional(),
     deviceName: z.string().trim().max(120).optional()
   }),
   eligibleScopesResolve: z.object({
     whatsappJid: z.string().trim().optional(),
-    phone: z.string().trim().optional(),
-    piwigoBaseUrl: z.string().trim().url().optional()
+    phone: z.string().trim().optional()
   }).refine((value) => Boolean(value.whatsappJid || value.phone), 'whatsappJid or phone is required')
 };
 
-const PIWIGO_AUTH_CODE_PURPOSE_LABELS: Record<z.infer<typeof schemas.authCodeSend>['purpose'], string> = {
-  password_reset: 'redefinir a palavra-passe',
-  login_otp: 'entrar no Piwigo',
-  trusted_device: 'confiar neste dispositivo'
+const PIWIGO_AUTH_CODE_PURPOSE_KEYS: Record<z.infer<typeof schemas.authCodeSend>['purpose'], string> = {
+  password_reset: 'official.piwigo-gallery.authCode.passwordReset',
+  login_otp: 'official.piwigo-gallery.authCode.loginOtp',
+  trusted_device: 'official.piwigo-gallery.authCode.trustedDevice'
 };
 
-function formatPiwigoAuthCodeMessage(input: z.infer<typeof schemas.authCodeSend>): string {
+function formatRegistrationOtpMessage(t: TranslateFn, otp: string): string {
+  return t('official.piwigo-gallery.registrationOtp', { otp });
+}
+
+function formatPiwigoAuthCodeMessage(t: TranslateFn, input: z.infer<typeof schemas.authCodeSend>): string {
   const lines = [
-    `Codigo Piwigo: ${input.code}`,
+    t('official.piwigo-gallery.authCode.header', { code: input.code }),
     '',
-    `Usa este codigo para ${PIWIGO_AUTH_CODE_PURPOSE_LABELS[input.purpose]}.`
+    t(PIWIGO_AUTH_CODE_PURPOSE_KEYS[input.purpose])
   ];
 
   if (input.username) {
-    lines.push(`Conta: ${input.username}`);
+    lines.push(t('official.piwigo-gallery.authCode.account', { username: input.username }));
   }
   if (input.deviceName) {
-    lines.push(`Dispositivo: ${input.deviceName}`);
+    lines.push(t('official.piwigo-gallery.authCode.device', { deviceName: input.deviceName }));
   }
   if (input.ip || input.location) {
-    lines.push(`Pedido: ${input.ip ?? 'IP desconhecido'} / ${input.location ?? 'local desconhecido'}`);
+    lines.push(t('official.piwigo-gallery.authCode.request', {
+      ip: input.ip ?? t('official.piwigo-gallery.authCode.unknownIp'),
+      location: input.location ?? t('official.piwigo-gallery.authCode.unknownLocation')
+    }));
   }
-  if (input.piwigoBaseUrl) {
-    lines.push(`Galeria: ${input.piwigoBaseUrl}`);
-  }
-
-  lines.push('', `Expira em ${input.expiresInMinutes} minutos.`, 'Se nao foste tu, ignora esta mensagem.');
+  lines.push(
+    '',
+    t('official.piwigo-gallery.authCode.expires', { minutes: String(input.expiresInMinutes) }),
+    t('official.piwigo-gallery.authCode.ignore')
+  );
   return lines.join('\n');
 }
 
@@ -107,6 +99,8 @@ export class PiwigoRuntimeActions {
     db?: PrismaClient | undefined;
     botProfileId?: string | undefined;
     dataStore?: PluginDataStore | undefined;
+    config?: Pick<AppConfig, 'PIWIGO_GALLERY_DEFAULT_BASE_URL' | 'PIWIGO_GALLERY_DEFAULT_BOT_SECRET'> | undefined;
+    i18n?: Pick<I18nService, 'translatorForIdentity'> | undefined;
   }) {
     this.botProfileId = resolveBotProfileId(input.botProfileId);
     this.dataStore = input.dataStore ?? new PrismaPluginDataStore(PIWIGO_GALLERY_PLUGIN_ID, input.db ?? prisma);
@@ -143,17 +137,22 @@ export class PiwigoRuntimeActions {
     input: z.infer<typeof schemas.whatsappLinkRequestStart>
   ): Promise<{ requestId: string; whatsappJid: string; expiresInMinutes: number; eligibleScopeCount: number }> {
     const wid = await resolveKnownWhatsAppRegistrationWid(input.phone, this.input.transport);
-    const scopes = await this.eligibleScopesForWid(wid, input.piwigoBaseUrl);
+    const scopes = await this.eligibleScopesForWid(wid);
     if (scopes.length === 0) {
       throw httpError(403, 'WhatsApp identity is not a member of a Piwigo-enabled group.');
     }
+    const linkChoiceCount = linkChoiceCountForScopes(scopes);
+    const whatsappAliases = await this.input.transport.getContactAliases(wid).catch(() => [wid]);
 
     const now = new Date();
     await saveLinkRequest(this.dataStore, {
       requestId: input.requestId,
       requestToken: input.requestToken.toUpperCase(),
+      phone: input.phone,
       whatsappJid: wid,
-      ...(input.piwigoBaseUrl ? { piwigoBaseUrl: input.piwigoBaseUrl } : {}),
+      whatsappAliases,
+      siteLabel: input.siteLabel,
+      linkChoiceCount,
       scopeOptions: scopes.map((scope) => ({
         scopeId: scope.scopeId,
         label: scope.label
@@ -164,7 +163,12 @@ export class PiwigoRuntimeActions {
 
     await this.input.transport.sendText(
       wid,
-      WHATSAPP_LINK_REQUEST_MESSAGE(input.username, input.requestToken.toUpperCase(), input.expiresInMinutes, scopes.length)
+      formatWhatsappLinkRequestMessage(
+        await this.piwigoTranslator(wid, scopes[0]?.scopeId),
+        input.username,
+        input.siteLabel,
+        linkChoiceCount
+      )
     );
     return {
       requestId: input.requestId,
@@ -183,7 +187,7 @@ export class PiwigoRuntimeActions {
     const requestId = randomUUID();
     const expiresAt = new Date(Date.now() + WHATSAPP_REGISTRATION_OTP_EXPIRY_MS);
 
-    await this.input.transport.sendText(wid, WHATSAPP_REGISTRATION_OTP_MESSAGE(otp));
+    await this.input.transport.sendText(wid, formatRegistrationOtpMessage(await this.piwigoTranslator(wid), otp));
     await this.dataStore.set(registrationOtpKey(requestId), {
       requestId,
       wid,
@@ -234,7 +238,10 @@ export class PiwigoRuntimeActions {
     input: z.infer<typeof schemas.authCodeSend>
   ): Promise<{ sent: true; whatsappJid: string; purpose: z.infer<typeof schemas.authCodeSend>['purpose'] }> {
     const whatsappJid = input.whatsappJid.toLowerCase();
-    await this.input.transport.sendText(whatsappJid, formatPiwigoAuthCodeMessage({ ...input, whatsappJid }));
+    await this.input.transport.sendText(
+      whatsappJid,
+      formatPiwigoAuthCodeMessage(await this.piwigoTranslator(whatsappJid, input.scopeId), { ...input, whatsappJid })
+    );
     return {
       sent: true,
       whatsappJid,
@@ -246,7 +253,7 @@ export class PiwigoRuntimeActions {
     input: z.infer<typeof schemas.eligibleScopesResolve>
   ): Promise<{ whatsappJid: string; scopes: Array<{ scopeId: string; label: string }> }> {
     const wid = input.whatsappJid ?? await resolveKnownWhatsAppRegistrationWid(input.phone!, this.input.transport);
-    const scopes = await this.eligibleScopesForWid(wid, input.piwigoBaseUrl);
+    const scopes = await this.eligibleScopesForWid(wid);
     return {
       whatsappJid: wid,
       scopes: scopes.map((scope) => ({
@@ -256,17 +263,41 @@ export class PiwigoRuntimeActions {
     };
   }
 
-  private eligibleScopesForWid(wid: string, piwigoBaseUrl?: string | undefined) {
+  private eligibleScopesForWid(wid: string) {
     return listConfiguredPiwigoGalleryEligibleScopes(wid, {
       db: this.input.db ?? prisma,
       botProfileId: this.botProfileId,
-      piwigoBaseUrl
+      defaultPiwigoBaseUrl: this.input.config?.PIWIGO_GALLERY_DEFAULT_BASE_URL,
+      defaultPiwigoBotSecret: this.input.config?.PIWIGO_GALLERY_DEFAULT_BOT_SECRET
     });
   }
 
   private async pruneExpiredRegistrationOtps(): Promise<void> {
     // PluginDataStore does not expose a prefix scan; expired records are pruned on direct use.
   }
+
+  private async piwigoTranslator(wid: string, scopeId?: string | undefined): Promise<TranslateFn> {
+    return this.input.i18n?.translatorForIdentity(wid, scopeId) ?? defaultPiwigoGalleryTranslator;
+  }
+}
+
+export function formatWhatsappLinkRequestMessage(
+  t: TranslateFn,
+  username: string,
+  siteLabel: string,
+  scopeCount: number
+): string {
+  return [
+    t('official.piwigo-gallery.linkRequest', { username, siteLabel }),
+    scopeCount > 1
+      ? t('official.piwigo-gallery.linkRequestScopeChoice', { siteLabel })
+      : undefined
+  ].filter((line): line is string => Boolean(line)).join(' ');
+}
+
+function defaultPiwigoGalleryTranslator(key: string, params: Record<string, unknown> = {}): string {
+  const template = piwigoGalleryMessages[key] ?? key;
+  return template.replace(/\{([^}]+)\}/g, (_, name: string) => String(params[name] ?? ''));
 }
 
 interface WhatsappRegistrationOtpRequest {

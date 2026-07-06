@@ -15,8 +15,8 @@
     "/send gallery",
     "/upload",
     "/cancel",
-    "/confirm gallery",
-    "/deny gallery",
+    "/accept",
+    "/refuse",
     "/login gallery",
     "/register gallery"
   ],
@@ -43,7 +43,7 @@
     ],
     "prerequisites": [
       "enabled=true in the target scope.",
-      "The Piwigo base URL and bot secret must be configured before uploads can start.",
+      "The deployment must provide the internal Piwigo base URL and shared bot secret before uploads can start.",
       "Upload users need the scoped piwigo-gallery.upload permission."
     ],
     "workflows": [
@@ -54,7 +54,7 @@
       },
       {
         "intent": "gallery_configure",
-        "description": "Configure the Piwigo endpoint and upload limits for the scope.",
+        "description": "Configure upload enablement and upload limits for the scope.",
         "commands": ["/gallery configure"]
       },
       {
@@ -64,16 +64,14 @@
       },
       {
         "intent": "gallery_account",
-        "description": "Confirm, deny, log in, or register a linked gallery account.",
-        "commands": ["/confirm gallery", "/deny gallery", "/login gallery", "/register gallery"]
+        "description": "Accept, refuse, log in, or register a linked gallery account.",
+        "commands": ["/accept", "/refuse", "/login gallery", "/register gallery"]
       }
     ]
   },
   "operatorConsole": {
     "configPaths": [
       "enabled",
-      "piwigoBaseUrl",
-      "botSecret",
       "autoFinalizeMinutes",
       "maxFileBytes"
     ],
@@ -87,37 +85,6 @@
         "order": 10,
         "schema": { "type": "boolean" },
         "ui": { "widget": "toggle" }
-      },
-      {
-        "id": "plugin.official.piwigo-gallery.piwigoBaseUrl",
-        "path": "piwigoBaseUrl",
-        "label": "Piwigo URL",
-        "description": "Base URL for the Piwigo gallery used by this scope.",
-        "section": "Piwigo Gallery",
-        "order": 20,
-        "schema": { "type": "string", "format": "url" },
-        "ui": { "widget": "url" },
-        "dangerous": true,
-        "confirmation": {
-          "required": true,
-          "message": "This changes the gallery destination for uploads in this scope."
-        }
-      },
-      {
-        "id": "plugin.official.piwigo-gallery.botSecret",
-        "path": "botSecret",
-        "label": "Bot secret",
-        "description": "Shared secret used by the bot to authenticate with Piwigo.",
-        "section": "Piwigo Gallery",
-        "order": 30,
-        "schema": { "type": "secret", "format": "token" },
-        "ui": { "widget": "secret" },
-        "dangerous": true,
-        "confirmation": {
-          "required": true,
-          "message": "This changes the credential used to authenticate with Piwigo."
-        },
-        "sensitivity": { "sensitive": true, "redact": "configured-state" }
       },
       {
         "id": "plugin.official.piwigo-gallery.autoFinalizeMinutes",
@@ -139,7 +106,6 @@
         "schema": { "type": "number", "unit": "bytes", "min": 1, "max": 26843545600 },
         "ui": { "widget": "number" }
       }
-    ],
-    "internalConfigPaths": []
+    ]
   }
 }

@@ -109,6 +109,48 @@ describe('I18nService', () => {
     expect(isNaturalDateParserReadyForLocale('de')).toBe(true);
   });
 
+  it('uses a scope locale for private identity translators when a scope is provided', async () => {
+    const db = createI18nDb();
+    const i18n = new I18nService({ db });
+    const sourcePath = await createLanguagePack({
+      packId: 'community.pt',
+      locale: 'pt',
+      displayName: 'Portuguese',
+      catalog: {
+        'router.unknownCommand': 'Comando desconhecido.'
+      }
+    });
+
+    await i18n.installFromDirectory(sourcePath, { kind: 'SCOPE', subjectId: 'scope-1' });
+    await i18n.setLocalePreference('SCOPE', 'scope-1', 'pt');
+
+    const t = await i18n.translatorForIdentity('member@c.us', 'scope-1');
+    expect(t('core.router.unknownCommand')).toBe('Comando desconhecido.');
+  });
+
+  it('refreshes source-backed language pack rows before runtime reload', async () => {
+    const db = createI18nDb();
+    const sourcePath = await createLanguagePack({
+      packId: 'community.pt',
+      locale: 'pt',
+      displayName: 'Portuguese',
+      catalog: {
+        'router.unknownCommand': 'Comando antigo.'
+      }
+    });
+    const i18n = new I18nService({ db, audit: { record: vi.fn() } as never });
+
+    await i18n.installFromDirectory(sourcePath);
+    expect(i18n.translate('pt', 'core.router.unknownCommand')).toBe('Comando antigo.');
+
+    await writeFile(path.join(sourcePath, 'core.json'), JSON.stringify({
+      'router.unknownCommand': 'Comando atualizado.'
+    }), 'utf8');
+
+    await expect(i18n.reloadLanguagePacks()).resolves.toMatchObject({ kind: 'reloaded' });
+    expect(i18n.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
+  });
+
   it('ignores identity language packs and preferences in groups', async () => {
     const db = createI18nDb();
     const i18n = new I18nService({ db });
@@ -177,6 +219,8 @@ async function createLanguagePack(input: {
 
 function createI18nDb(): PrismaClient {
   const packs: Array<{
+    id: string;
+    botProfileId?: string | undefined;
     scopeKind: LocalePreferenceSubjectKind;
     scopeId: string;
     packId: string;
@@ -209,19 +253,46 @@ function createI18nDb(): PrismaClient {
           Object.assign(existing, update);
           return existing;
         }
-        packs.push(create);
-        return create;
+        const row = { id: `pack-${packs.length + 1}`, ...create };
+        packs.push(row);
+        return row;
       }),
       findMany: vi.fn(async ({ where, orderBy }: {
-        where?: { enabled?: boolean; scopeKind?: LocalePreferenceSubjectKind; scopeId?: string };
+        where?: {
+          botProfileId?: string;
+          enabled?: boolean;
+          locale?: string;
+          scopeKind?: LocalePreferenceSubjectKind;
+          scopeId?: string;
+          source?: { not?: null };
+        };
         orderBy?: unknown;
       } = {}) => {
         const rows = packs.filter((pack) =>
+          (where?.botProfileId === undefined || pack.botProfileId === where.botProfileId) &&
           (where?.enabled === undefined || pack.enabled === where.enabled) &&
+          (where?.locale === undefined || pack.locale === where.locale) &&
           (where?.scopeKind === undefined || pack.scopeKind === where.scopeKind) &&
-          (where?.scopeId === undefined || pack.scopeId === where.scopeId)
+          (where?.scopeId === undefined || pack.scopeId === where.scopeId) &&
+          (where?.source?.not === undefined || pack.source != null)
         );
         return orderBy ? [...rows].sort((left, right) => left.locale.localeCompare(right.locale)) : rows;
+      }),
+      update: vi.fn(async ({ where, data }: {
+        where: { id: string };
+        data: Partial<{
+          displayName: string;
+          source: string | null;
+          manifestJson: unknown;
+          catalogsJson: unknown;
+        }>;
+      }) => {
+        const existing = packs.find((pack) => pack.id === where.id);
+        if (!existing) {
+          throw new Error(`Missing language pack ${where.id}`);
+        }
+        Object.assign(existing, data);
+        return existing;
       }),
       updateMany: vi.fn(async ({ where, data }: {
         where: { scopeKind: LocalePreferenceSubjectKind; scopeId: string; locale: string };

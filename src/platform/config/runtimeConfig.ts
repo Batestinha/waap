@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { loadRuntimeEnv } from './env';
 
@@ -64,7 +65,11 @@ export const appConfigSchema = z.object({
   APP_HOST: z.string().min(1).default('0.0.0.0'),
   APP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   APP_BASE_URL: z.string().url().default('http://localhost:3000'),
+  PIWIGO_GALLERY_DEFAULT_BASE_URL: optionalUrlString,
+  PIWIGO_GALLERY_DEFAULT_BOT_SECRET: z.string().optional().default(''),
+  PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: z.string().optional().default(''),
   BOT_INTERNAL_ADMIN_TOKEN: z.string().optional().default(''),
+  BOT_INTERNAL_ADMIN_TOKEN_FILE: z.string().optional().default(''),
   SECRET_PROVIDER: z.enum(['local', 'vault']).default('local'),
   SECRET_ENCRYPTION_KEY: z.string().min(16),
   VAULT_ADDR: optionalUrlString,
@@ -109,7 +114,11 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'APP_HOST',
   'APP_PORT',
   'APP_BASE_URL',
+  'PIWIGO_GALLERY_DEFAULT_BASE_URL',
+  'PIWIGO_GALLERY_DEFAULT_BOT_SECRET',
+  'PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE',
   'BOT_INTERNAL_ADMIN_TOKEN',
+  'BOT_INTERNAL_ADMIN_TOKEN_FILE',
   'PUPPETEER_EXECUTABLE_PATH',
   'PUPPETEER_ARGS',
   'SECRET_PROVIDER',
@@ -136,12 +145,30 @@ export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
   const parsed = appConfigSchema.parse(input);
   const runtimeBindingId = parsed.RUNTIME_BINDING_ID;
   const whatsAppSessionId = parsed.WHATSAPP_SESSION_ID;
+  const piwigoDefaultBotSecret = parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET.trim()
+    || readSecretFile(parsed.PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE);
+  const botInternalAdminToken = parsed.BOT_INTERNAL_ADMIN_TOKEN.trim()
+    || readSecretFile(parsed.BOT_INTERNAL_ADMIN_TOKEN_FILE);
   return {
     ...parsed,
+    PIWIGO_GALLERY_DEFAULT_BOT_SECRET: piwigoDefaultBotSecret,
+    BOT_INTERNAL_ADMIN_TOKEN: botInternalAdminToken,
     WHATSAPP_SESSION_ID: whatsAppSessionId,
     RUNTIME_BINDING_ID: runtimeBindingId,
     WA_LOCAL_AUTH_PATH: parsed.WA_LOCAL_AUTH_PATH || (whatsAppSessionId ? whatsappSessionLocalAuthPath(whatsAppSessionId) : '')
   };
+}
+
+function readSecretFile(filePath: string): string {
+  const trimmedPath = filePath.trim();
+  if (!trimmedPath) {
+    return '';
+  }
+  try {
+    return readFileSync(trimmedPath, 'utf8').trim();
+  } catch {
+    return '';
+  }
 }
 
 function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {

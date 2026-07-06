@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { ConfigRestartRequirement, WhatsAppAccountRouteKind, type Prisma, type PrismaClient } from '@prisma/client';
@@ -373,7 +373,7 @@ export class OperatorConsoleProfileService {
       runtimeBindingId: metadata.runtimeBindingId,
       botProfileId: metadata.botProfileId,
       appBaseUrl: metadata.appBaseUrl,
-      token: envMap.BOT_INTERNAL_ADMIN_TOKEN || process.env.BOT_INTERNAL_ADMIN_TOKEN || ''
+      token: envMap.BOT_INTERNAL_ADMIN_TOKEN || readEnvSecretFile(envMap.BOT_INTERNAL_ADMIN_TOKEN_FILE) || process.env.BOT_INTERNAL_ADMIN_TOKEN || readEnvSecretFile(process.env.BOT_INTERNAL_ADMIN_TOKEN_FILE) || ''
     };
   }
 
@@ -2201,4 +2201,16 @@ export function botHealthProbeTargets(metadata: BotProfileMetadata): HealthProbe
 
 function normalizeHealthHost(host: string): string {
   return host === 'localhost' ? '127.0.0.1' : host;
+}
+
+function readEnvSecretFile(filePath?: string | undefined): string {
+  const trimmedPath = filePath?.trim();
+  if (!trimmedPath) {
+    return '';
+  }
+  try {
+    return readFileSync(trimmedPath, 'utf8').trim();
+  } catch {
+    return '';
+  }
 }

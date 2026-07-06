@@ -122,6 +122,45 @@ describe('runtime env loading', () => {
     expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
   });
 
+  it('loads the default Piwigo bot secret from a deployment file', () => {
+    const dir = makeTempDir();
+    const secretPath = path.join(dir, 'wabp-bot-secret.txt');
+    writeFileSync(secretPath, 'shared-secret-from-file\n');
+    writeFileSync(
+      path.join(dir, '.env'),
+      [
+        'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
+        'REDIS_URL=redis://localhost:6379/2',
+        'SECRET_ENCRYPTION_KEY=test-secret-key-material',
+        'PIWIGO_GALLERY_DEFAULT_BASE_URL=http://piwigo-gallery',
+        `PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE=${secretPath}`
+      ].join('\n')
+    );
+
+    const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
+    expect(config.PIWIGO_GALLERY_DEFAULT_BASE_URL).toBe('http://piwigo-gallery');
+    expect(config.PIWIGO_GALLERY_DEFAULT_BOT_SECRET).toBe('shared-secret-from-file');
+  });
+
+  it('loads the runtime admin token from a deployment file', () => {
+    const dir = makeTempDir();
+    const tokenPath = path.join(dir, 'wabp-bot-admin-token.txt');
+    writeFileSync(tokenPath, 'runtime-admin-token-from-file\n');
+    writeFileSync(
+      path.join(dir, '.env'),
+      [
+        'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
+        'REDIS_URL=redis://localhost:6379/2',
+        'SECRET_ENCRYPTION_KEY=test-secret-key-material',
+        'BOT_INTERNAL_ADMIN_TOKEN=',
+        `BOT_INTERNAL_ADMIN_TOKEN_FILE=${tokenPath}`
+      ].join('\n')
+    );
+
+    const config = loadConfig(loadRuntimeEnv({ NODE_ENV: 'test' }, dir).env);
+    expect(config.BOT_INTERNAL_ADMIN_TOKEN).toBe('runtime-admin-token-from-file');
+  });
+
   it('applies bot-profile bootstrap and no-restart runtime config from the database', async () => {
     const db = {
       botProfileConfig: {
@@ -131,7 +170,9 @@ describe('runtime env loading', () => {
             APP_BASE_URL: 'http://localhost:4444',
             ENABLE_WHATSAPP_RUNTIME: true,
             PUPPETEER_ARGS: ['--no-sandbox', '--disable-setuid-sandbox'],
-            PLUGIN_ALLOW_LOCAL_DEV: true
+            PLUGIN_ALLOW_LOCAL_DEV: true,
+            PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
+            PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'db-shared-secret'
           }
         }))
       },
@@ -160,6 +201,8 @@ describe('runtime env loading', () => {
     expect(config.ENABLE_WHATSAPP_RUNTIME).toBe(true);
     expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox']);
     expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(true);
+    expect(config.PIWIGO_GALLERY_DEFAULT_BASE_URL).toBe('http://piwigo-gallery');
+    expect(config.PIWIGO_GALLERY_DEFAULT_BOT_SECRET).toBe('db-shared-secret');
     expect(config.CHAT_ARCHIVE_RETENTION_DAYS).toBe(14);
   });
 

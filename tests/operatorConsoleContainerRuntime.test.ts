@@ -162,14 +162,14 @@ describe('operator console container runtime catalog', () => {
 
   it('redacts secret controls to configured state', async () => {
     const { service } = fixture({
-      envText: 'BOT_PROFILE_ID=docker-local\nBOT_INTERNAL_ADMIN_TOKEN=super-secret\n'
+      envText: 'BOT_PROFILE_ID=docker-local\nSECRET_ENCRYPTION_KEY=super-secret-material\n'
     });
 
-    const value = await service.controlValue('bootstrap.BOT_INTERNAL_ADMIN_TOKEN');
+    const value = await service.controlValue('bootstrap.SECRET_ENCRYPTION_KEY');
 
     expect(value.redacted).toBe(true);
     expect(value.effectiveValue).toEqual({ configured: true });
-    expect(JSON.stringify(value)).not.toContain('super-secret');
+    expect(JSON.stringify(value)).not.toContain('super-secret-material');
   });
 
   it('requires confirmation for dangerous Docker lifecycle actions and returns Compose command specs', () => {

@@ -188,7 +188,9 @@ function internalBootstrapEnv(input: {
     defaultValue: input.defaultValue,
     restartRequirement: 'PLATFORM_RESTART',
     dangerous: false,
-    sensitivity: { sensitive: false, redact: 'none' },
+    sensitivity: /TOKEN|SECRET|KEY|DATABASE_URL|REDIS_URL/i.test(input.key)
+      ? { sensitive: true, redact: 'configured-state' }
+      : { sensitive: false, redact: 'none' },
     auditExemptReason: 'Internal classification only; lifecycle screens own this setting.',
     relatedCommandIds: [],
     relatedActionIds: [],
@@ -202,6 +204,7 @@ export const BOOTSTRAP_ENV_KEYS = [
   'REDIS_URL',
   'COMPOSE_INFRA_MODE',
   'BOT_INTERNAL_ADMIN_TOKEN',
+  'BOT_INTERNAL_ADMIN_TOKEN_FILE',
   'SECRET_PROVIDER',
   'SECRET_ENCRYPTION_KEY',
   'VAULT_ADDR',
@@ -253,7 +256,8 @@ export const builtinControls: ControlDescriptor[] = [
   bootstrap({ key: 'DATABASE_URL', label: 'POSTGRES_URL', description: 'Postgres connection URL required before the DB config model can load.', order: 20, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'REDIS_URL', description: 'Redis connection URL for queues and job state.', order: 30, schema: { type: 'secret', format: 'url', required: true }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'COMPOSE_INFRA_MODE', label: 'Compose infrastructure mode', description: 'Use local Compose Postgres/Redis services, or external DATABASE_URL and REDIS_URL services.', order: 40, schema: { type: 'enum', enum: enumOptions(['local', 'external']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
-  bootstrap({ key: 'BOT_INTERNAL_ADMIN_TOKEN', description: 'Shared secret for internal runtime bridge actions.', order: 80, schema: { type: 'secret', format: 'token' }, ui: { widget: 'secret' }, sensitive: true }),
+  internalBootstrapEnv({ key: 'BOT_INTERNAL_ADMIN_TOKEN', reason: 'Internal runtime bridge token. In local Piwigo deployments it is read from BOT_INTERNAL_ADMIN_TOKEN_FILE.', order: 80 }),
+  internalBootstrapEnv({ key: 'BOT_INTERNAL_ADMIN_TOKEN_FILE', reason: 'Internal runtime bridge token file shared with Piwigo.', order: 81, defaultValue: '/run/piwigo-wabp/wabp-bot-admin-token.txt' }),
   bootstrap({ key: 'SECRET_PROVIDER', description: 'Secret resolver selected before DB-backed config is available.', order: 90, schema: { type: 'enum', enum: enumOptions(['local', 'vault']) }, ui: { widget: 'segmented' }, defaultValue: 'local' }),
   bootstrap({ key: 'SECRET_ENCRYPTION_KEY', description: 'Local secret encryption key.', order: 100, schema: { type: 'secret', min: 16 }, ui: { widget: 'secret' }, sensitive: true }),
   bootstrap({ key: 'VAULT_ADDR', description: 'Vault server URL when SECRET_PROVIDER=vault.', order: 110, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' } }),
@@ -310,6 +314,9 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'APP_HOST', reason: 'Internal runtime HTTP bind address used by container wiring.', order: 930, defaultValue: '0.0.0.0' }),
   internalBootstrapEnv({ key: 'APP_PORT', reason: 'Internal runtime HTTP port used by container wiring.', order: 940, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, defaultValue: 3000 }),
   internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 950, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
+  internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BASE_URL', reason: 'Internal deployment URL used by official.piwigo-gallery.', order: 960, schema: { type: 'string', format: 'url' }, defaultValue: 'http://piwigo-gallery' }),
+  internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BOT_SECRET', reason: 'Internal deployment secret used by official.piwigo-gallery when no secret file is configured.', order: 961 }),
+  internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE', reason: 'Internal deployment secret file used by official.piwigo-gallery.', order: 962, defaultValue: '/run/piwigo-wabp/wabp-bot-secret.txt' }),
   internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
   internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
   internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Bootstrap default for chatArchive.policy retention; normal edits use RuntimeSetting.', 1010)

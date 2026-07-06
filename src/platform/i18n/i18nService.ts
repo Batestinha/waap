@@ -367,6 +367,7 @@ export class I18nService {
     }
 
     try {
+      await this.refreshSourceBackedLanguagePacks();
       await this.reloadInstalledLanguagePacks();
     } catch (error) {
       return {
@@ -502,8 +503,11 @@ export class I18nService {
     return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
   }
 
-  async resolveIdentityLocale(wid: string): Promise<ResolvedLocale> {
-    const languagePackScopes = this.scopeCandidatesForSubject('IDENTITY', wid);
+  async resolveIdentityLocale(wid: string, scopeId?: string | undefined): Promise<ResolvedLocale> {
+    const languagePackScopes = uniqueScopes([
+      ...this.scopeCandidatesForSubject('IDENTITY', wid),
+      ...(scopeId ? [{ kind: 'SCOPE' as const, subjectId: scopeId }] : [])
+    ]);
     if (!this.options.db) {
       return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
     }
@@ -524,6 +528,26 @@ export class I18nService {
         subjectId: wid,
         languagePackScopes
       });
+    }
+
+    if (scopeId) {
+      const scopePreference = await this.options.db.localePreference.findUnique({
+        where: {
+          botProfileId_subjectKind_subjectId: {
+            botProfileId: this.botProfileId,
+            subjectKind: 'SCOPE',
+            subjectId: scopeId
+          }
+        }
+      });
+      if (scopePreference && this.hasLocale(scopePreference.locale, languagePackScopes)) {
+        return this.readyResolvedLocale({
+          locale: normalizeLocale(scopePreference.locale),
+          source: 'SCOPE',
+          subjectId: scopeId,
+          languagePackScopes
+        });
+      }
     }
 
     const globalPreference = await this.options.db.localePreference.findUnique({
@@ -547,8 +571,8 @@ export class I18nService {
     return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
   }
 
-  async translatorForIdentity(wid: string): Promise<TranslateFn> {
-    const locale = await this.resolveIdentityLocale(wid);
+  async translatorForIdentity(wid: string, scopeId?: string | undefined): Promise<TranslateFn> {
+    const locale = await this.resolveIdentityLocale(wid, scopeId);
     return this.translator(locale.locale, locale.languagePackScopes);
   }
 
@@ -689,6 +713,40 @@ export class I18nService {
       }
     });
     return installed.length > 0;
+  }
+
+  private async refreshSourceBackedLanguagePacks(): Promise<void> {
+    const db = this.requireDb();
+    const packs = await db.languagePackInstallation.findMany({
+      where: {
+        botProfileId: this.botProfileId,
+        source: { not: null }
+      }
+    });
+    for (const pack of packs) {
+      if (!pack.source) {
+        continue;
+      }
+      const definition = await readLanguagePackDirectory(pack.source);
+      if (
+        definition.manifest.packId !== pack.packId ||
+        definition.manifest.version !== pack.version ||
+        definition.manifest.locale !== normalizeLocale(pack.locale)
+      ) {
+        throw new Error(
+          `Language pack source ${pack.source} no longer matches installed pack ${pack.packId}@${pack.version} for ${pack.locale}.`
+        );
+      }
+      await db.languagePackInstallation.update({
+        where: { id: pack.id },
+        data: {
+          displayName: definition.manifest.displayName,
+          source: definition.source ?? null,
+          manifestJson: toJsonInput(definition.manifest),
+          catalogsJson: toJsonInput(definition.catalogs)
+        }
+      });
+    }
   }
 
   private readyResolvedLocale(locale: ResolvedLocale): ResolvedLocale {
