@@ -1015,6 +1015,7 @@ async function main(): Promise<void> {
           await pluginEventDispatcher.dispatchMessage({
             message: actorMessage,
             actorWid: actorMessage.senderWid,
+            actorAliases: actor.aliases,
             isCommandLike: actorMessage.body.trim().startsWith('/'),
             isQuoteReplyToBot,
             ...(currentBotWid ? { botWid: currentBotWid } : {}),

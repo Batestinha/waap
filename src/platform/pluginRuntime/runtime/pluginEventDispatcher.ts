@@ -99,6 +99,7 @@ export interface PluginEventDispatcherDeps {
 export interface DispatchPluginMessageInput {
   message: NormalizedMessage;
   actorWid: string;
+  actorAliases?: string[] | undefined;
   isCommandLike: boolean;
   isQuoteReplyToBot?: boolean | undefined;
   botWid?: string | undefined;
@@ -176,6 +177,7 @@ export class PluginEventDispatcher {
         receivedAt: input.receivedAt ?? new Date(),
         message: input.message,
         actorWid: input.actorWid,
+        ...(input.actorAliases ? { actorAliases: input.actorAliases } : {}),
         isCommandLike: input.isCommandLike,
         ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
         ...(input.botWid ? { botWid: input.botWid } : {}),

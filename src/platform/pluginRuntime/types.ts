@@ -171,6 +171,7 @@ export interface PluginBaseEvent {
 export interface PluginMessageEvent extends PluginBaseEvent {
   message: NormalizedMessage;
   actorWid: string;
+  actorAliases?: string[] | undefined;
   isCommandLike: boolean;
   isQuoteReplyToBot?: boolean | undefined;
   botWid?: string | undefined;

@@ -8,16 +8,23 @@ import { formatWhatsappLinkRequestMessage } from '../src/runtime/botProfile/piwi
 import { parsePiwigoGalleryConfig } from '../src/plugins/official/piwigo-gallery/config';
 import { linkChoiceCountForScopes, type ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
 import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
+import { createPiwigoGalleryHooks } from '../src/plugins/official/piwigo-gallery/hooks';
+import { PIWIGO_GALLERY_FINALIZE_JOB } from '../src/plugins/official/piwigo-gallery/manifest';
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
 import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
 import {
+  clearActiveBatch,
   deleteLinkRequest,
   digitsFromPhoneLike,
+  getActiveBatchForActorWids,
   getLinkRequestForPhoneDigits,
   getLinkRequestForWid,
   getLinkRequestForWids,
   resolveGalleryConnection,
-  saveLinkRequest
+  saveBatch,
+  saveLinkRequest,
+  setActiveBatch,
+  type GalleryUploadBatch
 } from '../src/plugins/official/piwigo-gallery/store';
 import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 
@@ -206,6 +213,208 @@ describe('Piwigo gallery scoped contract', () => {
     expect(result.response).toMatchObject({ kind: 'text', text: 'Ligacao scope-pt: Diogo Batista' });
   });
 
+  it('starts uploads with the Piwigo-linked WhatsApp alias when the sender is a LID', async () => {
+    const store = new MemoryPluginDataStore();
+    const startFlow = vi.fn(async () => 'flow-1');
+    const registerPromptHandler = vi.fn();
+    const router = new CommandRouter(
+      {
+        authorize: vi.fn(async () => ({
+          allowed: true,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'group@g.us',
+          managementMode: 'MANAGE'
+        }))
+      } as never,
+      undefined,
+      false,
+      new I18nService()
+    );
+    piwigoGalleryPlugin.registerCommands?.({
+      router,
+      permissions: {} as never,
+      config: {
+        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
+        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+      } as never,
+      flowEngine: {
+        startFlow,
+        registerPromptHandler
+      } as never,
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: piwigoTestI18n(),
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      manifest: piwigoGalleryPlugin.manifest,
+      dataStore: store,
+      ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
+      configFor: async () => ({ enabled: true }),
+      enabledFor: async () => true,
+      setConfig: vi.fn(async () => undefined),
+      enqueuePluginJob: vi.fn(async () => undefined)
+    });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = new URL(url).searchParams.get('method');
+      if (method === 'wabp.piwigo.media.people') {
+        expect(requestBodyParam(init, 'whatsapp_jid')).toBe('351928338869@c.us');
+        expect(requestBodyParam(init, 'scope_id')).toBe('scope-1');
+        return piwigoOk({ people: [{ id: 4, label: 'Diogo Batista' }] });
+      }
+      if (method === 'wabp.piwigo.media.acceptedTypes') {
+        return piwigoOk({ extensions: ['jpg'], max_file_size: 1000 });
+      }
+      throw new Error(`Unexpected Piwigo method: ${method}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await routePiwigoCommand(router, '/send gallery', {
+      chatId: 'group@g.us',
+      senderWid: '118000720031768@lid',
+      authorWid: '118000720031768@lid',
+      senderDisplayName: 'Diogo Batista',
+      context: 'group'
+    }, ['118000720031768@lid', '351928338869@c.us']);
+
+    expect(result.response).toMatchObject({
+      kind: 'text',
+      text: piwigoGalleryMessages['official.piwigo-gallery.uploadStartedGroup']
+    });
+    await expect(store.get('upload-draft:flow-1', 'scope-1')).resolves.toMatchObject({
+      actorWid: '118000720031768@lid',
+      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      piwigoLinkedWid: '351928338869@c.us'
+    });
+    expect(startFlow).toHaveBeenCalledOnce();
+    expect(registerPromptHandler).toHaveBeenCalledOnce();
+  });
+
+  it('indexes active upload batches under actor aliases', async () => {
+    const store = new MemoryPluginDataStore();
+    const batch: GalleryUploadBatch = {
+      id: 'batch-1',
+      status: 'collecting',
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      actorWid: '118000720031768@lid',
+      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      piwigoLinkedWid: '351928338869@c.us',
+      actorLabel: 'Diogo Batista',
+      onde: 'Praia',
+      quando: '06-07-2026',
+      withUserIds: [4],
+      acceptedExtensions: ['jpg'],
+      maxFileBytes: 1000,
+      autoFinalizeMinutes: 30,
+      files: [],
+      createdAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
+      updatedAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
+      autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
+    };
+
+    await saveBatch(store, batch);
+    await setActiveBatch(store, batch);
+
+    await expect(getActiveBatchForActorWids(store, 'scope-1', 'group@g.us', ['351928338869@c.us']))
+      .resolves.toMatchObject({ id: 'batch-1' });
+    await clearActiveBatch(store, batch);
+    await expect(getActiveBatchForActorWids(store, 'scope-1', 'group@g.us', ['351928338869@c.us']))
+      .resolves.toBeUndefined();
+  });
+
+  it('uploads staged files with the matched Piwigo link JID', async () => {
+    const store = new MemoryPluginDataStore();
+    await saveBatch(store, {
+      id: 'batch-1',
+      status: 'collecting',
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      actorWid: '118000720031768@lid',
+      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      piwigoLinkedWid: '351928338869@c.us',
+      actorLabel: 'Diogo Batista',
+      onde: 'Praia',
+      quando: '06-07-2026',
+      withUserIds: [4],
+      acceptedExtensions: ['jpg'],
+      maxFileBytes: 1000,
+      autoFinalizeMinutes: 30,
+      files: [{
+        mediaId: 'media-1',
+        messageId: 'message-1',
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 10,
+        status: 'staged'
+      }],
+      createdAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
+      updatedAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
+      autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
+    });
+    const uploadWids: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const method = new URL(url).searchParams.get('method');
+      if (method === 'wabp.piwigo.media.uploadForJid') {
+        uploadWids.push(requestBodyParam(init, 'whatsapp_jid') ?? '');
+        return piwigoOk({
+          image_id: 42,
+          category_id: 7,
+          category_label: 'Praia',
+          url: 'https://gallery.example/picture/42'
+        });
+      }
+      throw new Error(`Unexpected Piwigo method: ${method}`);
+    }));
+
+    const hooks = createPiwigoGalleryHooks({
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      manifest: piwigoGalleryPlugin.manifest,
+      config: {
+        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
+        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+      } as never,
+      logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
+      audit: { record: vi.fn(async () => undefined) },
+      dataStore: store,
+      ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
+      mediaStore: {
+        read: vi.fn(async () => ({
+          media: {
+            id: 'media-1',
+            pluginId: piwigoGalleryPlugin.manifest.pluginId,
+            messageId: 'message-1',
+            filename: 'photo.jpg',
+            mimeType: 'image/jpeg',
+            sizeBytes: 10,
+            sha256: 'sha',
+            createdAt: new Date('2026-07-06T12:00:00.000Z').toISOString()
+          },
+          buffer: Buffer.from('image')
+        })),
+        delete: vi.fn(async () => undefined),
+        stageMessage: vi.fn()
+      },
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: piwigoTestI18n(),
+      configFor: vi.fn(async () => ({ enabled: true })),
+      enabledFor: vi.fn(async () => true)
+    } as never);
+
+    const actions = await hooks.onPluginJob?.({
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      scopeId: 'scope-1',
+      jobName: PIWIGO_GALLERY_FINALIZE_JOB,
+      payload: { batchId: 'batch-1', forced: true },
+      runAt: new Date('2026-07-06T12:01:00.000Z'),
+      receivedAt: new Date('2026-07-06T12:01:00.000Z')
+    });
+
+    expect(uploadWids).toEqual(['351928338869@c.us']);
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: expect.stringContaining('Gallery upload complete')
+    }));
+  });
+
   it('counts child groups under one community as a single link choice', () => {
     const scope = (groupWid: string, linkChoiceKey: string): ConfiguredPiwigoGalleryScope => ({
       scopeId: 'community-scope',
@@ -247,7 +456,8 @@ describe('Piwigo gallery scoped contract', () => {
 async function routePiwigoCommand(
   router: CommandRouter,
   body: string,
-  messagePatch: Partial<NormalizedMessage>
+  messagePatch: Partial<NormalizedMessage>,
+  actorAliases?: string[] | undefined
 ) {
   const message = {
     id: 'msg-1',
@@ -272,6 +482,36 @@ async function routePiwigoCommand(
     message,
     command,
     transport: new MockTransportAdapter(),
-    actor: { wid: message.senderWid, aliases: [message.senderWid], fromMe: false }
+    actor: { wid: message.senderWid, aliases: actorAliases ?? [message.senderWid], fromMe: false }
   });
+}
+
+function piwigoOk(result: unknown): Response {
+  return new Response(JSON.stringify({ stat: 'ok', result }));
+}
+
+function piwigoTestI18n() {
+  return {
+    translatorForIdentity: vi.fn(async () => (
+      key: string,
+      params: Record<string, unknown> = {}
+    ) => translatePiwigoMessage(key, params))
+  } as never;
+}
+
+function translatePiwigoMessage(key: string, params: Record<string, unknown> = {}): string {
+  return (piwigoGalleryMessages[key] ?? key)
+    .replace(/\{([^}]+)\}/g, (_, name: string) => String(params[name] ?? ''));
+}
+
+function requestBodyParam(init: RequestInit | undefined, name: string): string | null {
+  const body = init?.body;
+  if (body instanceof URLSearchParams) {
+    return body.get(name);
+  }
+  if (body instanceof FormData) {
+    const value = body.get(name);
+    return typeof value === 'string' ? value : null;
+  }
+  return null;
 }
