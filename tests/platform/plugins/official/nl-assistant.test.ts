@@ -820,7 +820,7 @@ describe('official.nl-assistant', () => {
             calls: [{
               id: 'call-1',
               name: 'command.execute',
-              input: { body: '/mod set linkPolicy audit' }
+              inputJson: JSON.stringify({ body: '/mod set linkPolicy audit' })
             }]
           })
         }), { status: 200 });
@@ -859,6 +859,14 @@ describe('official.nl-assistant', () => {
         strict: true
       }
     });
+    const schema = (((body.text as Record<string, unknown>).format as Record<string, unknown>).schema as Record<string, unknown>);
+    const calls = (schema.properties as Record<string, unknown>).calls as Record<string, unknown>;
+    const callsArray = (calls.anyOf as Record<string, unknown>[])[0] as Record<string, unknown>;
+    const callItem = callsArray.items as Record<string, unknown>;
+    const callProperties = callItem.properties as Record<string, unknown>;
+    expect(callItem.required).toContain('inputJson');
+    expect(callProperties.inputJson).toMatchObject({ type: 'string' });
+    expect(callProperties).not.toHaveProperty('input');
   });
 
   it('parses Anthropic assistant responses', async () => {

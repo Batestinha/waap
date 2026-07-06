@@ -671,6 +671,7 @@ function assistantDeveloperPrompt(): string {
     'Use tools when current context is insufficient or when the user asks what the application, plugins, commands, or current message can do.',
     'Never claim that a change was applied unless a tool result says it was applied.',
     'Request tool calls only from the supplied tool descriptors, with JSON inputs matching the descriptor schemas.',
+    'For tool_calls, encode each tool input as calls[].inputJson: a JSON string containing the exact tool input object.',
     'Durable mutations, automation, deletes, locks, member changes, invite revocation, permission changes, plugin lifecycle/trust/config changes, and platform-admin actions require runtime approval unless the runtime says otherwise.',
     'If a tool result says approval is required, stop and explain that no changes have been applied.',
     'Refuse help with ban evasion, anti-detection, scraping, unsolicited messaging, spam, or mass messaging.',
@@ -697,11 +698,11 @@ const assistantTurnJsonSchema = {
           items: {
             type: 'object',
             additionalProperties: false,
-            required: ['id', 'name', 'input'],
+            required: ['id', 'name', 'inputJson'],
             properties: {
               id: { type: 'string', minLength: 1, maxLength: 120 },
               name: { type: 'string', minLength: 1, maxLength: 160 },
-              input: {}
+              inputJson: { type: 'string', minLength: 2, maxLength: 10000 }
             }
           }
         },
@@ -731,9 +732,53 @@ function providerUserPrompt(input: AssistantModelInput): string {
 
 function parseProviderAssistantTurn(provider: string, text: string): AssistantModelTurn {
   try {
-    return parseAssistantModelTurn(JSON.parse(text) as unknown);
+    return parseAssistantModelTurn(normalizeProviderAssistantTurn(JSON.parse(text) as unknown));
   } catch (error) {
     throw new Error(`${provider} assistant response did not include a valid assistant turn: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function normalizeProviderAssistantTurn(value: unknown): unknown {
+  if (!isRecord(value) || typeof value.kind !== 'string') {
+    return value;
+  }
+  switch (value.kind) {
+    case 'final':
+      return { kind: 'final', text: value.text };
+    case 'clarify':
+      return { kind: 'clarify', question: value.question };
+    case 'refusal':
+      return { kind: 'refusal', reason: value.reason };
+    case 'tool_calls':
+      return {
+        kind: 'tool_calls',
+        calls: Array.isArray(value.calls) ? value.calls.map(normalizeProviderToolCall) : value.calls
+      };
+    default:
+      return value;
+  }
+}
+
+function normalizeProviderToolCall(value: unknown): unknown {
+  if (!isRecord(value)) {
+    return value;
+  }
+  const input = value.input !== undefined ? value.input : parseToolInputJson(value.inputJson);
+  return {
+    id: value.id,
+    name: value.name,
+    input: input ?? {}
+  };
+}
+
+function parseToolInputJson(value: unknown): unknown {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
   }
 }
 
