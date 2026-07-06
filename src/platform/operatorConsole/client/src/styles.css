@@ -159,6 +159,26 @@ select {
   white-space: nowrap;
 }
 
+.whatsapp-link-panel,
+.whatsapp-link-panel .ant-space-item,
+.whatsapp-link-panel .ant-card,
+.whatsapp-link-panel .ant-card-body,
+.whatsapp-link-panel .ant-descriptions,
+.whatsapp-link-panel .ant-descriptions-view {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.whatsapp-link-panel .ant-card {
+  overflow: hidden;
+}
+
+.whatsapp-link-panel .log-block {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
 .page-grid.three-column {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -188,6 +208,14 @@ select {
 
 .entity-workspace {
   align-content: start;
+}
+
+.entity-workspace .ant-tabs,
+.entity-workspace .ant-tabs-content-holder,
+.entity-workspace .ant-tabs-content,
+.entity-workspace .ant-tabs-tabpane {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .entity-workspace-header {
@@ -545,6 +573,10 @@ select {
 }
 
 .log-block {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
   max-height: min(56vh, 680px);
   overflow: auto;

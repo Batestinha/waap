@@ -679,7 +679,7 @@ function SessionLinkingPanel(props: {
         const canStart = !linked && !data.session?.active;
         const canCancel = !linked && data.session?.active;
         return (
-          <Space direction="vertical" size="large" className="full-width">
+          <Space direction="vertical" size="large" className="full-width whatsapp-link-panel">
             <Descriptions bordered size="small" column={1}>
               <Descriptions.Item label="Account">{data.session.displayName ?? data.session.whatsAppSessionId}</Descriptions.Item>
               <Descriptions.Item label="WhatsApp WID">{linked ? data.session.wid : 'Not linked'}</Descriptions.Item>
