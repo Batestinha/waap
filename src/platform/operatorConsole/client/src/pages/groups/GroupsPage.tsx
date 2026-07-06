@@ -260,6 +260,7 @@ export function GroupsPage(props: RoutedPageProps): ReactElement {
                       selected={effectiveSelected}
                       runtimeBindingId={runtimeBindingId}
                       scopes={scopeChoices}
+                      nativeCatalogControls={nativeCatalog.data?.controls}
                       modal={modal}
                       onChanged={tree.reload}
                     />
@@ -616,6 +617,7 @@ function NativeControlsPanel(props: {
   runtimeBindingId?: string | undefined;
   live?: LiveDetail | null | undefined;
   nativeControls?: NativeControlsState | undefined;
+  catalogControls?: NativeControlDescriptor[] | undefined;
   sections?: string[] | undefined;
   excludeSections?: string[] | undefined;
   defaults?: Record<string, unknown> | undefined;
@@ -624,7 +626,7 @@ function NativeControlsPanel(props: {
 }): ReactElement {
   const included = new Set(props.sections ?? []);
   const excluded = new Set(props.excludeSections ?? []);
-  const controls = (props.nativeControls?.controls ?? [])
+  const controls = nativeControlStatesWithCatalogDescriptors(props.nativeControls?.controls ?? [], props.catalogControls)
     .filter((control) => (!included.size || included.has(control.descriptor.section)) && !excluded.has(control.descriptor.section))
     .sort((left, right) => left.descriptor.section.localeCompare(right.descriptor.section) || left.descriptor.order - right.descriptor.order);
   if (!props.nativeControls) {
@@ -665,6 +667,17 @@ function NativeControlsPanel(props: {
       }))}
     />
   );
+}
+
+function nativeControlStatesWithCatalogDescriptors(states: NativeControlState[], catalogControls: NativeControlDescriptor[] | undefined): NativeControlState[] {
+  if (!catalogControls?.length) {
+    return states;
+  }
+  const catalogById = new Map(catalogControls.map((descriptor) => [descriptor.id, descriptor]));
+  return states.map((state) => {
+    const catalogDescriptor = catalogById.get(state.descriptor.id);
+    return catalogDescriptor ? { ...state, descriptor: { ...state.descriptor, ...catalogDescriptor } } : state;
+  });
 }
 
 function NativeControlField(props: {
@@ -934,6 +947,7 @@ function GroupDetailWorkspace(props: {
   selected: { group: GroupSummary; kind: GroupKind } | null;
   runtimeBindingId?: string | undefined;
   scopes: ScopeOption[];
+  nativeCatalogControls?: NativeControlDescriptor[] | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
   onChanged: () => void;
 }): ReactElement {
@@ -1001,17 +1015,17 @@ function GroupDetailWorkspace(props: {
             {
               key: 'members',
               label: 'Members',
-              children: <MembersTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} loading={loading} modal={props.modal} run={run} />
+              children: <MembersTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} loading={loading} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
             },
             {
               key: 'settings',
               label: 'WhatsApp Settings',
-              children: <SettingsTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} modal={props.modal} run={run} />
+              children: <SettingsTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
             },
             {
               key: 'community',
               label: 'Community Links',
-              children: <CommunityLinksTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} modal={props.modal} run={run} />
+              children: <CommunityLinksTab group={group} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
             },
             {
               key: 'scopes',
@@ -1021,7 +1035,7 @@ function GroupDetailWorkspace(props: {
             {
               key: 'danger',
               label: 'Danger Zone',
-              children: <DangerTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} live={live} modal={props.modal} run={run} />
+              children: <DangerTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} live={live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={run} />
             }
           ]}
         />
@@ -1215,6 +1229,7 @@ function MembersTab(props: {
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
   loading: boolean;
+  nativeCatalogControls?: NativeControlDescriptor[] | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
@@ -1226,6 +1241,7 @@ function MembersTab(props: {
         runtimeBindingId={props.runtimeBindingId}
         live={props.live}
         nativeControls={props.live?.nativeControls}
+        catalogControls={props.nativeCatalogControls}
         sections={['Group Members', 'Group Admins', 'Community Members', 'Community Admins']}
         modal={props.modal}
         run={props.run}
@@ -1256,6 +1272,7 @@ function SettingsTab(props: {
   group: GroupSummary;
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
+  nativeCatalogControls?: NativeControlDescriptor[] | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
@@ -1267,6 +1284,7 @@ function SettingsTab(props: {
         runtimeBindingId={props.runtimeBindingId}
         live={props.live}
         nativeControls={props.live?.nativeControls}
+        catalogControls={props.nativeCatalogControls}
         excludeSections={['Group Members', 'Group Admins', 'Community Members', 'Community Admins', 'Community Structure', 'Danger Zone']}
         modal={props.modal}
         run={props.run}
@@ -1282,6 +1300,7 @@ function CommunityLinksTab(props: {
   group: GroupSummary;
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
+  nativeCatalogControls?: NativeControlDescriptor[] | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
@@ -1298,6 +1317,7 @@ function CommunityLinksTab(props: {
         runtimeBindingId={props.runtimeBindingId}
         live={props.live}
         nativeControls={props.live?.nativeControls}
+        catalogControls={props.nativeCatalogControls}
         sections={['Community Structure', 'Community Admission', 'General Chat']}
         defaults={{
           'community.groups.unlink': { parentCommunityChatId: parent ?? '' }
@@ -1377,6 +1397,7 @@ function DangerTab(props: {
   kind: GroupKind;
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
+  nativeCatalogControls?: NativeControlDescriptor[] | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
@@ -1403,6 +1424,7 @@ function DangerTab(props: {
         runtimeBindingId={props.runtimeBindingId}
         live={props.live}
         nativeControls={props.live?.nativeControls}
+        catalogControls={props.nativeCatalogControls}
         sections={['Danger Zone']}
         modal={props.modal}
         run={props.run}

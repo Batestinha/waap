@@ -1610,6 +1610,9 @@ describe('operator console', () => {
     expect(app).toContain('Loading member options...');
     expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(descriptor, props.live, draft)}');
     expect(app).toContain('stringOptionsByPath={nativeControlStringOptions(selectedControl, bulkMemberLiveDetails, draft)}');
+    expect(app).toContain('nativeControlStatesWithCatalogDescriptors(props.nativeControls?.controls ?? [], props.catalogControls)');
+    expect(app).toContain('nativeCatalogControls={nativeCatalog.data?.controls}');
+    expect(app).toContain('catalogControls={props.nativeCatalogControls}');
     expect(app).toContain('function widOptionsForNativeControl');
     expect(app).toContain('memberOptionPathsForNativeControl(control)');
     expect(app).toContain('optionsByPath[path] = options');
