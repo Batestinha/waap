@@ -42,6 +42,7 @@ export interface FlowPromptPromptInput {
   question: string;
   options: FlowPromptOptionInput[];
   recipientWids: string[];
+  mentionedWids?: string[] | undefined;
   eligibleVoterWids?: string[] | undefined;
   selectionRule?: PollSelectionRule | undefined;
   minSelections?: number | undefined;
@@ -90,6 +91,7 @@ interface NormalizedFlowPromptPromptInput {
   question: string;
   options: FlowPromptOption[];
   recipientWids: string[];
+  mentionedWids: string[];
   eligibleVoterWids: string[];
   selectionRule: PollSelectionRule;
   minSelections: number;
@@ -138,7 +140,9 @@ export class FlowPromptManager {
     for (const recipientWid of normalized.recipientWids) {
       const useTextEntries = entriesRequireText;
       if (promptRequiresText || useTextEntries) {
-        const sent = await transport.sendText(recipientWid, normalized.question);
+        const sent = await transport.sendText(recipientWid, normalized.question, {
+          ...(normalized.mentionedWids.length ? { mentionedWids: normalized.mentionedWids } : {})
+        });
         if (sent.messageId) {
           messageIds.push(sent.messageId);
           await this.db.flowPromptMessage.create({
@@ -625,6 +629,7 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     question,
     options,
     recipientWids,
+    mentionedWids: unique(input.mentionedWids ?? []),
     eligibleVoterWids: unique(input.eligibleVoterWids ?? recipientWids),
     selectionRule,
     minSelections,

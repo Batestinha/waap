@@ -1,0 +1,263 @@
+import { describe, expect, it, vi } from 'vitest';
+import { PollSelectionRule } from '@prisma/client';
+import type { FlowDefinition } from '../../../../src/adminBot/flows/flowTypes';
+import type { FlowPromptLockHandler, FlowSessionSnapshot } from '../../../../src/adminBot/flows/flowEngine';
+import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
+import { parseCommand } from '../../../../src/adminBot/router/commandParser';
+import { I18nService } from '../../../../src/platform/i18n';
+import { MockTransportAdapter, type GroupMetadataSnapshot, type NormalizedMessage } from '../../../../src/platform/transport/transportTypes';
+import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
+import { communitySubgroupsPlugin } from '../../../../src/plugins/official/community-subgroups';
+import { PIN_DURATION_OPTIONS, parseParticipantWids } from '../../../../src/plugins/official/community-subgroups/flow';
+
+describe('official.community-subgroups', () => {
+  it('parses mentioned members, WIDs, and phone-like tokens', () => {
+    expect(parseParticipantWids('@15551234567 alice@c.us +351 912 345 678', ['mentioned@c.us'])).toEqual([
+      'mentioned@c.us',
+      '15551234567@c.us',
+      'alice@c.us',
+      '351912345678@c.us'
+    ]);
+  });
+
+  it('emits title and description plugin actions only for community child groups', async () => {
+    const harness = createHarness();
+
+    await expect(harness.run('/title Launch Crew')).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'group.setSubject',
+        groupWid: 'group@g.us',
+        subject: 'Launch Crew'
+      }]
+    });
+    await expect(harness.run('/description Launch coordination')).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'group.setDescription',
+        groupWid: 'group@g.us',
+        description: 'Launch coordination'
+      }]
+    });
+
+    const nonChild = createHarness({ metadata: { chatId: 'group@g.us', metadataKeys: [], source: 'chat.groupMetadata' } });
+    const result = await nonChild.run('/title Parent Name');
+    expect(result.pluginActions).toBeUndefined();
+  });
+
+  it('requires quoted replies for unpin and emits message unpin actions', async () => {
+    const harness = createHarness();
+
+    const missingQuote = await harness.run('/unpin');
+    expect(missingQuote.pluginActions).toBeUndefined();
+    await expect(harness.run('/unpin', { quotedMsgId: 'quoted-message-1' })).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'message.unpin',
+        messageId: 'quoted-message-1'
+      }]
+    });
+  });
+
+  it('starts quoted pin as a text-only duration flow and applies the selected duration', async () => {
+    const harness = createHarness();
+    const started = await harness.run('/pin', { quotedMsgId: 'message-to-pin' });
+    expect(started.pluginActions).toBeUndefined();
+    expect(harness.flowEngine.startFlow).toHaveBeenCalledTimes(1);
+    const definition = startedDefinition(harness.flowEngine);
+    const durationStep = definition.steps.duration;
+    if (!durationStep) {
+      throw new Error('Expected duration flow step.');
+    }
+    expect(durationStep.presentation).toBe('text');
+    expect(durationStep.mentionedWidsForState?.({ currentStepId: 'duration', history: [], data: {} })).toEqual(['user@c.us']);
+    expect(durationStep.options?.map((option) => option.value)).toEqual(PIN_DURATION_OPTIONS.map((option) => option.seconds));
+
+    harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+      id: 'flow-1',
+      flowType: definition.flowType,
+      status: 'ACTIVE',
+      chatId: 'group@g.us',
+      identityId: 'user@c.us',
+      scopeId: 'scope-1',
+      state: {
+        currentStepId: 'duration',
+        history: ['duration'],
+        data: { duration: [604800] }
+      },
+      expiresAt: new Date('2026-07-07T12:00:00.000Z')
+    });
+    const handler = registeredPromptHandler(harness.flowEngine);
+    const transport = new MockTransportAdapter();
+
+    await expect(handler({
+      flowPromptId: 'prompt-1',
+      purpose: 'flow.test.duration',
+      flowSessionId: 'flow-1',
+      stepId: 'duration',
+      voterWid: 'user@c.us',
+      selectedOptions: [],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport)).resolves.toBe(true);
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'pinMessage', payload: { messageId: 'message-to-pin', durationSeconds: 604800 } },
+      { kind: 'text', chatId: 'group@g.us', payload: { options: { quotedMessageId: 'message-to-pin' } } }
+    ]);
+  });
+
+  it('creates managed subgroups from confirmed flow answers', async () => {
+    const createManagedCommunitySubgroup = vi.fn(async () => ({
+      created: { chatId: 'child@g.us', title: 'Launch Crew', participants: {} },
+      participantCount: 2
+    }));
+    const harness = createHarness({
+      config: { autoSendInviteV4: false, maxParticipants: 5 },
+      createManagedCommunitySubgroup
+    });
+
+    await harness.run('/subgroup create');
+    const definition = startedDefinition(harness.flowEngine);
+    harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+      id: 'flow-1',
+      flowType: definition.flowType,
+      status: 'ACTIVE',
+      chatId: 'group@g.us',
+      identityId: 'user@c.us',
+      scopeId: 'scope-1',
+      state: {
+        currentStepId: 'confirm',
+        history: ['title', 'description', 'members', 'confirm'],
+        data: {
+          title: 'Launch Crew',
+          description: 'Launch coordination',
+          members: ['friend@c.us'],
+          confirm: ['yes']
+        }
+      },
+      expiresAt: new Date('2026-07-07T12:00:00.000Z')
+    });
+    const handler = registeredPromptHandler(harness.flowEngine);
+
+    await expect(handler({
+      flowPromptId: 'prompt-1',
+      purpose: 'flow.test.confirm',
+      flowSessionId: 'flow-1',
+      stepId: 'confirm',
+      voterWid: 'user@c.us',
+      selectedOptions: [],
+      selectionRule: PollSelectionRule.SINGLE
+    }, new MockTransportAdapter())).resolves.toBe(true);
+
+    expect(createManagedCommunitySubgroup).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      actorWid: 'user@c.us',
+      title: 'Launch Crew',
+      description: 'Launch coordination',
+      participantWids: ['user@c.us', 'friend@c.us'],
+      parentCommunityWid: 'community@g.us',
+      autoSendInviteV4: false
+    });
+  });
+});
+
+function createHarness(input: {
+  config?: Record<string, unknown> | undefined;
+  metadata?: GroupMetadataSnapshot | undefined;
+  createManagedCommunitySubgroup?: ReturnType<typeof vi.fn> | undefined;
+} = {}) {
+  const guard = {
+    authorize: vi.fn().mockResolvedValue({
+      allowed: true,
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE'
+    })
+  };
+  const router = new CommandRouter(guard as never, undefined, false, new I18nService());
+  const dataStore = new MemoryPluginDataStore();
+  const currentMetadata = () => input.metadata ?? defaultChildMetadata();
+  const flowEngine = {
+    startFlow: vi.fn(async (_input: { definition: FlowDefinition }) => 'flow-1'),
+    registerPromptHandler: vi.fn((_purpose: string, _handler: FlowPromptLockHandler) => undefined),
+    getSessionSnapshot: vi.fn(async (): Promise<FlowSessionSnapshot | undefined> => undefined)
+  };
+  communitySubgroupsPlugin.registerCommands?.({
+    router,
+    permissions: {} as never,
+    config: {} as never,
+    flowEngine: flowEngine as never,
+    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    i18n: new I18nService(),
+    pluginId: communitySubgroupsPlugin.manifest.pluginId,
+    manifest: communitySubgroupsPlugin.manifest,
+    dataStore,
+    ephemeralStore: {} as never,
+    configFor: vi.fn(async () => input.config ?? {}),
+    enabledFor: vi.fn(async () => true),
+    setConfig: vi.fn(),
+    enqueuePluginJob: vi.fn(),
+    communityGroupWidForScope: vi.fn(async () => 'community@g.us'),
+    communityParentGroupWidForGroup: vi.fn(async () => {
+      const metadata = currentMetadata();
+      return metadata.linkedParent && metadata.linkedParent !== metadata.chatId
+        ? metadata.linkedParent
+        : undefined;
+    }),
+    isCommunityChildGroup: vi.fn(async () => {
+      const metadata = currentMetadata();
+      return Boolean(metadata.linkedParent && metadata.linkedParent !== metadata.chatId && metadata.isCommunity !== true);
+    }),
+    createManagedCommunitySubgroup: input.createManagedCommunitySubgroup ?? vi.fn()
+  });
+  return {
+    router,
+    dataStore,
+    flowEngine,
+    async run(body: string, messageOverrides: Partial<NormalizedMessage> = {}) {
+      const message = normalizedMessage({
+        body,
+        chatId: 'group@g.us',
+        senderWid: 'user@c.us',
+        authorWid: 'user@c.us',
+        context: 'group',
+        ...messageOverrides
+      });
+      const command = parseCommand(body, message.mentionedWids);
+      if (!command) {
+        throw new Error(`Not a command: ${body}`);
+      }
+      return router.route({
+        message,
+        command,
+        transport: new MockTransportAdapter('bot@mock', [], [], {}, {}, {
+          'group@g.us': currentMetadata()
+        }),
+        actor: { wid: 'user@c.us', aliases: ['user@c.us'], fromMe: false }
+      });
+    }
+  };
+}
+
+function defaultChildMetadata(): GroupMetadataSnapshot {
+  return {
+    chatId: 'group@g.us',
+    linkedParent: 'community@g.us',
+    metadataKeys: ['linkedParent'],
+    source: 'chat.groupMetadata'
+  };
+}
+
+function startedDefinition(flowEngine: ReturnType<typeof createHarness>['flowEngine']): FlowDefinition {
+  const definition = flowEngine.startFlow.mock.calls[0]?.[0].definition;
+  if (!definition) {
+    throw new Error('Expected a flow definition to be started.');
+  }
+  return definition;
+}
+
+function registeredPromptHandler(flowEngine: ReturnType<typeof createHarness>['flowEngine']): FlowPromptLockHandler {
+  const handler = flowEngine.registerPromptHandler.mock.calls[0]?.[1];
+  if (!handler) {
+    throw new Error('Expected a prompt handler to be registered.');
+  }
+  return handler;
+}

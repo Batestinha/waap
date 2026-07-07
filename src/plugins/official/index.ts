@@ -2,6 +2,8 @@ import type { BotPlugin } from '../../platform/pluginRuntime/types';
 import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
 import { climbingGuideControls } from './climbing-guide/controls';
 import { climbingGuidePlugin } from './climbing-guide';
+import { communitySubgroupsControls } from './community-subgroups/controls';
+import { communitySubgroupsPlugin } from './community-subgroups';
 import { doasControls } from './doas/controls';
 import { doasPlugin } from './doas';
 import { eventsControls } from './events/controls';
@@ -23,6 +25,7 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = [
   moderationBasicPlugin,
   onboardingRulesPlugin,
   schedulerAnnouncementsPlugin,
+  communitySubgroupsPlugin,
   doasPlugin,
   eventsPlugin,
   piwigoGalleryPlugin,
@@ -44,6 +47,7 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
   ...moderationBasicControls,
   ...onboardingRulesControls,
   ...schedulerAnnouncementsControls,
+  ...communitySubgroupsControls,
   ...doasControls,
   ...eventsControls,
   ...piwigoGalleryControls,
@@ -72,6 +76,8 @@ export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] =
 export {
   climbingGuideControls,
   climbingGuidePlugin,
+  communitySubgroupsControls,
+  communitySubgroupsPlugin,
   doasControls,
   doasPlugin,
   eventsControls,

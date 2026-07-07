@@ -790,7 +790,10 @@ async function main(): Promise<void> {
       },
       communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
       communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+      communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
+      isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
+      createManagedCommunitySubgroup: pluginCommunityOperations.createManagedCommunitySubgroup,
       doasPublishPoll,
       actorInScope,
       explainPermission: (input: {

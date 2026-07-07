@@ -21,7 +21,21 @@ export interface PluginCommunityOperationsDeps {
 export interface PluginCommunityOperations {
   communityGroupWidForScope(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope(scopeId: string): Promise<string | undefined>;
+  communityParentGroupWidForGroup(groupWid: string): Promise<string | undefined>;
+  isCommunityChildGroup(groupWid: string): Promise<boolean>;
   ensureChatArchivePolicyForScope(scopeId: string): Promise<ChatArchivePolicy>;
+  createManagedCommunitySubgroup(input: {
+    scopeId: string;
+    actorWid: string;
+    title: string;
+    description?: string | undefined;
+    participantWids: string[];
+    parentCommunityWid: string;
+    autoSendInviteV4?: boolean | undefined;
+  }): Promise<{
+    created: CreatedGroup;
+    participantCount?: number | undefined;
+  }>;
   createGroup(input: {
     title: string;
     participantWids: string[];
@@ -124,6 +138,18 @@ export function createPluginCommunityOperations(
       return announcementGroup?.chatId ?? communityGroupWid;
     },
 
+    async communityParentGroupWidForGroup(groupWid) {
+      const metadata = await deps.transport.getGroupMetadataSnapshot(groupWid).catch(() => undefined);
+      return metadata?.linkedParent && metadata.linkedParent !== groupWid
+        ? metadata.linkedParent
+        : undefined;
+    },
+
+    async isCommunityChildGroup(groupWid) {
+      const metadata = await deps.transport.getGroupMetadataSnapshot(groupWid).catch(() => undefined);
+      return Boolean(metadata?.linkedParent && metadata.linkedParent !== groupWid && metadata.isCommunity !== true);
+    },
+
     ensureChatArchivePolicyForScope(scopeId) {
       return ensureChatArchivePolicyForScope(scopeId);
     },
@@ -134,6 +160,48 @@ export function createPluginCommunityOperations(
         ...(input.autoSendInviteV4 !== undefined ? { autoSendInviteV4: input.autoSendInviteV4 } : {}),
         isRestrict: true
       });
+    },
+
+    async createManagedCommunitySubgroup(input) {
+      const title = input.title.trim();
+      if (!title) {
+        throw new Error('Subgroup title is required.');
+      }
+      const parentCapabilities = await deps.transport.getGroupCapabilities(input.parentCommunityWid);
+      if (!parentCapabilities.botIsAdmin) {
+        throw new Error('Bot must be a community admin before creating subgroups.');
+      }
+
+      await deps.transport.setCommunityGroupAddEveryoneAllowed(input.parentCommunityWid, false);
+      await deps.transport.setGroupAddMembersAdminsOnly(input.parentCommunityWid, false);
+
+      const created = await deps.transport.createGroup(title, uniqueStrings(input.participantWids), {
+        parentGroupId: input.parentCommunityWid,
+        messageTimer: 0,
+        autoSendInviteV4: input.autoSendInviteV4 ?? true,
+        memberAddMode: false,
+        membershipApprovalMode: false,
+        isRestrict: true,
+        isAnnounce: false
+      });
+
+      const description = input.description?.trim();
+      if (description) {
+        await deps.transport.setGroupDescription(created.chatId, description);
+      }
+      await deps.transport.setGroupDisappearingMessages(created.chatId, 0);
+      await deps.transport.setGroupInfoAdminsOnly(created.chatId, true);
+      await deps.transport.setGroupMessagesAdminsOnly(created.chatId, false);
+      await deps.transport.setGroupAddMembersAdminsOnly(created.chatId, false);
+      await deps.transport.setGroupMembershipApprovalMode(created.chatId, false);
+
+      await deps.groups.syncGroupCommunityMetadata(created.chatId, deps.transport, created.title);
+      await deps.groups.attach(input.scopeId, created.chatId, created.title);
+      const participantCount = await deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined);
+      return {
+        created,
+        ...(participantCount !== undefined ? { participantCount } : {})
+      };
     },
 
     async registerManagedGroup(input) {

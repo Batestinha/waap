@@ -381,6 +381,7 @@ export class FlowEngine {
     state: FlowState
   ): Promise<void> {
     const prompt = step.promptForState?.(state) ?? step.prompt;
+    const mentionedWids = step.mentionedWidsForState?.(state) ?? [];
     if (step.kind === 'choice') {
       await this.promptChoice({
         purpose: flowStepPromptPurpose(definition.flowType, step.id),
@@ -394,6 +395,7 @@ export class FlowEngine {
           label: option.label
         })),
         recipientWids: [session.chatId],
+        ...(mentionedWids.length ? { mentionedWids } : {}),
         eligibleVoterWids: [session.identityId],
         selectionRule: (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
         minSelections: step.minSelections,
@@ -404,7 +406,9 @@ export class FlowEngine {
       return;
     }
 
-    await this.transport.sendText(session.chatId, renderStepPrompt({ ...step, prompt }));
+    await this.transport.sendText(session.chatId, renderStepPrompt({ ...step, prompt }), {
+      ...(mentionedWids.length ? { mentionedWids } : {})
+    });
   }
 }
 

@@ -87,8 +87,22 @@ export interface PluginRuntimeContext {
   pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
   communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
+  isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   doasPublishPoll?(input: DoasPollPublishInput): Promise<OutboundSendResult>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
+  createManagedCommunitySubgroup?(input: {
+    scopeId: string;
+    actorWid: string;
+    title: string;
+    description?: string | undefined;
+    participantWids: string[];
+    parentCommunityWid: string;
+    autoSendInviteV4?: boolean | undefined;
+  }): Promise<{
+    created: CreatedGroup;
+    participantCount?: number | undefined;
+  }>;
   createGroup?(input: {
     title: string;
     participantWids: string[];
