@@ -28,11 +28,8 @@ const officialPluginIds = [
 const bundledOfficialPluginIds = [
   'official.moderation-basic',
   'official.onboarding-rules',
-  'official.archive-history-on-join',
   'official.scheduler-announcements',
-  'official.community-subgroups',
   'official.doas',
-  'official.events',
   'official.insights',
   'official.nl-assistant'
 ];
@@ -53,8 +50,9 @@ describe('official plugin registry', () => {
     for (const pluginId of bundledOfficialPluginIds) {
       expect(getPluginManifest(pluginId)?.pluginId).toBe(pluginId);
     }
-    expect(getPluginManifest('official.piwigo-gallery')).toBeUndefined();
-    expect(getPluginManifest('official.climbing-guide')).toBeUndefined();
+    for (const pluginId of officialPluginIds.filter((pluginId) => !bundledOfficialPluginIds.includes(pluginId))) {
+      expect(getPluginManifest(pluginId)).toBeUndefined();
+    }
   });
 
   it('declares only known dangerous action types', () => {

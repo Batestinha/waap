@@ -1,6 +1,6 @@
 # Official Plugins
 
-The first-party plugin source lives under `src/plugins/official`. Core official plugins are exported through `BUNDLED_PLUGINS` by `src/platform/pluginRuntime/registry.ts`; they are installed as bundled definitions but are not enabled for scopes by default. Niche official plugins are packaged under `src/plugins/official-catalog` and offered by the official registry at `PLUGIN_OFFICIAL_REGISTRY_URL`; they are not installed until an operator installs them from Plugin Catalog. `DEFAULT_PLUGINS` remains empty.
+The first-party plugin source lives under `src/plugins/official`. Bundled official plugins are exported through `BUNDLED_PLUGINS` by `src/platform/pluginRuntime/registry.ts`; they are installed as bundled definitions but are not enabled for scopes by default. Catalog-distributed official plugins are packaged under `src/plugins/official-catalog` and offered by the official registry at `PLUGIN_OFFICIAL_REGISTRY_URL`; they are not installed until an operator installs them from Plugin Catalog. `DEFAULT_PLUGINS` remains empty.
 
 Install catalog plugins first, then enable and configure plugins with the existing plugin lifecycle commands, for example `/plugin enable official.moderation-basic` and `/plugin config official.moderation-basic enabled=true dryRun=true`, using the current scoped plugin administration flow. Plugin-specific commands such as `/mod status`, `/pub status`, and `/stats today` require the plugin to be installed and enabled for the resolved scope.
 
@@ -70,6 +70,8 @@ Notes: captcha is deterministic and local. Pending captcha state uses the epheme
 
 ## `official.archive-history-on-join`
 
+Distribution: official catalog, not bundled.
+
 Purpose: send the current group's existing archived history HTML export to new members in a private WhatsApp document.
 
 Events: `participant.change`
@@ -117,7 +119,33 @@ Commands:
 
 Notes: ISO 8601 is preferred for one-off times. Local date-time values use the server timezone.
 
+## `official.community-subgroups`
+
+Distribution: official catalog, not bundled.
+
+Purpose: member-facing community subgroup creation and subgroup profile controls.
+
+Events: none
+
+Dangerous actions: `group.setSubject`, `group.setDescription`, `message.pin`, `message.unpin`
+
+Jobs: none
+
+Safety defaults: `enabled=true`, invite fallback enabled, maximum 128 requested members per subgroup creation flow.
+
+Commands:
+
+- `/subgroup create`
+- `/title`
+- `/description`
+- `/pin`
+- `/unpin`
+
+Notes: subgroup creation and profile changes still require the bot to have the relevant WhatsApp community or child-group admin capability.
+
 ## `official.events`
+
+Distribution: official catalog, not bundled.
 
 Purpose: guided event creation with scoped polls, event subgroup lifecycle, and calendar export.
 

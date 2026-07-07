@@ -38,6 +38,9 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = [
 ];
 
 export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
+  archiveHistoryOnJoinPlugin,
+  communitySubgroupsPlugin,
+  eventsPlugin,
   piwigoGalleryPlugin,
   climbingGuidePlugin
 ];
@@ -61,6 +64,9 @@ export const OFFICIAL_PLUGIN_CONTROLS = [
 ];
 
 export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
+  ...archiveHistoryOnJoinControls,
+  ...communitySubgroupsControls,
+  ...eventsControls,
   ...piwigoGalleryControls,
   ...climbingGuideControls
 ];

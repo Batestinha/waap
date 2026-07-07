@@ -1,8 +1,361 @@
 {
   "schemaVersion": 1,
   "registryName": "WBPG Official Plugin Registry",
-  "generatedAt": "2026-06-22T00:00:00.000Z",
+  "generatedAt": "2026-07-07T00:00:00.000Z",
   "plugins": [
+    {
+      "pluginId": "official.archive-history-on-join",
+      "name": "Archive History On Join",
+      "description": "Send existing archived group history to new members as a private HTML document.",
+      "trust": "official",
+      "category": "community",
+      "tags": ["archive", "history", "onboarding"],
+      "dataStored": [
+        "Ephemeral duplicate-delivery markers for scope, group, and user archive sends."
+      ],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "coreApiRange": ">=0.2.0",
+          "source": {
+            "kind": "directory",
+            "uri": "file:///app/src/plugins/official-catalog/archive-history-on-join"
+          },
+          "commands": [],
+          "eventSubscriptions": ["participant.change"],
+          "requiredPermissions": ["plugin.configure"],
+          "requiredBotCapabilities": [],
+          "dangerousActions": [],
+          "backgroundJobs": [],
+          "dependencies": [],
+          "operatorConsole": {
+            "configPaths": [
+              "enabled",
+              "sendOnJoin",
+              "sendOnAdd",
+              "sendOnApproval",
+              "introText",
+              "maxDocumentBytes",
+              "dedupeTtlSeconds"
+            ],
+            "controls": [
+              {
+                "id": "plugin.official.archive-history-on-join.enabled",
+                "path": "enabled",
+                "label": "Enabled",
+                "description": "Send existing archived group history to new members.",
+                "section": "Archive History On Join",
+                "order": 10,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.archive-history-on-join.sendOnJoin",
+                "path": "sendOnJoin",
+                "label": "Direct joins",
+                "description": "Send history when WhatsApp reports a direct join.",
+                "section": "Archive History On Join",
+                "order": 20,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.archive-history-on-join.sendOnAdd",
+                "path": "sendOnAdd",
+                "label": "Admin-added members",
+                "description": "Send history when a member is added by an admin.",
+                "section": "Archive History On Join",
+                "order": 30,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.archive-history-on-join.sendOnApproval",
+                "path": "sendOnApproval",
+                "label": "Approved requests",
+                "description": "Send history after an admin approves a membership request.",
+                "section": "Archive History On Join",
+                "order": 40,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.archive-history-on-join.introText",
+                "path": "introText",
+                "label": "Intro text",
+                "description": "Private message sent before the archive document. Leave blank to send only the document.",
+                "section": "Archive History On Join",
+                "order": 50,
+                "schema": { "type": "string" },
+                "ui": { "widget": "text" }
+              },
+              {
+                "id": "plugin.official.archive-history-on-join.maxDocumentBytes",
+                "path": "maxDocumentBytes",
+                "label": "Max document size",
+                "description": "Skip sending when the generated HTML document is larger than this limit.",
+                "section": "Archive History On Join",
+                "order": 60,
+                "schema": { "type": "number", "unit": "bytes", "min": 1024, "max": 52428800 },
+                "ui": { "widget": "number" }
+              },
+              {
+                "id": "plugin.official.archive-history-on-join.dedupeTtlSeconds",
+                "path": "dedupeTtlSeconds",
+                "label": "Dedupe TTL",
+                "description": "Seconds to suppress duplicate delivery for the same scope, group, and user.",
+                "section": "Archive History On Join",
+                "order": 70,
+                "schema": { "type": "number", "unit": "seconds", "min": 1, "max": 2592000 },
+                "ui": { "widget": "duration" }
+              }
+            ],
+            "internalConfigPaths": []
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.community-subgroups",
+      "name": "Community Subgroups",
+      "description": "Member-facing community subgroup creation and subgroup profile controls.",
+      "trust": "official",
+      "category": "community",
+      "tags": ["community", "subgroups", "moderation"],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "coreApiRange": ">=0.2.0",
+          "source": {
+            "kind": "directory",
+            "uri": "file:///app/src/plugins/official-catalog/community-subgroups"
+          },
+          "commands": [
+            "/subgroup create",
+            "/title",
+            "/description",
+            "/pin",
+            "/unpin"
+          ],
+          "eventSubscriptions": [],
+          "requiredPermissions": [],
+          "requiredBotCapabilities": [],
+          "dangerousActions": [
+            "group.setSubject",
+            "group.setDescription",
+            "message.pin",
+            "message.unpin"
+          ],
+          "backgroundJobs": [],
+          "dependencies": [],
+          "operatorConsole": {
+            "configPaths": [
+              "enabled",
+              "autoSendInviteV4",
+              "maxParticipants"
+            ],
+            "controls": [
+              {
+                "id": "plugin.official.community-subgroups.enabled",
+                "path": "enabled",
+                "label": "Enabled",
+                "description": "Allow members to create and manage community subgroups through the bot.",
+                "section": "Community subgroups",
+                "order": 10,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.community-subgroups.autoSendInviteV4",
+                "path": "autoSendInviteV4",
+                "label": "Send invite fallback",
+                "description": "Send WhatsApp invite requests when members cannot be added directly.",
+                "section": "Community subgroups",
+                "order": 20,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.community-subgroups.maxParticipants",
+                "path": "maxParticipants",
+                "label": "Maximum members",
+                "description": "Maximum number of requested members in one subgroup creation flow.",
+                "section": "Community subgroups",
+                "order": 30,
+                "schema": { "type": "number", "unit": "items", "min": 1, "max": 256 },
+                "ui": { "widget": "number" }
+              }
+            ],
+            "internalConfigPaths": []
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.events",
+      "name": "Events",
+      "description": "Guided event polls, event subgroup lifecycle, and scoped calendar export for managed communities.",
+      "trust": "official",
+      "category": "community",
+      "tags": ["events", "polls", "calendar", "subgroups"],
+      "dataStored": [
+        "Plugin-owned SQLite event records, poll votes, event subgroup participants, and lifecycle logs."
+      ],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "coreApiRange": ">=0.2.0",
+          "source": {
+            "kind": "directory",
+            "uri": "file:///app/src/plugins/official-catalog/events"
+          },
+          "commands": [
+            "/event",
+            "/event status",
+            "/event cancel"
+          ],
+          "eventSubscriptions": ["poll.vote", "plugin.job"],
+          "requiredPermissions": [
+            "events.configure",
+            "events.manage",
+            "events.create.climbing"
+          ],
+          "requiredBotCapabilities": [],
+          "dangerousActions": [],
+          "backgroundJobs": ["event.close", "event.cleanup"],
+          "dependencies": [
+            { "pluginId": "official.doas", "versionRange": ">=0.1.0" }
+          ],
+          "databases": [
+            {
+              "name": "events",
+              "engine": "sqlite",
+              "scope": "botProfile",
+              "migrations": "migrations/events"
+            }
+          ],
+          "operatorConsole": {
+            "configPaths": [
+              "enabled",
+              "timezone",
+              "announcementGroupWid",
+              "calendar.enabled",
+              "calendar.directory",
+              "calendar.subscriptionToken",
+              "eventProfiles",
+              "cleanup.retryDelaysMinutes",
+              "cleanup.lastFailureMessage",
+              "cleanup.lastFailureAt"
+            ],
+            "controls": [
+              {
+                "id": "plugin.official.events.enabled",
+                "path": "enabled",
+                "label": "Enabled",
+                "description": "Enable guided event creation in this scope.",
+                "section": "Events",
+                "order": 10,
+                "schema": { "type": "boolean" },
+                "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.events.timezone",
+                "path": "timezone",
+                "label": "Timezone",
+                "description": "IANA timezone used when users enter event date and time without an offset.",
+                "section": "Events",
+                "order": 20,
+                "schema": { "type": "string" },
+                "ui": { "widget": "text" }
+              },
+              {
+                "id": "plugin.official.events.announcementGroupWid",
+                "path": "announcementGroupWid",
+                "label": "Announcement group override",
+                "description": "Optional WhatsApp group id that receives event polls instead of the default community announcement group.",
+                "section": "Events",
+                "order": 30,
+                "schema": { "type": "string" },
+                "ui": { "widget": "entity-picker", "label": "Group" }
+              },
+              {
+                "id": "plugin.official.events.calendar.enabled",
+                "path": "calendar.enabled",
+                "label": "Calendar export",
+                "description": "Write a scoped .ics export for closed events.",
+                "section": "Events",
+                "order": 40,
+                "schema": { "type": "boolean" },
+                "ui": {
+                  "widget": "toggle",
+                  "builderId": "official.events.calendar-subscription.v1",
+                  "builderEndpoints": {
+                    "state": "/api/v1/plugins/official.events/calendar/:scopeId",
+                    "rotateToken": "/api/v1/plugins/official.events/calendar/:scopeId/token"
+                  }
+                }
+              },
+              {
+                "id": "plugin.official.events.calendar.directory",
+                "path": "calendar.directory",
+                "label": "Calendar directory",
+                "description": "Relative export directory under the events plugin data directory.",
+                "section": "Events",
+                "order": 50,
+                "schema": { "type": "string", "format": "path" },
+                "ui": { "widget": "path" }
+              },
+              {
+                "id": "plugin.official.events.eventProfiles",
+                "path": "eventProfiles",
+                "label": "Event profiles",
+                "description": "Event profile definitions managed by the event profile builder.",
+                "section": "Events",
+                "order": 60,
+                "schema": { "type": "array", "items": { "type": "object" } },
+                "ui": { "widget": "builder", "builderId": "official.events.event-profiles.v1" }
+              },
+              {
+                "id": "plugin.official.events.cleanup.retryDelaysMinutes",
+                "path": "cleanup.retryDelaysMinutes",
+                "label": "Cleanup retry delays",
+                "description": "Retry delays, in minutes, for subgroup transcript capture or deletion failures.",
+                "section": "Events",
+                "order": 70,
+                "schema": { "type": "array", "items": { "type": "number" } },
+                "ui": { "widget": "number" }
+              },
+              {
+                "id": "plugin.official.events.cleanup.lastFailureMessage",
+                "path": "cleanup.lastFailureMessage",
+                "label": "Cleanup failure",
+                "description": "Most recent subgroup transcript capture or deletion failure.",
+                "section": "Events",
+                "order": 80,
+                "schema": { "type": "string" },
+                "ui": { "widget": "text" }
+              },
+              {
+                "id": "plugin.official.events.cleanup.lastFailureAt",
+                "path": "cleanup.lastFailureAt",
+                "label": "Cleanup failure time",
+                "description": "ISO timestamp for the most recent subgroup cleanup failure.",
+                "section": "Events",
+                "order": 90,
+                "schema": { "type": "string" },
+                "ui": { "widget": "text" }
+              }
+            ],
+            "internalConfigPaths": [
+              {
+                "path": "calendar.subscriptionToken",
+                "reason": "Calendar subscription tokens are generated and rotated through the scoped calendar endpoint."
+              }
+            ]
+          }
+        }
+      ]
+    },
     {
       "pluginId": "official.piwigo-gallery",
       "name": "Piwigo Gallery",

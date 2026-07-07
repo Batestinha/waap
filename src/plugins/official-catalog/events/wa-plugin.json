@@ -1,0 +1,188 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "official.events",
+  "name": "Events",
+  "description": "Guided event polls, event subgroup lifecycle, and scoped calendar export for managed communities.",
+  "kind": "managed_group",
+  "version": "0.1.0",
+  "coreApiRange": ">=0.2.0",
+  "entrypoint": "index.js",
+  "messageNamespace": "official.events",
+  "descriptionKey": "official.events.description",
+  "commands": [
+    "/event",
+    "/event status",
+    "/event cancel"
+  ],
+  "eventSubscriptions": [
+    "poll.vote",
+    "plugin.job"
+  ],
+  "requiredPermissions": [
+    "events.configure",
+    "events.manage",
+    "events.create.climbing"
+  ],
+  "requiredBotCapabilities": [],
+  "dangerousActions": [],
+  "backgroundJobs": [
+    "event.close",
+    "event.cleanup"
+  ],
+  "dependencies": [
+    { "pluginId": "official.doas", "versionRange": ">=0.1.0" }
+  ],
+  "databases": [
+    {
+      "name": "events",
+      "engine": "sqlite",
+      "scope": "botProfile",
+      "migrations": "migrations/events"
+    }
+  ],
+  "dataVersion": "1",
+  "assistant": {
+    "summary": "Guided event creation with scoped polls, attendee subgroups, and calendar export.",
+    "useCases": [
+      "Create event polls from configured profiles.",
+      "Close polls before the event, gather attendees, and create event subgroups.",
+      "Export one calendar file per scope."
+    ],
+    "prerequisites": [
+      "official.doas must be enabled for the target scope.",
+      "The bot must be an admin of the announcement and community groups.",
+      "The caller needs the configured profile-specific events.create.* permission."
+    ],
+    "workflows": [
+      {
+        "intent": "event_create",
+        "description": "Start a guided event creation flow.",
+        "commands": ["/event"]
+      },
+      {
+        "intent": "event_status",
+        "description": "Inspect event plugin status for the current scope.",
+        "commands": ["/event status"]
+      }
+    ]
+  },
+  "operatorConsole": {
+    "configPaths": [
+      "enabled",
+      "timezone",
+      "announcementGroupWid",
+      "calendar.enabled",
+      "calendar.directory",
+      "calendar.subscriptionToken",
+      "eventProfiles",
+      "cleanup.retryDelaysMinutes",
+      "cleanup.lastFailureMessage",
+      "cleanup.lastFailureAt"
+    ],
+    "controls": [
+      {
+        "id": "plugin.official.events.enabled",
+        "path": "enabled",
+        "label": "Enabled",
+        "description": "Enable guided event creation in this scope.",
+        "section": "Events",
+        "order": 10,
+        "schema": { "type": "boolean" },
+        "ui": { "widget": "toggle" }
+      },
+      {
+        "id": "plugin.official.events.timezone",
+        "path": "timezone",
+        "label": "Timezone",
+        "description": "IANA timezone used when users enter event date and time without an offset.",
+        "section": "Events",
+        "order": 20,
+        "schema": { "type": "string" },
+        "ui": { "widget": "text" }
+      },
+      {
+        "id": "plugin.official.events.announcementGroupWid",
+        "path": "announcementGroupWid",
+        "label": "Announcement group override",
+        "description": "Optional WhatsApp group id that receives event polls instead of the default community announcement group.",
+        "section": "Events",
+        "order": 30,
+        "schema": { "type": "string" },
+        "ui": { "widget": "entity-picker", "label": "Group" }
+      },
+      {
+        "id": "plugin.official.events.calendar.enabled",
+        "path": "calendar.enabled",
+        "label": "Calendar export",
+        "description": "Write a scoped .ics export for closed events.",
+        "section": "Events",
+        "order": 40,
+        "schema": { "type": "boolean" },
+        "ui": {
+          "widget": "toggle",
+          "builderId": "official.events.calendar-subscription.v1",
+          "builderEndpoints": {
+            "state": "/api/v1/plugins/official.events/calendar/:scopeId",
+            "rotateToken": "/api/v1/plugins/official.events/calendar/:scopeId/token"
+          }
+        }
+      },
+      {
+        "id": "plugin.official.events.calendar.directory",
+        "path": "calendar.directory",
+        "label": "Calendar directory",
+        "description": "Relative export directory under the events plugin data directory.",
+        "section": "Events",
+        "order": 50,
+        "schema": { "type": "string", "format": "path" },
+        "ui": { "widget": "path" }
+      },
+      {
+        "id": "plugin.official.events.eventProfiles",
+        "path": "eventProfiles",
+        "label": "Event profiles",
+        "description": "Event profile definitions managed by the event profile builder.",
+        "section": "Events",
+        "order": 60,
+        "schema": { "type": "array", "items": { "type": "object" } },
+        "ui": { "widget": "builder", "builderId": "official.events.event-profiles.v1" }
+      },
+      {
+        "id": "plugin.official.events.cleanup.retryDelaysMinutes",
+        "path": "cleanup.retryDelaysMinutes",
+        "label": "Cleanup retry delays",
+        "description": "Retry delays, in minutes, for subgroup transcript capture or deletion failures.",
+        "section": "Events",
+        "order": 70,
+        "schema": { "type": "array", "items": { "type": "number" } },
+        "ui": { "widget": "number" }
+      },
+      {
+        "id": "plugin.official.events.cleanup.lastFailureMessage",
+        "path": "cleanup.lastFailureMessage",
+        "label": "Cleanup failure",
+        "description": "Most recent subgroup transcript capture or deletion failure.",
+        "section": "Events",
+        "order": 80,
+        "schema": { "type": "string" },
+        "ui": { "widget": "text" }
+      },
+      {
+        "id": "plugin.official.events.cleanup.lastFailureAt",
+        "path": "cleanup.lastFailureAt",
+        "label": "Cleanup failure time",
+        "description": "ISO timestamp for the most recent subgroup cleanup failure.",
+        "section": "Events",
+        "order": 90,
+        "schema": { "type": "string" },
+        "ui": { "widget": "text" }
+      }
+    ],
+    "internalConfigPaths": [
+      {
+        "path": "calendar.subscriptionToken",
+        "reason": "Calendar subscription tokens are generated and rotated through the scoped calendar endpoint."
+      }
+    ]
+  }
+}

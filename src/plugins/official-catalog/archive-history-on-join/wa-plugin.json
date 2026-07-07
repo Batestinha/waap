@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "official.archive-history-on-join",
+  "name": "Archive History On Join",
+  "description": "Send existing archived group history to new members as a private HTML document.",
+  "kind": "managed_group",
+  "version": "0.1.0",
+  "coreApiRange": ">=0.2.0",
+  "entrypoint": "index.js",
+  "messageNamespace": "official.archive-history-on-join",
+  "descriptionKey": "official.archive-history-on-join.description",
+  "commands": [],
+  "eventSubscriptions": [
+    "participant.change"
+  ],
+  "requiredPermissions": [
+    "plugin.configure"
+  ],
+  "requiredBotCapabilities": [],
+  "dangerousActions": [],
+  "backgroundJobs": [],
+  "dependencies": [],
+  "assistant": {
+    "summary": "Automatically sends existing non-empty HTML chat archive exports to new members after they join or are approved.",
+    "useCases": [
+      "Explain whether new members will receive archived group history.",
+      "Describe which participant arrival events trigger archive delivery.",
+      "Summarize archive delivery size limits and duplicate suppression."
+    ],
+    "prerequisites": [
+      "The plugin must be enabled in the target managed scope.",
+      "Chat archiving must already have captured retained messages for the group.",
+      "The runtime must provide the scoped chat archive export helper."
+    ],
+    "limitations": [
+      "The plugin does not replay or backfill archive data on join events.",
+      "Membership requests are ignored until WhatsApp reports that the user joined or was approved."
+    ]
+  },
+  "operatorConsole": {
+    "configPaths": [
+      "enabled",
+      "sendOnJoin",
+      "sendOnAdd",
+      "sendOnApproval",
+      "introText",
+      "maxDocumentBytes",
+      "dedupeTtlSeconds"
+    ],
+    "controls": [
+      {
+        "id": "plugin.official.archive-history-on-join.enabled",
+        "path": "enabled",
+        "label": "Enabled",
+        "description": "Send existing archived group history to new members.",
+        "section": "Archive History On Join",
+        "order": 10,
+        "schema": { "type": "boolean" },
+        "ui": { "widget": "toggle" }
+      },
+      {
+        "id": "plugin.official.archive-history-on-join.sendOnJoin",
+        "path": "sendOnJoin",
+        "label": "Direct joins",
+        "description": "Send history when WhatsApp reports a direct join.",
+        "section": "Archive History On Join",
+        "order": 20,
+        "schema": { "type": "boolean" },
+        "ui": { "widget": "toggle" }
+      },
+      {
+        "id": "plugin.official.archive-history-on-join.sendOnAdd",
+        "path": "sendOnAdd",
+        "label": "Admin-added members",
+        "description": "Send history when a member is added by an admin.",
+        "section": "Archive History On Join",
+        "order": 30,
+        "schema": { "type": "boolean" },
+        "ui": { "widget": "toggle" }
+      },
+      {
+        "id": "plugin.official.archive-history-on-join.sendOnApproval",
+        "path": "sendOnApproval",
+        "label": "Approved requests",
+        "description": "Send history after an admin approves a membership request.",
+        "section": "Archive History On Join",
+        "order": 40,
+        "schema": { "type": "boolean" },
+        "ui": { "widget": "toggle" }
+      },
+      {
+        "id": "plugin.official.archive-history-on-join.introText",
+        "path": "introText",
+        "label": "Intro text",
+        "description": "Private message sent before the archive document. Leave blank to send only the document.",
+        "section": "Archive History On Join",
+        "order": 50,
+        "schema": { "type": "string" },
+        "ui": { "widget": "text" }
+      },
+      {
+        "id": "plugin.official.archive-history-on-join.maxDocumentBytes",
+        "path": "maxDocumentBytes",
+        "label": "Max document size",
+        "description": "Skip sending when the generated HTML document is larger than this limit.",
+        "section": "Archive History On Join",
+        "order": 60,
+        "schema": { "type": "number", "unit": "bytes", "min": 1024, "max": 52428800 },
+        "ui": { "widget": "number" }
+      },
+      {
+        "id": "plugin.official.archive-history-on-join.dedupeTtlSeconds",
+        "path": "dedupeTtlSeconds",
+        "label": "Dedupe TTL",
+        "description": "Seconds to suppress duplicate delivery for the same scope, group, and user.",
+        "section": "Archive History On Join",
+        "order": 70,
+        "schema": { "type": "number", "unit": "seconds", "min": 1, "max": 2592000 },
+        "ui": { "widget": "duration" }
+      }
+    ],
+    "internalConfigPaths": []
+  }
+}
