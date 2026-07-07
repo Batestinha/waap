@@ -42,7 +42,8 @@ export interface ArchiveChatEntry {
 export interface ArchiveChatSection {
   key: string;
   title: string;
-  entries: ArchiveChatEntry[];
+  entries?: ArchiveChatEntry[] | undefined;
+  children?: ArchiveChatSection[] | undefined;
 }
 
 export function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiveGroup[] {
@@ -96,55 +97,71 @@ export function archiveChatSections(tree: GroupTreeState, chats: Array<Record<st
   const chatById = indexedArchiveChats(chats);
   const usedChatIds = new Set<string>();
   const sections: ArchiveChatSection[] = [];
+  const communitySections: ArchiveChatSection[] = [];
 
   for (const node of tree.communities ?? []) {
-    const entries = [
+    const communityEntries = [
       archiveEntryForGroup(node.community, 'Community', chatById, usedChatIds),
       ...(node.announcementGroups ?? []).map((group) => archiveEntryForGroup(group, 'Announcement', chatById, usedChatIds)),
       ...(node.childGroups ?? []).map((group) => archiveEntryForGroup(group, 'Child group', chatById, usedChatIds))
     ].filter((entry): entry is ArchiveChatEntry => Boolean(entry));
-    if (entries.length > 0) {
-      sections.push({
+    const activeEntries = communityEntries.filter((entry) => !isRetiredEntry(entry));
+    const retiredEntries = communityEntries.filter(isRetiredEntry);
+    const children: ArchiveChatSection[] = [];
+    if (activeEntries.length > 0) {
+      children.push({ key: `community:${node.community.chatId}:active`, title: 'Active', entries: activeEntries });
+    }
+    if (retiredEntries.length > 0) {
+      children.push({ key: `community:${node.community.chatId}:retired`, title: 'Retired Children Groups', entries: retiredEntries });
+    }
+    if (children.length > 0) {
+      communitySections.push({
         key: `community:${node.community.chatId}`,
         title: displayNameForGroup(node.community),
-        entries
+        children
       });
     }
   }
+  if (communitySections.length > 0) {
+    sections.push({ key: 'communities', title: 'Communities', children: communitySections });
+  }
 
   const standaloneEntries = archiveEntriesForGroups(tree.standaloneGroups ?? [], 'Group', chatById, usedChatIds);
-  if (standaloneEntries.length > 0) {
-    sections.push({ key: 'standalone', title: 'Standalone Groups', entries: standaloneEntries });
-  }
-
   const orphanEntries = archiveEntriesForGroups(tree.orphanChildGroups ?? [], 'Orphan child', chatById, usedChatIds);
-  if (orphanEntries.length > 0) {
-    sections.push({ key: 'orphan', title: 'Orphaned Community Children', entries: orphanEntries });
-  }
-
   const otherTreeEntries = archiveEntriesForGroups(tree.groups ?? [], 'Group', chatById, usedChatIds);
-  if (otherTreeEntries.length > 0) {
-    sections.push({ key: 'other-groups', title: 'Other Groups', entries: otherTreeEntries });
+  const nonCommunityTreeEntries = [...standaloneEntries, ...orphanEntries, ...otherTreeEntries];
+  const activeStandaloneEntries = nonCommunityTreeEntries.filter((entry) => !isRetiredEntry(entry));
+  const retiredStandaloneEntries = nonCommunityTreeEntries.filter(isRetiredEntry);
+  if (activeStandaloneEntries.length > 0) {
+    sections.push({ key: 'standalone', title: 'Standalone Groups', entries: activeStandaloneEntries.sort(compareArchiveEntries) });
   }
 
   const unmatchedEntries = [...chatById.entries()]
     .filter(([chatId]) => !usedChatIds.has(chatId))
+    .filter(([chatId, chat]) => isGroupArchiveChat(chatId, chat))
     .map(([chatId, chat]) => archiveEntryForUnmatchedChat(chatId, chat))
     .sort(compareArchiveEntries);
-  if (unmatchedEntries.length > 0) {
-    sections.push({ key: 'unmatched', title: 'Not in Groups & Communities', entries: unmatchedEntries });
+  const allRetiredStandaloneEntries = [...retiredStandaloneEntries, ...unmatchedEntries].sort(compareArchiveEntries);
+  if (allRetiredStandaloneEntries.length > 0) {
+    sections.push({ key: 'retired-standalone', title: 'Retired Standalone Groups', entries: allRetiredStandaloneEntries });
   }
 
   return sections;
 }
 
 export function archiveChatSelectOptions(sections: ArchiveChatSection[]): Array<{ value: string; label: string }> {
-  return sections
-    .flatMap((section) => section.entries)
+  return archiveChatSectionEntries(sections)
     .map((entry) => ({
       value: entry.chatId,
       label: `${entry.displayName} / ${entry.chatId}`
     }));
+}
+
+export function archiveChatSectionEntries(sections: ArchiveChatSection[]): ArchiveChatEntry[] {
+  return sections.flatMap((section) => [
+    ...(section.entries ?? []),
+    ...archiveChatSectionEntries(section.children ?? [])
+  ]);
 }
 
 function archiveEntriesForGroups(
@@ -186,10 +203,19 @@ function archiveEntryForUnmatchedChat(chatId: string, chat: Record<string, unkno
     key: chatId,
     chatId,
     displayName: displayNameForArchivedChat(chat, chatId),
-    kind: 'Archived chat',
+    kind: 'Group',
     chat,
     scopes: []
   };
+}
+
+function isRetiredEntry(entry: ArchiveChatEntry): boolean {
+  return entry.chat.retired === true || entry.group?.enrollmentStatus === 'LEFT';
+}
+
+function isGroupArchiveChat(chatId: string, chat: Record<string, unknown>): boolean {
+  const context = stringFromUnknown(chat.context).trim().toLowerCase();
+  return context === 'group' || chatId.endsWith('@g.us');
 }
 
 function indexedArchiveChats(chats: Array<Record<string, unknown>>): Map<string, Record<string, unknown>> {

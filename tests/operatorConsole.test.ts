@@ -1760,7 +1760,8 @@ describe('operator console', () => {
     expect(app).toContain('historyGroupSections');
     expect(app).toContain('archiveChatSections(groupTree.data, chats)');
     expect(app).toContain('archiveChatSelectOptions(sections)');
-    expect(app).toContain('Not in Groups & Communities');
+    expect(app).toContain('Retired Children Groups');
+    expect(app).toContain('Retired Standalone Groups');
     expect(actions).toContain("id: 'official.archive-history-on-join.ensureArchivePolicy'");
     expect(controls).toContain("builderId: 'official.archive-history-on-join.prepare-history.v1'");
     expect(controls).toContain("control('ensureArchivePolicy'");
@@ -1772,6 +1773,7 @@ describe('operator console', () => {
     expect(app).not.toContain('communityDisplayName ??');
     expect(app).not.toContain('communityName ??');
     expect(app).not.toContain('communityId');
+    expect(app).not.toContain('Not in Groups & Communities');
     expect(app).not.toContain('function chatArchiveManagedGroupsBody');
     expect(app).not.toContain('data-chat-archive-managed-group');
     expect(app).not.toContain('data-chat-archive-select-all');

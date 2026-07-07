@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  archiveChatSectionEntries,
   archiveChatSections,
   archiveChatSelectOptions,
   managedArchiveGroups,
@@ -13,43 +14,64 @@ describe('operator console archive hierarchy', () => {
         group('community@g.us', 'Launch Community', 'ENROLLED'),
         group('announce@g.us', 'Announcements', 'ENROLLED'),
         group('child@g.us', 'Ops Group', 'ENROLLED'),
-        group('standalone@g.us', 'Standalone Ops', 'LEFT'),
-        group('orphan@g.us', 'Orphan Ops', 'ENROLLED')
+        group('retired-child@g.us', 'Retired Ops Group', 'LEFT'),
+        group('standalone@g.us', 'Standalone Ops', 'ENROLLED'),
+        group('retired-standalone@g.us', 'Retired Standalone Ops', 'LEFT')
       ],
       communities: [{
         community: group('community@g.us', 'Launch Community', 'ENROLLED'),
         announcementGroups: [group('announce@g.us', 'Announcements', 'ENROLLED')],
-        childGroups: [group('child@g.us', 'Ops Group', 'ENROLLED', ['Scope One'])]
+        childGroups: [
+          group('child@g.us', 'Ops Group', 'ENROLLED', ['Scope One']),
+          group('retired-child@g.us', 'Retired Ops Group', 'LEFT')
+        ]
       }],
-      standaloneGroups: [group('standalone@g.us', 'Standalone Ops', 'LEFT')],
-      orphanChildGroups: [group('orphan@g.us', 'Orphan Ops', 'ENROLLED')]
+      standaloneGroups: [
+        group('standalone@g.us', 'Standalone Ops', 'ENROLLED'),
+        group('retired-standalone@g.us', 'Retired Standalone Ops', 'LEFT')
+      ],
+      orphanChildGroups: []
     };
 
     const sections = archiveChatSections(tree, [
       chat('child@g.us', 'Archive Child Name'),
+      chat('retired-child@g.us', 'Archive Retired Child Name', { retired: true }),
       chat('announce@g.us', 'Archive Announcement Name'),
-      chat('standalone@g.us', 'Archive Standalone Name', { retired: true }),
-      chat('orphan@g.us', 'Archive Orphan Name'),
-      chat('missing@g.us', 'Archive Missing Name')
+      chat('standalone@g.us', 'Archive Standalone Name'),
+      chat('retired-standalone@g.us', 'Archive Retired Standalone Name', { retired: true }),
+      chat('missing@g.us', 'Archive Missing Name', { context: 'group' })
     ]);
 
     expect(sections.map((section) => section.title)).toEqual([
-      'Launch Community',
+      'Communities',
       'Standalone Groups',
-      'Orphaned Community Children',
-      'Not in Groups & Communities'
+      'Retired Standalone Groups'
     ]);
-    expect(sections[0]?.entries.map((entry) => [entry.kind, entry.displayName])).toEqual([
+    const community = sections[0]?.children?.[0];
+    expect(community?.title).toBe('Launch Community');
+    expect(community?.children?.map((section) => section.title)).toEqual(['Active', 'Retired Children Groups']);
+    expect(community?.children?.[0]?.entries?.map((entry) => [entry.kind, entry.displayName])).toEqual([
       ['Announcement', 'Announcements'],
       ['Child group', 'Ops Group']
     ]);
-    expect(sections[1]?.entries[0]).toMatchObject({ kind: 'Group', displayName: 'Standalone Ops' });
-    expect(sections[2]?.entries[0]).toMatchObject({ kind: 'Orphan child', displayName: 'Orphan Ops' });
-    expect(sections[3]?.entries[0]).toMatchObject({ kind: 'Archived chat', displayName: 'Archive Missing Name' });
+    expect(community?.children?.[1]?.entries?.[0]).toMatchObject({ kind: 'Child group', displayName: 'Retired Ops Group' });
+    expect(sections[1]?.entries?.[0]).toMatchObject({ kind: 'Group', displayName: 'Standalone Ops' });
+    expect(sections[2]?.entries?.map((entry) => entry.displayName)).toEqual([
+      'Archive Missing Name',
+      'Retired Standalone Ops'
+    ]);
     expect(archiveChatSelectOptions(sections)).toContainEqual({
       value: 'child@g.us',
       label: 'Ops Group / child@g.us'
     });
+    expect(archiveChatSectionEntries(sections).map((entry) => entry.chatId)).toEqual([
+      'announce@g.us',
+      'child@g.us',
+      'retired-child@g.us',
+      'standalone@g.us',
+      'missing@g.us',
+      'retired-standalone@g.us'
+    ]);
   });
 
   it('ignores archive-supplied community fields for matched group placement', () => {
@@ -73,15 +95,16 @@ describe('operator console archive hierarchy', () => {
     }]);
 
     expect(sections).toHaveLength(1);
-    expect(sections[0]?.title).toBe('Groups Source Community');
-    expect(sections[0]?.entries[0]).toMatchObject({
+    expect(sections[0]?.title).toBe('Communities');
+    expect(sections[0]?.children?.[0]?.title).toBe('Groups Source Community');
+    expect(sections[0]?.children?.[0]?.children?.[0]?.entries?.[0]).toMatchObject({
       kind: 'Child group',
       displayName: 'Groups Source Child',
       chatId: 'child@g.us'
     });
     expect(JSON.stringify(sections.map((section) => ({
       title: section.title,
-      entries: section.entries.map((entry) => ({
+      entries: archiveChatSectionEntries([section]).map((entry) => ({
         kind: entry.kind,
         displayName: entry.displayName,
         chatId: entry.chatId

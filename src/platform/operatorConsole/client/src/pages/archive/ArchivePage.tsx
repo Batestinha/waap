@@ -478,23 +478,66 @@ function ArchiveChatGroups(props: {
   return (
     <Space direction="vertical" size="large" className="full-width archive-community-list">
       {props.sections.map((section) => (
-        <section className="archive-community" key={section.key}>
-          <Typography.Title level={5}>{section.title}</Typography.Title>
-          <div className="archive-chat-list">
-            {section.entries.map((entry) => (
-              <ArchiveChatCard
-                key={entry.key}
-                entry={entry}
-                filters={props.filters}
-                runtimeBindingId={props.runtimeBindingId}
-                onDeleted={props.onDeleted}
-                onSelectChat={props.onSelectChat}
-              />
-            ))}
-          </div>
-        </section>
+        <ArchiveChatSectionView
+          key={section.key}
+          section={section}
+          depth={0}
+          filters={props.filters}
+          runtimeBindingId={props.runtimeBindingId}
+          onDeleted={props.onDeleted}
+          onSelectChat={props.onSelectChat}
+        />
       ))}
     </Space>
+  );
+}
+
+function ArchiveChatSectionView(props: {
+  section: ArchiveChatSection;
+  depth: number;
+  filters: ArchiveFilters;
+  runtimeBindingId: string;
+  onDeleted: () => void;
+  onSelectChat: (chatId: string) => void;
+}): ReactElement {
+  const titleLevel = props.depth === 0 ? 5 : undefined;
+  return (
+    <section className={`archive-chat-section archive-chat-section-depth-${Math.min(props.depth, 2)}`}>
+      {titleLevel ? (
+        <Typography.Title className="archive-chat-section-title" level={titleLevel}>{props.section.title}</Typography.Title>
+      ) : (
+        <Typography.Text className="archive-chat-section-title" strong>{props.section.title}</Typography.Text>
+      )}
+      {props.section.children?.length ? (
+        <div className="archive-chat-section-children">
+          {props.section.children.map((section) => (
+            <ArchiveChatSectionView
+              key={section.key}
+              section={section}
+              depth={props.depth + 1}
+              filters={props.filters}
+              runtimeBindingId={props.runtimeBindingId}
+              onDeleted={props.onDeleted}
+              onSelectChat={props.onSelectChat}
+            />
+          ))}
+        </div>
+      ) : null}
+      {props.section.entries?.length ? (
+        <div className="archive-chat-list">
+          {props.section.entries.map((entry) => (
+            <ArchiveChatCard
+              key={entry.key}
+              entry={entry}
+              filters={props.filters}
+              runtimeBindingId={props.runtimeBindingId}
+              onDeleted={props.onDeleted}
+              onSelectChat={props.onSelectChat}
+            />
+          ))}
+        </div>
+      ) : null}
+    </section>
   );
 }
 

@@ -786,6 +786,40 @@ select {
   overflow-wrap: anywhere;
 }
 
+.archive-chat-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.archive-chat-section-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.archive-chat-section-depth-0 {
+  padding-block-start: 4px;
+}
+
+.archive-chat-section-depth-0 + .archive-chat-section-depth-0 {
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding-block-start: 18px;
+}
+
+.archive-chat-section-depth-1 {
+  padding-inline-start: 8px;
+}
+
+.archive-chat-section-depth-2 {
+  padding-inline-start: 16px;
+}
+
+.archive-chat-section-children {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
 .archive-chat-list {
   display: grid;
   gap: 12px;
