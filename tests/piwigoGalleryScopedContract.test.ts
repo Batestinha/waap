@@ -416,6 +416,92 @@ describe('Piwigo gallery scoped contract', () => {
     }));
   });
 
+  it('keeps staged media when Piwigo upload finalization fails', async () => {
+    const store = new MemoryPluginDataStore();
+    await saveBatch(store, {
+      id: 'batch-1',
+      status: 'collecting',
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      actorWid: '118000720031768@lid',
+      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      piwigoLinkedWid: '351928338869@c.us',
+      actorLabel: 'Diogo Batista',
+      onde: 'Praia',
+      quando: '06-07-2026',
+      withUserIds: [4],
+      acceptedExtensions: ['jpg'],
+      maxFileBytes: 1000,
+      autoFinalizeMinutes: 30,
+      files: [{
+        mediaId: 'media-1',
+        messageId: 'message-1',
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 10,
+        status: 'staged'
+      }],
+      createdAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
+      updatedAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
+      autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
+    });
+    const deleteMedia = vi.fn(async () => undefined);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('not json', { status: 401 })));
+    const hooks = createPiwigoGalleryHooks({
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      manifest: piwigoGalleryPlugin.manifest,
+      config: {
+        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
+        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+      } as never,
+      logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
+      audit: { record: vi.fn(async () => undefined) },
+      dataStore: store,
+      ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
+      mediaStore: {
+        read: vi.fn(async () => ({
+          media: {
+            id: 'media-1',
+            pluginId: piwigoGalleryPlugin.manifest.pluginId,
+            messageId: 'message-1',
+            filename: 'photo.jpg',
+            mimeType: 'image/jpeg',
+            sizeBytes: 10,
+            sha256: 'sha',
+            createdAt: new Date('2026-07-06T12:00:00.000Z').toISOString()
+          },
+          buffer: Buffer.from('image')
+        })),
+        delete: deleteMedia,
+        stageMessage: vi.fn()
+      },
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: piwigoTestI18n(),
+      configFor: vi.fn(async () => ({ enabled: true })),
+      enabledFor: vi.fn(async () => true)
+    } as never);
+
+    const actions = await hooks.onPluginJob?.({
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      scopeId: 'scope-1',
+      jobName: PIWIGO_GALLERY_FINALIZE_JOB,
+      payload: { batchId: 'batch-1', forced: true },
+      runAt: new Date('2026-07-06T12:01:00.000Z'),
+      receivedAt: new Date('2026-07-06T12:01:00.000Z')
+    });
+    const saved = await store.get<GalleryUploadBatch>('upload-batch:batch-1', 'scope-1');
+
+    expect(saved).toMatchObject({
+      status: 'failed',
+      files: [expect.objectContaining({ status: 'staged', mediaId: 'media-1' })]
+    });
+    expect(deleteMedia).not.toHaveBeenCalled();
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendText',
+      text: expect.stringContaining('Piwigo returned non-JSON response')
+    }));
+  });
+
   it('preserves concurrent document appends for the same active batch', async () => {
     const store = new MemoryPluginDataStore();
     const batch: GalleryUploadBatch = {
