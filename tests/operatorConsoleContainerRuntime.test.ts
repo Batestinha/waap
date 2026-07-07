@@ -128,6 +128,33 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('hydrates installed official catalog controls from current descriptors when install metadata is stale', async () => {
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      pluginInstallations: [
+        {
+          pluginId: 'official.archive-history-on-join',
+          packageManifestJson: officialCatalogPackageWithControlPaths('archive-history-on-join', [])
+        },
+        {
+          pluginId: 'official.piwigo-gallery',
+          packageManifestJson: officialCatalogPackageWithControlPaths('piwigo-gallery', ['enabled', 'autoFinalizeMinutes', 'maxFileBytes'])
+        }
+      ]
+    });
+    const { service } = fixture({ db });
+
+    const controls = await service.listControls();
+    const pathsByPlugin = pluginControlPathsByPlugin(controls);
+    const archiveSendOnJoin = await service.controlValue('plugin.official.archive-history-on-join.sendOnJoin', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const piwigoAnnouncementGroup = await service.controlValue('plugin.official.piwigo-gallery.announcementGroupWid', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+
+    expect(pathsByPlugin.get('official.archive-history-on-join')).toEqual(expect.arrayContaining(['sendOnJoin', 'dedupeTtlSeconds']));
+    expect(pathsByPlugin.get('official.piwigo-gallery')).toEqual(expect.arrayContaining(['announcementGroupWid', 'newAlbumAnnouncementDelayMinutes']));
+    expect(archiveSendOnJoin).toMatchObject({ effectiveValue: true, source: 'default' });
+    expect(piwigoAnnouncementGroup).toMatchObject({ effectiveValue: '', source: 'default' });
+  });
+
   it('requires a scopeId when patching plugin scope config controls', async () => {
     const { service } = fixture();
 
@@ -895,6 +922,30 @@ function fixture(input: { envText?: string; db?: ReturnType<typeof fakeDb> } = {
     service: new ControlCatalogService(config, db as never, appConfig),
     repoRoot
   };
+}
+
+function officialCatalogPackageWithControlPaths(packageDir: string, paths: string[]): Record<string, unknown> {
+  const manifest = JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog', packageDir, 'wa-plugin.json'), 'utf8')) as Record<string, unknown>;
+  const operatorConsole = manifest.operatorConsole as Record<string, unknown>;
+  const selectedPaths = new Set(paths);
+  operatorConsole.configPaths = paths;
+  operatorConsole.controls = (operatorConsole.controls as Array<Record<string, unknown>> | undefined ?? [])
+    .filter((control) => selectedPaths.has(String(control.path)));
+  operatorConsole.internalConfigPaths = [];
+  return manifest;
+}
+
+function pluginControlPathsByPlugin(controls: Awaited<ReturnType<ControlCatalogService['listControls']>>): Map<string, string[]> {
+  const paths = new Map<string, string[]>();
+  for (const control of controls) {
+    if (control.storage.kind !== 'plugin-scope-config') {
+      continue;
+    }
+    const existing = paths.get(control.storage.pluginId) ?? [];
+    existing.push(control.storage.path);
+    paths.set(control.storage.pluginId, existing);
+  }
+  return paths;
 }
 
 function fixtureInstances(input: {
