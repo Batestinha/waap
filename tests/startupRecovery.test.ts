@@ -51,19 +51,19 @@ describe('recoverStartupJobs', () => {
     expect(queue.add).toHaveBeenCalledWith(
       'outbox.send',
       { type: 'outbox.send', payload: { limit: 25 } },
-      expect.objectContaining({ jobId: 'startup:outbox.send' })
+      expect.objectContaining({ jobId: 'startup%3Aoutbox.send' })
     );
     expect(queue.add).toHaveBeenCalledWith(
       'flowPrompt.reconcile',
       { type: 'flowPrompt.reconcile', payload: { flowPromptId: 'flow-prompt-1' } },
-      expect.objectContaining({ jobId: 'startup:flowPrompt.reconcile:flow-prompt-1' })
+      expect.objectContaining({ jobId: 'startup%3AflowPrompt.reconcile%3Aflow-prompt-1' })
     );
     expect(queue.add).toHaveBeenCalledWith(
       'flowPrompt.reconcile',
       { type: 'flowPrompt.reconcile', payload: { flowPromptId: 'flow-prompt-1' } },
       expect.objectContaining({
         delay: 5_000,
-        jobId: 'flowPrompt.reconcile:flow-prompt-1:0'
+        jobId: 'flowPrompt.reconcile%3Aflow-prompt-1%3A0'
       })
     );
   });

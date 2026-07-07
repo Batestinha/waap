@@ -13,7 +13,7 @@ describe('plugin jobs', () => {
       scopeId: 'scope-1',
       payload: { ok: true },
       runAt,
-      dedupeKey: 'test-plugin-digest'
+      dedupeKey: 'test:plugin:digest'
     });
 
     expect(queue.add).toHaveBeenCalledWith(
@@ -28,7 +28,7 @@ describe('plugin jobs', () => {
         }
       },
       expect.objectContaining({
-        jobId: 'test-plugin-digest',
+        jobId: 'test%3Aplugin%3Adigest',
         delay: expect.any(Number)
       })
     );

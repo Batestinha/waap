@@ -3,6 +3,7 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { I18nService } from '../src/platform/i18n';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
+import type { PluginMessageEvent } from '../src/platform/pluginRuntime/types';
 import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 import { formatWhatsappLinkRequestMessage } from '../src/runtime/botProfile/piwigoRuntimeActions';
 import { parsePiwigoGalleryConfig } from '../src/plugins/official/piwigo-gallery/config';
@@ -415,6 +416,85 @@ describe('Piwigo gallery scoped contract', () => {
     }));
   });
 
+  it('preserves concurrent document appends for the same active batch', async () => {
+    const store = new MemoryPluginDataStore();
+    const batch: GalleryUploadBatch = {
+      id: 'batch-1',
+      status: 'collecting',
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      actorWid: '118000720031768@lid',
+      actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+      piwigoLinkedWid: '351928338869@c.us',
+      actorLabel: 'Diogo Batista',
+      onde: 'Praia',
+      quando: '06-07-2026',
+      withUserIds: [4],
+      acceptedExtensions: ['jpg'],
+      maxFileBytes: 1000,
+      autoFinalizeMinutes: 30,
+      files: [],
+      createdAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
+      updatedAt: new Date('2026-07-06T12:00:00.000Z').toISOString(),
+      autoFinalizeAt: new Date('2026-07-06T12:30:00.000Z').toISOString()
+    };
+    await saveBatch(store, batch);
+    await setActiveBatch(store, batch);
+    const hooks = createPiwigoGalleryHooks({
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      manifest: piwigoGalleryPlugin.manifest,
+      config: {} as never,
+      logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
+      audit: { record: vi.fn(async () => undefined) },
+      dataStore: store,
+      ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
+      mediaStore: {
+        stageMessage: vi.fn(async (messageId: string) => {
+          if (messageId === 'message-a') {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          return {
+            ok: true,
+            media: {
+              id: messageId === 'message-a'
+                ? '00000000-0000-4000-8000-00000000000a'
+                : '00000000-0000-4000-8000-00000000000b',
+              pluginId: piwigoGalleryPlugin.manifest.pluginId,
+              messageId,
+              filename: `${messageId}.jpg`,
+              mimeType: 'image/jpeg',
+              extension: 'jpg',
+              sizeBytes: 10,
+              sha256: messageId,
+              createdAt: new Date('2026-07-06T12:01:00.000Z').toISOString()
+            }
+          };
+        }),
+        read: vi.fn(),
+        delete: vi.fn(async () => undefined)
+      },
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: piwigoTestI18n(),
+      configFor: vi.fn(async () => ({ enabled: true })),
+      enabledFor: vi.fn(async () => true)
+    } as never);
+
+    const results = await Promise.all([
+      hooks.onMessage?.(piwigoDocumentEvent('message-a')),
+      hooks.onMessage?.(piwigoDocumentEvent('message-b'))
+    ]);
+    const saved = await store.get<GalleryUploadBatch>('upload-batch:batch-1', 'scope-1');
+
+    expect(saved?.files.map((file) => file.messageId).sort()).toEqual(['message-a', 'message-b']);
+    expect(results.flatMap((actions) => actions ?? [])
+      .filter((action) => action.type === 'message.sendText')
+      .map((action) => action.text))
+      .toEqual(expect.arrayContaining([
+        expect.stringContaining('Document added (1 total)'),
+        expect.stringContaining('Document added (2 total)')
+      ]));
+  });
+
   it('counts child groups under one community as a single link choice', () => {
     const scope = (groupWid: string, linkChoiceKey: string): ConfiguredPiwigoGalleryScope => ({
       scopeId: 'community-scope',
@@ -484,6 +564,35 @@ async function routePiwigoCommand(
     transport: new MockTransportAdapter(),
     actor: { wid: message.senderWid, aliases: actorAliases ?? [message.senderWid], fromMe: false }
   });
+}
+
+function piwigoDocumentEvent(messageId: string): PluginMessageEvent {
+  return {
+    pluginId: piwigoGalleryPlugin.manifest.pluginId,
+    scopeId: 'scope-1',
+    groupId: 'group-1',
+    groupWid: 'group@g.us',
+    receivedAt: new Date('2026-07-06T12:01:00.000Z'),
+    actorWid: '118000720031768@lid',
+    actorAliases: ['118000720031768@lid', '351928338869@c.us'],
+    isCommandLike: false,
+    message: {
+      id: messageId,
+      chatId: 'group@g.us',
+      authorWid: '118000720031768@lid',
+      senderWid: '118000720031768@lid',
+      senderDisplayName: 'Diogo Batista',
+      fromMe: false,
+      timestamp: new Date('2026-07-06T12:01:00.000Z'),
+      type: 'document',
+      body: '',
+      hasMedia: true,
+      mediaMimeType: 'image/jpeg',
+      links: [],
+      mentionedWids: [],
+      context: 'group'
+    }
+  };
 }
 
 function piwigoOk(result: unknown): Response {

@@ -77,7 +77,7 @@ describe('FlowPromptManager', () => {
       { type: 'flowPrompt.reconcile', payload: { flowPromptId: prompt.flowPromptId } },
       expect.objectContaining({
         delay: 5_000,
-        jobId: `flowPrompt.reconcile:${prompt.flowPromptId}:0`
+        jobId: `flowPrompt.reconcile%3A${prompt.flowPromptId}%3A0`
       })
     );
   });

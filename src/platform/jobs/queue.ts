@@ -30,18 +30,23 @@ export function getBotQueueName(config: Pick<AppConfig, 'BOT_PROFILE_ID'>): stri
   return `${queueNamePrefix}.${instanceId || 'default'}`;
 }
 
+export function normalizeBullMqJobId(jobId: string): string {
+  return jobId.replace(/%/g, '%25').replace(/:/g, '%3A');
+}
+
 export async function enqueueJob<T extends JobType>(
   queue: BotJobQueue,
   type: T,
   payload: BotJob<T>['payload'],
   options: JobsOptions = {}
 ): Promise<void> {
+  const queueOptions = normalizeJobOptions(options);
   await queue.add(type, { type, payload } as BotJob<T>, {
     attempts: 3,
     backoff: { type: 'exponential', delay: 5_000 },
     removeOnComplete: 100,
     removeOnFail: 500,
-    ...options
+    ...queueOptions
   });
 }
 
@@ -73,4 +78,14 @@ export async function enqueuePluginJob(
     ...(delay !== undefined ? { delay } : {}),
     ...(input.dedupeKey ? { jobId: input.dedupeKey } : {})
   });
+}
+
+function normalizeJobOptions(options: JobsOptions): JobsOptions {
+  if (options.jobId === undefined) {
+    return options;
+  }
+  return {
+    ...options,
+    jobId: normalizeBullMqJobId(String(options.jobId))
+  };
 }
