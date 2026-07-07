@@ -917,6 +917,22 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.sentMessages).toHaveLength(1);
   });
 
+  it('passes mentions through text sends', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await adapter.sendText('group@g.us', '@123 choose an option', {
+      mentionedWids: ['123@c.us']
+    });
+
+    expect(fake.client.sentMessages[0]).toMatchObject({
+      chatId: 'group@g.us',
+      content: '@123 choose an option',
+      options: { mentions: ['123@c.us'] }
+    });
+  });
+
   it('evicts old raw messages from the media lookup cache', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig, { messageCacheLimit: 2 });
@@ -932,6 +948,43 @@ describe('WhatsappWebJsAdapter', () => {
       mimeType: 'text/plain',
       buffer: Buffer.from('message-2')
     });
+  });
+
+  it('pins and unpins cached messages', async () => {
+    fake.client = new FakeWhatsappClient();
+    const pin = vi.fn(async () => true);
+    const unpin = vi.fn(async () => true);
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await fake.client.emit('message', {
+      ...rawMessage({
+        id: 'message-1',
+        from: 'user@c.us',
+        to: 'group@g.us',
+        fromMe: false,
+        body: 'pin me'
+      }),
+      pin,
+      unpin
+    });
+
+    await expect(adapter.pinMessage('message-1', 604800)).resolves.toBeUndefined();
+    await expect(adapter.unpinMessage('message-1')).resolves.toBeUndefined();
+    expect(pin).toHaveBeenCalledWith(604800);
+    expect(unpin).toHaveBeenCalledWith();
+  });
+
+  it('fails pinning uncached messages', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+
+    await expect(adapter.pinMessage('missing-message', 86400))
+      .rejects.toThrow('Transport cannot pin uncached message: missing-message');
+    await expect(adapter.unpinMessage('missing-message'))
+      .rejects.toThrow('Transport cannot unpin uncached message: missing-message');
   });
 
   it('falls back to a text message for scheduled events when native support is unavailable', async () => {

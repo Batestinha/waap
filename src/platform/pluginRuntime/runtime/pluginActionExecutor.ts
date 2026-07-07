@@ -144,6 +144,8 @@ export class PluginActionExecutor {
   private missingCapability(actionType: PluginAction['type'], capabilities: GroupCapabilities): string | undefined {
     switch (actionType) {
       case 'message.delete':
+      case 'message.pin':
+      case 'message.unpin':
         return capabilities.canDeleteMessages ? undefined : 'canDeleteMessages';
       case 'group.addParticipant':
         return capabilities.canAddMembers ? undefined : 'canAddMembers';
@@ -225,6 +227,12 @@ export class PluginActionExecutor {
         return;
       case 'message.delete':
         await this.deps.transport.deleteMessage(action.messageId);
+        return;
+      case 'message.pin':
+        await this.deps.transport.pinMessage(action.messageId, action.durationSeconds);
+        return;
+      case 'message.unpin':
+        await this.deps.transport.unpinMessage(action.messageId);
         return;
       case 'group.addParticipant':
         await this.deps.transport.addParticipant(action.groupWid, action.userWid);

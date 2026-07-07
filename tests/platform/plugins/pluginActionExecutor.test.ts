@@ -100,6 +100,31 @@ describe('PluginActionExecutor', () => {
     ]);
   });
 
+  it('executes declared message pin actions in MANAGE mode', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput(['message.pin', 'message.unpin']),
+      managementMode: 'MANAGE',
+      action: { type: 'message.pin', messageId: 'msg-1', durationSeconds: 604800, reason: 'member requested pin' }
+    });
+    await executor.execute({
+      ...baseInput(['message.pin', 'message.unpin']),
+      managementMode: 'MANAGE',
+      action: { type: 'message.unpin', messageId: 'msg-1', reason: 'member requested unpin' }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'pinMessage', payload: { messageId: 'msg-1', durationSeconds: 604800 } },
+      { kind: 'unpinMessage', payload: { messageId: 'msg-1' } }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed'
+    }));
+  });
+
   it('rejects group message sends when the bot cannot send', async () => {
     const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, {
       ...capabilities(),

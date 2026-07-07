@@ -25,6 +25,17 @@ export type PluginAction =
       reason: string;
     }
   | {
+      type: 'message.pin';
+      messageId: string;
+      durationSeconds: number;
+      reason: string;
+    }
+  | {
+      type: 'message.unpin';
+      messageId: string;
+      reason: string;
+    }
+  | {
       type: 'group.addParticipant';
       groupWid: string;
       userWid: string;
@@ -141,6 +152,8 @@ export type PluginAction =
 
 export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'message.delete',
+  'message.pin',
+  'message.unpin',
   'group.addParticipant',
   'group.removeParticipant',
   'group.promoteParticipant',
@@ -166,6 +179,8 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'message.sendPoll',
   'message.sendScheduledEvent',
   'message.delete',
+  'message.pin',
+  'message.unpin',
   'group.addParticipant',
   'group.removeParticipant',
   'group.promoteParticipant',

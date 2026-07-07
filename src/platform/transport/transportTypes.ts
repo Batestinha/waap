@@ -6,6 +6,7 @@ export interface OutboundSendResult {
 
 export interface SendTextOptions {
   quotedMessageId?: string | undefined;
+  mentionedWids?: string[] | undefined;
 }
 
 export interface ChatMessageFetchOptions {
@@ -315,6 +316,8 @@ export interface TransportAdapter {
   sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
   deleteMessage(messageId: string): Promise<void>;
+  pinMessage(messageId: string, durationSeconds: number): Promise<void>;
+  unpinMessage(messageId: string): Promise<void>;
   getCurrentBotWid(): Promise<string>;
   getContactAliases(wid: string): Promise<string[]>;
   getKnownGroups(): Promise<KnownGroup[]>;
@@ -475,6 +478,14 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async deleteMessage(messageId: string): Promise<void> {
     this.sent.push({ chatId: '', kind: 'deleteMessage', payload: { messageId } });
+  }
+
+  async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
+    this.sent.push({ chatId: '', kind: 'pinMessage', payload: { messageId, durationSeconds } });
+  }
+
+  async unpinMessage(messageId: string): Promise<void> {
+    this.sent.push({ chatId: '', kind: 'unpinMessage', payload: { messageId } });
   }
 
   async getCurrentBotWid(): Promise<string> {

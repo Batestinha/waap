@@ -335,7 +335,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
     const sent = await this.requireClient().sendMessage(chatId, text, {
-      quotedMessageId: options?.quotedMessageId
+      quotedMessageId: options?.quotedMessageId,
+      ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
     });
     return { messageId: sent?.id?._serialized };
   }
@@ -442,6 +443,34 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error('Transport method not supported by current whatsapp-web.js Message');
     }
     await message.delete(true);
+  }
+
+  async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
+    const message = this.messageCache.get(messageId);
+    if (!message) {
+      throw new Error(`Transport cannot pin uncached message: ${messageId}`);
+    }
+    if (typeof message.pin !== 'function') {
+      throw new Error('Transport method not supported by current whatsapp-web.js Message: pin');
+    }
+    const result = await message.pin(durationSeconds);
+    if (result !== true) {
+      throw new Error('WhatsApp rejected the message pin request.');
+    }
+  }
+
+  async unpinMessage(messageId: string): Promise<void> {
+    const message = this.messageCache.get(messageId);
+    if (!message) {
+      throw new Error(`Transport cannot unpin uncached message: ${messageId}`);
+    }
+    if (typeof message.unpin !== 'function') {
+      throw new Error('Transport method not supported by current whatsapp-web.js Message: unpin');
+    }
+    const result = await message.unpin();
+    if (result !== true) {
+      throw new Error('WhatsApp rejected the message unpin request.');
+    }
   }
 
   async getCurrentBotWid(): Promise<string> {
