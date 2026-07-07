@@ -8,6 +8,7 @@
     "core",
     "official.moderation-basic",
     "official.onboarding-rules",
+    "official.archive-history-on-join",
     "official.scheduler-announcements",
     "official.community-subgroups",
     "official.doas",
