@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deleteGroupForEveryone } from '../../../src/platform/governance/groups/groupLifecycle';
+import { deleteGroupForEveryone, markDeletedGroupsLeftForArchiveLineage } from '../../../src/platform/governance/groups/groupLifecycle';
 import { MockTransportAdapter, type GroupCapabilities } from '../../../src/platform/transport/transportTypes';
 
 describe('deleteGroupForEveryone', () => {
@@ -177,6 +177,106 @@ describe('deleteGroupForEveryone', () => {
       'leaveGroup',
       'deleteChat'
     ]);
+  });
+
+  it('marks deleted community children left while retaining pre-unlink archive lineage', async () => {
+    const markedLeftChatIds: string[] = [];
+    const transport = new MockTransportAdapter(
+      'bot@mock',
+      [{ chatId: 'child@g.us', displayName: 'Community Child' }],
+      [],
+      {},
+      {},
+      {
+        'child@g.us': {
+          chatId: 'child@g.us',
+          linkedParent: 'community@g.us',
+          metadataKeys: ['linkedParent'],
+          source: 'chat.groupMetadata'
+        }
+      }
+    );
+
+    const result = await deleteGroupForEveryone({
+      transport,
+      chatId: 'child@g.us'
+    });
+    await markDeletedGroupsLeftForArchiveLineage({
+      groups: {
+        markLeft: async (chatId) => {
+          markedLeftChatIds.push(chatId);
+          return 1;
+        }
+      },
+      transport,
+      result
+    });
+
+    expect(result).toMatchObject({
+      linkedParentChatId: 'community@g.us',
+      communityUnlinked: true,
+      left: true,
+      chatDeleted: true,
+      managementDeleted: false,
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'unlinkCommunity',
+          status: 'succeeded',
+          details: { parentCommunityChatId: 'community@g.us' }
+        }),
+        expect.objectContaining({
+          name: 'managementCleanup',
+          status: 'succeeded',
+          message: 'Group marked left; retained management metadata for archive lineage.',
+          details: expect.objectContaining({
+            reason: 'deleted WhatsApp chat absent from live discovery',
+            absentFromLiveGroups: true,
+            retainedForArchiveLineage: true,
+            markedRows: 1
+          })
+        })
+      ])
+    });
+    expect(markedLeftChatIds).toEqual(['child@g.us']);
+  });
+
+  it('skips management cleanup when the group is still live and the bot did not leave', async () => {
+    const markedLeftChatIds: string[] = [];
+    const transport = new MockTransportAdapter('bot@mock', [
+      { chatId: 'group@g.us', displayName: 'Managed Group' }
+    ]);
+    const result = {
+      chatId: 'group@g.us',
+      steps: [],
+      removedParticipantWids: [],
+      failedParticipantRemovals: [],
+      communityUnlinked: false,
+      left: false,
+      chatDeleted: false
+    };
+
+    await markDeletedGroupsLeftForArchiveLineage({
+      groups: {
+        markLeft: async (chatId) => {
+          markedLeftChatIds.push(chatId);
+          return 1;
+        }
+      },
+      transport,
+      result
+    });
+
+    expect(markedLeftChatIds).toEqual([]);
+    expect(result).toMatchObject({
+      managementDeleted: false,
+      steps: [
+        expect.objectContaining({
+          name: 'managementCleanup',
+          status: 'skipped',
+          message: 'Group still appears live and the bot did not leave.'
+        })
+      ]
+    });
   });
 });
 

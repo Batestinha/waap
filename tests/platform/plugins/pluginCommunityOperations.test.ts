@@ -114,16 +114,16 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        discover: vi.fn(async () => {
-          calls.push('discover');
-          return [];
-        }),
-        deleteFromManagement: vi.fn(async () => {
-          calls.push('deleteFromManagement');
-          return true;
+        markLeft: vi.fn(async () => {
+          calls.push('markLeft');
+          return 1;
         })
       } as never,
       transport: {
+        getKnownGroups: vi.fn(async () => {
+          calls.push('knownGroups');
+          return [];
+        }),
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
         getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupParticipants: vi.fn(async () => {
@@ -171,14 +171,14 @@ describe('PluginCommunityOperations', () => {
       communityUnlinked: false,
       left: true,
       chatDeleted: true,
-      managementDeleted: true,
-      detached: true
+      managementDeleted: false,
+      detached: false
     });
-    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'leave', 'deleteChat', 'discover', 'deleteFromManagement']);
+    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'leave', 'deleteChat', 'knownGroups', 'markLeft']);
   });
 
-  it('removes management after leaving even when live discovery still returns the chat', async () => {
-    const deleteFromManagement = vi.fn(async () => true);
+  it('marks management left after leaving even when the live group list still returns the chat', async () => {
+    const markLeft = vi.fn(async () => 1);
     const ops = createPluginCommunityOperations({
       db: {} as never,
       botProfileId: 'profile-1',
@@ -188,10 +188,10 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        discover: vi.fn(async () => [{ chatId: 'event-group@g.us', displayName: 'Event Group' }]),
-        deleteFromManagement
+        markLeft
       } as never,
       transport: {
+        getKnownGroups: vi.fn(async () => [{ chatId: 'event-group@g.us', displayName: 'Event Group' }]),
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
         getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupParticipants: vi.fn(async () => [{ wid: 'bot@c.us', isAdmin: true, isSuperAdmin: false }]),
@@ -217,10 +217,21 @@ describe('PluginCommunityOperations', () => {
     })).resolves.toMatchObject({
       left: true,
       chatDeleted: true,
-      managementDeleted: true,
-      detached: true
+      managementDeleted: false,
+      detached: false,
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'managementCleanup',
+          status: 'succeeded',
+          details: expect.objectContaining({
+            reason: 'bot left WhatsApp chat after delete flow',
+            absentFromLiveGroups: false,
+            retainedForArchiveLineage: true
+          })
+        })
+      ])
     });
-    expect(deleteFromManagement).toHaveBeenCalledWith('event-group@g.us', 'bot left WhatsApp chat after delete flow');
+    expect(markLeft).toHaveBeenCalledWith('event-group@g.us');
   });
 
   it('unlinks a community child group after participant removals and before leaving', async () => {
@@ -234,16 +245,16 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        discover: vi.fn(async () => {
-          calls.push('discover');
-          return [];
-        }),
-        deleteFromManagement: vi.fn(async () => {
-          calls.push('deleteFromManagement');
-          return true;
+        markLeft: vi.fn(async () => {
+          calls.push('markLeft');
+          return 1;
         })
       } as never,
       transport: {
+        getKnownGroups: vi.fn(async () => {
+          calls.push('knownGroups');
+          return [];
+        }),
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
         getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupMetadataSnapshot: vi.fn(async () => {
@@ -294,10 +305,19 @@ describe('PluginCommunityOperations', () => {
       communityUnlinked: true,
       left: true,
       chatDeleted: true,
-      managementDeleted: true,
-      detached: true
+      managementDeleted: false,
+      detached: false,
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          name: 'managementCleanup',
+          status: 'succeeded',
+          details: expect.objectContaining({
+            retainedForArchiveLineage: true
+          })
+        })
+      ])
     });
-    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'unlink', 'leave', 'deleteChat', 'discover', 'deleteFromManagement']);
+    expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'unlink', 'leave', 'deleteChat', 'knownGroups', 'markLeft']);
   });
 
   it('does not mutate group membership when archive replay fails', async () => {
@@ -343,7 +363,7 @@ describe('PluginCommunityOperations', () => {
   it('reports participant removal failures while continuing the delete flow', async () => {
     const leaveGroup = vi.fn();
     const deleteChat = vi.fn(async () => true);
-    const deleteFromManagement = vi.fn(async () => true);
+    const markLeft = vi.fn(async () => 1);
     const ops = createPluginCommunityOperations({
       db: {} as never,
       botProfileId: 'profile-1',
@@ -353,10 +373,10 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        discover: vi.fn(async () => []),
-        deleteFromManagement
+        markLeft
       } as never,
       transport: {
+        getKnownGroups: vi.fn(async () => []),
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
         getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupMetadataSnapshot: vi.fn(async () => ({
@@ -400,21 +420,22 @@ describe('PluginCommunityOperations', () => {
       communityUnlinked: true,
       left: true,
       chatDeleted: true,
-      managementDeleted: true,
-      detached: true,
+      managementDeleted: false,
+      detached: false,
       steps: expect.arrayContaining([
-        expect.objectContaining({ name: 'removeParticipants', status: 'partial' })
+        expect.objectContaining({ name: 'removeParticipants', status: 'partial' }),
+        expect.objectContaining({ name: 'managementCleanup', status: 'succeeded' })
       ])
     });
     expect(leaveGroup).toHaveBeenCalledWith('event-group@g.us');
     expect(deleteChat).toHaveBeenCalledWith('event-group@g.us');
-    expect(deleteFromManagement).toHaveBeenCalledWith('event-group@g.us', 'deleted WhatsApp chat absent from live discovery');
+    expect(markLeft).toHaveBeenCalledWith('event-group@g.us');
   });
 
   it('reports community unlink failure while continuing the delete flow', async () => {
     const leaveGroup = vi.fn();
     const deleteChat = vi.fn(async () => true);
-    const deleteFromManagement = vi.fn(async () => true);
+    const markLeft = vi.fn(async () => 1);
     const ops = createPluginCommunityOperations({
       db: {} as never,
       botProfileId: 'profile-1',
@@ -424,10 +445,10 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        discover: vi.fn(async () => []),
-        deleteFromManagement
+        markLeft
       } as never,
       transport: {
+        getKnownGroups: vi.fn(async () => []),
         getCurrentBotWid: vi.fn(async () => 'bot@c.us'),
         getGroupCapabilities: vi.fn(async () => capabilities()),
         getGroupMetadataSnapshot: vi.fn(async () => ({
@@ -467,15 +488,16 @@ describe('PluginCommunityOperations', () => {
       communityUnlinkFailed: 'unlink rejected',
       left: true,
       chatDeleted: true,
-      managementDeleted: true,
-      detached: true,
+      managementDeleted: false,
+      detached: false,
       steps: expect.arrayContaining([
-        expect.objectContaining({ name: 'unlinkCommunity', status: 'failed', message: 'unlink rejected' })
+        expect.objectContaining({ name: 'unlinkCommunity', status: 'failed', message: 'unlink rejected' }),
+        expect.objectContaining({ name: 'managementCleanup', status: 'succeeded' })
       ])
     });
     expect(leaveGroup).toHaveBeenCalledWith('event-group@g.us');
     expect(deleteChat).toHaveBeenCalledWith('event-group@g.us');
-    expect(deleteFromManagement).toHaveBeenCalledWith('event-group@g.us', 'deleted WhatsApp chat absent from live discovery');
+    expect(markLeft).toHaveBeenCalledWith('event-group@g.us');
   });
 });
 

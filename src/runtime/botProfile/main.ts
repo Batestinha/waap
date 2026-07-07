@@ -31,7 +31,7 @@ import { registerPermissionCommands } from '../../adminBot/commands/permissionCo
 import { AccountManager } from '../../platform/governance/accounts/accountManager';
 import { registerAccountCommands } from '../../adminBot/commands/accountCommands';
 import { GroupManager } from '../../platform/governance/groups/groupManager';
-import { deleteGroupForEveryone, type DeleteGroupForEveryoneResult } from '../../platform/governance/groups/groupLifecycle';
+import { deleteGroupForEveryone, markDeletedGroupsLeftForArchiveLineage } from '../../platform/governance/groups/groupLifecycle';
 import { registerGroupCommands } from '../../adminBot/commands/groupCommands';
 import { ScopeManager } from '../../platform/governance/scopes/scopeManager';
 import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
@@ -153,7 +153,7 @@ async function main(): Promise<void> {
     queue,
     audit: new PrismaAuditLogger(prisma),
     outbox,
-    afterGroupDeletion: (result) => removeDeletedGroupsFromManagementIfAbsent(groupManager, transport, result)
+    afterGroupDeletion: (result) => markDeletedGroupsLeftForArchiveLineage({ groups: groupManager, transport, result })
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
@@ -1404,7 +1404,7 @@ function createRuntimeAdminActions(input: {
         case 'group.deleteForEveryone': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
           const result = await deleteGroupForEveryone({ transport: input.transport, chatId: parsed.chatId });
-          await removeDeletedGroupsFromManagementIfAbsent(input.groups, input.transport, result);
+          await markDeletedGroupsLeftForArchiveLineage({ groups: input.groups, transport: input.transport, result });
           return result;
         }
         case 'community.delete': {
@@ -1414,7 +1414,7 @@ function createRuntimeAdminActions(input: {
             chatId: parsed.chatId,
             deleteChildren: parsed.deleteChildren === true
           });
-          await removeDeletedGroupsFromManagementIfAbsent(input.groups, input.transport, result);
+          await markDeletedGroupsLeftForArchiveLineage({ groups: input.groups, transport: input.transport, result });
           return result;
         }
         case 'native.community.name.set':
@@ -1586,82 +1586,6 @@ async function replayTargetChatIds(
   return uniqueRuntimeChatIds(listed.groups.map((group) => group.chatId));
 }
 
-async function removeDeletedGroupsFromManagementIfAbsent(
-  groups: GroupManager,
-  transport: TransportAdapter,
-  result: DeleteGroupForEveryoneResult
-): Promise<void> {
-  const discoveredGroups = await groups.discover(transport).catch((error) => {
-    appendManagementCleanupFailure(result, `Live discovery failed after delete flow: ${runtimeErrorMessage(error)}`);
-    return null;
-  });
-  if (!discoveredGroups) {
-    return;
-  }
-  const liveChatIds = new Set(discoveredGroups.map((group) => group.chatId));
-  await removeDeletedGroupResultFromManagement(groups, result, liveChatIds);
-}
-
-async function removeDeletedGroupResultFromManagement(
-  groups: GroupManager,
-  result: DeleteGroupForEveryoneResult,
-  liveChatIds: Set<string>
-): Promise<void> {
-  for (const child of result.childResults ?? []) {
-    await removeDeletedGroupResultFromManagement(groups, child, liveChatIds);
-  }
-  const absentFromDiscovery = !liveChatIds.has(result.chatId);
-  if (absentFromDiscovery || result.left) {
-    const reason = absentFromDiscovery && result.chatDeleted
-      ? 'deleted WhatsApp chat absent from live discovery'
-      : result.left
-        ? 'bot left WhatsApp chat after delete flow'
-        : 'group absent from live discovery after delete flow';
-    try {
-      const managementDeleted = await groups.deleteFromManagement(result.chatId, reason);
-      result.managementDeleted = managementDeleted;
-      result.steps.push({
-        name: 'managementCleanup',
-        status: managementDeleted ? 'succeeded' : 'failed',
-        details: { reason, absentFromDiscovery },
-        ...(managementDeleted ? {} : { message: 'Group was not removed from management.' })
-      });
-      if (!managementDeleted) {
-        result.managementDeleteFailed = 'Group was not removed from management.';
-      }
-    } catch (error) {
-      result.managementDeleted = false;
-      result.managementDeleteFailed = runtimeErrorMessage(error);
-      result.steps.push({
-        name: 'managementCleanup',
-        status: 'failed',
-        message: result.managementDeleteFailed,
-        details: { reason, absentFromDiscovery }
-      });
-    }
-    return;
-  }
-  result.managementDeleted = false;
-  result.steps.push({
-    name: 'managementCleanup',
-    status: 'skipped',
-    message: 'Group still appears live and the bot did not leave.'
-  });
-}
-
-function appendManagementCleanupFailure(result: DeleteGroupForEveryoneResult, message: string): void {
-  for (const child of result.childResults ?? []) {
-    appendManagementCleanupFailure(child, message);
-  }
-  result.managementDeleted = false;
-  result.managementDeleteFailed = message;
-  result.steps.push({
-    name: 'managementCleanup',
-    status: 'failed',
-    message
-  });
-}
-
 async function executeNativeControlMutation(
   actionId: string,
   body: unknown,
@@ -1771,7 +1695,7 @@ async function executeNativeControlMutation(
     case 'native.community.deactivate':
     case 'native.group.deleteForEveryone': {
       const result = await deleteGroupForEveryone({ transport: deps.transport, chatId: parsed.chatId });
-      await removeDeletedGroupsFromManagementIfAbsent(deps.groups, deps.transport, result);
+      await markDeletedGroupsLeftForArchiveLineage({ groups: deps.groups, transport: deps.transport, result });
       return { controlId: descriptor.id, ...result };
     }
     case 'native.message.send': {

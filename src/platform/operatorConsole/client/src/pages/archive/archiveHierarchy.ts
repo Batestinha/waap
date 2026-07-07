@@ -136,12 +136,7 @@ export function archiveChatSections(tree: GroupTreeState, chats: Array<Record<st
     sections.push({ key: 'standalone', title: 'Standalone Groups', entries: activeStandaloneEntries.sort(compareArchiveEntries) });
   }
 
-  const unmatchedEntries = [...chatById.entries()]
-    .filter(([chatId]) => !usedChatIds.has(chatId))
-    .filter(([chatId, chat]) => isGroupArchiveChat(chatId, chat))
-    .map(([chatId, chat]) => archiveEntryForUnmatchedChat(chatId, chat))
-    .sort(compareArchiveEntries);
-  const allRetiredStandaloneEntries = [...retiredStandaloneEntries, ...unmatchedEntries].sort(compareArchiveEntries);
+  const allRetiredStandaloneEntries = retiredStandaloneEntries.sort(compareArchiveEntries);
   if (allRetiredStandaloneEntries.length > 0) {
     sections.push({ key: 'retired-standalone', title: 'Retired Standalone Groups', entries: allRetiredStandaloneEntries });
   }
@@ -198,24 +193,8 @@ function archiveEntryForGroup(
   };
 }
 
-function archiveEntryForUnmatchedChat(chatId: string, chat: Record<string, unknown>): ArchiveChatEntry {
-  return {
-    key: chatId,
-    chatId,
-    displayName: displayNameForArchivedChat(chat, chatId),
-    kind: 'Group',
-    chat,
-    scopes: []
-  };
-}
-
 function isRetiredEntry(entry: ArchiveChatEntry): boolean {
   return entry.chat.retired === true || entry.group?.enrollmentStatus === 'LEFT';
-}
-
-function isGroupArchiveChat(chatId: string, chat: Record<string, unknown>): boolean {
-  const context = stringFromUnknown(chat.context).trim().toLowerCase();
-  return context === 'group' || chatId.endsWith('@g.us');
 }
 
 function indexedArchiveChats(chats: Array<Record<string, unknown>>): Map<string, Record<string, unknown>> {
@@ -231,16 +210,6 @@ function indexedArchiveChats(chats: Array<Record<string, unknown>>): Map<string,
 
 function displayNameForGroup(group: GroupSummary): string {
   return group.displayName?.trim() || group.chatId;
-}
-
-function displayNameForArchivedChat(chat: Record<string, unknown>, chatId: string): string {
-  return stringFromUnknown(
-    chat.chatDisplayName ??
-    chat.groupDisplayName ??
-    chat.displayName ??
-    chat.name ??
-    chat.title
-  ).trim() || chatId || 'Archived chat';
 }
 
 function scopeLabels(group: GroupSummary): string[] {

@@ -57,9 +57,9 @@ describe('operator console archive hierarchy', () => {
     expect(community?.children?.[1]?.entries?.[0]).toMatchObject({ kind: 'Child group', displayName: 'Retired Ops Group' });
     expect(sections[1]?.entries?.[0]).toMatchObject({ kind: 'Group', displayName: 'Standalone Ops' });
     expect(sections[2]?.entries?.map((entry) => entry.displayName)).toEqual([
-      'Archive Missing Name',
       'Retired Standalone Ops'
     ]);
+    expect(archiveChatSectionEntries(sections).some((entry) => entry.chatId === 'missing@g.us')).toBe(false);
     expect(archiveChatSelectOptions(sections)).toContainEqual({
       value: 'child@g.us',
       label: 'Ops Group / child@g.us'
@@ -69,7 +69,6 @@ describe('operator console archive hierarchy', () => {
       'child@g.us',
       'retired-child@g.us',
       'standalone@g.us',
-      'missing@g.us',
       'retired-standalone@g.us'
     ]);
   });

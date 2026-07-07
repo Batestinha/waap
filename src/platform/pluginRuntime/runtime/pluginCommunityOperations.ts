@@ -3,7 +3,7 @@ import { EnrollmentStatus } from '@prisma/client';
 import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
-import { deleteGroupForEveryone, type DeleteGroupForEveryoneResult } from '../../governance/groups/groupLifecycle';
+import { deleteGroupForEveryone, markDeletedGroupsLeftForArchiveLineage, type DeleteGroupForEveryoneResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type { CreatedGroup, TransportAdapter } from '../../transport/transportTypes';
 
@@ -239,48 +239,12 @@ export function createPluginCommunityOperations(
         transport: deps.transport,
         chatId: input.chatId
       });
-      const liveGroups = await deps.groups.discover(deps.transport).catch((error) => {
-        const message = `Live discovery failed after delete flow: ${errorMessage(error)}`;
-        lifecycle.managementDeleted = false;
-        lifecycle.managementDeleteFailed = message;
-        lifecycle.steps.push({ name: 'managementCleanup', status: 'failed', message });
-        return null;
+      await markDeletedGroupsLeftForArchiveLineage({
+        groups: deps.groups,
+        transport: deps.transport,
+        result: lifecycle
       });
-      const stillKnownToTransport = liveGroups?.some((group) => group.chatId === input.chatId) ?? true;
-      let managementDeleted = false;
-      if (liveGroups) {
-        const managementReason = stillKnownToTransport
-          ? 'bot left WhatsApp chat after delete flow'
-          : 'deleted WhatsApp chat absent from live discovery';
-        try {
-          managementDeleted = await deps.groups.deleteFromManagement(input.chatId, managementReason);
-          lifecycle.managementDeleted = managementDeleted;
-          if (!managementDeleted) {
-            lifecycle.managementDeleteFailed = 'Group was not removed from management.';
-          }
-          lifecycle.steps.push({
-            name: 'managementCleanup',
-            status: managementDeleted ? 'succeeded' : 'failed',
-            details: {
-              stillKnownToTransport,
-              reason: managementReason
-            },
-            ...(managementDeleted ? {} : { message: 'Group was not removed from management.' })
-          });
-        } catch (error) {
-          lifecycle.managementDeleted = false;
-          lifecycle.managementDeleteFailed = errorMessage(error);
-          lifecycle.steps.push({
-            name: 'managementCleanup',
-            status: 'failed',
-            message: lifecycle.managementDeleteFailed,
-            details: {
-              stillKnownToTransport,
-              reason: managementReason
-            }
-          });
-        }
-      }
+      const managementDeleted = lifecycle.managementDeleted ?? false;
       return {
         chatId: input.chatId,
         removedWids: lifecycle.removedParticipantWids,
@@ -314,8 +278,4 @@ function sameStringSet(left: string[], right: string[]): boolean {
   const normalizedRight = uniqueStrings(right);
   return normalizedLeft.length === normalizedRight.length &&
     normalizedLeft.every((value, index) => value === normalizedRight[index]);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

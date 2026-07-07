@@ -43,6 +43,10 @@ export interface DeleteGroupForEveryoneResult {
   childResults?: DeleteGroupForEveryoneResult[] | undefined;
 }
 
+export interface DeleteGroupManagementRegistry {
+  markLeft(chatId: string): Promise<number | void>;
+}
+
 export async function deleteGroupForEveryone(input: {
   transport: TransportAdapter;
   chatId: string;
@@ -233,6 +237,90 @@ export async function deleteGroupForEveryone(input: {
     ...(chatDeleteFailed ? { chatDeleteFailed } : {}),
     ...(childResults.length ? { childResults } : {})
   };
+}
+
+export async function markDeletedGroupsLeftForArchiveLineage(input: {
+  groups: DeleteGroupManagementRegistry;
+  transport: TransportAdapter;
+  result: DeleteGroupForEveryoneResult;
+}): Promise<void> {
+  const liveGroups = await input.transport.getKnownGroups().catch((error) => {
+    appendManagementCleanupFailure(input.result, `Live group listing failed after delete flow: ${errorMessage(error)}`);
+    return null;
+  });
+  if (!liveGroups) {
+    return;
+  }
+  const liveChatIds = new Set(liveGroups.map((group) => group.chatId));
+  await markDeletedGroupResultLeftForArchiveLineage(input.groups, input.result, liveChatIds);
+}
+
+async function markDeletedGroupResultLeftForArchiveLineage(
+  groups: DeleteGroupManagementRegistry,
+  result: DeleteGroupForEveryoneResult,
+  liveChatIds: Set<string>
+): Promise<void> {
+  for (const child of result.childResults ?? []) {
+    await markDeletedGroupResultLeftForArchiveLineage(groups, child, liveChatIds);
+  }
+  const absentFromLiveGroups = !liveChatIds.has(result.chatId);
+  if (absentFromLiveGroups || result.left) {
+    const reason = absentFromLiveGroups && result.chatDeleted
+      ? 'deleted WhatsApp chat absent from live discovery'
+      : result.left
+        ? 'bot left WhatsApp chat after delete flow'
+        : 'group absent from live discovery after delete flow';
+    try {
+      const markedRows = await groups.markLeft(result.chatId);
+      const markedLeft = markedRows === undefined || markedRows > 0;
+      result.managementDeleted = false;
+      result.steps.push({
+        name: 'managementCleanup',
+        status: markedLeft ? 'succeeded' : 'failed',
+        message: markedLeft
+          ? 'Group marked left; retained management metadata for archive lineage.'
+          : 'Group was not marked left in management.',
+        details: {
+          reason,
+          absentFromLiveGroups,
+          retainedForArchiveLineage: markedLeft,
+          ...(markedRows !== undefined ? { markedRows } : {})
+        }
+      });
+      if (!markedLeft) {
+        result.managementDeleteFailed = 'Group was not marked left in management.';
+      }
+    } catch (error) {
+      result.managementDeleted = false;
+      result.managementDeleteFailed = errorMessage(error);
+      result.steps.push({
+        name: 'managementCleanup',
+        status: 'failed',
+        message: result.managementDeleteFailed,
+        details: { reason, absentFromLiveGroups }
+      });
+    }
+    return;
+  }
+  result.managementDeleted = false;
+  result.steps.push({
+    name: 'managementCleanup',
+    status: 'skipped',
+    message: 'Group still appears live and the bot did not leave.'
+  });
+}
+
+function appendManagementCleanupFailure(result: DeleteGroupForEveryoneResult, message: string): void {
+  for (const child of result.childResults ?? []) {
+    appendManagementCleanupFailure(child, message);
+  }
+  result.managementDeleted = false;
+  result.managementDeleteFailed = message;
+  result.steps.push({
+    name: 'managementCleanup',
+    status: 'failed',
+    message
+  });
 }
 
 function canRemoveParticipants(capabilities: GroupCapabilities | null): boolean {

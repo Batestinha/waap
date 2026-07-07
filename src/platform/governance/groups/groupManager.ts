@@ -875,11 +875,12 @@ export class GroupManager {
     }
   }
 
-  async markLeft(chatId: string): Promise<void> {
-    await this.db.groupRegistry.updateMany({
+  async markLeft(chatId: string): Promise<number> {
+    const result = await this.db.groupRegistry.updateMany({
       where: { runtimeBindingId: this.runtimeBindingId, chatId },
       data: { enrollmentStatus: EnrollmentStatus.LEFT }
     });
+    return result.count;
   }
 
   async deleteFromManagement(chatId: string, reason: string): Promise<boolean> {
