@@ -1,6 +1,6 @@
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
-import type { ChatArchivePolicy } from '../../chatArchive';
+import type { ChatArchiveExportDocument, ChatArchivePolicy } from '../../chatArchive';
 import type { I18nService } from '../../i18n';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { BotJobQueue } from '../../jobs/queue';
@@ -28,7 +28,7 @@ import { MemoryPluginEphemeralStore, type PluginEphemeralStore } from './pluginE
 import type { PluginMediaStore } from './pluginMediaStore';
 import type { PluginDatabaseRegistry } from './pluginDatabase';
 import { PluginScopeResolver, type ResolvedPluginScope } from './pluginScopeResolver';
-import type { PluginPermissionExplanation, PluginRuntimeContext } from './pluginRuntimeContext';
+import type { PluginChatArchiveExportInput, PluginPermissionExplanation, PluginRuntimeContext } from './pluginRuntimeContext';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
@@ -67,6 +67,7 @@ export interface PluginEventDispatcherDeps {
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   doasPublishPoll?: NonNullable<PluginRuntimeContext['doasPublishPoll']> | undefined;
+  exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
   createGroup?: ((input: {
     title: string;
@@ -335,6 +336,7 @@ export class PluginEventDispatcher {
   private runtimeContext(plugin: BotPlugin) {
     const pluginId = plugin.manifest.pluginId;
     const databases = this.deps.databaseRegistryFactory?.(plugin);
+    const exportChatArchive = this.deps.exportChatArchive;
     return {
       pluginId,
       manifest: plugin.manifest,
@@ -371,6 +373,15 @@ export class PluginEventDispatcher {
       ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
       ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
       ...(this.deps.doasPublishPoll ? { doasPublishPoll: this.deps.doasPublishPoll } : {}),
+      ...(exportChatArchive ? {
+        exportChatArchive: async (input: PluginChatArchiveExportInput) => {
+          const scopes = await this.deps.scopeResolver.resolveGroupScopes(input.chatId);
+          if (!scopes.some((scope) => scope.scopeId === input.scopeId)) {
+            throw new Error(`Archived chat ${input.chatId} is not in plugin scope ${input.scopeId}`);
+          }
+          return exportChatArchive(input);
+        }
+      } : {}),
       ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),
       ...(this.deps.createGroup ? { createGroup: this.deps.createGroup } : {}),
       ...(this.deps.registerManagedGroup ? { registerManagedGroup: this.deps.registerManagedGroup } : {}),

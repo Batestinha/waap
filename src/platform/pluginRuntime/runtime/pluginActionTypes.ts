@@ -1,4 +1,4 @@
-import type { ScheduledEventInput } from '../../transport/transportTypes';
+import type { ScheduledEventInput, TransportFile } from '../../transport/transportTypes';
 
 export type PluginAction =
   | {
@@ -18,6 +18,12 @@ export type PluginAction =
       type: 'message.sendScheduledEvent';
       chatId: string;
       event: ScheduledEventInput;
+    }
+  | {
+      type: 'message.sendDocument';
+      chatId: string;
+      file: TransportFile;
+      quotedMessageId?: string | undefined;
     }
   | {
       type: 'message.delete';
@@ -178,6 +184,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'message.sendText',
   'message.sendPoll',
   'message.sendScheduledEvent',
+  'message.sendDocument',
   'message.delete',
   'message.pin',
   'message.unpin',

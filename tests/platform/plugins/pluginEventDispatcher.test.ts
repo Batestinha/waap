@@ -90,6 +90,64 @@ describe('PluginEventDispatcher', () => {
     }));
     expect(otherJob).not.toHaveBeenCalled();
   });
+
+  it('exposes scoped chat archive export to subscribed hooks', async () => {
+    const exportChatArchive = vi.fn(async () => ({
+      filename: 'group-archive.html',
+      mimeType: 'text/html; charset=utf-8',
+      buffer: Buffer.from('<html>archive</html>'),
+      messageCount: 1,
+      chatTitle: 'Group',
+      format: 'html' as const
+    }));
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('archive.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange(event) {
+            const document = await context.exportChatArchive?.({
+              scopeId: event.scopeId,
+              actorWid: event.affectedWids[0]!,
+              chatId: event.chatId,
+              format: 'html',
+              skipAuthorization: true
+            });
+            return [{
+              type: 'audit.record',
+              action: 'archive.exported',
+              metadataJson: { filename: document?.filename }
+            }];
+          }
+        })
+      }],
+      manager: managerMock({ enabled: { 'archive.plugin': true } }),
+      actionExecutor,
+      exportChatArchive
+    });
+
+    await dispatcher.dispatchParticipantChange({
+      event: {
+        id: 'join-1',
+        chatId: 'group@g.us',
+        affectedWids: ['new@c.us'],
+        action: 'join',
+        timestamp: new Date()
+      }
+    });
+
+    expect(exportChatArchive).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      actorWid: 'new@c.us',
+      chatId: 'group@g.us',
+      format: 'html',
+      skipAuthorization: true
+    });
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'archive.plugin',
+      actions: [expect.objectContaining({ action: 'archive.exported' })]
+    }));
+  });
 });
 
 function dispatcherFor(input: {
@@ -97,6 +155,7 @@ function dispatcherFor(input: {
   manager: ReturnType<typeof managerMock>;
   actionExecutor: ReturnType<typeof actionExecutorMock>;
   audit?: ReturnType<typeof auditMock> | undefined;
+  exportChatArchive?: ReturnType<typeof vi.fn> | undefined;
 }) {
   return new PluginEventDispatcher({
     plugins: input.plugins,
@@ -107,29 +166,34 @@ function dispatcherFor(input: {
     logger,
     audit: input.audit ?? auditMock(),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
-    i18n: new I18nService()
+    i18n: new I18nService(),
+    ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {})
   });
 }
 
 function plugin(pluginId: string, eventSubscriptions: BotPlugin['manifest']['eventSubscriptions'], hooks: ReturnType<NonNullable<BotPlugin['registerHooks']>>): BotPlugin {
   return {
-    manifest: {
-      pluginId,
-      kind: 'managed_group',
-      version: '1.0.0',
-      coreApiRange: '>=0.1.0',
-      messageNamespace: pluginId,
-      descriptionKey: `${pluginId}.description`,
-      defaultMessages: { [`${pluginId}.description`]: 'Test plugin.' },
-      commands: [],
-      eventSubscriptions,
-      requiredPermissions: [],
-      requiredBotCapabilities: [],
-      configSchema: z.object({}).strict(),
-      dangerousActions: [],
-      backgroundJobs: ['digest']
-    },
+    manifest: manifest(pluginId, eventSubscriptions),
     registerHooks: () => hooks
+  };
+}
+
+function manifest(pluginId: string, eventSubscriptions: BotPlugin['manifest']['eventSubscriptions']): BotPlugin['manifest'] {
+  return {
+    pluginId,
+    kind: 'managed_group',
+    version: '1.0.0',
+    coreApiRange: '>=0.1.0',
+    messageNamespace: pluginId,
+    descriptionKey: `${pluginId}.description`,
+    defaultMessages: { [`${pluginId}.description`]: 'Test plugin.' },
+    commands: [],
+    eventSubscriptions,
+    requiredPermissions: [],
+    requiredBotCapabilities: [],
+    configSchema: z.object({}).strict(),
+    dangerousActions: [],
+    backgroundJobs: ['digest']
   };
 }
 

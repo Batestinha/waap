@@ -96,7 +96,8 @@ export class PluginActionExecutor {
         actionType === 'plugin.enqueueJob' ||
         actionType === 'message.sendText' ||
         actionType === 'message.sendPoll' ||
-        actionType === 'message.sendScheduledEvent';
+        actionType === 'message.sendScheduledEvent' ||
+        actionType === 'message.sendDocument';
     }
     return true;
   }
@@ -225,6 +226,11 @@ export class PluginActionExecutor {
           await this.deps.transport.sendScheduledEvent(action.chatId, action.event);
         }
         return;
+      case 'message.sendDocument':
+        await this.deps.transport.sendDocument(action.chatId, action.file, {
+          ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {})
+        });
+        return;
       case 'message.delete':
         await this.deps.transport.deleteMessage(action.messageId);
         return;
@@ -331,12 +337,13 @@ export class PluginActionExecutor {
 
   private isGroupMessageSend(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' }
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' }
   > {
     return (
       action.type === 'message.sendText' ||
       action.type === 'message.sendPoll' ||
-      action.type === 'message.sendScheduledEvent'
+      action.type === 'message.sendScheduledEvent' ||
+      action.type === 'message.sendDocument'
     ) && action.chatId.endsWith('@g.us');
   }
 
@@ -352,9 +359,26 @@ export class PluginActionExecutor {
       targetJson: {
         pluginId: input.pluginId,
         actionType: isKnownPluginAction(input.action) ? input.action.type : 'unknown',
-        action: input.action
+        action: this.auditAction(input.action)
       },
       ...(reason ? { metadataJson: { reason } } : {})
     });
+  }
+
+  private auditAction(action: PluginAction): unknown {
+    if (action.type !== 'message.sendDocument') {
+      return action;
+    }
+    return {
+      type: action.type,
+      chatId: action.chatId,
+      ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+      file: {
+        filename: action.file.filename,
+        mimeType: action.file.mimeType,
+        ...(action.file.buffer ? { sizeBytes: action.file.buffer.length } : {}),
+        hasPath: Boolean(action.file.path)
+      }
+    };
   }
 }

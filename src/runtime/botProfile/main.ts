@@ -281,6 +281,7 @@ async function main(): Promise<void> {
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     doasPublishPoll,
+    exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     ...pluginCommunityOperations,
     actorInScope,
     explainPermission: (input) => pluginPolicy.explain(input)

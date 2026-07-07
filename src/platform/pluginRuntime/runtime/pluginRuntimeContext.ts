@@ -1,6 +1,11 @@
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
-import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../../chatArchive';
+import type {
+  ChatArchiveExportDocument,
+  ChatArchiveExportFormat,
+  ChatArchivePolicy,
+  ChatArchiveReplayResult
+} from '../../chatArchive';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { DeleteGroupForEveryoneStep } from '../../governance/groups/groupLifecycle';
 import type { I18nService } from '../../i18n';
@@ -62,6 +67,16 @@ export interface PluginRuntimeCatalog {
   configFor(pluginId: string, scopeId: string, actorWid?: string | undefined): Promise<Record<string, unknown>>;
 }
 
+export interface PluginChatArchiveExportInput {
+  scopeId: string;
+  actorWid: string;
+  chatId: string;
+  format: ChatArchiveExportFormat;
+  since?: Date | undefined;
+  until?: Date | undefined;
+  skipAuthorization?: boolean | undefined;
+}
+
 export interface PluginRuntimeContext {
   pluginId: string;
   manifest: PluginManifest;
@@ -90,6 +105,7 @@ export interface PluginRuntimeContext {
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   doasPublishPoll?(input: DoasPollPublishInput): Promise<OutboundSendResult>;
+  exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createManagedCommunitySubgroup?(input: {
     scopeId: string;

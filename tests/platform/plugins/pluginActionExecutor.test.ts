@@ -100,6 +100,53 @@ describe('PluginActionExecutor', () => {
     ]);
   });
 
+  it('sends document actions directly and audits file metadata only', async () => {
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit, queue, outbox });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendDocument',
+        chatId: 'user@c.us',
+        file: {
+          filename: 'archive.html',
+          mimeType: 'text/html; charset=utf-8',
+          buffer: Buffer.from('<html>archive</html>')
+        }
+      }
+    });
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toEqual([
+      {
+        chatId: 'user@c.us',
+        kind: 'document',
+        payload: { filename: 'archive.html', mimeType: 'text/html; charset=utf-8' }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed',
+      targetJson: expect.objectContaining({
+        action: {
+          type: 'message.sendDocument',
+          chatId: 'user@c.us',
+          file: {
+            filename: 'archive.html',
+            mimeType: 'text/html; charset=utf-8',
+            sizeBytes: 20,
+            hasPath: false
+          }
+        }
+      })
+    }));
+  });
+
   it('executes declared message pin actions in MANAGE mode', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
