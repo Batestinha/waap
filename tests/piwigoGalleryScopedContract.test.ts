@@ -10,7 +10,7 @@ import { parsePiwigoGalleryConfig } from '../src/plugins/official/piwigo-gallery
 import { linkChoiceCountForScopes, type ConfiguredPiwigoGalleryScope } from '../src/plugins/official/piwigo-gallery/eligibility';
 import { piwigoGalleryPlugin } from '../src/plugins/official/piwigo-gallery';
 import { createPiwigoGalleryHooks } from '../src/plugins/official/piwigo-gallery/hooks';
-import { PIWIGO_GALLERY_FINALIZE_JOB } from '../src/plugins/official/piwigo-gallery/manifest';
+import { PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB, PIWIGO_GALLERY_FINALIZE_JOB } from '../src/plugins/official/piwigo-gallery/manifest';
 import { piwigoGalleryMessages } from '../src/plugins/official/piwigo-gallery/messages';
 import { PiwigoGalleryClient } from '../src/plugins/official/piwigo-gallery/piwigoClient';
 import {
@@ -22,6 +22,7 @@ import {
   getLinkRequestForWid,
   getLinkRequestForWids,
   resolveGalleryConnection,
+  saveAlbumAnnouncement,
   saveBatch,
   saveLinkRequest,
   setActiveBatch,
@@ -289,6 +290,83 @@ describe('Piwigo gallery scoped contract', () => {
     expect(registerPromptHandler).toHaveBeenCalledOnce();
   });
 
+  it('downloads Piwigo files through a scoped gallery command', async () => {
+    const store = new MemoryPluginDataStore();
+    const router = new CommandRouter(
+      {
+        authorize: vi.fn(async () => ({
+          allowed: true,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'group@g.us',
+          managementMode: 'MANAGE'
+        }))
+      } as never,
+      undefined,
+      false,
+      new I18nService()
+    );
+    piwigoGalleryPlugin.registerCommands?.({
+      router,
+      permissions: {} as never,
+      config: {
+        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
+        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+      } as never,
+      flowEngine: {} as never,
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: piwigoTestI18n(),
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      manifest: piwigoGalleryPlugin.manifest,
+      dataStore: store,
+      ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
+      configFor: async () => ({ enabled: true }),
+      enabledFor: async () => true,
+      setConfig: vi.fn(async () => undefined),
+      enqueuePluginJob: vi.fn(async () => undefined)
+    });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = new URL(url).searchParams.get('method');
+      if (method === 'wabp.piwigo.media.people') {
+        expect(requestBodyParam(init, 'whatsapp_jid')).toBe('351928338869@c.us');
+        expect(requestBodyParam(init, 'scope_id')).toBe('scope-1');
+        return piwigoOk({ people: [{ id: 4, label: 'Diogo Batista' }] });
+      }
+      if (method === 'wabp.piwigo.media.downloadForBot') {
+        expect(requestBodyParam(init, 'image_id')).toBe('123');
+        expect(requestBodyParam(init, 'whatsapp_jid')).toBe('351928338869@c.us');
+        expect(requestBodyParam(init, 'scope_id')).toBe('scope-1');
+        return piwigoOk({
+          filename: 'download.jpg',
+          mime_type: 'image/jpeg',
+          content_base64: Buffer.from('downloaded-image').toString('base64')
+        });
+      }
+      throw new Error(`Unexpected Piwigo method: ${method}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await routePiwigoCommand(router, '/gallery download image 123', {
+      chatId: 'group@g.us',
+      senderWid: '118000720031768@lid',
+      authorWid: '118000720031768@lid',
+      senderDisplayName: 'Diogo Batista',
+      context: 'group'
+    }, ['118000720031768@lid', '351928338869@c.us']);
+
+    expect(result.response).toBeUndefined();
+    expect(result.pluginActions).toEqual([{
+      type: 'message.sendDocument',
+      chatId: 'group@g.us',
+      quotedMessageId: 'msg-1',
+      file: {
+        filename: 'download.jpg',
+        mimeType: 'image/jpeg',
+        buffer: Buffer.from('downloaded-image')
+      }
+    }]);
+  });
+
   it('indexes active upload batches under actor aliases', async () => {
     const store = new MemoryPluginDataStore();
     const batch: GalleryUploadBatch = {
@@ -500,6 +578,97 @@ describe('Piwigo gallery scoped contract', () => {
       type: 'message.sendText',
       text: expect.stringContaining('Piwigo returned non-JSON response')
     }));
+  });
+
+  it('announces new Piwigo albums as an ordered WhatsApp media burst', async () => {
+    const store = new MemoryPluginDataStore();
+    await saveAlbumAnnouncement(store, {
+      id: 'announcement-1',
+      dedupeKey: 'upload-1:7',
+      scopeId: 'scope-1',
+      albumId: '7',
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo Batista',
+      observedAt: '2026-07-06T12:00:00.000Z',
+      announceAt: '2026-07-06T14:00:00.000Z',
+      status: 'pending',
+      files: [
+        { imageId: 1, filename: 'first.jpg', mimeType: 'image/jpeg' },
+        { imageId: 2, filename: 'first.mp4', mimeType: 'video/mp4' },
+        { imageId: 3, filename: 'second.jpg', mimeType: 'image/jpeg' },
+        { imageId: 4, filename: 'second.mp4', mimeType: 'video/mp4' },
+        { imageId: 5, filename: 'third.mp4', mimeType: 'video/mp4' },
+        { imageId: 6, filename: 'third.jpg', mimeType: 'image/jpeg' }
+      ]
+    });
+    const downloadedImageIds: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const method = new URL(url).searchParams.get('method');
+      if (method === 'wabp.piwigo.media.downloadForBot') {
+        const imageId = requestBodyParam(init, 'image_id') ?? '';
+        downloadedImageIds.push(imageId);
+        const ext = imageId === '2' || imageId === '4' ? 'mp4' : 'jpg';
+        return piwigoOk({
+          filename: `media-${imageId}.${ext}`,
+          mime_type: ext === 'mp4' ? 'video/mp4' : 'image/jpeg',
+          content_base64: Buffer.from(`media-${imageId}`).toString('base64')
+        });
+      }
+      throw new Error(`Unexpected Piwigo method: ${method}`);
+    }));
+    const hooks = createPiwigoGalleryHooks({
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      manifest: piwigoGalleryPlugin.manifest,
+      config: {
+        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
+        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+      } as never,
+      logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
+      audit: { record: vi.fn(async () => undefined) },
+      dataStore: store,
+      ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: piwigoTestI18n(),
+      configFor: vi.fn(async () => ({
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'announcements@g.us',
+        newAlbumAnnouncementDelayMinutes: 120
+      })),
+      enabledFor: vi.fn(async () => true)
+    } as never);
+
+    const actions = await hooks.onPluginJob?.({
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      scopeId: 'scope-1',
+      groupWid: 'announcements@g.us',
+      jobName: PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
+      payload: { announcementId: 'announcement-1' },
+      runAt: new Date('2026-07-06T14:00:00.000Z'),
+      receivedAt: new Date('2026-07-06T14:00:00.000Z')
+    });
+    const mediaActions = (actions ?? []).filter((action) => action.type === 'message.sendMedia');
+    const saved = await store.get('album-announcement:announcement-1', 'scope-1');
+
+    expect(downloadedImageIds).toEqual(['1', '2', '3', '4', '6']);
+    expect(mediaActions).toHaveLength(5);
+    expect(mediaActions[0]).toMatchObject({
+      type: 'message.sendMedia',
+      chatId: 'announcements@g.us',
+      caption: 'New album Praia added to topomare.de by Diogo Batista',
+      waitUntilMsgSent: true,
+      file: { filename: 'media-1.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('media-1') }
+    });
+    expect(mediaActions.slice(1).every((action) => !('caption' in action))).toBe(true);
+    expect(mediaActions.map((action) => action.file.filename)).toEqual([
+      'media-1.jpg',
+      'media-2.mp4',
+      'media-3.jpg',
+      'media-4.mp4',
+      'media-6.jpg'
+    ]);
+    expect(saved).toMatchObject({ status: 'announced', announcedAt: expect.any(String) });
   });
 
   it('preserves concurrent document appends for the same active batch', async () => {

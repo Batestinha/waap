@@ -88,4 +88,145 @@ describe('Piwigo runtime actions', () => {
 
     expect(transport.sentMessages).toHaveLength(0);
   });
+
+  it('stores and schedules Piwigo new-album announcements from the internal callback', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-07T10:00:00.000Z'));
+    try {
+      const store = new MemoryPluginDataStore();
+      const queue = { add: vi.fn(async () => undefined) };
+      const actions = new PiwigoRuntimeActions({
+        transport: new MockTransportAdapter(),
+        dataStore: store,
+        queue: queue as never,
+        configForScope: async () => ({
+          enabled: true,
+          newAlbumAnnouncementsEnabled: true,
+          announcementGroupWid: 'announcements@g.us',
+          newAlbumAnnouncementDelayMinutes: 120
+        }),
+        groupBelongsToScope: async () => true
+      });
+
+      const payload = {
+        eventId: 'upload-1',
+        scopeId: 'scope-1',
+        albumId: 42,
+        albumName: 'Praia',
+        siteLabel: 'topomare.de',
+        userDisplayName: 'Diogo',
+        observedAt: '2026-07-07T09:30:00.000Z',
+        files: [{
+          imageId: 100,
+          filename: 'photo.jpg',
+          mimeType: 'image/jpeg'
+        }]
+      };
+
+      const result = await actions.execute('piwigo.albumUploadObserved', payload);
+      const duplicate = await actions.execute('piwigo.albumUploadObserved', payload);
+
+      expect(result).toMatchObject({
+        accepted: true,
+        duplicate: false,
+        announceAt: '2026-07-07T11:30:00.000Z'
+      });
+      expect(duplicate).toMatchObject({
+        accepted: true,
+        duplicate: true,
+        announceAt: '2026-07-07T11:30:00.000Z'
+      });
+      expect(queue.add).toHaveBeenCalledTimes(1);
+      expect(queue.add).toHaveBeenCalledWith(
+        'plugin.job',
+        expect.objectContaining({
+          type: 'plugin.job',
+          payload: expect.objectContaining({
+            pluginId: 'official.piwigo-gallery',
+            jobName: 'piwigo-gallery.announce-new-album',
+            scopeId: 'scope-1',
+            groupWid: 'announcements@g.us',
+            payload: expect.objectContaining({ announcementId: expect.any(String) })
+          })
+        }),
+        expect.objectContaining({ delay: 90 * 60 * 1000 })
+      );
+      expect(store.values()).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          status: 'pending',
+          albumName: 'Praia',
+          announceAt: '2026-07-07T11:30:00.000Z'
+        })
+      ]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores Piwigo new-album callbacks when announcements are disabled for the scope', async () => {
+    const queue = { add: vi.fn(async () => undefined) };
+    const actions = new PiwigoRuntimeActions({
+      transport: new MockTransportAdapter(),
+      dataStore: new MemoryPluginDataStore(),
+      queue: queue as never,
+      configForScope: async () => ({
+        enabled: true,
+        newAlbumAnnouncementsEnabled: false,
+        announcementGroupWid: 'announcements@g.us'
+      })
+    });
+
+    await expect(actions.execute('piwigo.albumUploadObserved', {
+      eventId: 'upload-1',
+      scopeId: 'scope-1',
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo',
+      files: [{
+        imageId: 100,
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg'
+      }]
+    })).resolves.toMatchObject({
+      accepted: false,
+      duplicate: false,
+      reason: expect.stringContaining('disabled')
+    });
+
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('rejects Piwigo new-album callbacks when the announcement group is outside the scope', async () => {
+    const queue = { add: vi.fn(async () => undefined) };
+    const actions = new PiwigoRuntimeActions({
+      transport: new MockTransportAdapter(),
+      dataStore: new MemoryPluginDataStore(),
+      queue: queue as never,
+      configForScope: async () => ({
+        enabled: true,
+        newAlbumAnnouncementsEnabled: true,
+        announcementGroupWid: 'other@g.us'
+      }),
+      groupBelongsToScope: async () => false
+    });
+
+    await expect(actions.execute('piwigo.albumUploadObserved', {
+      eventId: 'upload-1',
+      scopeId: 'scope-1',
+      albumName: 'Praia',
+      siteLabel: 'topomare.de',
+      userDisplayName: 'Diogo',
+      files: [{
+        imageId: 100,
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg'
+      }]
+    })).resolves.toMatchObject({
+      accepted: false,
+      duplicate: false,
+      reason: expect.stringContaining('scope')
+    });
+
+    expect(queue.add).not.toHaveBeenCalled();
+  });
 });

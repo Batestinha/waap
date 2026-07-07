@@ -9,6 +9,11 @@ export interface SendTextOptions {
   mentionedWids?: string[] | undefined;
 }
 
+export interface SendMediaOptions extends SendTextOptions {
+  caption?: string | undefined;
+  waitUntilMsgSent?: boolean | undefined;
+}
+
 export interface ChatMessageFetchOptions {
   limit?: number | undefined;
   fromMe?: boolean | undefined;
@@ -313,6 +318,7 @@ export interface TransportAdapter {
   getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   syncChatHistory?(chatId: string): Promise<boolean>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;
+  sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
   sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
   deleteMessage(messageId: string): Promise<void>;
@@ -470,6 +476,11 @@ export class MockTransportAdapter implements TransportAdapter {
   async sendDocument(chatId: string, file: TransportFile): Promise<OutboundSendResult> {
     this.sent.push({ chatId, kind: 'document', payload: { filename: file.filename, mimeType: file.mimeType } });
     return { messageId: `mock-document-${this.sent.length}` };
+  }
+
+  async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
+    this.sent.push({ chatId, kind: 'media', payload: { filename: file.filename, mimeType: file.mimeType, options } });
+    return { messageId: `mock-media-${this.sent.length}` };
   }
 
   async downloadMedia(): Promise<DownloadedMedia | null> {

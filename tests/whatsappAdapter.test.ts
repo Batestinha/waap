@@ -917,6 +917,34 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.sentMessages).toHaveLength(1);
   });
 
+  it('sends media without the document flag and preserves captions', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const dir = await mkdtemp(join(tmpdir(), 'wa-adapter-'));
+    const path = join(dir, 'photo.jpg');
+    await writeFile(path, 'photo');
+
+    await adapter.start({});
+    await expect(adapter.sendMedia('group@g.us', {
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      path
+    }, {
+      caption: 'New album Praia added to topomare.de by Diogo',
+      waitUntilMsgSent: true
+    })).resolves.toEqual({ messageId: 'sent-message-1' });
+
+    expect(fake.client.sentMessages).toHaveLength(1);
+    expect(fake.client.sentMessages[0]).toMatchObject({
+      chatId: 'group@g.us',
+      options: {
+        caption: 'New album Praia added to topomare.de by Diogo',
+        waitUntilMsgSent: true
+      }
+    });
+    expect(fake.client.sentMessages[0]?.options).not.toHaveProperty('sendMediaAsDocument');
+  });
+
   it('passes mentions through text sends', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);

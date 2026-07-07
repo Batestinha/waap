@@ -97,7 +97,8 @@ export class PluginActionExecutor {
         actionType === 'message.sendText' ||
         actionType === 'message.sendPoll' ||
         actionType === 'message.sendScheduledEvent' ||
-        actionType === 'message.sendDocument';
+        actionType === 'message.sendDocument' ||
+        actionType === 'message.sendMedia';
     }
     return true;
   }
@@ -231,6 +232,13 @@ export class PluginActionExecutor {
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {})
         });
         return;
+      case 'message.sendMedia':
+        await this.deps.transport.sendMedia(action.chatId, action.file, {
+          ...(action.caption ? { caption: action.caption } : {}),
+          ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+          ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {})
+        });
+        return;
       case 'message.delete':
         await this.deps.transport.deleteMessage(action.messageId);
         return;
@@ -337,13 +345,14 @@ export class PluginActionExecutor {
 
   private isGroupMessageSend(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' }
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' }
   > {
     return (
       action.type === 'message.sendText' ||
       action.type === 'message.sendPoll' ||
       action.type === 'message.sendScheduledEvent' ||
-      action.type === 'message.sendDocument'
+      action.type === 'message.sendDocument' ||
+      action.type === 'message.sendMedia'
     ) && action.chatId.endsWith('@g.us');
   }
 
@@ -366,12 +375,13 @@ export class PluginActionExecutor {
   }
 
   private auditAction(action: PluginAction): unknown {
-    if (action.type !== 'message.sendDocument') {
+    if (action.type !== 'message.sendDocument' && action.type !== 'message.sendMedia') {
       return action;
     }
     return {
       type: action.type,
       chatId: action.chatId,
+      ...(action.type === 'message.sendMedia' && action.caption ? { caption: action.caption } : {}),
       ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
       file: {
         filename: action.file.filename,

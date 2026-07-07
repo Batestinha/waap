@@ -26,6 +26,14 @@ export type PluginAction =
       quotedMessageId?: string | undefined;
     }
   | {
+      type: 'message.sendMedia';
+      chatId: string;
+      file: TransportFile;
+      caption?: string | undefined;
+      quotedMessageId?: string | undefined;
+      waitUntilMsgSent?: boolean | undefined;
+    }
+  | {
       type: 'message.delete';
       messageId: string;
       reason: string;
@@ -185,6 +193,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'message.sendPoll',
   'message.sendScheduledEvent',
   'message.sendDocument',
+  'message.sendMedia',
   'message.delete',
   'message.pin',
   'message.unpin',

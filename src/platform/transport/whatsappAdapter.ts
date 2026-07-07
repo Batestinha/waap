@@ -42,6 +42,7 @@ import type {
   PollContentValidation,
   PollVoteUpdate,
   ScheduledEventInput,
+  SendMediaOptions,
   SendPollConfig,
   SendTextOptions,
   TransportAdapter,
@@ -414,6 +415,16 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const sent = await this.requireClient().sendMessage(chatId, media, {
       sendMediaAsDocument: true,
       quotedMessageId: options?.quotedMessageId
+    });
+    return { messageId: sent?.id?._serialized };
+  }
+
+  async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
+    const media = await this.messageMediaFromTransportFile(file, 'sendMedia');
+    const sent = await this.requireClient().sendMessage(chatId, media, {
+      ...(options?.caption ? { caption: options.caption } : {}),
+      ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+      ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {})
     });
     return { messageId: sent?.id?._serialized };
   }

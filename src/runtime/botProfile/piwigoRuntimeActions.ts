@@ -4,17 +4,27 @@ import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
 import { prisma } from '../../platform/db/prisma';
 import type { I18nService, TranslateFn } from '../../platform/i18n';
+import type { BotJobQueue } from '../../platform/jobs/queue';
+import { enqueuePluginJob } from '../../platform/jobs/queue';
 import type { PluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import type { TransportAdapter } from '../../platform/transport/transportTypes';
 import { resolveBotProfileId } from '../../platform/tenancy/botProfileTenant';
+import { parsePiwigoGalleryConfig } from '../../plugins/official/piwigo-gallery/config';
 import {
   linkChoiceCountForScopes,
   listConfiguredPiwigoGalleryEligibleScopes
 } from '../../plugins/official/piwigo-gallery/eligibility';
-import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
+import {
+  PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
+  PIWIGO_GALLERY_PLUGIN_ID
+} from '../../plugins/official/piwigo-gallery/manifest';
 import { piwigoGalleryMessages } from '../../plugins/official/piwigo-gallery/messages';
-import { saveLinkRequest } from '../../plugins/official/piwigo-gallery/store';
+import {
+  getAlbumAnnouncementByDedupeKey,
+  saveAlbumAnnouncement,
+  saveLinkRequest
+} from '../../plugins/official/piwigo-gallery/store';
 
 const WHATSAPP_REGISTRATION_OTP_EXPIRY_MS = 10 * 60 * 1000;
 const WHATSAPP_REGISTRATION_OTP_MAX_ATTEMPTS = 5;
@@ -50,7 +60,25 @@ const schemas = {
   eligibleScopesResolve: z.object({
     whatsappJid: z.string().trim().optional(),
     phone: z.string().trim().optional()
-  }).refine((value) => Boolean(value.whatsappJid || value.phone), 'whatsappJid or phone is required')
+  }).refine((value) => Boolean(value.whatsappJid || value.phone), 'whatsappJid or phone is required'),
+  albumUploadObserved: z.object({
+    eventId: z.string().trim().min(1).max(160),
+    scopeId: z.string().trim().min(1),
+    albumId: z.union([z.string().trim().min(1), z.number().int().positive()]).optional(),
+    albumName: z.string().trim().min(1).max(200),
+    siteLabel: z.string().trim().min(1).max(120),
+    userDisplayName: z.string().trim().min(1).max(120),
+    observedAt: z.string().trim().datetime().optional(),
+    files: z.array(z.object({
+      imageId: z.number().int().positive().optional(),
+      fileId: z.string().trim().min(1).max(160).optional(),
+      downloadToken: z.string().trim().min(1).max(512).optional(),
+      filename: z.string().trim().min(1).max(255),
+      mimeType: z.string().trim().min(1).max(120)
+    }).strict().refine((file) => file.imageId !== undefined || Boolean(file.fileId || file.downloadToken), {
+      message: 'imageId, fileId, or downloadToken is required'
+    })).min(1).max(50)
+  }).strict()
 };
 
 const PIWIGO_AUTH_CODE_PURPOSE_KEYS: Record<z.infer<typeof schemas.authCodeSend>['purpose'], string> = {
@@ -99,6 +127,9 @@ export class PiwigoRuntimeActions {
     db?: PrismaClient | undefined;
     botProfileId?: string | undefined;
     dataStore?: PluginDataStore | undefined;
+    queue?: BotJobQueue | undefined;
+    configForScope?: ((scopeId: string) => Promise<Record<string, unknown>>) | undefined;
+    groupBelongsToScope?: ((scopeId: string, groupWid: string) => Promise<boolean>) | undefined;
     config?: Pick<AppConfig, 'PIWIGO_GALLERY_DEFAULT_BASE_URL' | 'PIWIGO_GALLERY_DEFAULT_BOT_SECRET'> | undefined;
     i18n?: Pick<I18nService, 'translatorForIdentity'> | undefined;
   }) {
@@ -112,7 +143,8 @@ export class PiwigoRuntimeActions {
       'piwigo.whatsappRegistrationOtp.start',
       'piwigo.whatsappRegistrationOtp.verify',
       'piwigo.authCode.send',
-      'piwigo.eligibleScopes.resolve'
+      'piwigo.eligibleScopes.resolve',
+      'piwigo.albumUploadObserved'
     ].includes(actionId);
   }
 
@@ -128,6 +160,8 @@ export class PiwigoRuntimeActions {
         return this.sendAuthCode(schemas.authCodeSend.parse(body));
       case 'piwigo.eligibleScopes.resolve':
         return this.resolveEligibleScopes(schemas.eligibleScopesResolve.parse(body));
+      case 'piwigo.albumUploadObserved':
+        return this.observeAlbumUpload(schemas.albumUploadObserved.parse(body));
       default:
         throw httpError(404, `Unknown Piwigo runtime action: ${actionId}`);
     }
@@ -263,6 +297,79 @@ export class PiwigoRuntimeActions {
     };
   }
 
+  private async observeAlbumUpload(
+    input: z.infer<typeof schemas.albumUploadObserved>
+  ): Promise<{ accepted: boolean; duplicate: boolean; announcementId?: string | undefined; announceAt?: string | undefined; reason?: string | undefined }> {
+    if (!this.input.queue) {
+      throw httpError(503, 'Piwigo album announcements require the runtime job queue.');
+    }
+
+    const config = parsePiwigoGalleryConfig(await this.configForScope(input.scopeId));
+    if (!config.newAlbumAnnouncementsEnabled) {
+      return { accepted: false, duplicate: false, reason: 'new album announcements are disabled for this scope' };
+    }
+    if (!config.announcementGroupWid) {
+      return { accepted: false, duplicate: false, reason: 'announcementGroupWid is not configured for this scope' };
+    }
+    if (!(await this.announcementGroupBelongsToScope(input.scopeId, config.announcementGroupWid))) {
+      return { accepted: false, duplicate: false, reason: 'announcementGroupWid does not belong to the callback scope' };
+    }
+
+    const albumId = input.albumId !== undefined ? String(input.albumId) : undefined;
+    const dedupeKey = `${input.eventId}:${albumId ?? 'album'}`;
+    const existing = await getAlbumAnnouncementByDedupeKey(this.dataStore, input.scopeId, dedupeKey);
+    if (existing) {
+      return {
+        accepted: existing.status === 'pending',
+        duplicate: true,
+        announcementId: existing.id,
+        announceAt: existing.announceAt
+      };
+    }
+
+    const observedAt = input.observedAt ?? new Date().toISOString();
+    const announceAt = new Date(Math.max(
+      Date.now(),
+      new Date(observedAt).getTime() + config.newAlbumAnnouncementDelayMinutes * 60_000
+    )).toISOString();
+    const announcementId = randomUUID();
+    await saveAlbumAnnouncement(this.dataStore, {
+      id: announcementId,
+      dedupeKey,
+      scopeId: input.scopeId,
+      ...(albumId ? { albumId } : {}),
+      albumName: input.albumName,
+      siteLabel: input.siteLabel,
+      userDisplayName: input.userDisplayName,
+      files: input.files.map((file) => ({
+        ...(file.imageId !== undefined ? { imageId: file.imageId } : {}),
+        ...(file.fileId ? { fileId: file.fileId } : {}),
+        ...(file.downloadToken ? { downloadToken: file.downloadToken } : {}),
+        filename: file.filename,
+        mimeType: file.mimeType
+      })),
+      observedAt,
+      announceAt,
+      status: 'pending'
+    });
+    await enqueuePluginJob(this.input.queue, {
+      pluginId: PIWIGO_GALLERY_PLUGIN_ID,
+      jobName: PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
+      scopeId: input.scopeId,
+      groupWid: config.announcementGroupWid,
+      runAt: new Date(announceAt),
+      payload: { announcementId },
+      dedupeKey: `${PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB}:${announcementId}`
+    });
+
+    return {
+      accepted: true,
+      duplicate: false,
+      announcementId,
+      announceAt
+    };
+  }
+
   private eligibleScopesForWid(wid: string) {
     return listConfiguredPiwigoGalleryEligibleScopes(wid, {
       db: this.input.db ?? prisma,
@@ -270,6 +377,14 @@ export class PiwigoRuntimeActions {
       defaultPiwigoBaseUrl: this.input.config?.PIWIGO_GALLERY_DEFAULT_BASE_URL,
       defaultPiwigoBotSecret: this.input.config?.PIWIGO_GALLERY_DEFAULT_BOT_SECRET
     });
+  }
+
+  private async configForScope(scopeId: string): Promise<Record<string, unknown>> {
+    return this.input.configForScope?.(scopeId) ?? {};
+  }
+
+  private async announcementGroupBelongsToScope(scopeId: string, groupWid: string): Promise<boolean> {
+    return this.input.groupBelongsToScope?.(scopeId, groupWid) ?? true;
   }
 
   private async pruneExpiredRegistrationOtps(): Promise<void> {

@@ -147,6 +147,63 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('sends media actions directly and audits file metadata only', async () => {
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit, queue, outbox });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendMedia',
+        chatId: 'group@g.us',
+        caption: 'New album Praia added to topomare.de by Diogo',
+        waitUntilMsgSent: true,
+        file: {
+          filename: 'photo.jpg',
+          mimeType: 'image/jpeg',
+          buffer: Buffer.from('photo')
+        }
+      }
+    });
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toEqual([
+      {
+        chatId: 'group@g.us',
+        kind: 'media',
+        payload: {
+          filename: 'photo.jpg',
+          mimeType: 'image/jpeg',
+          options: {
+            caption: 'New album Praia added to topomare.de by Diogo',
+            waitUntilMsgSent: true
+          }
+        }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed',
+      targetJson: expect.objectContaining({
+        action: {
+          type: 'message.sendMedia',
+          chatId: 'group@g.us',
+          caption: 'New album Praia added to topomare.de by Diogo',
+          file: {
+            filename: 'photo.jpg',
+            mimeType: 'image/jpeg',
+            sizeBytes: 5,
+            hasPath: false
+          }
+        }
+      })
+    }));
+  });
+
   it('executes declared message pin actions in MANAGE mode', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();

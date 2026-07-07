@@ -73,6 +73,7 @@ import { assistantManifest } from '../../plugins/official/nl-assistant/manifest'
 import { askAssistant } from '../../plugins/official/nl-assistant/service';
 import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
+import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 
@@ -373,6 +374,9 @@ async function main(): Promise<void> {
       transport,
       chatArchive,
       runtimeConfig,
+      queue,
+      piwigoConfigForScope: async (scopeId) => (await pluginManager.resolveConfig(PIWIGO_GALLERY_PLUGIN_ID, scopeId)).config,
+      piwigoGroupBelongsToScope: (scopeId, groupWid) => groupBelongsToResolvedScope(pluginScopeResolver, scopeId, groupWid),
       markWhatsappUnpaired: () => {
         currentBotWid = undefined;
         currentBotWids = undefined;
@@ -1220,9 +1224,19 @@ function createRuntimeAdminActions(input: {
   transport: TransportAdapter;
   chatArchive: ChatArchiveService;
   runtimeConfig: RuntimeConfigService;
+  queue: ReturnType<typeof createJobQueue>;
+  piwigoConfigForScope: (scopeId: string) => Promise<Record<string, unknown>>;
+  piwigoGroupBelongsToScope: (scopeId: string, groupWid: string) => Promise<boolean>;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
-  const piwigoRuntimeActions = new PiwigoRuntimeActions({ transport: input.transport, config: input.config, i18n: input.i18n });
+  const piwigoRuntimeActions = new PiwigoRuntimeActions({
+    transport: input.transport,
+    queue: input.queue,
+    configForScope: input.piwigoConfigForScope,
+    groupBelongsToScope: input.piwigoGroupBelongsToScope,
+    config: input.config,
+    i18n: input.i18n
+  });
   return {
     async execute(actionId, body) {
       if (piwigoRuntimeActions.handles(actionId)) {
@@ -1982,6 +1996,24 @@ function summarizeChatArchiveReplay(
 
 function uniqueRuntimeChatIds(values: Array<string | undefined>): string[] {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
+}
+
+async function groupBelongsToResolvedScope(
+  pluginScopeResolver: PluginScopeResolver,
+  scopeId: string,
+  groupWid: string
+): Promise<boolean> {
+  const groupScopes = await pluginScopeResolver.resolveGroupScopes(groupWid);
+  for (const groupScope of groupScopes) {
+    if (groupScope.scopeId === scopeId) {
+      return true;
+    }
+    const effectiveScopeIds = await pluginScopeResolver.resolveEffectiveScopeIds(groupScope.scopeId).catch((): string[] => []);
+    if (effectiveScopeIds.includes(scopeId)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function uniqueNonEmptyStrings(values: Array<string | undefined>): string[] {

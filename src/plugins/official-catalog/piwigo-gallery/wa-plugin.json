@@ -12,6 +12,7 @@
   "commands": [
     "/gallery status",
     "/gallery configure",
+    "/gallery download",
     "/send gallery",
     "/upload",
     "/cancel",
@@ -26,12 +27,14 @@
   ],
   "requiredPermissions": [
     "piwigo-gallery.configure",
-    "piwigo-gallery.upload"
+    "piwigo-gallery.upload",
+    "piwigo-gallery.download"
   ],
   "requiredBotCapabilities": [],
   "dangerousActions": [],
   "backgroundJobs": [
-    "piwigo-gallery.finalize"
+    "piwigo-gallery.finalize",
+    "piwigo-gallery.announce-new-album"
   ],
   "dependencies": [],
   "assistant": {
@@ -39,12 +42,14 @@
     "useCases": [
       "Explain whether gallery uploads are configured for the current scope.",
       "Start and manage a guided gallery upload flow.",
+      "Download a Piwigo media file into WhatsApp.",
       "Help users link or register a Piwigo account."
     ],
     "prerequisites": [
       "enabled=true in the target scope.",
       "The deployment must provide the internal Piwigo base URL and shared bot secret before uploads can start.",
-      "Upload users need the scoped piwigo-gallery.upload permission."
+      "Upload users need the scoped piwigo-gallery.upload permission.",
+      "Download users need the scoped piwigo-gallery.download permission."
     ],
     "workflows": [
       {
@@ -63,6 +68,11 @@
         "commands": ["/send gallery", "/upload", "/cancel"]
       },
       {
+        "intent": "gallery_download",
+        "description": "Download a gallery file into WhatsApp.",
+        "commands": ["/gallery download"]
+      },
+      {
         "intent": "gallery_account",
         "description": "Accept, refuse, log in, or register a linked gallery account.",
         "commands": ["/accept", "/refuse", "/login gallery", "/register gallery"]
@@ -73,7 +83,10 @@
     "configPaths": [
       "enabled",
       "autoFinalizeMinutes",
-      "maxFileBytes"
+      "maxFileBytes",
+      "newAlbumAnnouncementsEnabled",
+      "announcementGroupWid",
+      "newAlbumAnnouncementDelayMinutes"
     ],
     "controls": [
       {
@@ -104,6 +117,36 @@
         "section": "Piwigo Gallery",
         "order": 50,
         "schema": { "type": "number", "unit": "bytes", "min": 1, "max": 26843545600 },
+        "ui": { "widget": "number" }
+      },
+      {
+        "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementsEnabled",
+        "path": "newAlbumAnnouncementsEnabled",
+        "label": "New album announcements",
+        "description": "Announce newly populated Piwigo albums to a WhatsApp group.",
+        "section": "Piwigo Gallery",
+        "order": 70,
+        "schema": { "type": "boolean" },
+        "ui": { "widget": "toggle" }
+      },
+      {
+        "id": "plugin.official.piwigo-gallery.announcementGroupWid",
+        "path": "announcementGroupWid",
+        "label": "Announcement group",
+        "description": "WhatsApp group JID inside this scope where new album announcements are sent.",
+        "section": "Piwigo Gallery",
+        "order": 80,
+        "schema": { "type": "string" },
+        "ui": { "widget": "entity-picker", "label": "Group" }
+      },
+      {
+        "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementDelayMinutes",
+        "path": "newAlbumAnnouncementDelayMinutes",
+        "label": "Announcement delay",
+        "description": "Minutes after Piwigo reports a new album upload before the WhatsApp album announcement is sent.",
+        "section": "Piwigo Gallery",
+        "order": 90,
+        "schema": { "type": "number", "min": 1, "max": 1440 },
         "ui": { "widget": "number" }
       }
     ]
