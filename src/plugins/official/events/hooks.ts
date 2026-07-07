@@ -1,7 +1,7 @@
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginJobEvent, PluginPollVotePluginEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
 import type { PollVoteUpdate } from '../../../platform/transport/transportTypes';
-import type { PluginGroupDeletionResult, PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { PluginGroupDecommissionResult, PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { parseEventsConfig } from './config';
 import { writeScopeCalendar } from './ics';
 import { appendScopeEventJsonLog } from './log';
@@ -218,19 +218,19 @@ async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent):
   const attempt = cleanupAttempt(job.payload);
 
   try {
-    let deletionResult: PluginGroupDeletionResult | undefined;
+    let decommissionResult: PluginGroupDecommissionResult | undefined;
     if (record.subgroupChatId) {
-      if (!context.deleteGroupForAllMembers) {
-        throw new Error('Plugin runtime does not expose deleteGroupForAllMembers.');
+      if (!context.decommissionManagedGroup) {
+        throw new Error('Plugin runtime does not expose decommissionManagedGroup.');
       }
-      deletionResult = await context.deleteGroupForAllMembers({
+      decommissionResult = await context.decommissionManagedGroup({
         scopeId: record.scopeId,
         chatId: record.subgroupChatId,
         reason: 'event cleanup'
       });
-      if (deletionResult.failedRemovals.length > 0) {
-        return cleanupFailed(context, db, record, config, attempt, partialCleanupReason(deletionResult), {
-          deletionResult,
+      if (decommissionResult.failedRemovals.length > 0) {
+        return cleanupFailed(context, db, record, config, attempt, partialCleanupReason(decommissionResult), {
+          decommissionResult,
           retryable: true
         });
       }
@@ -241,7 +241,7 @@ async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent):
     appendEventLog(db, {
       eventId: record.id,
       action: 'events.cleaned',
-      metadata: { deletionResult }
+      metadata: { decommissionResult }
     });
     await appendJsonLog(context, {
       action: 'event.cleaned',
@@ -250,9 +250,9 @@ async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent):
       profileId: record.profileId,
       pollWaMsgId: record.pollWaMsgId,
       ...(record.subgroupChatId ? { subgroupChatId: record.subgroupChatId } : {}),
-      metadata: { deletionResult }
+      metadata: { decommissionResult }
     });
-    return [audit('events.cleaned', { eventId: record.id, deletionResult })];
+    return [audit('events.cleaned', { eventId: record.id, decommissionResult })];
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return cleanupFailed(context, db, record, config, attempt, reason, { retryable: true });
@@ -440,7 +440,7 @@ function cleanupAttempt(payload: unknown): number {
     : 0;
 }
 
-function partialCleanupReason(result: PluginGroupDeletionResult): string {
+function partialCleanupReason(result: PluginGroupDecommissionResult): string {
   return `failed to remove ${result.failedRemovals.length} subgroup participant${result.failedRemovals.length === 1 ? '' : 's'}: ${
     result.failedRemovals.map((failure) => `${failure.wid} (${failure.reason})`).join(', ')
   }`;

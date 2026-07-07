@@ -69,17 +69,17 @@ describe('official.doas', () => {
       text: 'official.doas.planned',
       pluginActions: [expect.objectContaining({ type: 'group.leave', groupWid: 'group@g.us' })]
     });
-    await expect(harness.run('/doas delete-group --confirm')).resolves.toMatchObject({
+    await expect(harness.run('/doas decommission-group --confirm')).resolves.toMatchObject({
       text: 'official.doas.planned',
-      pluginActions: [expect.objectContaining({ type: 'group.deleteForEveryone', groupWid: 'group@g.us' })]
+      pluginActions: [expect.objectContaining({ type: 'group.decommission', groupWid: 'group@g.us' })]
     });
-    await expect(harness.run('/doas delete-community --confirm')).resolves.toMatchObject({
+    await expect(harness.run('/doas decommission-community --confirm')).resolves.toMatchObject({
       text: 'official.doas.planned',
-      pluginActions: [expect.objectContaining({ type: 'community.delete', groupWid: 'group@g.us' })]
+      pluginActions: [expect.objectContaining({ type: 'community.decommission', groupWid: 'group@g.us' })]
     });
-    await expect(harness.run('/doas delete-community-children --confirm')).resolves.toMatchObject({
+    await expect(harness.run('/doas decommission-community-children --confirm')).resolves.toMatchObject({
       text: 'official.doas.planned',
-      pluginActions: [expect.objectContaining({ type: 'community.deleteWithChildren', groupWid: 'group@g.us' })]
+      pluginActions: [expect.objectContaining({ type: 'community.decommissionWithChildren', groupWid: 'group@g.us' })]
     });
   });
 

@@ -400,8 +400,8 @@ const groupParticipantInputSchema = groupRuntimeInputSchema.extend({
 
 const communityChildCreateInputSchema = groupCreateInputSchema.omit({ parentCommunityChatId: true });
 
-const communityDeleteInputSchema = groupRuntimeInputSchema.extend({
-  deleteChildren: z.boolean().optional()
+const communityDecommissionInputSchema = groupRuntimeInputSchema.extend({
+  decommissionChildren: z.boolean().optional()
 }).strict();
 
 const nativeControlMutationInputSchema = groupRuntimeInputSchema.extend({
@@ -754,9 +754,9 @@ export class OperatorConsoleOperationsService {
     return this.executeRuntimeBridgeActionForBinding('group.leaveLive', { chatId: parsed.chatId }, parsed.runtimeBindingId);
   }
 
-  async deleteWhatsappGroupForEveryone(input: unknown = {}) {
+  async decommissionWhatsappGroup(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeActionForBinding('group.deleteForEveryone', { chatId: parsed.chatId }, parsed.runtimeBindingId);
+    return this.executeRuntimeBridgeActionForBinding('group.decommission', { chatId: parsed.chatId }, parsed.runtimeBindingId);
   }
 
   async createWhatsappCommunityChildGroup(input: unknown = {}) {
@@ -784,11 +784,11 @@ export class OperatorConsoleOperationsService {
     }, parsed.runtimeBindingId);
   }
 
-  async deleteWhatsappCommunity(input: unknown = {}) {
-    const parsed = actionSchemas.groupChat.merge(communityDeleteInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeActionForBinding('community.delete', {
+  async decommissionWhatsappCommunity(input: unknown = {}) {
+    const parsed = actionSchemas.groupChat.merge(communityDecommissionInputSchema).parse(input ?? {});
+    return this.executeRuntimeBridgeActionForBinding('community.decommission', {
       chatId: parsed.chatId,
-      deleteChildren: parsed.deleteChildren === true
+      decommissionChildren: parsed.decommissionChildren === true
     }, parsed.runtimeBindingId);
   }
 

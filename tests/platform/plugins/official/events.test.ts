@@ -284,7 +284,7 @@ describe('official.events', () => {
           ]))
         }));
         const registerManagedGroup = vi.fn(async () => undefined);
-        const deleteGroupForAllMembers = vi.fn(async () => ({
+        const decommissionManagedGroup = vi.fn(async () => ({
           chatId: 'event-group@g.us',
           removedWids: ['bob@c.us'],
           failedRemovals: [],
@@ -302,8 +302,7 @@ describe('official.events', () => {
           communityUnlinked: false,
           left: true,
           chatDeleted: true,
-          managementDeleted: true,
-          detached: true
+          managementMarkedLeft: true,
         }));
         const ensureChatArchivePolicyForScope = vi.fn(async () => ({ scopeIds: ['scope-1'] }));
         const setConfig = vi.fn(async () => undefined);
@@ -348,7 +347,7 @@ describe('official.events', () => {
           createGroup,
           registerManagedGroup,
           setConfig,
-          deleteGroupForAllMembers
+          decommissionManagedGroup
         };
         const hooks = createEventsHooks(context);
         const closeActions = await hooks.onPluginJob?.({
@@ -396,7 +395,7 @@ describe('official.events', () => {
           runAt: new Date('2026-07-13T08:30:00.000Z')
         });
 
-        expect(deleteGroupForAllMembers).toHaveBeenCalledWith({
+        expect(decommissionManagedGroup).toHaveBeenCalledWith({
           scopeId: 'scope-1',
           chatId: 'event-group@g.us',
           reason: 'event cleanup'
@@ -475,7 +474,7 @@ describe('official.events', () => {
           closedAt: '2026-07-11T00:30:00.000Z'
         });
 
-        const deleteGroupForAllMembers = vi.fn(async () => {
+        const decommissionManagedGroup = vi.fn(async () => {
           throw new Error('archive unavailable');
         });
         const setConfig = vi.fn(async () => undefined);
@@ -496,7 +495,7 @@ describe('official.events', () => {
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true),
           setConfig,
-          deleteGroupForAllMembers
+          decommissionManagedGroup
         };
         const hooks = createEventsHooks(context);
 
@@ -511,7 +510,7 @@ describe('official.events', () => {
           runAt: new Date('2026-07-13T08:30:00.000Z')
         });
 
-        expect(deleteGroupForAllMembers).toHaveBeenCalledWith({
+        expect(decommissionManagedGroup).toHaveBeenCalledWith({
           scopeId: 'scope-1',
           chatId: 'event-group@g.us',
           reason: 'event cleanup'

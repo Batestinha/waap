@@ -20,9 +20,9 @@ const groupActionSchema = z.enum([
   'revoke-invite',
   'unlink-community',
   'leave',
-  'delete-group',
-  'delete-community',
-  'delete-community-children',
+  'decommission-group',
+  'decommission-community',
+  'decommission-community-children',
   'subject',
   'description'
 ]);
@@ -554,9 +554,9 @@ function permissionForGroupAction(action: z.infer<typeof groupActionSchema>): st
   switch (action) {
     case 'unlink-community':
     case 'leave':
-    case 'delete-group':
-    case 'delete-community':
-    case 'delete-community-children':
+    case 'decommission-group':
+    case 'decommission-community':
+    case 'decommission-community-children':
       return DOAS_PERMISSIONS.admin;
     case 'subject':
     case 'description':
@@ -595,12 +595,12 @@ function groupAction(input: GroupExecuteInput, groupWid: string, parentCommunity
       return { type: 'group.revokeInvite', groupWid, reason };
     case 'leave':
       return { type: 'group.leave', groupWid, reason };
-    case 'delete-group':
-      return { type: 'group.deleteForEveryone', groupWid, reason };
-    case 'delete-community':
-      return { type: 'community.delete', groupWid, reason };
-    case 'delete-community-children':
-      return { type: 'community.deleteWithChildren', groupWid, reason };
+    case 'decommission-group':
+      return { type: 'group.decommission', groupWid, reason };
+    case 'decommission-community':
+      return { type: 'community.decommission', groupWid, reason };
+    case 'decommission-community-children':
+      return { type: 'community.decommissionWithChildren', groupWid, reason };
     case 'unlink-community':
       if (!parentCommunityWid) {
         throw new Error('Action unlink-community needs a community parent target.');
@@ -710,7 +710,7 @@ function participantExecuteInputJsonSchema(): Record<string, unknown> {
 
 function groupExecuteInputJsonSchema(): Record<string, unknown> {
   return jsonSchemaForZodObject({
-    action: { enum: ['lock', 'unlock', 'info-lock', 'info-unlock', 'revoke-invite', 'unlink-community', 'leave', 'delete-group', 'delete-community', 'delete-community-children', 'subject', 'description'] },
+    action: { enum: ['lock', 'unlock', 'info-lock', 'info-unlock', 'revoke-invite', 'unlink-community', 'leave', 'decommission-group', 'decommission-community', 'decommission-community-children', 'subject', 'description'] },
     fanout: { enum: ['none', 'children', 'all'] },
     groupWids: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 3, maxLength: 160 } },
     text: { type: 'string', minLength: 1, maxLength: 500 },

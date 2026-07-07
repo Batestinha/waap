@@ -159,7 +159,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.deleteGroupForAllMembers({
+    await expect(ops.decommissionManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us',
       reason: 'event cleanup'
@@ -171,8 +171,7 @@ describe('PluginCommunityOperations', () => {
       communityUnlinked: false,
       left: true,
       chatDeleted: true,
-      managementDeleted: false,
-      detached: false
+      managementMarkedLeft: true,
     });
     expect(calls).toEqual(['archive', 'metadata', 'participants', 'remove', 'leave', 'deleteChat', 'knownGroups', 'markLeft']);
   });
@@ -211,20 +210,19 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.deleteGroupForAllMembers({
+    await expect(ops.decommissionManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
       left: true,
       chatDeleted: true,
-      managementDeleted: false,
-      detached: false,
+      managementMarkedLeft: true,
       steps: expect.arrayContaining([
         expect.objectContaining({
           name: 'managementCleanup',
           status: 'succeeded',
           details: expect.objectContaining({
-            reason: 'bot left WhatsApp chat after delete flow',
+            reason: 'bot left WhatsApp chat after decommission flow',
             absentFromLiveGroups: false,
             retainedForArchiveLineage: true
           })
@@ -297,7 +295,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.deleteGroupForAllMembers({
+    await expect(ops.decommissionManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
@@ -305,8 +303,7 @@ describe('PluginCommunityOperations', () => {
       communityUnlinked: true,
       left: true,
       chatDeleted: true,
-      managementDeleted: false,
-      detached: false,
+      managementMarkedLeft: true,
       steps: expect.arrayContaining([
         expect.objectContaining({
           name: 'managementCleanup',
@@ -351,7 +348,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.deleteGroupForAllMembers({
+    await expect(ops.decommissionManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).rejects.toThrow('archive unavailable');
@@ -360,7 +357,7 @@ describe('PluginCommunityOperations', () => {
     expect(leaveGroup).not.toHaveBeenCalled();
   });
 
-  it('reports participant removal failures while continuing the delete flow', async () => {
+  it('reports participant removal failures while continuing the decommission flow', async () => {
     const leaveGroup = vi.fn();
     const deleteChat = vi.fn(async () => true);
     const markLeft = vi.fn(async () => 1);
@@ -411,7 +408,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.deleteGroupForAllMembers({
+    await expect(ops.decommissionManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
@@ -420,8 +417,7 @@ describe('PluginCommunityOperations', () => {
       communityUnlinked: true,
       left: true,
       chatDeleted: true,
-      managementDeleted: false,
-      detached: false,
+      managementMarkedLeft: true,
       steps: expect.arrayContaining([
         expect.objectContaining({ name: 'removeParticipants', status: 'partial' }),
         expect.objectContaining({ name: 'managementCleanup', status: 'succeeded' })
@@ -432,7 +428,7 @@ describe('PluginCommunityOperations', () => {
     expect(markLeft).toHaveBeenCalledWith('event-group@g.us');
   });
 
-  it('reports community unlink failure while continuing the delete flow', async () => {
+  it('reports community unlink failure while continuing the decommission flow', async () => {
     const leaveGroup = vi.fn();
     const deleteChat = vi.fn(async () => true);
     const markLeft = vi.fn(async () => 1);
@@ -479,7 +475,7 @@ describe('PluginCommunityOperations', () => {
       } as never
     });
 
-    await expect(ops.deleteGroupForAllMembers({
+    await expect(ops.decommissionManagedGroup({
       scopeId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
@@ -488,8 +484,7 @@ describe('PluginCommunityOperations', () => {
       communityUnlinkFailed: 'unlink rejected',
       left: true,
       chatDeleted: true,
-      managementDeleted: false,
-      detached: false,
+      managementMarkedLeft: true,
       steps: expect.arrayContaining([
         expect.objectContaining({ name: 'unlinkCommunity', status: 'failed', message: 'unlink rejected' }),
         expect.objectContaining({ name: 'managementCleanup', status: 'succeeded' })

@@ -914,8 +914,8 @@ function groupsModule(): OperatorConsoleModule {
           ...(request.body as Record<string, unknown> | undefined)
         })
       );
-      server.post('/api/v1/groups/:chatId/delete-for-everyone', async (request) =>
-        deps.operations.deleteWhatsappGroupForEveryone({
+      server.post('/api/v1/groups/:chatId/decommission', async (request) =>
+        deps.operations.decommissionWhatsappGroup({
           ...(request.params as { chatId: string }),
           ...(request.body as Record<string, unknown> | undefined)
         })
@@ -932,8 +932,8 @@ function groupsModule(): OperatorConsoleModule {
           ...(request.query as { runtimeBindingId?: string | undefined })
         })
       );
-      server.post('/api/v1/communities/:chatId/delete', async (request) =>
-        deps.operations.deleteWhatsappCommunity({
+      server.post('/api/v1/communities/:chatId/decommission', async (request) =>
+        deps.operations.decommissionWhatsappCommunity({
           ...(request.params as { chatId: string }),
           ...(request.body as Record<string, unknown> | undefined)
         })

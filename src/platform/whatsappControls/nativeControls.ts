@@ -461,8 +461,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     dangerous: true,
     unsupportedReason: 'Meta AI participant detection/removal is not implemented yet.'
   }),
-  control('group.deleteForEveryone', 'Lifecycle', 'Delete group for all members', 'Remove members, leave, and delete the group chat from the bot client.', 'Danger Zone', 510, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
-    runtimeActionId: 'native.group.deleteForEveryone',
+  control('group.decommission', 'Lifecycle', 'Decommission group', 'Remove members, unlink from any parent community, leave, and delete the group chat from the bot client.', 'Danger Zone', 510, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
+    runtimeActionId: 'native.group.decommission',
     requiredCapabilities: ['canRemoveMembers'],
     dangerous: true,
     bulkSupported: true

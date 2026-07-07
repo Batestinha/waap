@@ -36,16 +36,16 @@ const DOAS_ACTIONS = [
   'revoke-invite',
   'unlink-community',
   'leave',
-  'delete-group',
-  'delete-community',
-  'delete-community-children'
+  'decommission-group',
+  'decommission-community',
+  'decommission-community-children'
 ] as const satisfies readonly DoasActionName[];
 
 const MEMBERSHIP_ACTIONS = new Set<DoasActionName>(['approve', 'reject', 'add', 'remove']);
 const ADMIN_ACTIONS = new Set<DoasActionName>(['promote', 'demote']);
 const PROFILE_ACTIONS = new Set<DoasActionName>(['subject', 'description', 'info-lock', 'info-unlock']);
-const COMMUNITY_ACTIONS = new Set<DoasActionName>(['unlink-community', 'delete-community', 'delete-community-children']);
-const ADMIN_LIFECYCLE_ACTIONS = new Set<DoasActionName>(['leave', 'delete-group']);
+const COMMUNITY_ACTIONS = new Set<DoasActionName>(['unlink-community', 'decommission-community', 'decommission-community-children']);
+const ADMIN_LIFECYCLE_ACTIONS = new Set<DoasActionName>(['leave', 'decommission-group']);
 
 interface ParsedDoasArgs {
   args: string[];
@@ -181,7 +181,7 @@ function doasCommand(permission: string, input: {
     help: {
       familyKey: 'official.doas.help.family',
       descriptionKey: 'official.doas.help.command',
-      usage: '/doas status|lock|unlock|delete|approve|reject|add|remove|promote|demote|subject|description|info-lock|info-unlock|revoke-invite|unlink-community|leave|delete-group|delete-community|delete-community-children'
+      usage: '/doas status|lock|unlock|delete|approve|reject|add|remove|promote|demote|subject|description|info-lock|info-unlock|revoke-invite|unlink-community|leave|decommission-group|decommission-community|decommission-community-children'
     }
   };
 }

@@ -5,7 +5,7 @@ import type { BotJobQueue } from '../../jobs/queue';
 import { enqueueJob, enqueuePluginJob } from '../../jobs/queue';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
 import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
-import { deleteGroupForEveryone, type DeleteGroupForEveryoneResult } from '../../governance/groups/groupLifecycle';
+import { decommissionManagedGroup, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { PluginManifest } from '../manifest';
 import {
   isDangerousPluginActionType,
@@ -18,7 +18,7 @@ export interface PluginActionExecutorDeps {
   queue: BotJobQueue;
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
-  afterGroupDeletion?: ((result: DeleteGroupForEveryoneResult) => Promise<void>) | undefined;
+  afterGroupDecommission?: ((result: DecommissionManagedGroupResult) => Promise<void>) | undefined;
 }
 
 export interface ExecutePluginActionInput {
@@ -130,7 +130,7 @@ export class PluginActionExecutor {
     if (!groupWid) {
       return { ok: false, reason: `Action ${input.action.type} requires group context` };
     }
-    if (this.isGroupDeletionAction(input.action.type)) {
+    if (this.isGroupDecommissionAction(input.action.type)) {
       return { ok: true };
     }
     const capabilities = await this.deps.transport.getGroupCapabilities(groupWid);
@@ -173,10 +173,10 @@ export class PluginActionExecutor {
     }
   }
 
-  private isGroupDeletionAction(actionType: PluginAction['type']): boolean {
-    return actionType === 'group.deleteForEveryone' ||
-      actionType === 'community.delete' ||
-      actionType === 'community.deleteWithChildren';
+  private isGroupDecommissionAction(actionType: PluginAction['type']): boolean {
+    return actionType === 'group.decommission' ||
+      actionType === 'community.decommission' ||
+      actionType === 'community.decommissionWithChildren';
   }
 
   private async executeKnownAction(input: ExecutePluginActionInput): Promise<void> {
@@ -293,12 +293,12 @@ export class PluginActionExecutor {
       case 'group.leave':
         await this.deps.transport.leaveGroup(action.groupWid);
         return;
-      case 'group.deleteForEveryone':
-      case 'community.delete':
-        await this.executeGroupDeletion({ chatId: action.groupWid });
+      case 'group.decommission':
+      case 'community.decommission':
+        await this.executeGroupDecommission({ chatId: action.groupWid });
         return;
-      case 'community.deleteWithChildren':
-        await this.executeGroupDeletion({ chatId: action.groupWid, deleteChildren: true });
+      case 'community.decommissionWithChildren':
+        await this.executeGroupDecommission({ chatId: action.groupWid, decommissionChildren: true });
         return;
       case 'plugin.enqueueJob':
         if (action.pluginId !== input.pluginId) {
@@ -330,13 +330,13 @@ export class PluginActionExecutor {
     }
   }
 
-  private async executeGroupDeletion(input: { chatId: string; deleteChildren?: boolean | undefined }): Promise<void> {
-    const result = await deleteGroupForEveryone({
+  private async executeGroupDecommission(input: { chatId: string; decommissionChildren?: boolean | undefined }): Promise<void> {
+    const result = await decommissionManagedGroup({
       transport: this.deps.transport,
       chatId: input.chatId,
-      ...(input.deleteChildren !== undefined ? { deleteChildren: input.deleteChildren } : {})
+      ...(input.decommissionChildren !== undefined ? { decommissionChildren: input.decommissionChildren } : {})
     });
-    await this.deps.afterGroupDeletion?.(result);
+    await this.deps.afterGroupDecommission?.(result);
   }
 
   private actionGroupWid(action: PluginAction): string | undefined {

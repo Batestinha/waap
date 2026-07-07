@@ -134,17 +134,17 @@ export type PluginAction =
       reason: string;
     }
   | {
-      type: 'group.deleteForEveryone';
+      type: 'group.decommission';
       groupWid: string;
       reason: string;
     }
   | {
-      type: 'community.delete';
+      type: 'community.decommission';
       groupWid: string;
       reason: string;
     }
   | {
-      type: 'community.deleteWithChildren';
+      type: 'community.decommissionWithChildren';
       groupWid: string;
       reason: string;
     }
@@ -183,9 +183,9 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'group.rejectMembershipRequest',
   'community.unlinkGroup',
   'group.leave',
-  'group.deleteForEveryone',
-  'community.delete',
-  'community.deleteWithChildren'
+  'group.decommission',
+  'community.decommission',
+  'community.decommissionWithChildren'
 ] as const satisfies readonly PluginAction['type'][];
 
 const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
@@ -212,9 +212,9 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'group.rejectMembershipRequest',
   'community.unlinkGroup',
   'group.leave',
-  'group.deleteForEveryone',
-  'community.delete',
-  'community.deleteWithChildren',
+  'group.decommission',
+  'community.decommission',
+  'community.decommissionWithChildren',
   'plugin.enqueueJob',
   'audit.record'
 ]);

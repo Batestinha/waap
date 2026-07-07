@@ -20,7 +20,7 @@ describe('native WhatsApp controls', () => {
     expect(ids).toContain('community.groupVisibility');
     expect(ids).toContain('group.disappearingMessages');
     expect(ids).toContain('group.advancedChatPrivacy');
-    expect(ids).toContain('group.deleteForEveryone');
+    expect(ids).toContain('group.decommission');
     expect(implementedNativeControlIds()).toEqual(expect.arrayContaining([
       'group.subject',
       'group.members.add',

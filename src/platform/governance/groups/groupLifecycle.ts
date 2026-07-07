@@ -1,8 +1,8 @@
 import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
 
-export type DeleteGroupForEveryoneStepName =
+export type DecommissionManagedGroupStepName =
   | 'listCommunityChildren'
-  | 'deleteCommunityChild'
+  | 'decommissionCommunityChild'
   | 'readMetadata'
   | 'checkCapabilities'
   | 'resolveBotIdentity'
@@ -13,18 +13,18 @@ export type DeleteGroupForEveryoneStepName =
   | 'deleteChat'
   | 'managementCleanup';
 
-export type DeleteGroupForEveryoneStepStatus = 'succeeded' | 'failed' | 'skipped' | 'partial';
+export type DecommissionManagedGroupStepStatus = 'succeeded' | 'failed' | 'skipped' | 'partial';
 
-export interface DeleteGroupForEveryoneStep {
-  name: DeleteGroupForEveryoneStepName;
-  status: DeleteGroupForEveryoneStepStatus;
+export interface DecommissionManagedGroupStep {
+  name: DecommissionManagedGroupStepName;
+  status: DecommissionManagedGroupStepStatus;
   message?: string | undefined;
   details?: Record<string, unknown> | undefined;
 }
 
-export interface DeleteGroupForEveryoneResult {
+export interface DecommissionManagedGroupResult {
   chatId: string;
-  steps: DeleteGroupForEveryoneStep[];
+  steps: DecommissionManagedGroupStep[];
   removedParticipantWids: string[];
   failedParticipantRemovals: Array<{ wid: string; message: string }>;
   capabilityCheckFailed?: string | undefined;
@@ -38,23 +38,23 @@ export interface DeleteGroupForEveryoneResult {
   leaveFailed?: string | undefined;
   chatDeleted: boolean;
   chatDeleteFailed?: string | undefined;
-  managementDeleted?: boolean | undefined;
-  managementDeleteFailed?: string | undefined;
-  childResults?: DeleteGroupForEveryoneResult[] | undefined;
+  managementMarkedLeft?: boolean | undefined;
+  managementMarkLeftFailed?: string | undefined;
+  childResults?: DecommissionManagedGroupResult[] | undefined;
 }
 
-export interface DeleteGroupManagementRegistry {
+export interface DecommissionGroupManagementRegistry {
   markLeft(chatId: string): Promise<number | void>;
 }
 
-export async function deleteGroupForEveryone(input: {
+export async function decommissionManagedGroup(input: {
   transport: TransportAdapter;
   chatId: string;
-  deleteChildren?: boolean | undefined;
-}): Promise<DeleteGroupForEveryoneResult> {
-  const steps: DeleteGroupForEveryoneStep[] = [];
-  const childResults: DeleteGroupForEveryoneResult[] = [];
-  if (input.deleteChildren) {
+  decommissionChildren?: boolean | undefined;
+}): Promise<DecommissionManagedGroupResult> {
+  const steps: DecommissionManagedGroupStep[] = [];
+  const childResults: DecommissionManagedGroupResult[] = [];
+  if (input.decommissionChildren) {
     const children = await input.transport.getCommunityLinkedGroups(input.chatId).then((linkedGroups) => {
       steps.push({
         name: 'listCommunityChildren',
@@ -72,14 +72,14 @@ export async function deleteGroupForEveryone(input: {
     });
     for (const child of children) {
       if (child.chatId && child.chatId !== input.chatId) {
-        const childResult = await deleteGroupForEveryone({
+        const childResult = await decommissionManagedGroup({
           transport: input.transport,
           chatId: child.chatId,
-          deleteChildren: false
+          decommissionChildren: false
         });
         childResults.push(childResult);
         steps.push({
-          name: 'deleteCommunityChild',
+          name: 'decommissionCommunityChild',
           status: childResult.steps.some((step) => step.status === 'failed' || step.status === 'partial') ? 'partial' : 'succeeded',
           details: { chatId: child.chatId }
         });
@@ -239,41 +239,41 @@ export async function deleteGroupForEveryone(input: {
   };
 }
 
-export async function markDeletedGroupsLeftForArchiveLineage(input: {
-  groups: DeleteGroupManagementRegistry;
+export async function markDecommissionedGroupsLeftForArchiveLineage(input: {
+  groups: DecommissionGroupManagementRegistry;
   transport: TransportAdapter;
-  result: DeleteGroupForEveryoneResult;
+  result: DecommissionManagedGroupResult;
 }): Promise<void> {
   const liveGroups = await input.transport.getKnownGroups().catch((error) => {
-    appendManagementCleanupFailure(input.result, `Live group listing failed after delete flow: ${errorMessage(error)}`);
+    appendManagementCleanupFailure(input.result, `Live group listing failed after decommission flow: ${errorMessage(error)}`);
     return null;
   });
   if (!liveGroups) {
     return;
   }
   const liveChatIds = new Set(liveGroups.map((group) => group.chatId));
-  await markDeletedGroupResultLeftForArchiveLineage(input.groups, input.result, liveChatIds);
+  await markDecommissionedGroupResultLeftForArchiveLineage(input.groups, input.result, liveChatIds);
 }
 
-async function markDeletedGroupResultLeftForArchiveLineage(
-  groups: DeleteGroupManagementRegistry,
-  result: DeleteGroupForEveryoneResult,
+async function markDecommissionedGroupResultLeftForArchiveLineage(
+  groups: DecommissionGroupManagementRegistry,
+  result: DecommissionManagedGroupResult,
   liveChatIds: Set<string>
 ): Promise<void> {
   for (const child of result.childResults ?? []) {
-    await markDeletedGroupResultLeftForArchiveLineage(groups, child, liveChatIds);
+    await markDecommissionedGroupResultLeftForArchiveLineage(groups, child, liveChatIds);
   }
   const absentFromLiveGroups = !liveChatIds.has(result.chatId);
   if (absentFromLiveGroups || result.left) {
     const reason = absentFromLiveGroups && result.chatDeleted
-      ? 'deleted WhatsApp chat absent from live discovery'
+      ? 'WhatsApp chat absent from live discovery after decommission'
       : result.left
-        ? 'bot left WhatsApp chat after delete flow'
-        : 'group absent from live discovery after delete flow';
+        ? 'bot left WhatsApp chat after decommission flow'
+        : 'group absent from live discovery after decommission flow';
     try {
       const markedRows = await groups.markLeft(result.chatId);
       const markedLeft = markedRows === undefined || markedRows > 0;
-      result.managementDeleted = false;
+      result.managementMarkedLeft = markedLeft;
       result.steps.push({
         name: 'managementCleanup',
         status: markedLeft ? 'succeeded' : 'failed',
@@ -288,21 +288,21 @@ async function markDeletedGroupResultLeftForArchiveLineage(
         }
       });
       if (!markedLeft) {
-        result.managementDeleteFailed = 'Group was not marked left in management.';
+        result.managementMarkLeftFailed = 'Group was not marked left in management.';
       }
     } catch (error) {
-      result.managementDeleted = false;
-      result.managementDeleteFailed = errorMessage(error);
+      result.managementMarkedLeft = false;
+      result.managementMarkLeftFailed = errorMessage(error);
       result.steps.push({
         name: 'managementCleanup',
         status: 'failed',
-        message: result.managementDeleteFailed,
+        message: result.managementMarkLeftFailed,
         details: { reason, absentFromLiveGroups }
       });
     }
     return;
   }
-  result.managementDeleted = false;
+  result.managementMarkedLeft = false;
   result.steps.push({
     name: 'managementCleanup',
     status: 'skipped',
@@ -310,12 +310,12 @@ async function markDeletedGroupResultLeftForArchiveLineage(
   });
 }
 
-function appendManagementCleanupFailure(result: DeleteGroupForEveryoneResult, message: string): void {
+function appendManagementCleanupFailure(result: DecommissionManagedGroupResult, message: string): void {
   for (const child of result.childResults ?? []) {
     appendManagementCleanupFailure(child, message);
   }
-  result.managementDeleted = false;
-  result.managementDeleteFailed = message;
+  result.managementMarkedLeft = false;
+  result.managementMarkLeftFailed = message;
   result.steps.push({
     name: 'managementCleanup',
     status: 'failed',
@@ -330,7 +330,7 @@ function canRemoveParticipants(capabilities: GroupCapabilities | null): boolean 
 function participantRemovalStatus(
   removedCount: number,
   failedCount: number
-): DeleteGroupForEveryoneStepStatus {
+): DecommissionManagedGroupStepStatus {
   if (failedCount === 0) {
     return 'succeeded';
   }

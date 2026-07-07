@@ -31,7 +31,7 @@ import { registerPermissionCommands } from '../../adminBot/commands/permissionCo
 import { AccountManager } from '../../platform/governance/accounts/accountManager';
 import { registerAccountCommands } from '../../adminBot/commands/accountCommands';
 import { GroupManager } from '../../platform/governance/groups/groupManager';
-import { deleteGroupForEveryone, markDeletedGroupsLeftForArchiveLineage } from '../../platform/governance/groups/groupLifecycle';
+import { decommissionManagedGroup, markDecommissionedGroupsLeftForArchiveLineage } from '../../platform/governance/groups/groupLifecycle';
 import { registerGroupCommands } from '../../adminBot/commands/groupCommands';
 import { ScopeManager } from '../../platform/governance/scopes/scopeManager';
 import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
@@ -153,7 +153,7 @@ async function main(): Promise<void> {
     queue,
     audit: new PrismaAuditLogger(prisma),
     outbox,
-    afterGroupDeletion: (result) => markDeletedGroupsLeftForArchiveLineage({ groups: groupManager, transport, result })
+    afterGroupDecommission: (result) => markDecommissionedGroupsLeftForArchiveLineage({ groups: groupManager, transport, result })
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
@@ -1189,9 +1189,9 @@ const runtimeActionSchemas = {
     communityChatId: runtimeGroupChatIdSchema,
     childChatId: runtimeGroupChatIdSchema
   }).strict(),
-  communityDelete: z.object({
+  communityDecommission: z.object({
     chatId: runtimeGroupChatIdSchema,
-    deleteChildren: z.boolean().optional()
+    decommissionChildren: z.boolean().optional()
   }).strict(),
   nativeControlMutation: z.object({
     controlId: z.string().trim().min(1).optional(),
@@ -1401,20 +1401,20 @@ function createRuntimeAdminActions(input: {
           await input.groups.markLeft(parsed.chatId);
           return { chatId: parsed.chatId, left: true };
         }
-        case 'group.deleteForEveryone': {
+        case 'group.decommission': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
-          const result = await deleteGroupForEveryone({ transport: input.transport, chatId: parsed.chatId });
-          await markDeletedGroupsLeftForArchiveLineage({ groups: input.groups, transport: input.transport, result });
+          const result = await decommissionManagedGroup({ transport: input.transport, chatId: parsed.chatId });
+          await markDecommissionedGroupsLeftForArchiveLineage({ groups: input.groups, transport: input.transport, result });
           return result;
         }
-        case 'community.delete': {
-          const parsed = runtimeActionSchemas.communityDelete.parse(body);
-          const result = await deleteGroupForEveryone({
+        case 'community.decommission': {
+          const parsed = runtimeActionSchemas.communityDecommission.parse(body);
+          const result = await decommissionManagedGroup({
             transport: input.transport,
             chatId: parsed.chatId,
-            deleteChildren: parsed.deleteChildren === true
+            decommissionChildren: parsed.decommissionChildren === true
           });
-          await markDeletedGroupsLeftForArchiveLineage({ groups: input.groups, transport: input.transport, result });
+          await markDecommissionedGroupsLeftForArchiveLineage({ groups: input.groups, transport: input.transport, result });
           return result;
         }
         case 'native.community.name.set':
@@ -1447,7 +1447,7 @@ function createRuntimeAdminActions(input: {
         case 'native.group.memberAddPermission.set':
         case 'native.group.disappearingMessages.set':
         case 'native.group.sendForAdminReview.set':
-        case 'native.group.deleteForEveryone':
+        case 'native.group.decommission':
           return executeNativeControlMutation(actionId, body, {
             transport: input.transport,
             groups: input.groups
@@ -1693,9 +1693,9 @@ async function executeNativeControlMutation(
       };
     }
     case 'native.community.deactivate':
-    case 'native.group.deleteForEveryone': {
-      const result = await deleteGroupForEveryone({ transport: deps.transport, chatId: parsed.chatId });
-      await markDeletedGroupsLeftForArchiveLineage({ groups: deps.groups, transport: deps.transport, result });
+    case 'native.group.decommission': {
+      const result = await decommissionManagedGroup({ transport: deps.transport, chatId: parsed.chatId });
+      await markDecommissionedGroupsLeftForArchiveLineage({ groups: deps.groups, transport: deps.transport, result });
       return { controlId: descriptor.id, ...result };
     }
     case 'native.message.send': {

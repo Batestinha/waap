@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { deleteGroupForEveryone, markDeletedGroupsLeftForArchiveLineage } from '../../../src/platform/governance/groups/groupLifecycle';
+import { decommissionManagedGroup, markDecommissionedGroupsLeftForArchiveLineage } from '../../../src/platform/governance/groups/groupLifecycle';
 import { MockTransportAdapter, type GroupCapabilities } from '../../../src/platform/transport/transportTypes';
 
-describe('deleteGroupForEveryone', () => {
+describe('decommissionManagedGroup', () => {
   it('leaves the group and deletes the chat from the bot client', async () => {
     const transport = new MockTransportAdapter('bot@mock', [
       { chatId: 'group@g.us', displayName: 'Managed Group' }
     ]);
 
-    await expect(deleteGroupForEveryone({
+    await expect(decommissionManagedGroup({
       transport,
       chatId: 'group@g.us'
     })).resolves.toMatchObject({
@@ -48,7 +48,7 @@ describe('deleteGroupForEveryone', () => {
       })
     );
 
-    await expect(deleteGroupForEveryone({
+    await expect(decommissionManagedGroup({
       transport,
       chatId: 'left-group@g.us'
     })).resolves.toMatchObject({
@@ -73,7 +73,7 @@ describe('deleteGroupForEveryone', () => {
       { chatId: 'stale-left-group@g.us', displayName: 'Stale Left Group' }
     ]);
 
-    await expect(deleteGroupForEveryone({
+    await expect(decommissionManagedGroup({
       transport,
       chatId: 'stale-left-group@g.us'
     })).resolves.toMatchObject({
@@ -113,7 +113,7 @@ describe('deleteGroupForEveryone', () => {
       }
     );
 
-    await expect(deleteGroupForEveryone({
+    await expect(decommissionManagedGroup({
       transport,
       chatId: 'child@g.us'
     })).resolves.toMatchObject({
@@ -157,7 +157,7 @@ describe('deleteGroupForEveryone', () => {
       { chatId: 'group@g.us', displayName: 'Managed Group' }
     ]);
 
-    await expect(deleteGroupForEveryone({
+    await expect(decommissionManagedGroup({
       transport,
       chatId: 'group@g.us'
     })).resolves.toMatchObject({
@@ -197,11 +197,11 @@ describe('deleteGroupForEveryone', () => {
       }
     );
 
-    const result = await deleteGroupForEveryone({
+    const result = await decommissionManagedGroup({
       transport,
       chatId: 'child@g.us'
     });
-    await markDeletedGroupsLeftForArchiveLineage({
+    await markDecommissionedGroupsLeftForArchiveLineage({
       groups: {
         markLeft: async (chatId) => {
           markedLeftChatIds.push(chatId);
@@ -217,7 +217,7 @@ describe('deleteGroupForEveryone', () => {
       communityUnlinked: true,
       left: true,
       chatDeleted: true,
-      managementDeleted: false,
+      managementMarkedLeft: true,
       steps: expect.arrayContaining([
         expect.objectContaining({
           name: 'unlinkCommunity',
@@ -229,7 +229,7 @@ describe('deleteGroupForEveryone', () => {
           status: 'succeeded',
           message: 'Group marked left; retained management metadata for archive lineage.',
           details: expect.objectContaining({
-            reason: 'deleted WhatsApp chat absent from live discovery',
+            reason: 'WhatsApp chat absent from live discovery after decommission',
             absentFromLiveGroups: true,
             retainedForArchiveLineage: true,
             markedRows: 1
@@ -255,7 +255,7 @@ describe('deleteGroupForEveryone', () => {
       chatDeleted: false
     };
 
-    await markDeletedGroupsLeftForArchiveLineage({
+    await markDecommissionedGroupsLeftForArchiveLineage({
       groups: {
         markLeft: async (chatId) => {
           markedLeftChatIds.push(chatId);
@@ -268,7 +268,7 @@ describe('deleteGroupForEveryone', () => {
 
     expect(markedLeftChatIds).toEqual([]);
     expect(result).toMatchObject({
-      managementDeleted: false,
+      managementMarkedLeft: false,
       steps: [
         expect.objectContaining({
           name: 'managementCleanup',

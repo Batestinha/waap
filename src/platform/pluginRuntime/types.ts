@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { Logger } from 'pino';
 import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../chatArchive';
 import type { AppConfig } from '../config/runtimeConfig';
-import type { DeleteGroupForEveryoneStep } from '../governance/groups/groupLifecycle';
+import type { DecommissionManagedGroupStep } from '../governance/groups/groupLifecycle';
 import type { I18nService } from '../i18n';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
@@ -93,11 +93,11 @@ export interface PluginCommandContext {
   }): Promise<void>;
   removeParticipant?(chatId: string, participantWid: string): Promise<void>;
   leaveGroup?(chatId: string): Promise<void>;
-  deleteGroupForAllMembers?(input: {
+  decommissionManagedGroup?(input: {
     scopeId: string;
     chatId: string;
     reason?: string | undefined;
-  }): Promise<PluginGroupDeletionResult>;
+  }): Promise<PluginGroupDecommissionResult>;
   actorInScope?(input: {
     actorWid: string;
     scopeId: string;
@@ -147,12 +147,12 @@ export interface DoasPollPublishInput {
   sourcePluginId?: string | undefined;
 }
 
-export interface PluginGroupDeletionResult {
+export interface PluginGroupDecommissionResult {
   chatId: string;
   removedWids: string[];
   failedRemovals: Array<{ wid: string; reason: string }>;
   archiveReplay: ChatArchiveReplayResult;
-  steps: DeleteGroupForEveryoneStep[];
+  steps: DecommissionManagedGroupStep[];
   linkedParentChatId?: string | undefined;
   communityUnlinked: boolean;
   communityUnlinkFailed?: string | undefined;
@@ -160,9 +160,8 @@ export interface PluginGroupDeletionResult {
   leaveFailed?: string | undefined;
   chatDeleted: boolean;
   chatDeleteFailed?: string | undefined;
-  managementDeleted: boolean;
-  managementDeleteFailed?: string | undefined;
-  detached: boolean;
+  managementMarkedLeft: boolean;
+  managementMarkLeftFailed?: string | undefined;
 }
 
 export interface BotPlugin {

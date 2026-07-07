@@ -518,7 +518,7 @@ function inviteLinksAnswer(context: AssistantContext): AssistantModelTurn {
   const moderation = plugin(context, 'official.moderation-basic');
   const unavailable = pluginUnavailableReasons(moderation, 'moderation');
   if (context.scope.managementMode !== 'MANAGE') {
-    unavailable.push(`management mode is ${context.scope.managementMode}, and invite or delete actions require MANAGE`);
+    unavailable.push(`management mode is ${context.scope.managementMode}, and invite-link revocation or invite-message deletion actions require MANAGE`);
   }
   if (context.botCapabilities && !context.botCapabilities.canManageInvite) {
     unavailable.push('the bot lacks canManageInvite for revoking group invite links');

@@ -345,7 +345,7 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
-  it('executes recursive community delete actions through the shared lifecycle helper', async () => {
+  it('executes recursive community decommission actions through the shared lifecycle helper', async () => {
     const transport = new MockTransportAdapter(
       'bot@mock',
       [{ chatId: 'child@g.us', displayName: 'Child' }],
@@ -358,14 +358,14 @@ describe('PluginActionExecutor', () => {
       }
     );
     const audit = auditMock();
-    const afterGroupDeletion = vi.fn(async () => undefined);
-    const executor = executorFor({ transport, audit, afterGroupDeletion });
+    const afterGroupDecommission = vi.fn(async () => undefined);
+    const executor = executorFor({ transport, audit, afterGroupDecommission });
 
     await executor.execute({
-      ...baseInput(['community.deleteWithChildren']),
+      ...baseInput(['community.decommissionWithChildren']),
       managementMode: 'MANAGE',
       action: {
-        type: 'community.deleteWithChildren',
+        type: 'community.decommissionWithChildren',
         groupWid: 'community@g.us',
         reason: 'cleanup'
       }
@@ -377,7 +377,7 @@ describe('PluginActionExecutor', () => {
       expect.objectContaining({ chatId: 'community@g.us', kind: 'leaveGroup' }),
       expect.objectContaining({ chatId: 'community@g.us', kind: 'deleteChat' })
     ]));
-    expect(afterGroupDeletion).toHaveBeenCalledWith(expect.objectContaining({
+    expect(afterGroupDecommission).toHaveBeenCalledWith(expect.objectContaining({
       chatId: 'community@g.us',
       childResults: [expect.objectContaining({ chatId: 'child@g.us', chatDeleted: true })]
     }));
@@ -420,7 +420,7 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
-  it('allows delete actions without group admin or remove-member capability', async () => {
+  it('allows decommission actions without group admin or remove-member capability', async () => {
     const transport = new MockTransportAdapter('bot@mock', [
       { chatId: 'group@g.us', displayName: 'Group' }
     ], [], {}, {}, {}, {
@@ -429,20 +429,20 @@ describe('PluginActionExecutor', () => {
       canRemoveMembers: false
     });
     const audit = auditMock();
-    const afterGroupDeletion = vi.fn(async () => undefined);
-    const executor = executorFor({ transport, audit, afterGroupDeletion });
+    const afterGroupDecommission = vi.fn(async () => undefined);
+    const executor = executorFor({ transport, audit, afterGroupDecommission });
 
     await executor.execute({
-      ...baseInput(['group.deleteForEveryone']),
+      ...baseInput(['group.decommission']),
       managementMode: 'MANAGE',
-      action: { type: 'group.deleteForEveryone', groupWid: 'group@g.us', reason: 'cleanup' }
+      action: { type: 'group.decommission', groupWid: 'group@g.us', reason: 'cleanup' }
     });
 
     expect(transport.sentMessages.map((entry) => entry.kind)).toEqual([
       'leaveGroup',
       'deleteChat'
     ]);
-    expect(afterGroupDeletion).toHaveBeenCalledWith(expect.objectContaining({
+    expect(afterGroupDecommission).toHaveBeenCalledWith(expect.objectContaining({
       chatId: 'group@g.us',
       participantRemovalSkippedReason: 'Bot cannot remove group members.',
       chatDeleted: true
@@ -518,14 +518,14 @@ function executorFor(input: {
   audit: ReturnType<typeof auditMock>;
   queue?: { add: ReturnType<typeof vi.fn> } | undefined;
   outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
-  afterGroupDeletion?: ReturnType<typeof vi.fn> | undefined;
+  afterGroupDecommission?: ReturnType<typeof vi.fn> | undefined;
 }): PluginActionExecutor {
   return new PluginActionExecutor({
     transport: input.transport ?? new MockTransportAdapter(),
     audit: input.audit,
     queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,
     ...(input.outbox ? { outbox: input.outbox as never } : {}),
-    ...(input.afterGroupDeletion ? { afterGroupDeletion: input.afterGroupDeletion } : {})
+    ...(input.afterGroupDecommission ? { afterGroupDecommission: input.afterGroupDecommission } : {})
   });
 }
 

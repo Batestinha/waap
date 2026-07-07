@@ -3,7 +3,7 @@ import { EnrollmentStatus } from '@prisma/client';
 import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
-import { deleteGroupForEveryone, markDeletedGroupsLeftForArchiveLineage, type DeleteGroupForEveryoneResult } from '../../governance/groups/groupLifecycle';
+import { decommissionManagedGroup, markDecommissionedGroupsLeftForArchiveLineage, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type { CreatedGroup, TransportAdapter } from '../../transport/transportTypes';
 
@@ -53,7 +53,7 @@ export interface PluginCommunityOperations {
   }): Promise<void>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
-  deleteGroupForAllMembers(input: {
+  decommissionManagedGroup(input: {
     scopeId: string;
     chatId: string;
     reason?: string | undefined;
@@ -62,7 +62,7 @@ export interface PluginCommunityOperations {
     removedWids: string[];
     failedRemovals: Array<{ wid: string; reason: string }>;
     archiveReplay: ChatArchiveReplayResult;
-    steps: DeleteGroupForEveryoneResult['steps'];
+    steps: DecommissionManagedGroupResult['steps'];
     linkedParentChatId?: string | undefined;
     communityUnlinked: boolean;
     communityUnlinkFailed?: string | undefined;
@@ -70,14 +70,13 @@ export interface PluginCommunityOperations {
     leaveFailed?: string | undefined;
     chatDeleted: boolean;
     chatDeleteFailed?: string | undefined;
-    managementDeleted: boolean;
-    managementDeleteFailed?: string | undefined;
-    detached: boolean;
+    managementMarkedLeft: boolean;
+    managementMarkLeftFailed?: string | undefined;
   }>;
 }
 
-const DELETION_ARCHIVE_REPLAY_LIMIT = 500;
-const DELETION_ARCHIVE_REPLAY_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+const DECOMMISSION_ARCHIVE_REPLAY_LIMIT = 500;
+const DECOMMISSION_ARCHIVE_REPLAY_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 export function createPluginCommunityOperations(
   deps: PluginCommunityOperationsDeps
@@ -222,7 +221,7 @@ export function createPluginCommunityOperations(
       return deps.transport.leaveGroup(chatId);
     },
 
-    async deleteGroupForAllMembers(input) {
+    async decommissionManagedGroup(input) {
       const archivePolicy = await ensureChatArchivePolicyForScope(input.scopeId);
       const now = new Date();
       const archiveReplay = await deps.chatArchive.replayChatHistoryIfEligible(
@@ -230,21 +229,21 @@ export function createPluginCommunityOperations(
         input.chatId,
         archivePolicy,
         {
-          since: new Date(now.getTime() - DELETION_ARCHIVE_REPLAY_LOOKBACK_MS),
+          since: new Date(now.getTime() - DECOMMISSION_ARCHIVE_REPLAY_LOOKBACK_MS),
           until: now,
-          limit: DELETION_ARCHIVE_REPLAY_LIMIT
+          limit: DECOMMISSION_ARCHIVE_REPLAY_LIMIT
         }
       );
-      const lifecycle = await deleteGroupForEveryone({
+      const lifecycle = await decommissionManagedGroup({
         transport: deps.transport,
         chatId: input.chatId
       });
-      await markDeletedGroupsLeftForArchiveLineage({
+      await markDecommissionedGroupsLeftForArchiveLineage({
         groups: deps.groups,
         transport: deps.transport,
         result: lifecycle
       });
-      const managementDeleted = lifecycle.managementDeleted ?? false;
+      const managementMarkedLeft = lifecycle.managementMarkedLeft ?? false;
       return {
         chatId: input.chatId,
         removedWids: lifecycle.removedParticipantWids,
@@ -261,9 +260,8 @@ export function createPluginCommunityOperations(
         ...(lifecycle.leaveFailed ? { leaveFailed: lifecycle.leaveFailed } : {}),
         chatDeleted: lifecycle.chatDeleted,
         ...(lifecycle.chatDeleteFailed ? { chatDeleteFailed: lifecycle.chatDeleteFailed } : {}),
-        managementDeleted,
-        ...(lifecycle.managementDeleteFailed ? { managementDeleteFailed: lifecycle.managementDeleteFailed } : {}),
-        detached: managementDeleted
+        managementMarkedLeft,
+        ...(lifecycle.managementMarkLeftFailed ? { managementMarkLeftFailed: lifecycle.managementMarkLeftFailed } : {}),
       };
     }
   };
