@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { OperatorConsoleConfig, TailscaleAccessState } from './types';
 import { dockerComposeCommand, type CommandSpec } from './processUtils';
@@ -46,6 +47,11 @@ interface ParsedTailscaleStatus {
   authUrl: string | null;
 }
 
+interface ComposeServiceAvailability {
+  available: boolean;
+  lastError: string | null;
+}
+
 export class TailscaleAccessService {
   private readonly runCommand: RunCommand;
   private readonly env: NodeJS.ProcessEnv;
@@ -56,17 +62,21 @@ export class TailscaleAccessService {
   }
 
   async state(): Promise<TailscaleAccessState> {
-    const [available, running, logs] = await Promise.all([
-      this.serviceAvailable(),
+    const [availability, running, logs] = await Promise.all([
+      this.serviceAvailability(),
       this.serviceRunning(),
       this.logs()
     ]);
+    const { available } = availability;
     if (!available) {
       return this.baseState({
         available,
         running,
         logs,
-        message: 'Tailscale sidecar service is not present in the Compose file.'
+        message: availability.lastError
+          ? 'Tailscale sidecar availability check failed. Check Docker Compose configuration and required environment variables.'
+          : 'Tailscale sidecar service is not present in the Compose file.',
+        lastError: availability.lastError
       });
     }
     if (!running) {
@@ -217,8 +227,15 @@ export class TailscaleAccessService {
     if (!this.startOnBootEnabled()) {
       return { enabled: false, started: false, message: 'Tailscale sidecar boot start is disabled.' };
     }
-    if (!await this.serviceAvailable()) {
-      return { enabled: true, started: false, message: 'Tailscale sidecar service is not present in the Compose file.' };
+    const availability = await this.serviceAvailability();
+    if (!availability.available) {
+      return {
+        enabled: true,
+        started: false,
+        message: availability.lastError
+          ? `Tailscale sidecar availability check failed: ${availability.lastError}`
+          : 'Tailscale sidecar service is not present in the Compose file.'
+      };
     }
     const result = await this.runCompose(['up', '-d', SERVICE_NAME], { rejectOnError: false });
     return {
@@ -228,9 +245,18 @@ export class TailscaleAccessService {
     };
   }
 
-  private async serviceAvailable(): Promise<boolean> {
+  private async serviceAvailability(): Promise<ComposeServiceAvailability> {
     const result = await this.runCompose(['config', '--services'], { rejectOnError: false });
-    return result.status === 0 && result.stdout.split(/\r?\n/).includes(SERVICE_NAME);
+    if (result.status !== 0) {
+      return {
+        available: false,
+        lastError: combinedOutput(result) || `docker compose config --services exited with status ${result.status}`
+      };
+    }
+    return {
+      available: result.stdout.split(/\r?\n/).includes(SERVICE_NAME),
+      lastError: null
+    };
   }
 
   private async serviceRunning(): Promise<boolean> {
@@ -368,13 +394,26 @@ export class TailscaleAccessService {
   private async run(command: CommandSpec, options: { rejectOnError?: boolean; timeoutMs?: number | undefined }): Promise<CommandResult> {
     const result = await this.runCommand(command.command, command.args, {
       cwd: this.config.repoRoot,
-      env: this.env,
+      env: this.composeCommandEnv(),
       timeoutMs: options.timeoutMs
     });
     if (options.rejectOnError !== false && result.status !== 0) {
       throw new Error(`${command.display} failed: ${combinedOutput(result) || `exit ${result.status}`}`);
     }
     return result;
+  }
+
+  private composeCommandEnv(): NodeJS.ProcessEnv {
+    const envFile = selectedBotEnvFile(this.env);
+    const envPath = path.resolve(this.config.repoRoot, envFile);
+    const envFromFile = existsSync(envPath) ? readEnvMap(envPath, this.config.exampleEnvPath) : {};
+    const commandEnv: NodeJS.ProcessEnv = { ...envFromFile };
+    for (const [key, value] of Object.entries(this.env)) {
+      if (value !== undefined) {
+        commandEnv[key] = value;
+      }
+    }
+    return commandEnv;
   }
 
   private baseState(input: Partial<TailscaleAccessState>): TailscaleAccessState {

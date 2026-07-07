@@ -112,6 +112,71 @@ describe('tailscale operator-console access', () => {
     expect(state.message).toContain('HTTPS Serve is not configured');
   });
 
+  it('passes selected env file values to Compose commands', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), [
+      'PIWIGO_WABP_NETWORK=wabp-integration',
+      'WABP_BOT_NETWORK_ALIAS=wabp-bot',
+      'PIWIGO_WABP_CONFIG_DIR=/from-env-file'
+    ].join('\n'), 'utf8');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1'
+      } as NodeJS.ProcessEnv
+    });
+    const commandEnvs: NodeJS.ProcessEnv[] = [];
+    const runCommand: RunCommand = async (_command, args, options) => {
+      commandEnvs.push(options.env);
+      const key = args.join(' ');
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
+      if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
+      if (key === 'compose logs --no-color --tail 80 tailscale-operator-console') return ok('');
+      return ok('');
+    };
+
+    await new TailscaleAccessService(config, {
+      runCommand,
+      env: {
+        PIWIGO_WABP_CONFIG_DIR: '/from-process-env'
+      } as NodeJS.ProcessEnv
+    }).state();
+
+    expect(commandEnvs.length).toBeGreaterThan(0);
+    expect(commandEnvs.every((env) => env.PIWIGO_WABP_NETWORK === 'wabp-integration')).toBe(true);
+    expect(commandEnvs.every((env) => env.WABP_BOT_NETWORK_ALIAS === 'wabp-bot')).toBe(true);
+    expect(commandEnvs.every((env) => env.PIWIGO_WABP_CONFIG_DIR === '/from-process-env')).toBe(true);
+  });
+
+  it('reports Compose config errors instead of only marking the sidecar missing', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '127.0.0.1'
+      } as NodeJS.ProcessEnv
+    });
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      if (key === 'compose config --services') {
+        return fail('error while interpolating services.operator-console.volumes.[]: required variable PIWIGO_WABP_CONFIG_DIR is missing a value\n');
+      }
+      if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
+      if (key === 'compose logs --no-color --tail 80 tailscale-operator-console') return ok('relay connectivity warning\n');
+      return ok('');
+    };
+
+    const state = await new TailscaleAccessService(config, { runCommand, env: {} as NodeJS.ProcessEnv }).state();
+
+    expect(state).toMatchObject({
+      available: false,
+      running: true,
+      message: 'Tailscale sidecar availability check failed. Check Docker Compose configuration and required environment variables.'
+    });
+    expect(state.lastError).toContain('PIWIGO_WABP_CONFIG_DIR');
+    expect(state.logs).toContain('relay connectivity warning');
+  });
+
   it('returns a login URL when the sidecar still needs tailnet approval', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), 'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token\n', 'utf8');
