@@ -134,22 +134,29 @@ describe('official.archive-history-on-join', () => {
     })]);
   });
 
-  it('skips oversized archive documents', async () => {
-    const exportChatArchive = vi.fn(async () => archiveDocument({ buffer: Buffer.from('<html>large</html>') }));
+  it('sends archive documents without applying a plugin size ceiling', async () => {
+    const buffer = Buffer.from('<html>large</html>');
+    const exportChatArchive = vi.fn(async () => archiveDocument({ buffer }));
     const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
       pluginId: archiveHistoryOnJoinManifest.pluginId,
       manifest: archiveHistoryOnJoinManifest,
-      config: { enabled: true, maxDocumentBytes: 4 },
+      config: { enabled: true, introText: '' },
       exportChatArchive
     }));
 
     const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
 
-    expect(actions).toEqual([expect.objectContaining({
-      type: 'audit.record',
-      action: 'archive-history-on-join.skipped',
-      metadataJson: expect.objectContaining({ reason: 'document-too-large', maxDocumentBytes: 4 })
-    })]);
+    expect(actions).toEqual([
+      expect.objectContaining({
+        type: 'message.sendDocument',
+        file: expect.objectContaining({ buffer })
+      }),
+      expect.objectContaining({
+        type: 'audit.record',
+        action: 'archive-history-on-join.sent',
+        metadataJson: expect.objectContaining({ sizeBytes: buffer.length })
+      })
+    ]);
   });
 
   it('dedupes duplicate participant events for the same user and group', async () => {

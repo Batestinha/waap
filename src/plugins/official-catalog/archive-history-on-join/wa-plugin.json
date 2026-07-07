@@ -25,7 +25,7 @@
     "useCases": [
       "Explain whether new members will receive archived group history.",
       "Describe which participant arrival events trigger archive delivery.",
-      "Summarize archive delivery size limits and duplicate suppression."
+      "Summarize archive delivery readiness and duplicate suppression."
     ],
     "prerequisites": [
       "The plugin must be enabled in the target managed scope.",
@@ -46,7 +46,6 @@
       "sendOnApproval",
       "ensureArchivePolicy",
       "introText",
-      "maxDocumentBytes",
       "dedupeTtlSeconds"
     ],
     "controls": [
@@ -119,22 +118,12 @@
         "ui": { "widget": "text" }
       },
       {
-        "id": "plugin.official.archive-history-on-join.maxDocumentBytes",
-        "path": "maxDocumentBytes",
-        "label": "Max document size",
-        "description": "Skip sending when the generated HTML document is larger than this limit.",
-        "section": "Archive History On Join",
-        "order": 70,
-        "schema": { "type": "number", "unit": "bytes", "min": 1024, "max": 52428800 },
-        "ui": { "widget": "number" }
-      },
-      {
         "id": "plugin.official.archive-history-on-join.dedupeTtlSeconds",
         "path": "dedupeTtlSeconds",
         "label": "Dedupe TTL",
         "description": "Seconds to suppress duplicate delivery for the same scope, group, and user.",
         "section": "Archive History On Join",
-        "order": 80,
+        "order": 70,
         "schema": { "type": "number", "unit": "seconds", "min": 1, "max": 2592000 },
         "ui": { "widget": "duration" }
       }

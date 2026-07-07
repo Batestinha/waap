@@ -435,7 +435,6 @@ function ArchiveHistoryOnJoinPreparePanel(props: {
                 <Statistic title="Groups" value={groups.length} />
                 <Statistic title="Archived" value={groups.reduce((sum, group) => sum + numberValue(group.archivedMessageCount), 0)} />
                 <Statistic title="Empty" value={groups.filter((group) => group.empty === true).length} />
-                <Statistic title="Oversized" value={groups.filter((group) => group.oversized === true).length} />
               </div>
               <Descriptions bordered size="small" column={1}>
                 <Descriptions.Item label="Policy source">{stringValue(policy.source, 'inactive')}</Descriptions.Item>
@@ -478,7 +477,6 @@ function ArchiveHistoryOnJoinPreparePanel(props: {
                         </div>
                         <Space size={[6, 6]} wrap>
                           {group.empty === true ? <Tag color="warning">empty</Tag> : <Tag color="success">ready</Tag>}
-                          {group.oversized === true ? <Tag color="error">oversized</Tag> : null}
                           {group.inheritedFromCommunity === true ? <Tag>inherited</Tag> : null}
                         </Space>
                       </div>
@@ -487,7 +485,6 @@ function ArchiveHistoryOnJoinPreparePanel(props: {
                         <div className="resource-list-field"><dt>First</dt><dd>{stringValue(group.firstMessageAt, 'None')}</dd></div>
                         <div className="resource-list-field"><dt>Last</dt><dd>{stringValue(group.lastMessageAt, 'None')}</dd></div>
                         <div className="resource-list-field"><dt>HTML size</dt><dd>{formatBytes(numberValue(group.estimatedHtmlExportBytes))}</dd></div>
-                        <div className="resource-list-field"><dt>Limit</dt><dd>{formatBytes(numberValue(group.maxDocumentBytes))}</dd></div>
                       </dl>
                       {stringValue(group.exportError) ? <Alert type="error" showIcon message={stringValue(group.exportError)} /> : null}
                     </article>

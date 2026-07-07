@@ -22,7 +22,7 @@ export const archiveHistoryOnJoinManifest: PluginManifest = {
     useCases: [
       'Explain whether new members will receive archived group history.',
       'Describe which participant arrival events trigger archive delivery.',
-      'Summarize archive delivery size limits and duplicate suppression.'
+      'Summarize archive delivery readiness and duplicate suppression.'
     ],
     prerequisites: [
       'The plugin must be enabled in the target managed scope.',

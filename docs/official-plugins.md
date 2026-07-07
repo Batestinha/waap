@@ -80,7 +80,7 @@ Dangerous actions: none
 
 Jobs: none
 
-Safety defaults: `enabled=false`, `ensureArchivePolicy=true`, direct joins enabled, admin-added members enabled, approved membership requests enabled, max generated document size 15 MiB, duplicate delivery suppressed for 24 hours per scope/group/user.
+Safety defaults: `enabled=false`, `ensureArchivePolicy=true`, direct joins enabled, admin-added members enabled, approved membership requests enabled, duplicate delivery suppressed for 24 hours per scope/group/user.
 
 Commands: none
 

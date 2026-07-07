@@ -87,10 +87,7 @@ import {
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/events/manifest';
 import { parseEventsConfig } from '../../plugins/official/events/config';
 import { scopeCalendarPath } from '../../plugins/official/events/ics';
-import {
-  DEFAULT_ARCHIVE_HISTORY_MAX_DOCUMENT_BYTES,
-  parseArchiveHistoryOnJoinConfig
-} from '../../plugins/official/archive-history-on-join/config';
+import { parseArchiveHistoryOnJoinConfig } from '../../plugins/official/archive-history-on-join/config';
 
 const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'GroupRegistry',
@@ -2389,7 +2386,6 @@ export class OperatorConsoleOperationsService {
       chatIds: groups.map((group) => group.chatId)
     })).map((summary) => [summary.chatId, summary]));
     const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
-    const maxDocumentBytes = config.maxDocumentBytes ?? DEFAULT_ARCHIVE_HISTORY_MAX_DOCUMENT_BYTES;
 
     const groupRows = await Promise.all(groups.map(async (group) => {
       const archiveSummary = archiveSummaries.get(group.chatId);
@@ -2428,9 +2424,7 @@ export class OperatorConsoleOperationsService {
         firstMessageAt: archiveSummary?.firstMessageAt ?? null,
         lastMessageAt: archiveSummary?.lastMessageAt ?? null,
         estimatedHtmlExportBytes,
-        maxDocumentBytes,
         empty: archivedMessageCount === 0,
-        oversized: estimatedHtmlExportBytes > maxDocumentBytes,
         ...(exportError ? { exportError } : {})
       };
     }));
@@ -2728,7 +2722,6 @@ function archiveHistoryPreparationWarnings(
   archivePolicyActive: boolean,
   groups: Array<{
     empty: boolean;
-    oversized: boolean;
     exportError?: string | undefined;
   }>
 ): string[] {
@@ -2741,9 +2734,6 @@ function archiveHistoryPreparationWarnings(
   }
   if (groups.some((group) => group.empty)) {
     warnings.push('One or more groups have no retained archive messages.');
-  }
-  if (groups.some((group) => group.oversized)) {
-    warnings.push('One or more generated HTML exports exceed the configured document size limit.');
   }
   if (groups.some((group) => group.exportError)) {
     warnings.push('One or more HTML export estimates could not be generated.');

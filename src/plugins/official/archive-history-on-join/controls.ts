@@ -1,6 +1,5 @@
 import { defineControl } from '../../../platform/operatorConsole/controlCatalog/define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from '../../../platform/operatorConsole/controlCatalog/types';
-import { DEFAULT_ARCHIVE_HISTORY_MAX_DOCUMENT_BYTES, MAX_ARCHIVE_HISTORY_DOCUMENT_BYTES } from './config';
 
 function control(
   path: string,
@@ -50,19 +49,10 @@ export const archiveHistoryOnJoinControls: ControlDescriptor[] = [
   control('ensureArchivePolicy', 'Ensure archive policy', 'When preparing or enabling this plugin, include this scope in future chat archive capture when needed.', 50, { type: 'boolean' }, { widget: 'toggle' }, true),
   control('introText', 'Intro text', 'Private message sent before the archive document. Leave blank to send only the document.', 60, { type: 'string' }, { widget: 'text' }),
   control(
-    'maxDocumentBytes',
-    'Max document size',
-    'Skip sending when the generated HTML document is larger than this limit.',
-    70,
-    { type: 'number', unit: 'bytes', min: 1024, max: MAX_ARCHIVE_HISTORY_DOCUMENT_BYTES },
-    { widget: 'number' },
-    DEFAULT_ARCHIVE_HISTORY_MAX_DOCUMENT_BYTES
-  ),
-  control(
     'dedupeTtlSeconds',
     'Dedupe TTL',
     'Seconds to suppress duplicate delivery for the same scope, group, and user.',
-    80,
+    70,
     { type: 'number', unit: 'seconds', min: 1, max: 2_592_000 },
     { widget: 'duration' },
     86_400

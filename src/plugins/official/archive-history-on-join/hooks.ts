@@ -43,16 +43,6 @@ export function createArchiveHistoryOnJoinHooks(context: PluginRuntimeContext): 
             continue;
           }
 
-          if (document.buffer.length > config.maxDocumentBytes) {
-            actions.push(auditSkipped(event, userWid, 'document-too-large', {
-              filename: document.filename,
-              sizeBytes: document.buffer.length,
-              maxDocumentBytes: config.maxDocumentBytes,
-              messageCount: document.messageCount
-            }));
-            continue;
-          }
-
           const introText = config.introText.trim();
           if (introText.length > 0) {
             actions.push({
