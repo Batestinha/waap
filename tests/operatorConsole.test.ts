@@ -1741,7 +1741,7 @@ describe('operator console', () => {
     const controls = readFileSync(path.resolve('src/plugins/official/archive-history-on-join/controls.ts'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(app).toContain("withQueryParams('/api/v1/groups/tree', { runtimeBindingId, filter: 'ENROLLED' })");
+    expect(app).toContain("withQueryParams('/api/v1/groups/tree', { runtimeBindingId, includeInactive: true })");
     expect(app).toContain('function ArchiveHistoryBackfillCard');
     expect(app).toContain('function ArchiveHistoryOnJoinPreparePanel');
     expect(app).toContain("official.archive-history-on-join.prepare-history.v1");
@@ -1750,7 +1750,7 @@ describe('operator console', () => {
     expect(app).toContain('Ensure archive policy');
     expect(app).toContain('Fetch pre-enrollment history');
     expect(app).toContain('function ArchiveChatCard');
-    expect(app).toContain('Group Display Name');
+    expect(app).toContain('Groups & Communities');
     expect(app).toContain('draftFilters');
     expect(app).toContain('appliedFilters');
     expect(app).toContain('sameArchiveFilters');
@@ -1758,12 +1758,20 @@ describe('operator console', () => {
     expect(app).toContain("builderEndpoint(props.control, 'replay')");
     expect(app).toContain('selectedHistoryChatIds');
     expect(app).toContain('historyGroupSections');
+    expect(app).toContain('archiveChatSections(groupTree.data, chats)');
+    expect(app).toContain('archiveChatSelectOptions(sections)');
+    expect(app).toContain('Not in Groups & Communities');
     expect(actions).toContain("id: 'official.archive-history-on-join.ensureArchivePolicy'");
     expect(controls).toContain("builderId: 'official.archive-history-on-join.prepare-history.v1'");
     expect(controls).toContain("control('ensureArchivePolicy'");
     expect(modules).toContain('/api/v1/plugins/official.archive-history-on-join/:scopeId/preparation');
     expect(app).not.toContain('/api/v1/groups?filter=ENROLLED');
     expect(app).not.toContain('/api/v1/chat/archive-replay');
+    expect(app).not.toContain('Community Grouping');
+    expect(app).not.toContain('communityRows');
+    expect(app).not.toContain('communityDisplayName ??');
+    expect(app).not.toContain('communityName ??');
+    expect(app).not.toContain('communityId');
     expect(app).not.toContain('function chatArchiveManagedGroupsBody');
     expect(app).not.toContain('data-chat-archive-managed-group');
     expect(app).not.toContain('data-chat-archive-select-all');

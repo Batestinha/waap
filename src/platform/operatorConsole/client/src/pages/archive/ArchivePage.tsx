@@ -12,6 +12,15 @@ import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, formatCell, stringValue } from '../../components/value';
 import type { ChatArchiveState } from '../../types';
 import { api, errorMessage, withQueryParams } from '../../api/client';
+import {
+  archiveChatSections,
+  archiveChatSelectOptions,
+  managedArchiveGroups,
+  type ArchiveChatEntry,
+  type ArchiveChatSection,
+  type GroupTreeState,
+  type ManagedArchiveGroup
+} from './archiveHierarchy';
 
 const DEFAULT_ARCHIVE_FILTERS: ArchiveFilters = { query: '', chatId: '', authorWid: '', since: '', until: '', limit: '50' };
 
@@ -28,12 +37,12 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
     return new URLSearchParams(entries);
   }, [appliedFilters, runtimeBindingId]);
   const archive = useOptionalPageData<ChatArchiveState>(runtimeBindingId ? `/api/v1/chat/archive?${query.toString()}` : null, props.refreshKey, props.onAuthLost);
-  const managedGroups = useOptionalPageData<GroupTreeState>(
-    runtimeBindingId ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId, filter: 'ENROLLED' }) : null,
+  const groupTree = useOptionalPageData<GroupTreeState>(
+    runtimeBindingId ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId, includeInactive: true }) : null,
     props.refreshKey,
     props.onAuthLost
   );
-  const historyGroups = useMemo(() => managedArchiveGroups(managedGroups.data), [managedGroups.data]);
+  const historyGroups = useMemo(() => managedArchiveGroups(groupTree.data), [groupTree.data]);
   const archiveActions = useOperatorActionRunner(() => {
     archive.reload();
   }, runtimeBindingId);
@@ -89,6 +98,8 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
       {(data) => {
         const chats = asArray(data.chats).map(asRecord);
         const results = asArray(data.results);
+        const sections = groupTree.data ? archiveChatSections(groupTree.data, chats) : [];
+        const chatOptions = archiveChatSelectOptions(sections);
         return (
           <>
             <Tabs
@@ -101,36 +112,35 @@ export function ArchivePage(props: RoutedPageProps): ReactElement {
                       <ArchiveSummary data={data} />
                       <ArchiveHistoryBackfillCard
                         groups={historyGroups}
-                        loading={managedGroups.loading}
-                        error={managedGroups.error}
+                        loading={groupTree.loading}
+                        error={groupTree.error}
                         selectedChatIds={selectedHistoryChatIds}
                         options={historyReplayOptions}
                         replayResult={archiveActions.result}
                         running={historyReplayRunning}
                         onSelectionChange={setSelectedHistoryChatIds}
                         onOptionsChange={setHistoryReplayOptions}
-                        onReloadGroups={managedGroups.reload}
+                        onReloadGroups={groupTree.reload}
                         onReplay={() => void replaySelectedHistory()}
                       />
-                      <ArchiveSearchCard chats={chats} filters={draftFilters} setFilters={setDraftFilters} onSearch={() => applyFilters()} onClear={clearFilters} />
+                      <ArchiveSearchCard chatOptions={chatOptions} filters={draftFilters} setFilters={setDraftFilters} onSearch={() => applyFilters()} onClear={clearFilters} />
                       <Card title="Archived Chats">
-                      <ArchiveChatGroups
-                        chats={chats}
-                        filters={appliedFilters}
-                        runtimeBindingId={runtimeBindingId}
-                        onDeleted={archive.reload}
-                        onSelectChat={(chatId) => {
-                          const nextFilters = { ...draftFilters, chatId };
-                          setDraftFilters(nextFilters);
-                          applyFilters(nextFilters);
-                        }}
-                      />
+                        <ArchiveChatGroups
+                          sections={sections}
+                          hierarchyLoading={groupTree.loading}
+                          hierarchyError={groupTree.error}
+                          filters={appliedFilters}
+                          runtimeBindingId={runtimeBindingId}
+                          onDeleted={archive.reload}
+                          onSelectChat={(chatId) => {
+                            const nextFilters = { ...draftFilters, chatId };
+                            setDraftFilters(nextFilters);
+                            applyFilters(nextFilters);
+                          }}
+                        />
                       </Card>
                       <Card title="Transcript Results">
                         <ResourceList rows={results} onInspect={setSelectedMessage} />
-                      </Card>
-                      <Card title="Community Grouping">
-                        <ResourceList rows={communityRows(chats)} preferredColumns={['communityName', 'scopeId', 'chatCount', 'archivedMessageCount']} />
                       </Card>
                     </Space>
                   )
@@ -352,7 +362,7 @@ function ArchiveReplaySummary(props: { result: unknown }): ReactElement | null {
 }
 
 function ArchiveSearchCard(props: {
-  chats: Array<Record<string, unknown>>;
+  chatOptions: Array<{ value: string; label: string }>;
   filters: ArchiveFilters;
   setFilters: (updater: (current: ArchiveFilters) => ArchiveFilters) => void;
   onSearch: () => void;
@@ -368,7 +378,7 @@ function ArchiveSearchCard(props: {
           placeholder="Chat"
           style={{ minWidth: 260 }}
           value={props.filters.chatId || undefined}
-          options={props.chats.map((chat) => ({ value: stringValue(chat.chatId), label: stringValue(chat.name ?? chat.chatId) }))}
+          options={props.chatOptions}
           onChange={(value) => props.setFilters((current) => ({ ...current, chatId: value ?? '' }))}
         />
         <Input placeholder="Author WID" value={props.filters.authorWid} onChange={(event) => props.setFilters((current) => ({ ...current, authorWid: event.target.value }))} />
@@ -414,35 +424,6 @@ interface ArchiveReplayResult {
   };
 }
 
-interface GroupTreeState {
-  groups?: GroupSummary[] | undefined;
-  communities?: CommunityNode[] | undefined;
-  standaloneGroups?: GroupSummary[] | undefined;
-  orphanChildGroups?: GroupSummary[] | undefined;
-}
-
-interface CommunityNode {
-  community: GroupSummary;
-  announcementGroups?: GroupSummary[] | undefined;
-  childGroups?: GroupSummary[] | undefined;
-}
-
-interface GroupSummary {
-  chatId: string;
-  displayName?: string | undefined;
-  enrollmentStatus?: string | undefined;
-  managementMode?: string | undefined;
-  scopes?: Array<{ id?: string | undefined; name?: string | undefined; kind?: string | undefined }> | undefined;
-}
-
-interface ManagedArchiveGroup {
-  chatId: string;
-  displayName: string;
-  kind: string;
-  section: string;
-  scopes: string[];
-}
-
 function replayRequestBody(chatIds: string[], options: HistoryReplayOptions): Record<string, unknown> {
   return {
     chatIds,
@@ -450,55 +431,6 @@ function replayRequestBody(chatIds: string[], options: HistoryReplayOptions): Re
     ...(options.since ? { since: options.since } : {}),
     ...(options.until ? { until: options.until } : {})
   };
-}
-
-function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiveGroup[] {
-  if (!tree) {
-    return [];
-  }
-  const rows = new Map<string, ManagedArchiveGroup>();
-  const add = (group: GroupSummary | undefined, kind: string, section: string) => {
-    if (!group?.chatId || group.enrollmentStatus !== 'ENROLLED') {
-      return;
-    }
-    rows.set(group.chatId, {
-      chatId: group.chatId,
-      displayName: group.displayName?.trim() || group.chatId,
-      kind,
-      section,
-      scopes: (group.scopes ?? [])
-        .map((scope) => scope.name?.trim() || scope.id?.trim() || '')
-        .filter(Boolean)
-    });
-  };
-
-  for (const node of tree.communities ?? []) {
-    const communityName = node.community.displayName?.trim() || node.community.chatId;
-    add(node.community, 'Community', communityName);
-    for (const group of node.announcementGroups ?? []) {
-      add(group, 'Announcement', communityName);
-    }
-    for (const group of node.childGroups ?? []) {
-      add(group, 'Group', communityName);
-    }
-  }
-  for (const group of tree.standaloneGroups ?? []) {
-    add(group, 'Group', 'Standalone Groups');
-  }
-  for (const group of tree.orphanChildGroups ?? []) {
-    add(group, 'Group', 'Orphaned Community Children');
-  }
-  for (const group of tree.groups ?? []) {
-    if (!rows.has(group.chatId)) {
-      add(group, 'Group', 'Managed Groups');
-    }
-  }
-
-  return [...rows.values()].sort((left, right) =>
-    left.section.localeCompare(right.section) ||
-    left.displayName.localeCompare(right.displayName) ||
-    left.chatId.localeCompare(right.chatId)
-  );
 }
 
 function historyGroupSections(groups: ManagedArchiveGroup[]): Array<{ title: string; groups: ManagedArchiveGroup[] }> {
@@ -525,25 +457,34 @@ function asArchiveReplayResult(value: unknown): ArchiveReplayResult | null {
   };
 }
 
-function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filters: ArchiveFilters; runtimeBindingId: string; onDeleted: () => void; onSelectChat: (chatId: string) => void }): ReactElement {
-  const groups = new Map<string, Array<Record<string, unknown>>>();
-  for (const chat of props.chats) {
-    const community = stringValue(chat.communityDisplayName ?? chat.communityName ?? chat.communityChatId ?? chat.communityId, 'Ungrouped');
-    groups.set(community, [...(groups.get(community) ?? []), chat]);
+function ArchiveChatGroups(props: {
+  sections: ArchiveChatSection[];
+  hierarchyLoading: boolean;
+  hierarchyError: string;
+  filters: ArchiveFilters;
+  runtimeBindingId: string;
+  onDeleted: () => void;
+  onSelectChat: (chatId: string) => void;
+}): ReactElement {
+  if (props.hierarchyError) {
+    return <Alert type="error" showIcon message="Group hierarchy is unavailable." description={props.hierarchyError} />;
   }
-  if (!props.chats.length) {
+  if (props.hierarchyLoading && !props.sections.length) {
+    return <Typography.Text type="secondary">Loading group hierarchy...</Typography.Text>;
+  }
+  if (!props.sections.length) {
     return <Typography.Text type="secondary">No archived chats yet.</Typography.Text>;
   }
   return (
     <Space direction="vertical" size="large" className="full-width archive-community-list">
-      {Array.from(groups.entries()).map(([community, chats]) => (
-        <section className="archive-community" key={community}>
-          <Typography.Title level={5}>{community}</Typography.Title>
+      {props.sections.map((section) => (
+        <section className="archive-community" key={section.key}>
+          <Typography.Title level={5}>{section.title}</Typography.Title>
           <div className="archive-chat-list">
-            {chats.map((chat, index) => (
+            {section.entries.map((entry) => (
               <ArchiveChatCard
-                key={stringValue(chat.chatId, String(index))}
-                chat={chat}
+                key={entry.key}
+                entry={entry}
                 filters={props.filters}
                 runtimeBindingId={props.runtimeBindingId}
                 onDeleted={props.onDeleted}
@@ -557,19 +498,12 @@ function ArchiveChatGroups(props: { chats: Array<Record<string, unknown>>; filte
   );
 }
 
-function ArchiveChatCard(props: { chat: Record<string, unknown>; filters: ArchiveFilters; runtimeBindingId: string; onDeleted: () => void; onSelectChat: (chatId: string) => void }): ReactElement {
+function ArchiveChatCard(props: { entry: ArchiveChatEntry; filters: ArchiveFilters; runtimeBindingId: string; onDeleted: () => void; onSelectChat: (chatId: string) => void }): ReactElement {
   const { message, modal } = App.useApp();
   const [deleting, setDeleting] = useState(false);
-  const chatId = stringValue(props.chat.chatId);
-  const displayName = stringValue(
-    props.chat.chatDisplayName ??
-    props.chat.groupDisplayName ??
-    props.chat.displayName ??
-    props.chat.name ??
-    props.chat.title,
-    chatId || 'Archived chat'
-  );
-  const fields = archiveChatFields(props.chat);
+  const chatId = props.entry.chatId;
+  const displayName = props.entry.displayName;
+  const fields = archiveChatFields(props.entry);
   const deleteArchive = (): void => {
     modal.confirm({
       title: 'Delete archived chat',
@@ -597,7 +531,11 @@ function ArchiveChatCard(props: { chat: Record<string, unknown>; filters: Archiv
     <article className="archive-chat-card">
       <div className="archive-chat-card-heading">
         <div className="archive-chat-title">
-          <Typography.Text type="secondary">Group Display Name</Typography.Text>
+          <Space size={6} wrap>
+            <Typography.Text type="secondary">Groups & Communities</Typography.Text>
+            <Tag>{props.entry.kind}</Tag>
+            {props.entry.group?.enrollmentStatus ? <Tag>{props.entry.group.enrollmentStatus}</Tag> : null}
+          </Space>
           <Typography.Title level={4}>{displayName}</Typography.Title>
           <Typography.Text type="secondary">{chatId}</Typography.Text>
         </div>
@@ -630,17 +568,18 @@ function ArchiveChatCard(props: { chat: Record<string, unknown>; filters: Archiv
   );
 }
 
-function archiveChatFields(chat: Record<string, unknown>): Array<{ label: string; value: ReactNode }> {
+function archiveChatFields(entry: ArchiveChatEntry): Array<{ label: string; value: ReactNode }> {
+  const chat = entry.chat;
   const entries: Array<[string, unknown]> = [
-    ['Chat ID', chat.chatId],
+    ['Chat ID', entry.chatId],
     ['Archived Messages', chat.archivedMessageCount ?? chat.messageCount],
     ['First Message', chat.firstMessageAt],
     ['Last Message', chat.lastMessageAt],
     ['Retired', chat.retired === true ? 'Yes' : 'No'],
     ['Context', chat.context],
     ['Group ID', chat.groupId],
-    ['Scope', chat.scopeId],
-    ['Community Chat', chat.communityChatId]
+    ['Inventory Section', entry.kind],
+    ['Scopes', entry.scopes.join(', ')]
   ];
   return entries
     .filter(([, value]) => value !== undefined && value !== null && value !== '')
@@ -751,18 +690,4 @@ function MessageMediaLinks(props: { message: unknown | null; runtimeBindingId: s
       </Space>
     </Card>
   );
-}
-
-function communityRows(chats: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
-  const rows = new Map<string, Record<string, unknown>>();
-  for (const chat of chats) {
-    const communityName = stringValue(chat.communityName ?? chat.communityId ?? 'Ungrouped');
-    const scopeId = stringValue(chat.scopeId);
-    const key = `${communityName}:${scopeId}`;
-    const current = rows.get(key) ?? { communityName, scopeId, chatCount: 0, archivedMessageCount: 0 };
-    current.chatCount = Number(current.chatCount) + 1;
-    current.archivedMessageCount = Number(current.archivedMessageCount) + Number(chat.archivedMessageCount ?? chat.messageCount ?? 0);
-    rows.set(key, current);
-  }
-  return [...rows.values()];
 }
