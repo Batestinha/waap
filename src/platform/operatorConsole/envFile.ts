@@ -6,6 +6,12 @@ import type { BotProfileMetadata, BotProfileSettings, ComposeInfraMode, CreateBo
 export const DEFAULT_BOT_ENV_FILE = '.env';
 export const DEFAULT_BOT_PROFILE_ID = 'operator-console';
 
+export const SHARED_RUNTIME_DEPLOYMENT_KEYS = [
+  'PIWIGO_WABP_NETWORK',
+  'WABP_BOT_NETWORK_ALIAS',
+  'PIWIGO_WABP_CONFIG_DIR'
+] as const;
+
 export const EDITABLE_ENV_KEYS = [
   'BOT_ENV_FILE',
   'COMPOSE_INFRA_MODE',
@@ -22,7 +28,8 @@ export const EDITABLE_ENV_KEYS = [
   'WA_LINK_METHOD',
   'WA_PAIRING_PHONE_NUMBER',
   'WA_PAIRING_CODE_SHOW_NOTIFICATION',
-  'WA_PAIRING_CODE_INTERVAL_MS'
+  'WA_PAIRING_CODE_INTERVAL_MS',
+  ...SHARED_RUNTIME_DEPLOYMENT_KEYS
 ] as const;
 
 export function selectedBotEnvFile(env: NodeJS.ProcessEnv = process.env): string {

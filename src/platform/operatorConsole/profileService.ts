@@ -40,6 +40,7 @@ import {
   resolveProfileMetadata,
   safeFileComponent,
   selectedBotEnvFile,
+  SHARED_RUNTIME_DEPLOYMENT_KEYS,
   settingsToEnvUpdates,
   writeEnvFile
 } from './envFile';
@@ -1631,7 +1632,7 @@ export class OperatorConsoleProfileService {
   }
 
   private sharedRuntimeInfraEnv(envMap: Record<string, string | undefined>): Record<string, string> {
-    return {
+    const sharedEnv: Record<string, string> = {
       COMPOSE_INFRA_MODE: SHARED_INFRA_COMPOSE_MODE,
       DATABASE_URL: rewriteUrlHost(
         envMap.DATABASE_URL || process.env.DATABASE_URL || DEFAULT_LOCAL_DATABASE_URL,
@@ -1646,6 +1647,13 @@ export class OperatorConsoleProfileService {
         DEFAULT_LOCAL_REDIS_URL
       )
     };
+    for (const key of SHARED_RUNTIME_DEPLOYMENT_KEYS) {
+      const value = envMap[key] || process.env[key];
+      if (value) {
+        sharedEnv[key] = value;
+      }
+    }
+    return sharedEnv;
   }
 
   private async sessionSummaries(profiles: BotProfileState[]): Promise<WhatsAppSessionSummary[]> {

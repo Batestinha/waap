@@ -527,7 +527,15 @@ describe('operator console container runtime catalog', () => {
     const repoRoot = makeTempDir();
     const envFile = '.env.account-a-profile-a';
     const envPath = path.join(repoRoot, envFile);
-    writeFileSync(path.join(repoRoot, '.env'), 'BOT_PROFILE_ID=docker-local\nAPP_PORT=3000\nAPP_BASE_URL=http://bot:3000\n', 'utf8');
+    writeFileSync(path.join(repoRoot, '.env'), [
+      'BOT_PROFILE_ID=docker-local',
+      'APP_PORT=3000',
+      'APP_BASE_URL=http://bot:3000',
+      'PIWIGO_WABP_NETWORK=wabp-integration',
+      'WABP_BOT_NETWORK_ALIAS=wabp-bot',
+      'PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config',
+      ''
+    ].join('\n'), 'utf8');
     const db = fakeDb({
       botProfileConfig: {
         configJson: {
@@ -573,6 +581,9 @@ describe('operator console container runtime catalog', () => {
     expect(readFileSync(envPath, 'utf8')).toContain('REDIS_URL=redis://wabp-redis:6379');
     expect(readFileSync(envPath, 'utf8')).toContain('APP_PORT=3210');
     expect(readFileSync(envPath, 'utf8')).toContain('ENABLE_WHATSAPP_RUNTIME=true');
+    expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
+    expect(readFileSync(envPath, 'utf8')).toContain('WABP_BOT_NETWORK_ALIAS=wabp-bot');
+    expect(readFileSync(envPath, 'utf8')).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
     await expect(profiles.launcherState()).resolves.toMatchObject({
       profiles: expect.arrayContaining([expect.objectContaining({ envFile })]),
       sessions: expect.arrayContaining([expect.objectContaining({ whatsAppSessionId: 'account-a' })])
@@ -632,7 +643,15 @@ describe('operator console container runtime catalog', () => {
       localAuthPath: '/app/data/wwebjs_auth/sessions/account-a'
     });
     const { profiles, repoRoot } = fixtureInstances({
-      envText: 'BOT_PROFILE_ID=operator-console\nAPP_PORT=3000\nAPP_BASE_URL=http://localhost:3000\n',
+      envText: [
+        'BOT_PROFILE_ID=operator-console',
+        'APP_PORT=3000',
+        'APP_BASE_URL=http://localhost:3000',
+        'PIWIGO_WABP_NETWORK=wabp-integration',
+        'WABP_BOT_NETWORK_ALIAS=wabp-bot',
+        'PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config',
+        ''
+      ].join('\n'),
       db,
       healthResponding: async () => false
     });
@@ -669,6 +688,9 @@ describe('operator console container runtime catalog', () => {
     expect(botEnv).toContain('RUNTIME_BINDING_ID=bot-account-a');
     expect(botEnv).toContain('BOT_PROFILE_ID=profile-account-a');
     expect(botEnv).toContain('ENABLE_WHATSAPP_RUNTIME=true');
+    expect(botEnv).toContain('PIWIGO_WABP_NETWORK=wabp-integration');
+    expect(botEnv).toContain('WABP_BOT_NETWORK_ALIAS=wabp-bot');
+    expect(botEnv).toContain('PIWIGO_WABP_CONFIG_DIR=/var/lib/piwigo/local/config');
   });
 
   it('creates reusable bot profiles without creating runtime bindings', async () => {

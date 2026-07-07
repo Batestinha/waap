@@ -26,11 +26,11 @@ x-wa-bot-app: &wa-bot-app
     APP_HOST: ${APP_HOST:-0.0.0.0}
     APP_PORT: ${APP_PORT:-3000}
     APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
-    PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-http://piwigo-gallery}
+    PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-}
     PIWIGO_GALLERY_DEFAULT_BOT_SECRET: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET:-}
-    PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE:-/run/piwigo-wabp/wabp-bot-secret.txt}
+    PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE:-}
     BOT_INTERNAL_ADMIN_TOKEN: ${BOT_INTERNAL_ADMIN_TOKEN:-}
-    BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-/run/piwigo-wabp/wabp-bot-admin-token.txt}
+    BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-}
     SECRET_PROVIDER: ${SECRET_PROVIDER:-local}
     SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-dev-only-change-me-secret-key-material}
     VAULT_ADDR: ${VAULT_ADDR:-}
@@ -57,7 +57,7 @@ x-wa-bot-app: &wa-bot-app
     - app-logs:/app/logs
     - app-tmp:/app/tmp
     - backups:/app/backups
-    - ${PIWIGO_WABP_CONFIG_DIR:-/srv/piwigo/piwigo-data/piwigo/local/config}:/run/piwigo-wabp:ro
+    - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
 
 services:
   postgres:
@@ -111,7 +111,7 @@ services:
       default:
       wabp-integration:
         aliases:
-          - wabp-bot
+          - ${WABP_BOT_NETWORK_ALIAS:?WABP_BOT_NETWORK_ALIAS is required}
     ports:
       - "${APP_PORT:-3000}:${APP_PORT:-3000}"
     healthcheck:
@@ -146,11 +146,11 @@ services:
       APP_HOST: ${APP_HOST:-0.0.0.0}
       APP_PORT: ${APP_PORT:-3000}
       APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
-      PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-http://piwigo-gallery}
+      PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-}
       PIWIGO_GALLERY_DEFAULT_BOT_SECRET: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET:-}
-      PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE:-/run/piwigo-wabp/wabp-bot-secret.txt}
+      PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE: ${PIWIGO_GALLERY_DEFAULT_BOT_SECRET_FILE:-}
       BOT_INTERNAL_ADMIN_TOKEN: ${BOT_INTERNAL_ADMIN_TOKEN:-}
-      BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-/run/piwigo-wabp/wabp-bot-admin-token.txt}
+      BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-}
       SECRET_PROVIDER: ${SECRET_PROVIDER:-local}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-dev-only-change-me-secret-key-material}
       VAULT_ADDR: ${VAULT_ADDR:-}
@@ -179,7 +179,7 @@ services:
       - app-logs:/app/logs
       - app-tmp:/app/tmp
       - backups:/app/backups
-      - ${PIWIGO_WABP_CONFIG_DIR:-/srv/piwigo/piwigo-data/piwigo/local/config}:/run/piwigo-wabp:ro
+      - ${PIWIGO_WABP_CONFIG_DIR:?PIWIGO_WABP_CONFIG_DIR is required for Piwigo integration}:/run/piwigo-wabp:ro
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
@@ -234,5 +234,5 @@ volumes:
 
 networks:
   wabp-integration:
-    name: wabp-integration
+    name: ${PIWIGO_WABP_NETWORK:?PIWIGO_WABP_NETWORK is required}
     external: true
