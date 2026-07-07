@@ -23,7 +23,7 @@ describe('plugin manifests', () => {
   it('declares valid installed plugin IDs and commands', () => {
     for (const manifest of PLUGIN_MANIFESTS) {
       expect(() => validatePluginManifest(manifest)).not.toThrow();
-      expect(manifest.commands.length).toBeGreaterThan(0);
+      expect(manifest.commands.length + (manifest.eventSubscriptions?.length ?? 0)).toBeGreaterThan(0);
     }
   });
 

@@ -1,5 +1,7 @@
 import type { BotPlugin } from '../../platform/pluginRuntime/types';
 import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
+import { archiveHistoryOnJoinControls } from './archive-history-on-join/controls';
+import { archiveHistoryOnJoinPlugin } from './archive-history-on-join';
 import { climbingGuideControls } from './climbing-guide/controls';
 import { climbingGuidePlugin } from './climbing-guide';
 import { communitySubgroupsControls } from './community-subgroups/controls';
@@ -24,6 +26,7 @@ import { schedulerAnnouncementsPlugin } from './scheduler-announcements';
 export const OFFICIAL_PLUGINS: BotPlugin[] = [
   moderationBasicPlugin,
   onboardingRulesPlugin,
+  archiveHistoryOnJoinPlugin,
   schedulerAnnouncementsPlugin,
   communitySubgroupsPlugin,
   doasPlugin,
@@ -46,6 +49,7 @@ export const BUNDLED_OFFICIAL_PLUGINS: BotPlugin[] = OFFICIAL_PLUGINS.filter((pl
 export const OFFICIAL_PLUGIN_CONTROLS = [
   ...moderationBasicControls,
   ...onboardingRulesControls,
+  ...archiveHistoryOnJoinControls,
   ...schedulerAnnouncementsControls,
   ...communitySubgroupsControls,
   ...doasControls,
@@ -74,6 +78,8 @@ export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] =
 ];
 
 export {
+  archiveHistoryOnJoinControls,
+  archiveHistoryOnJoinPlugin,
   climbingGuideControls,
   climbingGuidePlugin,
   communitySubgroupsControls,

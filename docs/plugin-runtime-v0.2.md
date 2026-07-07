@@ -19,7 +19,7 @@ Plugins that need relational local state declare SQLite databases in `manifest.d
 
 ## Hooks
 
-`registerHooks(context)` returns hook handlers. The context exposes logger, audit, scoped config lookup, persistent plugin data, ephemeral plugin data, queue, and i18n. It does not expose raw WhatsApp transport.
+`registerHooks(context)` returns hook handlers. The context exposes logger, audit, scoped config lookup, persistent plugin data, ephemeral plugin data, queue, i18n, and scoped platform helpers such as `exportChatArchive`. Archive exports require a `scopeId`, and the runtime verifies that the requested chat belongs to that plugin scope before rendering the document. The context does not expose raw WhatsApp transport.
 
 Hooks receive scoped group events:
 
@@ -38,14 +38,14 @@ When a plugin command returns `pluginActions`, the reply router passes those act
 
 ## Controlled Actions
 
-Plugins request side effects by returning controlled actions such as `message.sendText`, `message.delete`, participant add/remove/promote/demote, group locks, invite revoke, subject/description updates, membership approval/rejection, `plugin.enqueueJob`, and `audit.record`.
+Plugins request side effects by returning controlled actions such as `message.sendText`, `message.sendDocument`, `message.delete`, participant add/remove/promote/demote, group locks, invite revoke, subject/description updates, membership approval/rejection, `plugin.enqueueJob`, and `audit.record`.
 
-The executor audits every action as `plugin.action.executed`, `plugin.action.rejected`, or `plugin.action.failed`. Dangerous actions must be declared in `manifest.dangerousActions` and pass bot capability checks before transport mutation.
+The executor audits every action as `plugin.action.executed`, `plugin.action.rejected`, or `plugin.action.failed`. Document-send audits summarize filename, MIME type, and size instead of storing document buffers. Dangerous actions must be declared in `manifest.dangerousActions` and pass bot capability checks before transport mutation.
 
 ## Management Modes
 
 - `OBSERVE`: only `audit.record` and `plugin.enqueueJob`.
-- `ASSIST`: also allows `message.sendText`.
+- `ASSIST`: also allows `message.sendText`, `message.sendPoll`, `message.sendScheduledEvent`, and `message.sendDocument`.
 - `MANAGE`: allows declared dangerous actions when capabilities permit.
 
 This lets future moderation or onboarding plugins run in observation mode first, then assist an admin, then manage the group only when explicitly configured.

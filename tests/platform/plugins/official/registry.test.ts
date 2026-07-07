@@ -14,6 +14,7 @@ import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/m
 const officialPluginIds = [
   'official.moderation-basic',
   'official.onboarding-rules',
+  'official.archive-history-on-join',
   'official.scheduler-announcements',
   'official.community-subgroups',
   'official.doas',
@@ -27,6 +28,7 @@ const officialPluginIds = [
 const bundledOfficialPluginIds = [
   'official.moderation-basic',
   'official.onboarding-rules',
+  'official.archive-history-on-join',
   'official.scheduler-announcements',
   'official.community-subgroups',
   'official.doas',

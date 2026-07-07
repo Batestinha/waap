@@ -68,6 +68,22 @@ Commands:
 
 Notes: captcha is deterministic and local. Pending captcha state uses the ephemeral store; longer-lived rules/probation state uses plugin data records.
 
+## `official.archive-history-on-join`
+
+Purpose: send the current group's existing archived history HTML export to new members in a private WhatsApp document.
+
+Events: `participant.change`
+
+Dangerous actions: none
+
+Jobs: none
+
+Safety defaults: `enabled=false`, direct joins enabled, admin-added members enabled, approved membership requests enabled, max generated document size 15 MiB, duplicate delivery suppressed for 24 hours per scope/group/user.
+
+Commands: none
+
+Notes: the plugin ignores `membership_request` and sends only after WhatsApp reports `join`, `add`, or `membership_approved`. It does not replay, sync, or backfill archive data when users arrive; it exports only retained archive messages that already exist and skips empty archives.
+
 ## `official.scheduler-announcements`
 
 Purpose: one-off and recurring announcements, immediate announcements, quiet-hours settings, scheduled group locks, and unlock jobs.

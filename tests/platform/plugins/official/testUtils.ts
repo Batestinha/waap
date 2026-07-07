@@ -42,19 +42,22 @@ export function runtimeContext(input: {
   config?: Record<string, unknown> | undefined;
   dataStore?: MemoryPluginDataStore | undefined;
   ephemeralStore?: MemoryPluginEphemeralStore | undefined;
+  audit?: PluginRuntimeContext['audit'] | undefined;
+  exportChatArchive?: PluginRuntimeContext['exportChatArchive'] | undefined;
 }): PluginRuntimeContext {
   return {
     pluginId: input.pluginId,
     manifest: input.manifest,
     config: {} as never,
     logger: logger as Logger,
-    audit: { record: vi.fn().mockResolvedValue(undefined) },
+    audit: input.audit ?? { record: vi.fn().mockResolvedValue(undefined) },
     dataStore: input.dataStore ?? new MemoryPluginDataStore(),
     ephemeralStore: input.ephemeralStore ?? new MemoryPluginEphemeralStore(input.pluginId),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n: new I18nService(),
     configFor: vi.fn().mockResolvedValue(input.config ?? {}),
-    enabledFor: vi.fn().mockResolvedValue(true)
+    enabledFor: vi.fn().mockResolvedValue(true),
+    ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive } : {})
   };
 }
 
