@@ -551,6 +551,18 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
 
+  action({
+    id: 'official.archive-history-on-join.ensureArchivePolicy',
+    title: 'Ensure archive policy',
+    description: 'Include a managed scope in future chat archive capture for archive-history-on-join preparation.',
+    domain: 'official-plugin-settings',
+    commands: [],
+    mutation: 'durable',
+    permission: 'plugin.configure',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+
   ...([
     ['plugin.list', '/plugin list', 'Read plugin instances.'],
     ['plugin.registry', '/plugin registry', 'Read plugin registry metadata.'],

@@ -28,6 +28,15 @@ export interface ChatArchiveExportDocument {
   format: ChatArchiveExportFormat;
 }
 
+export interface ChatArchiveExportSummary {
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  messageCount: number;
+  chatTitle: string;
+  format: ChatArchiveExportFormat;
+}
+
 export class ChatArchiveExportService {
   constructor(
     private readonly archive: ChatArchiveService,
@@ -73,6 +82,18 @@ export class ChatArchiveExportService {
       messageCount: messages.length,
       chatTitle,
       format
+    };
+  }
+
+  async describeChatExport(input: ChatArchiveExportInput): Promise<ChatArchiveExportSummary> {
+    const document = await this.exportChat(input);
+    return {
+      filename: document.filename,
+      mimeType: document.mimeType,
+      sizeBytes: document.buffer.length,
+      messageCount: document.messageCount,
+      chatTitle: document.chatTitle,
+      format: document.format
     };
   }
 

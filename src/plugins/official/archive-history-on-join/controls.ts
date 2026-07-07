@@ -35,16 +35,25 @@ function control(
 }
 
 export const archiveHistoryOnJoinControls: ControlDescriptor[] = [
-  control('enabled', 'Enabled', 'Send existing archived group history to new members.', 10, { type: 'boolean' }, { widget: 'toggle' }, false),
+  control('enabled', 'Enabled', 'Send existing archived group history to new members.', 10, { type: 'boolean' }, {
+    widget: 'toggle',
+    builderId: 'official.archive-history-on-join.prepare-history.v1',
+    builderEndpoints: {
+      state: '/api/v1/plugins/official.archive-history-on-join/:scopeId/preparation',
+      ensurePolicy: '/api/v1/operator-console/actions/official.archive-history-on-join.ensureArchivePolicy',
+      replay: '/api/v1/operator-console/actions/chatArchive.replayNow'
+    }
+  }, false),
   control('sendOnJoin', 'Direct joins', 'Send history when WhatsApp reports a direct join.', 20, { type: 'boolean' }, { widget: 'toggle' }, true),
   control('sendOnAdd', 'Admin-added members', 'Send history when a member is added by an admin.', 30, { type: 'boolean' }, { widget: 'toggle' }, true),
   control('sendOnApproval', 'Approved requests', 'Send history after an admin approves a membership request.', 40, { type: 'boolean' }, { widget: 'toggle' }, true),
-  control('introText', 'Intro text', 'Private message sent before the archive document. Leave blank to send only the document.', 50, { type: 'string' }, { widget: 'text' }),
+  control('ensureArchivePolicy', 'Ensure archive policy', 'When preparing or enabling this plugin, include this scope in future chat archive capture when needed.', 50, { type: 'boolean' }, { widget: 'toggle' }, true),
+  control('introText', 'Intro text', 'Private message sent before the archive document. Leave blank to send only the document.', 60, { type: 'string' }, { widget: 'text' }),
   control(
     'maxDocumentBytes',
     'Max document size',
     'Skip sending when the generated HTML document is larger than this limit.',
-    60,
+    70,
     { type: 'number', unit: 'bytes', min: 1024, max: MAX_ARCHIVE_HISTORY_DOCUMENT_BYTES },
     { widget: 'number' },
     DEFAULT_ARCHIVE_HISTORY_MAX_DOCUMENT_BYTES
@@ -53,7 +62,7 @@ export const archiveHistoryOnJoinControls: ControlDescriptor[] = [
     'dedupeTtlSeconds',
     'Dedupe TTL',
     'Seconds to suppress duplicate delivery for the same scope, group, and user.',
-    70,
+    80,
     { type: 'number', unit: 'seconds', min: 1, max: 2_592_000 },
     { widget: 'duration' },
     86_400

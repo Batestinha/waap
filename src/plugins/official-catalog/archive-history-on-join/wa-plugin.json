@@ -29,6 +29,7 @@
     ],
     "prerequisites": [
       "The plugin must be enabled in the target managed scope.",
+      "Archive policy should include the target managed scope before members arrive.",
       "Chat archiving must already have captured retained messages for the group.",
       "The runtime must provide the scoped chat archive export helper."
     ],
@@ -43,6 +44,7 @@
       "sendOnJoin",
       "sendOnAdd",
       "sendOnApproval",
+      "ensureArchivePolicy",
       "introText",
       "maxDocumentBytes",
       "dedupeTtlSeconds"
@@ -56,7 +58,15 @@
         "section": "Archive History On Join",
         "order": 10,
         "schema": { "type": "boolean" },
-        "ui": { "widget": "toggle" }
+        "ui": {
+          "widget": "toggle",
+          "builderId": "official.archive-history-on-join.prepare-history.v1",
+          "builderEndpoints": {
+            "state": "/api/v1/plugins/official.archive-history-on-join/:scopeId/preparation",
+            "ensurePolicy": "/api/v1/operator-console/actions/official.archive-history-on-join.ensureArchivePolicy",
+            "replay": "/api/v1/operator-console/actions/chatArchive.replayNow"
+          }
+        }
       },
       {
         "id": "plugin.official.archive-history-on-join.sendOnJoin",
@@ -89,12 +99,22 @@
         "ui": { "widget": "toggle" }
       },
       {
+        "id": "plugin.official.archive-history-on-join.ensureArchivePolicy",
+        "path": "ensureArchivePolicy",
+        "label": "Ensure archive policy",
+        "description": "When preparing or enabling this plugin, include this scope in future chat archive capture when needed.",
+        "section": "Archive History On Join",
+        "order": 50,
+        "schema": { "type": "boolean" },
+        "ui": { "widget": "toggle" }
+      },
+      {
         "id": "plugin.official.archive-history-on-join.introText",
         "path": "introText",
         "label": "Intro text",
         "description": "Private message sent before the archive document. Leave blank to send only the document.",
         "section": "Archive History On Join",
-        "order": 50,
+        "order": 60,
         "schema": { "type": "string" },
         "ui": { "widget": "text" }
       },
@@ -104,7 +124,7 @@
         "label": "Max document size",
         "description": "Skip sending when the generated HTML document is larger than this limit.",
         "section": "Archive History On Join",
-        "order": 60,
+        "order": 70,
         "schema": { "type": "number", "unit": "bytes", "min": 1024, "max": 52428800 },
         "ui": { "widget": "number" }
       },
@@ -114,7 +134,7 @@
         "label": "Dedupe TTL",
         "description": "Seconds to suppress duplicate delivery for the same scope, group, and user.",
         "section": "Archive History On Join",
-        "order": 70,
+        "order": 80,
         "schema": { "type": "number", "unit": "seconds", "min": 1, "max": 2592000 },
         "ui": { "widget": "duration" }
       }

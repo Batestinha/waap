@@ -1,14 +1,14 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { App, Button, Card, Checkbox, Descriptions, Drawer, Input, InputNumber, Select, Space } from 'antd';
-import { CheckCircle2, Copy, ExternalLink, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Input, InputNumber, Select, Space, Statistic, Tag, Typography } from 'antd';
+import { CheckCircle2, Copy, ExternalLink, History, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
 import { SchemaForm } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
-import { asArray, asRecord, stringValue, type JsonRecord } from '../components/value';
+import { asArray, asRecord, numberValue, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
 import {
   operatorControlBuilder,
@@ -93,6 +93,18 @@ registerOperatorControlBuilder('official.events.calendar-subscription.v1', (prop
       runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
       refreshKey={props.refreshKey}
       onAuthLost={props.onAuthLost}
+    />
+));
+
+registerOperatorControlBuilder('official.archive-history-on-join.prepare-history.v1', (props) => (
+    <ArchiveHistoryOnJoinPreparePanel
+      control={props.control}
+      config={props.config}
+      scopeId={builderContextValue(props.context, 'scopeId')}
+      runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+      refreshKey={props.refreshKey}
+      onAuthLost={props.onAuthLost}
+      onChanged={props.onChanged}
     />
 ));
 
@@ -309,6 +321,184 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+function ArchiveHistoryOnJoinPreparePanel(props: {
+  control: ControlValueResponse;
+  config: JsonRecord;
+  scopeId: string;
+  runtimeBindingId: string;
+  refreshKey: number;
+  onAuthLost: () => void;
+  onChanged: () => void;
+}): ReactElement {
+  const { message, modal } = App.useApp();
+  const [selectedChatIds, setSelectedChatIds] = useState<string[]>([]);
+  const [limit, setLimit] = useState(500);
+  const [since, setSince] = useState('');
+  const [until, setUntil] = useState('');
+  const [ensuring, setEnsuring] = useState(false);
+  const [replaying, setReplaying] = useState(false);
+  const statePath = props.scopeId && props.runtimeBindingId
+    ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
+    : null;
+  const state = useOptionalPageData<JsonRecord>(statePath, props.refreshKey, props.onAuthLost);
+  const groups = useMemo(() => asArray(state.data?.groups).map(asRecord), [state.data]);
+
+  useEffect(() => {
+    const available = new Set(groups.map((group) => stringValue(group.chatId)).filter(Boolean));
+    setSelectedChatIds((current) => current.filter((chatId) => available.has(chatId)));
+  }, [groups]);
+
+  const allChatIds = groups.map((group) => stringValue(group.chatId)).filter(Boolean);
+  const allSelected = allChatIds.length > 0 && allChatIds.every((chatId) => selectedChatIds.includes(chatId));
+  const selected = new Set(selectedChatIds);
+  const policy = asRecord(state.data?.archivePolicy);
+  const policyActive = policy.active === true;
+  const ensureArchivePolicy = props.config.ensureArchivePolicy !== false;
+
+  const ensurePolicy = async () => {
+    setEnsuring(true);
+    try {
+      const result = await api<JsonRecord>(builderEndpoint(props.control, 'ensurePolicy'), {
+        method: 'POST',
+        bodyJson: {
+          runtimeBindingId: props.runtimeBindingId,
+          scopeId: props.scopeId
+        }
+      });
+      message.success(result.changed === true ? 'Archive policy updated.' : 'Archive policy already active.');
+      props.onChanged();
+      state.reload();
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setEnsuring(false);
+    }
+  };
+
+  const replay = () => {
+    if (selectedChatIds.length === 0) {
+      return;
+    }
+    modal.confirm({
+      title: 'Fetch pre-enrollment history',
+      content: `Fetch eligible existing WhatsApp messages for ${selectedChatIds.length} selected managed group${selectedChatIds.length === 1 ? '' : 's'}?`,
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        setReplaying(true);
+        try {
+          await api<JsonRecord>(builderEndpoint(props.control, 'replay'), {
+            method: 'POST',
+            bodyJson: {
+              confirm: true,
+              runtimeBindingId: props.runtimeBindingId,
+              chatIds: selectedChatIds,
+              limit,
+              ...(since ? { since } : {}),
+              ...(until ? { until } : {})
+            }
+          });
+          message.success('History fetch completed.');
+          state.reload();
+        } catch (error) {
+          message.error(errorMessage(error));
+          throw error;
+        } finally {
+          setReplaying(false);
+        }
+      }
+    });
+  };
+
+  const toggleAll = (checked: boolean) => setSelectedChatIds(checked ? allChatIds : []);
+  const toggleGroup = (chatId: string, checked: boolean) => {
+    const next = new Set(selectedChatIds);
+    if (checked) {
+      next.add(chatId);
+    } else {
+      next.delete(chatId);
+    }
+    setSelectedChatIds([...next]);
+  };
+
+  return (
+    <Card title="Prepare History" extra={<StatusTag value={policyActive ? 'archive policy active' : 'archive policy inactive'} positive={['archive policy active']} />}>
+      <AsyncBoundary state={state}>
+        {(data) => {
+          const warnings = asArray(data.warnings).map((warning) => stringValue(warning)).filter(Boolean);
+          return (
+            <Space direction="vertical" size="middle" className="full-width">
+              {warnings.map((warning) => <Alert key={warning} type="warning" showIcon message={warning} />)}
+              <div className="archive-replay-summary">
+                <Statistic title="Groups" value={groups.length} />
+                <Statistic title="Archived" value={groups.reduce((sum, group) => sum + numberValue(group.archivedMessageCount), 0)} />
+                <Statistic title="Empty" value={groups.filter((group) => group.empty === true).length} />
+                <Statistic title="Oversized" value={groups.filter((group) => group.oversized === true).length} />
+              </div>
+              <Descriptions bordered size="small" column={1}>
+                <Descriptions.Item label="Policy source">{stringValue(policy.source, 'inactive')}</Descriptions.Item>
+                <Descriptions.Item label="Retention">{policy.retentionDays ? `${policy.retentionDays} days` : 'Indefinite'}</Descriptions.Item>
+                <Descriptions.Item label="Ensure archive policy"><StatusTag value={ensureArchivePolicy ? 'enabled' : 'disabled'} positive={['enabled']} /></Descriptions.Item>
+              </Descriptions>
+              <Space wrap className="operator-toolbar">
+                <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh</Button>
+                <Button size="small" icon={<Settings size={15} />} loading={ensuring} onClick={() => void ensurePolicy()}>Ensure archive policy</Button>
+                <Checkbox
+                  checked={allSelected}
+                  indeterminate={selectedChatIds.length > 0 && !allSelected}
+                  disabled={!allChatIds.length}
+                  onChange={(event) => toggleAll(event.target.checked)}
+                >
+                  Select all
+                </Checkbox>
+                <InputNumber min={1} max={5000} value={limit} onChange={(value) => setLimit(typeof value === 'number' ? value : 500)} addonAfter="messages" />
+                <DatePicker.RangePicker
+                  showTime
+                  onChange={(dates) => {
+                    setSince(dates?.[0]?.toDate().toISOString() ?? '');
+                    setUntil(dates?.[1]?.toDate().toISOString() ?? '');
+                  }}
+                />
+                <Button type="primary" icon={<History size={15} />} loading={replaying} disabled={!selectedChatIds.length} onClick={replay}>
+                  Fetch pre-enrollment history
+                </Button>
+              </Space>
+              <div className="resource-list">
+                {groups.map((group) => {
+                  const chatId = stringValue(group.chatId);
+                  return (
+                    <article className="resource-list-item" key={chatId}>
+                      <div className="resource-list-heading">
+                        <Checkbox checked={selected.has(chatId)} onChange={(event) => toggleGroup(chatId, event.target.checked)} />
+                        <div className="resource-list-title">
+                          <Typography.Text strong>{stringValue(group.displayName, chatId)}</Typography.Text>
+                          <Typography.Text type="secondary">{chatId}</Typography.Text>
+                        </div>
+                        <Space size={[6, 6]} wrap>
+                          {group.empty === true ? <Tag color="warning">empty</Tag> : <Tag color="success">ready</Tag>}
+                          {group.oversized === true ? <Tag color="error">oversized</Tag> : null}
+                          {group.inheritedFromCommunity === true ? <Tag>inherited</Tag> : null}
+                        </Space>
+                      </div>
+                      <dl className="resource-list-fields">
+                        <div className="resource-list-field"><dt>Messages</dt><dd>{numberValue(group.archivedMessageCount)}</dd></div>
+                        <div className="resource-list-field"><dt>First</dt><dd>{stringValue(group.firstMessageAt, 'None')}</dd></div>
+                        <div className="resource-list-field"><dt>Last</dt><dd>{stringValue(group.lastMessageAt, 'None')}</dd></div>
+                        <div className="resource-list-field"><dt>HTML size</dt><dd>{formatBytes(numberValue(group.estimatedHtmlExportBytes))}</dd></div>
+                        <div className="resource-list-field"><dt>Limit</dt><dd>{formatBytes(numberValue(group.maxDocumentBytes))}</dd></div>
+                      </dl>
+                      {stringValue(group.exportError) ? <Alert type="error" showIcon message={stringValue(group.exportError)} /> : null}
+                    </article>
+                  );
+                })}
+              </div>
+            </Space>
+          );
+        }}
+      </AsyncBoundary>
+    </Card>
   );
 }
 
@@ -690,6 +880,20 @@ function EventsTemplateBuilder(props: {
 
 function controlById(controls: ControlValueResponse[], id: string): ControlValueResponse | undefined {
   return controls.find((control) => control.descriptor.id === id);
+}
+
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) {
+    return '0 B';
+  }
+  const units = ['B', 'KiB', 'MiB', 'GiB'];
+  let amount = value;
+  let unitIndex = 0;
+  while (amount >= 1024 && unitIndex < units.length - 1) {
+    amount /= 1024;
+    unitIndex += 1;
+  }
+  return `${amount >= 10 || unitIndex === 0 ? amount.toFixed(0) : amount.toFixed(1)} ${units[unitIndex]}`;
 }
 
 function eventProfiles(config: JsonRecord): JsonRecord[] {

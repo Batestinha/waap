@@ -213,6 +213,14 @@ describe('operator console', () => {
         dangerous: true
       })
     ]));
+    expect(manifest.modules.find((module) => module.id === 'plugins')?.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'official.archive-history-on-join.ensureArchivePolicy',
+        title: 'Ensure archive policy',
+        domain: 'official-plugin-settings',
+        runtime: 'operator-console'
+      })
+    ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-sessions')).toMatchObject({
       title: 'WhatsApp Accounts',
       apiPath: '/api/v1/profiles',
@@ -1729,10 +1737,17 @@ describe('operator console', () => {
   it('renders managed-group chat archive backfill controls without legacy replay paths', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
+    const actions = readFileSync(path.resolve('src/platform/operatorConsole/actionDefinitions.ts'), 'utf8');
+    const controls = readFileSync(path.resolve('src/plugins/official/archive-history-on-join/controls.ts'), 'utf8');
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain("withQueryParams('/api/v1/groups/tree', { runtimeBindingId, filter: 'ENROLLED' })");
     expect(app).toContain('function ArchiveHistoryBackfillCard');
+    expect(app).toContain('function ArchiveHistoryOnJoinPreparePanel');
+    expect(app).toContain("official.archive-history-on-join.prepare-history.v1");
     expect(app).toContain('Managed Group History Backfill');
+    expect(app).toContain('Prepare History');
+    expect(app).toContain('Ensure archive policy');
     expect(app).toContain('Fetch pre-enrollment history');
     expect(app).toContain('function ArchiveChatCard');
     expect(app).toContain('Group Display Name');
@@ -1740,8 +1755,13 @@ describe('operator console', () => {
     expect(app).toContain('appliedFilters');
     expect(app).toContain('sameArchiveFilters');
     expect(app).toContain("actionId: 'chatArchive.replayNow'");
+    expect(app).toContain("builderEndpoint(props.control, 'replay')");
     expect(app).toContain('selectedHistoryChatIds');
     expect(app).toContain('historyGroupSections');
+    expect(actions).toContain("id: 'official.archive-history-on-join.ensureArchivePolicy'");
+    expect(controls).toContain("builderId: 'official.archive-history-on-join.prepare-history.v1'");
+    expect(controls).toContain("control('ensureArchivePolicy'");
+    expect(modules).toContain('/api/v1/plugins/official.archive-history-on-join/:scopeId/preparation');
     expect(app).not.toContain('/api/v1/groups?filter=ENROLLED');
     expect(app).not.toContain('/api/v1/chat/archive-replay');
     expect(app).not.toContain('function chatArchiveManagedGroupsBody');

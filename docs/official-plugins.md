@@ -80,11 +80,11 @@ Dangerous actions: none
 
 Jobs: none
 
-Safety defaults: `enabled=false`, direct joins enabled, admin-added members enabled, approved membership requests enabled, max generated document size 15 MiB, duplicate delivery suppressed for 24 hours per scope/group/user.
+Safety defaults: `enabled=false`, `ensureArchivePolicy=true`, direct joins enabled, admin-added members enabled, approved membership requests enabled, max generated document size 15 MiB, duplicate delivery suppressed for 24 hours per scope/group/user.
 
 Commands: none
 
-Notes: the plugin ignores `membership_request` and sends only after WhatsApp reports `join`, `add`, or `membership_approved`. It does not replay, sync, or backfill archive data when users arrive; it exports only retained archive messages that already exist and skips empty archives.
+Notes: the plugin ignores `membership_request` and sends only after WhatsApp reports `join`, `add`, or `membership_approved`. It does not replay, sync, or backfill archive data when users arrive; it exports only retained archive messages that already exist and skips empty archives. Use the operator-console Prepare History panel to verify archive policy/status and run the explicit pre-enrollment history fetch before relying on join delivery.
 
 ## `official.scheduler-announcements`
 

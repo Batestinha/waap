@@ -8,6 +8,7 @@ export const archiveHistoryOnJoinConfigSchema = z.object({
   sendOnJoin: z.boolean().default(true),
   sendOnAdd: z.boolean().default(true),
   sendOnApproval: z.boolean().default(true),
+  ensureArchivePolicy: z.boolean().default(true),
   introText: z.string().default('Here is the archived history for this group.'),
   maxDocumentBytes: z.number().int().positive().max(MAX_ARCHIVE_HISTORY_DOCUMENT_BYTES).default(DEFAULT_ARCHIVE_HISTORY_MAX_DOCUMENT_BYTES),
   dedupeTtlSeconds: z.number().int().positive().default(86_400)

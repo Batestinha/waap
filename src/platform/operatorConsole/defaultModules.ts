@@ -115,6 +115,10 @@ const eventCalendarScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
 const eventCalendarScopeContextSchema = eventCalendarScopeParamsSchema.merge(runtimeBindingQuerySchema);
+const archiveHistoryOnJoinScopeParamsSchema = z.object({
+  scopeId: z.string().trim().min(1)
+});
+const archiveHistoryOnJoinScopeContextSchema = archiveHistoryOnJoinScopeParamsSchema.merge(runtimeBindingQuerySchema);
 
 const assistantProviderTestSchema = z.object({
   provider: z.enum(ASSISTANT_MODEL_PROVIDERS),
@@ -992,7 +996,10 @@ function pluginsModule(): OperatorConsoleModule {
       description: 'Plugin catalog acquisition and installed-plugin management.',
       navOrder: 90,
       permissions: ['operator_console.read', 'plugin.inspect', 'plugin.install', 'plugin.update', 'plugin.remove', 'plugin.trust', 'plugin.enable', 'plugin.configure'],
-      actions: operatorConsoleActionsForDomain('plugins'),
+      actions: [
+        ...operatorConsoleActionsForDomain('plugins'),
+        ...operatorConsoleActionsForDomain('official-plugin-settings')
+      ],
       pages: [
         {
           id: 'plugin-catalog',
@@ -1074,6 +1081,12 @@ function pluginsModule(): OperatorConsoleModule {
       );
       server.post('/api/v1/plugins/scopes/config', async (request) =>
         deps.operations.configurePluginScope(pluginScopeConfigBodySchema.parse(request.body))
+      );
+      server.get('/api/v1/plugins/official.archive-history-on-join/:scopeId/preparation', async (request) =>
+        deps.operations.archiveHistoryOnJoinPreparationState(archiveHistoryOnJoinScopeContextSchema.parse({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        }))
       );
       server.post('/api/v1/plugins/official.nl-assistant/model-provider/test', async (request) => {
         const body = assistantProviderTestSchema.parse(request.body ?? {});

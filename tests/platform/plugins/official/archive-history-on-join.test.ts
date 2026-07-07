@@ -4,9 +4,20 @@ import type { PluginParticipantChangeEvent } from '../../../../src/platform/plug
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { createArchiveHistoryOnJoinHooks } from '../../../../src/plugins/official/archive-history-on-join/hooks';
 import { archiveHistoryOnJoinManifest } from '../../../../src/plugins/official/archive-history-on-join/manifest';
+import { parseArchiveHistoryOnJoinConfig } from '../../../../src/plugins/official/archive-history-on-join/config';
 import { runtimeContext } from './testUtils';
 
 describe('official.archive-history-on-join', () => {
+  it('defaults policy preparation on without enabling delivery', () => {
+    expect(parseArchiveHistoryOnJoinConfig({})).toMatchObject({
+      enabled: false,
+      ensureArchivePolicy: true,
+      sendOnJoin: true,
+      sendOnAdd: true,
+      sendOnApproval: true
+    });
+  });
+
   it('does nothing when disabled', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument());
     const hooks = createArchiveHistoryOnJoinHooks(runtimeContext({
@@ -115,7 +126,11 @@ describe('official.archive-history-on-join', () => {
     expect(actions).toEqual([expect.objectContaining({
       type: 'audit.record',
       action: 'archive-history-on-join.skipped',
-      metadataJson: expect.objectContaining({ reason: 'empty-archive' })
+      metadataJson: expect.objectContaining({
+        reason: 'empty-archive',
+        messageCount: 0,
+        recommendation: 'prepare-history'
+      })
     })]);
   });
 

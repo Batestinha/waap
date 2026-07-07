@@ -36,7 +36,10 @@ export function createArchiveHistoryOnJoinHooks(context: PluginRuntimeContext): 
           });
 
           if (document.messageCount === 0) {
-            actions.push(auditSkipped(event, userWid, 'empty-archive'));
+            actions.push(auditSkipped(event, userWid, 'empty-archive', {
+              messageCount: document.messageCount,
+              recommendation: 'prepare-history'
+            }));
             continue;
           }
 

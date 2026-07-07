@@ -26,6 +26,7 @@ export const archiveHistoryOnJoinManifest: PluginManifest = {
     ],
     prerequisites: [
       'The plugin must be enabled in the target managed scope.',
+      'Archive policy should include the target managed scope before members arrive.',
       'Chat archiving must already have captured retained messages for the group.',
       'The runtime must provide the scoped chat archive export helper.'
     ],

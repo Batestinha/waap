@@ -68,6 +68,7 @@ import {
   ChatArchiveExportService,
   ChatArchiveService,
   LocalChatArchiveMediaStore,
+  type ChatArchivePolicy,
   type ChatArchiveExportFormat
 } from '../chatArchive';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
@@ -86,6 +87,10 @@ import {
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/events/manifest';
 import { parseEventsConfig } from '../../plugins/official/events/config';
 import { scopeCalendarPath } from '../../plugins/official/events/ics';
+import {
+  DEFAULT_ARCHIVE_HISTORY_MAX_DOCUMENT_BYTES,
+  parseArchiveHistoryOnJoinConfig
+} from '../../plugins/official/archive-history-on-join/config';
 
 const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'GroupRegistry',
@@ -101,6 +106,7 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
 ] as const;
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
+const ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID = 'official.archive-history-on-join';
 
 const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1).optional())
   .transform((value) => value || undefined);
@@ -176,6 +182,10 @@ const eventCalendarRuntimeParamsSchema = eventCalendarParamsSchema.merge(selecte
 const eventCalendarSubscriptionQuerySchema = z.object({
   token: z.preprocess(firstQueryValue, z.string().trim().min(1))
 }).strict();
+const archiveHistoryOnJoinScopeParamsSchema = z.object({
+  scopeId: z.string().trim().min(1)
+});
+const archiveHistoryOnJoinScopeContextSchema = archiveHistoryOnJoinScopeParamsSchema.merge(selectedRuntimeSchema);
 
 type ChatArchiveBrowseInput = z.infer<typeof chatArchiveBrowseInputSchema>;
 type ChatArchiveDeleteInput = z.infer<typeof chatArchiveDeleteInputSchema>;
@@ -1074,7 +1084,35 @@ export class OperatorConsoleOperationsService {
 
   async enablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
     const context = await this.resolveRuntimeContext(input);
-    return this.pluginStore.enable(input.pluginId, input.scopeId, context);
+    const result = await this.pluginStore.enable(input.pluginId, input.scopeId, context);
+    if (input.pluginId !== ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID) {
+      return result;
+    }
+
+    const manager = await this.pluginStore.createPluginManager(context);
+    const config = parseArchiveHistoryOnJoinConfig((await manager.resolveConfig(input.pluginId, input.scopeId)).config);
+    if (!config.ensureArchivePolicy) {
+      return {
+        ...result,
+        archiveHistoryPreparation: await this.archiveHistoryOnJoinPreparationState({
+          runtimeBindingId: context.runtimeBindingId,
+          scopeId: input.scopeId
+        })
+      };
+    }
+
+    const archivePolicy = await this.ensureArchiveHistoryOnJoinPolicy({
+      runtimeBindingId: context.runtimeBindingId,
+      scopeId: input.scopeId
+    });
+    return {
+      ...result,
+      archivePolicy,
+      archiveHistoryPreparation: await this.archiveHistoryOnJoinPreparationState({
+        runtimeBindingId: context.runtimeBindingId,
+        scopeId: input.scopeId
+      })
+    };
   }
 
   async disablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
@@ -1500,6 +1538,8 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.pluginScope.parse(body);
         return { text: await (await this.pluginStore.createPluginManager(context)).status(input.pluginId, input.scopeId) };
       }
+      case 'official.archive-history-on-join.ensureArchivePolicy':
+        return this.ensureArchiveHistoryOnJoinPolicy(archiveHistoryOnJoinScopeContextSchema.parse(body ?? {}));
       case 'plugin.verify':
         return this.verifyPlugin(actionSchemas.pluginId.parse(body));
       case 'plugin.trust':
@@ -1672,6 +1712,106 @@ export class OperatorConsoleOperationsService {
 
   private chatArchiveAccessForRuntime(context: SelectedRuntimeContext): ChatArchiveAccessService {
     return new ChatArchiveAccessService(this.db, context.botProfileId, context.runtimeBindingId);
+  }
+
+  private async assertScopeForRuntime(context: SelectedRuntimeContext, scopeId: string): Promise<void> {
+    const scope = await this.db.scope.findFirst({
+      where: { id: scopeId, botProfileId: context.botProfileId },
+      select: { id: true }
+    });
+    if (!scope) {
+      throw httpError(404, `Unknown scope: ${scopeId}`);
+    }
+  }
+
+  private async scopeLineageIds(context: SelectedRuntimeContext, scopeId: string): Promise<string[]> {
+    const lineage: string[] = [];
+    const visited = new Set<string>();
+    let currentScopeId: string | null = scopeId;
+
+    while (currentScopeId) {
+      if (visited.has(currentScopeId)) {
+        throw httpError(409, `Scope tree cycle detected at ${currentScopeId}`);
+      }
+      visited.add(currentScopeId);
+      const scope: { id: string; parentScopeId: string | null } | null = await this.db.scope.findFirst({
+        where: { id: currentScopeId, botProfileId: context.botProfileId },
+        select: { id: true, parentScopeId: true }
+      });
+      if (!scope) {
+        throw httpError(404, `Unknown scope: ${currentScopeId}`);
+      }
+      lineage.unshift(scope.id);
+      currentScopeId = scope.parentScopeId;
+    }
+
+    return lineage;
+  }
+
+  private async scopeDescendantIds(context: SelectedRuntimeContext, scopeId: string): Promise<string[]> {
+    await this.assertScopeForRuntime(context, scopeId);
+    const result = [scopeId];
+    let frontier = [scopeId];
+    while (frontier.length > 0) {
+      const children = await this.db.scope.findMany({
+        where: {
+          botProfileId: context.botProfileId,
+          parentScopeId: { in: frontier }
+        },
+        select: { id: true }
+      });
+      frontier = children.map((scope) => scope.id);
+      result.push(...frontier);
+    }
+    return uniqueStrings(result);
+  }
+
+  private async archiveHistoryOnJoinGroups(context: SelectedRuntimeContext, scopeIds: string[]) {
+    const communityGroups = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        communityPolicy: {
+          is: {
+            enabled: true,
+            communityScopeId: { in: scopeIds }
+          }
+        }
+      },
+      select: { chatId: true }
+    });
+    const communityChatIds = communityGroups.map((group) => group.chatId);
+    return this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        OR: [
+          { scopes: { some: { scopeId: { in: scopeIds } } } },
+          ...(communityChatIds.length > 0
+            ? [{ communityMetadata: { is: { linkedParentChatId: { in: communityChatIds } } } }]
+            : [])
+        ]
+      },
+      include: {
+        communityMetadata: true,
+        scopes: {
+          orderBy: { id: 'asc' },
+          include: {
+            scope: {
+              select: {
+                id: true,
+                name: true,
+                kind: true
+              }
+            }
+          }
+        }
+      },
+      orderBy: [
+        { displayName: 'asc' },
+        { chatId: 'asc' }
+      ]
+    });
   }
 
   private groupManagerForBinding(binding: GroupBindingOption): GroupManager {
@@ -2217,6 +2357,143 @@ export class OperatorConsoleOperationsService {
     };
   }
 
+  async archiveHistoryOnJoinPreparationState(input: unknown = {}) {
+    const parsed = archiveHistoryOnJoinScopeContextSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
+    const database = await this.databaseStatus();
+    if (!database.ok) {
+      return {
+        pluginId: ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID,
+        scopeId: parsed.scopeId,
+        enabled: false,
+        ensureArchivePolicy: true,
+        archivePolicy: { active: false, source: 'database-unavailable' },
+        groups: [],
+        warnings: ['Archive database is unavailable.'],
+        database
+      };
+    }
+
+    const manager = await this.pluginStore.createPluginManager(context);
+    const config = parseArchiveHistoryOnJoinConfig(
+      (await manager.resolveConfig(ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID, parsed.scopeId)).config
+    );
+    const runtimeConfig = this.runtimeConfigForRuntime(context);
+    const policy = await runtimeConfig.chatArchivePolicy(this.configForRuntime(context));
+    const lineageScopeIds = await this.scopeLineageIds(context, parsed.scopeId);
+    const targetScopeIds = await this.scopeDescendantIds(context, parsed.scopeId);
+    const policyStatus = archivePolicyStatus(policy, lineageScopeIds);
+    const groups = await this.archiveHistoryOnJoinGroups(context, targetScopeIds);
+    const archive = this.chatArchiveForRuntime(context);
+    const archiveSummaries = new Map((await archive.listChats({
+      chatIds: groups.map((group) => group.chatId)
+    })).map((summary) => [summary.chatId, summary]));
+    const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
+    const maxDocumentBytes = config.maxDocumentBytes ?? DEFAULT_ARCHIVE_HISTORY_MAX_DOCUMENT_BYTES;
+
+    const groupRows = await Promise.all(groups.map(async (group) => {
+      const archiveSummary = archiveSummaries.get(group.chatId);
+      const archivedMessageCount = archiveSummary?.archivedMessageCount ?? 0;
+      let estimatedHtmlExportBytes = 0;
+      let exportError: string | undefined;
+
+      if (archivedMessageCount > 0) {
+        try {
+          const exportSummary = await exporter.describeChatExport({
+            actorWid: OPERATOR_CONSOLE_ACTOR_WID,
+            chatId: group.chatId,
+            format: 'html',
+            skipAuthorization: true
+          });
+          estimatedHtmlExportBytes = exportSummary.sizeBytes;
+        } catch (error) {
+          exportError = error instanceof Error ? error.message : String(error);
+        }
+      }
+
+      return {
+        chatId: group.chatId,
+        displayName: group.displayName,
+        groupId: group.id,
+        scopes: group.scopes.map((link) => ({
+          id: link.scope.id,
+          name: link.scope.name,
+          kind: link.scope.kind
+        })),
+        inheritedFromCommunity: Boolean(
+          group.communityMetadata?.linkedParentChatId &&
+          group.communityMetadata.linkedParentChatId !== group.chatId
+        ),
+        archivedMessageCount,
+        firstMessageAt: archiveSummary?.firstMessageAt ?? null,
+        lastMessageAt: archiveSummary?.lastMessageAt ?? null,
+        estimatedHtmlExportBytes,
+        maxDocumentBytes,
+        empty: archivedMessageCount === 0,
+        oversized: estimatedHtmlExportBytes > maxDocumentBytes,
+        ...(exportError ? { exportError } : {})
+      };
+    }));
+
+    return {
+      pluginId: ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID,
+      scopeId: parsed.scopeId,
+      enabled: await manager.isEnabled(ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID, parsed.scopeId),
+      ensureArchivePolicy: config.ensureArchivePolicy,
+      archivePolicy: policyStatus,
+      groups: groupRows,
+      warnings: archiveHistoryPreparationWarnings(policyStatus.active === true, groupRows),
+      database
+    };
+  }
+
+  async ensureArchiveHistoryOnJoinPolicy(input: unknown = {}) {
+    const parsed = archiveHistoryOnJoinScopeContextSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext(parsed);
+    await this.assertScopeForRuntime(context, parsed.scopeId);
+    const runtimeConfig = this.runtimeConfigForRuntime(context);
+    const current = await runtimeConfig.chatArchivePolicy(this.configForRuntime(context));
+    const lineageScopeIds = await this.scopeLineageIds(context, parsed.scopeId);
+    const currentStatus = archivePolicyStatus(current, lineageScopeIds);
+
+    if (current.archiveAllManagedGroups !== false || currentStatus.active) {
+      return {
+        changed: false,
+        restartRequirement: 'no restart',
+        archivePolicy: currentStatus,
+        policy: current
+      };
+    }
+
+    const next: ChatArchivePolicy = {
+      ...current,
+      scopeIds: uniqueStrings([...(current.scopeIds ?? []), parsed.scopeId].map((scopeId) => scopeId.trim()).filter(Boolean))
+    };
+    const policy = await runtimeConfig.setChatArchivePolicy(next);
+    const archivePolicy = archivePolicyStatus(policy, lineageScopeIds);
+    await new PrismaAuditLogger(this.db).record({
+      scopeId: parsed.scopeId,
+      action: 'archive-history-on-join.policy-ensured',
+      targetJson: {
+        pluginId: ARCHIVE_HISTORY_ON_JOIN_PLUGIN_ID,
+        scopeId: parsed.scopeId,
+        runtimeBindingId: context.runtimeBindingId
+      },
+      metadataJson: {
+        source: 'operator-console',
+        previousScopeIds: current.scopeIds ?? [],
+        nextScopeIds: policy.scopeIds ?? []
+      }
+    });
+
+    return {
+      changed: true,
+      restartRequirement: 'no restart',
+      archivePolicy,
+      policy
+    };
+  }
+
   private async eventsConfigForScope(scopeId: string, context?: SelectedRuntimeContext | undefined) {
     const manager = await this.pluginStore.createPluginManager(context);
     return parseEventsConfig((await manager.resolveConfig(EVENTS_PLUGIN_ID, scopeId)).config);
@@ -2424,6 +2701,54 @@ function countLanguageKeys(record: Record<string, string[]>): number {
 
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values)].sort((left, right) => left.localeCompare(right));
+}
+
+function archivePolicyStatus(policy: ChatArchivePolicy, scopeLineageIds: string[]): Record<string, unknown> {
+  if (policy.archiveAllManagedGroups !== false) {
+    return {
+      active: true,
+      source: 'archiveAllManagedGroups',
+      retentionDays: policy.retentionDays ?? null,
+      configuredScopeIds: policy.scopeIds ?? [],
+      matchedScopeIds: []
+    };
+  }
+  const configuredScopeIds = uniqueStrings((policy.scopeIds ?? []).map((scopeId) => scopeId.trim()).filter(Boolean));
+  const matchedScopeIds = scopeLineageIds.filter((scopeId) => configuredScopeIds.includes(scopeId));
+  return {
+    active: matchedScopeIds.length > 0,
+    source: matchedScopeIds.length > 0 ? 'scopeIds' : 'inactive',
+    retentionDays: policy.retentionDays ?? null,
+    configuredScopeIds,
+    matchedScopeIds
+  };
+}
+
+function archiveHistoryPreparationWarnings(
+  archivePolicyActive: boolean,
+  groups: Array<{
+    empty: boolean;
+    oversized: boolean;
+    exportError?: string | undefined;
+  }>
+): string[] {
+  const warnings: string[] = [];
+  if (!archivePolicyActive) {
+    warnings.push('Archive policy is inactive for this scope.');
+  }
+  if (groups.length === 0) {
+    warnings.push('No enrolled managed groups resolve to this scope.');
+  }
+  if (groups.some((group) => group.empty)) {
+    warnings.push('One or more groups have no retained archive messages.');
+  }
+  if (groups.some((group) => group.oversized)) {
+    warnings.push('One or more generated HTML exports exceed the configured document size limit.');
+  }
+  if (groups.some((group) => group.exportError)) {
+    warnings.push('One or more HTML export estimates could not be generated.');
+  }
+  return warnings;
 }
 
 function isPathInside(root: string, candidate: string): boolean {
