@@ -420,8 +420,8 @@ function GroupCard(props: {
 
 function GroupTitle(props: { group: GroupSummary; kind: GroupKind }): ReactElement {
   return (
-    <Space size={6} wrap>
-      <Typography.Text strong>{props.group.displayName || props.group.chatId}</Typography.Text>
+    <Space size={6} wrap className="group-card-title">
+      <Typography.Text strong className="group-card-primary-label">{props.group.displayName || props.group.chatId}</Typography.Text>
       <Tag color={kindColor(props.kind)}>{kindLabel(props.kind)}</Tag>
     </Space>
   );
@@ -431,7 +431,7 @@ function GroupMeta(props: { group: GroupSummary }): ReactElement {
   const scopeNames = (props.group.scopes ?? []).map((scope) => scope.name || scope.id);
   return (
     <Space direction="vertical" size={2} className="group-card-meta">
-      <Typography.Text type="secondary" copyable>{props.group.chatId}</Typography.Text>
+      <Typography.Text className="group-card-chat-id" type="secondary" copyable title={props.group.chatId}>{props.group.chatId}</Typography.Text>
       <Space wrap>
         <Tag color={enrollmentStatusColor(props.group.enrollmentStatus)}>{props.group.enrollmentStatus}</Tag>
         <Tag>{props.group.managementMode}</Tag>
