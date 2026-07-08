@@ -1,0 +1,69 @@
+# Development-only override for source bind mounts and watch commands.
+# Use with docker-compose.yml; do not use this file for image parity verification.
+
+x-dev-app-volumes: &dev-app-volumes
+  - ./src:/app/src
+  - ./prisma:/app/prisma
+  - ./scripts:/app/scripts
+  - ./tests:/app/tests
+  - ./language-packs:/app/language-packs
+  - ./package.json:/app/package.json:ro
+  - ./package-lock.json:/app/package-lock.json:ro
+  - ./tsconfig.json:/app/tsconfig.json:ro
+  - ./tsconfig.operator-console.json:/app/tsconfig.operator-console.json:ro
+  - ./vite.operator-console.config.ts:/app/vite.operator-console.config.ts:ro
+  - ./vitest.config.ts:/app/vitest.config.ts:ro
+
+x-dev-watch-env: &dev-watch-env
+  NODE_ENV: development
+
+services:
+  migrate:
+    environment:
+      <<: *dev-watch-env
+    volumes: *dev-app-volumes
+
+  bot:
+    environment:
+      <<: *dev-watch-env
+    volumes: *dev-app-volumes
+    command:
+      - sh
+      - -lc
+      - npm run prisma:generate && exec ./node_modules/.bin/tsx watch --clear-screen=false --include src --include prisma src/runtime/botProfile/main.ts
+
+  operator-console:
+    environment:
+      <<: *dev-watch-env
+      OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_DEV_PUBLIC_ORIGIN:-http://localhost:5173}
+      OPERATOR_CONSOLE_ALLOWED_ORIGINS: ${OPERATOR_CONSOLE_DEV_ALLOWED_ORIGINS:-http://localhost:5173}
+    ports:
+      - "127.0.0.1:${OPERATOR_CONSOLE_CLIENT_DEV_PORT:-5173}:5173"
+    volumes: *dev-app-volumes
+    command:
+      - sh
+      - -lc
+      - npm run prisma:generate && exec ./node_modules/.bin/tsx watch --clear-screen=false --include src --include prisma src/platform/operatorConsole/main.ts
+
+  operator-console-client-dev:
+    image: whatsapp-bot-platform:local
+    profiles:
+      - dev
+    network_mode: "service:operator-console"
+    working_dir: /app
+    environment:
+      <<: *dev-watch-env
+    volumes: *dev-app-volumes
+    command: ["npm", "run", "operator-console:dev", "--", "--strictPort"]
+    depends_on:
+      operator-console:
+        condition: service_started
+
+  worker:
+    environment:
+      <<: *dev-watch-env
+    volumes: *dev-app-volumes
+    command:
+      - sh
+      - -lc
+      - npm run prisma:generate && exec ./node_modules/.bin/tsx watch --clear-screen=false --include src --include prisma src/platform/jobs/processors.ts
