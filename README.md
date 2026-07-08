@@ -44,7 +44,9 @@ docker compose --profile tools run --rm migrate
 docker compose up operator-console
 ```
 
-Docker is the required runtime boundary for the bot, operator console, and standalone worker. The `npm run dev`, `npm run operator-console`, and `npm run worker` host scripts are Docker Compose wrappers. The app image installs Debian Chromium for `whatsapp-web.js` and persists WhatsApp auth, media, plugins, logs, temp files, and backups in named Docker volumes.
+Docker is the required runtime boundary for the bot, operator console, and standalone worker. Normal `docker compose up operator-console`, `npm run operator-console`, and `npm run worker` runs are image-backed. Implementation work should use `npm run dev`, `npm run dev:console`, or `npm run dev:worker`, which opt into `docker-compose.dev.yml` for source bind mounts and watch commands. The dev operator-console frontend is served at `http://localhost:5173` and proxies API calls to the backend on `3100`.
+
+The app image installs Debian Chromium for `whatsapp-web.js` and persists WhatsApp auth, media, plugins, logs, temp files, and backups in named Docker volumes. Rebuild the image after dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes.
 
 Run validation and one-off app commands inside the image:
 
@@ -53,6 +55,8 @@ docker compose run --rm bot npm test
 docker compose run --rm bot npm run typecheck
 docker compose run --rm bot npm run audit:export -- --since 2026-06-01
 ```
+
+Before handoff, verify the affected image-backed service, for example `npm run verify:image:console` or `npm run verify:image:bot`. A passing dev bind-mounted run is not sufficient final verification.
 
 See `docs/docker.md` for runtime, worker, migration, and real WhatsApp linking details.
 

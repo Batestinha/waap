@@ -13,11 +13,25 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-we
 - `npm test`
 - `npm run lint`
 - `npm run dev`
+- `npm run dev:console`
+- `npm run dev:worker`
 - `npm run worker`
+- `npm run verify:image:console`
+- `npm run verify:image:bot`
+
+## Development Runtime
+
+- During implementation, run long-lived app services through the dev Compose path: `npm run dev` for bot plus operator console, `npm run dev:console` for operator-console-only work, and `npm run dev:worker` for standalone worker work.
+- The dev Compose path is the only place source bind mounts and watch commands belong. Keep source bind mounts, watch commands, and dev-only frontend ports in `docker-compose.dev.yml`; do not add them to `docker-compose.yml`.
+- Use the dev operator-console frontend at `http://localhost:5173`. It is served by Vite and proxies API calls to the operator-console backend on `3100`.
+- Do not use host Node processes as the runtime path for the bot, operator-console backend, or worker. Host commands are acceptable for one-off validation such as typecheck, lint, and tests.
+- Dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes require rebuilding the image before relying on the dev path, because dev services still use image-owned dependencies and tools.
 
 ## Repository Container Changes
 
 - Any code or configuration change that affects a container built from this repository must include a rebuild/recreate verification step before handoff for each affected repository-owned service. Use that service's normal Compose project and environment invocation, such as `docker compose up -d --build operator-console` for the primary operator console or the profile-specific Compose command for managed bot containers.
+- A passing dev bind-mounted run is not sufficient final verification. Dev mode proves the edit loop; the rebuilt image proves deployability.
+- If a change adds runtime-required files, directories, generated assets, config files, migrations, language packs, plugin catalog assets, or other files needed inside `/app`, update `Dockerfile` and `.dockerignore` as needed and verify the image path contains them.
 - Repository container rebuilds must preserve user data. Do not use `docker compose down -v`, remove named volumes, change the Compose project name, or otherwise reset PostgreSQL, Redis, WhatsApp auth, media storage, plugin installation, log, tmp, backup, or Tailscale volumes unless the user explicitly requests a data reset.
 - After rebuilding, verify each affected container through its relevant page, API, healthcheck, or logs before reporting completion.
 

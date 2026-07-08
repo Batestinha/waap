@@ -23,6 +23,29 @@ docker compose up operator-console
 
 The bot runtime is published on `http://localhost:3000`, and the operator console is published on `http://localhost:3100`. Postgres and Redis are private Compose services by default and are not published to host ports. Named WhatsApp runtime bindings reach the default project's Postgres and Redis through the shared Docker network aliases `wabp-postgres` and `wabp-redis`.
 
+## Development Runtime
+
+Implementation work should use the dev-only Compose override. It keeps the Docker runtime boundary, but bind-mounts source and runs watch commands for faster feedback:
+
+```bash
+npm run dev
+npm run dev:console
+npm run dev:worker
+```
+
+`npm run dev` starts the bot, operator-console backend, and Vite operator-console frontend. Open the dev frontend at `http://localhost:5173`; it proxies API calls to the backend on `3100`. `npm run dev:console` starts only the operator-console backend plus Vite frontend. `npm run dev:worker` starts the standalone worker with source bind mounts.
+
+Source bind mounts and watch commands belong only in `docker-compose.dev.yml`. Do not add them to the base `docker-compose.yml`. The dev services still use the image's installed dependencies and tools, so rebuild the image after dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes.
+
+Before handoff, verify the affected image-backed service, for example:
+
+```bash
+npm run verify:image:console
+npm run verify:image:bot
+```
+
+A passing dev run proves the edit loop. The rebuilt image path proves the deployment artifact still contains and serves the implementation.
+
 For direct host access to local Postgres or Redis, opt in with the host-port override and choose unique ports for each Compose project:
 
 ```bash
@@ -74,7 +97,7 @@ docker compose run --rm bot npm run typecheck
 docker compose run --rm bot npm run audit:export -- --since 2026-06-01
 ```
 
-`npm run dev`, `npm run operator-console`, and `npm run worker` are host convenience wrappers around the Compose commands above.
+`npm run operator-console` and `npm run worker` are image-backed Compose wrappers. `npm run dev`, `npm run dev:console`, and `npm run dev:worker` opt into `docker-compose.dev.yml` for source bind mounts and watch commands.
 
 Legacy host Node process start/stop and PID-file-centered lifecycle are not supported runtime paths. Long-running services are `bot`, `operator-console`, `postgres`, `redis`, `migrate`, and optional `worker` under Docker Compose.
 
