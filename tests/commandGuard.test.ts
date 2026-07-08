@@ -310,10 +310,70 @@ describe('CommandGuard private plugin managed target authorization', () => {
     await expect(guard.authorize(privatePluginContext(['payload']), privatePluginMetadata()))
       .resolves.toMatchObject({
         allowed: false,
-        reason: 'core.guard.privateManagedTargetAmbiguous'
+        reason: [
+          'I can use this command for more than one group. Send it again with one group or community name:',
+          '',
+          '1) Community A',
+          '2) Community B',
+          '',
+          'Example: /relay send "Community A"'
+        ].join('\n')
       });
 
     await expect(guard.authorize(privatePluginContext(['Community B', 'payload']), privatePluginMetadata()))
+      .resolves.toMatchObject({
+        allowed: true,
+        groupId: 'group-child-b',
+        groupWid: 'child-b@g.us',
+        remainingArgs: ['payload']
+      });
+  });
+
+  it('adds chat references only when ambiguous private targets share a display name', async () => {
+    const db = privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({ id: 'access-child-a', groupId: 'group-child-a', scopeId: 'scope-child-a' }),
+        managedAccessRecord({ id: 'access-child-b', groupId: 'group-child-b', scopeId: 'scope-child-b' })
+      ],
+      groups: [
+        managedGroup({
+          id: 'group-child-a',
+          chatId: 'child-a@g.us',
+          displayName: 'Child A',
+          scopeId: 'scope-child-a',
+          linkedParentChatId: 'community-a@g.us'
+        }),
+        managedGroup({
+          id: 'group-child-b',
+          chatId: 'child-b@g.us',
+          displayName: 'Child B',
+          scopeId: 'scope-child-b',
+          linkedParentChatId: 'community-b@g.us'
+        }),
+        managedGroup({
+          id: 'group-community-a',
+          chatId: 'community-a@g.us',
+          displayName: 'Community',
+          scopeId: 'scope-community-a'
+        }),
+        managedGroup({
+          id: 'group-community-b',
+          chatId: 'community-b@g.us',
+          displayName: 'Community',
+          scopeId: 'scope-community-b'
+        })
+      ],
+      enabledScopes: ['scope-child-a', 'scope-child-b']
+    });
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
+
+    await expect(guard.authorize(privatePluginContext(['payload']), privatePluginMetadata()))
+      .resolves.toMatchObject({
+        allowed: false,
+        reason: expect.stringContaining('1) Community (community-a@g.us)\n2) Community (community-b@g.us)')
+      });
+
+    await expect(guard.authorize(privatePluginContext(['Community (community-b@g.us)', 'payload']), privatePluginMetadata()))
       .resolves.toMatchObject({
         allowed: true,
         groupId: 'group-child-b',
@@ -810,7 +870,18 @@ function context(input: {
     transport: new MockTransportAdapter(),
     actor: input.actor,
     locale: 'en',
-    t: (key: string) => key
+    t: (key: string, params?: Record<string, unknown>) => {
+      if (key === 'core.guard.privateManagedTargetAmbiguous') {
+        return [
+          'I can use this command for more than one group. Send it again with one group or community name:',
+          '',
+          String(params?.targets ?? ''),
+          '',
+          `Example: ${params?.example ?? ''}`
+        ].join('\n');
+      }
+      return key;
+    }
   };
 }
 

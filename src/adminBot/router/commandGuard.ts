@@ -431,7 +431,7 @@ export class CommandGuard {
             return { ok: true, target: toPrivateManagedTargetResolution(exactMatches[0]!, 0) };
           }
           if (exactMatches.length > 1) {
-            return { ok: false, reason: context.t('core.guard.privateManagedTargetAmbiguous') };
+            return { ok: false, reason: privateManagedTargetAmbiguousMessage(context, exactMatches) };
           }
           return { ok: false, reason: context.t('core.guard.privateManagedTargetUnavailable') };
         }
@@ -444,7 +444,7 @@ export class CommandGuard {
               return { ok: true, target: toPrivateManagedTargetResolution(exactMatches[0]!, 1) };
             }
             if (exactMatches.length > 1) {
-              return { ok: false, reason: context.t('core.guard.privateManagedTargetAmbiguous') };
+              return { ok: false, reason: privateManagedTargetAmbiguousMessage(context, exactMatches) };
             }
           }
         }
@@ -453,7 +453,7 @@ export class CommandGuard {
           return { ok: true, target: toPrivateManagedTargetResolution(logicalTargets[0]!, 0) };
         }
 
-        return { ok: false, reason: context.t('core.guard.privateManagedTargetAmbiguous') };
+        return { ok: false, reason: privateManagedTargetAmbiguousMessage(context, logicalTargets) };
       }
     }
   }
@@ -638,8 +638,12 @@ function matchingPrivateManagedTargets(
   if (!normalizedInput) {
     return [];
   }
-  return targets.filter((target) =>
-    target.matchNames.some((name) => normalizePrivateManagedTargetName(name) === normalizedInput)
+  const displayLabels = displayLabelsForPrivateManagedTargets(targets);
+  return targets.filter((target, index) =>
+    [
+      ...target.matchNames,
+      displayLabels[index]
+    ].some((name) => name && normalizePrivateManagedTargetName(name) === normalizedInput)
   );
 }
 
@@ -655,6 +659,38 @@ function toPrivateManagedTargetResolution(
     consumedArgs,
     displayName: target.displayName
   };
+}
+
+function privateManagedTargetAmbiguousMessage(
+  context: CommandContext,
+  targets: LogicalPrivateManagedTarget[]
+): string {
+  const labels = displayLabelsForPrivateManagedTargets(targets);
+  const command = commandInvocationName(context);
+  const example = labels[0] ? `${command} "${labels[0].replace(/"/g, '\\"')}"` : command;
+  return context.t('core.guard.privateManagedTargetAmbiguous', {
+    targets: labels.map((label, index) => `${index + 1}) ${label}`).join('\n'),
+    example
+  });
+}
+
+function displayLabelsForPrivateManagedTargets(targets: LogicalPrivateManagedTarget[]): string[] {
+  const displayNameCounts = new Map<string, number>();
+  for (const target of targets) {
+    displayNameCounts.set(target.displayName, (displayNameCounts.get(target.displayName) ?? 0) + 1);
+  }
+  return targets.map((target) =>
+    (displayNameCounts.get(target.displayName) ?? 0) > 1
+      ? `${target.displayName} (${target.logicalKey})`
+      : target.displayName
+  );
+}
+
+function commandInvocationName(context: CommandContext): string {
+  return `/${[
+    context.command.namespace,
+    context.command.subcommand
+  ].filter((value): value is string => Boolean(value)).join(' ')}`;
 }
 
 function consumePrivateManagedTargetArgs(args: string[], position: number, count: number): string[] {
