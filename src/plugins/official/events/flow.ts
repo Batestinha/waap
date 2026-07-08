@@ -57,6 +57,7 @@ export function createEventFlowDefinition(input: {
       options: input.profiles.map((profile) => ({ label: profile.label, value: profile.id })),
       minSelections: 1,
       maxSelections: 1,
+      presentation: 'text',
       nextStepIdByValue: Object.fromEntries(input.profiles.map((profile) => [
         profile.id,
         firstQuestionStepId(profile)
@@ -80,6 +81,7 @@ export function createEventFlowDefinition(input: {
           options: question.choices.map((choice) => ({ label: choice.label, value: choice.id })),
           minSelections: question.required ? 1 : 0,
           maxSelections: 1,
+          presentation: 'text',
           nextStepId
         };
         continue;
@@ -116,7 +118,8 @@ export function createEventFlowDefinition(input: {
         { label: input.t('official.events.flow.no'), value: 'no' }
       ],
       minSelections: 1,
-      maxSelections: 1
+      maxSelections: 1,
+      presentation: 'text'
     };
   }
 
@@ -142,10 +145,11 @@ export function eventInitialFlowData(
     now?: Date | undefined;
   } | undefined
 ): Record<string, unknown> {
-  if (!prefill?.profileId) {
+  const profileId = prefill?.profileId ?? (profiles.length === 1 ? profiles[0]?.id : undefined);
+  if (!profileId) {
     return {};
   }
-  const profile = profiles.find((candidate) => candidate.id === prefill.profileId);
+  const profile = profiles.find((candidate) => candidate.id === profileId);
   if (!profile) {
     return {};
   }
@@ -153,7 +157,7 @@ export function eventInitialFlowData(
     [EVENT_PROFILE_STEP_ID]: profile.id
   };
   for (const question of profile.questions) {
-    const value = prefill.answers[question.key]?.trim();
+    const value = prefill?.answers[question.key]?.trim();
     if (value) {
       data[questionStepId(profile, question)] = question.type === EVENT_DATETIME_QUESTION_TYPE && options
         ? initialDateTimeValue(value, options)

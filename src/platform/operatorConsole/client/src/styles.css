@@ -559,6 +559,11 @@ select {
   text-overflow: ellipsis;
 }
 
+.event-permission-option-all {
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 .guided-template-builder,
 .events-template-builder {
   padding: 12px;

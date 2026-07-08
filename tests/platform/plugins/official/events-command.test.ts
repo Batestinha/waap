@@ -74,6 +74,12 @@ describe('official.events command flow startup', () => {
       scopeId: 'scope-1',
       conversationChatId: '351928338869@c.us',
       conversationContext: 'private',
+      initialData: expect.objectContaining({
+        profile: 'climbing'
+      }),
+      definition: expect.objectContaining({
+        initialStepId: 'q-climbing-place'
+      }),
       message: expect.objectContaining({
         chatId: 'group@g.us',
         senderWid: '351928338869@c.us',

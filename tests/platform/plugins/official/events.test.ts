@@ -106,9 +106,9 @@ describe('official.events', () => {
     expect(profile.poll.options.map((option) => option.label)).toEqual(['Vou', 'Preciso de boleia']);
     expect(definition.steps.profile).toMatchObject({
       prompt: 'Que tipo de evento?',
-      options: [{ label: 'Escalada', value: 'climbing' }]
+      options: [{ label: 'Escalada', value: 'climbing' }],
+      presentation: 'text'
     });
-    expect(definition.steps.profile?.presentation).toBeUndefined();
   });
 
   it('rejects event profile templates that reference undeclared variables', () => {
@@ -252,8 +252,8 @@ describe('official.events', () => {
         { label: 'Sport climbing', value: 'sport' }
       ]
     });
-    expect(definition.steps['q-climbing-style']?.presentation).toBeUndefined();
-    expect(definition.steps['confirm-climbing']?.presentation).toBeUndefined();
+    expect(definition.steps['q-climbing-style']?.presentation).toBe('text');
+    expect(definition.steps['confirm-climbing']?.presentation).toBe('text');
 
     const selected = resolveFlowStepInput(definition, {
       currentStepId: definition.initialStepId,
@@ -323,6 +323,26 @@ describe('official.events', () => {
     });
     expect(definition.steps['confirm-climbing']?.promptForState?.(withTime.state))
       .toContain('When: Tuesday, 30-06-26 18:30 Europe/Lisbon');
+  });
+
+  it('skips one-option profile selection for a single configured profile', () => {
+    const profile = parseEventsConfig({}).eventProfiles[0]!;
+    const initialData = eventInitialFlowData([profile], undefined);
+    const definition = createEventFlowDefinition({
+      t: (key, params) => {
+        if (key === 'official.events.flow.datetimePrompt') return `${params?.prompt}`;
+        if (key === 'official.events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
+        return key;
+      },
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData
+    });
+
+    expect(initialData).toMatchObject({ profile: 'climbing' });
+    expect(definition.initialStepId).toBe('q-climbing-place');
+    expect(definition.steps.profile?.presentation).toBe('text');
   });
 
   it('closes events from poll votes, creates subgroups, exports calendars, and cleans up', async () => {

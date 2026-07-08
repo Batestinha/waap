@@ -18,6 +18,7 @@ import {
 
 const EVENTS_TEMPLATE_TOKEN_MIME = 'application/x-official-events-template-token';
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
+const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
 const EVENTS_PROFILE_TEMPLATE_TOKENS = [
   { token: 'profileId', label: 'Profile ID' },
   { token: 'profileLabel', label: 'Profile label' },
@@ -636,7 +637,9 @@ function OfficialEventsProfileBuilder(props: {
                   onChange={(event) => setDraft({ ...draft, permissionSuffix: event.target.value })}
                 />
                 <EventsProfilePermissionAssignment
-                  permissionAction={eventProfilePermissionActionFromDraft(draft)}
+                  profileKey={stringValue(selected.id)}
+                  profilePermissionAction={eventProfilePermissionAction(selected)}
+                  draftPermissionAction={eventProfilePermissionActionFromDraft(draft)}
                   label={draft.label || draft.id || 'Event'}
                   scopeId={props.scopeId}
                   runtimeBindingId={props.runtimeBindingId}
@@ -731,7 +734,9 @@ function OfficialEventsProfileBuilder(props: {
 }
 
 function EventsProfilePermissionAssignment(props: {
-  permissionAction: string;
+  profileKey: string;
+  profilePermissionAction: string;
+  draftPermissionAction: string;
   label: string;
   scopeId: string;
   runtimeBindingId: string;
@@ -745,10 +750,13 @@ function EventsProfilePermissionAssignment(props: {
   const [inventoryError, setInventoryError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
   const [draftSelection, setDraftSelection] = useState<string[]>([]);
+  const [appliedProfileAction, setAppliedProfileAction] = useState<string | undefined>();
   const permission = {
-    action: props.permissionAction,
+    profileAction: props.profilePermissionAction,
+    draftAction: props.draftPermissionAction,
     label: props.label || 'Event'
   };
+  const sourceProfileAction = appliedProfileAction ?? permission.profileAction;
   const permissions = useOptionalPageData<JsonRecord>(
     props.runtimeBindingId && props.scopeId
       ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId })
@@ -792,38 +800,63 @@ function EventsProfilePermissionAssignment(props: {
     };
   }, [props.runtimeBindingId, props.refreshKey, localRefresh, props.onAuthLost]);
 
+  useEffect(() => {
+    setAppliedProfileAction(undefined);
+  }, [props.profileKey]);
+
+  useEffect(() => {
+    if (appliedProfileAction && props.profilePermissionAction === appliedProfileAction) {
+      setAppliedProfileAction(undefined);
+    }
+  }, [appliedProfileAction, props.profilePermissionAction]);
+
   const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
     .filter((override) =>
       stringValue(override.scopeId) === props.scopeId &&
-      permission.action === stringValue(override.permissionAction)
+      [sourceProfileAction, permission.draftAction].includes(stringValue(override.permissionAction))
     );
   const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
-  const accountOptions = accounts.map((account, index) => ({
-    value: eventAccountOptionValue(account),
-    label: eventAccountLabel(account),
-    reference: eventAccountAliasWids(account).join(' / '),
-    searchText: eventAccountSearchText(account),
-    key: eventAccountOptionValue(account) || rowKey(account, index)
-  })).filter((option) => option.value);
-  const currentSelection = eventPermissionSelection(permission.action, accounts, overrideRows);
-  const currentSelectionKey = JSON.stringify(currentSelection);
+  const accountValues = accounts.map(eventAccountOptionValue).filter(Boolean).sort();
+  const allSelected = accountValues.length > 0 && accountValues.every((value) => draftSelection.includes(value));
+  const accountOptions = [
+    ...(accountValues.length ? [
+      {
+        value: EVENT_PERMISSION_ALL_VALUE,
+        label: 'All members',
+        reference: allSelected ? 'Deselect all listed members' : 'Select all listed members',
+        searchText: 'all members select all deselect all',
+        key: EVENT_PERMISSION_ALL_VALUE,
+        isAll: true
+      }
+    ] : []),
+    ...accounts.map((account, index) => ({
+      value: eventAccountOptionValue(account),
+      label: eventAccountLabel(account),
+      reference: eventAccountAliasWids(account).join(' / '),
+      searchText: eventAccountSearchText(account),
+      key: eventAccountOptionValue(account) || rowKey(account, index),
+      isAll: false
+    })).filter((option) => option.value)
+  ];
+  const currentSelection = eventPermissionSelection(sourceProfileAction, accounts, overrideRows);
+  const currentSelectionKey = JSON.stringify({
+    profileAction: sourceProfileAction,
+    selection: currentSelection
+  });
+  const pendingChanges = eventPermissionChanges({
+    selectedValues: draftSelection,
+    accounts,
+    overrides: overrideRows,
+    profileAction: sourceProfileAction,
+    draftAction: permission.draftAction
+  });
 
   useEffect(() => {
     setDraftSelection(currentSelection);
   }, [currentSelectionKey]);
 
   const applyPermissionSelection = () => {
-    const selected = new Set(draftSelection);
-    const grants = accounts.filter((account) => {
-      const targetWid = eventAccountOptionValue(account);
-      return targetWid && selected.has(targetWid) && eventAllowedOverrideWids(account, permission.action, overrideRows).length === 0;
-    });
-    const clears = accounts.flatMap((account) => {
-      const targetWid = eventAccountOptionValue(account);
-      return targetWid && selected.has(targetWid)
-        ? []
-        : eventAllowedOverrideWids(account, permission.action, overrideRows).map((wid) => ({ wid, account }));
-    });
+    const { grants, clears } = pendingChanges;
     if (grants.length === 0 && clears.length === 0) {
       message.info('No event permission changes to apply.');
       return;
@@ -841,7 +874,7 @@ function EventsProfilePermissionAssignment(props: {
           for (const account of grants) {
             await runOperatorAction('permission.allow', {
               targetWid: eventAccountOptionValue(account),
-              action: permission.action,
+              action: permission.draftAction,
               scopeId: props.scopeId,
               runtimeBindingId: props.runtimeBindingId,
               confirm: true,
@@ -851,13 +884,14 @@ function EventsProfilePermissionAssignment(props: {
           for (const clear of clears) {
             await runOperatorAction('permission.clearOverride', {
               targetWid: clear.wid,
-              action: permission.action,
+              action: clear.action,
               scopeId: props.scopeId,
               runtimeBindingId: props.runtimeBindingId,
               confirm: true
             });
           }
           message.success('Event permissions saved.');
+          setAppliedProfileAction(permission.draftAction);
           permissions.reload();
           setLocalRefresh((value) => value + 1);
         } catch (error) {
@@ -869,11 +903,11 @@ function EventsProfilePermissionAssignment(props: {
 
   return (
     <Space direction="vertical" size={8} className="event-permission-inline full-width">
-      <Typography.Text type="secondary">{permission.action}</Typography.Text>
+      <Typography.Text type="secondary">{permission.draftAction}</Typography.Text>
       {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
       <AsyncBoundary state={permissions}>
         {() => {
-          const changed = !sameStringSet(currentSelection, draftSelection);
+          const changed = pendingChanges.grants.length > 0 || pendingChanges.clears.length > 0;
           return (
             <>
               <Select
@@ -890,10 +924,17 @@ function EventsProfilePermissionAssignment(props: {
                 optionFilterProp="searchText"
                 popupMatchSelectWidth={360}
                 maxTagCount="responsive"
+                onChange={(values) => {
+                  if (values.includes(EVENT_PERMISSION_ALL_VALUE)) {
+                    setDraftSelection(allSelected ? [] : accountValues);
+                    return;
+                  }
+                  setDraftSelection(values.filter((value) => value !== EVENT_PERMISSION_ALL_VALUE));
+                }}
                 optionRender={(option) => {
                   const data = option.data as typeof accountOptions[number];
                   return (
-                    <Space direction="vertical" size={0} className="event-permission-option">
+                    <Space direction="vertical" size={0} className={data.isAll ? 'event-permission-option event-permission-option-all' : 'event-permission-option'}>
                       <Typography.Text>{data.label}</Typography.Text>
                       {data.reference && data.reference !== data.label ? (
                         <Typography.Text type="secondary">{data.reference}</Typography.Text>
@@ -901,7 +942,6 @@ function EventsProfilePermissionAssignment(props: {
                     </Space>
                   );
                 }}
-                onChange={setDraftSelection}
               />
               <Space wrap>
                 <Button
@@ -1544,6 +1584,38 @@ function eventPermissionSelection(action: string, accounts: JsonRecord[], overri
     .sort();
 }
 
+function eventPermissionChanges(input: {
+  selectedValues: string[];
+  accounts: JsonRecord[];
+  overrides: JsonRecord[];
+  profileAction: string;
+  draftAction: string;
+}): {
+  grants: JsonRecord[];
+  clears: Array<{ wid: string; action: string; account: JsonRecord }>;
+} {
+  const selected = new Set(input.selectedValues);
+  const grants = input.accounts.filter((account) => {
+    const targetWid = eventAccountOptionValue(account);
+    return targetWid &&
+      selected.has(targetWid) &&
+      eventAllowedOverrideWids(account, input.draftAction, input.overrides).length === 0;
+  });
+  const clears = input.accounts.flatMap((account) => {
+    const targetWid = eventAccountOptionValue(account);
+    const targetClears = targetWid && selected.has(targetWid)
+      ? []
+      : eventAllowedOverrideWids(account, input.draftAction, input.overrides)
+        .map((wid) => ({ wid, action: input.draftAction, account }));
+    const staleClears = input.profileAction === input.draftAction
+      ? []
+      : eventAllowedOverrideWids(account, input.profileAction, input.overrides)
+        .map((wid) => ({ wid, action: input.profileAction, account }));
+    return [...targetClears, ...staleClears];
+  });
+  return { grants, clears };
+}
+
 function eventAllowedOverrideWids(account: JsonRecord, action: string, overrides: JsonRecord[]): string[] {
   const wids = new Set(eventAccountAliasWids(account));
   return overrides
@@ -1554,10 +1626,6 @@ function eventAllowedOverrideWids(account: JsonRecord, action: string, overrides
     )
     .map((override) => stringValue(override.principalWid))
     .filter(Boolean);
-}
-
-function sameStringSet(left: string[], right: string[]): boolean {
-  return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 }
 
 function uniqueStrings(values: string[]): string[] {
