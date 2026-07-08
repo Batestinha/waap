@@ -13,6 +13,8 @@ export interface PolicySnapshot {
   pluginEnabled?: boolean | undefined;
   requiredBotCapability?: string | undefined;
   botCapabilityOk?: boolean | undefined;
+  currentManagedGroupMembershipRequired?: boolean | undefined;
+  currentManagedGroupMembershipOk?: boolean | undefined;
   actorRoles: string[];
   actorIsOwner?: boolean | undefined;
   actorIsSubowner?: boolean | undefined;
@@ -38,6 +40,10 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
 
   if (snapshot.requiredBotCapability && snapshot.botCapabilityOk === false) {
     reasons.push(`Bot lacks required capability: ${snapshot.requiredBotCapability}.`);
+  }
+
+  if (snapshot.currentManagedGroupMembershipRequired && snapshot.currentManagedGroupMembershipOk === false) {
+    reasons.push('Current managed group membership is required for this action.');
   }
 
   if (
@@ -96,6 +102,8 @@ export class PolicyEngine {
     requiredBotCapability?: string | undefined;
     botCapabilityOk?: boolean | undefined;
     groupId?: string | undefined;
+    groupWid?: string | undefined;
+    requiresCurrentManagedGroupMembership?: boolean | undefined;
     targetWid?: string | undefined;
   }): Promise<PolicyDecision> {
     const actorHasBotAdminAccessPlane = await this.access.hasPlane({
@@ -135,7 +143,7 @@ export class PolicyEngine {
       ? unique([input.actorWid, actor.wid, ...actor.aliases.map((alias) => alias.wid)])
       : [input.actorWid];
 
-    const [pluginInstance, overrides, assignments, target, ownerBinding] = await Promise.all([
+    const [pluginInstance, overrides, assignments, target, ownerBinding, currentManagedGroupMembershipOk] = await Promise.all([
       input.pluginId
         ? this.findEnabledPluginInstance(input.pluginId, input.scopeId)
         : Promise.resolve(null),
@@ -190,7 +198,15 @@ export class PolicyEngine {
             }
           })
         : Promise.resolve(null),
-      ((this.db as any).whatsAppSession?.findFirst ? (this.db as any).whatsAppSession.findFirst({ where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: actorWids } } }) : Promise.resolve(null))
+      ((this.db as any).whatsAppSession?.findFirst ? (this.db as any).whatsAppSession.findFirst({ where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { in: actorWids } } }) : Promise.resolve(null)),
+      input.requiresCurrentManagedGroupMembership
+        ? this.access.hasCurrentManagedGroupMembership({
+            wid: input.actorWid,
+            scopeId: input.scopeId,
+            ...(input.groupId ? { groupId: input.groupId } : {}),
+            ...(input.groupWid ? { groupWid: input.groupWid } : {})
+          })
+        : Promise.resolve(undefined)
     ]);
 
     return evaluatePolicySnapshot({
@@ -200,6 +216,8 @@ export class PolicyEngine {
       pluginEnabled: input.pluginId ? Boolean(pluginInstance?.enabled) : undefined,
       requiredBotCapability: input.requiredBotCapability,
       botCapabilityOk: input.botCapabilityOk,
+      currentManagedGroupMembershipRequired: input.requiresCurrentManagedGroupMembership,
+      currentManagedGroupMembershipOk,
       actorRoles: assignments.map((assignment) => assignment.role.name),
       actorIsOwner: Boolean(ownerBinding),
       actorIsSubowner: activeSubownerStatus(actor) === 'ACTIVE',

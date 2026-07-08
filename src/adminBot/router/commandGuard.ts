@@ -149,7 +149,8 @@ export class CommandGuard {
       targets = this.withInferredScopeTarget(targets, scopeId);
     }
 
-    if (metadata.requiresManagedGroup ?? metadata.plane === 'group_operation') {
+    const requiresManagedGroup = metadata.requiresManagedGroup ?? metadata.plane === 'group_operation';
+    if (requiresManagedGroup) {
       if (!groupId || !scopeId) {
         return { allowed: false, reason: context.t('core.guard.managedGroupOnly') };
       }
@@ -166,6 +167,22 @@ export class CommandGuard {
       );
       if (!hasPlane) {
         return { allowed: false, reason: context.t('core.guard.commandPlaneUnauthorized') };
+      }
+    }
+
+    const requiresCurrentManagedGroupMembership =
+      metadata.requiresCurrentManagedGroupMembership ?? Boolean(metadata.pluginId && requiresManagedGroup);
+    if (requiresCurrentManagedGroupMembership) {
+      const currentMember = await this.anyActorWid(context, (wid) =>
+        this.access.hasCurrentManagedGroupMembership({
+          wid,
+          ...(scopeId ? { scopeId } : {}),
+          ...(groupId ? { groupId } : {}),
+          ...(groupWid ? { groupWid } : {})
+        })
+      );
+      if (!currentMember) {
+        return { allowed: false, reason: context.t('core.guard.currentManagedGroupMembershipRequired') };
       }
     }
 
@@ -191,7 +208,9 @@ export class CommandGuard {
           action: metadata.permission,
           scopeId,
           pluginId: metadata.pluginId,
-          groupId
+          ...(groupId ? { groupId } : {}),
+          ...(groupWid ? { groupWid } : {}),
+          requiresCurrentManagedGroupMembership
         });
         if (decision.allowed) {
           permissionAllowed = true;

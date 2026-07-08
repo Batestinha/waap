@@ -28,6 +28,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'guard.groupOnly': 'Use this command in a managed group.',
   'guard.managedGroupOnly': 'This command only works in a managed group.',
   'guard.commandPlaneUnauthorized': 'Not authorized for this command plane.',
+  'guard.currentManagedGroupMembershipRequired': 'Current managed group membership is required for this action.',
   'guard.principalUnauthorized': 'Not authorized for this command.',
   'guard.pluginDisabled': 'Plugin {pluginId} is disabled in this scope.',
   'guard.privateManagedTargetUnavailable': 'No managed group with this plugin enabled is available for this private command.',

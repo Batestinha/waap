@@ -110,6 +110,7 @@ export interface CommandMetadata {
   requiredAccessPlane?: AccessPlane | undefined;
   requiredPrincipal?: CommandPrincipal | readonly CommandPrincipal[] | undefined;
   requiresManagedGroup?: boolean | undefined;
+  requiresCurrentManagedGroupMembership?: boolean | undefined;
   privateManagedTarget?: PrivateManagedTargetSpec | undefined;
   requiredBotCapabilities?: string[] | undefined;
   targets?: readonly CommandTargetSpec[] | undefined;

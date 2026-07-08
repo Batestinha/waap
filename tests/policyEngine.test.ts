@@ -41,6 +41,20 @@ describe('policy engine', () => {
     expect(decision.reasons.join(' ')).toContain('disabled');
   });
 
+  it('denies when current managed group membership is required but absent', () => {
+    const decision = evaluatePolicySnapshot({
+      actorWid: 'user@c.us',
+      action: 'events.create.climbing',
+      currentManagedGroupMembershipRequired: true,
+      currentManagedGroupMembershipOk: false,
+      actorRoles: ['scope_admin'],
+      actorPermissionEffects: [],
+      rolePermissionEffects: ['ALLOW']
+    });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reasons).toContain('Current managed group membership is required for this action.');
+  });
+
   it('honors explicit deny overrides', () => {
     const decision = evaluatePolicySnapshot({
       actorWid: 'user@c.us',

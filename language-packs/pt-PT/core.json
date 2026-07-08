@@ -22,6 +22,7 @@
   "guard.groupOnly": "Usa este comando num grupo gerido.",
   "guard.managedGroupOnly": "Este comando só funciona num grupo gerido.",
   "guard.commandPlaneUnauthorized": "Não autorizado para este plano de comandos.",
+  "guard.currentManagedGroupMembershipRequired": "É necessário estar atualmente no grupo gerido para esta ação.",
   "guard.principalUnauthorized": "Não autorizado para este comando.",
   "guard.pluginDisabled": "O plugin {pluginId} está desativado neste âmbito.",
   "guard.privateManagedTargetUnavailable": "Não há nenhum grupo gerido com este plugin ativado disponível para este comando privado.",

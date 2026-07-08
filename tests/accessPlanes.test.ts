@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { KnownAccessSourceKind } from '@prisma/client';
+import { EnrollmentStatus, KnownAccessPlane, KnownAccessSourceKind, ManagementMode } from '@prisma/client';
 import { IdentityAccessService } from '../src/platform/governance/authz/accessPlanes';
 
 describe('IdentityAccessService', () => {
@@ -109,6 +109,43 @@ describe('IdentityAccessService', () => {
     }));
   });
 
+  it('requires active managed-group source records for current managed membership', async () => {
+    const db = currentMembershipDb([
+      {
+        id: 'access-role',
+        identityId: 'identity-1',
+        plane: KnownAccessPlane.GROUP_MEMBER,
+        sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT,
+        scopeId: 'scope-1',
+        groupId: 'group-1',
+        active: true
+      }
+    ]);
+    const service = new IdentityAccessService(db as never, 'bot-1', 'runtime-1');
+
+    await expect(service.hasCurrentManagedGroupMembership({
+      wid: 'user@c.us',
+      scopeId: 'scope-1',
+      groupId: 'group-1'
+    })).resolves.toBe(false);
+
+    db.records.push({
+      id: 'access-managed',
+      identityId: 'identity-1',
+      plane: KnownAccessPlane.GROUP_MEMBER,
+      sourceKind: KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      active: true
+    });
+
+    await expect(service.hasCurrentManagedGroupMembership({
+      wid: 'user@c.us',
+      scopeId: 'scope-1',
+      groupId: 'group-1'
+    })).resolves.toBe(true);
+  });
+
   it('fails access writes with a clear error when the runtime binding is not configured', async () => {
     const db = createAccessWriteDb();
     const service = new IdentityAccessService(db as never, 'bot-1', '', 'session-1');
@@ -139,6 +176,72 @@ function createAccessWriteDb() {
     identityAccessRecord: {
       findFirst: vi.fn(async () => null),
       create: vi.fn(async () => ({}))
+    }
+  };
+}
+
+function currentMembershipDb(records: Array<{
+  id: string;
+  identityId: string;
+  plane: KnownAccessPlane;
+  sourceKind: KnownAccessSourceKind;
+  scopeId: string;
+  groupId: string;
+  active: boolean;
+}>) {
+  const group = {
+    id: 'group-1',
+    runtimeBindingId: 'runtime-1',
+    chatId: 'group@g.us',
+    displayName: 'Group',
+    enrollmentStatus: EnrollmentStatus.ENROLLED,
+    managementMode: ManagementMode.MANAGE,
+    communityMetadata: null,
+    scopes: [{ scopeId: 'scope-1' }]
+  };
+  return {
+    records,
+    waIdentity: {
+      findUnique: vi.fn(async ({ where }: { where: { wid?: string; id?: string } }) =>
+        where.wid === 'user@c.us' || where.id === 'identity-1'
+          ? {
+              id: 'identity-1',
+              wid: 'user@c.us',
+              displayName: null,
+              firstSeenAt: new Date('2026-06-10T00:00:00.000Z'),
+              lastSeenAt: new Date('2026-06-10T00:00:00.000Z')
+            }
+          : null
+      )
+    },
+    waIdentityAlias: {
+      findUnique: vi.fn(async () => null)
+    },
+    identityAccessRecord: {
+      findMany: vi.fn(async ({ where, include }: {
+        where: {
+          runtimeBindingId?: string;
+          identityId?: string;
+          active?: boolean;
+          sourceKind?: { in?: KnownAccessSourceKind[] };
+          group?: { is?: { id?: string; chatId?: string; enrollmentStatus?: EnrollmentStatus; runtimeBindingId?: string } };
+        };
+        include?: { group?: unknown };
+      }) => records
+        .filter((record) => record.identityId === where.identityId)
+        .filter((record) => where.active === undefined || record.active === where.active)
+        .filter((record) => !where.sourceKind?.in || where.sourceKind.in.includes(record.sourceKind))
+        .filter(() => where.group?.is?.runtimeBindingId === undefined || where.group.is.runtimeBindingId === group.runtimeBindingId)
+        .filter(() => where.group?.is?.enrollmentStatus === undefined || where.group.is.enrollmentStatus === group.enrollmentStatus)
+        .filter((record) => where.group?.is?.id === undefined || where.group.is.id === record.groupId)
+        .filter(() => where.group?.is?.chatId === undefined || where.group.is.chatId === group.chatId)
+        .map((record) => include?.group ? { ...record, group: { id: group.id, chatId: group.chatId } } : record))
+    },
+    groupRegistry: {
+      findUnique: vi.fn(async () => group)
+    },
+    scopeGroup: {
+      findMany: vi.fn(async () => [])
     }
   };
 }

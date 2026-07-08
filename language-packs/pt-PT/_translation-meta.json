@@ -329,6 +329,16 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
+  "core.guard.currentManagedGroupMembershipRequired": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "bbcdbcdc2f39241e802d7c636e6520baab8645886eb725810b694eed600dedf3",
+    "provider": "openai",
+    "translatedAt": "2026-07-08T00:00:00.000Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
   "core.guard.groupOnly": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",

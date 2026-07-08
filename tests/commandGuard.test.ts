@@ -461,6 +461,36 @@ describe('CommandGuard private plugin managed target authorization', () => {
       });
   });
 
+  it('denies managed plugin group commands when access is not current managed membership', async () => {
+    const db = privateManagedDb({
+      accessRecords: [
+        managedAccessRecord({
+          id: 'access-role-member',
+          groupId: 'group-child',
+          scopeId: 'scope-1',
+          plane: KnownAccessPlane.GROUP_MEMBER,
+          sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT
+        })
+      ],
+      groups: [
+        managedGroup({ id: 'group-child', chatId: 'child@g.us', displayName: 'Child', scopeId: 'scope-1' })
+      ],
+      enabledScopes: ['scope-1']
+    });
+    const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
+
+    await expect(guard.authorize(groupContext(), resolveCommandMetadata({
+      plane: 'group_operation',
+      pluginId: 'official.relay',
+      requiresManagedGroup: true,
+      requiredAccessPlane: 'group_member',
+      mutation: 'none'
+    }))).resolves.toMatchObject({
+      allowed: false,
+      reason: 'core.guard.currentManagedGroupMembershipRequired'
+    });
+  });
+
   it('excludes plugin-disabled scopes from private target inference', async () => {
     const db = privateManagedDb({
       accessRecords: [
@@ -751,7 +781,7 @@ function accessRecordMatches(
     identityId?: string;
     active?: boolean;
     sourceKind?: { in?: KnownAccessSourceKind[] };
-    group?: { is?: { enrollmentStatus?: EnrollmentStatus; runtimeBindingId?: string } };
+    group?: { is?: { id?: string; chatId?: string; enrollmentStatus?: EnrollmentStatus; runtimeBindingId?: string } };
     AND?: Array<{ OR: Array<{ scopeId?: string | null; groupId?: string | null }> }>;
   },
   groupsById: Map<string, PrivateManagedGroup>
@@ -771,6 +801,12 @@ function accessRecordMatches(
       return false;
     }
     if (where.group.is.runtimeBindingId && group.botProfileId !== where.group.is.runtimeBindingId) {
+      return false;
+    }
+    if ('id' in where.group.is && where.group.is.id && group.id !== where.group.is.id) {
+      return false;
+    }
+    if ('chatId' in where.group.is && where.group.is.chatId && group.chatId !== where.group.is.chatId) {
       return false;
     }
     if (where.group.is.enrollmentStatus && group.enrollmentStatus !== where.group.is.enrollmentStatus) {

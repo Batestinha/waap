@@ -11,6 +11,7 @@ import { IdentityRepository } from '../owners/identityRepository';
 import { IdentityResolver } from '../../identity/identityResolver';
 import type { GroupParticipant } from '../../transport/transportTypes';
 import { ensureRuntimeBinding, resolveRuntimeBindingId, resolveBotProfileId, resolveWhatsAppSessionId } from '../../tenancy/botProfileTenant';
+import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
 
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
 
@@ -32,6 +33,7 @@ const MANAGED_GROUP_SOURCE_KINDS = [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, K
 export class IdentityAccessService {
   private readonly identities: IdentityRepository;
   private readonly identityResolver: IdentityResolver;
+  private readonly scopeResolver: PluginScopeResolver;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -41,6 +43,7 @@ export class IdentityAccessService {
   ) {
     this.identities = new IdentityRepository(db);
     this.identityResolver = new IdentityResolver(db);
+    this.scopeResolver = new PluginScopeResolver(db, botProfileId, this.runtimeBindingId);
   }
 
   async isDirectlyKnown(wid: string): Promise<boolean> {
@@ -208,6 +211,62 @@ export class IdentityAccessService {
     return [...targets.values()].sort((left, right) =>
       left.displayName.localeCompare(right.displayName) || left.groupWid.localeCompare(right.groupWid)
     );
+  }
+
+  async hasCurrentManagedGroupMembership(input: {
+    wid: string;
+    scopeId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+  }): Promise<boolean> {
+    const identity = await this.identityResolver.findByWid(input.wid);
+    if (!identity) {
+      return false;
+    }
+
+    const records = await this.db.identityAccessRecord.findMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        identityId: identity.id,
+        active: true,
+        sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
+        group: {
+          is: {
+            runtimeBindingId: this.runtimeBindingId,
+            enrollmentStatus: EnrollmentStatus.ENROLLED,
+            ...(input.groupId ? { id: input.groupId } : {}),
+            ...(input.groupWid ? { chatId: input.groupWid } : {})
+          }
+        }
+      },
+      include: {
+        group: {
+          select: {
+            id: true,
+            chatId: true
+          }
+        }
+      }
+    });
+
+    if (!input.scopeId) {
+      return records.some((record) => Boolean(record.group));
+    }
+
+    for (const record of records) {
+      if (!record.group) {
+        continue;
+      }
+      if (record.scopeId === input.scopeId && (!input.groupId || record.groupId === input.groupId)) {
+        return true;
+      }
+      const scopes = await this.scopeResolver.resolveGroupScopes(record.group.chatId);
+      if (scopes.some((scope) => scope.scopeId === input.scopeId && (!input.groupId || scope.groupId === input.groupId))) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   async rememberManagedGroupParticipant(input: {
