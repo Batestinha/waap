@@ -165,7 +165,8 @@ export async function executeAssistantToolCall(input: AssistantToolExecutionInpu
         selectionRule: PollSelectionRule.SINGLE,
         minSelections: 1,
         maxSelections: 1,
-        expiresAt: new Date(Date.now() + PENDING_TOOL_TTL_SECONDS * 1000)
+        expiresAt: new Date(Date.now() + PENDING_TOOL_TTL_SECONDS * 1000),
+        ...(input.toolContext.translate ? { t: input.toolContext.translate } : {})
       });
     } catch (error) {
       if (isAssistantCancellation(error)) {

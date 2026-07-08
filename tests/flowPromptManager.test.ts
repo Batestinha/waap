@@ -152,7 +152,44 @@ describe('FlowPromptManager', () => {
       chatId: '351920121402@c.us',
       kind: 'text',
       payload: {
-        text: "Diogo Batista (351920121402@c.us) chose 'Option 2, Option 7, Option 12'.",
+        text: 'Diogo Batista (351920121402@c.us) locked choice: Option 2, Option 7, Option 12.',
+        options: { quotedMessageId: 'mock-poll-1' }
+      }
+    });
+  });
+
+  it('localizes locked choice announcements through the prompt translator', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE,
+      t: (key, params) => key === 'core.flow.choiceLocked'
+        ? `${params?.voter} bloqueou a escolha: ${params?.choices}.`
+        : key
+    }, transport);
+
+    const result = await fixture.manager.observeQuotedReply({
+      quotedMessageId: 'mock-poll-1',
+      voterWid: 'owner@c.us',
+      body: '2',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true
+    });
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      chatId: 'owner@c.us',
+      kind: 'text',
+      payload: {
+        text: 'owner@c.us bloqueou a escolha: Option 2.',
         options: { quotedMessageId: 'mock-poll-1' }
       }
     });
@@ -249,6 +286,13 @@ describe('FlowPromptManager', () => {
       locked: true,
       lock: {
         selectedOptions: [{ id: 'short', label: 'Short option', number: 2 }]
+      }
+    });
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      chatId: 'owner@c.us',
+      kind: 'text',
+      payload: {
+        options: { quotedMessageId: 'mock-text-1' }
       }
     });
   });

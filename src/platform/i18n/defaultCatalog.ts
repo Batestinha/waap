@@ -25,6 +25,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'flow.choice.outOfRange': 'Out-of-range choice(s): {choices}.',
   'flow.choice.minSelections': 'Select at least {count} option(s).',
   'flow.choice.maxSelections': 'Select at most {count} option(s).',
+  'flow.choiceLocked': '{voter} locked choice: {choices}.',
 
   'guard.privateOnly': 'Use this command in private chat.',
   'guard.groupOnly': 'Use this command in a managed group.',

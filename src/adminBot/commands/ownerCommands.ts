@@ -85,7 +85,8 @@ export function registerOwnerCommands(
       selectionRule: PollSelectionRule.SINGLE,
       minSelections: 1,
       maxSelections: 1,
-      expiresAt: session.expiresAt
+      expiresAt: session.expiresAt,
+      t
     }, transport);
     return { handled: true, text: t('core.owner.requestSent') };
   });
@@ -117,7 +118,8 @@ export function registerOwnerCommands(
       voterWids: actorIdentityWids(actor ?? message.senderWid),
       optionIds: ['approve'],
       transport,
-      source: 'command'
+      source: 'command',
+      t
     });
     if (!result.handled) {
       return { handled: true, text: t('core.owner.noActiveSession') };
@@ -156,7 +158,8 @@ export function registerOwnerCommands(
       voterWids: actorIdentityWids(actor ?? message.senderWid),
       optionIds: ['refuse'],
       transport,
-      source: 'command'
+      source: 'command',
+      t
     });
     if (!result.handled) {
       return { handled: true, text: t('core.owner.noActiveSession') };
@@ -195,7 +198,8 @@ export function registerOwnerCommands(
       voterWids: actorIdentityWids(actor ?? message.senderWid),
       optionIds: ['block'],
       transport,
-      source: 'command'
+      source: 'command',
+      t
     });
     if (!result.handled) {
       return { handled: true, text: t('core.owner.noActiveSession') };

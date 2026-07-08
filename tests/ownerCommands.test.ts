@@ -81,7 +81,8 @@ describe('owner manager commands', () => {
       voterWids: ['owner@c.us'],
       optionIds: ['approve'],
       transport,
-      source: 'command'
+      source: 'command',
+      t: expect.any(Function)
     });
     expect(lockSink).toHaveBeenCalledWith(lock, transport);
   });

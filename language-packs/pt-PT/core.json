@@ -20,6 +20,7 @@
   "flow.choice.outOfRange": "Opção(ões) fora do intervalo: {choices}.",
   "flow.choice.minSelections": "Seleciona pelo menos {count} opção(ões).",
   "flow.choice.maxSelections": "Seleciona no máximo {count} opção(ões).",
+  "flow.choiceLocked": "{voter} bloqueou a escolha: {choices}.",
   "guard.privateOnly": "Usa este comando numa conversa privada.",
   "guard.groupOnly": "Usa este comando num grupo gerido.",
   "guard.managedGroupOnly": "Este comando só funciona num grupo gerido.",

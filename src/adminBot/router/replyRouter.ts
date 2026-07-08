@@ -25,6 +25,7 @@ export interface ActiveFlowLookup {
     body: string;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
   }): Promise<{ handled: false } | { handled: true; locked: false } | { handled: true; locked: true; lock: FlowPromptLock }>;
   observePlainReply(input: {
     chatId: string;
@@ -32,6 +33,7 @@ export interface ActiveFlowLookup {
     body: string;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
   }): Promise<{ handled: false } | { handled: true; locked: false } | { handled: true; locked: true; lock: FlowPromptLock }>;
   dispatchPromptLock(lock: FlowPromptLock, transport: TransportAdapter): Promise<boolean>;
 }
@@ -65,14 +67,21 @@ export async function routeReplyOrCommand(input: {
 }): Promise<void> {
   const actor = input.actor ?? await resolveMessageActor(input.message, input.transport);
   const message = messageWithActor(input.message, actor);
+  let flowReplyTranslator: Promise<TranslateFn | undefined> | undefined;
+  const resolveFlowReplyTranslator = () => {
+    flowReplyTranslator ??= input.flowTranslator?.({ message, actor }) ?? Promise.resolve(undefined);
+    return flowReplyTranslator;
+  };
 
   if (message.quotedMsgId) {
+    const t = await resolveFlowReplyTranslator();
     const prompt = await input.flowLookup?.observeQuotedReply({
       quotedMessageId: message.quotedMsgId,
       voterWid: message.senderWid,
       body: message.body,
       fromMe: message.fromMe,
-      transport: input.transport
+      transport: input.transport,
+      ...(t ? { t } : {})
     });
     if (prompt?.handled) {
       if (prompt.locked) {
@@ -86,19 +95,21 @@ export async function routeReplyOrCommand(input: {
   const parsed = parseIncomingMessage(message, { hasActiveFlow });
 
   if (parsed.type === 'flow_input') {
-    const t = await input.flowTranslator?.({ message, actor });
+    const t = await resolveFlowReplyTranslator();
     await input.flowLookup?.handleFlowInput(message, parsed.input, { actor, ...(t ? { t } : {}) });
     return;
   }
 
   if (parsed.type === 'text') {
     if (message.context === 'private') {
+      const t = await resolveFlowReplyTranslator();
       const prompt = await input.flowLookup?.observePlainReply({
         chatId: message.chatId,
         voterWid: message.senderWid,
         body: parsed.text,
         fromMe: message.fromMe,
-        transport: input.transport
+        transport: input.transport,
+        ...(t ? { t } : {})
       });
       if (prompt?.handled) {
         if (prompt.locked) {

@@ -57,7 +57,7 @@ export class FlowEngine {
     runtimeBindingId?: string | undefined,
     private readonly fallbackT: TranslateFn = defaultCoreT
   ) {
-    this.prompts = new FlowPromptManager(db, audit, queue);
+    this.prompts = new FlowPromptManager(db, audit, queue, fallbackT);
     this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId);
   }
 
@@ -89,6 +89,7 @@ export class FlowEngine {
     optionIds: string[];
     transport?: TransportAdapter | undefined;
     source?: string | undefined;
+    t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
     return this.prompts.lockBySubject(input);
   }
@@ -114,6 +115,7 @@ export class FlowEngine {
     body: string;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
     return this.prompts.observeQuotedReply(input);
   }
@@ -124,6 +126,7 @@ export class FlowEngine {
     body: string;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
     return this.prompts.observePlainReply(input);
   }
@@ -452,7 +455,8 @@ export class FlowEngine {
         minSelections: step.minSelections,
         maxSelections: step.maxSelections,
         presentation: step.presentation,
-        expiresAt: session.expiresAt
+        expiresAt: session.expiresAt,
+        t: definition.t
       }, this.transport);
       return;
     }

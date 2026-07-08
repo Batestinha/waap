@@ -11,8 +11,10 @@ import type { AuditLogger } from '../../platform/audit/auditLog';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import type { PollVoteUpdate, TransportAdapter } from '../../platform/transport/transportTypes';
 import { enqueueJob, type BotJobQueue } from '../../platform/jobs/queue';
-import { UserLabelService, userRef } from '../../platform/identity/userLabel';
+import { UserLabelService } from '../../platform/identity/userLabel';
 import { resolveActorAliases } from '../../platform/identity/messageActor';
+import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
+import type { TranslateFn } from '../../platform/i18n/types';
 
 const DEFAULT_MAX_OPTIONS_PER_POLL = 12;
 const CONTINUATION_POLL_TITLE = '⬇️';
@@ -50,6 +52,7 @@ export interface FlowPromptPromptInput {
   maxOptionsPerPoll?: number | undefined;
   presentation?: FlowPromptPresentation | undefined;
   expiresAt?: Date | undefined;
+  t?: TranslateFn | undefined;
 }
 
 export interface FlowPromptPromptResult {
@@ -99,15 +102,18 @@ interface NormalizedFlowPromptPromptInput {
   maxOptionsPerPoll: number;
   presentation: FlowPromptPresentation;
   expiresAt?: Date | undefined;
+  t?: TranslateFn | undefined;
 }
 
 export class FlowPromptManager {
   private readonly userLabels: UserLabelService;
+  private readonly promptTranslators = new Map<string, TranslateFn>();
 
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
-    private readonly queue?: BotJobQueue | undefined
+    private readonly queue?: BotJobQueue | undefined,
+    private readonly fallbackT: TranslateFn = defaultCoreT
   ) {
     this.userLabels = new UserLabelService(db);
   }
@@ -130,6 +136,9 @@ export class FlowPromptManager {
         ...(normalized.expiresAt ? { expiresAt: normalized.expiresAt } : {})
       }
     });
+    if (normalized.t) {
+      this.promptTranslators.set(flowPrompt.id, normalized.t);
+    }
 
     const messageIds: string[] = [];
     const pollMessageIds: string[] = [];
@@ -267,6 +276,7 @@ export class FlowPromptManager {
     optionIds: string[];
     transport?: TransportAdapter | undefined;
     source?: string | undefined;
+    t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
     const flowPrompt = await this.db.flowPrompt.findFirst({
       where: {
@@ -298,7 +308,8 @@ export class FlowPromptManager {
         numbers: selectedOptions.map((option) => option.number)
       },
       source: input.source ?? 'command',
-      transport: input.transport
+      transport: input.transport,
+      t: input.t
     });
   }
 
@@ -341,6 +352,7 @@ export class FlowPromptManager {
     body: string;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
     const message = await this.db.flowPromptMessage.findUnique({
       where: { pollWaMsgId: input.quotedMessageId },
@@ -362,7 +374,8 @@ export class FlowPromptManager {
         numbers: selectedOptions.map((option) => option.number)
       },
       source: 'quoted_reply',
-      transport: input.transport
+      transport: input.transport,
+      t: input.t
     });
   }
 
@@ -372,6 +385,7 @@ export class FlowPromptManager {
     body: string;
     fromMe?: boolean | undefined;
     transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
     if (!isFlowPromptReplyBody(input.body)) {
       return { handled: false };
@@ -411,7 +425,8 @@ export class FlowPromptManager {
           numbers: selectedOptions.map((option) => option.number)
         },
         source: 'plain_reply',
-        transport: input.transport
+        transport: input.transport,
+        t: input.t
       });
     }
 
@@ -459,6 +474,7 @@ export class FlowPromptManager {
     };
     source: string;
     transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
     const voterWid = input.voterWids.find((wid) => isEligibleVoter(input.flowPrompt, wid)) ?? input.voterWids[0] ?? '';
     return this.consumeSelection({
@@ -479,6 +495,7 @@ export class FlowPromptManager {
     };
     source: string;
     transport?: TransportAdapter | undefined;
+    t?: TranslateFn | undefined;
   }): Promise<FlowPromptObservationResult> {
     if (input.flowPrompt.status !== FlowPromptStatus.OPEN) {
       return { handled: true, locked: false, reason: 'already_closed' };
@@ -521,7 +538,13 @@ export class FlowPromptManager {
       include: { messages: true }
     }) as FlowPromptWithMessages | null;
     const lock = buildLock(persisted ?? { ...input.flowPrompt, messages: input.message ? [input.message] : [] }, input.voterWid, selectedOptions);
-    await this.announceLock(persisted?.messages ?? (input.message ? [input.message] : []), lock, input.transport, input.message);
+    await this.announceLock(
+      persisted?.messages ?? (input.message ? [input.message] : []),
+      lock,
+      input.transport,
+      input.t ?? this.promptTranslators.get(lock.flowPromptId)
+    );
+    this.promptTranslators.delete(lock.flowPromptId);
     await this.audit.record({
       action: 'flow_prompt.locked',
       targetJson: {
@@ -611,13 +634,13 @@ export class FlowPromptManager {
     messages: FlowPromptMessage[],
     lock: FlowPromptLock,
     transport?: TransportAdapter | undefined,
-    lockedMessage?: FlowPromptMessage | undefined
+    t?: TranslateFn | undefined
   ): Promise<void> {
     if (!transport) {
       return;
     }
-    const text = await this.userLabels.render(renderLockNotice(lock), transport);
-    for (const message of firstMessageByChat(messages, lockedMessage)) {
+    const text = await renderLockNotice(lock, transport, this.userLabels, t ?? this.fallbackT);
+    for (const message of questionMessageByChat(messages)) {
       await transport.sendText(message.chatId, text, { quotedMessageId: message.pollWaMsgId });
     }
   }
@@ -659,6 +682,7 @@ function normalizePromptInput(input: FlowPromptPromptInput): NormalizedFlowPromp
     maxSelections,
     maxOptionsPerPoll,
     presentation: input.presentation ?? 'auto',
+    ...(input.t ? { t: input.t } : {}),
     ...(input.flowSessionId ? { flowSessionId: input.flowSessionId } : {}),
     ...(input.stepId ? { stepId: input.stepId } : {}),
     ...(input.subjectType ? { subjectType: input.subjectType } : {}),
@@ -843,9 +867,15 @@ function buildLock(
   };
 }
 
-function renderLockNotice(lock: FlowPromptLock) {
+async function renderLockNotice(
+  lock: FlowPromptLock,
+  transport: TransportAdapter,
+  userLabels: UserLabelService,
+  t: TranslateFn
+): Promise<string> {
+  const voter = await userLabels.label({ wid: lock.voterWid, transport });
   const labels = lock.selectedOptions.map((option) => option.label).join(', ');
-  return [userRef(lock.voterWid), ` chose '${labels}'.`];
+  return t('core.flow.choiceLocked', { voter, choices: labels });
 }
 
 function renderPollOption(option: FlowPromptOption): string {
@@ -872,17 +902,18 @@ function isGroupChatWid(wid: string): boolean {
   return wid.endsWith('@g.us');
 }
 
-function firstMessageByChat(messages: FlowPromptMessage[], preferred?: FlowPromptMessage | undefined): FlowPromptMessage[] {
+function questionMessageByChat(messages: FlowPromptMessage[]): FlowPromptMessage[] {
   const byChat = new Map<string, FlowPromptMessage>();
-  if (preferred) {
-    byChat.set(preferred.chatId, preferred);
-  }
-  for (const message of messages) {
+  for (const message of [...messages].sort(compareFlowPromptMessages)) {
     if (!byChat.has(message.chatId)) {
       byChat.set(message.chatId, message);
     }
   }
   return [...byChat.values()];
+}
+
+function compareFlowPromptMessages(left: FlowPromptMessage, right: FlowPromptMessage): number {
+  return left.createdAt.getTime() - right.createdAt.getTime();
 }
 
 export async function scheduleFlowPromptReconciliationJobs(
@@ -912,4 +943,10 @@ export async function scheduleFlowPromptReconciliationJobs(
 
 function unique(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function defaultCoreT(key: string, params?: Record<string, unknown>): string {
+  const coreKey = key.startsWith('core.') ? key.slice('core.'.length) : key;
+  const template = CORE_EN_MESSAGES[coreKey] ?? key;
+  return template.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (_match, name: string) => String(params?.[name] ?? ''));
 }
