@@ -627,7 +627,7 @@ function OfficialEventsProfileBuilder(props: {
                 <span>Label</span>
                 <Input value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })} />
               </label>
-              <label className="events-field">
+              <div className="events-field events-permission-field">
                 <span>Permission suffix</span>
                 <Input
                   addonBefore={EVENT_CREATE_PERMISSION_PREFIX}
@@ -644,7 +644,7 @@ function OfficialEventsProfileBuilder(props: {
                   onAuthLost={props.onAuthLost}
                   onBeforeApply={saveProfile}
                 />
-              </label>
+              </div>
               <label className="events-field">
                 <span>Date question</span>
                 <Select
@@ -800,7 +800,8 @@ function EventsProfilePermissionAssignment(props: {
   const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
   const accountOptions = accounts.map((account, index) => ({
     value: eventAccountOptionValue(account),
-    label: eventAccountSelectLabel(account),
+    label: eventAccountLabel(account),
+    reference: eventAccountAliasWids(account).join(' / '),
     searchText: eventAccountSearchText(account),
     key: eventAccountOptionValue(account) || rowKey(account, index)
   })).filter((option) => option.value);
@@ -879,12 +880,27 @@ function EventsProfilePermissionAssignment(props: {
                 mode="multiple"
                 allowClear
                 showSearch
+                className="event-permission-select full-width"
                 loading={inventoryLoading}
                 disabled={!accountOptions.length}
                 placeholder="Add users"
                 value={draftSelection}
                 options={accountOptions}
+                optionLabelProp="label"
                 optionFilterProp="searchText"
+                popupMatchSelectWidth={360}
+                maxTagCount="responsive"
+                optionRender={(option) => {
+                  const data = option.data as typeof accountOptions[number];
+                  return (
+                    <Space direction="vertical" size={0} className="event-permission-option">
+                      <Typography.Text>{data.label}</Typography.Text>
+                      {data.reference && data.reference !== data.label ? (
+                        <Typography.Text type="secondary">{data.reference}</Typography.Text>
+                      ) : null}
+                    </Space>
+                  );
+                }}
                 onChange={setDraftSelection}
               />
               <Space wrap>

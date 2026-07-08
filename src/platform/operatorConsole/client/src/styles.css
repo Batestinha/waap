@@ -544,6 +544,21 @@ select {
   gap: 10px;
 }
 
+.events-permission-field,
+.event-permission-inline,
+.event-permission-inline .ant-space-item,
+.event-permission-option {
+  min-width: 0;
+  width: 100%;
+}
+
+.event-permission-option .ant-typography {
+  display: block;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .guided-template-builder,
 .events-template-builder {
   padding: 12px;

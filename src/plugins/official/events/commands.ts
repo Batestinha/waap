@@ -41,6 +41,7 @@ interface EventDraft {
   groupWid?: string | undefined;
   chatId: string;
   actorWid: string;
+  actorAliases?: string[] | undefined;
   actorLabel: string;
   announcementGroupWid: string;
   timezone: string;
@@ -120,14 +121,23 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     initialData
   });
   registerEventFlowCompletionHandlers(context, definition.flowType, eventProfiles, ctx.t);
+  const actorAliases = eventActorWids(ctx);
+  const privateActorWid = eventPrivateChatWid(actorAliases) ?? ctx.actor?.wid ?? ctx.message.senderWid;
   const conversationChatId = ctx.message.context === 'group'
-    ? ctx.actor?.wid ?? ctx.message.senderWid
+    ? privateActorWid
     : ctx.message.chatId;
+  const flowMessage = ctx.message.context === 'group' && privateActorWid !== ctx.message.senderWid
+    ? {
+        ...ctx.message,
+        senderWid: privateActorWid,
+        authorWid: privateActorWid
+      }
+    : ctx.message;
   let flowSessionId: string;
   try {
     flowSessionId = await context.flowEngine.startFlow({
       definition,
-      message: ctx.message,
+      message: flowMessage,
       scopeId,
       conversationChatId,
       conversationContext: 'private',
@@ -149,6 +159,7 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     ...(ctx.groupWid ? { groupWid: ctx.groupWid } : {}),
     chatId: conversationChatId,
     actorWid: ctx.message.senderWid,
+    actorAliases,
     actorLabel: ctx.message.senderDisplayName ?? ctx.message.senderWid,
     announcementGroupWid,
     timezone: config.timezone,
@@ -202,19 +213,18 @@ function registerEventFlowCompletionHandlers(
         return true;
       }
       const permission = eventProfilePermission(profile);
-      const permissionDecision = await context.explainPermission?.({
-        actorWid: draft.actorWid,
+      const permissionAllowed = await eventActorPermissionAllowed(context, {
+        actorWids: draft.actorAliases ?? [draft.actorWid],
         action: permission,
         scopeId: draft.scopeId,
-        pluginId: EVENTS_PLUGIN_ID,
         ...(draft.groupId ? { groupId: draft.groupId } : {})
       });
-      if (!permissionDecision?.allowed) {
+      if (!permissionAllowed) {
         await activeTransport.sendText(draft.chatId, t('official.events.permissionDenied'));
         return true;
       }
-      const actorStillInScope = await context.actorInScope?.({
-        actorWid: draft.actorWid,
+      const actorStillInScope = await eventActorStillInScope(context, {
+        actorWids: draft.actorAliases ?? [draft.actorWid],
         scopeId: draft.scopeId,
         ...(draft.groupId ? { groupId: draft.groupId } : {}),
         ...(draft.groupWid ? { groupWid: draft.groupWid } : {})
@@ -386,6 +396,75 @@ function eventCommand(input: {
       usage: input.usage
     }
   };
+}
+
+async function eventActorPermissionAllowed(
+  context: PluginCommandContext,
+  input: {
+    actorWids: string[];
+    action: string;
+    scopeId: string;
+    groupId?: string | undefined;
+  }
+): Promise<boolean> {
+  if (!context.explainPermission) {
+    return false;
+  }
+  for (const actorWid of uniqueEventWids(input.actorWids)) {
+    const decision = await context.explainPermission({
+      actorWid,
+      action: input.action,
+      scopeId: input.scopeId,
+      pluginId: EVENTS_PLUGIN_ID,
+      ...(input.groupId ? { groupId: input.groupId } : {})
+    });
+    if (decision.allowed) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function eventActorStillInScope(
+  context: PluginCommandContext,
+  input: {
+    actorWids: string[];
+    scopeId: string;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+  }
+): Promise<boolean | undefined> {
+  if (!context.actorInScope) {
+    return undefined;
+  }
+  for (const actorWid of uniqueEventWids(input.actorWids)) {
+    if (await context.actorInScope({
+      actorWid,
+      scopeId: input.scopeId,
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {})
+    })) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function eventActorWids(ctx: CommandContext): string[] {
+  return uniqueEventWids([
+    ctx.actor?.wid,
+    ...(ctx.actor?.aliases ?? []),
+    ctx.message.senderWid,
+    ctx.message.authorWid
+  ]);
+}
+
+function eventPrivateChatWid(actorWids: string[]): string | undefined {
+  return actorWids.find((wid) => wid.endsWith('@c.us')) ?? actorWids.find((wid) => !wid.endsWith('@g.us'));
+}
+
+function uniqueEventWids(values: Array<string | undefined>): string[] {
+  return [...new Set(values.map((value) => value?.trim() ?? '').filter(Boolean))];
 }
 
 function parseEventPrefillArgs(args: string[], profiles: EventProfile[]): EventFlowPrefill {
