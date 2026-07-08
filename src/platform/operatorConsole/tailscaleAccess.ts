@@ -297,7 +297,7 @@ export class TailscaleAccessService {
         '--bg',
         `--https=${TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT}`,
         `--set-path=${calendarUrl.pathname}`,
-        `http://127.0.0.1:${this.config.port}`
+        calendarFunnelTarget(this.config.port, calendarUrl.pathname)
       ], {
         rejectOnError: false,
         timeoutMs: TAILSCALE_SERVE_TIMEOUT_MS
@@ -726,6 +726,10 @@ function calendarPublicUrl(calendarUrl: URL, publicOrigin: string): string {
   publicUrl.hostname = origin.hostname;
   publicUrl.port = origin.port;
   return publicUrl.toString();
+}
+
+function calendarFunnelTarget(port: number, calendarPath: string): string {
+  return `http://127.0.0.1:${port}${calendarPath}`;
 }
 
 function combinedOutput(result: CommandResult): string {

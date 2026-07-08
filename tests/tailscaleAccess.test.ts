@@ -156,12 +156,12 @@ describe('tailscale operator-console access', () => {
             'wa-bot-operator-console.example.ts.net:8443': {
               Handlers: funnelStatusCalls === 1
                 ? {}
-                : { [feedPath]: { Proxy: 'http://127.0.0.1:3100' } }
+                : { [feedPath]: { Proxy: `http://127.0.0.1:3100${feedPath}` } }
             }
           }
         }));
       }
-      if (key.includes(`tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=8443 --set-path=${feedPath} http://127.0.0.1:3100`)) return ok('');
+      if (key.includes(`tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=8443 --set-path=${feedPath} http://127.0.0.1:3100${feedPath}`)) return ok('');
       return ok('');
     };
 
@@ -177,7 +177,7 @@ describe('tailscale operator-console access', () => {
       publicUrl: `https://wa-bot-operator-console.example.ts.net:8443${feedPath}?token=calendar-token`,
       path: feedPath
     });
-    expect(calls).toContain(`compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=8443 --set-path=${feedPath} http://127.0.0.1:3100`);
+    expect(calls).toContain(`compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=8443 --set-path=${feedPath} http://127.0.0.1:3100${feedPath}`);
     expect(calls.some((call) => call.includes('serve --yes --bg --https=443 http://127.0.0.1:3100'))).toBe(false);
     expect(readFileSync(path.join(repoRoot, '.env'), 'utf8')).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100');
   });
