@@ -329,7 +329,7 @@ function platformSettingsModule(): OperatorConsoleModule {
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         })));
-      server.get('/api/v1/plugins/official.events/calendar/:scopeId.ics', async (request, reply) => {
+      server.get('/api/v1/plugins/official.events/calendar/:runtimeBindingId/:scopeId.ics', async (request, reply) => {
         const document = await deps.operations.eventsCalendarSubscriptionDocument(request.params, request.query);
         reply.header('Content-Disposition', `inline; filename="${document.filename}"`);
         reply.type(document.mimeType);

@@ -1333,7 +1333,7 @@ describe('operator console', () => {
 
   it('serves official events calendar subscriptions through scoped tokens', async () => {
     const repoRoot = makeTempDir();
-    const calendarPath = path.join(repoRoot, 'docker-local', 'official.events', 'exports', 'calendar', 'scope-1.ics');
+    const calendarPath = path.join(repoRoot, 'bot-profile-1', 'official.events', 'exports', 'calendar', 'scope-1.ics');
     mkdirSync(path.dirname(calendarPath), { recursive: true });
     writeFileSync(calendarPath, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'utf8');
     const manager = {
@@ -1369,18 +1369,18 @@ describe('operator console', () => {
     };
     const operations = new OperatorConsoleOperationsService(
       db as never,
-      appConfig({ BOT_PROFILE_ID: 'docker-local', PLUGIN_DATABASE_DIR: repoRoot }),
+      appConfig({ BOT_PROFILE_ID: 'operator-console', PLUGIN_DATABASE_DIR: repoRoot }),
       repoRoot,
       { publicOrigin: 'https://console.example.test' }
     );
 
     await expect(operations.eventsCalendarSubscriptionInfo({ scopeId: 'scope-1', runtimeBindingId: 'runtime-1' })).resolves.toMatchObject({
       tokenConfigured: true,
-      url: 'https://console.example.test/api/v1/plugins/official.events/calendar/scope-1.ics?token=calendar-token'
+      url: 'https://console.example.test/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token'
     });
-    await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1' }, { token: 'calendar-token' }))
+    await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
-    await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1' }, { token: 'wrong' }))
+    await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
       .rejects.toMatchObject({ statusCode: 403 });
     await expect(operations.rotateEventsCalendarSubscriptionToken({ scopeId: 'scope-1', runtimeBindingId: 'runtime-1' }))
       .resolves.toMatchObject({ tokenConfigured: true, url: expect.stringContaining('token=') });
@@ -1407,13 +1407,13 @@ describe('operator console', () => {
         scopeId: 'scope-1',
         enabled: true,
         tokenConfigured: true,
-        url: '/api/v1/plugins/official.events/calendar/scope-1.ics?token=calendar-token'
+        url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token'
       })),
       rotateEventsCalendarSubscriptionToken: vi.fn(async () => ({
         scopeId: 'scope-1',
         enabled: true,
         tokenConfigured: true,
-        url: '/api/v1/plugins/official.events/calendar/scope-1.ics?token=next-token'
+        url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=next-token'
       }))
     };
     const server = createOperatorConsoleServer({
@@ -1473,7 +1473,7 @@ describe('operator console', () => {
 
     const response = await server.inject({
       method: 'GET',
-      url: '/api/v1/plugins/official.events/calendar/scope-1.ics?token=calendar-token'
+      url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token'
     });
     await server.close();
 
@@ -1482,7 +1482,7 @@ describe('operator console', () => {
     expect(response.headers['content-type']).toContain('text/calendar');
     expect(response.body).toContain('BEGIN:VCALENDAR');
     expect(operations.eventsCalendarSubscriptionDocument).toHaveBeenCalledWith(
-      { scopeId: 'scope-1' },
+      { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' },
       { token: 'calendar-token' }
     );
   });

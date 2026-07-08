@@ -176,6 +176,7 @@ const eventCalendarParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
 const eventCalendarRuntimeParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
+const eventCalendarFeedParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
 const eventCalendarSubscriptionQuerySchema = z.object({
   token: z.preprocess(firstQueryValue, z.string().trim().min(1))
 }).strict();
@@ -2298,7 +2299,7 @@ export class OperatorConsoleOperationsService {
       scopeId,
       enabled: config.calendar.enabled,
       tokenConfigured: Boolean(token),
-      url: token ? this.eventsCalendarSubscriptionUrl(scopeId, token) : ''
+      url: token ? this.eventsCalendarSubscriptionUrl(scopeId, runtimeBindingId, token) : ''
     };
   }
 
@@ -2320,14 +2321,15 @@ export class OperatorConsoleOperationsService {
       scopeId,
       enabled: current.calendar.enabled,
       tokenConfigured: true,
-      url: this.eventsCalendarSubscriptionUrl(scopeId, token)
+      url: this.eventsCalendarSubscriptionUrl(scopeId, runtimeBindingId, token)
     };
   }
 
   async eventsCalendarSubscriptionDocument(params: unknown = {}, query: unknown = {}) {
-    const { scopeId } = eventCalendarParamsSchema.parse(params ?? {});
+    const { scopeId, runtimeBindingId } = eventCalendarFeedParamsSchema.parse(params ?? {});
     const { token } = eventCalendarSubscriptionQuerySchema.parse(query ?? {});
-    const config = await this.eventsConfigForScope(scopeId);
+    const context = await this.resolveRuntimeContext({ runtimeBindingId });
+    const config = await this.eventsConfigForScope(scopeId, context);
     if (!config.calendar.enabled) {
       throw httpError(404, 'Calendar subscription is disabled for this scope.');
     }
@@ -2335,7 +2337,7 @@ export class OperatorConsoleOperationsService {
     if (!expected || !constantTimeEqual(expected, token)) {
       throw httpError(403, 'Invalid calendar subscription token.');
     }
-    const body = await readFile(scopeCalendarPath(this.config, config, scopeId), 'utf8')
+    const body = await readFile(scopeCalendarPath(this.configForRuntime(context), config, scopeId), 'utf8')
       .catch(() => {
         throw httpError(404, 'Calendar file has not been exported for this scope yet.');
       });
@@ -2493,8 +2495,8 @@ export class OperatorConsoleOperationsService {
     return parseEventsConfig((await manager.resolveConfig(EVENTS_PLUGIN_ID, scopeId)).config);
   }
 
-  private eventsCalendarSubscriptionUrl(scopeId: string, token: string): string {
-    const url = new URL(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(scopeId)}.ics`, this.operatorConsolePublicOrigin());
+  private eventsCalendarSubscriptionUrl(scopeId: string, runtimeBindingId: string, token: string): string {
+    const url = new URL(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(runtimeBindingId)}/${encodeURIComponent(scopeId)}.ics`, this.operatorConsolePublicOrigin());
     url.searchParams.set('token', token);
     return url.toString();
   }
