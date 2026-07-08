@@ -142,7 +142,7 @@ export class CommandRouter {
     }
 
     const routeCommand = commandForRegistration(context.command, registration.subcommand);
-    const actorContext = {
+    const baseActorContext = {
       ...context,
       command: routeCommand,
       locale: resolvedLocale.locale,
@@ -153,19 +153,33 @@ export class CommandRouter {
       remainingArgs: routeCommand.args
     };
 
-    const decision = await this.guard.authorize(actorContext, registration.metadata);
+    const decision = await this.guard.authorize(baseActorContext, registration.metadata);
+    const effectiveScopeId = context.scopeId ?? decision.scopeId;
+    const scopedLocale = effectiveScopeId
+      ? await this.i18n.resolveLocale({
+          message: context.message,
+          actor,
+          scopeId: effectiveScopeId
+        })
+      : resolvedLocale;
+    const scopedT = this.i18n.translator(scopedLocale.locale, scopedLocale.languagePackScopes);
+    const actorContext = {
+      ...baseActorContext,
+      locale: scopedLocale.locale,
+      t: scopedT
+    };
     if (!decision.allowed) {
-      await this.auditCommand(registration, actorContext, decision.scopeId, decision.groupId, 'denied', decision.reason);
+      await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'denied', decision.reason);
       return {
         metadata: registration.metadata,
         handled: true,
-        ...(decision.scopeId ? { scopeId: decision.scopeId } : {}),
+        ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
         ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
         ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
         ...(decision.targets ? { targets: decision.targets } : {}),
         ...(decision.remainingArgs ? { remainingArgs: decision.remainingArgs } : {}),
-        response: decision.silent ? { kind: 'none' } : { kind: 'text', text: decision.reason ?? t('core.router.notAuthorized') }
+        response: decision.silent ? { kind: 'none' } : { kind: 'text', text: decision.reason ?? scopedT('core.router.notAuthorized') }
       };
     }
 
@@ -173,7 +187,7 @@ export class CommandRouter {
     try {
       result = await registration.handler({
         ...actorContext,
-        scopeId: context.scopeId ?? decision.scopeId,
+        ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
         ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
         ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
@@ -189,7 +203,7 @@ export class CommandRouter {
       await this.auditCommand(
         registration,
         actorContext,
-        context.scopeId ?? decision.scopeId,
+        effectiveScopeId,
         decision.groupId,
         'failed',
         error instanceof Error ? error.message : String(error)
@@ -197,20 +211,20 @@ export class CommandRouter {
       return {
         metadata: registration.metadata,
         handled: true,
-        ...(context.scopeId ?? decision.scopeId ? { scopeId: context.scopeId ?? decision.scopeId } : {}),
+        ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
         ...(decision.groupId ? { groupId: decision.groupId } : {}),
         ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
         ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),
         ...(decision.targets ? { targets: decision.targets } : {}),
         ...(decision.remainingArgs ? { remainingArgs: decision.remainingArgs } : {}),
-        response: { kind: 'text', text: t('core.router.commandFailed') }
+        response: { kind: 'text', text: scopedT('core.router.commandFailed') }
       };
     }
-    await this.auditCommand(registration, actorContext, context.scopeId ?? decision.scopeId, decision.groupId, 'allowed');
+    await this.auditCommand(registration, actorContext, effectiveScopeId, decision.groupId, 'allowed');
     return {
       ...result,
       metadata: registration.metadata,
-      ...(context.scopeId ?? decision.scopeId ? { scopeId: context.scopeId ?? decision.scopeId } : {}),
+      ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),
       ...(decision.groupId ? { groupId: decision.groupId } : {}),
       ...(decision.groupWid ? { groupWid: decision.groupWid } : {}),
       ...(decision.managementMode ? { managementMode: decision.managementMode } : {}),

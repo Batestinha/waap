@@ -1,4 +1,5 @@
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
+import type { TranslateFn } from '../../platform/i18n';
 import type { FlowPromptPresentation } from './flowPromptManager';
 
 export type FlowContextRequirement = 'private' | 'group' | 'either';
@@ -48,6 +49,7 @@ export type FlowStepInputHandlerResult =
 
 export interface FlowDefinition {
   flowType: string;
+  t: TranslateFn;
   initialStepId: string;
   context: FlowContextRequirement;
   timeoutMinutes: number;

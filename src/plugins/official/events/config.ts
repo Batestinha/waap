@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { TranslateFn } from '../../../platform/i18n';
 
 export const EVENT_DATETIME_QUESTION_TYPE = 'datetime';
 export const EVENT_CHOICE_QUESTION_TYPE = 'choice';
@@ -222,8 +223,45 @@ export function parseEventsConfig(input: unknown): EventsConfig {
   return eventsConfigSchema.parse(normalizeEventsConfigInput(input));
 }
 
+export function localizeDefaultEventProfiles(profiles: EventProfile[], t: TranslateFn): EventProfile[] {
+  return profiles.map((profile) => isDefaultClimbingEventProfile(profile)
+    ? localizedDefaultClimbingEventProfile(t)
+    : profile);
+}
+
 export function eventProfilePermission(profile: EventProfile): string {
   return `${EVENT_CREATE_PERMISSION_PREFIX}${profile.permissionSuffix?.trim() || profile.id}`;
+}
+
+function localizedDefaultClimbingEventProfile(t: TranslateFn): EventProfile {
+  return {
+    ...defaultClimbingEventProfile,
+    label: t('official.events.profile.climbing.label'),
+    questions: defaultClimbingEventProfile.questions.map((question) => ({
+      ...question,
+      prompt: t(`official.events.profile.climbing.question.${question.key}`)
+    })),
+    poll: {
+      ...defaultClimbingEventProfile.poll,
+      titleTemplate: t('official.events.profile.climbing.poll.titleTemplate'),
+      responseClasses: defaultClimbingEventProfile.poll.responseClasses.map((responseClass) => ({
+        ...responseClass,
+        label: t(`official.events.profile.climbing.responseClass.${responseClass.id}`)
+      })),
+      options: defaultClimbingEventProfile.poll.options.map((option) => ({
+        ...option,
+        label: t(`official.events.profile.climbing.poll.option.${option.id}`)
+      }))
+    },
+    group: {
+      ...defaultClimbingEventProfile.group,
+      titleTemplate: t('official.events.profile.climbing.group.titleTemplate')
+    }
+  };
+}
+
+function isDefaultClimbingEventProfile(profile: EventProfile): boolean {
+  return JSON.stringify(profile) === JSON.stringify(defaultClimbingEventProfile);
 }
 
 function normalizeEventsConfigInput(input: unknown): unknown {

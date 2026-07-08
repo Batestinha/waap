@@ -10,7 +10,7 @@ import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
-import { eventProfilePermission, parseEventsConfig } from '../../../../src/plugins/official/events/config';
+import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/events/config';
 import { createEventsHooks } from '../../../../src/plugins/official/events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/events/manifest';
 import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/events/flow';
@@ -68,6 +68,45 @@ describe('official.events', () => {
     })).toMatchObject({
       profile: 'climbing',
       'q-climbing-place': 'Sintra'
+    });
+  });
+
+  it('localizes the built-in climbing event profile before building the flow', () => {
+    const t = (key: string, params?: Record<string, unknown>) => {
+      const messages: Record<string, string> = {
+        'official.events.flow.profile': 'Que tipo de evento?',
+        'official.events.flow.datetimePrompt': '{prompt} (quando?)',
+        'official.events.flow.confirm': 'Criar?\n\n{summary}',
+        'official.events.flow.yes': 'Sim',
+        'official.events.flow.no': 'Nao',
+        'official.events.flow.complete': 'A criar.',
+        'official.events.profile.climbing.label': 'Escalada',
+        'official.events.profile.climbing.question.place': 'Onde',
+        'official.events.profile.climbing.question.startsAt': 'Quando',
+        'official.events.profile.climbing.question.style': 'Estilo de escalada',
+        'official.events.profile.climbing.poll.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy} Por: {creatorDisplayName}',
+        'official.events.profile.climbing.group.titleTemplate': '{style} em {place}: {weekday}, {dd}-{mm}-{yy}',
+        'official.events.profile.climbing.responseClass.event_group_member': 'Membro do grupo do evento',
+        'official.events.profile.climbing.poll.option.going': 'Vou',
+        'official.events.profile.climbing.poll.option.ride': 'Preciso de boleia'
+      };
+      const template = messages[key] ?? key;
+      return template.replace(/\{([A-Za-z0-9_]+)\}/g, (_match, name: string) => String(params?.[name] ?? ''));
+    };
+    const profile = localizeDefaultEventProfiles(parseEventsConfig({}).eventProfiles, t)[0]!;
+    const definition = createEventFlowDefinition({
+      t,
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'pt-PT'
+    });
+
+    expect(profile.label).toBe('Escalada');
+    expect(profile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Quando', 'Estilo de escalada']);
+    expect(profile.poll.options.map((option) => option.label)).toEqual(['Vou', 'Preciso de boleia']);
+    expect(definition.steps.profile).toMatchObject({
+      prompt: 'Que tipo de evento?',
+      options: [{ label: 'Escalada', value: 'climbing' }]
     });
   });
 

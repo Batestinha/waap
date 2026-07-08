@@ -2,8 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
 
+const t = (key: string, params?: Record<string, unknown>) => {
+  if (key === 'core.flow.cancelled') return 'Flow cancelled.';
+  if (key === 'core.flow.alreadyAtFirstStep') return 'Already at the first step.';
+  if (key === 'core.flow.textHelp') return 'Reply back, /cancel, or /stop to navigate.';
+  if (key === 'core.flow.confirmHelp') return 'Reply CONFIRM, back, /cancel, or /stop.';
+  if (key === 'core.flow.menuHelp') return 'Reply with 1, 2, 3, 1/2/3, all, none, back, /cancel, or /stop.';
+  if (key === 'core.flow.unknownNextStep') return `Unknown next step ${params?.stepId}.`;
+  if (key === 'core.flow.choice.invalidTokens') return `Invalid choice token(s): ${params?.tokens}.`;
+  if (key === 'core.flow.choice.outOfRange') return `Out-of-range choice(s): ${params?.choices}.`;
+  if (key === 'core.flow.choice.minSelections') return `Select at least ${params?.count} option(s).`;
+  if (key === 'core.flow.choice.maxSelections') return `Select at most ${params?.count} option(s).`;
+  if (key === 'core.flow.choice.noneProvided') return 'No choice provided.';
+  return key;
+};
+
 const definition: FlowDefinition = {
   flowType: 'test.flow',
+  t,
   initialStepId: 'menu',
   context: 'either',
   timeoutMinutes: 10,
@@ -43,9 +59,11 @@ describe('flow step resolution', () => {
     expect(result.status).toBe('complete');
   });
 
-  it('supports back and cancel', () => {
+  it('supports back and slash cancel controls', () => {
     expect(resolveFlowStepInput(definition, { currentStepId: 'confirm', history: ['menu'], data: {} }, 'back').status).toBe('continue');
-    expect(resolveFlowStepInput(definition, state, 'cancel').status).toBe('cancelled');
+    expect(resolveFlowStepInput(definition, state, '/cancel').status).toBe('cancelled');
+    expect(resolveFlowStepInput(definition, state, '/stop').status).toBe('cancelled');
+    expect(resolveFlowStepInput(definition, state, 'cancel').status).toBe('error');
   });
 
   it('branches choice steps by selected value', () => {

@@ -85,6 +85,35 @@ describe('CommandRouter', () => {
     });
   });
 
+  it('re-resolves the command translator after the guard supplies a scope', async () => {
+    const resolveLocale = vi.fn(async (input: { scopeId?: string | undefined }) => ({
+      locale: input.scopeId === 'scope-1' ? 'pt' : 'en',
+      source: input.scopeId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
+      ...(input.scopeId === 'scope-1' ? { subjectId: input.scopeId } : {}),
+      languagePackScopes: []
+    }));
+    const translator = vi.fn((locale: string) => (key: string) => `${locale}:${key}`);
+    const router = new CommandRouter({
+      authorize: async () => ({ allowed: true, scopeId: 'scope-1' })
+    } as never, undefined, false, {
+      resolveLocale,
+      translator
+    } as never);
+    router.register('scoped', 'run', async (context) => ({
+      handled: true,
+      text: `${context.locale}:${context.t('official.events.flow.profile')}`
+    }));
+
+    await expect(route(router, '/scoped run')).resolves.toMatchObject({
+      handled: true,
+      scopeId: 'scope-1',
+      response: { kind: 'text', text: 'pt:pt:official.events.flow.profile' }
+    });
+    expect(resolveLocale).toHaveBeenCalledTimes(2);
+    expect(resolveLocale.mock.calls[0]?.[0]?.scopeId).toBeUndefined();
+    expect(resolveLocale.mock.calls[1]?.[0]).toMatchObject({ scopeId: 'scope-1' });
+  });
+
   it('records audit metadata for commands that declare audit actions', async () => {
     const records: AuditRecordInput[] = [];
     const router = new CommandRouter({

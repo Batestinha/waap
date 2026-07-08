@@ -1,3 +1,5 @@
+import type { TranslateFn } from '../../platform/i18n';
+
 export type ChoiceCommand = 'all' | 'none' | 'back' | 'cancel';
 
 export type ChoiceParseResult =
@@ -7,6 +9,7 @@ export type ChoiceParseResult =
 
 export interface ChoiceParseOptions {
   optionCount: number;
+  t: TranslateFn;
   minSelections?: number | undefined;
   maxSelections?: number | undefined;
 }
@@ -14,11 +17,12 @@ export interface ChoiceParseOptions {
 export function parseNumberedChoices(input: string, options: ChoiceParseOptions): ChoiceParseResult {
   const normalized = input.trim().toLowerCase().replace(/\s+/g, ' ');
   if (!normalized) {
-    return { ok: false, kind: 'error', errors: ['No choice provided.'] };
+    return { ok: false, kind: 'error', errors: [options.t('core.flow.choice.noneProvided')] };
   }
 
-  if (isChoiceCommand(normalized)) {
-    return { ok: true, kind: 'command', command: normalized };
+  const command = choiceCommand(normalized);
+  if (command) {
+    return { ok: true, kind: 'command', command };
   }
 
   const expandedRanges = normalized.replace(/\b(\d+)\s*-\s*(\d+)\b/g, (_match, startRaw: string, endRaw: string) => {
@@ -38,22 +42,26 @@ export function parseNumberedChoices(input: string, options: ChoiceParseOptions)
   const tokens = tokenText.split(/\s+/).filter(Boolean);
   const invalid = tokens.filter((token) => !/^\d+$/.test(token));
   if (invalid.length > 0) {
-    return { ok: false, kind: 'error', errors: [`Invalid choice token(s): ${invalid.join(', ')}.`] };
+    return {
+      ok: false,
+      kind: 'error',
+      errors: [options.t('core.flow.choice.invalidTokens', { tokens: invalid.join(', ') })]
+    };
   }
 
   const selections = [...new Set(tokens.map(Number))];
   const errors: string[] = [];
   const outOfRange = selections.filter((selection) => selection < 1 || selection > options.optionCount);
   if (outOfRange.length > 0) {
-    errors.push(`Out-of-range choice(s): ${outOfRange.join(', ')}.`);
+    errors.push(options.t('core.flow.choice.outOfRange', { choices: outOfRange.join(', ') }));
   }
 
   const minSelections = options.minSelections ?? 1;
   if (selections.length < minSelections) {
-    errors.push(`Select at least ${minSelections} option(s).`);
+    errors.push(options.t('core.flow.choice.minSelections', { count: String(minSelections) }));
   }
   if (options.maxSelections !== undefined && selections.length > options.maxSelections) {
-    errors.push(`Select at most ${options.maxSelections} option(s).`);
+    errors.push(options.t('core.flow.choice.maxSelections', { count: String(options.maxSelections) }));
   }
 
   if (errors.length > 0) {
@@ -63,6 +71,12 @@ export function parseNumberedChoices(input: string, options: ChoiceParseOptions)
   return { ok: true, kind: 'selection', selections };
 }
 
-function isChoiceCommand(input: string): input is ChoiceCommand {
-  return input === 'all' || input === 'none' || input === 'back' || input === 'cancel';
+function choiceCommand(input: string): ChoiceCommand | undefined {
+  if (input === 'all' || input === 'none' || input === 'back') {
+    return input;
+  }
+  if (input === '/cancel' || input === '/stop') {
+    return 'cancel';
+  }
+  return undefined;
 }

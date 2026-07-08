@@ -1,22 +1,23 @@
 import type { FlowStep } from './flowTypes';
+import type { TranslateFn } from '../../platform/i18n';
 
-export function renderMenu(step: FlowStep): string {
+export function renderMenu(step: FlowStep, t: TranslateFn): string {
   const options = step.options ?? [];
   const lines = [step.prompt, ''];
   options.forEach((option, index) => {
     lines.push(`${index + 1}) ${option.label}`);
   });
   lines.push('');
-  lines.push('Reply with 1, 2, 3, 1/2/3, all, none, back, or cancel.');
+  lines.push(t('core.flow.menuHelp'));
   return lines.join('\n');
 }
 
-export function renderStepPrompt(step: FlowStep): string {
+export function renderStepPrompt(step: FlowStep, t: TranslateFn): string {
   if (step.kind === 'choice') {
-    return renderMenu(step);
+    return renderMenu(step, t);
   }
   if (step.kind === 'confirmation') {
-    return `${step.prompt}\n\nReply CONFIRM, back, or cancel.`;
+    return `${step.prompt}\n\n${t('core.flow.confirmHelp')}`;
   }
-  return `${step.prompt}\n\nReply back or cancel to navigate.`;
+  return `${step.prompt}\n\n${t('core.flow.textHelp')}`;
 }

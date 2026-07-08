@@ -246,7 +246,7 @@ export class FlowEngine {
       await this.transport.sendText(message.chatId, renderStepPrompt({
         ...step,
         prompt: step.promptForState?.(state) ?? step.prompt
-      }));
+      }, definition.t));
       return;
     }
 
@@ -406,7 +406,7 @@ export class FlowEngine {
       return;
     }
 
-    await this.transport.sendText(session.chatId, renderStepPrompt({ ...step, prompt }), {
+    await this.transport.sendText(session.chatId, renderStepPrompt({ ...step, prompt }, definition.t), {
       ...(mentionedWids.length ? { mentionedWids } : {})
     });
   }
@@ -420,25 +420,25 @@ export function resolveFlowStepInput(
 ): FlowInputResolution {
   const step = definition.steps[state.currentStepId];
   if (!step) {
-    return { status: 'error', state, reply: `Unknown flow step ${state.currentStepId}.` };
+    return { status: 'error', state, reply: definition.t('core.flow.unknownStep', { stepId: state.currentStepId }) };
   }
 
   if (step.privateOnly && message?.context === 'group') {
-    return { status: 'error', state, reply: 'This step must be completed in a private chat.' };
+    return { status: 'error', state, reply: definition.t('core.flow.privateOnly') };
   }
   if (step.groupOnly && message?.context === 'private') {
-    return { status: 'error', state, reply: 'This step must be completed in a group chat.' };
+    return { status: 'error', state, reply: definition.t('core.flow.groupOnly') };
   }
 
   const normalized = input.trim();
   const lowered = normalized.toLowerCase();
-  if (lowered === 'cancel') {
-    return { status: 'cancelled', state, reply: 'Flow cancelled.' };
+  if (isFlowCancelCommand(lowered)) {
+    return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
   }
   if (lowered === 'back') {
     const previousStepId = state.history.at(-1);
     if (!previousStepId) {
-      return { status: 'error', state, reply: 'Already at the first step.' };
+      return { status: 'error', state, reply: definition.t('core.flow.alreadyAtFirstStep') };
     }
     const nextState = {
       ...state,
@@ -452,6 +452,7 @@ export function resolveFlowStepInput(
     const options = step.options ?? [];
     const parsed = parseNumberedChoices(normalized, {
       optionCount: options.length,
+      t: definition.t,
       minSelections: step.minSelections,
       maxSelections: step.maxSelections
     });
@@ -460,10 +461,10 @@ export function resolveFlowStepInput(
     }
     if (parsed.kind === 'command') {
       if (parsed.command === 'cancel') {
-        return { status: 'cancelled', state, reply: 'Flow cancelled.' };
+        return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
       }
       if (parsed.command === 'back') {
-        return { status: 'error', state, reply: 'Already at the first step.' };
+        return { status: 'error', state, reply: definition.t('core.flow.alreadyAtFirstStep') };
       }
       const values = parsed.command === 'all' ? options.map((option) => option.value) : [];
       return recordStepAndAdvance(definition, state, step, values);
@@ -474,7 +475,7 @@ export function resolveFlowStepInput(
 
   if (step.kind === 'confirmation') {
     if (normalized !== 'CONFIRM') {
-      return { status: 'error', state, reply: 'Type CONFIRM to continue, or cancel.' };
+      return { status: 'error', state, reply: definition.t('core.flow.confirmRequired') };
     }
     return recordStepAndAdvance(definition, state, step, true);
   }
@@ -500,8 +501,8 @@ function resolveChoiceControlInput(
   input: string
 ): FlowInputResolution | undefined {
   const normalized = input.trim().toLowerCase();
-  if (normalized === 'cancel') {
-    return { status: 'cancelled', state, reply: 'Flow cancelled.' };
+  if (isFlowCancelCommand(normalized)) {
+    return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
   }
   if (normalized !== 'back') {
     return undefined;
@@ -509,7 +510,7 @@ function resolveChoiceControlInput(
 
   const previousStepId = state.history.at(-1);
   if (!previousStepId) {
-    return { status: 'error', state, reply: 'Already at the first step.' };
+    return { status: 'error', state, reply: definition.t('core.flow.alreadyAtFirstStep') };
   }
   const nextState = {
     ...state,
@@ -536,7 +537,7 @@ function recordStepAndAdvance(
   };
 
   if (!nextStepId) {
-    return { status: 'complete', state: nextState, reply: definition.completionReply ?? 'Flow complete.' };
+    return { status: 'complete', state: nextState, reply: definition.completionReply ?? definition.t('core.flow.complete') };
   }
 
   return continueToStep(definition, nextState, nextStepId);
@@ -567,14 +568,18 @@ function flowValueKey(value: unknown): string | undefined {
 function continueToStep(definition: FlowDefinition, state: FlowState, stepId: string): FlowInputResolution {
   const nextStep = definition.steps[stepId];
   if (!nextStep) {
-    return { status: 'error', state, reply: `Unknown next step ${stepId}.` };
+    return { status: 'error', state, reply: definition.t('core.flow.unknownNextStep', { stepId }) };
   }
   return {
     status: 'continue',
     state,
-    reply: renderStepPrompt(nextStep),
+    reply: renderStepPrompt(nextStep, definition.t),
     nextStep
   };
+}
+
+function isFlowCancelCommand(input: string): boolean {
+  return input === '/cancel' || input === '/stop';
 }
 
 function parseFlowState(value: unknown): FlowState {

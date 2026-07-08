@@ -125,6 +125,7 @@ export function createEventFlowDefinition(input: {
 
   return {
     flowType: `official.events.create.${randomUUID()}`,
+    t: input.t,
     initialStepId: initialProfile
       ? firstMissingQuestionStepId(initialProfile, initialData) ?? confirmStepId(initialProfile)
       : EVENT_PROFILE_STEP_ID,

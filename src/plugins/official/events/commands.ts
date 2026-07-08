@@ -2,7 +2,7 @@ import type { CommandMetadata, CommandTargetSpec } from '../../../adminBot/route
 import type { CommandContext } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import { requireOfficialCommandRuntime, requireScopeId } from '../shared';
-import { eventProfilePermission, parseEventsConfig, type EventProfile, type EventsConfig } from './config';
+import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig, type EventProfile, type EventsConfig } from './config';
 import {
   calendarDescription,
   calendarLocation,
@@ -96,6 +96,7 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
   if (config.eventProfiles.length === 0) {
     return { handled: true, text: ctx.t('official.events.notConfigured') };
   }
+  const eventProfiles = localizeDefaultEventProfiles(config.eventProfiles, ctx.t);
   const announcementGroupWid = config.announcementGroupWid ||
     await context.communityAnnouncementGroupWidForScope?.(scopeId) ||
     ctx.groupWid;
@@ -103,22 +104,22 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     return { handled: true, text: ctx.t('official.events.notConfigured') };
   }
 
-  const prefill = parseEventPrefillArgs(ctx.remainingArgs ?? ctx.command.args, config.eventProfiles);
+  const prefill = parseEventPrefillArgs(ctx.remainingArgs ?? ctx.command.args, eventProfiles);
   const startedAt = new Date();
-  const initialData = eventInitialFlowData(config.eventProfiles, prefill, {
+  const initialData = eventInitialFlowData(eventProfiles, prefill, {
     timezone: config.timezone,
     locale: ctx.locale,
     now: startedAt
   });
   const definition = createEventFlowDefinition({
     t: ctx.t,
-    profiles: config.eventProfiles,
+    profiles: eventProfiles,
     prefill,
     timezone: config.timezone,
     locale: ctx.locale,
     initialData
   });
-  registerEventFlowCompletionHandlers(context, definition.flowType, config.eventProfiles, ctx.t);
+  registerEventFlowCompletionHandlers(context, definition.flowType, eventProfiles, ctx.t);
   const conversationChatId = ctx.message.context === 'group'
     ? ctx.actor?.wid ?? ctx.message.senderWid
     : ctx.message.chatId;
@@ -141,7 +142,7 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     actorLabel: ctx.message.senderDisplayName ?? ctx.message.senderWid,
     announcementGroupWid,
     timezone: config.timezone,
-    profiles: config.eventProfiles,
+    profiles: eventProfiles,
     calendar: config.calendar,
     prefill,
     createdAt: new Date().toISOString()
