@@ -180,7 +180,8 @@ const eventCalendarParamsSchema = z.object({
 const eventCalendarRuntimeParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
 const eventCalendarFeedParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
 const eventCalendarSubscriptionQuerySchema = z.object({
-  token: z.preprocess(firstQueryValue, z.string().trim().min(1))
+  token: z.preprocess(firstQueryValue, z.string().trim().min(1)),
+  disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
 }).strict();
 const archiveHistoryOnJoinScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
@@ -2329,7 +2330,7 @@ export class OperatorConsoleOperationsService {
 
   async eventsCalendarSubscriptionDocument(params: unknown = {}, query: unknown = {}) {
     const { scopeId, runtimeBindingId } = eventCalendarFeedParamsSchema.parse(params ?? {});
-    const { token } = eventCalendarSubscriptionQuerySchema.parse(query ?? {});
+    const { token, disposition } = eventCalendarSubscriptionQuerySchema.parse(query ?? {});
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
     const config = await this.eventsConfigForScope(scopeId, context);
     if (!config.calendar.enabled) {
@@ -2343,6 +2344,7 @@ export class OperatorConsoleOperationsService {
     return {
       filename: `${safeFilename(scopeId)}.ics`,
       mimeType: 'text/calendar; charset=utf-8',
+      disposition: disposition ?? 'inline',
       body
     };
   }
@@ -2620,6 +2622,10 @@ export class OperatorConsoleOperationsService {
         operatorConsoleActionIds: operatorConsoleActions.map((action) => action.id)
       };
     });
+  }
+
+  async auditOperatorConsoleSystemAction(actionId: string, body: unknown = {}): Promise<void> {
+    await this.auditOperatorConsoleAction(actionId, body);
   }
 
   private async auditOperatorConsoleAction(actionId: string, body: unknown): Promise<void> {

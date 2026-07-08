@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Select, Space, Statistic, Tag, Typography } from 'antd';
-import { CheckCircle2, Copy, ExternalLink, History, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { CheckCircle2, Copy, Download, ExternalLink, History, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
@@ -314,18 +314,35 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
   return (
     <AsyncBoundary state={info}>
       {(data) => {
-        const url = stringValue(data.url);
+        const privateUrl = stringValue(data.url);
+        const publicUrl = stringValue(data.publicUrl);
+        const subscriptionUrl = publicUrl || privateUrl;
+        const downloadUrl = subscriptionUrl ? withQueryParams(subscriptionUrl, { disposition: 'attachment' }) : '';
+        const funnel = asRecord(data.calendarFunnel);
+        const funnelActive = funnel.funnel === true;
+        const funnelMessage = stringValue(funnel.message);
+        const funnelError = stringValue(funnel.lastError);
+        const loginUrl = stringValue(funnel.loginUrl);
         return (
           <Card title="Calendar Subscription" extra={<StatusTag value={data.enabled ? 'enabled' : 'disabled'} />}>
             <Space direction="vertical" className="full-width">
+              {!publicUrl && privateUrl ? <Alert type="warning" showIcon message="Public calendar Funnel is not active. Cloud calendars may not be able to fetch the private URL." /> : null}
               <Descriptions bordered size="small" column={1}>
                 <Descriptions.Item label="Token"><StatusTag value={data.tokenConfigured ? 'configured' : 'missing'} /></Descriptions.Item>
-                <Descriptions.Item label="URL">{url || 'No subscription URL'}</Descriptions.Item>
+                <Descriptions.Item label="Funnel"><StatusTag value={funnelActive ? 'public' : 'private'} /></Descriptions.Item>
+                <Descriptions.Item label="Subscription URL">{subscriptionUrl || 'No subscription URL'}</Descriptions.Item>
+                <Descriptions.Item label="Private URL">{privateUrl || 'No private URL'}</Descriptions.Item>
               </Descriptions>
+              {funnelMessage ? funnelError
+                ? <Typography.Text type="danger">{funnelMessage}</Typography.Text>
+                : <Typography.Text>{funnelMessage}</Typography.Text> : null}
+              {funnelError ? <Typography.Text type="danger">{funnelError}</Typography.Text> : null}
               <Space wrap>
                 <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
-                <Button disabled={!url} icon={<Copy size={15} />} onClick={() => void copyToClipboard(url, message.success, message.error)}>Copy URL</Button>
-                <Button disabled={!url} icon={<ExternalLink size={15} />} onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}>Open</Button>
+                <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
+                <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>
+                <Button disabled={!downloadUrl} href={downloadUrl} icon={<Download size={15} />}>Download .ics</Button>
+                {loginUrl ? <Button href={loginUrl} target="_blank" rel="noreferrer" icon={<ExternalLink size={15} />}>Open Tailscale login</Button> : null}
               </Space>
             </Space>
           </Card>

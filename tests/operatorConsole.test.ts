@@ -1418,6 +1418,27 @@ describe('operator console', () => {
         enabled: true,
         tokenConfigured: true,
         url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=next-token'
+      })),
+      auditOperatorConsoleSystemAction: vi.fn(async () => undefined)
+    };
+    const tailscale = {
+      ensureCalendarFunnel: vi.fn(async () => ({
+        mode: 'calendar-funnel',
+        serviceName: 'tailscale-operator-console',
+        available: true,
+        running: true,
+        loggedIn: true,
+        funnel: true,
+        configuredNow: true,
+        privateUrl: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token',
+        publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token',
+        publicOrigin: 'https://wa-bot-operator-console.example.ts.net:8443',
+        path: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics',
+        loginUrl: null,
+        tailscaleIp: '100.64.0.10',
+        dnsName: 'wa-bot-operator-console.example.ts.net',
+        message: 'Tailscale Funnel is active for this calendar feed.',
+        lastError: null
       }))
     };
     const server = createOperatorConsoleServer({
@@ -1425,7 +1446,8 @@ describe('operator console', () => {
       auth: new OperatorConsoleAuth(config),
       registry,
       profiles: { launcherState: vi.fn() } as never,
-      operations: operations as never
+      operations: operations as never,
+      tailscale: tailscale as never
     });
     const headers = await authenticatedHeaders(server);
 
@@ -1443,9 +1465,22 @@ describe('operator console', () => {
 
     expect(stateResponse.statusCode).toBe(200);
     expect(rotateResponse.statusCode).toBe(200);
+    expect(stateResponse.json()).toMatchObject({
+      publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token',
+      calendarFunnel: {
+        funnel: true,
+        path: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics'
+      }
+    });
     expect(operations.eventsCalendarSubscriptionInfo).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       runtimeBindingId: 'runtime-1'
+    });
+    expect(tailscale.ensureCalendarFunnel).toHaveBeenCalledWith('/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token');
+    expect(operations.auditOperatorConsoleSystemAction).toHaveBeenCalledWith('official.events.calendar.funnel.configured', {
+      scopeId: 'scope-1',
+      runtimeBindingId: 'runtime-1',
+      path: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics'
     });
     expect(operations.rotateEventsCalendarSubscriptionToken).toHaveBeenCalledWith({
       scopeId: 'scope-1',
@@ -1461,9 +1496,10 @@ describe('operator console', () => {
     });
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const operations = {
-      eventsCalendarSubscriptionDocument: vi.fn(async () => ({
+      eventsCalendarSubscriptionDocument: vi.fn(async (_params: unknown, query: { disposition?: string | undefined }) => ({
         filename: 'scope-1.ics',
         mimeType: 'text/calendar; charset=utf-8',
+        disposition: query.disposition === 'attachment' ? 'attachment' : 'inline',
         body: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
       }))
     };
@@ -1479,15 +1515,25 @@ describe('operator console', () => {
       method: 'GET',
       url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token'
     });
+    const downloadResponse = await server.inject({
+      method: 'GET',
+      url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token&disposition=attachment'
+    });
     await server.close();
 
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-disposition']).toBe('inline; filename="scope-1.ics"');
     expect(response.headers['content-type']).toContain('text/calendar');
     expect(response.body).toContain('BEGIN:VCALENDAR');
+    expect(downloadResponse.statusCode).toBe(200);
+    expect(downloadResponse.headers['content-disposition']).toBe('attachment; filename="scope-1.ics"');
     expect(operations.eventsCalendarSubscriptionDocument).toHaveBeenCalledWith(
       { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' },
       { token: 'calendar-token' }
+    );
+    expect(operations.eventsCalendarSubscriptionDocument).toHaveBeenCalledWith(
+      { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' },
+      { token: 'calendar-token', disposition: 'attachment' }
     );
   });
 

@@ -319,11 +319,26 @@ function platformSettingsModule(): OperatorConsoleModule {
       });
       server.get('/api/v1/chat/archive-policy', async (request) => deps.operations.chatArchivePolicy(request.query ?? {}));
       server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
-      server.get('/api/v1/plugins/official.events/calendar/:scopeId', async (request) =>
-        deps.operations.eventsCalendarSubscriptionInfo(eventCalendarScopeContextSchema.parse({
+      server.get('/api/v1/plugins/official.events/calendar/:scopeId', async (request) => {
+        const context = eventCalendarScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
-        })));
+        });
+        const info = await deps.operations.eventsCalendarSubscriptionInfo(context);
+        const funnel = await deps.tailscale.ensureCalendarFunnel(info.url);
+        if (funnel.configuredNow) {
+          await deps.operations.auditOperatorConsoleSystemAction('official.events.calendar.funnel.configured', {
+            scopeId: context.scopeId,
+            runtimeBindingId: context.runtimeBindingId,
+            path: funnel.path
+          });
+        }
+        return {
+          ...info,
+          publicUrl: funnel.publicUrl ?? '',
+          calendarFunnel: funnel
+        };
+      });
       server.post('/api/v1/plugins/official.events/calendar/:scopeId/token', async (request) =>
         deps.operations.rotateEventsCalendarSubscriptionToken(eventCalendarScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
@@ -331,7 +346,7 @@ function platformSettingsModule(): OperatorConsoleModule {
         })));
       server.get('/api/v1/plugins/official.events/calendar/:runtimeBindingId/:scopeId.ics', async (request, reply) => {
         const document = await deps.operations.eventsCalendarSubscriptionDocument(request.params, request.query);
-        reply.header('Content-Disposition', `inline; filename="${document.filename}"`);
+        reply.header('Content-Disposition', `${document.disposition}; filename="${document.filename}"`);
         reply.type(document.mimeType);
         return reply.send(document.body);
       });

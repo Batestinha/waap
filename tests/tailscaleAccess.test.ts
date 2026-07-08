@@ -112,6 +112,76 @@ describe('tailscale operator-console access', () => {
     expect(state.message).toContain('HTTPS Serve is not configured');
   });
 
+  it('configures a calendar feed path through Funnel without changing the console public origin', async () => {
+    const repoRoot = makeTempDir();
+    writeFileSync(path.join(repoRoot, '.env'), [
+      'OPERATOR_CONSOLE_HOST=0.0.0.0',
+      'OPERATOR_CONSOLE_PORT=3100',
+      'OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100',
+      'OPERATOR_CONSOLE_ADMIN_TOKEN=configured-token'
+    ].join('\n'), 'utf8');
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: {
+        OPERATOR_CONSOLE_HOST: '0.0.0.0',
+        OPERATOR_CONSOLE_ADMIN_TOKEN: 'configured-token',
+        OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
+      } as NodeJS.ProcessEnv
+    });
+    const feedPath = '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics';
+    const feedUrl = `http://localhost:3100${feedPath}?token=calendar-token`;
+    const calls: string[] = [];
+    let funnelStatusCalls = 0;
+    const runCommand: RunCommand = async (_command, args) => {
+      const key = args.join(' ');
+      calls.push(key);
+      if (key === 'compose config --services') return ok('operator-console\ntailscale-operator-console\n');
+      if (key === 'compose ps --status running tailscale-operator-console') return ok('tailscale-operator-console\n');
+      if (key === 'compose up -d tailscale-operator-console') return ok('');
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock status --json')) {
+        return ok(JSON.stringify({
+          BackendState: 'Running',
+          Self: {
+            Online: true,
+            DNSName: 'wa-bot-operator-console.example.ts.net.',
+            TailscaleIPs: ['100.64.0.10']
+          }
+        }));
+      }
+      if (key.includes('tailscale --socket=/tmp/tailscaled.sock funnel status --json')) {
+        funnelStatusCalls += 1;
+        return ok(JSON.stringify({
+          TCP: { 8443: { HTTPS: true } },
+          Web: {
+            'wa-bot-operator-console.example.ts.net:8443': {
+              Handlers: funnelStatusCalls === 1
+                ? {}
+                : { [feedPath]: { Proxy: 'http://127.0.0.1:3100' } }
+            }
+          }
+        }));
+      }
+      if (key.includes(`tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=8443 --set-path=${feedPath} http://127.0.0.1:3100`)) return ok('');
+      return ok('');
+    };
+
+    const state = await new TailscaleAccessService(config, { runCommand, env: {} as NodeJS.ProcessEnv }).ensureCalendarFunnel(feedUrl);
+
+    expect(state).toMatchObject({
+      available: true,
+      running: true,
+      loggedIn: true,
+      funnel: true,
+      configuredNow: true,
+      privateUrl: feedUrl,
+      publicUrl: `https://wa-bot-operator-console.example.ts.net:8443${feedPath}?token=calendar-token`,
+      path: feedPath
+    });
+    expect(calls).toContain(`compose exec -T tailscale-operator-console tailscale --socket=/tmp/tailscaled.sock funnel --yes --bg --https=8443 --set-path=${feedPath} http://127.0.0.1:3100`);
+    expect(calls.some((call) => call.includes('serve --yes --bg --https=443 http://127.0.0.1:3100'))).toBe(false);
+    expect(readFileSync(path.join(repoRoot, '.env'), 'utf8')).toContain('OPERATOR_CONSOLE_PUBLIC_ORIGIN=http://localhost:3100');
+  });
+
   it('passes selected env file values to Compose commands', async () => {
     const repoRoot = makeTempDir();
     writeFileSync(path.join(repoRoot, '.env'), [
