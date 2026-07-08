@@ -1,8 +1,8 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, Form, Input, InputNumber, Select, Space, Tree, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, List, Select, Space, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { Plus, Trash2 } from 'lucide-react';
+import { Eye, Plus, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -14,7 +14,7 @@ import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
 import { api, errorMessage, withQueryParams } from '../../api/client';
-import { asArray, asRecord, numberValue, rowKey, stringValue, type JsonRecord } from '../../components/value';
+import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse } from '../../types';
 
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
@@ -224,15 +224,16 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
           const pluginId = stringValue(plugin.pluginId);
           const instance = instances.find((candidate) => stringValue(candidate.pluginId) === pluginId);
           const enabled = instance?.enabled === true;
+          const quotaRows = pluginQuotaRows(props.scope, pluginId);
           return (
             <Card size="small" key={pluginId || index} title={stringValue(plugin.name ?? pluginId, 'Plugin')} extra={<StatusTag value={enabled ? 'enabled' : 'disabled'} />}>
               <Space direction="vertical" className="full-width">
                 <Space wrap>
                   <Button disabled={enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.enable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Enable plugin for scope', confirmContent: `Enable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin enabled for scope.' })}>Enable</Button>
                   <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
+                  {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
                 </Space>
                 {instance ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} runtimeBindingId={props.runtimeBindingId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
-                <ResourceList rows={pluginQuotaRows(props.scope, pluginId)} preferredColumns={['provider', 'periodKind', 'periodKey', 'identity', 'requestCount', 'count']} />
               </Space>
             </Card>
           );
@@ -240,6 +241,59 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
         {!pluginRows.length ? <Typography.Text type="secondary">No downloaded plugins are available.</Typography.Text> : null}
       </Space>
     </Card>
+  );
+}
+
+function PluginQuotaUsageDrawer(props: { pluginId: string; scopeId: string; rows: JsonRecord[] }): ReactElement {
+  const [open, setOpen] = useState(false);
+  const title = quotaUsageTitle(props.pluginId);
+  return (
+    <>
+      <Button size="small" icon={<Eye size={15} />} onClick={() => setOpen(true)}>View quota usage</Button>
+      <Drawer title={title} open={open} onClose={() => setOpen(false)} width={720} destroyOnClose>
+        <PluginQuotaUsageList scopeId={props.scopeId} rows={props.rows} />
+      </Drawer>
+    </>
+  );
+}
+
+function PluginQuotaUsageList(props: { scopeId: string; rows: JsonRecord[] }): ReactElement {
+  const rows = [...props.rows].sort(compareQuotaUsageRows);
+  return (
+    <List
+      className="quota-usage-list"
+      size="small"
+      dataSource={rows}
+      renderItem={(row, index) => {
+        const identity = asRecord(row.identity);
+        const identityLabel = quotaUsageIdentityLabel(identity);
+        const identityWid = stringValue(identity.wid);
+        return (
+          <List.Item key={quotaUsageRowKey(row, index)} className="quota-usage-row">
+            <List.Item.Meta
+              title={(
+                <Space size={6} wrap>
+                  <Typography.Text strong>{formatQuotaPeriod(row)}</Typography.Text>
+                  <Tag>{providerLabel(stringValue(row.provider))}</Tag>
+                  <Tag>{periodKindLabel(stringValue(row.periodKind))}</Tag>
+                  <Tag>{quotaScopeLabel(row, props.scopeId)}</Tag>
+                </Space>
+              )}
+              description={(
+                <Space direction="vertical" size={0} className="quota-usage-detail">
+                  <span>
+                    <Typography.Text>{identityLabel}</Typography.Text>
+                    {identityWid && identityWid !== identityLabel ? <Typography.Text type="secondary"> / {identityWid}</Typography.Text> : null}
+                  </span>
+                  <Typography.Text type="secondary">Last request {stringValue(row.updatedAt || row.createdAt, 'unknown')}</Typography.Text>
+                </Space>
+              )}
+            />
+            <Typography.Text strong className="quota-usage-count">{formatRequestCount(numberValue(row.requestCount ?? row.count))}</Typography.Text>
+          </List.Item>
+        );
+      }}
+    />
   );
 }
 
@@ -540,8 +594,77 @@ function installedPlugins(store: JsonRecord): JsonRecord[] {
   return asArray(store.plugins).map(asRecord).filter((plugin) => plugin.installed === true || installedIds.has(stringValue(plugin.pluginId)));
 }
 
-function pluginQuotaRows(scope: JsonRecord, pluginId: string): unknown[] {
-  return [...asArray(scope.pluginQuotaUsages), ...asArray(scope.quotaUsages)].filter((row) => stringValue(asRecord(row).pluginId) === pluginId || stringValue(asRecord(row).provider).includes(pluginId));
+function pluginQuotaRows(scope: JsonRecord, pluginId: string): JsonRecord[] {
+  return [...asArray(scope.pluginQuotaUsages), ...asArray(scope.quotaUsages)]
+    .map(asRecord)
+    .filter((row) => stringValue(row.pluginId) === pluginId || stringValue(row.provider).includes(pluginId));
+}
+
+function quotaUsageTitle(pluginId: string): string {
+  return pluginId === 'official.nl-assistant' ? 'Assistant quota usage' : 'Quota usage';
+}
+
+function compareQuotaUsageRows(left: JsonRecord, right: JsonRecord): number {
+  return stringValue(right.periodKey).localeCompare(stringValue(left.periodKey))
+    || stringValue(left.provider).localeCompare(stringValue(right.provider))
+    || stringValue(right.updatedAt).localeCompare(stringValue(left.updatedAt));
+}
+
+function quotaUsageRowKey(row: JsonRecord, index: number): string {
+  const identity = asRecord(row.identity);
+  return [
+    rowKey(row, index),
+    stringValue(row.provider),
+    stringValue(row.scopeKey),
+    stringValue(row.periodKind),
+    stringValue(row.periodKey),
+    stringValue(identity.wid)
+  ].filter(Boolean).join(':') || String(index);
+}
+
+function formatQuotaPeriod(row: JsonRecord): string {
+  return stringValue(row.periodKey, 'unknown period');
+}
+
+function periodKindLabel(periodKind: string): string {
+  if (periodKind === 'day') {
+    return 'Daily';
+  }
+  if (periodKind === 'month') {
+    return 'Monthly';
+  }
+  return titleCase(periodKind || 'period');
+}
+
+function providerLabel(provider: string): string {
+  const labels: Record<string, string> = {
+    anthropic: 'Anthropic',
+    deterministic: 'Deterministic',
+    google: 'Google Gemini',
+    ollama: 'Ollama',
+    openai: 'OpenAI',
+    openrouter: 'OpenRouter'
+  };
+  return labels[provider] ?? titleCase(provider || 'provider');
+}
+
+function quotaScopeLabel(row: JsonRecord, scopeId: string): string {
+  const scopeKey = stringValue(row.scopeKey);
+  if (!scopeKey || scopeKey === scopeId) {
+    return 'This scope';
+  }
+  if (scopeKey === '__global__') {
+    return 'Account-wide';
+  }
+  return `Scope ${scopeKey}`;
+}
+
+function quotaUsageIdentityLabel(identity: JsonRecord): string {
+  return displayNameForRecord(identity, 'Unknown identity');
+}
+
+function formatRequestCount(count: number): string {
+  return `${count.toLocaleString()} request${count === 1 ? '' : 's'}`;
 }
 
 function roleNames(data: JsonRecord): string[] {

@@ -396,6 +396,32 @@ select {
   white-space: normal;
 }
 
+.quota-usage-list {
+  min-width: 0;
+}
+
+.quota-usage-row {
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding-inline: 0 !important;
+}
+
+.quota-usage-row .ant-list-item-meta {
+  min-width: 0;
+}
+
+.quota-usage-detail,
+.quota-usage-count {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quota-usage-count {
+  flex: 0 0 auto;
+  text-align: right;
+}
+
 .tag-list,
 .tag-list .ant-tag {
   min-width: 0;
