@@ -812,6 +812,7 @@ async function main(): Promise<void> {
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createManagedCommunitySubgroup: pluginCommunityOperations.createManagedCommunitySubgroup,
       doasPublishPoll,
+      getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
       actorInScope,
       explainPermission: (input: {
         actorWid: string;

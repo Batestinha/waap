@@ -1,4 +1,4 @@
-import type { ScheduledEventInput, TransportFile } from '../../transport/transportTypes';
+import type { GroupHistoryMessageCount, ScheduledEventInput, TransportFile } from '../../transport/transportTypes';
 
 export type PluginAction =
   | {
@@ -53,6 +53,15 @@ export type PluginAction =
       type: 'group.addParticipant';
       groupWid: string;
       userWid: string;
+      reason: string;
+    }
+  | {
+      type: 'group.addParticipantsWithHistory';
+      groupWid: string;
+      userWids: string[];
+      selectedMessageCount: GroupHistoryMessageCount;
+      autoSendInviteV4?: boolean | undefined;
+      comment?: string | undefined;
       reason: string;
     }
   | {
@@ -111,6 +120,41 @@ export type PluginAction =
       reason: string;
     }
   | {
+      type: 'group.setAddMembersAdminsOnly';
+      groupWid: string;
+      enabled: boolean;
+      reason: string;
+    }
+  | {
+      type: 'group.setMembershipApprovalMode';
+      groupWid: string;
+      enabled: boolean;
+      reason: string;
+    }
+  | {
+      type: 'group.setDisappearingMessages';
+      groupWid: string;
+      durationSeconds: number;
+      reason: string;
+    }
+  | {
+      type: 'group.setReportToAdminMode';
+      groupWid: string;
+      enabled: boolean;
+      reason: string;
+    }
+  | {
+      type: 'group.setPicture';
+      groupWid: string;
+      file: TransportFile;
+      reason: string;
+    }
+  | {
+      type: 'group.deletePicture';
+      groupWid: string;
+      reason: string;
+    }
+  | {
       type: 'group.approveMembershipRequest';
       groupWid: string;
       userWid: string;
@@ -134,6 +178,34 @@ export type PluginAction =
       reason: string;
     }
   | {
+      type: 'group.create';
+      title: string;
+      participantWids: string[];
+      parentGroupWid?: string | undefined;
+      autoSendInviteV4?: boolean | undefined;
+      reason: string;
+    }
+  | {
+      type: 'community.create';
+      title: string;
+      description?: string | undefined;
+      reason: string;
+    }
+  | {
+      type: 'community.createChildGroup';
+      parentCommunityWid: string;
+      title: string;
+      participantWids: string[];
+      autoSendInviteV4?: boolean | undefined;
+      reason: string;
+    }
+  | {
+      type: 'community.setGroupAddEveryoneAllowed';
+      communityWid: string;
+      enabled: boolean;
+      reason: string;
+    }
+  | {
       type: 'group.decommission';
       groupWid: string;
       reason: string;
@@ -146,6 +218,11 @@ export type PluginAction =
   | {
       type: 'community.decommissionWithChildren';
       groupWid: string;
+      reason: string;
+    }
+  | {
+      type: 'chat.delete';
+      chatId: string;
       reason: string;
     }
   | {
@@ -169,6 +246,7 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'message.pin',
   'message.unpin',
   'group.addParticipant',
+  'group.addParticipantsWithHistory',
   'group.removeParticipant',
   'group.promoteParticipant',
   'group.demoteParticipant',
@@ -179,13 +257,24 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'group.revokeInvite',
   'group.setSubject',
   'group.setDescription',
+  'group.setAddMembersAdminsOnly',
+  'group.setMembershipApprovalMode',
+  'group.setDisappearingMessages',
+  'group.setReportToAdminMode',
+  'group.setPicture',
+  'group.deletePicture',
   'group.approveMembershipRequest',
   'group.rejectMembershipRequest',
   'community.unlinkGroup',
   'group.leave',
+  'group.create',
+  'community.create',
+  'community.createChildGroup',
+  'community.setGroupAddEveryoneAllowed',
   'group.decommission',
   'community.decommission',
-  'community.decommissionWithChildren'
+  'community.decommissionWithChildren',
+  'chat.delete'
 ] as const satisfies readonly PluginAction['type'][];
 
 const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
@@ -198,6 +287,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'message.pin',
   'message.unpin',
   'group.addParticipant',
+  'group.addParticipantsWithHistory',
   'group.removeParticipant',
   'group.promoteParticipant',
   'group.demoteParticipant',
@@ -208,13 +298,24 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'group.revokeInvite',
   'group.setSubject',
   'group.setDescription',
+  'group.setAddMembersAdminsOnly',
+  'group.setMembershipApprovalMode',
+  'group.setDisappearingMessages',
+  'group.setReportToAdminMode',
+  'group.setPicture',
+  'group.deletePicture',
   'group.approveMembershipRequest',
   'group.rejectMembershipRequest',
   'community.unlinkGroup',
   'group.leave',
+  'group.create',
+  'community.create',
+  'community.createChildGroup',
+  'community.setGroupAddEveryoneAllowed',
   'group.decommission',
   'community.decommission',
   'community.decommissionWithChildren',
+  'chat.delete',
   'plugin.enqueueJob',
   'audit.record'
 ]);

@@ -1,23 +1,39 @@
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
+import type { GroupHistoryMessageCount, TransportFile } from '../../../platform/transport/transportTypes';
 import type { DoasConfig } from './config';
 
 export type DoasActionName =
   | 'lock'
   | 'unlock'
   | 'delete'
+  | 'pin'
+  | 'unpin'
   | 'approve'
   | 'reject'
   | 'add'
+  | 'add-history'
   | 'remove'
   | 'promote'
   | 'demote'
   | 'subject'
   | 'description'
+  | 'picture'
+  | 'picture-clear'
   | 'info-lock'
   | 'info-unlock'
+  | 'member-add'
+  | 'join-approval'
+  | 'disappearing'
+  | 'report-to-admin'
+  | 'invite-link'
   | 'revoke-invite'
   | 'unlink-community'
   | 'leave'
+  | 'create-group'
+  | 'delete-chat'
+  | 'create-community'
+  | 'create-child-group'
+  | 'community-group-add'
   | 'decommission-group'
   | 'decommission-community'
   | 'decommission-community-children';
@@ -35,8 +51,17 @@ export interface DoasPlanInput {
   confirmed: boolean;
   fanout: boolean;
   userWid?: string | undefined;
+  userWids?: string[] | undefined;
   text?: string | undefined;
   messageId?: string | undefined;
+  booleanValue?: boolean | undefined;
+  durationSeconds?: number | undefined;
+  selectedMessageCount?: GroupHistoryMessageCount | undefined;
+  autoSendInviteV4?: boolean | undefined;
+  file?: TransportFile | undefined;
+  title?: string | undefined;
+  description?: string | undefined;
+  participantWids?: string[] | undefined;
   botWid?: string | undefined;
   parentCommunityWid?: string | undefined;
 }
@@ -49,8 +74,13 @@ export type DoasPlanRejection =
   | 'confirm-required'
   | 'group-target-required'
   | 'user-required'
+  | 'users-required'
   | 'text-required'
+  | 'value-required'
+  | 'invalid-value'
+  | 'file-required'
   | 'delete-reply-required'
+  | 'pin-reply-required'
   | 'fanout-unsupported'
   | 'bot-target-protected'
   | 'linked-parent-required';
@@ -59,9 +89,17 @@ const HIGH_RISK_ACTIONS = new Set<DoasActionName>([
   'remove',
   'promote',
   'demote',
+  'add-history',
+  'picture',
+  'picture-clear',
   'revoke-invite',
   'unlink-community',
   'leave',
+  'create-group',
+  'delete-chat',
+  'create-community',
+  'create-child-group',
+  'community-group-add',
   'decommission-group',
   'decommission-community',
   'decommission-community-children'
@@ -69,8 +107,17 @@ const HIGH_RISK_ACTIONS = new Set<DoasActionName>([
 
 const FANOUT_UNSUPPORTED_ACTIONS = new Set<DoasActionName>([
   'delete',
+  'pin',
+  'unpin',
   'approve',
   'reject',
+  'add-history',
+  'invite-link',
+  'create-group',
+  'delete-chat',
+  'create-community',
+  'create-child-group',
+  'community-group-add',
   'decommission-community',
   'decommission-community-children'
 ]);
@@ -86,7 +133,7 @@ export function isDestructiveBotTargetAction(actionName: DoasActionName): boolea
 }
 
 export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
-  if (input.targets.length === 0 && input.actionName !== 'delete') {
+  if (input.targets.length === 0 && !targetlessAction(input.actionName)) {
     return { ok: false, reason: 'group-target-required' };
   }
   if (input.fanout && FANOUT_UNSUPPORTED_ACTIONS.has(input.actionName)) {
@@ -101,6 +148,14 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
       return input.messageId
         ? { ok: true, actionName: input.actionName, targetCount: 1, actions: [{ type: 'message.delete', messageId: input.messageId, reason: input.text || 'doas delete' }] }
         : { ok: false, reason: 'delete-reply-required' };
+    case 'pin':
+      return input.messageId && input.durationSeconds
+        ? { ok: true, actionName: input.actionName, targetCount: 1, actions: [{ type: 'message.pin', messageId: input.messageId, durationSeconds: input.durationSeconds, reason: input.text || 'doas pin' }] }
+        : { ok: false, reason: input.messageId ? 'invalid-value' : 'pin-reply-required' };
+    case 'unpin':
+      return input.messageId
+        ? { ok: true, actionName: input.actionName, targetCount: 1, actions: [{ type: 'message.unpin', messageId: input.messageId, reason: input.text || 'doas unpin' }] }
+        : { ok: false, reason: 'pin-reply-required' };
     case 'approve':
     case 'reject':
     case 'add':
@@ -114,12 +169,123 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
         return { ok: false, reason: 'bot-target-protected' };
       }
       return planGroupActions(input, (target) => membershipAction(input, target, input.userWid!));
+    case 'add-history': {
+      const userWids = uniqueStrings(input.userWids ?? (input.userWid ? [input.userWid] : []));
+      if (userWids.length === 0) {
+        return { ok: false, reason: 'users-required' };
+      }
+      if (!input.selectedMessageCount) {
+        return { ok: false, reason: 'invalid-value' };
+      }
+      return planGroupActions(input, (target) => ({
+        type: 'group.addParticipantsWithHistory',
+        groupWid: target.groupWid,
+        userWids,
+        selectedMessageCount: input.selectedMessageCount!,
+        ...(input.autoSendInviteV4 !== undefined ? { autoSendInviteV4: input.autoSendInviteV4 } : {}),
+        ...(input.text ? { comment: input.text } : {}),
+        reason: input.text || 'doas add-history'
+      }));
+    }
     case 'subject':
     case 'description':
       if (!input.text) {
         return { ok: false, reason: 'text-required' };
       }
       return planGroupActions(input, (target) => profileTextAction(input, target, input.text!));
+    case 'picture':
+      if (!input.file) {
+        return { ok: false, reason: 'file-required' };
+      }
+      return planGroupActions(input, (target) => ({
+        type: 'group.setPicture',
+        groupWid: target.groupWid,
+        file: input.file!,
+        reason: input.text || 'doas picture'
+      }));
+    case 'picture-clear':
+      return planGroupActions(input, (target) => ({
+        type: 'group.deletePicture',
+        groupWid: target.groupWid,
+        reason: input.text || 'doas picture-clear'
+      }));
+    case 'member-add':
+    case 'join-approval':
+    case 'report-to-admin':
+    case 'community-group-add':
+      if (input.booleanValue === undefined) {
+        return { ok: false, reason: 'value-required' };
+      }
+      return planGroupActions(input, (target) => booleanSettingAction(input, target, input.booleanValue!));
+    case 'disappearing':
+      if (input.durationSeconds === undefined) {
+        return { ok: false, reason: 'invalid-value' };
+      }
+      return planGroupActions(input, (target) => ({
+        type: 'group.setDisappearingMessages',
+        groupWid: target.groupWid,
+        durationSeconds: input.durationSeconds!,
+        reason: input.text || 'doas disappearing'
+      }));
+    case 'create-group':
+      if (!input.title) {
+        return { ok: false, reason: 'text-required' };
+      }
+      return {
+        ok: true,
+        actionName: input.actionName,
+        targetCount: 1,
+        actions: [{
+          type: 'group.create',
+          title: input.title,
+          participantWids: uniqueStrings(input.participantWids ?? []),
+          ...(input.autoSendInviteV4 !== undefined ? { autoSendInviteV4: input.autoSendInviteV4 } : {}),
+          reason: input.text || 'doas create-group'
+        }]
+      };
+    case 'delete-chat':
+      return planGroupActions(input, (target) => ({
+        type: 'chat.delete',
+        chatId: target.groupWid,
+        reason: input.text || 'doas delete-chat'
+      }));
+    case 'create-community':
+      if (!input.title) {
+        return { ok: false, reason: 'text-required' };
+      }
+      return {
+        ok: true,
+        actionName: input.actionName,
+        targetCount: 1,
+        actions: [{
+          type: 'community.create',
+          title: input.title,
+          ...(input.description ? { description: input.description } : {}),
+          reason: input.text || 'doas create-community'
+        }]
+      };
+    case 'create-child-group': {
+      const parentCommunityWid = input.parentCommunityWid ?? input.targets[0]?.groupWid;
+      if (!parentCommunityWid) {
+        return { ok: false, reason: 'linked-parent-required' };
+      }
+      if (!input.title) {
+        return { ok: false, reason: 'text-required' };
+      }
+      return {
+        ok: true,
+        actionName: input.actionName,
+        targetCount: 1,
+        actions: [{
+          type: 'community.createChildGroup',
+          parentCommunityWid,
+          title: input.title,
+          participantWids: uniqueStrings(input.participantWids ?? []),
+          ...(input.autoSendInviteV4 !== undefined ? { autoSendInviteV4: input.autoSendInviteV4 } : {}),
+          reason: input.text || 'doas create-child-group'
+        }]
+      };
+    }
     case 'unlink-community':
       if (!input.parentCommunityWid) {
         return { ok: false, reason: 'linked-parent-required' };
@@ -131,6 +297,14 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
     default:
       return planGroupActions(input, (target) => groupAction(input, target));
   }
+}
+
+function targetlessAction(actionName: DoasActionName): boolean {
+  return actionName === 'delete' ||
+    actionName === 'pin' ||
+    actionName === 'unpin' ||
+    actionName === 'create-group' ||
+    actionName === 'create-community';
 }
 
 function isProtectedBotTarget(input: DoasPlanInput): boolean {
@@ -205,6 +379,22 @@ function communityDecommissionAction(input: DoasPlanInput, target: DoasExecution
   }
 }
 
+function booleanSettingAction(input: DoasPlanInput, target: DoasExecutionTarget, value: boolean): PluginAction {
+  const reason = input.text || `doas ${input.actionName}`;
+  switch (input.actionName) {
+    case 'member-add':
+      return { type: 'group.setAddMembersAdminsOnly', groupWid: target.groupWid, enabled: value, reason };
+    case 'join-approval':
+      return { type: 'group.setMembershipApprovalMode', groupWid: target.groupWid, enabled: value, reason };
+    case 'report-to-admin':
+      return { type: 'group.setReportToAdminMode', groupWid: target.groupWid, enabled: value, reason };
+    case 'community-group-add':
+      return { type: 'community.setGroupAddEveryoneAllowed', communityWid: target.groupWid, enabled: value, reason };
+    default:
+      throw new Error(`Unsupported doas boolean setting action: ${input.actionName}`);
+  }
+}
+
 function membershipAction(input: DoasPlanInput, target: DoasExecutionTarget, userWid: string): PluginAction {
   const reason = input.text || `doas ${input.actionName}`;
   switch (input.actionName) {
@@ -223,6 +413,10 @@ function membershipAction(input: DoasPlanInput, target: DoasExecutionTarget, use
     default:
       throw new Error(`Unsupported doas membership action: ${input.actionName}`);
   }
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 function profileTextAction(input: DoasPlanInput, target: DoasExecutionTarget, text: string): PluginAction {

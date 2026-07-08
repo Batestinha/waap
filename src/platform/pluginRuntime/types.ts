@@ -63,6 +63,7 @@ export interface PluginCommandContext {
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   doasPublishPoll?(input: DoasPollPublishInput): Promise<OutboundSendResult>;
+  getGroupInviteCode?(groupWid: string): Promise<string | null>;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createManagedCommunitySubgroup?(input: {
     scopeId: string;

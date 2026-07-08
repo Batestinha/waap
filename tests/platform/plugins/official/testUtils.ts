@@ -67,7 +67,7 @@ export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, 
   router: CommandRouter;
   dataStore: MemoryPluginDataStore;
   config: Record<string, unknown>;
-  run(body: string): Promise<Awaited<ReturnType<CommandRouter['route']>>>;
+  run(body: string, messageOverrides?: Partial<NormalizedMessage>): Promise<Awaited<ReturnType<CommandRouter['route']>>>;
 } {
   const guard = {
     authorize: vi.fn().mockResolvedValue({
@@ -99,6 +99,7 @@ export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, 
     enabledFor: async () => true,
     communityGroupWidForScope: async () => 'community@g.us',
     getCurrentBotWid: async () => 'bot@mock',
+    getGroupInviteCode: async () => 'mock-invite-code',
     setConfig: async (_scopeId, patch) => {
       config = deepMerge(config, patch);
     },
@@ -110,8 +111,8 @@ export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, 
     get config() {
       return config;
     },
-    async run(body: string) {
-      const message = normalizedMessage({ body });
+    async run(body: string, messageOverrides: Partial<NormalizedMessage> = {}) {
+      const message = normalizedMessage({ body, ...messageOverrides });
       const command = parseCommand(body, message.mentionedWids);
       if (!command) {
         throw new Error(`Not a command: ${body}`);

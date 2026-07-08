@@ -17,9 +17,16 @@ const groupActionSchema = z.enum([
   'unlock',
   'info-lock',
   'info-unlock',
+  'member-add',
+  'join-approval',
+  'disappearing',
+  'report-to-admin',
+  'picture-clear',
   'revoke-invite',
   'unlink-community',
   'leave',
+  'delete-chat',
+  'community-group-add',
   'decommission-group',
   'decommission-community',
   'decommission-community-children',
@@ -30,6 +37,12 @@ const destructiveBotTargetParticipantActions = new Set<z.infer<typeof participan
   'reject',
   'demote',
   'remove'
+]);
+const groupToolFanoutUnsupportedActions = new Set<z.infer<typeof groupActionSchema>>([
+  'delete-chat',
+  'community-group-add',
+  'decommission-community',
+  'decommission-community-children'
 ]);
 
 const exclusionsSchema = z.object({
@@ -63,6 +76,8 @@ const groupExecuteInputSchema = z.object({
   fanout: fanoutSchema,
   groupWids: z.array(widSchema).max(50).optional(),
   text: z.string().min(1).max(500).optional(),
+  enabled: z.boolean().optional(),
+  durationSeconds: z.number().int().nonnegative().max(7776000).optional(),
   reason: z.string().min(1).max(500).optional()
 }).strict();
 
@@ -266,7 +281,7 @@ function groupExecuteTool(
   return {
     descriptor: {
       name: 'official.doas.group.execute',
-      description: 'Execute group-level DoAS actions such as lock, unlock, info locks, invite revocation, subject, or description across the current group or configured community fan-out.',
+      description: 'Execute group-level DoAS actions such as locks, invite revocation, subject, description, admission settings, retention, reporting, picture clear, delete-chat, or community group-add settings across the current group or configured community fan-out.',
       pluginId: DOAS_PLUGIN_ID,
       inputSchema: groupExecuteInputJsonSchema(),
       outputSchema: executeOutputJsonSchema(),
@@ -295,6 +310,24 @@ function groupExecuteTool(
         return { content: emptyExecution(t(toolContext, 'official.doas.toolTextRequired', {
           action: input.action
         }, `Action ${input.action} requires text.`)) };
+      }
+      if (booleanGroupAction(input.action) && input.enabled === undefined) {
+        return { content: emptyExecution(t(toolContext, 'official.doas.toolTextRequired', {
+          action: input.action
+        }, `Action ${input.action} requires text.`)) };
+      }
+      if (input.action === 'disappearing' && input.durationSeconds === undefined) {
+        return { content: emptyExecution(t(toolContext, 'official.doas.toolTextRequired', {
+          action: input.action
+        }, `Action ${input.action} requires text.`)) };
+      }
+      if (input.fanout !== 'none' && groupToolFanoutUnsupportedActions.has(input.action)) {
+        return { content: emptyExecution(t(
+          toolContext,
+          'official.doas.fanoutUnsupported',
+          {},
+          'This action cannot be fanned out.'
+        )) };
       }
       const groups = await resolveGroups(pluginContext, toolContext, input.fanout, input.groupWids);
       const parentCommunityWid = await parentCommunityWidForAction(pluginContext, toolContext.scopeId, input.action);
@@ -580,6 +613,16 @@ function permissionForParticipantAction(action: z.infer<typeof participantAction
 
 function permissionForGroupAction(action: z.infer<typeof groupActionSchema>): string {
   switch (action) {
+    case 'delete-chat':
+      return DOAS_PERMISSIONS.chatDelete;
+    case 'community-group-add':
+      return DOAS_PERMISSIONS.communitySettings;
+    case 'disappearing':
+      return DOAS_PERMISSIONS.retention;
+    case 'report-to-admin':
+      return DOAS_PERMISSIONS.privacy;
+    case 'picture-clear':
+      return DOAS_PERMISSIONS.mediaProfile;
     case 'unlink-community':
     case 'leave':
     case 'decommission-group':
@@ -591,6 +634,9 @@ function permissionForGroupAction(action: z.infer<typeof groupActionSchema>): st
     case 'info-lock':
     case 'info-unlock':
       return DOAS_PERMISSIONS.profile;
+    case 'member-add':
+    case 'join-approval':
+      return DOAS_PERMISSIONS.membership;
     case 'lock':
     case 'unlock':
     case 'revoke-invite':
@@ -619,10 +665,24 @@ function groupAction(input: GroupExecuteInput, groupWid: string, parentCommunity
       return { type: 'group.lockInfo', groupWid, reason };
     case 'info-unlock':
       return { type: 'group.unlockInfo', groupWid, reason };
+    case 'member-add':
+      return { type: 'group.setAddMembersAdminsOnly', groupWid, enabled: input.enabled!, reason };
+    case 'join-approval':
+      return { type: 'group.setMembershipApprovalMode', groupWid, enabled: input.enabled!, reason };
+    case 'disappearing':
+      return { type: 'group.setDisappearingMessages', groupWid, durationSeconds: input.durationSeconds!, reason };
+    case 'report-to-admin':
+      return { type: 'group.setReportToAdminMode', groupWid, enabled: input.enabled!, reason };
+    case 'picture-clear':
+      return { type: 'group.deletePicture', groupWid, reason };
     case 'revoke-invite':
       return { type: 'group.revokeInvite', groupWid, reason };
     case 'leave':
       return { type: 'group.leave', groupWid, reason };
+    case 'delete-chat':
+      return { type: 'chat.delete', chatId: groupWid, reason };
+    case 'community-group-add':
+      return { type: 'community.setGroupAddEveryoneAllowed', communityWid: groupWid, enabled: input.enabled!, reason };
     case 'decommission-group':
       return { type: 'group.decommission', groupWid, reason };
     case 'decommission-community':
@@ -639,6 +699,13 @@ function groupAction(input: GroupExecuteInput, groupWid: string, parentCommunity
     case 'description':
       return { type: 'group.setDescription', groupWid, description: input.text!, reason };
   }
+}
+
+function booleanGroupAction(action: z.infer<typeof groupActionSchema>): boolean {
+  return action === 'member-add' ||
+    action === 'join-approval' ||
+    action === 'report-to-admin' ||
+    action === 'community-group-add';
 }
 
 function previewContent(toolContext: AssistantToolContext, selection: ParticipantSelection[], warnings: string[]): PreviewOutput {

@@ -126,6 +126,47 @@ export class PluginActionExecutor {
       return { ok: true };
     }
 
+    if (input.action.type === 'community.setGroupAddEveryoneAllowed') {
+      const capabilities = await this.deps.transport.getGroupCapabilities(input.action.communityWid);
+      if (!capabilities.botIsAdmin) {
+        return { ok: false, reason: 'Bot is not a community admin' };
+      }
+      return { ok: true };
+    }
+
+    if (input.action.type === 'group.create') {
+      if (!input.action.parentGroupWid) {
+        return { ok: true };
+      }
+      const capabilities = await this.deps.transport.getGroupCapabilities(input.action.parentGroupWid);
+      if (!capabilities.botIsAdmin) {
+        return { ok: false, reason: 'Bot is not a community admin' };
+      }
+      return capabilities.canAddMembers
+        ? { ok: true }
+        : { ok: false, reason: 'Bot capability missing: canAddMembers' };
+    }
+
+    if (input.action.type === 'community.create') {
+      return { ok: true };
+    }
+
+    if (input.action.type === 'community.createChildGroup') {
+      const capabilities = await this.deps.transport.getGroupCapabilities(input.action.parentCommunityWid);
+      if (!capabilities.botIsAdmin) {
+        return { ok: false, reason: 'Bot is not a community admin' };
+      }
+      return capabilities.canAddMembers
+        ? { ok: true }
+        : { ok: false, reason: 'Bot capability missing: canAddMembers' };
+    }
+
+    if (input.action.type === 'chat.delete') {
+      return input.action.chatId.endsWith('@g.us')
+        ? { ok: true }
+        : { ok: false, reason: 'Chat deletion through plugin actions is limited to group chats' };
+    }
+
     const groupWid = this.actionGroupWid(input.action) ?? input.groupWid;
     if (!groupWid) {
       return { ok: false, reason: `Action ${input.action.type} requires group context` };
@@ -150,6 +191,7 @@ export class PluginActionExecutor {
       case 'message.unpin':
         return capabilities.canDeleteMessages ? undefined : 'canDeleteMessages';
       case 'group.addParticipant':
+      case 'group.addParticipantsWithHistory':
         return capabilities.canAddMembers ? undefined : 'canAddMembers';
       case 'group.removeParticipant':
         return capabilities.canRemoveMembers ? undefined : 'canRemoveMembers';
@@ -163,6 +205,13 @@ export class PluginActionExecutor {
         return capabilities.canChangeInfo && capabilities.canSetSubject ? undefined : 'canSetSubject';
       case 'group.setDescription':
         return capabilities.canChangeInfo && capabilities.canSetDescription ? undefined : 'canSetDescription';
+      case 'group.setAddMembersAdminsOnly':
+        return capabilities.canAddMembers ? undefined : 'canAddMembers';
+      case 'group.setMembershipApprovalMode':
+        return capabilities.canApproveMembers ? undefined : 'canApproveMembers';
+      case 'group.setPicture':
+      case 'group.deletePicture':
+        return capabilities.canChangeInfo ? undefined : 'canChangeInfo';
       case 'group.revokeInvite':
         return capabilities.canManageInvite ? undefined : 'canManageInvite';
       case 'group.approveMembershipRequest':
@@ -251,6 +300,13 @@ export class PluginActionExecutor {
       case 'group.addParticipant':
         await this.deps.transport.addParticipant(action.groupWid, action.userWid);
         return;
+      case 'group.addParticipantsWithHistory':
+        await this.deps.transport.addParticipantsWithHistory(action.groupWid, action.userWids, {
+          selectedMessageCount: action.selectedMessageCount,
+          ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
+          ...(action.comment ? { comment: action.comment } : {})
+        });
+        return;
       case 'group.removeParticipant':
         await this.deps.transport.removeParticipant(action.groupWid, action.userWid);
         return;
@@ -281,6 +337,24 @@ export class PluginActionExecutor {
       case 'group.setDescription':
         await this.deps.transport.setGroupDescription(action.groupWid, action.description);
         return;
+      case 'group.setAddMembersAdminsOnly':
+        await this.deps.transport.setGroupAddMembersAdminsOnly(action.groupWid, action.enabled);
+        return;
+      case 'group.setMembershipApprovalMode':
+        await this.deps.transport.setGroupMembershipApprovalMode(action.groupWid, action.enabled);
+        return;
+      case 'group.setDisappearingMessages':
+        await this.deps.transport.setGroupDisappearingMessages(action.groupWid, action.durationSeconds);
+        return;
+      case 'group.setReportToAdminMode':
+        await this.deps.transport.setGroupReportToAdminMode(action.groupWid, action.enabled);
+        return;
+      case 'group.setPicture':
+        await this.deps.transport.setGroupPicture(action.groupWid, action.file);
+        return;
+      case 'group.deletePicture':
+        await this.deps.transport.deleteGroupPicture(action.groupWid);
+        return;
       case 'group.approveMembershipRequest':
         await this.deps.transport.approveMembershipRequest(action.groupWid, action.userWid);
         return;
@@ -293,12 +367,37 @@ export class PluginActionExecutor {
       case 'group.leave':
         await this.deps.transport.leaveGroup(action.groupWid);
         return;
+      case 'group.create':
+        await this.deps.transport.createGroup(action.title, action.participantWids, {
+          ...(action.parentGroupWid ? { parentGroupId: action.parentGroupWid } : {}),
+          ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
+          isRestrict: true
+        });
+        return;
+      case 'community.create':
+        await this.deps.transport.createCommunity(action.title, {
+          ...(action.description ? { description: action.description } : {})
+        });
+        return;
+      case 'community.createChildGroup':
+        await this.deps.transport.createGroup(action.title, action.participantWids, {
+          parentGroupId: action.parentCommunityWid,
+          ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
+          isRestrict: true
+        });
+        return;
+      case 'community.setGroupAddEveryoneAllowed':
+        await this.deps.transport.setCommunityGroupAddEveryoneAllowed(action.communityWid, action.enabled);
+        return;
       case 'group.decommission':
       case 'community.decommission':
         await this.executeGroupDecommission({ chatId: action.groupWid });
         return;
       case 'community.decommissionWithChildren':
         await this.executeGroupDecommission({ chatId: action.groupWid, decommissionChildren: true });
+        return;
+      case 'chat.delete':
+        await this.deps.transport.deleteChat(action.chatId);
         return;
       case 'plugin.enqueueJob':
         if (action.pluginId !== input.pluginId) {
@@ -375,8 +474,21 @@ export class PluginActionExecutor {
   }
 
   private auditAction(action: PluginAction): unknown {
-    if (action.type !== 'message.sendDocument' && action.type !== 'message.sendMedia') {
+    if (action.type !== 'message.sendDocument' && action.type !== 'message.sendMedia' && action.type !== 'group.setPicture') {
       return action;
+    }
+    if (action.type === 'group.setPicture') {
+      return {
+        type: action.type,
+        groupWid: action.groupWid,
+        reason: action.reason,
+        file: {
+          filename: action.file.filename,
+          mimeType: action.file.mimeType,
+          ...(action.file.buffer ? { sizeBytes: action.file.buffer.length } : {}),
+          hasPath: Boolean(action.file.path)
+        }
+      };
     }
     return {
       type: action.type,

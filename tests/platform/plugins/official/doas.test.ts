@@ -109,6 +109,111 @@ describe('official.doas', () => {
     expect(result.pluginActions).toBeUndefined();
   });
 
+  it('plans message pinning and history add actions', async () => {
+    const harness = commandHarness(doasPlugin, { enabled: true });
+
+    await expect(harness.run('/doas pin 24h important', { quotedMsgId: 'quoted-1' })).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'message.pin',
+        messageId: 'quoted-1',
+        durationSeconds: 86400,
+        reason: 'important'
+      }]
+    });
+    await expect(harness.run('/doas unpin', { quotedMsgId: 'quoted-1' })).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'message.unpin',
+        messageId: 'quoted-1',
+        reason: 'doas unpin'
+      }]
+    });
+    await expect(harness.run('/doas add-history --members user@c.us other@c.us --history 50 --invite --comment welcome --confirm'))
+      .resolves.toMatchObject({
+        pluginActions: [{
+          type: 'group.addParticipantsWithHistory',
+          groupWid: 'group@g.us',
+          userWids: ['user@c.us', 'other@c.us'],
+          selectedMessageCount: 50,
+          autoSendInviteV4: true,
+          comment: 'welcome'
+        }]
+      });
+  });
+
+  it('plans group setting, picture, and invite-link actions', async () => {
+    const harness = commandHarness(doasPlugin, { enabled: true });
+
+    await expect(harness.run('/doas member-add admins')).resolves.toMatchObject({
+      pluginActions: [expect.objectContaining({ type: 'group.setAddMembersAdminsOnly', enabled: true })]
+    });
+    await expect(harness.run('/doas join-approval on')).resolves.toMatchObject({
+      pluginActions: [expect.objectContaining({ type: 'group.setMembershipApprovalMode', enabled: true })]
+    });
+    await expect(harness.run('/doas disappearing 7d')).resolves.toMatchObject({
+      pluginActions: [expect.objectContaining({ type: 'group.setDisappearingMessages', durationSeconds: 604800 })]
+    });
+    await expect(harness.run('/doas report-to-admin off')).resolves.toMatchObject({
+      pluginActions: [expect.objectContaining({ type: 'group.setReportToAdminMode', enabled: false })]
+    });
+    await expect(harness.run('/doas picture /tmp/group.png --confirm')).resolves.toMatchObject({
+      pluginActions: [expect.objectContaining({
+        type: 'group.setPicture',
+        file: { filename: 'group.png', mimeType: 'image/png', path: '/tmp/group.png' }
+      })]
+    });
+    await expect(harness.run('/doas picture-clear --confirm')).resolves.toMatchObject({
+      pluginActions: [expect.objectContaining({ type: 'group.deletePicture' })]
+    });
+    await expect(harness.run('/doas invite-link')).resolves.toMatchObject({
+      text: 'Invite link: https://chat.whatsapp.com/mock-invite-code'
+    });
+  });
+
+  it('plans group and community creation and delete-chat actions', async () => {
+    const harness = commandHarness(doasPlugin, { enabled: true });
+
+    await expect(harness.run('/doas create-group Launch Crew --members user@c.us other@c.us --confirm')).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'group.create',
+        title: 'Launch Crew',
+        participantWids: ['user@c.us', 'other@c.us'],
+        reason: 'doas create-group'
+      }]
+    });
+    await expect(harness.run('/doas create-community Launch Community --description Coordination --confirm')).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'community.create',
+        title: 'Launch Community',
+        description: 'Coordination',
+        reason: 'doas create-community'
+      }]
+    });
+    await expect(harness.run('/doas create-child-group Child Crew --members child@c.us --confirm')).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'community.createChildGroup',
+        parentCommunityWid: 'group@g.us',
+        title: 'Child Crew',
+        participantWids: ['child@c.us'],
+        reason: 'doas create-child-group'
+      }]
+    });
+    await expect(harness.run('/doas community-group-add everyone --confirm')).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'community.setGroupAddEveryoneAllowed',
+        communityWid: 'group@g.us',
+        enabled: true,
+        reason: 'doas community-group-add'
+      }]
+    });
+    await expect(harness.run('/doas delete-chat --confirm')).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'chat.delete',
+        chatId: 'group@g.us',
+        reason: 'doas delete-chat'
+      }]
+    });
+  });
+
   it('rejects fan-out when disabled or when the dynamic fan-out permission is unavailable', async () => {
     const disabled = commandHarness(doasPlugin, { enabled: true });
     const missingPermission = commandHarness(doasPlugin, {

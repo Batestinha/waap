@@ -9,6 +9,15 @@ export const DOAS_PERMISSIONS = {
   moderate: 'doas.moderate',
   membership: 'doas.membership',
   profile: 'doas.profile',
+  messagePin: 'doas.message-pin',
+  retention: 'doas.retention',
+  privacy: 'doas.privacy',
+  mediaProfile: 'doas.media-profile',
+  inviteRead: 'doas.invite-read',
+  groupCreate: 'doas.group-create',
+  communityCreate: 'doas.community-create',
+  communitySettings: 'doas.community-settings',
+  chatDelete: 'doas.chat-delete',
   admin: 'doas.admin',
   communityFanout: 'doas.community-fanout',
   configure: 'doas.configure'
@@ -27,19 +36,34 @@ export const doasManifest: PluginManifest = {
     '/doas lock',
     '/doas unlock',
     '/doas delete',
+    '/doas pin',
+    '/doas unpin',
     '/doas approve',
     '/doas reject',
     '/doas add',
+    '/doas add-history',
     '/doas remove',
     '/doas promote',
     '/doas demote',
     '/doas subject',
     '/doas description',
+    '/doas picture',
+    '/doas picture-clear',
     '/doas info-lock',
     '/doas info-unlock',
+    '/doas member-add',
+    '/doas join-approval',
+    '/doas disappearing',
+    '/doas report-to-admin',
+    '/doas invite-link',
     '/doas revoke-invite',
     '/doas unlink-community',
     '/doas leave',
+    '/doas create-group',
+    '/doas delete-chat',
+    '/doas create-community',
+    '/doas create-child-group',
+    '/doas community-group-add',
     '/doas decommission-group',
     '/doas decommission-community',
     '/doas decommission-community-children'
@@ -49,6 +73,15 @@ export const doasManifest: PluginManifest = {
     DOAS_PERMISSIONS.moderate,
     DOAS_PERMISSIONS.membership,
     DOAS_PERMISSIONS.profile,
+    DOAS_PERMISSIONS.messagePin,
+    DOAS_PERMISSIONS.retention,
+    DOAS_PERMISSIONS.privacy,
+    DOAS_PERMISSIONS.mediaProfile,
+    DOAS_PERMISSIONS.inviteRead,
+    DOAS_PERMISSIONS.groupCreate,
+    DOAS_PERMISSIONS.communityCreate,
+    DOAS_PERMISSIONS.communitySettings,
+    DOAS_PERMISSIONS.chatDelete,
     DOAS_PERMISSIONS.admin,
     DOAS_PERMISSIONS.communityFanout,
     DOAS_PERMISSIONS.configure
@@ -57,7 +90,10 @@ export const doasManifest: PluginManifest = {
   configSchema: doasConfigSchema,
   dangerousActions: [
     'message.delete',
+    'message.pin',
+    'message.unpin',
     'group.addParticipant',
+    'group.addParticipantsWithHistory',
     'group.removeParticipant',
     'group.promoteParticipant',
     'group.demoteParticipant',
@@ -68,13 +104,24 @@ export const doasManifest: PluginManifest = {
     'group.revokeInvite',
     'group.setSubject',
     'group.setDescription',
+    'group.setAddMembersAdminsOnly',
+    'group.setMembershipApprovalMode',
+    'group.setDisappearingMessages',
+    'group.setReportToAdminMode',
+    'group.setPicture',
+    'group.deletePicture',
     'group.approveMembershipRequest',
     'group.rejectMembershipRequest',
     'community.unlinkGroup',
     'group.leave',
+    'group.create',
+    'community.create',
+    'community.createChildGroup',
+    'community.setGroupAddEveryoneAllowed',
     'group.decommission',
     'community.decommission',
-    'community.decommissionWithChildren'
+    'community.decommissionWithChildren',
+    'chat.delete'
   ],
   backgroundJobs: [],
   assistant: {
@@ -104,22 +151,22 @@ export const doasManifest: PluginManifest = {
       {
         intent: 'doas_moderate',
         description: 'Lock or unlock messaging, delete a replied-to message, or revoke the invite link.',
-        commands: ['/doas lock', '/doas unlock', '/doas delete', '/doas revoke-invite', '/doas unlink-community', '/doas leave', '/doas decommission-group', '/doas decommission-community', '/doas decommission-community-children']
+        commands: ['/doas lock', '/doas unlock', '/doas delete', '/doas pin', '/doas unpin', '/doas revoke-invite', '/doas unlink-community', '/doas leave', '/doas delete-chat', '/doas decommission-group', '/doas decommission-community', '/doas decommission-community-children']
       },
       {
         intent: 'doas_membership',
         description: 'Approve, reject, add, or remove members through bot-mediated admin actions.',
-        commands: ['/doas approve', '/doas reject', '/doas add', '/doas remove']
+        commands: ['/doas approve', '/doas reject', '/doas add', '/doas add-history', '/doas remove', '/doas member-add', '/doas join-approval']
       },
       {
         intent: 'doas_profile',
         description: 'Change group subject, description, or info edit lock state.',
-        commands: ['/doas subject', '/doas description', '/doas info-lock', '/doas info-unlock']
+        commands: ['/doas subject', '/doas description', '/doas picture', '/doas picture-clear', '/doas info-lock', '/doas info-unlock', '/doas disappearing', '/doas report-to-admin', '/doas invite-link']
       },
       {
         intent: 'doas_admin',
         description: 'Promote or demote group admins with explicit confirmation.',
-        commands: ['/doas promote', '/doas demote']
+        commands: ['/doas promote', '/doas demote', '/doas create-group', '/doas create-community', '/doas create-child-group', '/doas community-group-add']
       }
     ]
   }

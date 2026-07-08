@@ -321,6 +321,96 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
+  it('executes expanded group and community admin action mappings', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    const dangerousActions = [
+      'group.addParticipantsWithHistory',
+      'group.setAddMembersAdminsOnly',
+      'group.setMembershipApprovalMode',
+      'group.setDisappearingMessages',
+      'group.setReportToAdminMode',
+      'group.setPicture',
+      'group.deletePicture',
+      'group.create',
+      'community.create',
+      'community.createChildGroup',
+      'community.setGroupAddEveryoneAllowed',
+      'chat.delete'
+    ];
+
+    await executor.executeMany({
+      ...baseInput(dangerousActions),
+      managementMode: 'MANAGE',
+      actions: [
+        {
+          type: 'group.addParticipantsWithHistory',
+          groupWid: 'group@g.us',
+          userWids: ['user@c.us'],
+          selectedMessageCount: 50,
+          autoSendInviteV4: true,
+          comment: 'welcome',
+          reason: 'history'
+        },
+        { type: 'group.setAddMembersAdminsOnly', groupWid: 'group@g.us', enabled: true, reason: 'members' },
+        { type: 'group.setMembershipApprovalMode', groupWid: 'group@g.us', enabled: true, reason: 'approval' },
+        { type: 'group.setDisappearingMessages', groupWid: 'group@g.us', durationSeconds: 604800, reason: 'retention' },
+        { type: 'group.setReportToAdminMode', groupWid: 'group@g.us', enabled: false, reason: 'review' },
+        {
+          type: 'group.setPicture',
+          groupWid: 'group@g.us',
+          file: { filename: 'group.png', mimeType: 'image/png', buffer: Buffer.from('png') },
+          reason: 'picture'
+        },
+        { type: 'group.deletePicture', groupWid: 'group@g.us', reason: 'picture' },
+        { type: 'group.create', title: 'Launch Crew', participantWids: ['user@c.us'], reason: 'create' },
+        { type: 'community.create', title: 'Launch Community', description: 'Coordination', reason: 'create' },
+        {
+          type: 'community.createChildGroup',
+          parentCommunityWid: 'community@g.us',
+          title: 'Child Crew',
+          participantWids: ['child@c.us'],
+          autoSendInviteV4: true,
+          reason: 'child'
+        },
+        { type: 'community.setGroupAddEveryoneAllowed', communityWid: 'community@g.us', enabled: true, reason: 'setting' },
+        { type: 'chat.delete', chatId: 'group@g.us', reason: 'cleanup' }
+      ]
+    });
+
+    expect(transport.sentMessages).toEqual(expect.arrayContaining([
+      {
+        chatId: 'group@g.us',
+        kind: 'addParticipantsWithHistory',
+        payload: {
+          participantWids: ['user@c.us'],
+          options: { selectedMessageCount: 50, autoSendInviteV4: true, comment: 'welcome' }
+        }
+      },
+      { chatId: 'group@g.us', kind: 'setGroupAddMembersAdminsOnly', payload: { enabled: true } },
+      { chatId: 'group@g.us', kind: 'setGroupMembershipApprovalMode', payload: { enabled: true } },
+      { chatId: 'group@g.us', kind: 'setGroupDisappearingMessages', payload: { durationSeconds: 604800 } },
+      { chatId: 'group@g.us', kind: 'setGroupReportToAdminMode', payload: { enabled: false } },
+      { chatId: 'group@g.us', kind: 'setGroupPicture', payload: { filename: 'group.png', mimeType: 'image/png' } },
+      { chatId: 'group@g.us', kind: 'deleteGroupPicture', payload: {} },
+      { chatId: 'community@g.us', kind: 'setCommunityGroupAddEveryoneAllowed', payload: { enabled: true } },
+      { chatId: 'group@g.us', kind: 'deleteChat', payload: {} }
+    ]));
+    expect(transport.sentMessages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'createGroup', payload: expect.objectContaining({ title: 'Launch Crew' }) }),
+      expect.objectContaining({ kind: 'createCommunity', payload: expect.objectContaining({ title: 'Launch Community' }) }),
+      expect.objectContaining({
+        kind: 'createGroup',
+        payload: expect.objectContaining({
+          title: 'Child Crew',
+          options: expect.objectContaining({ parentGroupId: 'community@g.us', autoSendInviteV4: true })
+        })
+      })
+    ]));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
   it('executes community unlink actions against the parent community capability', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
