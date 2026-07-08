@@ -11,7 +11,6 @@ export const eventsMessages: MessageCatalog = {
   'official.events.cancelled': 'Event setup cancelled.',
   'official.events.invalid': 'Event setup is no longer valid. Start again.',
   'official.events.permissionDenied': 'You do not have permission to create this event type.',
-  'official.events.scopeUnavailable': 'You are no longer present in the target managed scope for this event.',
   'official.events.pollPublished': 'Event poll published.',
   'official.events.publishFailed': 'Could not publish the event poll: {reason}',
   'official.events.status': 'events enabled={enabled} profiles={profiles} timezone={timezone}',

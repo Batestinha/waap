@@ -217,20 +217,11 @@ function registerEventFlowCompletionHandlers(
         actorWids: draft.actorAliases ?? [draft.actorWid],
         action: permission,
         scopeId: draft.scopeId,
-        ...(draft.groupId ? { groupId: draft.groupId } : {})
-      });
-      if (!permissionAllowed) {
-        await activeTransport.sendText(draft.chatId, t('official.events.permissionDenied'));
-        return true;
-      }
-      const actorStillInScope = await eventActorStillInScope(context, {
-        actorWids: draft.actorAliases ?? [draft.actorWid],
-        scopeId: draft.scopeId,
         ...(draft.groupId ? { groupId: draft.groupId } : {}),
         ...(draft.groupWid ? { groupWid: draft.groupWid } : {})
       });
-      if (actorStillInScope === false) {
-        await activeTransport.sendText(draft.chatId, t('official.events.scopeUnavailable'));
+      if (!permissionAllowed) {
+        await activeTransport.sendText(draft.chatId, t('official.events.permissionDenied'));
         return true;
       }
       try {
@@ -405,6 +396,7 @@ async function eventActorPermissionAllowed(
     action: string;
     scopeId: string;
     groupId?: string | undefined;
+    groupWid?: string | undefined;
   }
 ): Promise<boolean> {
   if (!context.explainPermission) {
@@ -416,34 +408,11 @@ async function eventActorPermissionAllowed(
       action: input.action,
       scopeId: input.scopeId,
       pluginId: EVENTS_PLUGIN_ID,
-      ...(input.groupId ? { groupId: input.groupId } : {})
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+      requiresCurrentManagedGroupMembership: true
     });
     if (decision.allowed) {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function eventActorStillInScope(
-  context: PluginCommandContext,
-  input: {
-    actorWids: string[];
-    scopeId: string;
-    groupId?: string | undefined;
-    groupWid?: string | undefined;
-  }
-): Promise<boolean | undefined> {
-  if (!context.actorInScope) {
-    return undefined;
-  }
-  for (const actorWid of uniqueEventWids(input.actorWids)) {
-    if (await context.actorInScope({
-      actorWid,
-      scopeId: input.scopeId,
-      ...(input.groupId ? { groupId: input.groupId } : {}),
-      ...(input.groupWid ? { groupWid: input.groupWid } : {})
-    })) {
       return true;
     }
   }

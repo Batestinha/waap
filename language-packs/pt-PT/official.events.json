@@ -9,7 +9,6 @@
   "official.events.cancelled": "Configuracao do evento cancelada.",
   "official.events.invalid": "A configuracao do evento ja nao e valida. Comeca de novo.",
   "official.events.permissionDenied": "Nao tens permissao para criar este tipo de evento.",
-  "official.events.scopeUnavailable": "Ja nao estas presente no ambito gerido de destino deste evento.",
   "official.events.pollPublished": "Sondagem do evento publicada.",
   "official.events.publishFailed": "Nao foi possivel publicar a sondagem do evento: {reason}",
   "official.events.status": "events ativo={enabled} perfis={profiles} fusoHorario={timezone}",

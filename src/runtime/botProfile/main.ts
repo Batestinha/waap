@@ -9,6 +9,7 @@ import { WhatsappWebJsAdapter } from '../../platform/transport/whatsappAdapter';
 import {
   MockTransportAdapter,
   type NormalizedMessage,
+  type NormalizedParticipantChangeEvent,
   type TransportAdapter,
   type TransportFile,
   type TransportPrivateProbeHealthReport
@@ -88,6 +89,14 @@ import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adm
 
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
 const GROUP_PARTICIPANT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+const GROUP_PARTICIPANT_SYNC_ACTIONS = new Set<NormalizedParticipantChangeEvent['action']>([
+  'join',
+  'leave',
+  'add',
+  'remove',
+  'promote',
+  'demote'
+]);
 
 async function main(): Promise<void> {
   assertContainerRuntime('Bot instance runtime', 'docker compose up bot operator-console');
@@ -190,27 +199,6 @@ async function main(): Promise<void> {
   }) => assistantThreadStore.remember(input);
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const identityAccess = new IdentityAccessService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
-  const actorInScope = async (input: {
-    actorWid: string;
-    scopeId: string;
-    groupId?: string | undefined;
-    groupWid?: string | undefined;
-  }): Promise<boolean> => {
-    const targets = await identityAccess.managedGroupTargetsForWids([input.actorWid]);
-    for (const target of targets) {
-      if (input.groupId && target.groupId !== input.groupId) {
-        continue;
-      }
-      if (input.groupWid && target.groupWid !== input.groupWid) {
-        continue;
-      }
-      const scopes = await pluginScopeResolver.resolveGroupScopes(target.groupWid);
-      if (scopes.some((scope) => scope.scopeId === input.scopeId && (!input.groupId || scope.groupId === input.groupId))) {
-        return true;
-      }
-    }
-    return false;
-  };
   const databaseRegistryFor = (plugin: (typeof loadedPlugins)[number]) => (plugin.manifest.databases ?? []).length > 0
     ? createPluginDatabaseRegistry({
         rootDir: config.PLUGIN_DATABASE_DIR,
@@ -320,7 +308,6 @@ async function main(): Promise<void> {
     doasPublishPoll,
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     ...pluginCommunityOperations,
-    actorInScope,
     explainPermission: (input) => pluginPolicy.explain(input)
   });
   const identityResolver = new IdentityResolver();
@@ -493,6 +480,17 @@ async function main(): Promise<void> {
       logger.warn({ reason, error }, 'Enrolled group participant refresh failed');
     } finally {
       participantRefreshInFlight = false;
+    }
+  };
+
+  const syncParticipantChangeMembership = async (event: NormalizedParticipantChangeEvent): Promise<void> => {
+    if (!GROUP_PARTICIPANT_SYNC_ACTIONS.has(event.action)) {
+      return;
+    }
+    try {
+      await groupManager.syncCurrentGroupMembers(event.chatId, transport);
+    } catch (error) {
+      logger.warn({ eventId: event.id, action: event.action, chatId: event.chatId, error }, 'Participant lifecycle membership sync failed');
     }
   };
 
@@ -918,13 +916,14 @@ async function main(): Promise<void> {
       createManagedCommunitySubgroup: pluginCommunityOperations.createManagedCommunitySubgroup,
       doasPublishPoll,
       getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
-      actorInScope,
       explainPermission: (input: {
         actorWid: string;
         action: string;
         scopeId: string;
         pluginId?: string | undefined;
         groupId?: string | undefined;
+        groupWid?: string | undefined;
+        requiresCurrentManagedGroupMembership?: boolean | undefined;
       }) => pluginPolicy.explain(input),
       executeCommand,
       executeAssistantToolPluginActions: async (input: {
@@ -1217,6 +1216,7 @@ async function main(): Promise<void> {
       },
       onParticipantChange: async (event) => {
         await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
+        await syncParticipantChangeMembership(event);
         await pluginEventDispatcher.dispatchParticipantChange({ event, receivedAt: new Date() });
       }
     });

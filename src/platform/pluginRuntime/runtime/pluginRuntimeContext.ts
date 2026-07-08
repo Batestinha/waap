@@ -143,18 +143,14 @@ export interface PluginRuntimeContext {
     chatId: string;
     reason?: string | undefined;
   }): Promise<PluginGroupDecommissionResult>;
-  actorInScope?(input: {
-    actorWid: string;
-    scopeId: string;
-    groupId?: string | undefined;
-    groupWid?: string | undefined;
-  }): Promise<boolean>;
   explainPermission?(input: {
     actorWid: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
+    groupWid?: string | undefined;
+    requiresCurrentManagedGroupMembership?: boolean | undefined;
   }): Promise<PluginPermissionExplanation>;
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
   executeAssistantToolPluginActions?(input: {

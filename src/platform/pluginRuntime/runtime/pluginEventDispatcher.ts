@@ -104,13 +104,14 @@ export interface PluginEventDispatcherDeps {
   removeParticipant?: ((chatId: string, participantWid: string) => Promise<void>) | undefined;
   leaveGroup?: ((chatId: string) => Promise<void>) | undefined;
   decommissionManagedGroup?: NonNullable<PluginRuntimeContext['decommissionManagedGroup']> | undefined;
-  actorInScope?: NonNullable<PluginRuntimeContext['actorInScope']> | undefined;
   explainPermission?: ((input: {
     actorWid: string;
     action: string;
     scopeId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
+    groupWid?: string | undefined;
+    requiresCurrentManagedGroupMembership?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
 }
 
@@ -409,7 +410,6 @@ export class PluginEventDispatcher {
       ...(this.deps.removeParticipant ? { removeParticipant: this.deps.removeParticipant } : {}),
       ...(this.deps.leaveGroup ? { leaveGroup: this.deps.leaveGroup } : {}),
       ...(this.deps.decommissionManagedGroup ? { decommissionManagedGroup: this.deps.decommissionManagedGroup } : {}),
-      ...(this.deps.actorInScope ? { actorInScope: this.deps.actorInScope } : {}),
       ...(this.deps.explainPermission ? { explainPermission: this.deps.explainPermission } : {})
     };
   }

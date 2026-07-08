@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
+import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import { I18nService } from '../../../../src/platform/i18n';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
@@ -22,8 +23,13 @@ describe('official.events command flow startup', () => {
     const dataStore = new MemoryPluginDataStore();
     const flowEngine = {
       startFlow: vi.fn().mockResolvedValue('flow-session-1'),
-      registerPromptHandler: vi.fn()
+      registerPromptHandler: vi.fn(),
+      getSessionSnapshot: vi.fn()
     };
+    const explainPermission = vi.fn(async () => ({
+      allowed: false,
+      reasons: ['Current managed group membership is required for this action.']
+    }));
 
     eventsPlugin.registerCommands?.({
       router,
@@ -40,6 +46,7 @@ describe('official.events command flow startup', () => {
       enabledFor: vi.fn().mockResolvedValue(true),
       setConfig: vi.fn().mockResolvedValue(undefined),
       communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
+      explainPermission,
       enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
     });
 
@@ -91,6 +98,45 @@ describe('official.events command flow startup', () => {
       chatId: '351928338869@c.us',
       actorWid: '118000720031768@lid',
       actorAliases: ['118000720031768@lid', '351928338869@c.us']
+    });
+
+    const startInput = flowEngine.startFlow.mock.calls[0]?.[0];
+    const definition = startInput.definition;
+    let state: any = {
+      currentStepId: definition.initialStepId,
+      history: [],
+      data: startInput.initialData
+    };
+    for (const answer of ['Sintra', '2026-07-11 09:30', 'Bouldering', '1']) {
+      const resolution = resolveFlowStepInput(definition, state, answer);
+      expect(['continue', 'complete']).toContain(resolution.status);
+      state = resolution.state;
+    }
+
+    flowEngine.getSessionSnapshot.mockResolvedValue({
+      id: 'flow-session-1',
+      flowType: definition.flowType,
+      scopeId: 'scope-1',
+      state
+    });
+    const handler = flowEngine.registerPromptHandler.mock.calls[0]?.[1];
+    const activeTransport = new MockTransportAdapter();
+    await expect(handler({ flowSessionId: 'flow-session-1' }, activeTransport)).resolves.toBe(true);
+
+    expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
+      actorWid: '118000720031768@lid',
+      action: 'events.create.climbing',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      requiresCurrentManagedGroupMembership: true
+    }));
+    expect(activeTransport.sentMessages[0]).toMatchObject({
+      chatId: '351928338869@c.us',
+      kind: 'text',
+      payload: {
+        text: eventsManifest.defaultMessages['official.events.permissionDenied']
+      }
     });
   });
 });
