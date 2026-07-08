@@ -108,6 +108,7 @@ describe('official.events', () => {
       prompt: 'Que tipo de evento?',
       options: [{ label: 'Escalada', value: 'climbing' }]
     });
+    expect(definition.steps.profile?.presentation).toBeUndefined();
   });
 
   it('rejects event profile templates that reference undeclared variables', () => {
@@ -251,6 +252,8 @@ describe('official.events', () => {
         { label: 'Sport climbing', value: 'sport' }
       ]
     });
+    expect(definition.steps['q-climbing-style']?.presentation).toBeUndefined();
+    expect(definition.steps['confirm-climbing']?.presentation).toBeUndefined();
 
     const selected = resolveFlowStepInput(definition, {
       currentStepId: definition.initialStepId,

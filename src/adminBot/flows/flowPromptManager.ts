@@ -135,9 +135,10 @@ export class FlowPromptManager {
     const pollMessageIds: string[] = [];
     const optionChunks = chunkOptions(normalized.options, normalized.maxOptionsPerPoll);
     const pollContent = await transport.validatePollContent(normalized.question, normalized.options.map(renderPollOption));
-    const promptRequiresText = normalized.presentation === 'text' || !pollContent.titleFits;
-    const entriesRequireText = normalized.presentation === 'text' || !pollContent.optionsFit;
     for (const recipientWid of normalized.recipientWids) {
+      const autoUsesText = normalized.presentation === 'auto' && isGroupChatWid(recipientWid);
+      const promptRequiresText = normalized.presentation === 'text' || autoUsesText || !pollContent.titleFits;
+      const entriesRequireText = normalized.presentation === 'text' || autoUsesText || !pollContent.optionsFit;
       const useTextEntries = entriesRequireText;
       if (promptRequiresText || useTextEntries) {
         const sent = await transport.sendText(recipientWid, normalized.question, {
@@ -843,6 +844,10 @@ function chunkOptions(options: FlowPromptOption[], maxOptionsPerPoll: number): F
     chunks.push(options.slice(index, index + maxOptionsPerPoll));
   }
   return chunks;
+}
+
+function isGroupChatWid(wid: string): boolean {
+  return wid.endsWith('@g.us');
 }
 
 function firstMessageByChat(messages: FlowPromptMessage[], preferred?: FlowPromptMessage | undefined): FlowPromptMessage[] {

@@ -290,6 +290,46 @@ describe('FlowPromptManager', () => {
     ]);
   });
 
+  it('uses numbered text entries for auto flow prompts sent to group chats', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    const prompt = await fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['group@g.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    expect(prompt.messageIds).toEqual(['mock-text-1', 'mock-text-2']);
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'group@g.us',
+        kind: 'text',
+        payload: { text: 'Choose one' }
+      },
+      {
+        chatId: 'group@g.us',
+        kind: 'text',
+        payload: { text: '1) Option 1\n2) Option 2' }
+      }
+    ]);
+    expect(fixture.messages).toMatchObject([
+      {
+        chatId: 'group@g.us',
+        pollWaMsgId: 'mock-text-1',
+        messageKind: 'text'
+      },
+      {
+        chatId: 'group@g.us',
+        pollWaMsgId: 'mock-text-2',
+        messageKind: 'text'
+      }
+    ]);
+  });
+
   it('maps from-me private replies to the current bot WID for self-addressed flow prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('owner@c.us');
