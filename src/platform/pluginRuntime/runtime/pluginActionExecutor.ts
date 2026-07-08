@@ -233,11 +233,15 @@ export class PluginActionExecutor {
     switch (action.type) {
       case 'message.sendText':
         if (this.deps.outbox) {
-          await this.deps.outbox.enqueue({
-            dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
-            chatId: action.chatId,
-            payload: { kind: 'text', text: action.text }
-          });
+	      await this.deps.outbox.enqueue({
+	        dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+	        chatId: action.chatId,
+	        payload: {
+	          kind: 'text',
+	          text: action.text,
+	          ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {})
+	        }
+	      });
           await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
           await this.deps.transport.sendText(action.chatId, action.text, {

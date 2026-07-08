@@ -2,6 +2,7 @@ import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { ChatArchiveExportDocument, ChatArchivePolicy } from '../../chatArchive';
 import type { I18nService } from '../../i18n';
+import type { MessageActor } from '../../identity/messageActor';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { BotJobQueue } from '../../jobs/queue';
 import type {
@@ -32,7 +33,7 @@ import type { PluginChatArchiveExportInput, PluginPermissionExplanation, PluginR
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
-import type { AssistantPlatformContext, AssistantTool } from '../../nlAssistant';
+import type { AssistantConversationContext, AssistantPlatformContext, AssistantTool } from '../../nlAssistant';
 
 type HookName = keyof PluginRuntimeHooks;
 
@@ -58,6 +59,21 @@ export interface PluginEventDispatcherDeps {
   commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
   assistantTools?: AssistantTool[] | undefined;
+  resolveAssistantQuoteThread?: ((input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    actor: MessageActor;
+    question: string;
+  }) => Promise<AssistantConversationContext | undefined>) | undefined;
+  rememberAssistantQuoteThreadMessage?: ((input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    role: 'user' | 'assistant';
+    actor?: MessageActor | undefined;
+    text?: string | undefined;
+    source: string;
+    storeText?: boolean | undefined;
+  }) => Promise<void>) | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
@@ -354,6 +370,8 @@ export class PluginEventDispatcher {
       ...(this.deps.commandInventory ? { commandInventory: this.deps.commandInventory } : {}),
       ...(this.deps.assistantPlatformContext ? { assistantPlatformContext: this.deps.assistantPlatformContext } : {}),
       ...(this.deps.assistantTools ? { assistantTools: this.deps.assistantTools } : {}),
+      ...(this.deps.resolveAssistantQuoteThread ? { resolveAssistantQuoteThread: this.deps.resolveAssistantQuoteThread } : {}),
+      ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
       configFor: async (scopeId: string, actorWid?: string | undefined) =>
         (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config,
       enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),

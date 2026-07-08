@@ -200,6 +200,8 @@ export function registerAssistantCommands(
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
         ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
         ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
+        ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
+        ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
         resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
         translateResolvedLocale: (locale) => context.i18n.translator(locale.locale, locale.languagePackScopes)
       },
@@ -208,11 +210,12 @@ export function registerAssistantCommands(
       now: options.now?.()
     });
 
-    return {
-      handled: true,
-      text: result.text,
-      pluginActions: result.pluginActions
-    };
+	    return {
+	      handled: true,
+	      text: result.text,
+	      response: { kind: 'text', text: result.text, quotedMessageId: ctx.message.id },
+	      pluginActions: result.pluginActions
+	    };
   });
 
   router.register('assistant', 'platform', {
@@ -277,6 +280,8 @@ export function registerAssistantCommands(
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
         ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
         ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
+        ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
+        ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
         resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
         translateResolvedLocale: (locale) => context.i18n.translator(locale.locale, locale.languagePackScopes)
       },
@@ -285,11 +290,12 @@ export function registerAssistantCommands(
       now: options.now?.()
     });
 
-    return {
-      handled: true,
-      text: result.text,
-      pluginActions: result.pluginActions
-    };
+	    return {
+	      handled: true,
+	      text: result.text,
+	      response: { kind: 'text', text: result.text, quotedMessageId: ctx.message.id },
+	      pluginActions: result.pluginActions
+	    };
   });
 }
 

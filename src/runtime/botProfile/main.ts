@@ -69,7 +69,13 @@ import { prisma } from '../../platform/db/prisma';
 import { I18nService, registerLanguageCommands } from '../../platform/i18n';
 import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
 import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
-import { parseAssistantConfig, type AssistantTool } from '../../platform/nlAssistant';
+import {
+  AssistantThreadStore,
+  parseAssistantConfig,
+  rememberOutboundAssistantThreadMessage,
+  resolveAssistantQuoteThread,
+  type AssistantTool
+} from '../../platform/nlAssistant';
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
 import { askAssistant } from '../../plugins/official/nl-assistant/service';
 import { publishDoasPoll } from '../../plugins/official/doas/service';
@@ -158,6 +164,26 @@ async function main(): Promise<void> {
     afterGroupDecommission: (result) => markDecommissionedGroupsLeftForArchiveLineage({ groups: groupManager, transport, result })
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
+  const assistantThreadStore = new AssistantThreadStore(assistantEphemeralStore);
+  const resolveAssistantQuoteThreadForRuntime = (input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    actor: MessageActor;
+    question: string;
+  }) => resolveAssistantQuoteThread({
+    ...input,
+    transport,
+    store: assistantThreadStore
+  });
+  const rememberAssistantQuoteThreadMessageForRuntime = (input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    role: 'user' | 'assistant';
+    actor?: MessageActor | undefined;
+    text?: string | undefined;
+    source: string;
+    storeText?: boolean | undefined;
+  }) => assistantThreadStore.remember(input);
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const identityAccess = new IdentityAccessService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   const actorInScope = async (input: {
@@ -278,6 +304,8 @@ async function main(): Promise<void> {
     commandInventory: () => router.listCommands(),
     assistantPlatformContext,
     assistantTools,
+    resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
+    rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
     ephemeralStoreFactory: pluginEphemeralStores.create,
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     databaseRegistryFactory: databaseRegistryFor,
@@ -570,6 +598,9 @@ async function main(): Promise<void> {
       return true;
     }
 
+    const isAssistantQuoteReply = input.message.quotedMsgId
+      ? (await assistantThreadStore.get(input.message.chatId, input.message.quotedMsgId))?.role === 'assistant'
+      : false;
     const result = await askAssistant({
       message: input.message,
       actor: input.actor,
@@ -591,9 +622,12 @@ async function main(): Promise<void> {
         botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
         explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput),
         assistantPlatformContext,
+        resolveQuoteThread: resolveAssistantQuoteThreadForRuntime,
+        rememberQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
         resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
         translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
-      }
+      },
+      ...(isAssistantQuoteReply ? { isQuoteReplyToBot: true } : {})
     });
     await pluginActionExecutor.executeMany({
       pluginId: assistantManifest.pluginId,
@@ -604,7 +638,29 @@ async function main(): Promise<void> {
       ...(target.target.managementMode ? { managementMode: target.target.managementMode } : {}),
       actions: result.pluginActions
     });
-    await transport.sendText(input.message.chatId, result.text, { quotedMessageId: input.message.id });
+    const sent = await transport.sendText(input.message.chatId, result.text, { quotedMessageId: input.message.id });
+    if (sent.messageId) {
+      await rememberOutboundAssistantThreadMessage({
+        store: assistantThreadStore,
+        source: 'private_send',
+        message: {
+          id: sent.messageId,
+          chatId: input.message.chatId,
+          authorWid: currentBotWid ?? input.message.authorWid,
+          senderWid: currentBotWid ?? input.message.senderWid,
+          fromMe: true,
+          timestamp: new Date(),
+          type: 'chat',
+          body: result.text,
+          displayText: result.text,
+          hasMedia: false,
+          links: [],
+          quotedMsgId: input.message.id,
+          mentionedWids: [],
+          context: input.message.context
+        }
+      });
+    }
     return true;
   };
 
@@ -848,6 +904,8 @@ async function main(): Promise<void> {
       commandInventory: () => router.listCommands(),
       assistantPlatformContext,
       assistantTools,
+      resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
+      rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
         const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
         await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
@@ -983,6 +1041,13 @@ async function main(): Promise<void> {
       },
       onMessage: async (message) => {
         await messageLedger.remember(message);
+        await rememberOutboundAssistantThreadMessage({
+          store: assistantThreadStore,
+          message,
+          source: 'self_message'
+        }).catch((error) => {
+          logger.debug({ error, messageId: message.id, chatId: message.chatId }, 'Unable to remember outbound assistant quote-thread message');
+        });
         await archiveIncomingMessage(message);
         const routeDecision = await accountRouting.shouldProcessMessage(message);
         if (!routeDecision.handle) {

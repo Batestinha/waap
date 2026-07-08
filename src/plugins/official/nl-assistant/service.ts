@@ -16,6 +16,7 @@ import {
   type AssistantModel,
   type AssistantPlane,
   type AssistantPlatformContext,
+  type AssistantConversationContext,
   type AssistantQuotaStore,
   type AssistantTool,
   type AssistantToolContext
@@ -52,6 +53,21 @@ export interface AssistantConversationRuntime {
   }) => Promise<PluginPermissionExplanation>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
   assistantTools?: AssistantTool[] | undefined;
+  resolveQuoteThread?: ((input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    actor: MessageActor;
+    question: string;
+  }) => Promise<AssistantConversationContext | undefined>) | undefined;
+  rememberQuoteThreadMessage?: ((input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    role: 'user' | 'assistant';
+    actor?: MessageActor | undefined;
+    text?: string | undefined;
+    source: string;
+    storeText?: boolean | undefined;
+  }) => Promise<void>) | undefined;
   resolveLocale?: ((input: LocaleResolutionContext) => Promise<ResolvedLocale>) | undefined;
   translateResolvedLocale?: ((locale: ResolvedLocale) => TranslateFn) | undefined;
 }
@@ -111,6 +127,14 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
   const translate = responseLocale && input.runtime.translateResolvedLocale
     ? input.runtime.translateResolvedLocale(responseLocale)
     : undefined;
+  const quoteThread = input.isQuoteReplyToBot && input.message.quotedMsgId && input.runtime.resolveQuoteThread
+    ? await input.runtime.resolveQuoteThread({
+        scopeId: input.scopeId,
+        message: input.message,
+        actor: input.actor,
+        question: input.question
+      })
+    : undefined;
   const commandInventory = await commandInventoryForAssistant({
     commands: input.runtime.commandInventory?.() ?? [],
     plane: input.plane,
@@ -142,6 +166,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     botCapabilities,
     commandInventory,
     message: input.message,
+    ...(quoteThread ? { conversation: quoteThread } : {}),
     ...(input.botWid ? { botWid: input.botWid } : {}),
     ...(input.botWids ? { botWids: input.botWids } : {}),
     ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
@@ -168,6 +193,16 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
       pluginActions: assistantAuditRecordsToPluginActions(quota.auditRecords)
     };
   }
+
+  await input.runtime.rememberQuoteThreadMessage?.({
+    scopeId: input.scopeId,
+    message: input.message,
+    role: 'user',
+    actor: input.actor,
+    text: input.question,
+    source: input.source,
+    storeText: assistantConfig.audit.storeQuestionText
+  });
 
   const toolContext: AssistantToolContext = {
     appConfig: input.runtime.config,

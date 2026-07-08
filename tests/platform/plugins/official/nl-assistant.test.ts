@@ -1,7 +1,8 @@
 import { PollSelectionRule } from '@prisma/client';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
-import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
+import type { GroupCapabilities, NormalizedMessage } from '../../../../src/platform/transport/transportTypes';
+import type { MessageActor } from '../../../../src/platform/identity/messageActor';
 import { I18nService } from '../../../../src/platform/i18n';
 import { BUNDLED_PLUGINS } from '../../../../src/platform/pluginRuntime/registry';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
@@ -17,14 +18,16 @@ import {
   GoogleGeminiAssistantModel,
   OllamaAssistantModel,
   OpenAiAssistantModel,
-  OpenRouterAssistantModel,
-  buildAssistantContext,
-  commandInventoryForAssistant,
-  createAssistantModelWithApiKey,
-  parseAssistantConfig,
-  type AssistantTool,
-  type AssistantModel
-} from '../../../../src/platform/nlAssistant';
+	  OpenRouterAssistantModel,
+	  AssistantThreadStore,
+	  buildAssistantContext,
+	  commandInventoryForAssistant,
+	  createAssistantModelWithApiKey,
+	  parseAssistantConfig,
+	  resolveAssistantQuoteThread,
+	  type AssistantTool,
+	  type AssistantModel
+	} from '../../../../src/platform/nlAssistant';
 import {
   assistantQuotaDimensions,
   type AssistantQuotaObservation,
@@ -179,6 +182,87 @@ describe('official.nl-assistant', () => {
     }));
   });
 
+  it('passes reconstructed quote threads as assistant conversation context', async () => {
+    const model = fakeModel({ kind: 'final', text: 'thread-aware answer' });
+    const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, capabilities());
+    const threadStore = new AssistantThreadStore(new MemoryPluginEphemeralStore(assistantManifest.pluginId));
+    const original = normalizedMessage({
+      id: 'user-1',
+      chatId: 'group@g.us',
+      senderWid: 'admin@c.us',
+      authorWid: 'admin@c.us',
+      body: 'How should we handle spam?',
+      displayText: 'How should we handle spam?',
+      timestamp: new Date('2026-06-12T12:00:00Z')
+    });
+    const assistantReply = normalizedMessage({
+      id: 'assistant-1',
+      chatId: 'group@g.us',
+      senderWid: 'bot@mock',
+      authorWid: 'bot@mock',
+      fromMe: true,
+      body: 'Use observe, then assist, then manage.',
+      displayText: 'Use observe, then assist, then manage.',
+      quotedMsgId: 'user-1',
+      timestamp: new Date('2026-06-12T12:00:10Z')
+    });
+    transport.seedChatMessages('group@g.us', [original, assistantReply]);
+    const runtime = {
+      ...assistantRuntime({ enabled: true }),
+      resolveAssistantQuoteThread: (input: {
+        scopeId: string;
+        message: NormalizedMessage;
+        actor: MessageActor;
+        question: string;
+      }) =>
+        resolveAssistantQuoteThread({
+          ...input,
+          transport,
+          store: threadStore
+        }),
+      rememberAssistantQuoteThreadMessage: (input: Parameters<AssistantThreadStore['remember']>[0]) =>
+        threadStore.remember(input)
+    };
+    const enabled = createAssistantHooks(runtime, { model });
+
+    await enabled.onMessage?.(messageEvent({
+      id: 'user-2',
+      body: 'what was step 2?',
+      mentionedWids: [],
+      quotedMsgId: 'assistant-1',
+      isQuoteReplyToBot: true
+    }));
+
+    expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
+      question: 'what was step 2?',
+      context: expect.objectContaining({
+        conversation: {
+          source: 'quote_thread',
+          partial: false,
+          messages: [
+            expect.objectContaining({
+              role: 'user',
+              waMsgId: 'user-1',
+              text: 'How should we handle spam?'
+            }),
+            expect.objectContaining({
+              role: 'assistant',
+              waMsgId: 'assistant-1',
+              quotedMsgId: 'user-1',
+              text: 'Use observe, then assist, then manage.'
+            }),
+            expect.objectContaining({
+              role: 'user',
+              waMsgId: 'user-2',
+              quotedMsgId: 'assistant-1',
+              text: 'what was step 2?'
+            })
+          ]
+        }
+      })
+    }));
+  });
+
   it('still returns advisory replies in OBSERVE mode', async () => {
     const model = fakeModel({ kind: 'final', text: 'observe answer' });
     const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
@@ -224,6 +308,10 @@ describe('official.nl-assistant', () => {
     const result = await harness.run('/assistant ask how should we handle spam in this group?');
 
     expect(result.text).toBe('Use observe, then assist, then manage.');
+    expect(result.response).toMatchObject({
+      kind: 'text',
+      quotedMessageId: 'msg-1'
+    });
     expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
       question: 'how should we handle spam in this group?',
       context: expect.objectContaining({
@@ -1202,8 +1290,10 @@ function assistantRuntime(config: Record<string, unknown>) {
 }
 
 function messageEvent(overrides: {
+  id?: string | undefined;
   body: string;
   mentionedWids: string[];
+  quotedMsgId?: string | undefined;
   isQuoteReplyToBot?: boolean | undefined;
   botWid?: string | undefined;
   botWids?: string[] | undefined;
@@ -1214,11 +1304,13 @@ function messageEvent(overrides: {
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE' as const,
-    receivedAt: new Date('2026-06-12T12:00:00Z'),
-    message: normalizedMessage({
-      body: overrides.body,
-      mentionedWids: overrides.mentionedWids
-    }),
+	    receivedAt: new Date('2026-06-12T12:00:00Z'),
+	    message: normalizedMessage({
+	      ...(overrides.id ? { id: overrides.id } : {}),
+	      body: overrides.body,
+	      ...(overrides.quotedMsgId ? { quotedMsgId: overrides.quotedMsgId } : {}),
+	      mentionedWids: overrides.mentionedWids
+	    }),
     actorWid: 'admin@c.us',
     isCommandLike: false,
     ...(overrides.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: overrides.isQuoteReplyToBot } : {}),

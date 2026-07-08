@@ -3,6 +3,7 @@ import type { Logger } from 'pino';
 import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../chatArchive';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { DecommissionManagedGroupStep } from '../governance/groups/groupLifecycle';
+import type { MessageActor } from '../identity/messageActor';
 import type { I18nService } from '../i18n';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
@@ -16,7 +17,7 @@ import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from './runtime/pluginMediaStore';
 import type { PluginDatabaseRegistry } from './runtime/pluginDatabase';
-import type { AssistantPlatformContext, AssistantTool } from '../nlAssistant';
+import type { AssistantConversationContext, AssistantPlatformContext, AssistantTool } from '../nlAssistant';
 import type {
   PluginIdentityConfigMutationResult,
   PluginPermissionExplanation,
@@ -134,6 +135,21 @@ export interface PluginCommandContext {
   commandInventory?(): ReturnType<CommandRouter['listCommands']>;
   assistantPlatformContext?(): Promise<AssistantPlatformContext>;
   assistantTools?: AssistantTool[] | undefined;
+  resolveAssistantQuoteThread?(input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    actor: MessageActor;
+    question: string;
+  }): Promise<AssistantConversationContext | undefined>;
+  rememberAssistantQuoteThreadMessage?(input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    role: 'user' | 'assistant';
+    actor?: MessageActor | undefined;
+    text?: string | undefined;
+    source: string;
+    storeText?: boolean | undefined;
+  }): Promise<void>;
 }
 
 export interface DoasPollPublishInput {

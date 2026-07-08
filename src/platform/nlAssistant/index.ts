@@ -5,5 +5,6 @@ export * from './context';
 export * from './coreTools';
 export * from './coverage';
 export * from './model';
+export * from './quoteThread';
 export * from './quota';
 export * from './tools';

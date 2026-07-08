@@ -6,7 +6,7 @@ import type { ScheduledEventInput, TransportAdapter } from '../transport/transpo
 import { resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
 
 export type OutboxPayload =
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; quotedMessageId?: string | undefined }
   | { kind: 'poll'; question: string; options: string[]; allowMultipleAnswers?: boolean | undefined }
   | { kind: 'scheduled-event'; event: SerializedScheduledEvent };
 
@@ -90,7 +90,9 @@ export class OutboxService {
       try {
         const payload = readOutboxPayload(row);
         if (payload.kind === 'text') {
-          await transport.sendText(row.chatId, payload.text);
+          await transport.sendText(row.chatId, payload.text, {
+            ...(payload.quotedMessageId ? { quotedMessageId: payload.quotedMessageId } : {})
+          });
         } else if (payload.kind === 'poll') {
           await transport.sendPoll(row.chatId, payload.question, payload.options, {
             ...(payload.allowMultipleAnswers !== undefined ? { allowMultipleAnswers: payload.allowMultipleAnswers } : {})

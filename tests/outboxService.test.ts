@@ -31,10 +31,31 @@ describe('OutboxService', () => {
         attempts: { increment: 1 }
       }
     });
-    expect(transport.sendText).toHaveBeenCalledWith(row.chatId, 'hello');
+    expect(transport.sendText).toHaveBeenCalledWith(row.chatId, 'hello', {});
     expect(update).toHaveBeenCalledWith({
       where: { id: row.id },
       data: { status: OutboxStatus.SENT, sentAt: expect.any(Date), lastError: null }
+    });
+  });
+
+  it('preserves quoted message ids for queued text payloads', async () => {
+    const row = outboxRow({
+      payloadJson: { kind: 'text', text: 'hello', quotedMessageId: 'quoted-1' }
+    });
+    const db = {
+      outboxMessage: {
+        findMany: vi.fn(async () => [row]),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        update: vi.fn(async () => row)
+      }
+    };
+    const transport = transportMock();
+    const service = new OutboxService(db as never);
+
+    await expect(service.sendPending(transport)).resolves.toBe(1);
+
+    expect(transport.sendText).toHaveBeenCalledWith(row.chatId, 'hello', {
+      quotedMessageId: 'quoted-1'
     });
   });
 

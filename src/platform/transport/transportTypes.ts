@@ -19,6 +19,12 @@ export interface ChatMessageFetchOptions {
   fromMe?: boolean | undefined;
 }
 
+export interface QuotedMessageChainOptions {
+  maxDepth?: number | undefined;
+  fetchLimit?: number | undefined;
+  syncIfMissing?: boolean | undefined;
+}
+
 export interface ChatHistorySyncResult {
   requested: boolean;
   started: boolean;
@@ -318,6 +324,7 @@ export interface TransportAdapter {
   getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   syncChatHistory?(chatId: string): Promise<boolean>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;
+  getQuotedMessageChain?(message: NormalizedMessage, options?: QuotedMessageChainOptions): Promise<NormalizedMessage[]>;
   sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
   sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
@@ -471,6 +478,45 @@ export class MockTransportAdapter implements TransportAdapter {
       messages = messages.slice(Math.max(0, messages.length - limit));
     }
     return messages.map((message) => ({ ...message, timestamp: new Date(message.timestamp) }));
+  }
+
+  async getQuotedMessageChain(
+    message: NormalizedMessage,
+    options: QuotedMessageChainOptions = {}
+  ): Promise<NormalizedMessage[]> {
+    const maxDepth = Math.max(0, Math.floor(options.maxDepth ?? 6));
+    if (!message.quotedMsgId || maxDepth === 0) {
+      return [];
+    }
+
+    const messages = await this.getChatMessages(message.chatId, {
+      limit: options.fetchLimit ?? 80
+    });
+    const byId = new Map<string, NormalizedMessage>();
+    for (const candidate of messages) {
+      byId.set(candidate.id, candidate);
+    }
+
+    const chain: NormalizedMessage[] = [];
+    const seen = new Set<string>([message.id]);
+    let nextId: string | undefined = message.quotedMsgId;
+    for (let depth = 0; nextId && depth < maxDepth; depth += 1) {
+      if (seen.has(nextId)) {
+        break;
+      }
+      seen.add(nextId);
+      const quoted = byId.get(nextId);
+      if (!quoted || quoted.chatId !== message.chatId) {
+        break;
+      }
+      chain.push(quoted);
+      nextId = quoted.quotedMsgId;
+    }
+
+    return chain.reverse().map((candidate) => ({
+      ...candidate,
+      timestamp: new Date(candidate.timestamp)
+    }));
   }
 
   async sendDocument(chatId: string, file: TransportFile): Promise<OutboundSendResult> {

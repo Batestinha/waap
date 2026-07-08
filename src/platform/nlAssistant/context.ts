@@ -34,12 +34,33 @@ export interface AssistantContext {
     model: AssistantConfig['model'];
   };
   message?: AssistantMessageSummary | undefined;
+  conversation?: AssistantConversationContext | undefined;
   responseLocale?: AssistantResponseLocale | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   platform?: AssistantPlatformContext | undefined;
   tools: AssistantToolDescriptor[];
   plugins: AssistantPluginSummary[];
   commands: AssistantCommandSummary[];
+}
+
+export interface AssistantConversationContext {
+  source: 'quote_thread';
+  partial: boolean;
+  messages: AssistantConversationMessage[];
+  missingQuotedMessageId?: string | undefined;
+}
+
+export interface AssistantConversationMessage {
+  role: 'user' | 'assistant' | 'other';
+  waMsgId: string;
+  quotedMsgId?: string | undefined;
+  chatId: string;
+  authorWid?: string | undefined;
+  fromMe: boolean;
+  timestamp: string;
+  type: string;
+  text: string;
+  source: 'current_message' | 'transport' | 'assistant_thread_store';
 }
 
 export interface AssistantResponseLocale {
@@ -122,6 +143,7 @@ export async function buildAssistantContext(input: {
   plane?: AssistantPlane | undefined;
   platform?: AssistantPlatformContext | undefined;
   message?: NormalizedMessage | undefined;
+  conversation?: AssistantConversationContext | undefined;
   botWid?: string | undefined;
   botWids?: string[] | undefined;
   isQuoteReplyToBot?: boolean | undefined;
@@ -152,6 +174,7 @@ export async function buildAssistantContext(input: {
       model: input.assistantConfig.model
     },
     ...(input.message ? { message: summarizeMessage(input.message, input.botWid, input.botWids, input.isQuoteReplyToBot) } : {}),
+    ...(input.conversation ? { conversation: input.conversation } : {}),
     ...(input.responseLocale ? { responseLocale: summarizeResponseLocale(input.responseLocale) } : {}),
     ...(input.botCapabilities ? { botCapabilities: input.botCapabilities } : {}),
     ...(input.platform ? { platform: input.platform } : {}),

@@ -41,6 +41,7 @@ import type {
   PollCharacterLimits,
   PollContentValidation,
   PollVoteUpdate,
+  QuotedMessageChainOptions,
   ScheduledEventInput,
   SendMediaOptions,
   SendPollConfig,
@@ -664,6 +665,34 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return normalized.sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime());
   }
 
+  async getQuotedMessageChain(
+    message: NormalizedMessage,
+    options: QuotedMessageChainOptions = {}
+  ): Promise<NormalizedMessage[]> {
+    const maxDepth = Math.max(0, Math.floor(options.maxDepth ?? 6));
+    if (!message.quotedMsgId || maxDepth === 0) {
+      return [];
+    }
+
+    const rawChain = await this.getQuotedMessageChainFromRaw(message, maxDepth).catch((error) => {
+      logger.debug({ error, messageId: message.id, chatId: message.chatId }, 'Unable to resolve quoted chain from raw WhatsApp messages');
+      return undefined;
+    });
+    if (rawChain && rawChain.length > 0) {
+      return rawChain;
+    }
+
+    let chain = await this.getQuotedMessageChainFromFetchedMessages(message, options);
+    if (chain.length === 0 && options.syncIfMissing && this.syncChatHistory) {
+      await this.syncChatHistory(message.chatId).catch((error) => {
+        logger.debug({ error, chatId: message.chatId }, 'Unable to sync chat history before quoted chain fallback');
+        return false;
+      });
+      chain = await this.getQuotedMessageChainFromFetchedMessages(message, options);
+    }
+    return chain;
+  }
+
   async getGroupParticipants(chatId: string): Promise<GroupParticipant[]> {
     const chat = await this.requireClient().getChatById(chatId);
     return (chat.participants ?? []).map((participant: any) => ({
@@ -1140,6 +1169,72 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     });
   }
 
+  private async getQuotedMessageChainFromRaw(
+    message: NormalizedMessage,
+    maxDepth: number
+  ): Promise<NormalizedMessage[] | undefined> {
+    let raw = rawMessageLike(message.raw) ? message.raw : this.messageCache.get(message.id);
+    if (!rawMessageLike(raw)) {
+      return undefined;
+    }
+
+    const chain: NormalizedMessage[] = [];
+    const seen = new Set<string>([message.id]);
+    for (let depth = 0; depth < maxDepth; depth += 1) {
+      const quotedRaw = await raw.getQuotedMessage?.();
+      if (!rawMessageLike(quotedRaw)) {
+        break;
+      }
+      const quoted = await this.normalizeMessage(quotedRaw);
+      if (seen.has(quoted.id) || quoted.chatId !== message.chatId) {
+        break;
+      }
+      seen.add(quoted.id);
+      this.cacheMessage(quoted.id, quotedRaw);
+      chain.push(quoted);
+      raw = quotedRaw;
+      if (!quoted.quotedMsgId) {
+        break;
+      }
+    }
+
+    return chain.reverse();
+  }
+
+  private async getQuotedMessageChainFromFetchedMessages(
+    message: NormalizedMessage,
+    options: QuotedMessageChainOptions
+  ): Promise<NormalizedMessage[]> {
+    const maxDepth = Math.max(0, Math.floor(options.maxDepth ?? 6));
+    if (!message.quotedMsgId || maxDepth === 0) {
+      return [];
+    }
+
+    const messages = await this.getChatMessages(message.chatId, {
+      limit: options.fetchLimit ?? 80
+    }).catch((error) => {
+      logger.debug({ error, chatId: message.chatId }, 'Unable to fetch recent messages for quoted chain');
+      return [];
+    });
+    const byId = new Map(messages.map((candidate) => [candidate.id, candidate]));
+    const chain: NormalizedMessage[] = [];
+    const seen = new Set<string>([message.id]);
+    let nextId: string | undefined = message.quotedMsgId;
+    for (let depth = 0; nextId && depth < maxDepth; depth += 1) {
+      if (seen.has(nextId)) {
+        break;
+      }
+      seen.add(nextId);
+      const quoted = byId.get(nextId);
+      if (!quoted || quoted.chatId !== message.chatId) {
+        break;
+      }
+      chain.push(quoted);
+      nextId = quoted.quotedMsgId;
+    }
+    return chain.reverse();
+  }
+
   private cacheMessage(messageId: string, message: any): void {
     if (this.messageCacheLimit <= 0) {
       return;
@@ -1173,6 +1268,10 @@ function compactPollCharacterLimits(value: PollCharacterLimits): PollCharacterLi
     ...(typeof value.titleMaxCharacters === 'number' ? { titleMaxCharacters: value.titleMaxCharacters } : {}),
     ...(typeof value.optionMaxCharacters === 'number' ? { optionMaxCharacters: value.optionMaxCharacters } : {})
   };
+}
+
+function rawMessageLike(value: unknown): value is { getQuotedMessage?: () => Promise<unknown> } {
+  return Boolean(value && typeof value === 'object');
 }
 
 function snapshotFromGroupMetadata(

@@ -8,6 +8,7 @@ import type {
 } from '../../chatArchive';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { DecommissionManagedGroupStep } from '../../governance/groups/groupLifecycle';
+import type { MessageActor } from '../../identity/messageActor';
 import type { I18nService } from '../../i18n';
 import type { BotJobQueue } from '../../jobs/queue';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
@@ -16,6 +17,7 @@ import type {
   CreatedGroup,
   GroupCapabilities,
   GroupParticipant,
+  NormalizedMessage,
   OutboundSendResult,
   PollVoteUpdate
 } from '../../transport/transportTypes';
@@ -29,7 +31,7 @@ import type {
   PluginCommandExecutionResult
 } from './pluginCommandExecution';
 import type { PluginAction } from './pluginActionTypes';
-import type { AssistantPlatformContext, AssistantTool } from '../../nlAssistant';
+import type { AssistantConversationContext, AssistantPlatformContext, AssistantTool } from '../../nlAssistant';
 
 export type PluginGroupCapabilities = GroupCapabilities;
 
@@ -166,6 +168,21 @@ export interface PluginRuntimeContext {
   commandInventory?(): ReturnType<CommandRouter['listCommands']>;
   assistantPlatformContext?(): Promise<AssistantPlatformContext>;
   assistantTools?: AssistantTool[] | undefined;
+  resolveAssistantQuoteThread?(input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    actor: MessageActor;
+    question: string;
+  }): Promise<AssistantConversationContext | undefined>;
+  rememberAssistantQuoteThreadMessage?(input: {
+    scopeId: string;
+    message: NormalizedMessage;
+    role: 'user' | 'assistant';
+    actor?: MessageActor | undefined;
+    text?: string | undefined;
+    source: string;
+    storeText?: boolean | undefined;
+  }): Promise<void>;
 }
 
 export interface DoasPollPublishInput {

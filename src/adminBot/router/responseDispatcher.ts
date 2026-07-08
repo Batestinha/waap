@@ -7,7 +7,7 @@ import type { MessageActor } from '../../platform/identity/messageActor';
 
 export type CommandResponse =
   | { kind: 'none' }
-  | { kind: 'text'; text: UserFacingText; chatId?: string | undefined }
+  | { kind: 'text'; text: UserFacingText; chatId?: string | undefined; quotedMessageId?: string | undefined }
   | { kind: 'multi'; responses: CommandResponse[] };
 
 export async function dispatchCommandResponse(input: {
@@ -40,18 +40,24 @@ export async function dispatchCommandResponse(input: {
   const chatId = response.chatId ?? resolveConversationChatId(input.message, input.metadata.conversation, input.actor);
   const text = await new UserLabelService().render(response.text, input.transport);
   if (input.outbox) {
-    await input.outbox.enqueue({
-      dedupeKey: buildDedupeKey(input.message, chatId, input.responsePath ?? '0', input.dedupeKeyPrefix),
-      chatId,
-      payload: { kind: 'text', text }
-    });
+      await input.outbox.enqueue({
+        dedupeKey: buildDedupeKey(input.message, chatId, input.responsePath ?? '0', input.dedupeKeyPrefix),
+        chatId,
+        payload: {
+          kind: 'text',
+          text,
+          ...(response.quotedMessageId ? { quotedMessageId: response.quotedMessageId } : {})
+        }
+      });
     if (input.queue) {
       await enqueueJob(input.queue, 'outbox.send', { limit: 25 });
     }
     return;
   }
 
-  await input.transport.sendText(chatId, text);
+  await input.transport.sendText(chatId, text, {
+    ...(response.quotedMessageId ? { quotedMessageId: response.quotedMessageId } : {})
+  });
 }
 
 function resolveConversationChatId(message: NormalizedMessage, mode: ConversationMode, actor?: MessageActor | undefined): string {

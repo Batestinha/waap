@@ -52,6 +52,39 @@ describe('dispatchCommandResponse', () => {
       }
     ]);
   });
+
+  it('preserves quoted message ids for queued and direct replies', async () => {
+    const transport = new MockTransportAdapter();
+    const enqueue = vi.fn<OutboxService['enqueue']>(async () => 'outbox-1');
+
+    await dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Queued quote', quotedMessageId: 'quoted-1' },
+      transport,
+      outbox: { enqueue } as unknown as OutboxService
+    });
+
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      payload: { kind: 'text', text: 'Queued quote', quotedMessageId: 'quoted-1' }
+    }));
+
+    await dispatchCommandResponse({
+      message: normalizedMessage(),
+      metadata: resolveCommandMetadata({ plane: 'system', interaction: 'private_same_chat', mutation: 'none' }),
+      response: { kind: 'text', text: 'Direct quote', quotedMessageId: 'quoted-2' },
+      transport
+    });
+
+    expect(transport.sentMessages.at(-1)).toMatchObject({
+      chatId: 'user@c.us',
+      kind: 'text',
+      payload: {
+        text: 'Direct quote',
+        options: { quotedMessageId: 'quoted-2' }
+      }
+    });
+  });
 });
 
 function normalizedMessage(): NormalizedMessage {
