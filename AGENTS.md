@@ -15,10 +15,14 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-we
 - `npm run dev`
 - `npm run worker`
 
+## Repository Container Changes
+
+- Any code or configuration change that affects a container built from this repository must include a rebuild/recreate verification step before handoff for each affected repository-owned service. Use that service's normal Compose project and environment invocation, such as `docker compose up -d --build operator-console` for the primary operator console or the profile-specific Compose command for managed bot containers.
+- Repository container rebuilds must preserve user data. Do not use `docker compose down -v`, remove named volumes, change the Compose project name, or otherwise reset PostgreSQL, Redis, WhatsApp auth, media storage, plugin installation, log, tmp, backup, or Tailscale volumes unless the user explicitly requests a data reset.
+- After rebuilding, verify each affected container through its relevant page, API, healthcheck, or logs before reporting completion.
+
 ## Operator Console Changes
 
-- Any code change that affects the operator console must include a rebuild/recreate verification step before handoff: `docker compose up -d --build operator-console`.
-- Operator console rebuilds must preserve user data. Do not use `docker compose down -v`, remove named volumes, change the Compose project name, or otherwise reset PostgreSQL, Redis, WhatsApp auth, media storage, plugin installation, log, tmp, backup, or Tailscale volumes unless the user explicitly requests a data reset.
 - Treat changes under `src/platform/operatorConsole`, `public/operator-console`, operator-console action/control catalogs, and plugin controls surfaced in the console as operator-console-affecting changes.
 - After rebuilding, verify the relevant operator-console page or API reflects the change before reporting completion.
 - Raw JSON editing must never be an operator-console UI path. Replace raw JSON editors with proper UI paths such as forms, selectors, lists, builders, toggles, and validated schema-driven controls.
