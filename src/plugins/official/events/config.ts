@@ -225,7 +225,7 @@ export function parseEventsConfig(input: unknown): EventsConfig {
 
 export function localizeDefaultEventProfiles(profiles: EventProfile[], t: TranslateFn): EventProfile[] {
   return profiles.map((profile) => isDefaultClimbingEventProfile(profile)
-    ? localizedDefaultClimbingEventProfile(t)
+    ? localizedDefaultClimbingEventProfile(profile, t)
     : profile);
 }
 
@@ -233,35 +233,92 @@ export function eventProfilePermission(profile: EventProfile): string {
   return `${EVENT_CREATE_PERMISSION_PREFIX}${profile.permissionSuffix?.trim() || profile.id}`;
 }
 
-function localizedDefaultClimbingEventProfile(t: TranslateFn): EventProfile {
+function localizedDefaultClimbingEventProfile(profile: EventProfile, t: TranslateFn): EventProfile {
   return {
-    ...defaultClimbingEventProfile,
-    label: t('official.events.profile.climbing.label'),
-    questions: defaultClimbingEventProfile.questions.map((question) => ({
+    ...profile,
+    label: localizeIfDefault(profile.label, defaultClimbingEventProfile.label, () => t('official.events.profile.climbing.label')),
+    questions: profile.questions.map((question) => ({
       ...question,
-      prompt: t(`official.events.profile.climbing.question.${question.key}`)
+      prompt: localizeIfDefault(
+        question.prompt,
+        defaultQuestionByKey(question.key)?.prompt,
+        () => t(`official.events.profile.climbing.question.${question.key}`)
+      )
     })),
     poll: {
-      ...defaultClimbingEventProfile.poll,
-      titleTemplate: t('official.events.profile.climbing.poll.titleTemplate'),
-      responseClasses: defaultClimbingEventProfile.poll.responseClasses.map((responseClass) => ({
+      ...profile.poll,
+      titleTemplate: localizeIfDefault(
+        profile.poll.titleTemplate,
+        defaultClimbingEventProfile.poll.titleTemplate,
+        () => t('official.events.profile.climbing.poll.titleTemplate')
+      ),
+      responseClasses: profile.poll.responseClasses.map((responseClass) => ({
         ...responseClass,
-        label: t(`official.events.profile.climbing.responseClass.${responseClass.id}`)
+        label: localizeIfDefault(
+          responseClass.label,
+          defaultResponseClassById(responseClass.id)?.label,
+          () => t(`official.events.profile.climbing.responseClass.${responseClass.id}`)
+        )
       })),
-      options: defaultClimbingEventProfile.poll.options.map((option) => ({
+      options: profile.poll.options.map((option) => ({
         ...option,
-        label: t(`official.events.profile.climbing.poll.option.${option.id}`)
+        label: localizeIfDefault(
+          option.label,
+          defaultPollOptionById(option.id)?.label,
+          () => t(`official.events.profile.climbing.poll.option.${option.id}`)
+        )
       }))
     },
     group: {
-      ...defaultClimbingEventProfile.group,
-      titleTemplate: t('official.events.profile.climbing.group.titleTemplate')
+      ...profile.group,
+      titleTemplate: localizeIfDefault(
+        profile.group.titleTemplate,
+        defaultClimbingEventProfile.group.titleTemplate,
+        () => t('official.events.profile.climbing.group.titleTemplate')
+      )
     }
   };
 }
 
 function isDefaultClimbingEventProfile(profile: EventProfile): boolean {
-  return JSON.stringify(profile) === JSON.stringify(defaultClimbingEventProfile);
+  if (profile.id !== defaultClimbingEventProfile.id) {
+    return false;
+  }
+  const questionTypes = new Map(profile.questions.map((question) => [question.key, question.type]));
+  for (const question of defaultClimbingEventProfile.questions) {
+    if (questionTypes.get(question.key) !== question.type) {
+      return false;
+    }
+  }
+  const responseClassIds = new Set(profile.poll.responseClasses.map((responseClass) => responseClass.id));
+  for (const responseClass of defaultClimbingEventProfile.poll.responseClasses) {
+    if (!responseClassIds.has(responseClass.id)) {
+      return false;
+    }
+  }
+  const optionResponseClasses = new Map(profile.poll.options.map((option) => [option.id, option.responseClassId]));
+  for (const option of defaultClimbingEventProfile.poll.options) {
+    if (optionResponseClasses.get(option.id) !== option.responseClassId) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function localizeIfDefault(current: string, defaultValue: string | undefined, localizedValue: () => string): string {
+  return defaultValue !== undefined && current === defaultValue ? localizedValue() : current;
+}
+
+function defaultQuestionByKey(key: string): EventQuestion | undefined {
+  return defaultClimbingEventProfile.questions.find((question) => question.key === key);
+}
+
+function defaultResponseClassById(id: string): EventResponseClass | undefined {
+  return defaultClimbingEventProfile.poll.responseClasses.find((responseClass) => responseClass.id === id);
+}
+
+function defaultPollOptionById(id: string): EventPollOption | undefined {
+  return defaultClimbingEventProfile.poll.options.find((option) => option.id === id);
 }
 
 function normalizeEventsConfigInput(input: unknown): unknown {

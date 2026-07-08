@@ -109,6 +109,41 @@ describe('official.events', () => {
       options: [{ label: 'Escalada', value: 'climbing' }],
       presentation: 'text'
     });
+
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const savedProfile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        permissionSuffix: 'climbing-special',
+        poll: {
+          ...baseProfile.poll,
+          closeOffsetHoursBeforeStart: 12
+        },
+        group: {
+          ...baseProfile.group,
+          cleanupOffsetHoursAfterStart: 72
+        }
+      }]
+    }).eventProfiles[0]!;
+    const localizedSavedProfile = localizeDefaultEventProfiles([savedProfile], t)[0]!;
+
+    expect(localizedSavedProfile.permissionSuffix).toBe('climbing-special');
+    expect(localizedSavedProfile.poll.closeOffsetHoursBeforeStart).toBe(12);
+    expect(localizedSavedProfile.group.cleanupOffsetHoursAfterStart).toBe(72);
+    expect(localizedSavedProfile.label).toBe('Escalada');
+    expect(localizedSavedProfile.questions.map((question) => question.prompt)).toEqual(['Onde', 'Quando', 'Estilo de escalada']);
+
+    const editedProfile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        questions: baseProfile.questions.map((question) => question.key === 'place'
+          ? { ...question, prompt: 'Meeting point' }
+          : question)
+      }]
+    }).eventProfiles[0]!;
+    const localizedEditedProfile = localizeDefaultEventProfiles([editedProfile], t)[0]!;
+
+    expect(localizedEditedProfile.questions.map((question) => question.prompt)).toEqual(['Meeting point', 'Quando', 'Estilo de escalada']);
   });
 
   it('rejects event profile templates that reference undeclared variables', () => {
