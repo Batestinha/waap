@@ -25,18 +25,28 @@ export function registerSchedulerCommands(context: PluginCommandContext): void {
     const config = parseSchedulerConfig(await runtime.configFor(scopeId));
     const existing = await listSchedules(runtime.dataStore, scopeId);
     if (existing.length >= config.limits.maxSchedulesPerScope) {
-      return { handled: true, text: `Schedule limit reached (${config.limits.maxSchedulesPerScope}).` };
+      return {
+        handled: true,
+        text: ctx.t('official.scheduler-announcements.limitReached', {
+          limit: String(config.limits.maxSchedulesPerScope)
+        })
+      };
     }
     const parsed = parseScheduleSpec(ctx.command.args);
     if (!parsed.parsed) {
-      return { handled: true, text: parsed.error ?? 'Invalid schedule.' };
+      return { handled: true, text: parsed.error ?? ctx.t('official.scheduler-announcements.invalidSchedule') };
     }
     const message = ctx.command.args.slice(parsed.messageStart).join(' ').trim();
     if (!message) {
-      return { handled: true, text: 'Usage: /schedule add once|daily|weekly ... <message>' };
+      return { handled: true, text: ctx.t('official.scheduler-announcements.usageScheduleAdd') };
     }
     if (message.length > config.limits.maxMessageLength) {
-      return { handled: true, text: `Message exceeds ${config.limits.maxMessageLength} characters.` };
+      return {
+        handled: true,
+        text: ctx.t('official.scheduler-announcements.messageTooLong', {
+          limit: String(config.limits.maxMessageLength)
+        })
+      };
     }
     const record = buildSchedule({
       scopeId,
@@ -83,7 +93,7 @@ export function registerSchedulerCommands(context: PluginCommandContext): void {
   router.register('announce', 'now', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const text = commandText(ctx);
     if (!text) {
-      return { handled: true, text: 'Usage: /announce now <message>' };
+      return { handled: true, text: ctx.t('official.scheduler-announcements.usageAnnounceNow') };
     }
     return {
       handled: true,
@@ -96,7 +106,7 @@ export function registerSchedulerCommands(context: PluginCommandContext): void {
     const scopeId = requireScopeId(ctx);
     const parsed = parseAtArgs(ctx);
     if (!parsed.runAt) {
-      return { handled: true, text: 'Usage: /announce at <ISO-or-local-time> <message>' };
+      return { handled: true, text: ctx.t('official.scheduler-announcements.usageAnnounceAt') };
     }
     const record = buildSchedule({
       scopeId,
@@ -129,7 +139,7 @@ export function registerSchedulerCommands(context: PluginCommandContext): void {
     const start = parseTimeOfDay(ctx.command.args[0] ?? '');
     const end = parseTimeOfDay(ctx.command.args[1] ?? '');
     if (!start || !end) {
-      return { handled: true, text: 'Usage: /quiet-hours set <HH:mm> <HH:mm>' };
+      return { handled: true, text: ctx.t('official.scheduler-announcements.usageQuietHoursSet') };
     }
     await runtime.setConfig(requireScopeId(ctx), { quietHours: { start, end } });
     return { handled: true, text: ctx.t('official.scheduler-announcements.updated') };
@@ -142,7 +152,7 @@ export function registerSchedulerCommands(context: PluginCommandContext): void {
     const parsed = parseAtArgs(ctx, 1);
     const durationSeconds = parsePositiveInteger(ctx.command.args[parsed.durationIndex]);
     if (!parsed.runAt || !durationSeconds) {
-      return { handled: true, text: 'Usage: /group-lock at <ISO-or-local-time> <durationSeconds> [reason]' };
+      return { handled: true, text: ctx.t('official.scheduler-announcements.usageGroupLockAt') };
     }
     const reason = ctx.command.args.slice(parsed.durationIndex + 1).join(' ').trim() || 'scheduled group lock';
     const record = buildSchedule({

@@ -45,6 +45,8 @@ export function runtimeContext(input: {
   audit?: PluginRuntimeContext['audit'] | undefined;
   exportChatArchive?: PluginRuntimeContext['exportChatArchive'] | undefined;
 }): PluginRuntimeContext {
+  const i18n = new I18nService();
+  i18n.registerDefaultCatalog(i18n.getDefaultLocale(), input.manifest.messageNamespace, input.manifest.defaultMessages);
   return {
     pluginId: input.pluginId,
     manifest: input.manifest,
@@ -54,7 +56,7 @@ export function runtimeContext(input: {
     dataStore: input.dataStore ?? new MemoryPluginDataStore(),
     ephemeralStore: input.ephemeralStore ?? new MemoryPluginEphemeralStore(input.pluginId),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
-    i18n: new I18nService(),
+    i18n,
     configFor: vi.fn().mockResolvedValue(input.config ?? {}),
     enabledFor: vi.fn().mockResolvedValue(true),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive } : {})
@@ -76,7 +78,9 @@ export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, 
       managementMode: 'MANAGE'
     })
   };
-  const router = new Router(guard as never, undefined, false, new I18nService());
+  const i18n = new I18nService();
+  i18n.registerDefaultCatalog(i18n.getDefaultLocale(), plugin.manifest.messageNamespace, plugin.manifest.defaultMessages);
+  const router = new Router(guard as never, undefined, false, i18n);
   const dataStore = new MemoryPluginDataStore();
   const ephemeralStore = new MemoryPluginEphemeralStore(plugin.manifest.pluginId);
   let config = { ...initialConfig };
@@ -86,7 +90,7 @@ export function commandHarness(plugin: BotPlugin, initialConfig: Record<string, 
     config: {} as never,
     flowEngine: {} as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
-    i18n: new I18nService(),
+    i18n,
     pluginId: plugin.manifest.pluginId,
     manifest: plugin.manifest,
     dataStore,

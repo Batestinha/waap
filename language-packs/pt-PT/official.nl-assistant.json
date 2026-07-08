@@ -10,6 +10,18 @@
   "official.nl-assistant.quotaCleared": "Substituição de quota do assistente limpa.",
   "official.nl-assistant.quotaNoOverride": "Não havia substituição de quota do assistente para essa conta.",
   "official.nl-assistant.usageAsk": "Utilização: /assistant ask <pergunta>",
+  "official.nl-assistant.usagePlatform": "Utilizacao: /assistant platform <pergunta>",
   "official.nl-assistant.usageConfig": "Utilização: /assistant config [key=value ...]",
-  "official.nl-assistant.usageQuota": "Utilização: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear"
+  "official.nl-assistant.usageQuota": "Utilização: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear",
+  "official.nl-assistant.invalidQuotaConfig": "Configuracao de quota do assistente invalida: {reason}",
+  "official.nl-assistant.questionTooLong": "A pergunta e demasiado longa. Limite={limit} caracteres.",
+  "official.nl-assistant.approval.confirm": "Confirmar",
+  "official.nl-assistant.approval.cancel": "Cancelar",
+  "official.nl-assistant.approval.question": "Confirmar execucao da ferramenta do assistente?\n{calls}",
+  "official.nl-assistant.approval.cancelled": "Execucao da ferramenta do assistente cancelada.",
+  "official.nl-assistant.approval.wrongRequester": "A execucao da ferramenta do assistente nao foi confirmada pelo pedido original.",
+  "official.nl-assistant.approval.needsConfirmation": "{tool} requer confirmacao.",
+  "official.nl-assistant.approval.executed": "O assistente executou {count} ferramenta(s) aprovada(s).",
+  "official.nl-assistant.approval.summary": "{header}\nResultados:\n{results}",
+  "official.nl-assistant.approval.resultLine": "- {tool}: estado={status} {content}"
 }

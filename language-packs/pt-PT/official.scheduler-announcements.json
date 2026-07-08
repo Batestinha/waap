@@ -8,5 +8,13 @@
   "official.scheduler-announcements.notFound": "Agenda não encontrada.",
   "official.scheduler-announcements.none": "Não há agendas configuradas.",
   "official.scheduler-announcements.sent": "Ação de anúncio pedida.",
+  "official.scheduler-announcements.limitReached": "Limite de agendas atingido ({limit}).",
+  "official.scheduler-announcements.invalidSchedule": "Agenda invalida.",
+  "official.scheduler-announcements.usageScheduleAdd": "Utilizacao: /schedule add once|daily|weekly ... <mensagem>",
+  "official.scheduler-announcements.messageTooLong": "A mensagem excede {limit} caracteres.",
+  "official.scheduler-announcements.usageAnnounceNow": "Utilizacao: /announce now <mensagem>",
+  "official.scheduler-announcements.usageAnnounceAt": "Utilizacao: /announce at <hora-ISO-ou-local> <mensagem>",
+  "official.scheduler-announcements.usageQuietHoursSet": "Utilizacao: /quiet-hours set <HH:mm> <HH:mm>",
+  "official.scheduler-announcements.usageGroupLockAt": "Utilizacao: /group-lock at <hora-ISO-ou-local> <duracaoSegundos> [motivo]",
   "official.scheduler-announcements.status": "Agendador ativo={enabled}, fuso horário={timezone}, horas de silêncio={quietHours}."
 }

@@ -17,6 +17,7 @@ export function createModerationHooks(context: PluginRuntimeContext): PluginRunt
       }
 
       const violations = evaluateMessageRules(config, event.message);
+      const t = await context.i18n.translatorForIdentity(event.actorWid, event.scopeId);
       if (config.flood.enabled) {
         const count = await countMessageInWindow({
           ephemeralStore: context.ephemeralStore,
@@ -55,7 +56,8 @@ export function createModerationHooks(context: PluginRuntimeContext): PluginRunt
           actorWid: event.actorWid,
           messageId: event.message.id,
           warningCount: warnings.length,
-          violation
+          violation,
+          t
         }));
       }
       return actions;

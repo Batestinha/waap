@@ -3,6 +3,7 @@ import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../adminBot/router/commandRouter';
 import type { MessageActor } from '../identity/messageActor';
 import type { AppConfig } from '../config/runtimeConfig';
+import type { TranslateFn } from '../i18n';
 import type { PluginAction } from '../pluginRuntime/runtime/pluginActionTypes';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../pluginRuntime/runtime/pluginEphemeralStore';
@@ -40,6 +41,7 @@ export interface AssistantToolContext {
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   context: AssistantContext;
+  translate?: TranslateFn | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
   commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
   botCapabilities?: GroupCapabilities | undefined;

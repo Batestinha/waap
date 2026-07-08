@@ -35,13 +35,13 @@ export function registerOnboardingCommands(context: PluginCommandContext): void 
 
   router.register('rules', 'show', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const config = parseOnboardingConfig(await runtime.configFor(requireScopeId(ctx)));
-    return { handled: true, text: config.rules.text || 'No rules configured.' };
+    return { handled: true, text: config.rules.text || ctx.t('official.onboarding-rules.noRules') };
   });
   router.register('rules', 'set', groupPluginCommand(pluginId), async (ctx) => toggle(ctx, runtime, { rules: { text: commandText(ctx) } }));
   router.register('rules', 'require-acceptance', groupPluginCommand(pluginId), async (ctx) => {
     const enabled = parseBoolean(ctx.command.args[0]);
     if (enabled === undefined) {
-      return { handled: true, text: 'Usage: /rules require-acceptance on|off' };
+      return { handled: true, text: ctx.t('official.onboarding-rules.usageRulesAcceptance') };
     }
     return toggle(ctx, runtime, { rules: { requireAcceptance: enabled } });
   });
@@ -51,23 +51,36 @@ export function registerOnboardingCommands(context: PluginCommandContext): void 
   router.register('captcha', 'off', groupPluginCommand(pluginId), async (ctx) => toggle(ctx, runtime, { captcha: { enabled: false } }));
   router.register('captcha', 'status', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const config = parseOnboardingConfig(await runtime.configFor(requireScopeId(ctx)));
-    return { handled: true, text: `captcha=${config.captcha.enabled} ttl=${config.captcha.ttlSeconds} removeOnTimeout=${config.captcha.removeOnTimeout}` };
+    return {
+      handled: true,
+      text: ctx.t('official.onboarding-rules.captchaStatus', {
+        enabled: String(config.captcha.enabled),
+        ttlSeconds: String(config.captcha.ttlSeconds),
+        removeOnTimeout: String(config.captcha.removeOnTimeout)
+      })
+    };
   });
 
   router.register('joinpolicy', 'status', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const config = parseOnboardingConfig(await runtime.configFor(requireScopeId(ctx)));
-    return { handled: true, text: `autoApprove=${config.membershipRequests.autoApprove} autoReject=${config.membershipRequests.autoReject}` };
+    return {
+      handled: true,
+      text: ctx.t('official.onboarding-rules.joinPolicyStatus', {
+        autoApprove: String(config.membershipRequests.autoApprove),
+        autoReject: String(config.membershipRequests.autoReject)
+      })
+    };
   });
   router.register('joinpolicy', 'autoapprove', groupPluginCommand(pluginId), async (ctx) => {
     const enabled = parseBoolean(ctx.command.args[0]);
     return enabled === undefined
-      ? { handled: true, text: 'Usage: /joinpolicy autoapprove on|off' }
+      ? { handled: true, text: ctx.t('official.onboarding-rules.usageAutoApprove') }
       : toggle(ctx, runtime, { membershipRequests: { autoApprove: enabled } });
   });
   router.register('joinpolicy', 'autoreject', groupPluginCommand(pluginId), async (ctx) => {
     const enabled = parseBoolean(ctx.command.args[0]);
     return enabled === undefined
-      ? { handled: true, text: 'Usage: /joinpolicy autoreject on|off' }
+      ? { handled: true, text: ctx.t('official.onboarding-rules.usageAutoReject') }
       : toggle(ctx, runtime, { membershipRequests: { autoReject: enabled } });
   });
 
@@ -75,7 +88,13 @@ export function registerOnboardingCommands(context: PluginCommandContext): void 
   router.register('probation', 'off', groupPluginCommand(pluginId), async (ctx) => toggle(ctx, runtime, { probation: { enabled: false } }));
   router.register('probation', 'status', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const config = parseOnboardingConfig(await runtime.configFor(requireScopeId(ctx)));
-    return { handled: true, text: `probation=${config.probation.enabled} durationSeconds=${config.probation.durationSeconds}` };
+    return {
+      handled: true,
+      text: ctx.t('official.onboarding-rules.probationStatus', {
+        enabled: String(config.probation.enabled),
+        durationSeconds: String(config.probation.durationSeconds)
+      })
+    };
   });
 }
 

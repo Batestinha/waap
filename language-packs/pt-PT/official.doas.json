@@ -18,5 +18,16 @@
   "official.doas.linkedParentRequired": "Esta acao precisa de um grupo filho de comunidade herdada como alvo.",
   "official.doas.usage": "Utilizacao: /doas status|lock|unlock|delete|approve|reject|add|remove|promote|demote|subject|description|info-lock|info-unlock|revoke-invite|unlink-community [--chat nome-ou-id] [--fanout children|all] [--confirm] ...",
   "official.doas.planned": "{action} em fila para {count} grupo(s).",
+  "official.doas.toolPermissionDenied": "Permissao negada para {action}: {reasons}",
+  "official.doas.toolDisabled": "DoAS esta desativado no ambito {scopeId}.",
+  "official.doas.toolProtectedSession": "Recuso executar {action} sobre a sessao WhatsApp {target}.",
+  "official.doas.toolTargetChanged": "O conjunto de alvos mudou desde a pre-visualizacao: {reason}. Pre-visualiza novamente antes de executar.",
+  "official.doas.toolQueuedActions": "{count} acao(oes) {action} em fila.",
+  "official.doas.toolTextRequired": "A acao {action} requer texto.",
+  "official.doas.toolLinkedParentRequired": "A acao unlink-community precisa de um grupo filho com comunidade herdada como alvo.",
+  "official.doas.toolQueuedGroupActions": "{action} em fila para {count} grupo(s).",
+  "official.doas.toolPreview": "Pre-visualizacao selecionou {selected} participante(s) em {groups} grupo(s); excluidos {excluded}.",
+  "official.doas.toolExecutionQueued": "{count} acao(oes) {action} em fila.",
+  "official.doas.toolExecutionNotQueued": "Nao colocou {count} acao(oes) {action} em fila.",
   "official.doas.status": "doas ativo={enabled} confirmarAltoRisco={confirmHighRisk} fanout={fanout} maxFanout={maxFanout} alvo={target} botAdmin={botAdmin}"
 }

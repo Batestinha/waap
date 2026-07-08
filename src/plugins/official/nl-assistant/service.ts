@@ -27,7 +27,7 @@ import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runti
 import type { PluginMediaStore } from '../../../platform/pluginRuntime/runtime/pluginMediaStore';
 import type { PluginRuntimeCatalog, PluginPermissionExplanation } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { GroupCapabilities, NormalizedMessage } from '../../../platform/transport/transportTypes';
-import type { LocaleResolutionContext, ResolvedLocale } from '../../../platform/i18n/types';
+import type { LocaleResolutionContext, ResolvedLocale, TranslateFn } from '../../../platform/i18n';
 import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginActions } from './auditAdapter';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { executeAssistantToolCall } from './execution';
@@ -53,6 +53,7 @@ export interface AssistantConversationRuntime {
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
   assistantTools?: AssistantTool[] | undefined;
   resolveLocale?: ((input: LocaleResolutionContext) => Promise<ResolvedLocale>) | undefined;
+  translateResolvedLocale?: ((locale: ResolvedLocale) => TranslateFn) | undefined;
 }
 
 export interface AssistantConversationInput {
@@ -107,6 +108,9 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     ? await input.runtime.botCapabilitiesFor(groupWid).catch(() => undefined)
     : undefined;
   const responseLocale = await resolveAssistantResponseLocale(input);
+  const translate = responseLocale && input.runtime.translateResolvedLocale
+    ? input.runtime.translateResolvedLocale(responseLocale)
+    : undefined;
   const commandInventory = await commandInventoryForAssistant({
     commands: input.runtime.commandInventory?.() ?? [],
     plane: input.plane,
@@ -177,6 +181,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     ...(groupWid ? { groupWid } : {}),
     ...(input.managementMode ? { managementMode: input.managementMode } : {}),
     context: assistantContext,
+    ...(translate ? { translate } : {}),
     ...(input.runtime.catalog ? { catalog: input.runtime.catalog } : {}),
     commandInventory: input.runtime.commandInventory,
     ...(botCapabilities ? { botCapabilities } : {}),

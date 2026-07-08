@@ -47,16 +47,19 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. It uses `whatsapp-we
 - Use the transport interface for all chat sends, polls, media downloads, documents, and group operations.
 - Keep tests free of live WhatsApp dependencies.
 - Operator console controls should auto-save by default without moving scroll position, including non-dangerous secrets; use explicit save/apply buttons only for dangerous or confirmation-required entries. Dangerous controls should prompt and save on blur/change immediately, with the button kept only as a fallback.
+- Plugin-facing user text must be localizable. Command replies, hook-generated messages, flow prompts, poll choices, assistant tool summaries, approval prompts, and other bot-visible plugin strings must live in the plugin message catalog and be emitted through `ctx.t`, `input.t`, or `context.i18n` translators. Do not add hard-coded English in `text`, `question`, `label`, `prompt`, `completionReply`, or direct `sendText` calls except for user-configured content and technical identifiers.
+- Any plugin message catalog change must update checked-in language packs, including `language-packs/pt-PT`, and pass `npm run language-pack:completeness`. Official plugins must pass the official registry language-catalog validator before they are exported from `src/plugins/official/index.ts`.
 
 ## Adding A Plugin
 
 1. Add a folder under `src/plugins/<pluginName>`.
 2. Export a `BotPlugin` with a manifest containing `pluginId`, kind, version, commands, permissions, capabilities, dangerous actions, jobs, and config schema.
-3. Add command handlers through the command router instead of coupling to the adapter.
-4. Add policy checks before state changes or transport operations.
-5. Add tests for parser, authorization, flow, and manifest behavior.
-6. Update `README.md` when commands or setup change.
-7. Register first-party plugins through `src/plugins/official/index.ts` and `src/platform/pluginRuntime/registry.ts`; do not wire optional behavior directly in `src/runtime/botInstance/main.ts`.
+3. Put all plugin-facing default text in `messages.ts` / `manifest.defaultMessages`, keep keys under the plugin `messageNamespace`, and add corresponding language-pack entries.
+4. Add command handlers through the command router instead of coupling to the adapter.
+5. Add policy checks before state changes or transport operations.
+6. Add tests for parser, authorization, flow, manifest behavior, and localization coverage where the plugin emits user-facing text.
+7. Update `README.md` when commands or setup change.
+8. Register first-party plugins through `src/plugins/official/index.ts` and `src/platform/pluginRuntime/registry.ts`; do not wire optional behavior directly in `src/runtime/botInstance/main.ts`.
 
 ## Adding A Prisma Migration
 

@@ -5,5 +5,20 @@
   "official.insights.updated": "Definição de estatísticas atualizada.",
   "official.insights.status": "Relatórios semanais ativos={weeklyEnabled}, dia={weeklyDay}, hora={weeklyTime}.",
   "official.insights.noData": "Não há dados de estatísticas disponíveis para esse período.",
-  "official.insights.moderationUnavailable": "A agregação de auditoria de moderação ainda não está ativada."
+  "official.insights.moderationUnavailable": "A agregação de auditoria de moderação ainda não está ativada.",
+  "official.insights.title.today": "Hoje",
+  "official.insights.title.week": "Ultimos 7 dias",
+  "official.insights.title.weekly": "Estatisticas semanais do grupo",
+  "official.insights.report.messages": "Mensagens: {count}",
+  "official.insights.report.commands": "Comandos: {count}",
+  "official.insights.report.links": "Links: {links} em {messages} mensagens",
+  "official.insights.report.media": "Ficheiros media: {count}",
+  "official.insights.report.forwarded": "Reencaminhadas: {count}",
+  "official.insights.report.participantEvents": "Eventos de participantes: {summary}",
+  "official.insights.report.none": "nenhum",
+  "official.insights.stats.participantEvents": "Eventos de participantes: {events}",
+  "official.insights.stats.activity": "Mensagens={messages} comandos={commands}",
+  "official.insights.stats.links": "Links={links} mensagensComLinks={linkMessages}",
+  "official.insights.stats.media": "Media={media} reencaminhadas={forwarded}",
+  "official.insights.reportRequested": "Acao de relatorio pedida."
 }

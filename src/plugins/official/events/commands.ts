@@ -63,7 +63,11 @@ export function registerEventsCommands(context: PluginCommandContext): void {
     const config = parseEventsConfig(await runtime.configFor(requireScopeId(ctx), ctx.message.senderWid));
     return {
       handled: true,
-      text: `events enabled=${config.enabled} profiles=${config.eventProfiles.map((profile) => profile.id).join(',') || 'none'} timezone=${config.timezone}`
+      text: ctx.t('official.events.status', {
+        enabled: String(config.enabled),
+        profiles: config.eventProfiles.map((profile) => profile.id).join(',') || ctx.t('official.events.none'),
+        timezone: config.timezone
+      })
     };
   });
 
@@ -71,9 +75,9 @@ export function registerEventsCommands(context: PluginCommandContext): void {
     auditAction: 'events.cancel',
     permission: 'events.manage',
     usage: '/event cancel'
-  }), async () => ({
+  }), async (ctx) => ({
     handled: true,
-    text: 'Reply "cancel" in the active event setup flow.'
+    text: ctx.t('official.events.cancelHelp')
   }));
 
   router.register('event', '*', eventCommand({

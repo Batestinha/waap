@@ -556,7 +556,15 @@ async function main(): Promise<void> {
       return false;
     }
     if (input.text.length > assistantConfig.maxQuestionLength) {
-      await transport.sendText(input.message.chatId, `Question is too long. Limit=${assistantConfig.maxQuestionLength} characters.`, {
+      const locale = await i18n.resolveLocale({
+        message: input.message,
+        actor: input.actor,
+        scopeId: target.target.scopeId
+      });
+      const t = i18n.translator(locale.locale, locale.languagePackScopes);
+      await transport.sendText(input.message.chatId, t('official.nl-assistant.questionTooLong', {
+        limit: String(assistantConfig.maxQuestionLength)
+      }), {
         quotedMessageId: input.message.id
       });
       return true;
@@ -583,7 +591,8 @@ async function main(): Promise<void> {
         botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
         explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput),
         assistantPlatformContext,
-        resolveLocale: (localeInput) => i18n.resolveLocale(localeInput)
+        resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
+        translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
       }
     });
     await pluginActionExecutor.executeMany({

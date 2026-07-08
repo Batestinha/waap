@@ -146,10 +146,10 @@ export async function executeAssistantToolCall(input: AssistantToolExecutionInpu
       purpose: ASSISTANT_TOOL_APPROVAL_PURPOSE,
       subjectType: 'AssistantToolExecution',
       subjectId: pending.id,
-      question: confirmationQuestion([input.call]),
+      question: confirmationQuestion(input.toolContext, [input.call]),
       options: [
-        { id: 'confirm', label: 'Confirm' },
-        { id: 'cancel', label: 'Cancel' }
+        { id: 'confirm', label: translate(input.toolContext, 'official.nl-assistant.approval.confirm', {}, 'Confirm') },
+        { id: 'cancel', label: translate(input.toolContext, 'official.nl-assistant.approval.cancel', {}, 'Cancel') }
       ],
       recipientWids: [input.message.chatId],
       eligibleVoterWids: pending.actorAliases,
@@ -165,7 +165,9 @@ export async function executeAssistantToolCall(input: AssistantToolExecutionInpu
         status: 'needs_approval',
         content: {
           pendingId: pending.id,
-          summary: `${input.call.name} requires confirmation.`
+          summary: translate(input.toolContext, 'official.nl-assistant.approval.needsConfirmation', {
+            tool: input.call.name
+          }, `${input.call.name} requires confirmation.`)
         }
       },
       pluginActions: [{
@@ -196,16 +198,27 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
       return false;
     }
     await runtime.ephemeralStore.delete(pendingKey(pending.id));
+    const toolContext = await runtime.createToolContext(pending);
     if (lock.selectedOptions.some((option) => option.id === 'cancel')) {
-      await activeTransport.sendText(pending.chatId, 'Assistant tool execution cancelled.');
+      await activeTransport.sendText(
+        pending.chatId,
+        translate(toolContext, 'official.nl-assistant.approval.cancelled', {}, 'Assistant tool execution cancelled.')
+      );
       return true;
     }
     if (!pending.actorAliases.includes(lock.voterWid)) {
-      await activeTransport.sendText(pending.chatId, 'Assistant tool execution was not confirmed by the original requester.');
+      await activeTransport.sendText(
+        pending.chatId,
+        translate(
+          toolContext,
+          'official.nl-assistant.approval.wrongRequester',
+          {},
+          'Assistant tool execution was not confirmed by the original requester.'
+        )
+      );
       return true;
     }
 
-    const toolContext = await runtime.createToolContext(pending);
     const registry = runtime.toolRegistry();
     const results: AssistantToolResult[] = [];
     const pluginActions: PluginAction[] = [];
@@ -252,7 +265,7 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
       pluginActions.push(...executed.pluginActions);
     }
 
-    await activeTransport.sendText(pending.chatId, approvalExecutionSummary(results));
+    await activeTransport.sendText(pending.chatId, approvalExecutionSummary(toolContext, results));
     for (const action of pluginActions) {
       if (action.type === 'audit.record') {
         await toolContext.ephemeralStore.set(
@@ -377,18 +390,35 @@ function pendingToolExecution(input: AssistantToolExecutionInput): PendingAssist
   };
 }
 
-function confirmationQuestion(calls: AssistantToolCall[]): string {
-  return [
+function confirmationQuestion(context: AssistantToolContext, calls: AssistantToolCall[]): string {
+  const callLines = calls.map((call, index) => `${index + 1}. ${call.name} ${JSON.stringify(call.input)}`).join('\n');
+  return translate(context, 'official.nl-assistant.approval.question', {
+    calls: callLines
+  }, [
     'Confirm assistant tool execution?',
-    ...calls.map((call, index) => `${index + 1}. ${call.name} ${JSON.stringify(call.input)}`)
-  ].join('\n');
+    callLines
+  ].join('\n'));
 }
 
-function approvalExecutionSummary(results: AssistantToolResult[]): string {
-  return [
-    `Assistant executed ${results.length} approved tool${results.length === 1 ? '' : 's'}.`,
-    ...results.map((result) => `- ${result.name}: ${result.status}${toolResultText(result)}`)
-  ].join('\n');
+function approvalExecutionSummary(context: AssistantToolContext, results: AssistantToolResult[]): string {
+  const header = translate(context, 'official.nl-assistant.approval.executed', {
+    count: String(results.length)
+  }, `Assistant executed ${results.length} approved tool${results.length === 1 ? '' : 's'}.`);
+  const resultLines = results.map((result) => {
+    const content = toolResultText(result).trim();
+    return translate(context, 'official.nl-assistant.approval.resultLine', {
+      tool: result.name,
+      status: result.status,
+      content
+    }, `- ${result.name}: ${result.status}${toolResultText(result)}`);
+  }).join('\n');
+  return translate(context, 'official.nl-assistant.approval.summary', {
+    header,
+    results: resultLines
+  }, [
+    header,
+    resultLines
+  ].join('\n'));
 }
 
 function toolResultText(result: AssistantToolResult): string {
@@ -403,6 +433,15 @@ function toolResultText(result: AssistantToolResult): string {
     return ` - ${record.text}`;
   }
   return '';
+}
+
+function translate(
+  context: AssistantToolContext,
+  key: string,
+  params: Record<string, string | number | boolean | Date | null | undefined>,
+  fallback: string
+): string {
+  return context.translate?.(key, params) ?? fallback;
 }
 
 function pendingKey(id: string): string {

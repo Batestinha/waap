@@ -65,7 +65,8 @@ async function handleInsightsJob(context: PluginRuntimeContext, event: PluginJob
     }];
   }
   const records = await getDailyInsightsRange(context.dataStore, event.scopeId, previousDateKeys(7, event.runAt));
-  const report = renderInsightsReport('Weekly group insights', sumDailyInsights(records));
+  const t = await context.i18n.translatorForIdentity(event.groupWid ?? event.scopeId, event.scopeId);
+  const report = renderInsightsReport(t('official.insights.title.weekly'), sumDailyInsights(records), t);
   const actions: PluginAction[] = [];
   if (event.groupWid) {
     actions.push({

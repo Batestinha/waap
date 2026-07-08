@@ -1,4 +1,5 @@
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
+import type { TranslateFn } from '../../../platform/i18n';
 import type { ModerationConfig } from './config';
 import type { ModerationViolation } from './ruleEngine';
 
@@ -10,6 +11,7 @@ export function planModerationActions(input: {
   messageId: string;
   warningCount: number;
   violation: ModerationViolation;
+  t?: TranslateFn | undefined;
 }): PluginAction[] {
   const actions: PluginAction[] = [{
     type: 'audit.record',
@@ -35,7 +37,10 @@ export function planModerationActions(input: {
     actions.push({
       type: 'message.sendText',
       chatId: input.groupWid,
-      text: `Warning for ${input.actorWid}: ${input.violation.reason}`
+      text: input.t?.('official.moderation-basic.warningAction', {
+        user: input.actorWid,
+        reason: input.violation.reason
+      }) ?? `Warning for ${input.actorWid}: ${input.violation.reason}`
     });
   }
 

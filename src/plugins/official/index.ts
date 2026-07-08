@@ -1,5 +1,6 @@
 import type { BotPlugin } from '../../platform/pluginRuntime/types';
 import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
+import { defineOfficialPlugins } from './languageCatalog';
 import { archiveHistoryOnJoinControls } from './archive-history-on-join/controls';
 import { archiveHistoryOnJoinPlugin } from './archive-history-on-join';
 import { climbingGuideControls } from './climbing-guide/controls';
@@ -23,7 +24,7 @@ import { piwigoGalleryPlugin } from './piwigo-gallery';
 import { schedulerAnnouncementsControls } from './scheduler-announcements/controls';
 import { schedulerAnnouncementsPlugin } from './scheduler-announcements';
 
-export const OFFICIAL_PLUGINS: BotPlugin[] = [
+export const OFFICIAL_PLUGINS: BotPlugin[] = defineOfficialPlugins([
   moderationBasicPlugin,
   onboardingRulesPlugin,
   archiveHistoryOnJoinPlugin,
@@ -35,7 +36,7 @@ export const OFFICIAL_PLUGINS: BotPlugin[] = [
   climbingGuidePlugin,
   insightsPlugin,
   nlAssistantPlugin
-];
+]);
 
 export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
   archiveHistoryOnJoinPlugin,

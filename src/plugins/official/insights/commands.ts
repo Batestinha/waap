@@ -19,31 +19,60 @@ export function registerInsightsCommands(context: PluginCommandContext): void {
 
   router.register('stats', 'today', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const records = await getDailyInsightsRange(runtime.dataStore, requireScopeId(ctx), previousDateKeys(1));
-    return { handled: true, text: renderInsightsReport('Today', sumDailyInsights(records)) };
+    return {
+      handled: true,
+      text: renderInsightsReport(ctx.t('official.insights.title.today'), sumDailyInsights(records), ctx.t)
+    };
   });
   router.register('stats', 'week', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const records = await getDailyInsightsRange(runtime.dataStore, requireScopeId(ctx), previousDateKeys(7));
-    return { handled: true, text: renderInsightsReport('Last 7 days', sumDailyInsights(records)) };
+    return {
+      handled: true,
+      text: renderInsightsReport(ctx.t('official.insights.title.week'), sumDailyInsights(records), ctx.t)
+    };
   });
   router.register('stats', 'members', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const records = await getDailyInsightsRange(runtime.dataStore, requireScopeId(ctx), previousDateKeys(7));
     const insights = sumDailyInsights(records);
-    return { handled: true, text: `Participant events: ${JSON.stringify(insights.participantEvents)}` };
+    return {
+      handled: true,
+      text: ctx.t('official.insights.stats.participantEvents', {
+        events: JSON.stringify(insights.participantEvents)
+      })
+    };
   });
   router.register('stats', 'activity', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const records = await getDailyInsightsRange(runtime.dataStore, requireScopeId(ctx), previousDateKeys(7));
     const insights = sumDailyInsights(records);
-    return { handled: true, text: `Messages=${insights.messageCount} commands=${insights.commandLikeCount}` };
+    return {
+      handled: true,
+      text: ctx.t('official.insights.stats.activity', {
+        messages: String(insights.messageCount),
+        commands: String(insights.commandLikeCount)
+      })
+    };
   });
   router.register('stats', 'links', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const records = await getDailyInsightsRange(runtime.dataStore, requireScopeId(ctx), previousDateKeys(7));
     const insights = sumDailyInsights(records);
-    return { handled: true, text: `Links=${insights.linkCount} linkMessages=${insights.linkMessageCount}` };
+    return {
+      handled: true,
+      text: ctx.t('official.insights.stats.links', {
+        links: String(insights.linkCount),
+        linkMessages: String(insights.linkMessageCount)
+      })
+    };
   });
   router.register('stats', 'media', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const records = await getDailyInsightsRange(runtime.dataStore, requireScopeId(ctx), previousDateKeys(7));
     const insights = sumDailyInsights(records);
-    return { handled: true, text: `Media=${insights.mediaCount} forwarded=${insights.forwardedCount}` };
+    return {
+      handled: true,
+      text: ctx.t('official.insights.stats.media', {
+        media: String(insights.mediaCount),
+        forwarded: String(insights.forwardedCount)
+      })
+    };
   });
   router.register('stats', 'moderation', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => ({
     handled: true,
@@ -80,10 +109,10 @@ export function registerInsightsCommands(context: PluginCommandContext): void {
 
   router.register('report', 'send-now', groupPluginCommand(pluginId, { mutation: 'none' }), async (ctx) => {
     const records = await getDailyInsightsRange(runtime.dataStore, requireScopeId(ctx), previousDateKeys(7));
-    const report = renderInsightsReport('Last 7 days', sumDailyInsights(records));
+    const report = renderInsightsReport(ctx.t('official.insights.title.week'), sumDailyInsights(records), ctx.t);
     return {
       handled: true,
-      text: 'Report action requested.',
+      text: ctx.t('official.insights.reportRequested'),
       pluginActions: [{ type: 'message.sendText', chatId: ctx.message.chatId, text: report }]
     };
   });

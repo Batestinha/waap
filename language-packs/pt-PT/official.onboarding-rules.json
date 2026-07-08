@@ -6,5 +6,13 @@
   "official.onboarding-rules.status": "Integração ativa={enabled}, boas-vindas={welcome}, regras={rules}, captcha={captcha}, períodoProbatório={probation}.",
   "official.onboarding-rules.accepted": "Regras aceites. Bem-vindo.",
   "official.onboarding-rules.captchaPassed": "Captcha aprovado. Bem-vindo.",
-  "official.onboarding-rules.captchaFailed": "O captcha não correspondeu. Tenta novamente."
+  "official.onboarding-rules.captchaFailed": "O captcha não correspondeu. Tenta novamente.",
+  "official.onboarding-rules.noRules": "Nao ha regras configuradas.",
+  "official.onboarding-rules.usageRulesAcceptance": "Utilizacao: /rules require-acceptance on|off",
+  "official.onboarding-rules.captchaStatus": "captcha ativo={enabled} ttl={ttlSeconds} removerAoExpirar={removeOnTimeout}",
+  "official.onboarding-rules.joinPolicyStatus": "aprovarAutomaticamente={autoApprove} rejeitarAutomaticamente={autoReject}",
+  "official.onboarding-rules.usageAutoApprove": "Utilizacao: /joinpolicy autoapprove on|off",
+  "official.onboarding-rules.usageAutoReject": "Utilizacao: /joinpolicy autoreject on|off",
+  "official.onboarding-rules.probationStatus": "periodoProbatorio ativo={enabled} duracaoSegundos={durationSeconds}",
+  "official.onboarding-rules.captchaPrompt": "Captcha para {user}: responde com {answer}"
 }

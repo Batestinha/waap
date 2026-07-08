@@ -41,6 +41,7 @@ export function createOnboardingHooks(context: PluginRuntimeContext): PluginRunt
 
       if (isArrival(event)) {
         for (const userWid of event.affectedWids) {
+          const t = await context.i18n.translatorForIdentity(userWid, event.scopeId);
           if (config.joinLog.enabled) {
             actions.push({
               type: 'audit.record',
@@ -64,7 +65,14 @@ export function createOnboardingHooks(context: PluginRuntimeContext): PluginRunt
           if (config.captcha.enabled) {
             const challenge = generateCaptcha(event.scopeId, userWid, event.receivedAt);
             await setCaptcha(context.ephemeralStore, event.scopeId, userWid, challenge, config.captcha.ttlSeconds);
-            actions.push({ type: 'message.sendText', chatId: event.chatId, text: `Captcha for ${userWid}: reply with ${challenge.answer}` });
+            actions.push({
+              type: 'message.sendText',
+              chatId: event.chatId,
+              text: t('official.onboarding-rules.captchaPrompt', {
+                user: userWid,
+                answer: challenge.answer
+              })
+            });
             actions.push({
               type: 'plugin.enqueueJob',
               pluginId: context.pluginId,
@@ -105,19 +113,20 @@ export function createOnboardingHooks(context: PluginRuntimeContext): PluginRunt
         return;
       }
       const body = event.message.body.trim();
+      const t = await context.i18n.translatorForIdentity(event.actorWid, event.scopeId);
       if (await hasPendingRules(context.dataStore, event.scopeId, event.actorWid)) {
         if (body.toLowerCase() === config.rules.acceptancePhrase.toLowerCase()) {
           await clearPendingRules(context.dataStore, event.scopeId, event.actorWid);
-          return [{ type: 'message.sendText', chatId: event.message.chatId, text: 'Rules accepted. Welcome.' }];
+          return [{ type: 'message.sendText', chatId: event.message.chatId, text: t('official.onboarding-rules.accepted') }];
         }
       }
       const captcha = await getCaptcha(context.ephemeralStore, event.scopeId, event.actorWid);
       if (captcha) {
         if (body === captcha.answer) {
           await clearCaptcha(context.ephemeralStore, event.scopeId, event.actorWid);
-          return [{ type: 'message.sendText', chatId: event.message.chatId, text: 'Captcha passed. Welcome.' }];
+          return [{ type: 'message.sendText', chatId: event.message.chatId, text: t('official.onboarding-rules.captchaPassed') }];
         }
-        return [{ type: 'message.sendText', chatId: event.message.chatId, text: 'Captcha did not match. Please try again.' }];
+        return [{ type: 'message.sendText', chatId: event.message.chatId, text: t('official.onboarding-rules.captchaFailed') }];
       }
     },
 

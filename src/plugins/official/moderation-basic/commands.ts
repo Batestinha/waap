@@ -55,7 +55,7 @@ export function registerModerationCommands(context: PluginCommandContext): void 
     const scopeId = requireScopeId(ctx);
     const [key, value] = ctx.command.args;
     if (!key || value === undefined) {
-      return { handled: true, text: 'Usage: /mod set <key> <value>' };
+      return { handled: true, text: ctx.t('official.moderation-basic.usageSet') };
     }
     await runtime.setConfig(scopeId, configPatch(key, value));
     return { handled: true, text: ctx.t('official.moderation-basic.updated') };
@@ -75,21 +75,21 @@ export function registerModerationCommands(context: PluginCommandContext): void 
     const [operation, ...rest] = ctx.command.args;
     const phrase = rest.join(' ').trim();
     if (operation === 'list') {
-      return { handled: true, text: config.bannedPhrases.join('\n') || 'No banned phrases configured.' };
+      return { handled: true, text: config.bannedPhrases.join('\n') || ctx.t('official.moderation-basic.noBannedPhrases') };
     }
     if (operation === 'add' && phrase) {
       await runtime.setConfig(scopeId, {
         bannedPhrases: [...new Set([...config.bannedPhrases, phrase])]
       });
-      return { handled: true, text: 'Banned phrase added.' };
+      return { handled: true, text: ctx.t('official.moderation-basic.bannedPhraseAdded') };
     }
     if (operation === 'remove' && phrase) {
       await runtime.setConfig(scopeId, {
         bannedPhrases: config.bannedPhrases.filter((candidate) => candidate !== phrase)
       });
-      return { handled: true, text: 'Banned phrase removed.' };
+      return { handled: true, text: ctx.t('official.moderation-basic.bannedPhraseRemoved') };
     }
-    return { handled: true, text: 'Usage: /mod banned list|add|remove <phrase>' };
+    return { handled: true, text: ctx.t('official.moderation-basic.usageBanned') };
   });
 
   router.register('mod', 'warn', groupPluginCommand(pluginId), async (ctx) => {
@@ -97,7 +97,7 @@ export function registerModerationCommands(context: PluginCommandContext): void 
     const { userWid, consumedArgs } = parseUserReference(ctx);
     const reason = commandText(ctx, consumedArgs) || 'manual warning';
     if (!userWid) {
-      return { handled: true, text: 'Usage: /mod warn <userWid-or-mention> <reason>' };
+      return { handled: true, text: ctx.t('official.moderation-basic.usageWarn') };
     }
     const config = parseModerationConfig(await runtime.configFor(scopeId));
     await addWarning({
@@ -115,7 +115,7 @@ export function registerModerationCommands(context: PluginCommandContext): void 
     const scopeId = requireScopeId(ctx);
     const { userWid, consumedArgs } = parseUserReference(ctx);
     if (!userWid) {
-      return { handled: true, text: 'Usage: /mod pardon <userWid-or-mention> [warningId]' };
+      return { handled: true, text: ctx.t('official.moderation-basic.usagePardon') };
     }
     await pardonWarning(runtime.dataStore, scopeId, userWid, ctx.command.args[consumedArgs]);
     return { handled: true, text: ctx.t('official.moderation-basic.pardoned', { user: userWid }) };
@@ -125,7 +125,7 @@ export function registerModerationCommands(context: PluginCommandContext): void 
     const scopeId = requireScopeId(ctx);
     const { userWid } = parseUserReference(ctx);
     if (!userWid) {
-      return { handled: true, text: 'Usage: /mod warnings <userWid-or-mention>' };
+      return { handled: true, text: ctx.t('official.moderation-basic.usageWarnings') };
     }
     const warnings = await listWarnings(runtime.dataStore, scopeId, userWid);
     return {
@@ -195,7 +195,12 @@ async function updateDomainList(
   const scopeId = requireScopeId(ctx);
   const domain = normalizeDomain(ctx.command.args[0] ?? '');
   if (!domain) {
-    return { handled: true, text: `Usage: /mod ${field === 'allowedDomains' ? 'allow-domain' : 'block-domain'} <domain>` };
+    return {
+      handled: true,
+      text: ctx.t('official.moderation-basic.usageDomain', {
+        command: field === 'allowedDomains' ? 'allow-domain' : 'block-domain'
+      })
+    };
   }
   const config = parseModerationConfig(await runtime.configFor(scopeId));
   await runtime.setConfig(scopeId, {

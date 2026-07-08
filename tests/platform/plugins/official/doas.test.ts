@@ -31,7 +31,7 @@ describe('official.doas', () => {
 
     const result = await harness.run('/doas lock maintenance window');
 
-    expect(result.text).toBe('official.doas.planned');
+    expect(result.text).toBe('Queued lock for 1 group(s).');
     expect(result.pluginActions).toEqual([
       expect.objectContaining({
         type: 'group.lockMessages',
@@ -47,8 +47,8 @@ describe('official.doas', () => {
     const rejected = await harness.run('/doas unlink-community');
     const accepted = await harness.run('/doas unlink-community --confirm');
 
-    expect(rejected.text).toBe('official.doas.confirmRequired');
-    expect(accepted.text).toBe('official.doas.planned');
+    expect(rejected.text).toBe('Add --confirm to run this high-risk action.');
+    expect(accepted.text).toBe('Queued unlink-community for 1 group(s).');
     expect(accepted.pluginActions).toEqual([
       expect.objectContaining({
         type: 'community.unlinkGroup',
@@ -63,22 +63,22 @@ describe('official.doas', () => {
     const harness = commandHarness(doasPlugin, { enabled: true });
 
     await expect(harness.run('/doas leave')).resolves.toMatchObject({
-      text: 'official.doas.confirmRequired'
+      text: 'Add --confirm to run this high-risk action.'
     });
     await expect(harness.run('/doas leave --confirm')).resolves.toMatchObject({
-      text: 'official.doas.planned',
+      text: 'Queued leave for 1 group(s).',
       pluginActions: [expect.objectContaining({ type: 'group.leave', groupWid: 'group@g.us' })]
     });
     await expect(harness.run('/doas decommission-group --confirm')).resolves.toMatchObject({
-      text: 'official.doas.planned',
+      text: 'Queued decommission-group for 1 group(s).',
       pluginActions: [expect.objectContaining({ type: 'group.decommission', groupWid: 'group@g.us' })]
     });
     await expect(harness.run('/doas decommission-community --confirm')).resolves.toMatchObject({
-      text: 'official.doas.planned',
+      text: 'Queued decommission-community for 1 group(s).',
       pluginActions: [expect.objectContaining({ type: 'community.decommission', groupWid: 'group@g.us' })]
     });
     await expect(harness.run('/doas decommission-community-children --confirm')).resolves.toMatchObject({
-      text: 'official.doas.planned',
+      text: 'Queued decommission-community-children for 1 group(s).',
       pluginActions: [expect.objectContaining({ type: 'community.decommissionWithChildren', groupWid: 'group@g.us' })]
     });
   });
@@ -89,7 +89,7 @@ describe('official.doas', () => {
     const rejected = await harness.run('/doas promote user@c.us');
     const accepted = await harness.run('/doas promote user@c.us --confirm');
 
-    expect(rejected.text).toBe('official.doas.confirmRequired');
+    expect(rejected.text).toBe('Add --confirm to run this high-risk action.');
     expect(rejected.pluginActions).toBeUndefined();
     expect(accepted.pluginActions).toEqual([
       expect.objectContaining({
@@ -105,7 +105,7 @@ describe('official.doas', () => {
 
     const result = await harness.run('/doas delete');
 
-    expect(result.text).toBe('official.doas.deleteReplyRequired');
+    expect(result.text).toBe('Reply to a message with /doas delete.');
     expect(result.pluginActions).toBeUndefined();
   });
 
@@ -117,9 +117,9 @@ describe('official.doas', () => {
     });
 
     await expect(disabled.run('/doas lock --fanout children --confirm'))
-      .resolves.toMatchObject({ text: 'official.doas.fanoutDisabled' });
+      .resolves.toMatchObject({ text: 'Community fan-out is disabled for this scope.' });
     await expect(missingPermission.run('/doas lock --fanout children --confirm'))
-      .resolves.toMatchObject({ text: 'official.doas.fanoutPermissionDenied' });
+      .resolves.toMatchObject({ text: 'You do not have permission to run community fan-out.' });
   });
 
   it('keeps high-risk confirmation enforcement in the pure planner', () => {
@@ -144,11 +144,11 @@ describe('official.doas', () => {
     const harness = commandHarness(doasPlugin, { enabled: true });
 
     await expect(harness.run('/doas reject bot@mock --confirm'))
-      .resolves.toMatchObject({ text: 'official.doas.botTargetProtected' });
+      .resolves.toMatchObject({ text: 'Refusing to demote, remove, or otherwise destructively target the WhatsApp session.' });
     await expect(harness.run('/doas demote bot@mock --confirm'))
-      .resolves.toMatchObject({ text: 'official.doas.botTargetProtected' });
+      .resolves.toMatchObject({ text: 'Refusing to demote, remove, or otherwise destructively target the WhatsApp session.' });
     await expect(harness.run('/doas remove bot@mock --confirm'))
-      .resolves.toMatchObject({ text: 'official.doas.botTargetProtected' });
+      .resolves.toMatchObject({ text: 'Refusing to demote, remove, or otherwise destructively target the WhatsApp session.' });
     expect(planDoasActions({
       actionName: 'reject',
       targets: [{ groupWid: 'group@g.us' }],

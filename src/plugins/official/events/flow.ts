@@ -99,8 +99,8 @@ export function createEventFlowDefinition(input: {
         summary: eventConfirmationSummary(state, profile, timezone, input.t)
       }),
       options: [
-        { label: 'Yes', value: 'yes' },
-        { label: 'No', value: 'no' }
+        { label: input.t('official.events.flow.yes'), value: 'yes' },
+        { label: input.t('official.events.flow.no'), value: 'no' }
       ],
       minSelections: 1,
       maxSelections: 1,

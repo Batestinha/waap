@@ -12,6 +12,10 @@ import { BUNDLED_OFFICIAL_PLUGINS, OFFICIAL_PLUGINS } from '../../../../src/plug
 import { DANGEROUS_PLUGIN_ACTION_TYPES } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import { installedOfficialCatalogPlugins } from '../../../../src/platform/pluginRuntime/manager/officialCatalogRuntime';
+import {
+  defineOfficialPlugins,
+  validateOfficialPluginLanguageCatalog
+} from '../../../../src/plugins/official/languageCatalog';
 
 const officialPluginIds = [
   'official.moderation-basic',
@@ -67,6 +71,53 @@ describe('official plugin registry', () => {
     }
     expect(getPluginManifest('official.insights')?.dangerousActions).toEqual([]);
     expect(getPluginManifest('official.nl-assistant')?.dangerousActions).toEqual([]);
+  });
+
+  it('rejects official plugins with incomplete language catalogs', () => {
+    const plugin = OFFICIAL_PLUGINS[0]!;
+    expect(() => validateOfficialPluginLanguageCatalog({
+      ...plugin,
+      manifest: {
+        ...plugin.manifest,
+        defaultMessages: {}
+      }
+    })).toThrow('must define a default message catalog');
+
+    expect(() => validateOfficialPluginLanguageCatalog({
+      ...plugin,
+      manifest: {
+        ...plugin.manifest,
+        defaultMessages: {
+          'other.namespace.description': 'Wrong namespace.'
+        },
+        descriptionKey: 'other.namespace.description'
+      }
+    })).toThrow('descriptionKey must be under');
+
+    expect(() => validateOfficialPluginLanguageCatalog({
+      ...plugin,
+      manifest: {
+        ...plugin.manifest,
+        defaultMessages: {
+          [plugin.manifest.descriptionKey]: plugin.manifest.defaultMessages[plugin.manifest.descriptionKey] ?? '',
+          'other.namespace.extra': 'Wrong namespace.'
+        }
+      }
+    })).toThrow('must be under');
+  });
+
+  it('rejects duplicate official language namespaces', () => {
+    const [first, second] = OFFICIAL_PLUGINS;
+    expect(() => defineOfficialPlugins([
+      first!,
+      {
+        ...second!,
+        manifest: {
+          ...second!.manifest,
+          messageNamespace: first!.manifest.messageNamespace
+        }
+      }
+    ])).toThrow('Duplicate official plugin message namespace');
   });
 
   it('selects installed official catalog plugins for runtime loading', async () => {

@@ -20,5 +20,16 @@ export const doasMessages: MessageCatalog = {
   'official.doas.linkedParentRequired': 'This action needs a community-inherited child group target.',
   'official.doas.usage': 'Usage: /doas status|lock|unlock|delete|approve|reject|add|remove|promote|demote|subject|description|info-lock|info-unlock|revoke-invite|unlink-community|leave|decommission-group|decommission-community|decommission-community-children [--chat name-or-id] [--fanout children|all] [--confirm] ...',
   'official.doas.planned': 'Queued {action} for {count} group(s).',
+  'official.doas.toolPermissionDenied': 'Permission denied for {action}: {reasons}',
+  'official.doas.toolDisabled': 'DoAS is disabled for scope {scopeId}.',
+  'official.doas.toolProtectedSession': 'Refusing to {action} the WhatsApp session {target}.',
+  'official.doas.toolTargetChanged': 'Target set changed since preview: {reason}. Preview again before executing.',
+  'official.doas.toolQueuedActions': 'Queued {count} {action} action(s).',
+  'official.doas.toolTextRequired': 'Action {action} requires text.',
+  'official.doas.toolLinkedParentRequired': 'Action unlink-community needs a community-inherited child group target.',
+  'official.doas.toolQueuedGroupActions': 'Queued {action} for {count} group(s).',
+  'official.doas.toolPreview': 'Preview selected {selected} participant(s) across {groups} group(s); excluded {excluded}.',
+  'official.doas.toolExecutionQueued': 'Queued {count} {action} action(s).',
+  'official.doas.toolExecutionNotQueued': 'Did not queue {count} {action} action(s).',
   'official.doas.status': 'doas enabled={enabled} confirmHighRisk={confirmHighRisk} fanout={fanout} maxFanout={maxFanout} target={target} botAdmin={botAdmin}'
 };

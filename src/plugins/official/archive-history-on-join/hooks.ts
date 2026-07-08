@@ -1,7 +1,11 @@
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { PluginParticipantChangeEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
-import { parseArchiveHistoryOnJoinConfig, type ArchiveHistoryOnJoinConfig } from './config';
+import {
+  DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
+  parseArchiveHistoryOnJoinConfig,
+  type ArchiveHistoryOnJoinConfig
+} from './config';
 
 const pluginId = 'official.archive-history-on-join';
 
@@ -45,10 +49,13 @@ export function createArchiveHistoryOnJoinHooks(context: PluginRuntimeContext): 
 
           const introText = config.introText.trim();
           if (introText.length > 0) {
+            const t = await context.i18n.translatorForIdentity(userWid, event.scopeId);
             actions.push({
               type: 'message.sendText',
               chatId: userWid,
-              text: introText
+              text: introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
+                ? t('official.archive-history-on-join.introText')
+                : introText
             });
           }
           actions.push({

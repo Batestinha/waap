@@ -7,6 +7,7 @@ import {
   userActivityKey
 } from '../../../../src/plugins/official/insights/insightsStore';
 import { renderInsightsReport } from '../../../../src/plugins/official/insights/reportRenderer';
+import { I18nService } from '../../../../src/platform/i18n';
 import { MemoryPluginDataStore, normalizedMessage, runtimeContext } from './testUtils';
 
 describe('official.insights', () => {
@@ -93,6 +94,9 @@ describe('official.insights', () => {
   });
 
   it('renders concise text reports', () => {
+    const i18n = new I18nService();
+    i18n.registerDefaultCatalog(i18n.getDefaultLocale(), insightsManifest.messageNamespace, insightsManifest.defaultMessages);
+    const t = i18n.translator(i18n.getDefaultLocale());
     const report = renderInsightsReport('Today', {
       scopeId: 'scope-1',
       date: '2026-06-12',
@@ -104,7 +108,7 @@ describe('official.insights', () => {
       forwardedCount: 1,
       participantEvents: { join: 2 },
       updatedAt: new Date().toISOString()
-    });
+    }, t);
 
     expect(report).toContain('Today');
     expect(report).toContain('Messages: 2');

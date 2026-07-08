@@ -156,7 +156,7 @@ function participantsPreviewTool(
     async run(toolContext, input) {
       const groups = await resolveGroups(pluginContext, toolContext, input.fanout, input.groupWids);
       const selection = await selectParticipants(pluginContext, toolContext, groups.targets, input, actionEligibilityForFilter(input.filter));
-      return { content: previewContent(selection, groups.warnings) };
+      return { content: previewContent(toolContext, selection, groups.warnings) };
     }
   };
 }
@@ -181,15 +181,23 @@ function participantExecuteTool(
     async run(toolContext, input) {
       const permission = await dynamicPermission(pluginContext, toolContext, permissionForParticipantAction(input.action));
       if (!permission.allowed) {
-        return { content: emptyExecution(`Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`) };
+        return { content: emptyExecution(t(toolContext, 'official.doas.toolPermissionDenied', {
+          action: permission.action,
+          reasons: permission.reasons.join('; ')
+        }, `Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`)) };
       }
       const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
       if (!config.enabled) {
-        return { content: emptyExecution(`DoAS is disabled for scope ${toolContext.scopeId}.`) };
+        return { content: emptyExecution(t(toolContext, 'official.doas.toolDisabled', {
+          scopeId: toolContext.scopeId
+        }, `DoAS is disabled for scope ${toolContext.scopeId}.`)) };
       }
       const protectedBotTarget = await destructiveBotTarget(pluginContext, input.action, input.targets);
       if (protectedBotTarget) {
-        return { content: emptyExecution(`Refusing to ${input.action} the WhatsApp session ${protectedBotTarget}.`) };
+        return { content: emptyExecution(t(toolContext, 'official.doas.toolProtectedSession', {
+          action: input.action,
+          target: protectedBotTarget
+        }, `Refusing to ${input.action} the WhatsApp session ${protectedBotTarget}.`)) };
       }
       const requestedGroupWids = input.targets.map((target) => target.groupWid);
       const groups = await resolveGroups(pluginContext, toolContext, input.fanout, requestedGroupWids);
@@ -200,7 +208,10 @@ function participantExecuteTool(
         return {
           content: {
             applied: true,
-            text: `Queued ${actions.length} ${input.action} action(s).`,
+            text: t(toolContext, 'official.doas.toolQueuedActions', {
+              count: String(actions.length),
+              action: input.action
+            }, `Queued ${actions.length} ${input.action} action(s).`),
             actionCount: actions.length,
             groups: input.targets.map((target) => ({
               groupWid: target.groupWid,
@@ -219,13 +230,15 @@ function participantExecuteTool(
       }, actionEligibilityForParticipantAction(input.action), explicitWidsByGroup);
       const mismatch = exactTargetMismatch(input.targets, selection);
       if (mismatch) {
-        return { content: emptyExecution(`Target set changed since preview: ${mismatch}. Preview again before executing.`) };
+        return { content: emptyExecution(t(toolContext, 'official.doas.toolTargetChanged', {
+          reason: mismatch
+        }, `Target set changed since preview: ${mismatch}. Preview again before executing.`)) };
       }
       const actions = selection.flatMap((entry) =>
         entry.selected.map((participant) => participantAction(input.action, entry.group.groupWid, participant.wid, input.reason))
       );
       return {
-        content: executionContent(input.action, selection, actions.length, groups.warnings, true),
+        content: executionContent(toolContext, input.action, selection, actions.length, groups.warnings, true),
         pluginActions: actions
       };
     }
@@ -267,25 +280,40 @@ function groupExecuteTool(
     async run(toolContext, input) {
       const permission = await dynamicPermission(pluginContext, toolContext, permissionForGroupAction(input.action));
       if (!permission.allowed) {
-        return { content: emptyExecution(`Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`) };
+        return { content: emptyExecution(t(toolContext, 'official.doas.toolPermissionDenied', {
+          action: permission.action,
+          reasons: permission.reasons.join('; ')
+        }, `Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`)) };
       }
       const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
       if (!config.enabled) {
-        return { content: emptyExecution(`DoAS is disabled for scope ${toolContext.scopeId}.`) };
+        return { content: emptyExecution(t(toolContext, 'official.doas.toolDisabled', {
+          scopeId: toolContext.scopeId
+        }, `DoAS is disabled for scope ${toolContext.scopeId}.`)) };
       }
       if ((input.action === 'subject' || input.action === 'description') && !input.text) {
-        return { content: emptyExecution(`Action ${input.action} requires text.`) };
+        return { content: emptyExecution(t(toolContext, 'official.doas.toolTextRequired', {
+          action: input.action
+        }, `Action ${input.action} requires text.`)) };
       }
       const groups = await resolveGroups(pluginContext, toolContext, input.fanout, input.groupWids);
       const parentCommunityWid = await parentCommunityWidForAction(pluginContext, toolContext.scopeId, input.action);
       if (input.action === 'unlink-community' && !parentCommunityWid) {
-        return { content: emptyExecution('Action unlink-community needs a community-inherited child group target.') };
+        return { content: emptyExecution(t(
+          toolContext,
+          'official.doas.toolLinkedParentRequired',
+          {},
+          'Action unlink-community needs a community-inherited child group target.'
+        )) };
       }
       const actions = groups.targets.map((group) => groupAction(input, group.groupWid, parentCommunityWid));
       return {
         content: {
           applied: true,
-          text: `Queued ${input.action} for ${groups.targets.length} group(s).`,
+          text: t(toolContext, 'official.doas.toolQueuedGroupActions', {
+            action: input.action,
+            count: String(groups.targets.length)
+          }, `Queued ${input.action} for ${groups.targets.length} group(s).`),
           actionCount: actions.length,
           groups: groups.targets.map((group) => ({
             groupWid: group.groupWid,
@@ -613,7 +641,7 @@ function groupAction(input: GroupExecuteInput, groupWid: string, parentCommunity
   }
 }
 
-function previewContent(selection: ParticipantSelection[], warnings: string[]): PreviewOutput {
+function previewContent(toolContext: AssistantToolContext, selection: ParticipantSelection[], warnings: string[]): PreviewOutput {
   const groups = selection.map((entry) => ({
     groupWid: entry.group.groupWid,
     ...(entry.group.label ? { label: entry.group.label } : {}),
@@ -628,7 +656,11 @@ function previewContent(selection: ParticipantSelection[], warnings: string[]): 
   const totalSelected = groups.reduce((count, group) => count + group.selected.length, 0);
   const totalExcluded = groups.reduce((count, group) => count + group.excluded.length, 0);
   return {
-    text: `Preview selected ${totalSelected} participant(s) across ${groups.length} group(s); excluded ${totalExcluded}.`,
+    text: t(toolContext, 'official.doas.toolPreview', {
+      selected: String(totalSelected),
+      groups: String(groups.length),
+      excluded: String(totalExcluded)
+    }, `Preview selected ${totalSelected} participant(s) across ${groups.length} group(s); excluded ${totalExcluded}.`),
     totalSelected,
     totalExcluded,
     groups,
@@ -637,6 +669,7 @@ function previewContent(selection: ParticipantSelection[], warnings: string[]): 
 }
 
 function executionContent(
+  toolContext: AssistantToolContext,
   action: z.infer<typeof participantActionSchema>,
   selection: ParticipantSelection[],
   actionCount: number,
@@ -645,7 +678,15 @@ function executionContent(
 ): ExecuteOutput {
   return {
     applied,
-    text: `${applied ? 'Queued' : 'Did not queue'} ${actionCount} ${action} action(s).`,
+    text: applied
+      ? t(toolContext, 'official.doas.toolExecutionQueued', {
+          count: String(actionCount),
+          action
+        }, `Queued ${actionCount} ${action} action(s).`)
+      : t(toolContext, 'official.doas.toolExecutionNotQueued', {
+          count: String(actionCount),
+          action
+        }, `Did not queue ${actionCount} ${action} action(s).`),
     actionCount,
     groups: selection.map((entry) => ({
       groupWid: entry.group.groupWid,
@@ -654,6 +695,15 @@ function executionContent(
     })),
     warnings
   };
+}
+
+function t(
+  toolContext: AssistantToolContext,
+  key: string,
+  params: Record<string, string | number | boolean | Date | null | undefined>,
+  fallback: string
+): string {
+  return toolContext.translate?.(key, params) ?? fallback;
 }
 
 function emptyExecution(text: string): ExecuteOutput {

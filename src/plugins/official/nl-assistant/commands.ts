@@ -123,7 +123,7 @@ export function registerAssistantCommands(
       }
       const result = await runtime.unsetIdentityConfig(scopeId, target.userWid, 'quota', ctx.message.senderWid);
       if (result.kind === 'invalid-config') {
-        return { handled: true, text: `Invalid assistant quota config: ${result.reason}` };
+        return { handled: true, text: ctx.t('official.nl-assistant.invalidQuotaConfig', { reason: result.reason }) };
       }
       const changed = result.kind === 'updated';
       return {
@@ -145,7 +145,7 @@ export function registerAssistantCommands(
     }
     const result = await runtime.configureIdentity(scopeId, target.userWid, { quota }, ctx.message.senderWid);
     if (result.kind === 'invalid-config') {
-      return { handled: true, text: `Invalid assistant quota config: ${result.reason}` };
+      return { handled: true, text: ctx.t('official.nl-assistant.invalidQuotaConfig', { reason: result.reason }) };
     }
     return {
       handled: true,
@@ -165,7 +165,12 @@ export function registerAssistantCommands(
     const scopeId = requireScopeId(ctx);
     const config = parseAssistantConfig(await runtime.configFor(scopeId, ctx.message.senderWid));
     if (question.length > config.maxQuestionLength) {
-      return { handled: true, text: `Question is too long. Limit=${config.maxQuestionLength} characters.` };
+      return {
+        handled: true,
+        text: ctx.t('official.nl-assistant.questionTooLong', {
+          limit: String(config.maxQuestionLength)
+        })
+      };
     }
 
     const result = await askAssistant({
@@ -195,7 +200,8 @@ export function registerAssistantCommands(
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
         ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
         ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
-        resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput)
+        resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
+        translateResolvedLocale: (locale) => context.i18n.translator(locale.locale, locale.languagePackScopes)
       },
       model: options.model,
       quotaStore: options.quotaStore,
@@ -231,12 +237,17 @@ export function registerAssistantCommands(
   }, async (ctx) => {
     const question = commandText(ctx);
     if (!question) {
-      return { handled: true, text: 'Usage: /assistant platform <question>' };
+      return { handled: true, text: ctx.t('official.nl-assistant.usagePlatform') };
     }
     const scopeId = requireScopeId(ctx);
     const config = parseAssistantConfig(await runtime.configFor(scopeId, ctx.message.senderWid));
     if (question.length > config.maxQuestionLength) {
-      return { handled: true, text: `Question is too long. Limit=${config.maxQuestionLength} characters.` };
+      return {
+        handled: true,
+        text: ctx.t('official.nl-assistant.questionTooLong', {
+          limit: String(config.maxQuestionLength)
+        })
+      };
     }
 
     const result = await askAssistant({
@@ -266,7 +277,8 @@ export function registerAssistantCommands(
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
         ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
         ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
-        resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput)
+        resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
+        translateResolvedLocale: (locale) => context.i18n.translator(locale.locale, locale.languagePackScopes)
       },
       model: options.model,
       quotaStore: options.quotaStore,
@@ -337,6 +349,9 @@ async function toolContextFromPending(
     },
     scopeId: pending.scopeId
   }).catch(() => undefined);
+  const translate = responseLocale
+    ? context.i18n.translator(responseLocale.locale, responseLocale.languagePackScopes)
+    : undefined;
   const assistantContext = await buildAssistantContext({
     plane: pending.plane,
     scopeId: pending.scopeId,
@@ -374,6 +389,7 @@ async function toolContextFromPending(
     ...(groupWid ? { groupWid } : {}),
     ...(pending.managementMode ? { managementMode: pending.managementMode } : {}),
     context: assistantContext,
+    ...(translate ? { translate } : {}),
     ...(context.catalog ? { catalog: context.catalog } : {}),
     commandInventory: context.commandInventory,
     ...(botCapabilities ? { botCapabilities } : {}),

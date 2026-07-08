@@ -55,11 +55,23 @@ export function createAssistantHooks(
 
       const question = questionFromMention(event);
       if (question.length > config.maxQuestionLength) {
+        const locale = await context.i18n.resolveLocale({
+          message: event.message,
+          actor: {
+            wid: event.actorWid,
+            aliases: event.actorAliases ?? [event.actorWid],
+            fromMe: event.message.fromMe
+          },
+          scopeId: event.scopeId
+        });
+        const t = context.i18n.translator(locale.locale, locale.languagePackScopes);
         return [{
           type: 'message.sendText',
           chatId: event.message.chatId,
           quotedMessageId: event.message.id,
-          text: `Question is too long. Limit=${config.maxQuestionLength} characters.`
+          text: t('official.nl-assistant.questionTooLong', {
+            limit: String(config.maxQuestionLength)
+          })
         }];
       }
 
@@ -90,7 +102,8 @@ export function createAssistantHooks(
           ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
           ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
           ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
-          resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput)
+          resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
+          translateResolvedLocale: (locale) => context.i18n.translator(locale.locale, locale.languagePackScopes)
         },
         model: options.model,
         quotaStore: options.quotaStore,
