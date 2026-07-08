@@ -10,10 +10,15 @@ import type { BotJobQueue } from '../../platform/jobs/queue';
 import { messageWithActor, resolveMessageActor } from '../../platform/identity/messageActor';
 import type { PluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
+import type { TranslateFn } from '../../platform/i18n';
 
 export interface ActiveFlowLookup {
-  hasActiveFlow(message: NormalizedMessage): Promise<boolean>;
-  handleFlowInput(message: NormalizedMessage, input: string): Promise<void>;
+  hasActiveFlow(message: NormalizedMessage, context?: FlowLookupContext | undefined): Promise<boolean>;
+  handleFlowInput(
+    message: NormalizedMessage,
+    input: string,
+    context?: FlowLookupContext | undefined
+  ): Promise<void>;
   observeQuotedReply(input: {
     quotedMessageId: string;
     voterWid: string;
@@ -31,6 +36,11 @@ export interface ActiveFlowLookup {
   dispatchPromptLock(lock: FlowPromptLock, transport: TransportAdapter): Promise<boolean>;
 }
 
+export interface FlowLookupContext {
+  actor?: MessageActor | undefined;
+  t?: TranslateFn | undefined;
+}
+
 export async function routeReplyOrCommand(input: {
   message: NormalizedMessage;
   actor?: MessageActor | undefined;
@@ -43,6 +53,10 @@ export async function routeReplyOrCommand(input: {
   signal?: AbortSignal | undefined;
   pluginActionExecutor?: PluginActionExecutor | undefined;
   pluginManifests?: PluginManifest[] | undefined;
+  flowTranslator?: ((input: {
+    message: NormalizedMessage;
+    actor: MessageActor;
+  }) => Promise<TranslateFn>) | undefined;
   textFallback?: ((input: {
     message: NormalizedMessage;
     actor: MessageActor;
@@ -68,11 +82,12 @@ export async function routeReplyOrCommand(input: {
     }
   }
 
-  const hasActiveFlow = (await input.flowLookup?.hasActiveFlow(message)) ?? false;
+  const hasActiveFlow = (await input.flowLookup?.hasActiveFlow(message, { actor })) ?? false;
   const parsed = parseIncomingMessage(message, { hasActiveFlow });
 
   if (parsed.type === 'flow_input') {
-    await input.flowLookup?.handleFlowInput(message, parsed.input);
+    const t = await input.flowTranslator?.({ message, actor });
+    await input.flowLookup?.handleFlowInput(message, parsed.input, { actor, ...(t ? { t } : {}) });
     return;
   }
 

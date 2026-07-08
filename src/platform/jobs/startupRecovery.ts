@@ -1,4 +1,4 @@
-import { FlowPromptStatus, OutboxStatus, type PrismaClient } from '@prisma/client';
+import { FlowPromptStatus, FlowSessionStatus, OutboxStatus, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import {
   scheduleFlowPromptReconciliationJobs
@@ -8,6 +8,7 @@ import { enqueueJob, type BotJobQueue } from './queue';
 export interface StartupRecoveryResult {
   pendingOutboxMessages: number;
   openFlowPrompts: number;
+  expiredFlowSessions: number;
 }
 
 export async function recoverStartupJobs(
@@ -15,7 +16,7 @@ export async function recoverStartupJobs(
   db: PrismaClient = prisma
 ): Promise<StartupRecoveryResult> {
   const now = new Date();
-  const [pendingOutboxMessages, openFlowPrompts] = await Promise.all([
+  const [pendingOutboxMessages, openFlowPrompts, expiredFlowSessions] = await Promise.all([
     db.outboxMessage.count({
       where: {
         status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] }
@@ -32,6 +33,15 @@ export async function recoverStartupJobs(
       select: {
         id: true,
         expiresAt: true
+      }
+    }),
+    db.flowSession.updateMany({
+      where: {
+        status: FlowSessionStatus.ACTIVE,
+        expiresAt: { lt: now }
+      },
+      data: {
+        status: FlowSessionStatus.EXPIRED
       }
     })
   ]);
@@ -51,6 +61,7 @@ export async function recoverStartupJobs(
 
   return {
     pendingOutboxMessages,
-    openFlowPrompts: openFlowPrompts.length
+    openFlowPrompts: openFlowPrompts.length,
+    expiredFlowSessions: expiredFlowSessions.count
   };
 }

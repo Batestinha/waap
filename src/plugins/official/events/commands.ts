@@ -122,7 +122,7 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
   });
   registerEventFlowCompletionHandlers(context, definition.flowType, eventProfiles, ctx.t);
   const actorAliases = eventActorWids(ctx);
-  const privateActorWid = eventPrivateChatWid(actorAliases) ?? ctx.actor?.wid ?? ctx.message.senderWid;
+  const privateActorWid = eventPrivateChatWid(actorAliases, ctx.actor?.wid ?? ctx.message.senderWid) ?? ctx.message.senderWid;
   const conversationChatId = ctx.message.context === 'group'
     ? privateActorWid
     : ctx.message.chatId;
@@ -428,7 +428,11 @@ function eventActorWids(ctx: CommandContext): string[] {
   ]);
 }
 
-function eventPrivateChatWid(actorWids: string[]): string | undefined {
+function eventPrivateChatWid(actorWids: string[], preferredWid?: string | undefined): string | undefined {
+  const preferred = preferredWid?.trim();
+  if (preferred && !preferred.endsWith('@g.us')) {
+    return preferred;
+  }
   return actorWids.find((wid) => wid.endsWith('@c.us')) ?? actorWids.find((wid) => !wid.endsWith('@g.us'));
 }
 

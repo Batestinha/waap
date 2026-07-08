@@ -151,7 +151,9 @@ describe('routeReplyOrCommand flow prompt replies', () => {
     expect(handleFlowInput).toHaveBeenCalledWith(expect.objectContaining({
       body: 'yes',
       chatId: 'owner@c.us'
-    }), 'yes');
+    }), 'yes', expect.objectContaining({
+      actor: expect.objectContaining({ wid: 'owner@c.us' })
+    }));
   });
 });
 

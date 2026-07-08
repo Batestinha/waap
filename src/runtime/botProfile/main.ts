@@ -830,7 +830,7 @@ async function main(): Promise<void> {
     if (normalized !== '/cancel' && normalized !== '/stop') {
       return false;
     }
-    if (await flowEngine.hasActiveFlow(message)) {
+    if (await flowEngine.hasActiveFlow(message, { actor })) {
       return false;
     }
 
@@ -1183,6 +1183,10 @@ async function main(): Promise<void> {
           commandRouter: router,
           flowLookup: flowEngine,
           transport,
+          flowTranslator: async ({ message: flowMessage, actor: flowActor }) => {
+            const locale = await i18n.resolveLocale({ message: flowMessage, actor: flowActor });
+            return i18n.translator(locale.locale, locale.languagePackScopes);
+          },
           outbox,
           queue,
           pluginActionExecutor,

@@ -1,10 +1,11 @@
-import { FlowSessionStatus, PollSelectionRule, Prisma, type PrismaClient } from '@prisma/client';
+import { ChatContext, FlowSessionStatus, PollSelectionRule, Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../platform/db/prisma';
 import type { AuditLogger } from '../../platform/audit/auditLog';
 import type { BotJobQueue } from '../../platform/jobs/queue';
 import type { NormalizedMessage, PollVoteUpdate, TransportAdapter } from '../../platform/transport/transportTypes';
 import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
 import type { TranslateFn } from '../../platform/i18n';
+import { actorIdentityWids, type MessageActor } from '../../platform/identity/messageActor';
 import { parseNumberedChoices } from './choiceParser';
 import {
   FlowPromptManager,
@@ -23,6 +24,11 @@ export type FlowPromptLockHandler = (
   lock: FlowPromptLock,
   transport: TransportAdapter
 ) => boolean | void | Promise<boolean | void>;
+
+export interface FlowLookupContext {
+  actor?: MessageActor | undefined;
+  t?: TranslateFn | undefined;
+}
 
 export interface FlowSessionSnapshot {
   id: string;
@@ -200,8 +206,8 @@ export class FlowEngine {
     return session.id;
   }
 
-  async hasActiveFlow(message: NormalizedMessage): Promise<boolean> {
-    const session = await this.findLatestActiveSession(message);
+  async hasActiveFlow(message: NormalizedMessage, context?: FlowLookupContext | undefined): Promise<boolean> {
+    const session = await this.findLatestActiveSession(message, context);
     return Boolean(session);
   }
 
@@ -226,19 +232,19 @@ export class FlowEngine {
     };
   }
 
-  async handleFlowInput(message: NormalizedMessage, input: string): Promise<void> {
-    const session = await this.findLatestActiveSession(message);
+  async handleFlowInput(message: NormalizedMessage, input: string, context?: FlowLookupContext | undefined): Promise<void> {
+    const session = await this.findLatestActiveSession(message, context);
     if (!session) {
       return;
     }
 
     const definition = this.definitions.get(session.flowType);
     if (session.expiresAt < new Date()) {
-      await this.expireSession(session, message.chatId, definition?.t);
+      await this.expireSession(session, message.chatId, definition?.t ?? context?.t);
       return;
     }
     if (!definition) {
-      await this.transport.sendText(message.chatId, this.fallbackT('core.flow.definitionMissing'));
+      await this.transport.sendText(message.chatId, (context?.t ?? this.fallbackT)('core.flow.definitionMissing'));
       return;
     }
 
@@ -278,17 +284,25 @@ export class FlowEngine {
     await this.applyFlowResolution(session, definition, resolution);
   }
 
-  private async findLatestActiveSession(message: NormalizedMessage) {
-    const session = await this.db.flowSession.findFirst({
+  private async findLatestActiveSession(message: NormalizedMessage, context?: FlowLookupContext | undefined) {
+    const lookup = flowSessionLookup(message, context?.actor);
+    const sessions = await this.db.flowSession.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
-        chatId: message.chatId,
-        identityId: message.senderWid,
-        status: FlowSessionStatus.ACTIVE
+        status: FlowSessionStatus.ACTIVE,
+        conversationContext: lookup.conversationContext,
+        OR: [
+          { chatId: { in: lookup.chatIds } },
+          { identityId: { in: lookup.identityIds } }
+        ]
       },
-      orderBy: { updatedAt: 'desc' }
+      orderBy: [
+        { expiresAt: 'desc' },
+        { updatedAt: 'desc' }
+      ],
+      take: 1
     });
-    return session ?? null;
+    return sessions[0] ?? null;
   }
 
   private async advanceFlowFromPromptLock(
@@ -632,6 +646,35 @@ function flowStepPromptPurpose(flowType: string, stepId: string): string {
   return `flow.${flowType}.${stepId}`;
 }
 
+function flowSessionLookup(message: NormalizedMessage, actor: MessageActor | undefined): {
+  conversationContext: ChatContext;
+  chatIds: string[];
+  identityIds: string[];
+} {
+  const identityIds = uniqueFlowWids([
+    message.senderWid,
+    message.authorWid,
+    ...actorIdentityWids(actor)
+  ]);
+  if (message.context === 'private') {
+    const aliases = uniqueFlowWids([
+      message.chatId,
+      ...identityIds
+    ]).filter((wid) => !wid.endsWith('@g.us'));
+    return {
+      conversationContext: ChatContext.PRIVATE,
+      chatIds: aliases,
+      identityIds: aliases
+    };
+  }
+
+  return {
+    conversationContext: ChatContext.GROUP,
+    chatIds: [message.chatId],
+    identityIds
+  };
+}
+
 function refreshedFlowExpiresAt(definition: FlowDefinition): Date {
   return new Date(Date.now() + definition.timeoutMinutes * 60_000);
 }
@@ -649,4 +692,8 @@ function assertContext(definition: FlowDefinition, message: NormalizedMessage): 
   if (definition.context === 'group' && message.context !== 'group') {
     throw new Error('This flow must be started in a group chat.');
   }
+}
+
+function uniqueFlowWids(values: Array<string | undefined | null>): string[] {
+  return [...new Set(values.map((value) => value?.trim() ?? '').filter(Boolean))];
 }

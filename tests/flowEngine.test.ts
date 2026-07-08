@@ -148,7 +148,7 @@ describe('flow step resolution', () => {
     };
     const db = {
       flowSession: {
-        findFirst: async () => session,
+        findMany: async () => [session],
         update: async () => ({ ...session, status: FlowSessionStatus.EXPIRED })
       }
     };
@@ -163,9 +163,81 @@ describe('flow step resolution', () => {
       payload: expect.objectContaining({ text: 'Flow expired localized.' })
     }));
   });
+
+  it('matches private sessions across actor aliases', async () => {
+    const transport = new MockTransportAdapter();
+    const session = {
+      id: 'flow-session-1',
+      flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE,
+      chatId: 'owner@c.us',
+      identityId: 'owner@c.us',
+      stateJson: state,
+      expiresAt: new Date(Date.now() + 10 * 60_000)
+    };
+    let whereClause: unknown;
+    const db = {
+      flowSession: {
+        findMany: async (args: { where: unknown }) => {
+          whereClause = args.where;
+          return [session];
+        },
+        update: async () => ({ ...session, expiresAt: new Date(Date.now() + 20 * 60_000) })
+      }
+    };
+    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
+    engine.register(definition);
+    const aliasMessage = message('Sintra', {
+      chatId: 'owner@lid',
+      senderWid: 'owner@lid'
+    });
+
+    await expect(engine.hasActiveFlow(aliasMessage, {
+      actor: { wid: 'owner@lid', aliases: ['owner@lid', 'owner@c.us'], fromMe: false }
+    })).resolves.toBe(true);
+    await engine.handleFlowInput(aliasMessage, 'Sintra', {
+      actor: { wid: 'owner@lid', aliases: ['owner@lid', 'owner@c.us'], fromMe: false }
+    });
+
+    expect(JSON.stringify(whereClause)).toContain('owner@c.us');
+    expect(transport.sentMessages).not.toContainEqual(expect.objectContaining({
+      payload: expect.objectContaining({ text: 'Flow expired localized.' })
+    }));
+  });
+
+  it('uses the provided translator for expired orphaned sessions', async () => {
+    const transport = new MockTransportAdapter();
+    const session = {
+      id: 'flow-session-1',
+      flowType: 'missing.definition',
+      status: FlowSessionStatus.ACTIVE,
+      chatId: 'owner@lid',
+      identityId: 'owner@lid',
+      stateJson: state,
+      expiresAt: new Date('2026-07-07T12:00:00.000Z')
+    };
+    const db = {
+      flowSession: {
+        findMany: async () => [session],
+        update: async () => ({ ...session, status: FlowSessionStatus.EXPIRED })
+      }
+    };
+    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
+    const pt = (key: string) => key === 'core.flow.expired' ? 'Fluxo expirado traduzido.' : key;
+
+    await engine.handleFlowInput(message('Sintra', {
+      chatId: 'owner@lid',
+      senderWid: 'owner@lid'
+    }), 'Sintra', { t: pt });
+
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      chatId: 'owner@lid',
+      payload: expect.objectContaining({ text: 'Fluxo expirado traduzido.' })
+    }));
+  });
 });
 
-function message(body: string): NormalizedMessage {
+function message(body: string, overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
   return {
     id: 'message-1',
     chatId: 'owner@c.us',
@@ -178,6 +250,7 @@ function message(body: string): NormalizedMessage {
     hasMedia: false,
     links: [],
     mentionedWids: [],
-    context: 'private'
+    context: 'private',
+    ...overrides
   };
 }

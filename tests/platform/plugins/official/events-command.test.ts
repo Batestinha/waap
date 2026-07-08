@@ -79,7 +79,7 @@ describe('official.events command flow startup', () => {
     });
     expect(flowEngine.startFlow).toHaveBeenCalledWith(expect.objectContaining({
       scopeId: 'scope-1',
-      conversationChatId: '351928338869@c.us',
+      conversationChatId: '118000720031768@lid',
       conversationContext: 'private',
       initialData: expect.objectContaining({
         profile: 'climbing'
@@ -89,13 +89,13 @@ describe('official.events command flow startup', () => {
       }),
       message: expect.objectContaining({
         chatId: 'group@g.us',
-        senderWid: '351928338869@c.us',
-        authorWid: '351928338869@c.us'
+        senderWid: '118000720031768@lid',
+        authorWid: '118000720031768@lid'
       })
     }));
     expect(dataStore.values()[0]).toMatchObject({
       flowSessionId: 'flow-session-1',
-      chatId: '351928338869@c.us',
+      chatId: '118000720031768@lid',
       actorWid: '118000720031768@lid',
       actorAliases: ['118000720031768@lid', '351928338869@c.us']
     });
@@ -132,7 +132,7 @@ describe('official.events command flow startup', () => {
       requiresCurrentManagedGroupMembership: true
     }));
     expect(activeTransport.sentMessages[0]).toMatchObject({
-      chatId: '351928338869@c.us',
+      chatId: '118000720031768@lid',
       kind: 'text',
       payload: {
         text: eventsManifest.defaultMessages['official.events.permissionDenied']

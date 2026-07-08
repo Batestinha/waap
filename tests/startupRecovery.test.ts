@@ -1,4 +1,4 @@
-import { FlowPromptStatus, OutboxStatus, type PrismaClient } from '@prisma/client';
+import { FlowPromptStatus, FlowSessionStatus, OutboxStatus, type PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { recoverStartupJobs } from '../src/platform/jobs/startupRecovery';
 import type { BotJobQueue } from '../src/platform/jobs/queue';
@@ -12,12 +12,15 @@ describe('recoverStartupJobs', () => {
       },
       flowPrompt: {
         findMany: vi.fn().mockResolvedValue([])
+      },
+      flowSession: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 })
       }
     };
 
     const result = await recoverStartupJobs(queue as unknown as BotJobQueue, db as unknown as PrismaClient);
 
-    expect(result).toEqual({ pendingOutboxMessages: 0, openFlowPrompts: 0 });
+    expect(result).toEqual({ pendingOutboxMessages: 0, openFlowPrompts: 0, expiredFlowSessions: 0 });
     expect(queue.add).not.toHaveBeenCalled();
     expect(db.outboxMessage.count).toHaveBeenCalledWith({
       where: {
@@ -28,6 +31,12 @@ describe('recoverStartupJobs', () => {
       where: expect.objectContaining({
         status: FlowPromptStatus.OPEN
       })
+    }));
+    expect(db.flowSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        status: FlowSessionStatus.ACTIVE
+      }),
+      data: { status: FlowSessionStatus.EXPIRED }
     }));
   });
 
@@ -42,12 +51,15 @@ describe('recoverStartupJobs', () => {
         findMany: vi.fn().mockResolvedValue([
           { id: 'flow-prompt-1', expiresAt }
         ])
+      },
+      flowSession: {
+        updateMany: vi.fn().mockResolvedValue({ count: 2 })
       }
     };
 
     const result = await recoverStartupJobs(queue as unknown as BotJobQueue, db as unknown as PrismaClient);
 
-    expect(result).toEqual({ pendingOutboxMessages: 3, openFlowPrompts: 1 });
+    expect(result).toEqual({ pendingOutboxMessages: 3, openFlowPrompts: 1, expiredFlowSessions: 2 });
     expect(queue.add).toHaveBeenCalledWith(
       'outbox.send',
       { type: 'outbox.send', payload: { limit: 25 } },
