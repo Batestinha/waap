@@ -48,6 +48,10 @@ export interface StoredEventRecord {
   updatedAt: string;
   closedAt?: string | undefined;
   cleanedAt?: string | undefined;
+  cancelledAt?: string | undefined;
+  cancelledByWid?: string | undefined;
+  cancelledByLabel?: string | undefined;
+  cancelReason?: string | undefined;
   error?: string | undefined;
 }
 
@@ -101,6 +105,10 @@ interface EventRow extends PluginDatabaseRow {
   updated_at: string;
   closed_at: string | null;
   cleaned_at: string | null;
+  cancelled_at: string | null;
+  cancelled_by_wid: string | null;
+  cancelled_by_label: string | null;
+  cancel_reason: string | null;
   error: string | null;
 }
 
@@ -132,8 +140,9 @@ export function insertEvent(db: PluginDatabase, event: StoredEventRecord): void 
       announcement_group_wid, poll_wa_msg_id, poll_question, poll_options_json, response_classes_json,
       answers_json, starts_at, timezone, close_at, cleanup_at, group_title,
       calendar_duration_minutes, calendar_location, calendar_description, subgroup_chat_id, subgroup_title,
-      created_at, updated_at, closed_at, cleaned_at, error
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      created_at, updated_at, closed_at, cleaned_at, cancelled_at, cancelled_by_wid, cancelled_by_label,
+      cancel_reason, error
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     event.id,
     event.scopeId,
     event.groupId ?? null,
@@ -163,6 +172,10 @@ export function insertEvent(db: PluginDatabase, event: StoredEventRecord): void 
     event.updatedAt,
     event.closedAt ?? null,
     event.cleanedAt ?? null,
+    event.cancelledAt ?? null,
+    event.cancelledByWid ?? null,
+    event.cancelledByLabel ?? null,
+    event.cancelReason ?? null,
     event.error ?? null
   );
 }
@@ -175,6 +188,26 @@ export function getEvent(db: PluginDatabase, eventId: string): StoredEventRecord
 export function getEventByPoll(db: PluginDatabase, pollWaMsgId: string): StoredEventRecord | undefined {
   const row = db.get<EventRow>('SELECT * FROM event_records WHERE poll_wa_msg_id = ?', pollWaMsgId);
   return row ? eventFromRow(row) : undefined;
+}
+
+export function getEventBySubgroupChatId(db: PluginDatabase, subgroupChatId: string): StoredEventRecord | undefined {
+  const row = db.get<EventRow>(
+    'SELECT * FROM event_records WHERE subgroup_chat_id = ? AND status IN (?, ?, ?) ORDER BY starts_at ASC, id ASC LIMIT 1',
+    subgroupChatId,
+    'scheduled',
+    'closed',
+    'cleanup_failed'
+  );
+  return row ? eventFromRow(row) : undefined;
+}
+
+export function listCancellableEvents(db: PluginDatabase, scopeId: string): StoredEventRecord[] {
+  return db.all<EventRow>(
+    `SELECT * FROM event_records
+      WHERE scope_id = ? AND status IN ('scheduled', 'closed', 'cleanup_failed')
+      ORDER BY starts_at ASC, id ASC`,
+    scopeId
+  ).map(eventFromRow);
 }
 
 export function markEventClosed(db: PluginDatabase, input: {
@@ -201,6 +234,32 @@ export function markEventCleaned(db: PluginDatabase, eventId: string, cleanedAt:
     cleanedAt,
     cleanedAt,
     eventId
+  );
+}
+
+export function markEventCancelled(db: PluginDatabase, input: {
+  eventId: string;
+  cancelledAt: string;
+  cancelledByWid: string;
+  cancelledByLabel: string;
+  reason?: string | undefined;
+}): void {
+  db.run(
+    `UPDATE event_records
+        SET status = 'cancelled',
+            cancelled_at = ?,
+            cancelled_by_wid = ?,
+            cancelled_by_label = ?,
+            cancel_reason = ?,
+            error = NULL,
+            updated_at = ?
+      WHERE id = ?`,
+    input.cancelledAt,
+    input.cancelledByWid,
+    input.cancelledByLabel,
+    input.reason ?? null,
+    input.cancelledAt,
+    input.eventId
   );
 }
 
@@ -338,6 +397,10 @@ function eventFromRow(row: EventRow): StoredEventRecord {
     updatedAt: row.updated_at,
     ...(row.closed_at ? { closedAt: row.closed_at } : {}),
     ...(row.cleaned_at ? { cleanedAt: row.cleaned_at } : {}),
+    ...(row.cancelled_at ? { cancelledAt: row.cancelled_at } : {}),
+    ...(row.cancelled_by_wid ? { cancelledByWid: row.cancelled_by_wid } : {}),
+    ...(row.cancelled_by_label ? { cancelledByLabel: row.cancelled_by_label } : {}),
+    ...(row.cancel_reason ? { cancelReason: row.cancel_reason } : {}),
     ...(row.error ? { error: row.error } : {})
   };
 }
