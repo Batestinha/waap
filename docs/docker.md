@@ -37,6 +37,8 @@ npm run dev:worker
 
 Source bind mounts and watch commands belong only in `docker-compose.dev.yml`. Do not add them to the base `docker-compose.yml`. The dev services still use the image's installed dependencies and tools, so rebuild the image after dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes.
 
+The dev operator-console backend disables Tailscale sidecar auto-start. Use the image-backed console path when validating Tailscale Access or remote-access lifecycle changes.
+
 Before handoff, verify the affected image-backed service, for example:
 
 ```bash

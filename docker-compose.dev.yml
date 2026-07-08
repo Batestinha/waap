@@ -37,6 +37,7 @@ services:
       <<: *dev-watch-env
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_DEV_PUBLIC_ORIGIN:-http://localhost:5173}
       OPERATOR_CONSOLE_ALLOWED_ORIGINS: ${OPERATOR_CONSOLE_DEV_ALLOWED_ORIGINS:-http://localhost:5173}
+      TAILSCALE_OPERATOR_START_ON_BOOT: "false"
     volumes: *dev-app-volumes
     command:
       - sh
