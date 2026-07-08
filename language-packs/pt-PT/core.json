@@ -4,7 +4,7 @@
   "router.commandFailed": "O comando falhou. Consulta os registos do bot para obter detalhes.",
   "flow.menuHelp": "Responde com 1, 2, 3, 1/2/3, all, none, back, /cancel ou /stop.",
   "flow.confirmHelp": "Responde CONFIRM, back, /cancel ou /stop.",
-  "flow.textHelp": "Responde back, /cancel ou /stop para navegar.",
+  "flow.textHelp": "Responde com back, /cancel ou /stop para navegar.",
   "flow.cancelled": "Fluxo cancelado.",
   "flow.complete": "Fluxo concluído.",
   "flow.privateOnly": "Este passo tem de ser concluído numa conversa privada.",

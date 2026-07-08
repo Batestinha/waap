@@ -113,6 +113,7 @@ async function main(): Promise<void> {
   });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
+  await i18n.refreshSourceBackedLanguagePacks();
   await i18n.loadInstalledLanguagePacks();
   const officialCatalogPlugins = await installedOfficialCatalogPlugins(prisma);
   const pluginRuntime = await new PluginRuntimeLoader({

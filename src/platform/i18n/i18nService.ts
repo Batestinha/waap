@@ -715,7 +715,7 @@ export class I18nService {
     return installed.length > 0;
   }
 
-  private async refreshSourceBackedLanguagePacks(): Promise<void> {
+  async refreshSourceBackedLanguagePacks(): Promise<void> {
     const db = this.requireDb();
     const packs = await db.languagePackInstallation.findMany({
       where: {

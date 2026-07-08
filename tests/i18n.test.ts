@@ -151,6 +151,30 @@ describe('I18nService', () => {
     expect(i18n.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
   });
 
+  it('refreshes source-backed rows before a fresh runtime loads installed packs', async () => {
+    const db = createI18nDb();
+    const sourcePath = await createLanguagePack({
+      packId: 'community.pt',
+      locale: 'pt',
+      displayName: 'Portuguese',
+      catalog: {
+        'router.unknownCommand': 'Comando antigo.'
+      }
+    });
+    const installer = new I18nService({ db });
+
+    await installer.installFromDirectory(sourcePath);
+    await writeFile(path.join(sourcePath, 'core.json'), JSON.stringify({
+      'router.unknownCommand': 'Comando atualizado.'
+    }), 'utf8');
+
+    const runtime = new I18nService({ db });
+    await runtime.refreshSourceBackedLanguagePacks();
+    await runtime.loadInstalledLanguagePacks();
+
+    expect(runtime.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
+  });
+
   it('ignores identity language packs and preferences in groups', async () => {
     const db = createI18nDb();
     const i18n = new I18nService({ db });
