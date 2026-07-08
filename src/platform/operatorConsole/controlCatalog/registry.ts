@@ -9,6 +9,7 @@ import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
+import { eventProfilePermission, parseEventsConfig } from '../../../plugins/official/events/config';
 import { BUNDLED_PLUGINS, getOfficialPluginManifest, getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
@@ -33,6 +34,8 @@ const controlPatchSchema = z.object({
   runtimeBindingId: z.string().min(1).optional(),
   scopeId: z.string().min(1).optional()
 });
+
+const EVENTS_PROFILE_CONTROL_ID = 'plugin.official.events.eventProfiles';
 
 interface RuntimeControlContext {
   runtimeBindingId: string;
@@ -138,11 +141,30 @@ export class ControlCatalogService {
         break;
       case 'plugin-scope-config':
         await this.patchPluginScopeConfig(descriptor, patch, value);
+        await this.syncEventProfilePermissionActions(descriptor.id, value);
         break;
       default:
         throw httpError(400, `Control ${id} is read-only or not directly patchable.`);
     }
     return this.readDescriptor(descriptor, { runtimeBindingId: patch.runtimeBindingId, scopeId: patch.scopeId });
+  }
+
+  private async syncEventProfilePermissionActions(controlId: string, value: unknown): Promise<void> {
+    if (controlId !== EVENTS_PROFILE_CONTROL_ID || !Array.isArray(value)) {
+      return;
+    }
+    const config = parseEventsConfig({ eventProfiles: value });
+    for (const profile of config.eventProfiles) {
+      const action = eventProfilePermission(profile);
+      await this.db.permission.upsert({
+        where: { action },
+        create: {
+          action,
+          description: `Allows ${action} for official.events.`
+        },
+        update: {}
+      });
+    }
   }
 
   executeDockerLifecycleAction(id: string, body: unknown): { ok: true; actionId: string; command: { command: string; args: string[]; display: string } } {

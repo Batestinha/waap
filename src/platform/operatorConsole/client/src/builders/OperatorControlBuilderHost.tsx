@@ -1,14 +1,14 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Input, InputNumber, Select, Space, Statistic, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Select, Space, Statistic, Tag, Typography } from 'antd';
 import { CheckCircle2, Copy, ExternalLink, History, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
-import { api, errorMessage, withQueryParams } from '../api/client';
+import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
 import { SchemaForm } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
-import { asArray, asRecord, numberValue, stringValue, type JsonRecord } from '../components/value';
+import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, searchableText, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
 import {
   operatorControlBuilder,
@@ -17,6 +17,7 @@ import {
 } from './operatorControlBuilderRegistry';
 
 const EVENTS_TEMPLATE_TOKEN_MIME = 'application/x-official-events-template-token';
+const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 const EVENTS_PROFILE_TEMPLATE_TOKENS = [
   { token: 'profileId', label: 'Profile ID' },
   { token: 'profileLabel', label: 'Profile label' },
@@ -32,13 +33,19 @@ const EVENTS_DATE_TEMPLATE_TOKENS = [
   { token: 'minute', label: 'Minute' }
 ];
 
-type EventQuestionType = 'text' | 'datetime';
+type EventQuestionType = 'text' | 'datetime' | 'choice';
+
+interface EventsQuestionChoiceDraft {
+  id: string;
+  label: string;
+}
 
 interface EventsQuestionDraft {
   key: string;
   prompt: string;
   type: EventQuestionType;
   required: boolean;
+  choices: EventsQuestionChoiceDraft[];
 }
 
 interface EventsResponseClassDraft {
@@ -57,7 +64,7 @@ interface EventsOptionDraft {
 interface EventsProfileDraft {
   id: string;
   label: string;
-  permission: string;
+  permissionSuffix: string;
   startsAtQuestionKey: string;
   questions: EventsQuestionDraft[];
   poll: {
@@ -79,42 +86,45 @@ interface EventsProfileDraft {
 }
 
 registerOperatorControlBuilder('official.events.event-profiles.v1', (props) => (
-    <OfficialEventsProfileBuilder
-      config={props.config}
-      scopeId={builderContextValue(props.context, 'scopeId')}
-      onSaved={(nextConfig) => props.onConfigSaved(nextConfig, 'Event profile saved.')}
-    />
+  <OfficialEventsProfileBuilder
+    config={props.config}
+    scopeId={builderContextValue(props.context, 'scopeId')}
+    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+    refreshKey={props.refreshKey}
+    onAuthLost={props.onAuthLost}
+    onSaved={(nextConfig) => props.onConfigSaved(nextConfig, 'Event profile saved.')}
+  />
 ));
 
 registerOperatorControlBuilder('official.events.calendar-subscription.v1', (props) => (
-    <EventsCalendarCard
-      control={props.control}
-      scopeId={builderContextValue(props.context, 'scopeId')}
-      runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
-      refreshKey={props.refreshKey}
-      onAuthLost={props.onAuthLost}
-    />
+  <EventsCalendarCard
+    control={props.control}
+    scopeId={builderContextValue(props.context, 'scopeId')}
+    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+    refreshKey={props.refreshKey}
+    onAuthLost={props.onAuthLost}
+  />
 ));
 
 registerOperatorControlBuilder('official.archive-history-on-join.prepare-history.v1', (props) => (
-    <ArchiveHistoryOnJoinPreparePanel
-      control={props.control}
-      config={props.config}
-      scopeId={builderContextValue(props.context, 'scopeId')}
-      runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
-      refreshKey={props.refreshKey}
-      onAuthLost={props.onAuthLost}
-      onChanged={props.onChanged}
-    />
+  <ArchiveHistoryOnJoinPreparePanel
+    control={props.control}
+    config={props.config}
+    scopeId={builderContextValue(props.context, 'scopeId')}
+    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+    refreshKey={props.refreshKey}
+    onAuthLost={props.onAuthLost}
+    onChanged={props.onChanged}
+  />
 ));
 
 registerOperatorControlBuilder('official.nl-assistant.model-provider-test.v1', (props) => (
-    <NlAssistantProviderPanel
-      context={props.context}
-      control={props.control}
-      controls={props.controls}
-      onChanged={props.onChanged}
-    />
+  <NlAssistantProviderPanel
+    context={props.context}
+    control={props.control}
+    controls={props.controls}
+    onChanged={props.onChanged}
+  />
 ));
 
 export function OperatorControlBuilderHost(props: {
@@ -513,6 +523,9 @@ function builderEndpoint(control: ControlValueResponse, key: string, params: Rec
 function OfficialEventsProfileBuilder(props: {
   config: JsonRecord;
   scopeId: string;
+  runtimeBindingId: string;
+  refreshKey: number;
+  onAuthLost: () => void;
   onSaved: (nextConfig: JsonRecord) => void;
 }): ReactElement {
   const { message, modal } = App.useApp();
@@ -589,111 +602,277 @@ function OfficialEventsProfileBuilder(props: {
   };
 
   return (
-    <Card title="Event Profiles">
-      <Space direction="vertical" size="large" className="full-width">
-        <Space wrap>
-          <Select
-            value={stringValue(selected.id)}
-            style={{ minWidth: 280 }}
-            options={profiles.map((profile) => ({ value: stringValue(profile.id), label: eventProfileLabel(profile) }))}
-            onChange={setSelectedId}
-          />
-          <Button icon={<Plus size={15} />} onClick={addProfile}>Add profile</Button>
-          <Button danger icon={<Trash2 size={15} />} onClick={deleteProfile}>Delete profile</Button>
-        </Space>
-        <GuidedBuilder className="events-profile-builder">
-          <div className="page-grid two-column">
-            <label className="events-field">
-              <span>Profile ID</span>
-              <Input value={draft.id} onChange={(event) => setDraft({ ...draft, id: event.target.value })} />
-            </label>
-            <label className="events-field">
-              <span>Label</span>
-              <Input value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })} />
-            </label>
-            <label className="events-field">
-              <span>Permission</span>
-              <Input value={draft.permission} placeholder="events.create.climbing" onChange={(event) => setDraft({ ...draft, permission: event.target.value })} />
-            </label>
-            <label className="events-field">
-              <span>Date question</span>
-              <Select
-                value={draft.startsAtQuestionKey || undefined}
-                options={datetimeQuestionOptions}
-                notFoundContent="Add a datetime question"
-                onChange={(value) => setDraft({ ...draft, startsAtQuestionKey: value ?? '' })}
-              />
-            </label>
-          </div>
-
-          <EventsQuestionBuilder questions={draft.questions} onChange={(questions) => setDraft((current) => reconcileEventQuestionReferences(current, questions))} />
-
-          <div className="page-grid two-column">
-            <EventsTemplateBuilder
-              profile={draft}
-              label="Poll title template"
-              value={draft.poll.titleTemplate}
-              onChange={(titleTemplate) => updatePoll({ titleTemplate })}
+    <>
+      <Card title="Event Profiles">
+        <Space direction="vertical" size="large" className="full-width">
+          <Space wrap>
+            <Select
+              value={stringValue(selected.id)}
+              style={{ minWidth: 280 }}
+              options={profiles.map((profile) => ({ value: stringValue(profile.id), label: eventProfileLabel(profile) }))}
+              onChange={setSelectedId}
             />
-            <EventsTemplateBuilder
-              profile={draft}
-              label="Group title template"
-              value={draft.group.titleTemplate}
-              onChange={(titleTemplate) => updateGroup({ titleTemplate })}
-            />
-          </div>
-
-          <BuilderSection title="Poll Behavior">
+            <Button icon={<Plus size={15} />} onClick={addProfile}>Add profile</Button>
+            <Button danger icon={<Trash2 size={15} />} onClick={deleteProfile}>Delete profile</Button>
+          </Space>
+          <GuidedBuilder className="events-profile-builder">
             <div className="page-grid two-column">
               <label className="events-field">
-                <span>Poll close offset hours</span>
-                <InputNumber min={0} max={720} value={draft.poll.closeOffsetHoursBeforeStart} className="full-width" onChange={(value) => updatePoll({ closeOffsetHoursBeforeStart: Number(value ?? 8) })} />
+                <span>Profile ID</span>
+                <Input value={draft.id} onChange={(event) => setDraft({ ...draft, id: event.target.value })} />
               </label>
               <label className="events-field">
-                <span>Cleanup offset hours</span>
-                <InputNumber min={0} max={8760} value={draft.group.cleanupOffsetHoursAfterStart} className="full-width" onChange={(value) => updateGroup({ cleanupOffsetHoursAfterStart: Number(value ?? 48) })} />
-              </label>
-              <Checkbox checked={draft.poll.allowMultipleAnswers} onChange={(event) => updatePoll({ allowMultipleAnswers: event.target.checked })}>Allow multiple poll answers</Checkbox>
-            </div>
-          </BuilderSection>
-
-          <EventsResponseClassBuilder
-            responseClasses={draft.poll.responseClasses}
-            onChange={(responseClasses) => updatePoll({ responseClasses })}
-          />
-          <EventsOptionBuilder
-            options={draft.poll.options}
-            responseClasses={draft.poll.responseClasses}
-            onChange={(options) => updatePoll({ options })}
-          />
-
-          <BuilderSection title="Calendar">
-            <div className="page-grid two-column">
-              <label className="events-field">
-                <span>Duration minutes</span>
-                <InputNumber min={1} max={10080} value={draft.calendar.durationMinutes} className="full-width" onChange={(value) => updateCalendar({ durationMinutes: Number(value ?? 240) })} />
+                <span>Label</span>
+                <Input value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })} />
               </label>
               <label className="events-field">
-                <span>Location question</span>
+                <span>Permission suffix</span>
+                <Input
+                  addonBefore={EVENT_CREATE_PERMISSION_PREFIX}
+                  value={draft.permissionSuffix}
+                  placeholder={draft.id || 'event'}
+                  onChange={(event) => setDraft({ ...draft, permissionSuffix: event.target.value })}
+                />
+              </label>
+              <label className="events-field">
+                <span>Date question</span>
                 <Select
-                  allowClear
-                  value={draft.calendar.locationQuestionKey || undefined}
-                  options={questionOptions}
-                  onChange={(value) => updateCalendar({ locationQuestionKey: value ?? '' })}
+                  value={draft.startsAtQuestionKey || undefined}
+                  options={datetimeQuestionOptions}
+                  notFoundContent="Add a datetime question"
+                  onChange={(value) => setDraft({ ...draft, startsAtQuestionKey: value ?? '' })}
                 />
               </label>
             </div>
-            <EventsTemplateBuilder
-              profile={draft}
-              label="Calendar description template"
-              value={draft.calendar.descriptionTemplate}
-              multiline
-              onChange={(descriptionTemplate) => updateCalendar({ descriptionTemplate })}
-            />
-          </BuilderSection>
 
-          <Button type="primary" icon={<CheckCircle2 size={15} />} onClick={() => void saveProfile()}>Save profile</Button>
-        </GuidedBuilder>
+            <EventsQuestionBuilder questions={draft.questions} onChange={(questions) => setDraft((current) => reconcileEventQuestionReferences(current, questions))} />
+
+            <div className="page-grid two-column">
+              <EventsTemplateBuilder
+                profile={draft}
+                label="Poll title template"
+                value={draft.poll.titleTemplate}
+                onChange={(titleTemplate) => updatePoll({ titleTemplate })}
+              />
+              <EventsTemplateBuilder
+                profile={draft}
+                label="Group title template"
+                value={draft.group.titleTemplate}
+                onChange={(titleTemplate) => updateGroup({ titleTemplate })}
+              />
+            </div>
+
+            <BuilderSection title="Poll Behavior">
+              <div className="page-grid two-column">
+                <label className="events-field">
+                  <span>Poll close offset hours</span>
+                  <InputNumber min={0} max={720} value={draft.poll.closeOffsetHoursBeforeStart} className="full-width" onChange={(value) => updatePoll({ closeOffsetHoursBeforeStart: Number(value ?? 8) })} />
+                </label>
+                <label className="events-field">
+                  <span>Cleanup offset hours</span>
+                  <InputNumber min={0} max={8760} value={draft.group.cleanupOffsetHoursAfterStart} className="full-width" onChange={(value) => updateGroup({ cleanupOffsetHoursAfterStart: Number(value ?? 48) })} />
+                </label>
+                <Checkbox checked={draft.poll.allowMultipleAnswers} onChange={(event) => updatePoll({ allowMultipleAnswers: event.target.checked })}>Allow multiple poll answers</Checkbox>
+              </div>
+            </BuilderSection>
+
+            <EventsResponseClassBuilder
+              responseClasses={draft.poll.responseClasses}
+              onChange={(responseClasses) => updatePoll({ responseClasses })}
+            />
+            <EventsOptionBuilder
+              options={draft.poll.options}
+              responseClasses={draft.poll.responseClasses}
+              onChange={(options) => updatePoll({ options })}
+            />
+
+            <BuilderSection title="Calendar">
+              <div className="page-grid two-column">
+                <label className="events-field">
+                  <span>Duration minutes</span>
+                  <InputNumber min={1} max={10080} value={draft.calendar.durationMinutes} className="full-width" onChange={(value) => updateCalendar({ durationMinutes: Number(value ?? 240) })} />
+                </label>
+                <label className="events-field">
+                  <span>Location question</span>
+                  <Select
+                    allowClear
+                    value={draft.calendar.locationQuestionKey || undefined}
+                    options={questionOptions}
+                    onChange={(value) => updateCalendar({ locationQuestionKey: value ?? '' })}
+                  />
+                </label>
+              </div>
+              <EventsTemplateBuilder
+                profile={draft}
+                label="Calendar description template"
+                value={draft.calendar.descriptionTemplate}
+                multiline
+                onChange={(descriptionTemplate) => updateCalendar({ descriptionTemplate })}
+              />
+            </BuilderSection>
+
+            <Button type="primary" icon={<CheckCircle2 size={15} />} onClick={() => void saveProfile()}>Save profile</Button>
+          </GuidedBuilder>
+        </Space>
+      </Card>
+      <EventsPermissionAssignments
+        profiles={profiles}
+        scopeId={props.scopeId}
+        runtimeBindingId={props.runtimeBindingId}
+        refreshKey={props.refreshKey}
+        onAuthLost={props.onAuthLost}
+      />
+    </>
+  );
+}
+
+function EventsPermissionAssignments(props: {
+  profiles: JsonRecord[];
+  scopeId: string;
+  runtimeBindingId: string;
+  refreshKey: number;
+  onAuthLost: () => void;
+}): ReactElement {
+  const { message, modal } = App.useApp();
+  const [filter, setFilter] = useState('');
+  const [inventory, setInventory] = useState<JsonRecord>({});
+  const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [inventoryError, setInventoryError] = useState('');
+  const [localRefresh, setLocalRefresh] = useState(0);
+  const permissionActions = props.profiles.map((profile) => ({
+    profile,
+    action: eventProfilePermissionAction(profile),
+    label: stringValue(profile.label ?? profile.id, 'Event')
+  }));
+  const permissions = useOptionalPageData<JsonRecord>(
+    props.runtimeBindingId && props.scopeId
+      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId })
+      : null,
+    props.refreshKey + localRefresh,
+    props.onAuthLost
+  );
+
+  useEffect(() => {
+    if (!props.runtimeBindingId) {
+      setInventory({});
+      setInventoryLoading(false);
+      setInventoryError('');
+      return;
+    }
+    let cancelled = false;
+    setInventoryLoading(true);
+    setInventoryError('');
+    void runOperatorAction<JsonRecord>('account.list', { runtimeBindingId: props.runtimeBindingId })
+      .then((nextInventory) => {
+        if (!cancelled) {
+          setInventory(nextInventory);
+        }
+      })
+      .catch((error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          props.onAuthLost();
+          return;
+        }
+        if (!cancelled) {
+          setInventoryError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setInventoryLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.runtimeBindingId, props.refreshKey, localRefresh, props.onAuthLost]);
+
+  const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
+    .filter((override) =>
+      stringValue(override.scopeId) === props.scopeId &&
+      permissionActions.some((permission) => permission.action === stringValue(override.permissionAction))
+    );
+  const allowedOverrides = new Set(overrideRows
+    .filter((override) => stringValue(override.effect) === 'ALLOW')
+    .map((override) => `${stringValue(override.principalWid)}:${stringValue(override.permissionAction)}`));
+  const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
+  const normalizedFilter = filter.trim().toLowerCase();
+  const visibleAccounts = normalizedFilter
+    ? accounts.filter((account) => searchableText(account).toLowerCase().includes(normalizedFilter))
+    : accounts;
+
+  const togglePermission = (account: JsonRecord, permission: { action: string; label: string }, checked: boolean) => {
+    const targetWid = eventAccountWid(account);
+    if (!targetWid) {
+      return;
+    }
+    const label = eventAccountLabel(account);
+    modal.confirm({
+      title: checked ? 'Grant event permission' : 'Clear event permission',
+      content: `${checked ? 'Grant' : 'Clear'} ${permission.action} for ${label}?`,
+      okButtonProps: { danger: !checked },
+      onOk: async () => {
+        try {
+          await runOperatorAction(checked ? 'permission.allow' : 'permission.clearOverride', {
+            targetWid,
+            action: permission.action,
+            scopeId: props.scopeId,
+            runtimeBindingId: props.runtimeBindingId,
+            confirm: true,
+            ...(checked ? { reason: `Event profile permission ${permission.label}` } : {})
+          });
+          message.success(checked ? 'Event permission granted.' : 'Event permission cleared.');
+          permissions.reload();
+          setLocalRefresh((value) => value + 1);
+        } catch (error) {
+          message.error(errorMessage(error));
+        }
+      }
+    });
+  };
+
+  return (
+    <Card title="Event Permissions">
+      <Space direction="vertical" size="middle" className="full-width">
+        <Input.Search placeholder="Search users by name or ID" value={filter} onChange={(event) => setFilter(event.target.value)} allowClear />
+        {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
+        <AsyncBoundary state={permissions}>
+          {() => (
+            <div className="event-permission-list">
+              {visibleAccounts.map((account, index) => {
+                const targetWid = eventAccountWid(account);
+                return (
+                  <article className="resource-list-item event-permission-row" key={targetWid || rowKey(account, index)}>
+                    <div className="resource-list-heading">
+                      <div className="resource-list-title">
+                        <Typography.Text strong>{eventAccountLabel(account)}</Typography.Text>
+                        {targetWid ? <Typography.Text type="secondary">{targetWid}</Typography.Text> : null}
+                      </div>
+                    </div>
+                    <Space wrap>
+                      {permissionActions.map((permission) => (
+                        <Checkbox
+                          key={permission.action}
+                          disabled={!targetWid}
+                          checked={allowedOverrides.has(`${targetWid}:${permission.action}`)}
+                          onChange={(event) => togglePermission(account, permission, event.target.checked)}
+                        >
+                          {permission.label}
+                        </Checkbox>
+                      ))}
+                    </Space>
+                  </article>
+                );
+              })}
+              {!visibleAccounts.length ? (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={inventoryLoading ? 'Loading accounts' : 'No scoped accounts found'}
+                />
+              ) : null}
+            </div>
+          )}
+        </AsyncBoundary>
       </Space>
     </Card>
   );
@@ -706,6 +885,13 @@ function EventsQuestionBuilder(props: {
   const update = (index: number, patch: Partial<EventsQuestionDraft>) => {
     props.onChange(props.questions.map((question, questionIndex) => questionIndex === index ? { ...question, ...patch } : question));
   };
+  const updateType = (index: number, type: EventQuestionType) => {
+    const question = props.questions[index];
+    update(index, {
+      type,
+      choices: type === 'choice' && !question?.choices.length ? defaultQuestionChoices() : question?.choices ?? []
+    });
+  };
   return (
     <BuilderSection
       title="Questions"
@@ -716,7 +902,8 @@ function EventsQuestionBuilder(props: {
             key: uniqueDraftId(props.questions, 'question', 'key'),
             prompt: 'Question',
             type: 'text',
-            required: true
+            required: true,
+            choices: []
           }])}
         >
           Add question
@@ -736,23 +923,65 @@ function EventsQuestionBuilder(props: {
                 <Input value={question.prompt} onChange={(event) => update(index, { prompt: event.target.value })} />
               </label>
               <label className="events-field">
-                <span>Type</span>
+                <span>Answer type</span>
                 <Select
                   value={question.type}
                   options={[
-                    { value: 'text', label: 'Text' },
+                    { value: 'text', label: 'Open ended' },
+                    { value: 'choice', label: 'Answer choices' },
                     { value: 'datetime', label: 'Date and time' }
                   ]}
-                  onChange={(value) => update(index, { type: value })}
+                  onChange={(value) => updateType(index, value)}
                 />
               </label>
               <Checkbox checked={question.required} onChange={(event) => update(index, { required: event.target.checked })}>Required</Checkbox>
               <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => props.onChange(props.questions.filter((_, questionIndex) => questionIndex !== index))}>Remove</Button>
             </div>
+            {question.type === 'choice' ? (
+              <EventsQuestionChoiceBuilder
+                choices={question.choices}
+                onChange={(choices) => update(index, { choices })}
+              />
+            ) : null}
           </BuilderItemCard>
         ))}
       </BuilderItemList>
     </BuilderSection>
+  );
+}
+
+function EventsQuestionChoiceBuilder(props: {
+  choices: EventsQuestionChoiceDraft[];
+  onChange: (choices: EventsQuestionChoiceDraft[]) => void;
+}): ReactElement {
+  const update = (index: number, patch: Partial<EventsQuestionChoiceDraft>) => {
+    props.onChange(props.choices.map((choice, choiceIndex) => choiceIndex === index ? { ...choice, ...patch } : choice));
+  };
+  return (
+    <div className="events-choice-list">
+      {props.choices.map((choice, index) => (
+        <div className="events-choice-grid" key={`${index}-${choice.id}`}>
+          <label className="events-field">
+            <span>Choice ID</span>
+            <Input value={choice.id} onChange={(event) => update(index, { id: event.target.value })} />
+          </label>
+          <label className="events-field">
+            <span>Choice label</span>
+            <Input value={choice.label} onChange={(event) => update(index, { label: event.target.value })} />
+          </label>
+          <Button danger type="text" icon={<Trash2 size={15} />} onClick={() => props.onChange(props.choices.filter((_, choiceIndex) => choiceIndex !== index))}>Remove</Button>
+        </div>
+      ))}
+      <Button
+        icon={<Plus size={15} />}
+        onClick={() => props.onChange([...props.choices, {
+          id: uniqueDraftId(props.choices, 'choice', 'id'),
+          label: 'Choice'
+        }])}
+      >
+        Add choice
+      </Button>
+    </div>
   );
 }
 
@@ -905,12 +1134,21 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   const calendar = asRecord(profile.calendar);
   const questions = asArray(profile.questions)
     .map(asRecord)
-    .map((question) => ({
-      key: stringValue(question.key),
-      prompt: stringValue(question.prompt),
-      type: stringValue(question.type, 'text') === 'datetime' ? 'datetime' as const : 'text' as const,
-      required: question.required !== false
-    }))
+    .map((question) => {
+      const type = eventQuestionType(question.type);
+      return {
+        key: stringValue(question.key),
+        prompt: stringValue(question.prompt),
+        type,
+        required: question.required !== false,
+        choices: type === 'choice'
+          ? asArray(question.choices)
+            .map(asRecord)
+            .map((choice) => ({ id: stringValue(choice.id), label: stringValue(choice.label) }))
+            .filter((choice) => choice.id || choice.label)
+          : []
+      };
+    })
     .filter((question) => question.key || question.prompt);
   const responseClasses = asArray(poll.responseClasses)
     .map(asRecord)
@@ -933,7 +1171,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   return {
     id: stringValue(profile.id, 'event'),
     label: stringValue(profile.label, 'Event'),
-    permission: stringValue(profile.permission),
+    permissionSuffix: eventProfilePermissionSuffix(profile),
     startsAtQuestionKey: stringValue(profile.startsAtQuestionKey, 'startsAt'),
     questions: questions.length ? questions : fallback.questions,
     poll: {
@@ -958,13 +1196,23 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
 function eventProfileRecordFromDraft(draft: EventsProfileDraft): JsonRecord {
   const id = draft.id.trim();
   const label = draft.label.trim();
-  const permission = draft.permission.trim();
+  const permissionSuffix = (draft.permissionSuffix.trim() || id).trim();
   const questions = draft.questions.map((question) => ({
     key: question.key.trim(),
     prompt: question.prompt.trim(),
     type: question.type,
-    required: question.required
+    required: question.required,
+    choices: question.type === 'choice'
+      ? question.choices.map((choice) => ({
+        id: choice.id.trim(),
+        label: choice.label.trim()
+      })).filter((choice) => choice.id || choice.label)
+      : []
   })).filter((question) => question.key || question.prompt);
+  const storedQuestions = questions.map((question) => {
+    const { choices, ...baseQuestion } = question;
+    return question.type === 'choice' ? { ...baseQuestion, choices } : baseQuestion;
+  });
   const responseClasses = draft.poll.responseClasses.map((responseClass) => ({
     id: responseClass.id.trim(),
     label: responseClass.label.trim(),
@@ -980,7 +1228,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft): JsonRecord {
   validateEventProfileDraft({
     id,
     label,
-    permission,
+    permissionSuffix,
     startsAtQuestionKey: draft.startsAtQuestionKey.trim(),
     questions,
     poll: {
@@ -1012,8 +1260,9 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft): JsonRecord {
   const record: JsonRecord = {
     id,
     label,
+    permissionSuffix,
     startsAtQuestionKey: draft.startsAtQuestionKey.trim(),
-    questions,
+    questions: storedQuestions,
     poll: {
       titleTemplate: draft.poll.titleTemplate.trim(),
       responseClasses,
@@ -1027,9 +1276,6 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft): JsonRecord {
     },
     calendar
   };
-  if (permission) {
-    record.permission = permission;
-  }
   return record;
 }
 
@@ -1037,11 +1283,11 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
   return {
     id,
     label: 'Event',
-    permission: '',
+    permissionSuffix: id,
     startsAtQuestionKey: 'startsAt',
     questions: [
-      { key: 'startsAt', prompt: 'When', type: 'datetime', required: true },
-      { key: 'place', prompt: 'Where', type: 'text', required: true }
+      { key: 'startsAt', prompt: 'When', type: 'datetime', required: true, choices: [] },
+      { key: 'place', prompt: 'Where', type: 'text', required: true, choices: [] }
     ],
     poll: {
       titleTemplate: '{profileLabel}: {weekday}, {dd}-{mm}-{yy}',
@@ -1087,6 +1333,73 @@ function eventProfileLabel(profile: JsonRecord): string {
   return [profile.label ?? profile.id, profile.id].filter(Boolean).map(String).join(' / ');
 }
 
+function eventProfilePermissionSuffix(profile: JsonRecord): string {
+  const suffix = stringValue(profile.permissionSuffix).trim();
+  if (suffix) {
+    return suffix;
+  }
+  const legacyPermission = stringValue(profile.permission).trim();
+  if (legacyPermission.startsWith(EVENT_CREATE_PERMISSION_PREFIX)) {
+    return legacyPermission.slice(EVENT_CREATE_PERMISSION_PREFIX.length);
+  }
+  return stringValue(profile.id, 'event');
+}
+
+function eventProfilePermissionAction(profile: JsonRecord): string {
+  return `${EVENT_CREATE_PERMISSION_PREFIX}${eventProfilePermissionSuffix(profile) || stringValue(profile.id, 'event')}`;
+}
+
+function eventPermissionAccounts(inventory: JsonRecord, overrides: JsonRecord[], scopeId: string): JsonRecord[] {
+  const rows = new Map<string, JsonRecord>();
+  for (const account of asArray(inventory.rows).map(asRecord)) {
+    const wid = eventAccountWid(account);
+    const inScope = asArray(account.scopesAndRoles)
+      .map(asRecord)
+      .some((scope) => stringValue(scope.scopeId) === scopeId);
+    if (wid && inScope) {
+      rows.set(wid, account);
+    }
+  }
+  for (const override of overrides) {
+    const wid = stringValue(override.principalWid);
+    if (wid && !rows.has(wid)) {
+      rows.set(wid, {
+        wid,
+        displayName: override.principalDisplayName,
+        scopesAndRoles: [{ scopeId }]
+      });
+    }
+  }
+  return [...rows.values()].sort((left, right) =>
+    eventAccountLabel(left).localeCompare(eventAccountLabel(right)) ||
+    eventAccountWid(left).localeCompare(eventAccountWid(right))
+  );
+}
+
+function eventAccountWid(account: JsonRecord): string {
+  return stringValue(account.wid ?? account.lid ?? account.principalWid ?? account.targetWid);
+}
+
+function eventAccountLabel(account: JsonRecord): string {
+  const wid = eventAccountWid(account);
+  const displayName = stringValue(account.displayName ?? account.principalDisplayName).trim();
+  if (displayName && displayName !== wid) {
+    return displayName;
+  }
+  return displayNameForRecord(account, wid || 'Unknown account');
+}
+
+function eventQuestionType(value: unknown): EventQuestionType {
+  return value === 'datetime' || value === 'choice' ? value : 'text';
+}
+
+function defaultQuestionChoices(): EventsQuestionChoiceDraft[] {
+  return [
+    { id: 'yes', label: 'Yes' },
+    { id: 'no', label: 'No' }
+  ];
+}
+
 function reconcileEventQuestionReferences(current: EventsProfileDraft, questions: EventsQuestionDraft[]): EventsProfileDraft {
   const questionKeys = new Set(questions.map((question) => question.key).filter(Boolean));
   const firstDatetime = questions.find((question) => question.type === 'datetime')?.key ?? '';
@@ -1124,7 +1437,10 @@ function renderEventsTemplatePreview(template: string, profile: EventsProfileDra
     ['yyyy', '2026'],
     ['hour', '19'],
     ['minute', '30'],
-    ...profile.questions.map((question) => [question.key, question.prompt || question.key] as [string, string])
+    ...profile.questions.map((question) => [
+      question.key,
+      question.type === 'choice' ? question.choices[0]?.label || question.prompt || question.key : question.prompt || question.key
+    ] as [string, string])
   ]);
   return template.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (_match, token: string) => samples.get(token) ?? `{${token}}`);
 }
@@ -1147,6 +1463,9 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (!draft.label) {
     throw new Error('Profile label is required.');
   }
+  if (!/^[a-z][a-z0-9-]*$/.test(draft.permissionSuffix)) {
+    throw new Error('Permission suffix must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens.');
+  }
   if (!draft.questions.length) {
     throw new Error('Add at least one question.');
   }
@@ -1160,6 +1479,24 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
     }
     if (questionKeys.has(question.key)) {
       throw new Error('Question keys must be unique.');
+    }
+    if (question.type === 'choice') {
+      if (!question.choices.length) {
+        throw new Error('Closed questions require at least one answer choice.');
+      }
+      const choiceIds = new Set<string>();
+      for (const choice of question.choices) {
+        if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(choice.id)) {
+          throw new Error('Answer choice IDs must start with a letter and contain only letters, numbers, underscores, and hyphens.');
+        }
+        if (!choice.label) {
+          throw new Error('Answer choice labels are required.');
+        }
+        if (choiceIds.has(choice.id)) {
+          throw new Error('Answer choice IDs must be unique per question.');
+        }
+        choiceIds.add(choice.id);
+      }
     }
     questionKeys.add(question.key);
   }

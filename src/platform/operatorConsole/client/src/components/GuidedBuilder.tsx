@@ -1,5 +1,6 @@
 import type { DragEvent, ReactElement, ReactNode } from 'react';
-import { Button, Input, Typography } from 'antd';
+import { useEffect, useRef } from 'react';
+import { Button, Typography } from 'antd';
 
 export interface BuilderTemplateVariable {
   token: string;
@@ -43,16 +44,48 @@ export function BuilderTokenTemplateInput(props: {
   mimeType: string;
   onChange: (value: string) => void;
 }): ReactElement {
-  const insertToken = (token: string, target?: EventTarget | null) => {
-    const value = props.value ?? '';
-    const text = `{${token}}`;
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-      const start = target.selectionStart ?? value.length;
-      const end = target.selectionEnd ?? start;
-      props.onChange(`${value.slice(0, start)}${text}${value.slice(end)}`);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const rangeRef = useRef<Range | null>(null);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || document.activeElement === editor) {
       return;
     }
-    props.onChange(`${value}${text}`);
+    editor.innerHTML = renderTemplateEditorHtml(props.value, props.variables);
+  }, [props.value, props.variables]);
+
+  const rememberSelection = () => {
+    const editor = editorRef.current;
+    const selection = window.getSelection();
+    if (!editor || !selection?.rangeCount) {
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    if (editor.contains(range.commonAncestorContainer)) {
+      rangeRef.current = range.cloneRange();
+    }
+  };
+
+  const updateValue = () => {
+    const editor = editorRef.current;
+    if (!editor) {
+      return;
+    }
+    props.onChange(templateStringFromEditor(editor));
+    rememberSelection();
+  };
+
+  const insertToken = (token: string) => {
+    const editor = editorRef.current;
+    if (!editor) {
+      props.onChange(`${props.value ?? ''}{${token}}`);
+      return;
+    }
+    editor.focus();
+    insertTokenChip(editor, token, rangeRef.current);
+    props.onChange(templateStringFromEditor(editor));
+    rememberSelection();
   };
   const onDragStart = (event: DragEvent<HTMLElement>, token: string) => {
     event.dataTransfer.effectAllowed = 'copy';
@@ -65,7 +98,15 @@ export function BuilderTokenTemplateInput(props: {
       return;
     }
     event.preventDefault();
-    insertToken(token, event.target);
+    setEditorDropRange(event, editorRef.current);
+    insertToken(token);
+  };
+  const normalizeEditor = () => {
+    const editor = editorRef.current;
+    if (!editor) {
+      return;
+    }
+    editor.innerHTML = renderTemplateEditorHtml(templateStringFromEditor(editor), props.variables);
   };
   return (
     <div className="guided-template-builder" data-template-builder onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
@@ -73,11 +114,20 @@ export function BuilderTokenTemplateInput(props: {
         <Typography.Text strong>{props.label}</Typography.Text>
         {props.preview ? <Typography.Text type="secondary">{props.preview}</Typography.Text> : null}
       </div>
-      {props.multiline ? (
-        <Input.TextArea rows={3} value={props.value} onChange={(event) => props.onChange(event.target.value)} />
-      ) : (
-        <Input value={props.value} onChange={(event) => props.onChange(event.target.value)} />
-      )}
+      <div
+        ref={editorRef}
+        className={['guided-template-editor', props.multiline ? 'guided-template-editor-multiline' : undefined].filter(Boolean).join(' ')}
+        contentEditable
+        suppressContentEditableWarning
+        role="textbox"
+        aria-label={props.label}
+        data-placeholder="Template"
+        dangerouslySetInnerHTML={{ __html: renderTemplateEditorHtml(props.value, props.variables) }}
+        onInput={updateValue}
+        onBlur={normalizeEditor}
+        onKeyUp={rememberSelection}
+        onMouseUp={rememberSelection}
+      />
       <div className="guided-token-palette">
         {props.variables.map((variable) => (
           <Button
@@ -95,4 +145,92 @@ export function BuilderTokenTemplateInput(props: {
       </div>
     </div>
   );
+}
+
+function renderTemplateEditorHtml(value: string, variables: BuilderTemplateVariable[]): string {
+  const known = new Set(variables.map((variable) => variable.token));
+  const parts: string[] = [];
+  let index = 0;
+  for (const match of value.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+    const start = match.index ?? 0;
+    const token = match[1] ?? '';
+    parts.push(escapeHtml(value.slice(index, start)));
+    if (known.has(token)) {
+      parts.push(`<span class="guided-template-chip" contenteditable="false" data-token="${escapeHtml(token)}">{${escapeHtml(token)}}</span>`);
+    } else {
+      parts.push(escapeHtml(match[0]));
+    }
+    index = start + match[0].length;
+  }
+  parts.push(escapeHtml(value.slice(index)));
+  return parts.join('') || '<br>';
+}
+
+function templateStringFromEditor(editor: HTMLElement): string {
+  const visit = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return node.textContent ?? '';
+    }
+    if (!(node instanceof HTMLElement)) {
+      return '';
+    }
+    const token = node.dataset.token;
+    if (token) {
+      return `{${token}}`;
+    }
+    if (node.tagName === 'BR') {
+      return '\n';
+    }
+    const children = Array.from(node.childNodes).map(visit).join('');
+    if (node.tagName === 'DIV' || node.tagName === 'P') {
+      return `${children}\n`;
+    }
+    return children;
+  };
+  return Array.from(editor.childNodes).map(visit).join('').replace(/\n$/, '');
+}
+
+function insertTokenChip(editor: HTMLElement, token: string, savedRange: Range | null): void {
+  const selection = window.getSelection();
+  const range = savedRange && editor.contains(savedRange.commonAncestorContainer)
+    ? savedRange
+    : document.createRange();
+  if (!savedRange || !editor.contains(savedRange.commonAncestorContainer)) {
+    range.selectNodeContents(editor);
+    range.collapse(false);
+  }
+  const chip = document.createElement('span');
+  chip.className = 'guided-template-chip';
+  chip.contentEditable = 'false';
+  chip.dataset.token = token;
+  chip.textContent = `{${token}}`;
+  const spacer = document.createTextNode('');
+  range.deleteContents();
+  range.insertNode(spacer);
+  range.insertNode(chip);
+  range.setStartAfter(spacer);
+  range.collapse(true);
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function setEditorDropRange(event: DragEvent<HTMLDivElement>, editor: HTMLDivElement | null): void {
+  if (!editor) {
+    return;
+  }
+  const range = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+  if (!range || !editor.contains(range.commonAncestorContainer)) {
+    return;
+  }
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }

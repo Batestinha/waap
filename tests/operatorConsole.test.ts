@@ -577,6 +577,97 @@ describe('operator console', () => {
     ]));
   });
 
+  it('registers official events profile permissions when event profile config is patched', async () => {
+    const repoRoot = makeTempDir();
+    const config = loadOperatorConsoleConfig({
+      repoRoot,
+      env: consoleEnv()
+    });
+    let pluginInstance: unknown;
+    const permissionUpsert = vi.fn(async () => ({}));
+    const db = {
+      pluginInstallation: {
+        findMany: vi.fn(async () => [{
+          pluginId: 'official.events',
+          status: 'INSTALLED',
+          installedAt: new Date('2026-07-01T00:00:00.000Z')
+        }])
+      },
+      runtimeBinding: {
+        findUnique: vi.fn(async () => ({
+          id: 'runtime-1',
+          whatsAppSessionId: 'session-1',
+          botProfileId: 'bot-profile-1',
+          envFile: null,
+          appPort: null,
+          appBaseUrl: null
+        }))
+      },
+      scope: {
+        findFirst: vi.fn(async () => ({ id: 'scope-1' }))
+      },
+      pluginInstance: {
+        findUnique: vi.fn(async () => pluginInstance),
+        upsert: vi.fn(async (input) => {
+          pluginInstance = {
+            configJson: input.create.configJson,
+            enabled: input.create.enabled,
+            updatedAt: new Date('2026-07-01T00:00:00.000Z')
+          };
+          return pluginInstance;
+        })
+      },
+      permission: {
+        upsert: permissionUpsert
+      }
+    };
+    const service = new ControlCatalogService(config, db as never);
+    const eventProfiles = [{
+      id: 'night-climb',
+      label: 'Night Climb',
+      permissionSuffix: 'night-climb',
+      startsAtQuestionKey: 'startsAt',
+      questions: [
+        { key: 'startsAt', prompt: 'When', type: 'datetime', required: true, choices: [] },
+        { key: 'place', prompt: 'Where', type: 'text', required: true, choices: [] }
+      ],
+      poll: {
+        titleTemplate: '{profileLabel} {place} {weekday}',
+        responseClasses: [{ id: 'going', label: 'Going', includeInEventGroup: true, includeInAttendanceCount: true }],
+        options: [{ id: 'going', label: 'Going', responseClassId: 'going' }],
+        allowMultipleAnswers: false,
+        closeOffsetHoursBeforeStart: 8
+      },
+      group: {
+        titleTemplate: '{profileLabel} {weekday}',
+        cleanupOffsetHoursAfterStart: 48
+      },
+      calendar: {
+        durationMinutes: 120,
+        locationQuestionKey: 'place'
+      }
+    }];
+
+    const response = await service.patchControl('plugin.official.events.eventProfiles', {
+      value: eventProfiles,
+      runtimeBindingId: 'runtime-1',
+      scopeId: 'scope-1'
+    });
+
+    expect(response.effectiveValue).toEqual(eventProfiles);
+    expect(permissionUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { action: 'events.create.night-climb' },
+      create: expect.objectContaining({ action: 'events.create.night-climb' })
+    }));
+    expect(db.pluginInstance.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        configJson: expect.objectContaining({
+          eventProfiles: [expect.objectContaining({ permissionSuffix: 'night-climb' })]
+        })
+      })
+    }));
+  });
+
   it('serves container runtime action ownership from runtime metadata', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({

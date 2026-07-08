@@ -1,15 +1,50 @@
 import { z } from 'zod';
 
 export const EVENT_DATETIME_QUESTION_TYPE = 'datetime';
+export const EVENT_CHOICE_QUESTION_TYPE = 'choice';
+export const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 export const EVENT_DATE_TEMPLATE_TOKENS = ['weekday', 'dd', 'mm', 'yy', 'yyyy', 'hour', 'minute'] as const;
 export const EVENT_PROFILE_TEMPLATE_TOKENS = ['profileId', 'profileLabel', 'creatorDisplayName'] as const;
 
-export const eventQuestionSchema = z.object({
+export const eventQuestionChoiceSchema = z.object({
+  id: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
+  label: z.string().trim().min(1)
+}).strict();
+
+const eventQuestionObjectSchema = z.object({
   key: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
   prompt: z.string().trim().min(1),
-  type: z.enum(['text', EVENT_DATETIME_QUESTION_TYPE]).default('text'),
-  required: z.boolean().default(true)
-}).strict();
+  type: z.enum(['text', EVENT_DATETIME_QUESTION_TYPE, EVENT_CHOICE_QUESTION_TYPE]).default('text'),
+  required: z.boolean().default(true),
+  choices: z.array(eventQuestionChoiceSchema).max(24).default([])
+}).strict().superRefine((question, ctx) => {
+  if (question.type !== EVENT_CHOICE_QUESTION_TYPE && question.choices.length > 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'choices are only allowed for closed questions',
+      path: ['choices']
+    });
+  }
+  if (question.type === EVENT_CHOICE_QUESTION_TYPE && question.choices.length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'closed questions require at least one answer choice',
+      path: ['choices']
+    });
+  }
+  for (const choice of question.choices) {
+    if (question.choices.filter((candidate) => candidate.id === choice.id).length > 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'answer choice ids must be unique',
+        path: ['choices']
+      });
+      break;
+    }
+  }
+});
+
+export const eventQuestionSchema = z.preprocess(normalizeEventQuestionInput, eventQuestionObjectSchema);
 
 export const eventPollOptionSchema = z.object({
   id: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
@@ -27,7 +62,7 @@ export const eventResponseClassSchema = z.object({
 const eventProfileObjectSchema = z.object({
   id: z.string().trim().regex(/^[a-z][a-z0-9-]*$/),
   label: z.string().trim().min(1),
-  permission: z.string().trim().min(1).optional(),
+  permissionSuffix: z.string().trim().regex(/^[a-z][a-z0-9-]*$/).optional(),
   startsAtQuestionKey: z.string().trim().min(1).default('startsAt'),
   questions: z.array(eventQuestionSchema).min(1),
   poll: z.object({
@@ -125,12 +160,12 @@ export const eventProfileSchema = z.preprocess(normalizeEventProfileInput, event
 export const defaultClimbingEventProfile: EventProfile = {
   id: 'climbing',
   label: 'Climbing',
-  permission: 'events.create.climbing',
+  permissionSuffix: 'climbing',
   startsAtQuestionKey: 'startsAt',
   questions: [
-    { key: 'place', prompt: 'Where', type: 'text', required: true },
-    { key: 'startsAt', prompt: 'When', type: 'datetime', required: true },
-    { key: 'style', prompt: 'Climbing style', type: 'text', required: true }
+    { key: 'place', prompt: 'Where', type: 'text', required: true, choices: [] },
+    { key: 'startsAt', prompt: 'When', type: 'datetime', required: true, choices: [] },
+    { key: 'style', prompt: 'Climbing style', type: 'text', required: true, choices: [] }
   ],
   poll: {
     titleTemplate: '{style} in {place}: {weekday}, {dd}-{mm}-{yy} By: {creatorDisplayName}',
@@ -177,6 +212,7 @@ export const eventsConfigSchema = z.object({
 }).strict();
 
 export type EventQuestion = z.infer<typeof eventQuestionSchema>;
+export type EventQuestionChoice = z.infer<typeof eventQuestionChoiceSchema>;
 export type EventPollOption = z.infer<typeof eventPollOptionSchema>;
 export type EventResponseClass = z.infer<typeof eventResponseClassSchema>;
 export type EventProfile = z.infer<typeof eventProfileSchema>;
@@ -187,7 +223,7 @@ export function parseEventsConfig(input: unknown): EventsConfig {
 }
 
 export function eventProfilePermission(profile: EventProfile): string {
-  return profile.permission?.trim() || `events.create.${profile.id}`;
+  return `${EVENT_CREATE_PERMISSION_PREFIX}${profile.permissionSuffix?.trim() || profile.id}`;
 }
 
 function normalizeEventsConfigInput(input: unknown): unknown {
@@ -204,6 +240,8 @@ function normalizeEventProfileInput(profile: unknown): unknown {
   if (!isRecord(profile) || !isRecord(profile.poll)) {
     return profile;
   }
+  const permissionSuffix = legacyPermissionSuffix(profile.permission, profile.permissionSuffix, profile.id);
+  const { permission: _legacyPermission, ...profileWithoutLegacyPermission } = profile;
   const rawResponseClasses = Array.isArray(profile.poll.responseClasses)
     ? profile.poll.responseClasses.filter(isRecord)
     : [];
@@ -232,13 +270,46 @@ function normalizeEventProfileInput(profile: unknown): unknown {
     };
   });
   return {
-    ...profile,
+    ...profileWithoutLegacyPermission,
+    ...(permissionSuffix ? { permissionSuffix } : {}),
+    questions: Array.isArray(profile.questions)
+      ? profile.questions.map((question) => normalizeEventQuestionInput(question))
+      : profile.questions,
     poll: {
       ...profile.poll,
       responseClasses,
       options
     }
   };
+}
+
+function normalizeEventQuestionInput(input: unknown): unknown {
+  if (!isRecord(input)) {
+    return input;
+  }
+  const type = input.type === EVENT_CHOICE_QUESTION_TYPE
+    ? EVENT_CHOICE_QUESTION_TYPE
+    : input.type === EVENT_DATETIME_QUESTION_TYPE
+      ? EVENT_DATETIME_QUESTION_TYPE
+      : 'text';
+  return {
+    ...input,
+    type,
+    choices: type === EVENT_CHOICE_QUESTION_TYPE ? input.choices : []
+  };
+}
+
+function legacyPermissionSuffix(permission: unknown, permissionSuffix: unknown, profileId: unknown): string | undefined {
+  if (typeof permissionSuffix === 'string' && permissionSuffix.trim()) {
+    return permissionSuffix.trim();
+  }
+  if (typeof permission === 'string' && permission.trim().startsWith(EVENT_CREATE_PERMISSION_PREFIX)) {
+    return permission.trim().slice(EVENT_CREATE_PERMISSION_PREFIX.length);
+  }
+  if (typeof profileId === 'string' && profileId.trim()) {
+    return profileId.trim();
+  }
+  return undefined;
 }
 
 function legacyResponseClassId(countsAsAttendee: boolean, responseClasses: Array<Record<string, unknown>>): string {

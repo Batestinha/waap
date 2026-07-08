@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FlowDefinition, FlowState, FlowStep } from '../../../adminBot/flows/flowTypes';
 import type { FlowSessionSnapshot } from '../../../adminBot/flows/flowEngine';
 import type { TranslateFn } from '../../../platform/i18n';
-import { EVENT_DATETIME_QUESTION_TYPE, type EventProfile, type EventQuestion } from './config';
+import { EVENT_CHOICE_QUESTION_TYPE, EVENT_DATETIME_QUESTION_TYPE, type EventProfile, type EventQuestion } from './config';
 import {
   combineEventDateDraftWithTime,
   eventDateDraft,
@@ -71,13 +71,28 @@ export function createEventFlowDefinition(input: {
       : profile.questions;
     for (const [index, question] of visibleQuestions.entries()) {
       const nextQuestion = visibleQuestions[index + 1];
-      steps[questionStepId(profile, question)] = {
-        id: questionStepId(profile, question),
+      const stepId = questionStepId(profile, question);
+      const nextStepId = nextQuestion ? questionStepId(profile, nextQuestion) : confirmStepId(profile);
+      if (question.type === EVENT_CHOICE_QUESTION_TYPE) {
+        steps[stepId] = {
+          id: stepId,
+          kind: 'choice',
+          prompt: question.prompt,
+          options: question.choices.map((choice) => ({ label: choice.label, value: choice.id })),
+          minSelections: question.required ? 1 : 0,
+          maxSelections: 1,
+          presentation: 'text',
+          nextStepId
+        };
+        continue;
+      }
+      steps[stepId] = {
+        id: stepId,
         kind: 'text',
         prompt: question.type === EVENT_DATETIME_QUESTION_TYPE
           ? input.t('official.events.flow.datetimePrompt', { prompt: question.prompt })
           : question.prompt,
-        nextStepId: nextQuestion ? questionStepId(profile, nextQuestion) : confirmStepId(profile),
+        nextStepId,
         ...(question.type === EVENT_DATETIME_QUESTION_TYPE
           ? {
               resolveInput: (resolutionInput) => resolveDateTimeQuestionInput({
@@ -144,7 +159,9 @@ export function eventInitialFlowData(
     if (value) {
       data[questionStepId(profile, question)] = question.type === EVENT_DATETIME_QUESTION_TYPE && options
         ? initialDateTimeValue(value, options)
-        : value;
+        : question.type === EVENT_CHOICE_QUESTION_TYPE
+          ? initialChoiceValue(question, value)
+          : value;
     }
   }
   return data;
@@ -322,6 +339,9 @@ function questionComplete(profile: EventProfile, question: EventQuestion, data: 
   if (question.type === EVENT_DATETIME_QUESTION_TYPE) {
     return isEventDateTimeAnswer(raw);
   }
+  if (question.type === EVENT_CHOICE_QUESTION_TYPE) {
+    return Array.isArray(raw) && raw.some((value) => typeof value === 'string' && value.trim().length > 0);
+  }
   return typeof raw === 'string' && raw.trim().length > 0;
 }
 
@@ -329,7 +349,23 @@ function eventAnswerValue(raw: unknown, question: EventQuestion): string {
   if (question.type === EVENT_DATETIME_QUESTION_TYPE) {
     return isEventDateTimeAnswer(raw) ? raw.iso : '';
   }
+  if (question.type === EVENT_CHOICE_QUESTION_TYPE) {
+    const selected = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof selected !== 'string') {
+      return '';
+    }
+    const choice = question.choices.find((candidate) => candidate.id === selected || candidate.label === selected);
+    return choice?.label ?? selected.trim();
+  }
   return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function initialChoiceValue(question: EventQuestion, value: string): unknown {
+  const choice = question.choices.find((candidate) =>
+    candidate.id.toLowerCase() === value.toLowerCase() ||
+    candidate.label.toLowerCase() === value.toLowerCase()
+  );
+  return choice ? [choice.id] : undefined;
 }
 
 function eventConfirmationSummary(state: FlowState, profile: EventProfile, timezone: string, t: TranslateFn): string {

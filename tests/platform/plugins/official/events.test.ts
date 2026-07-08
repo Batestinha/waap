@@ -10,10 +10,10 @@ import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
-import { parseEventsConfig } from '../../../../src/plugins/official/events/config';
+import { eventProfilePermission, parseEventsConfig } from '../../../../src/plugins/official/events/config';
 import { createEventsHooks } from '../../../../src/plugins/official/events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/events/manifest';
-import { createEventFlowDefinition, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/events/flow';
+import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/events/flow';
 import { parseEventDateTime } from '../../../../src/plugins/official/events/datetime';
 import { eventJsonLogPath } from '../../../../src/plugins/official/events/log';
 import {
@@ -156,6 +156,72 @@ describe('official.events', () => {
       { id: 'old', label: 'Old shape', responseClassId: 'event_group_member' },
       { id: 'not_going', label: 'Not going', responseClassId: 'non_event_group_member' }
     ]);
+  });
+
+  it('supports closed profile questions and suffix-derived create permissions', () => {
+    const base = parseEventsConfig({}).eventProfiles[0]!;
+    const profile = parseEventsConfig({
+      eventProfiles: [{
+        ...base,
+        permissionSuffix: undefined,
+        permission: 'events.create.climbing-night',
+        questions: base.questions.map((question) => question.key === 'style'
+          ? {
+              ...question,
+              type: 'choice',
+              choices: [
+                { id: 'bouldering', label: 'Bouldering' },
+                { id: 'sport', label: 'Sport climbing' }
+              ]
+            }
+          : question)
+      }]
+    }).eventProfiles[0]!;
+    expect(profile.permissionSuffix).toBe('climbing-night');
+    expect(eventProfilePermission(profile)).toBe('events.create.climbing-night');
+
+    const now = new Date('2026-06-27T00:00:00.000Z');
+    const initialData = eventInitialFlowData([profile], {
+      profileId: 'climbing',
+      answers: {
+        place: 'Sintra',
+        startsAt: '2026-07-11 09:30'
+      }
+    }, {
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      now
+    });
+    const definition = createEventFlowDefinition({
+      t: (key, params) => {
+        if (key === 'official.events.flow.datetimePrompt') return `${params?.prompt}`;
+        if (key === 'official.events.flow.confirm') return `Confirm?\n\n${params?.summary}`;
+        return key;
+      },
+      profiles: [profile],
+      timezone: 'Europe/Lisbon',
+      locale: 'en',
+      initialData,
+      now: () => now
+    });
+    expect(definition.initialStepId).toBe('q-climbing-style');
+    expect(definition.steps['q-climbing-style']).toMatchObject({
+      kind: 'choice',
+      options: [
+        { label: 'Bouldering', value: 'bouldering' },
+        { label: 'Sport climbing', value: 'sport' }
+      ]
+    });
+
+    const selected = resolveFlowStepInput(definition, {
+      currentStepId: definition.initialStepId,
+      history: [],
+      data: initialData
+    }, '1');
+    expect(selected.status).toBe('continue');
+    if (selected.status !== 'continue') return;
+    const answers = eventFlowAnswers({ state: selected.state } as any, profile, 'Europe/Lisbon');
+    expect(answers?.answers.style).toBe('Bouldering');
   });
 
   it('asks for a time when a natural datetime answer only resolves a date', () => {
