@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const operatorConsoleBuildId = process.env.OPERATOR_CONSOLE_BUILD_ID?.trim() || new Date().toISOString();
+const operatorConsoleDevProxyTarget = process.env.OPERATOR_CONSOLE_DEV_PROXY_TARGET?.trim() || 'http://127.0.0.1:3100';
 
 export default defineConfig({
   plugins: [
@@ -32,8 +33,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://127.0.0.1:3100',
-      '/health': 'http://127.0.0.1:3100'
+      '/api': operatorConsoleDevProxyTarget,
+      '/health': operatorConsoleDevProxyTarget
     }
   }
 });

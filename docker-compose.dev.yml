@@ -37,8 +37,6 @@ services:
       <<: *dev-watch-env
       OPERATOR_CONSOLE_PUBLIC_ORIGIN: ${OPERATOR_CONSOLE_DEV_PUBLIC_ORIGIN:-http://localhost:5173}
       OPERATOR_CONSOLE_ALLOWED_ORIGINS: ${OPERATOR_CONSOLE_DEV_ALLOWED_ORIGINS:-http://localhost:5173}
-    ports:
-      - "127.0.0.1:${OPERATOR_CONSOLE_CLIENT_DEV_PORT:-5173}:5173"
     volumes: *dev-app-volumes
     command:
       - sh
@@ -51,10 +49,12 @@ services:
       - dev
     security_opt:
       - label=disable
-    network_mode: "service:operator-console"
     working_dir: /app
     environment:
       <<: *dev-watch-env
+      OPERATOR_CONSOLE_DEV_PROXY_TARGET: http://operator-console:${OPERATOR_CONSOLE_PORT:-3100}
+    ports:
+      - "127.0.0.1:${OPERATOR_CONSOLE_CLIENT_DEV_PORT:-5173}:5173"
     volumes: *dev-app-volumes
     command: ["npm", "run", "operator-console:dev", "--", "--strictPort"]
     depends_on:
