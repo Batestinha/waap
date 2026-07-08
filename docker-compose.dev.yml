@@ -49,6 +49,8 @@ services:
     image: whatsapp-bot-platform:local
     profiles:
       - dev
+    security_opt:
+      - label=disable
     network_mode: "service:operator-console"
     working_dir: /app
     environment:
