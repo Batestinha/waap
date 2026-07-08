@@ -279,8 +279,9 @@ export class TailscaleAccessService {
       }
     }
 
+    const target = calendarFunnelTarget(this.config.port, calendarUrl.pathname);
     let statusDocument = await this.funnelStatusJson();
-    let funnel = hasCalendarFunnelOnPath(statusDocument, calendarUrl.pathname);
+    let funnel = hasCalendarFunnelHandler(statusDocument, calendarUrl.pathname, target);
     let configuredNow = false;
     let configureError: string | null = null;
     let consentUrl: string | null = null;
@@ -297,7 +298,7 @@ export class TailscaleAccessService {
         '--bg',
         `--https=${TAILSCALE_CALENDAR_FUNNEL_HTTPS_PORT}`,
         `--set-path=${calendarUrl.pathname}`,
-        calendarFunnelTarget(this.config.port, calendarUrl.pathname)
+        target
       ], {
         rejectOnError: false,
         timeoutMs: TAILSCALE_SERVE_TIMEOUT_MS
@@ -306,7 +307,7 @@ export class TailscaleAccessService {
       consentUrl = extractLoginUrl(output);
       configureError = configure.status === 0 ? null : output || `tailscale funnel exited with status ${configure.status}`;
       statusDocument = await this.funnelStatusJson();
-      funnel = configure.status === 0 || hasCalendarFunnelOnPath(statusDocument, calendarUrl.pathname);
+      funnel = configure.status === 0 || hasCalendarFunnelHandler(statusDocument, calendarUrl.pathname, target);
       configuredNow = configure.status === 0;
     }
 
@@ -681,7 +682,7 @@ function hasHttpsServeOnPort(value: unknown, port: number): boolean {
   return false;
 }
 
-function hasCalendarFunnelOnPath(value: unknown, calendarPath: string): boolean {
+function hasCalendarFunnelHandler(value: unknown, calendarPath: string, target: string): boolean {
   if (!value || typeof value !== 'object') {
     return false;
   }
@@ -693,13 +694,16 @@ function hasCalendarFunnelOnPath(value: unknown, calendarPath: string): boolean 
         continue;
       }
       const handlers = (server as Record<string, unknown>).Handlers;
-      if (handlers && typeof handlers === 'object' && Object.hasOwn(handlers, calendarPath)) {
-        return true;
+      if (handlers && typeof handlers === 'object') {
+        const handler = (handlers as Record<string, unknown>)[calendarPath];
+        if (handler && typeof handler === 'object' && (handler as Record<string, unknown>).Proxy === target) {
+          return true;
+        }
       }
     }
   }
   for (const child of Object.values(record)) {
-    if (hasCalendarFunnelOnPath(child, calendarPath)) {
+    if (hasCalendarFunnelHandler(child, calendarPath, target)) {
       return true;
     }
   }

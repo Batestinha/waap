@@ -155,7 +155,7 @@ describe('tailscale operator-console access', () => {
           Web: {
             'wa-bot-operator-console.example.ts.net:8443': {
               Handlers: funnelStatusCalls === 1
-                ? {}
+                ? { [feedPath]: { Proxy: 'http://127.0.0.1:3100' } }
                 : { [feedPath]: { Proxy: `http://127.0.0.1:3100${feedPath}` } }
             }
           }
