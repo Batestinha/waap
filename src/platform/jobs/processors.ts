@@ -8,6 +8,7 @@ import { PermissionManager } from '../governance/permissions/permissionManager';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
+import { installedOfficialCatalogPlugins } from '../pluginRuntime/manager/officialCatalogRuntime';
 import { BUNDLED_PLUGINS } from '../pluginRuntime/registry';
 import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecutor';
 import { createPluginCommunityOperations } from '../pluginRuntime/runtime/pluginCommunityOperations';
@@ -42,9 +43,10 @@ async function main(): Promise<void> {
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const i18n = new I18nService({ db: prisma, botProfileId: config.BOT_PROFILE_ID });
   await i18n.loadInstalledLanguagePacks();
+  const officialCatalogPlugins = await installedOfficialCatalogPlugins(prisma);
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
-    bundledPlugins: BUNDLED_PLUGINS,
+    bundledPlugins: [...BUNDLED_PLUGINS, ...officialCatalogPlugins],
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
   for (const plugin of pluginRuntime.plugins) {

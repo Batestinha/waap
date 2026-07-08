@@ -11,7 +11,8 @@ import { BotSettingsService } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { BUNDLED_PLUGINS, getOfficialPluginManifest, getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
-import { pluginLoadPolicyFromConfig } from '../../pluginRuntime/manager/pluginConfig';
+import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
+import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/pluginConfig';
 import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
 import { PluginRuntimeLoader } from '../../pluginRuntime/manager/pluginRuntimeLoader';
 import { builtinActions } from './builtinActions';
@@ -260,8 +261,9 @@ export class ControlCatalogService {
     }
     const runtime = await this.runtimeControlContext(context);
     const scopeId = context.scopeId;
+    const topLevelEnablement = isTopLevelPluginEnablementControl(descriptor);
     const defaultConfig = await this.pluginDefaultConfig(descriptor.storage.pluginId);
-    const defaultValue = getPath(defaultConfig, descriptor.storage.path) ?? descriptor.defaultValue;
+    const defaultValue = topLevelEnablement ? false : getPath(defaultConfig, descriptor.storage.path) ?? descriptor.defaultValue;
     if (!scopeId) {
       return this.valueResponse(descriptor, defaultValue, 'default', {
         defaultValue,
@@ -276,9 +278,11 @@ export class ControlCatalogService {
           scopeId
         }
       },
-      select: { configJson: true, updatedAt: true }
+      select: { configJson: true, enabled: true, updatedAt: true }
     });
-    const configured = isRecord(row?.configJson) ? getPath(row.configJson, descriptor.storage.path) : undefined;
+    const configured = topLevelEnablement
+      ? row?.enabled
+      : isRecord(row?.configJson) ? getPath(row.configJson, descriptor.storage.path) : undefined;
     const effective = configured ?? defaultValue;
     return this.valueResponse(descriptor, effective, configured !== undefined ? 'db' : 'default', {
       defaultValue,
@@ -434,6 +438,18 @@ export class ControlCatalogService {
     const manifest = await this.pluginManifest(descriptor.storage.pluginId);
     if (!manifest) {
       throw httpError(400, `Unknown plugin: ${descriptor.storage.pluginId}`);
+    }
+    if (isTopLevelPluginEnablementControl(descriptor)) {
+      await new PluginManager(
+        this.db,
+        [manifest],
+        undefined,
+        {
+          ...pluginManagerOptionsFromConfig(this.appConfigForRuntime(runtime)),
+          runtimeBindingId: runtime.runtimeBindingId
+        }
+      ).setEnabled(descriptor.storage.pluginId, scopeId, value === undefined ? false : z.boolean().parse(value));
+      return;
     }
     const existing = await this.db.pluginInstance.findUnique({
       where: {
@@ -605,6 +621,14 @@ export class ControlCatalogService {
     };
   }
 
+  private appConfigForRuntime(runtime: RuntimeControlContext): AppConfig {
+    return {
+      ...this.appConfig,
+      BOT_PROFILE_ID: runtime.botProfileId,
+      RUNTIME_BINDING_ID: runtime.runtimeBindingId
+    };
+  }
+
   private async findRuntimeSetting(key: string, botProfileId: string) {
     return this.db.runtimeSetting.findFirst({
       where: {
@@ -711,6 +735,12 @@ function officialCatalogControlsForPlugin(pluginId: string): ControlDescriptor[]
   return OFFICIAL_CATALOG_PLUGIN_CONTROLS.filter((control) =>
     control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === pluginId
   );
+}
+
+function isTopLevelPluginEnablementControl(control: ControlDescriptor): boolean {
+  return control.storage.kind === 'plugin-scope-config' &&
+    control.storage.path === 'enabled' &&
+    control.schema.type === 'boolean';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

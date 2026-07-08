@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PluginInstallationStatus } from '@prisma/client';
 import {
   BUNDLED_PLUGINS,
   DEFAULT_PLUGINS,
@@ -10,6 +11,7 @@ import {
 import { BUNDLED_OFFICIAL_PLUGINS, OFFICIAL_PLUGINS } from '../../../../src/plugins/official';
 import { DANGEROUS_PLUGIN_ACTION_TYPES } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
+import { installedOfficialCatalogPlugins } from '../../../../src/platform/pluginRuntime/manager/officialCatalogRuntime';
 
 const officialPluginIds = [
   'official.moderation-basic',
@@ -65,6 +67,32 @@ describe('official plugin registry', () => {
     }
     expect(getPluginManifest('official.insights')?.dangerousActions).toEqual([]);
     expect(getPluginManifest('official.nl-assistant')?.dangerousActions).toEqual([]);
+  });
+
+  it('selects installed official catalog plugins for runtime loading', async () => {
+    const db = {
+      pluginInstallation: {
+        findMany: async (input: { where: { status: string; pluginId: { in: string[] } }; select: { pluginId: true } }) => {
+          expect(input).toMatchObject({
+            where: {
+              status: PluginInstallationStatus.INSTALLED,
+              pluginId: { in: ['official.archive-history-on-join', 'official.community-subgroups', 'official.events', 'official.piwigo-gallery', 'official.climbing-guide'] }
+            },
+            select: { pluginId: true }
+          });
+          return [
+            { pluginId: 'official.events' },
+            { pluginId: 'vendor.other' },
+            { pluginId: 'official.piwigo-gallery' }
+          ];
+        }
+      }
+    };
+
+    await expect(installedOfficialCatalogPlugins(db as never)).resolves.toEqual([
+      expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'official.events' }) }),
+      expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'official.piwigo-gallery' }) })
+    ]);
   });
 
   it('does not import transport or old plugin paths from official plugins', () => {

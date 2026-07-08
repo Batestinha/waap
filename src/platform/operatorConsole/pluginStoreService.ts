@@ -27,6 +27,7 @@ import {
 } from '../pluginRuntime/manager/pluginPackageManifest';
 import type { PluginOperatorConsoleMetadata } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
+import { installedOfficialCatalogPlugins } from '../pluginRuntime/manager/officialCatalogRuntime';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import {
   pluginLoadPolicyFromConfig,
@@ -536,13 +537,10 @@ export class PluginStoreService {
   }
 
   private async loadRuntimeCatalog(context?: PluginStoreRuntimeContext | undefined): Promise<RuntimeCatalog> {
-    const installations = await this.activeInstallations();
-    const installedOfficialCatalogPlugins = OFFICIAL_CATALOG_PLUGINS.filter((plugin) =>
-      installations.some((installation) => installation.pluginId === plugin.manifest.pluginId)
-    );
+    const officialCatalogPlugins = await installedOfficialCatalogPlugins(this.db);
     const runtime = await new PluginRuntimeLoader({
       db: this.db,
-      bundledPlugins: [...BUNDLED_PLUGINS, ...installedOfficialCatalogPlugins],
+      bundledPlugins: [...BUNDLED_PLUGINS, ...officialCatalogPlugins],
       policy: pluginLoadPolicyFromConfig(this.configForContext(context))
     }).loadPlugins();
     return {

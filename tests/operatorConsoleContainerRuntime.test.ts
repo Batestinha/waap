@@ -128,6 +128,55 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('reads top-level plugin enabled controls from runtime enablement state', async () => {
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      pluginInstallations: [{
+        pluginId: 'official.piwigo-gallery',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+      }],
+      pluginInstances: [{
+        pluginId: 'official.piwigo-gallery',
+        scopeId: 'scope-1',
+        enabled: false,
+        configJson: { enabled: true, maxFileBytes: 1024 },
+        updatedAt: new Date('2026-06-16T11:00:00Z')
+      }]
+    });
+    const { service } = fixture({ db });
+
+    const value = await service.controlValue('plugin.official.piwigo-gallery.enabled', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+
+    expect(value).toMatchObject({ effectiveValue: false, source: 'db', dbOverride: false });
+  });
+
+  it('patches top-level plugin enabled controls through plugin scope enablement', async () => {
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      pluginInstallations: [{
+        pluginId: 'official.piwigo-gallery',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+      }]
+    });
+    const { service } = fixture({ db });
+
+    const value = await service.patchControl('plugin.official.piwigo-gallery.enabled', {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: true
+    });
+
+    expect(value).toMatchObject({ effectiveValue: true, source: 'db', dbOverride: true });
+    expect(db.state.pluginInstances[0]).toMatchObject({
+      pluginId: 'official.piwigo-gallery',
+      scopeId: 'scope-1',
+      enabled: true,
+      configJson: expect.objectContaining({
+        enabled: true
+      })
+    });
+  });
+
   it('hydrates installed official catalog controls from current descriptors when install metadata is stale', async () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
@@ -1046,9 +1095,15 @@ function fakeDb(seed: {
     deletedRuntimeBindingIds: string[];
     scopes: Array<{ id: string; botProfileId: string | null }>;
     pluginInstallations: Array<{
+      id: string;
       pluginId: string;
+      version: string;
       packageManifestJson: Record<string, unknown>;
       status: string;
+      sourceKind: string;
+      trustLevel: string;
+      compatibilityJson: Record<string, unknown>;
+      dependencyJson: Array<Record<string, unknown>>;
       installedAt: Date;
     }>;
     pluginInstances: Array<{
@@ -1067,8 +1122,16 @@ function fakeDb(seed: {
     deletedRuntimeBindingIds: [],
     scopes: seed.scopes ?? [],
     pluginInstallations: (seed.pluginInstallations ?? []).map((installation) => ({
+      id: `installation-${installation.pluginId}`,
       ...installation,
+      version: String(installation.packageManifestJson.version ?? '0.1.0'),
       status: installation.status ?? 'INSTALLED',
+      sourceKind: 'BUNDLED',
+      trustLevel: 'OFFICIAL',
+      compatibilityJson: { coreApiRange: String(installation.packageManifestJson.coreApiRange ?? '*'), compatible: true },
+      dependencyJson: Array.isArray(installation.packageManifestJson.dependencies)
+        ? installation.packageManifestJson.dependencies as Array<Record<string, unknown>>
+        : [],
       installedAt: installation.installedAt ?? new Date('2026-06-16T10:00:00Z')
     })),
     pluginInstances: seed.pluginInstances ?? []
@@ -1359,6 +1422,11 @@ function fakeDb(seed: {
       }
     },
     pluginInstallation: {
+      findFirst: async (input: { where?: { pluginId?: string | undefined; status?: string | undefined }; orderBy?: unknown }) =>
+        state.pluginInstallations.find((installation) =>
+          (!input.where?.pluginId || installation.pluginId === input.where.pluginId) &&
+          (!input.where?.status || installation.status === input.where.status)
+        ) ?? null,
       findMany: async (input?: { where?: { status?: string | undefined }; orderBy?: unknown }) =>
         state.pluginInstallations.filter((installation) =>
           !input?.where?.status || installation.status === input.where.status

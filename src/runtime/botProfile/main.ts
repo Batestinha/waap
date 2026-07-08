@@ -43,6 +43,7 @@ import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchive
 import { BUNDLED_PLUGINS } from '../../platform/pluginRuntime/registry';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../platform/pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
+import { installedOfficialCatalogPlugins } from '../../platform/pluginRuntime/manager/officialCatalogRuntime';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
 import { nativeControlById, nativeControlByRuntimeActionId, nativeControlStates, nativeControlTargetKind, parseNativeControlValue } from '../../platform/whatsappControls/nativeControls';
@@ -105,9 +106,10 @@ async function main(): Promise<void> {
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
   await i18n.loadInstalledLanguagePacks();
+  const officialCatalogPlugins = await installedOfficialCatalogPlugins(prisma);
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
-    bundledPlugins: BUNDLED_PLUGINS,
+    bundledPlugins: [...BUNDLED_PLUGINS, ...officialCatalogPlugins],
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
   const loadedPlugins = pluginRuntime.plugins;
