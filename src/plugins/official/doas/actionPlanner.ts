@@ -8,6 +8,9 @@ export type DoasActionName =
   | 'delete'
   | 'pin'
   | 'unpin'
+  | 'send'
+  | 'send-media'
+  | 'send-document'
   | 'approve'
   | 'reject'
   | 'add'
@@ -90,6 +93,9 @@ const HIGH_RISK_ACTIONS = new Set<DoasActionName>([
   'promote',
   'demote',
   'add-history',
+  'send',
+  'send-media',
+  'send-document',
   'picture',
   'picture-clear',
   'revoke-invite',
@@ -156,6 +162,34 @@ export function planDoasActions(input: DoasPlanInput): DoasPlanResult {
       return input.messageId
         ? { ok: true, actionName: input.actionName, targetCount: 1, actions: [{ type: 'message.unpin', messageId: input.messageId, reason: input.text || 'doas unpin' }] }
         : { ok: false, reason: 'pin-reply-required' };
+    case 'send':
+      if (!input.text) {
+        return { ok: false, reason: 'text-required' };
+      }
+      return planGroupActions(input, (target) => ({
+        type: 'message.sendText',
+        chatId: target.groupWid,
+        text: input.text!
+      }));
+    case 'send-media':
+      if (!input.file) {
+        return { ok: false, reason: 'file-required' };
+      }
+      return planGroupActions(input, (target) => ({
+        type: 'message.sendMedia',
+        chatId: target.groupWid,
+        file: input.file!,
+        ...(input.text ? { caption: input.text } : {})
+      }));
+    case 'send-document':
+      if (!input.file) {
+        return { ok: false, reason: 'file-required' };
+      }
+      return planGroupActions(input, (target) => ({
+        type: 'message.sendDocument',
+        chatId: target.groupWid,
+        file: input.file!
+      }));
     case 'approve':
     case 'reject':
     case 'add':

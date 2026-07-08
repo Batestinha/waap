@@ -112,6 +112,28 @@ describe('official.doas', () => {
   it('plans message pinning and history add actions', async () => {
     const harness = commandHarness(doasPlugin, { enabled: true });
 
+    await expect(harness.run('/doas send Announcement text --confirm')).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'message.sendText',
+        chatId: 'group@g.us',
+        text: 'Announcement text'
+      }]
+    });
+    await expect(harness.run('/doas send-media /tmp/photo.jpg Caption text --confirm')).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'message.sendMedia',
+        chatId: 'group@g.us',
+        file: { filename: 'photo.jpg', mimeType: 'image/jpeg', path: '/tmp/photo.jpg' },
+        caption: 'Caption text'
+      }]
+    });
+    await expect(harness.run('/doas send-document /tmp/notice.pdf --confirm')).resolves.toMatchObject({
+      pluginActions: [{
+        type: 'message.sendDocument',
+        chatId: 'group@g.us',
+        file: { filename: 'notice.pdf', mimeType: 'application/pdf', path: '/tmp/notice.pdf' }
+      }]
+    });
     await expect(harness.run('/doas pin 24h important', { quotedMsgId: 'quoted-1' })).resolves.toMatchObject({
       pluginActions: [{
         type: 'message.pin',

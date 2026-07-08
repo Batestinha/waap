@@ -15,6 +15,7 @@ const participantActionSchema = z.enum(['approve', 'reject', 'add', 'promote', '
 const groupActionSchema = z.enum([
   'lock',
   'unlock',
+  'send',
   'info-lock',
   'info-unlock',
   'member-add',
@@ -306,7 +307,7 @@ function groupExecuteTool(
           scopeId: toolContext.scopeId
         }, `DoAS is disabled for scope ${toolContext.scopeId}.`)) };
       }
-      if ((input.action === 'subject' || input.action === 'description') && !input.text) {
+      if ((input.action === 'send' || input.action === 'subject' || input.action === 'description') && !input.text) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolTextRequired', {
           action: input.action
         }, `Action ${input.action} requires text.`)) };
@@ -623,6 +624,8 @@ function permissionForGroupAction(action: z.infer<typeof groupActionSchema>): st
       return DOAS_PERMISSIONS.privacy;
     case 'picture-clear':
       return DOAS_PERMISSIONS.mediaProfile;
+    case 'send':
+      return DOAS_PERMISSIONS.messageSend;
     case 'unlink-community':
     case 'leave':
     case 'decommission-group':
@@ -661,6 +664,8 @@ function groupAction(input: GroupExecuteInput, groupWid: string, parentCommunity
       return { type: 'group.lockMessages', groupWid, reason };
     case 'unlock':
       return { type: 'group.unlockMessages', groupWid, reason };
+    case 'send':
+      return { type: 'message.sendText', chatId: groupWid, text: input.text! };
     case 'info-lock':
       return { type: 'group.lockInfo', groupWid, reason };
     case 'info-unlock':

@@ -26,6 +26,9 @@ const DOAS_ACTIONS = [
   'delete',
   'pin',
   'unpin',
+  'send',
+  'send-media',
+  'send-document',
   'approve',
   'reject',
   'add',
@@ -61,6 +64,7 @@ const MEMBERSHIP_ACTIONS = new Set<DoasActionName>(['approve', 'reject', 'add', 
 const ADMIN_ACTIONS = new Set<DoasActionName>(['promote', 'demote']);
 const PROFILE_ACTIONS = new Set<DoasActionName>(['subject', 'description', 'info-lock', 'info-unlock']);
 const MESSAGE_PIN_ACTIONS = new Set<DoasActionName>(['pin', 'unpin']);
+const MESSAGE_SEND_ACTIONS = new Set<DoasActionName>(['send', 'send-media', 'send-document']);
 const RETENTION_ACTIONS = new Set<DoasActionName>(['disappearing']);
 const PRIVACY_ACTIONS = new Set<DoasActionName>(['report-to-admin']);
 const MEDIA_PROFILE_ACTIONS = new Set<DoasActionName>(['picture', 'picture-clear']);
@@ -248,7 +252,7 @@ function doasCommand(permission: string, input: {
     help: {
       familyKey: 'official.doas.help.family',
       descriptionKey: 'official.doas.help.command',
-      usage: '/doas status|lock|unlock|delete|pin|unpin|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-add|decommission-group|decommission-community|decommission-community-children'
+      usage: '/doas status|lock|unlock|delete|pin|unpin|send|send-media|send-document|approve|reject|add|add-history|remove|promote|demote|subject|description|picture|picture-clear|info-lock|info-unlock|member-add|join-approval|disappearing|report-to-admin|invite-link|revoke-invite|unlink-community|leave|create-group|delete-chat|create-community|create-child-group|community-group-add|decommission-group|decommission-community|decommission-community-children'
     }
   };
 }
@@ -265,6 +269,9 @@ function permissionForAction(actionName: DoasActionName): string {
   }
   if (MESSAGE_PIN_ACTIONS.has(actionName)) {
     return DOAS_PERMISSIONS.messagePin;
+  }
+  if (MESSAGE_SEND_ACTIONS.has(actionName)) {
+    return DOAS_PERMISSIONS.messageSend;
   }
   if (RETENTION_ACTIONS.has(actionName)) {
     return DOAS_PERMISSIONS.retention;
@@ -431,6 +438,26 @@ function actionInputFor(
     return {
       ...(ctx.message.quotedMsgId ? { messageId: ctx.message.quotedMsgId } : {}),
       ...(text ? { text } : {})
+    };
+  }
+  if (actionName === 'send') {
+    const text = args.join(' ').trim();
+    return {
+      ...(text ? { text } : {})
+    };
+  }
+  if (actionName === 'send-media') {
+    const mediaPath = args[0]?.trim();
+    const text = args.slice(1).join(' ').trim();
+    return {
+      ...(mediaPath ? { file: fileForPath(mediaPath) } : {}),
+      ...(text ? { text } : {})
+    };
+  }
+  if (actionName === 'send-document') {
+    const documentPath = args[0]?.trim();
+    return {
+      ...(documentPath ? { file: fileForPath(documentPath) } : {})
     };
   }
   if (actionName === 'add-history') {
@@ -632,6 +659,14 @@ function imageFileForPath(imagePath: string): TransportFile {
   };
 }
 
+function fileForPath(filePath: string): TransportFile {
+  return {
+    filename: filenameForPath(filePath),
+    mimeType: mimeTypeForPath(filePath),
+    path: filePath
+  };
+}
+
 function filenameForPath(imagePath: string): string {
   const trimmed = imagePath.trim();
   return trimmed.split(/[\\/]/).filter(Boolean).pop() || 'group-picture';
@@ -646,6 +681,18 @@ function imageMimeTypeForPath(imagePath: string): string {
     return 'image/webp';
   }
   return 'image/jpeg';
+}
+
+function mimeTypeForPath(filePath: string): string {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.txt')) return 'text/plain';
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'text/html; charset=utf-8';
+  return 'application/octet-stream';
 }
 
 function parseFlaggedArgs(args: string[]): { positionals: string[]; flags: Map<string, string> } {

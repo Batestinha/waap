@@ -13,6 +13,7 @@ export const DOAS_PERMISSIONS = {
   retention: 'doas.retention',
   privacy: 'doas.privacy',
   mediaProfile: 'doas.media-profile',
+  messageSend: 'doas.message-send',
   inviteRead: 'doas.invite-read',
   groupCreate: 'doas.group-create',
   communityCreate: 'doas.community-create',
@@ -38,6 +39,9 @@ export const doasManifest: PluginManifest = {
     '/doas delete',
     '/doas pin',
     '/doas unpin',
+    '/doas send',
+    '/doas send-media',
+    '/doas send-document',
     '/doas approve',
     '/doas reject',
     '/doas add',
@@ -77,6 +81,7 @@ export const doasManifest: PluginManifest = {
     DOAS_PERMISSIONS.retention,
     DOAS_PERMISSIONS.privacy,
     DOAS_PERMISSIONS.mediaProfile,
+    DOAS_PERMISSIONS.messageSend,
     DOAS_PERMISSIONS.inviteRead,
     DOAS_PERMISSIONS.groupCreate,
     DOAS_PERMISSIONS.communityCreate,
@@ -151,7 +156,7 @@ export const doasManifest: PluginManifest = {
       {
         intent: 'doas_moderate',
         description: 'Lock or unlock messaging, delete a replied-to message, or revoke the invite link.',
-        commands: ['/doas lock', '/doas unlock', '/doas delete', '/doas pin', '/doas unpin', '/doas revoke-invite', '/doas unlink-community', '/doas leave', '/doas delete-chat', '/doas decommission-group', '/doas decommission-community', '/doas decommission-community-children']
+        commands: ['/doas lock', '/doas unlock', '/doas delete', '/doas pin', '/doas unpin', '/doas send', '/doas send-media', '/doas send-document', '/doas revoke-invite', '/doas unlink-community', '/doas leave', '/doas delete-chat', '/doas decommission-group', '/doas decommission-community', '/doas decommission-community-children']
       },
       {
         intent: 'doas_membership',
