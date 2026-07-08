@@ -12,6 +12,8 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'flow.textHelp': 'Reply back, /cancel, or /stop to navigate.',
   'flow.cancelled': 'Flow cancelled.',
   'flow.complete': 'Flow complete.',
+  'flow.expired': 'Flow expired. Start again when ready.',
+  'flow.definitionMissing': 'Flow definition is not loaded. Try again later.',
   'flow.privateOnly': 'This step must be completed in a private chat.',
   'flow.groupOnly': 'This step must be completed in a group chat.',
   'flow.alreadyAtFirstStep': 'Already at the first step.',

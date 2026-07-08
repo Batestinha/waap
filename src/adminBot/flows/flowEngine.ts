@@ -3,6 +3,8 @@ import { prisma } from '../../platform/db/prisma';
 import type { AuditLogger } from '../../platform/audit/auditLog';
 import type { BotJobQueue } from '../../platform/jobs/queue';
 import type { NormalizedMessage, PollVoteUpdate, TransportAdapter } from '../../platform/transport/transportTypes';
+import { CORE_EN_MESSAGES } from '../../platform/i18n/defaultCatalog';
+import type { TranslateFn } from '../../platform/i18n';
 import { parseNumberedChoices } from './choiceParser';
 import {
   FlowPromptManager,
@@ -46,7 +48,8 @@ export class FlowEngine {
     private readonly db: PrismaClient = prisma,
     audit?: AuditLogger | undefined,
     queue?: BotJobQueue | undefined,
-    runtimeBindingId?: string | undefined
+    runtimeBindingId?: string | undefined,
+    private readonly fallbackT: TranslateFn = defaultCoreT
   ) {
     this.prompts = new FlowPromptManager(db, audit, queue);
     this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId);
@@ -198,7 +201,7 @@ export class FlowEngine {
   }
 
   async hasActiveFlow(message: NormalizedMessage): Promise<boolean> {
-    const session = await this.findActiveSession(message);
+    const session = await this.findLatestActiveSession(message);
     return Boolean(session);
   }
 
@@ -224,14 +227,18 @@ export class FlowEngine {
   }
 
   async handleFlowInput(message: NormalizedMessage, input: string): Promise<void> {
-    const session = await this.findActiveSession(message);
+    const session = await this.findLatestActiveSession(message);
     if (!session) {
       return;
     }
 
     const definition = this.definitions.get(session.flowType);
+    if (session.expiresAt < new Date()) {
+      await this.expireSession(session, message.chatId, definition?.t);
+      return;
+    }
     if (!definition) {
-      await this.transport.sendText(message.chatId, 'Flow definition is not loaded. Try again later.');
+      await this.transport.sendText(message.chatId, this.fallbackT('core.flow.definitionMissing'));
       return;
     }
 
@@ -258,6 +265,7 @@ export class FlowEngine {
         return;
       }
 
+      await this.refreshSessionExpiry(session, definition);
       await this.transport.sendText(message.chatId, renderStepPrompt({
         ...step,
         prompt: step.promptForState?.(state) ?? step.prompt
@@ -270,7 +278,7 @@ export class FlowEngine {
     await this.applyFlowResolution(session, definition, resolution);
   }
 
-  private async findActiveSession(message: NormalizedMessage) {
+  private async findLatestActiveSession(message: NormalizedMessage) {
     const session = await this.db.flowSession.findFirst({
       where: {
         runtimeBindingId: this.runtimeBindingId,
@@ -280,18 +288,7 @@ export class FlowEngine {
       },
       orderBy: { updatedAt: 'desc' }
     });
-    if (!session) {
-      return null;
-    }
-    if (session.expiresAt < new Date()) {
-      await this.db.flowSession.update({
-        where: { id: session.id },
-        data: { status: FlowSessionStatus.EXPIRED }
-      });
-      await this.transport.sendText(message.chatId, 'Flow expired. Start again when ready.');
-      return null;
-    }
-    return session;
+    return session ?? null;
   }
 
   private async advanceFlowFromPromptLock(
@@ -308,18 +305,14 @@ export class FlowEngine {
     if (!session || session.status !== FlowSessionStatus.ACTIVE) {
       return false;
     }
+    const definition = this.definitions.get(session.flowType);
     if (session.expiresAt < new Date()) {
-      await this.db.flowSession.update({
-        where: { id: session.id },
-        data: { status: FlowSessionStatus.EXPIRED }
-      });
-      await this.transport.sendText(session.chatId, 'Flow expired. Start again when ready.');
+      await this.expireSession(session, session.chatId, definition?.t);
       return true;
     }
 
-    const definition = this.definitions.get(session.flowType);
     if (!definition) {
-      await this.transport.sendText(session.chatId, 'Flow definition is not loaded. Try again later.');
+      await this.transport.sendText(session.chatId, this.fallbackT('core.flow.definitionMissing'));
       return true;
     }
 
@@ -363,17 +356,21 @@ export class FlowEngine {
     resolution: FlowInputResolution
   ): Promise<void> {
     if (resolution.status === 'continue') {
+      const expiresAt = refreshedFlowExpiresAt(definition);
       await this.db.flowSession.update({
         where: { id: session.id },
         data: {
-          stateJson: resolution.state as unknown as Prisma.InputJsonValue
+          stateJson: resolution.state as unknown as Prisma.InputJsonValue,
+          expiresAt
         }
       });
       await this.replaceMenuOptions(session.id, resolution.nextStep);
-      await this.sendStep(session, definition, resolution.nextStep, resolution.state);
+      await this.sendStep({ ...session, expiresAt }, definition, resolution.nextStep, resolution.state);
       return;
     }
 
+    const remainsActive = resolution.status === 'error';
+    const expiresAt = remainsActive ? refreshedFlowExpiresAt(definition) : undefined;
     await this.db.flowSession.update({
       where: { id: session.id },
       data: {
@@ -383,10 +380,35 @@ export class FlowEngine {
             : resolution.status === 'complete'
               ? FlowSessionStatus.COMPLETED
               : FlowSessionStatus.ACTIVE,
-        stateJson: resolution.state as unknown as Prisma.InputJsonValue
+        stateJson: resolution.state as unknown as Prisma.InputJsonValue,
+        ...(expiresAt ? { expiresAt } : {})
       }
     });
     await this.transport.sendText(session.chatId, resolution.reply);
+  }
+
+  private async refreshSessionExpiry(
+    session: { id: string },
+    definition: FlowDefinition
+  ): Promise<Date> {
+    const expiresAt = refreshedFlowExpiresAt(definition);
+    await this.db.flowSession.update({
+      where: { id: session.id },
+      data: { expiresAt }
+    });
+    return expiresAt;
+  }
+
+  private async expireSession(
+    session: { id: string },
+    chatId: string,
+    t: TranslateFn | undefined
+  ): Promise<void> {
+    await this.db.flowSession.update({
+      where: { id: session.id },
+      data: { status: FlowSessionStatus.EXPIRED }
+    });
+    await this.transport.sendText(chatId, (t ?? this.fallbackT)('core.flow.expired'));
   }
 
   private async sendStep(
@@ -608,6 +630,16 @@ function parseFlowState(value: unknown): FlowState {
 
 function flowStepPromptPurpose(flowType: string, stepId: string): string {
   return `flow.${flowType}.${stepId}`;
+}
+
+function refreshedFlowExpiresAt(definition: FlowDefinition): Date {
+  return new Date(Date.now() + definition.timeoutMinutes * 60_000);
+}
+
+function defaultCoreT(key: string, params?: Record<string, unknown>): string {
+  const coreKey = key.startsWith('core.') ? key.slice('core.'.length) : key;
+  const template = CORE_EN_MESSAGES[coreKey] ?? key;
+  return template.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (_match, name: string) => String(params?.[name] ?? ''));
 }
 
 function assertContext(definition: FlowDefinition, message: NormalizedMessage): void {

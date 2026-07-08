@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
+import { FlowSessionStatus } from '@prisma/client';
+import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
+import { MockTransportAdapter, type NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 const t = (key: string, params?: Record<string, unknown>) => {
   if (key === 'core.flow.cancelled') return 'Flow cancelled.';
+  if (key === 'core.flow.expired') return 'Flow expired localized.';
+  if (key === 'core.flow.definitionMissing') return 'Flow definition missing localized.';
   if (key === 'core.flow.alreadyAtFirstStep') return 'Already at the first step.';
   if (key === 'core.flow.textHelp') return 'Reply back, /cancel, or /stop to navigate.';
   if (key === 'core.flow.confirmHelp') return 'Reply CONFIRM, back, /cancel, or /stop.';
@@ -130,4 +134,50 @@ describe('flow step resolution', () => {
       reply: 'Try again.'
     });
   });
+
+  it('consumes expired active sessions and sends the catalog expiry text', async () => {
+    const transport = new MockTransportAdapter();
+    const session = {
+      id: 'flow-session-1',
+      flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE,
+      chatId: 'owner@c.us',
+      identityId: 'owner@c.us',
+      stateJson: state,
+      expiresAt: new Date('2026-07-07T12:00:00.000Z')
+    };
+    const db = {
+      flowSession: {
+        findFirst: async () => session,
+        update: async () => ({ ...session, status: FlowSessionStatus.EXPIRED })
+      }
+    };
+    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1');
+    engine.register(definition);
+
+    await expect(engine.hasActiveFlow(message('Sintra'))).resolves.toBe(true);
+    await engine.handleFlowInput(message('Sintra'), 'Sintra');
+
+    expect(transport.sentMessages).toContainEqual(expect.objectContaining({
+      chatId: 'owner@c.us',
+      payload: expect.objectContaining({ text: 'Flow expired localized.' })
+    }));
+  });
 });
+
+function message(body: string): NormalizedMessage {
+  return {
+    id: 'message-1',
+    chatId: 'owner@c.us',
+    authorWid: 'owner@c.us',
+    senderWid: 'owner@c.us',
+    fromMe: false,
+    timestamp: new Date('2026-07-07T12:31:00.000Z'),
+    type: 'chat',
+    body,
+    hasMedia: false,
+    links: [],
+    mentionedWids: [],
+    context: 'private'
+  };
+}

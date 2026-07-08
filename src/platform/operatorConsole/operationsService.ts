@@ -84,9 +84,11 @@ import {
   nativeControlById,
   parseNativeControlValue
 } from '../whatsappControls/nativeControls';
-import { EVENTS_PLUGIN_ID } from '../../plugins/official/events/manifest';
+import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
+import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../plugins/official/events/manifest';
 import { parseEventsConfig } from '../../plugins/official/events/config';
-import { scopeCalendarPath } from '../../plugins/official/events/ics';
+import { writeScopeCalendar } from '../../plugins/official/events/ics';
+import { eventsDatabase, listCalendarEvents } from '../../plugins/official/events/store';
 import { parseArchiveHistoryOnJoinConfig } from '../../plugins/official/archive-history-on-join/config';
 
 const REQUIRED_OPERATOR_CONSOLE_TABLES = [
@@ -2337,10 +2339,7 @@ export class OperatorConsoleOperationsService {
     if (!expected || !constantTimeEqual(expected, token)) {
       throw httpError(403, 'Invalid calendar subscription token.');
     }
-    const body = await readFile(scopeCalendarPath(this.configForRuntime(context), config, scopeId), 'utf8')
-      .catch(() => {
-        throw httpError(404, 'Calendar file has not been exported for this scope yet.');
-      });
+    const body = await this.refreshEventsCalendarDocument(context, config, scopeId);
     return {
       filename: `${safeFilename(scopeId)}.ics`,
       mimeType: 'text/calendar; charset=utf-8',
@@ -2493,6 +2492,35 @@ export class OperatorConsoleOperationsService {
   private async eventsConfigForScope(scopeId: string, context?: SelectedRuntimeContext | undefined) {
     const manager = await this.pluginStore.createPluginManager(context);
     return parseEventsConfig((await manager.resolveConfig(EVENTS_PLUGIN_ID, scopeId)).config);
+  }
+
+  private async refreshEventsCalendarDocument(
+    context: SelectedRuntimeContext,
+    config: ReturnType<typeof parseEventsConfig>,
+    scopeId: string
+  ): Promise<string> {
+    const selectedConfig = this.configForRuntime(context);
+    const registry = createPluginDatabaseRegistry({
+      rootDir: selectedConfig.PLUGIN_DATABASE_DIR,
+      botProfileId: context.botProfileId,
+      pluginId: EVENTS_PLUGIN_ID,
+      declarations: eventsDatabases
+    });
+    try {
+      const events = calendarEventsOrEmpty(registry, scopeId);
+      const filePath = await writeScopeCalendar({
+        appConfig: selectedConfig,
+        config,
+        scopeId,
+        events
+      });
+      if (!filePath) {
+        throw httpError(404, 'Calendar subscription is disabled for this scope.');
+      }
+      return await readFile(filePath, 'utf8');
+    } finally {
+      registry.closeAll();
+    }
   }
 
   private eventsCalendarSubscriptionUrl(scopeId: string, runtimeBindingId: string, token: string): string {
@@ -2891,6 +2919,25 @@ function constantTimeEqual(left: string, right: string): boolean {
   const leftBuffer = Buffer.from(left);
   const rightBuffer = Buffer.from(right);
   return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+function calendarEventsOrEmpty(
+  registry: ReturnType<typeof createPluginDatabaseRegistry>,
+  scopeId: string
+) {
+  try {
+    return listCalendarEvents(eventsDatabase(registry), scopeId);
+  } catch (error) {
+    if (isMissingPluginDatabaseTable(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+function isMissingPluginDatabaseTable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\bno such table\b/i.test(message);
 }
 
 function safeFilename(value: string): string {

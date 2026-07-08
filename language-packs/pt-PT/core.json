@@ -7,6 +7,8 @@
   "flow.textHelp": "Responde com back, /cancel ou /stop para navegar.",
   "flow.cancelled": "Fluxo cancelado.",
   "flow.complete": "Fluxo concluído.",
+  "flow.expired": "O fluxo expirou. Começa novamente quando estiveres pronto.",
+  "flow.definitionMissing": "A definição do fluxo não está carregada. Tenta novamente mais tarde.",
   "flow.privateOnly": "Este passo tem de ser concluído numa conversa privada.",
   "flow.groupOnly": "Este passo tem de ser concluído numa conversa de grupo.",
   "flow.alreadyAtFirstStep": "Já estás no primeiro passo.",

@@ -130,6 +130,7 @@ describe('routeReplyOrCommand flow prompt replies', () => {
 
   it('does not run text fallback for slash commands or active flow input', async () => {
     const textFallback = vi.fn();
+    const handleFlowInput = vi.fn();
 
     await routeReplyOrCommand({
       message: message({ body: '/help', context: 'private', chatId: 'owner@c.us', senderWid: 'owner@c.us' }),
@@ -141,12 +142,16 @@ describe('routeReplyOrCommand flow prompt replies', () => {
     await routeReplyOrCommand({
       message: message({ body: 'yes', context: 'private', chatId: 'owner@c.us', senderWid: 'owner@c.us' }),
       commandRouter: commandRouterStub(),
-      flowLookup: flowLookup({ hasActiveFlow: vi.fn().mockResolvedValue(true) }),
+      flowLookup: flowLookup({ hasActiveFlow: vi.fn().mockResolvedValue(true), handleFlowInput }),
       transport: new MockTransportAdapter(),
       textFallback
     });
 
     expect(textFallback).not.toHaveBeenCalled();
+    expect(handleFlowInput).toHaveBeenCalledWith(expect.objectContaining({
+      body: 'yes',
+      chatId: 'owner@c.us'
+    }), 'yes');
   });
 });
 

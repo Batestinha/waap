@@ -1380,6 +1380,10 @@ describe('operator console', () => {
     });
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
+    await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-empty', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
+      .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
+    expect(readFileSync(path.join(repoRoot, 'bot-profile-1', 'official.events', 'exports', 'calendar', 'scope-empty.ics'), 'utf8'))
+      .toContain('END:VCALENDAR');
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
       .rejects.toMatchObject({ statusCode: 403 });
     await expect(operations.rotateEventsCalendarSubscriptionToken({ scopeId: 'scope-1', runtimeBindingId: 'runtime-1' }))
