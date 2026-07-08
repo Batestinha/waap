@@ -1,12 +1,17 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
 import { I18nService } from '../../../../src/platform/i18n';
+import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
 import { eventsPlugin } from '../../../../src/plugins/official/events';
-import { eventsManifest, EVENTS_PLUGIN_ID } from '../../../../src/plugins/official/events/manifest';
+import { eventsManifest, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/events/manifest';
+import { eventsDatabase, getEvent, insertEvent, newEventId, type StoredEventRecord } from '../../../../src/plugins/official/events/store';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 
 describe('official.events command flow startup', () => {
@@ -139,10 +144,362 @@ describe('official.events command flow startup', () => {
       }
     });
   });
+
+  it('lets the event creator cancel a scheduled event after confirmation', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCancellationHarness(rootDir);
+      try {
+        const eventId = insertEventFixture(harness.db, {
+          actorWid: 'creator@c.us',
+          pollWaMsgId: 'poll-creator'
+        });
+
+        const result = await harness.run(`/event cancel ${eventId}`, {
+          senderWid: 'creator@c.us',
+          authorWid: 'creator@c.us'
+        });
+
+        expect(result.response).toMatchObject({
+          kind: 'text',
+          text: eventsManifest.defaultMessages['official.events.cancel.started']
+        });
+        await completeCancelFlow(harness);
+
+        expect(getEvent(harness.db, eventId)).toMatchObject({
+          status: 'cancelled',
+          cancelledByWid: 'creator@c.us',
+          cancelledByLabel: 'creator@c.us'
+        });
+        expect(harness.activeTransport.sentMessages.at(-1)).toMatchObject({
+          chatId: 'group@g.us',
+          kind: 'text',
+          payload: {
+            text: expect.stringContaining('Event cancelled:')
+          }
+        });
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('requires creator or events.manage permission to cancel by event id', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCancellationHarness(rootDir, {
+        explainPermission: vi.fn(async () => ({
+          allowed: false,
+          reasons: ['denied']
+        }))
+      });
+      try {
+        const eventId = insertEventFixture(harness.db, {
+          actorWid: 'creator@c.us',
+          pollWaMsgId: 'poll-denied'
+        });
+
+        const result = await harness.run(`/event cancel ${eventId}`, {
+          senderWid: 'other@c.us',
+          authorWid: 'other@c.us'
+        });
+
+        expect(result.response).toMatchObject({
+          kind: 'text',
+          text: eventsManifest.defaultMessages['official.events.cancel.permissionDenied']
+        });
+        expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
+        expect(getEvent(harness.db, eventId)?.status).toBe('scheduled');
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('lets an events.manage actor cancel another creator event', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const explainPermission = vi.fn(async () => ({
+        allowed: true,
+        reasons: []
+      }));
+      const harness = await createCancellationHarness(rootDir, { explainPermission });
+      try {
+        const eventId = insertEventFixture(harness.db, {
+          actorWid: 'creator@c.us',
+          pollWaMsgId: 'poll-admin'
+        });
+
+        await harness.run(`/event cancel ${eventId}`, {
+          senderWid: 'admin@c.us',
+          authorWid: 'admin@c.us'
+        });
+        await completeCancelFlow(harness);
+
+        expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
+          actorWid: 'admin@c.us',
+          action: 'events.manage',
+          scopeId: 'scope-1',
+          requiresCurrentManagedGroupMembership: false
+        }));
+        expect(getEvent(harness.db, eventId)).toMatchObject({
+          status: 'cancelled',
+          cancelledByWid: 'admin@c.us'
+        });
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('starts a selection flow when a display name matches multiple creator events', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const harness = await createCancellationHarness(rootDir);
+      try {
+        insertEventFixture(harness.db, {
+          actorWid: 'creator@c.us',
+          pollWaMsgId: 'poll-one',
+          groupTitle: 'Bouldering in Sintra',
+          pollQuestion: 'Bouldering in Sintra'
+        });
+        insertEventFixture(harness.db, {
+          actorWid: 'creator@c.us',
+          pollWaMsgId: 'poll-two',
+          groupTitle: 'Bouldering in Cascais',
+          pollQuestion: 'Bouldering in Cascais'
+        });
+
+        await harness.run('/event cancel Bouldering', {
+          senderWid: 'creator@c.us',
+          authorWid: 'creator@c.us'
+        });
+
+        const startInput = harness.flowEngine.startFlow.mock.calls[0]?.[0];
+        expect(startInput.definition.initialStepId).toBe('event');
+        expect(startInput.definition.steps.event).toMatchObject({
+          kind: 'choice',
+          options: expect.arrayContaining([
+            expect.objectContaining({ label: expect.stringContaining('Bouldering in Sintra') }),
+            expect.objectContaining({ label: expect.stringContaining('Bouldering in Cascais') })
+          ])
+        });
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves /event cancel inside an event subgroup and decommissions it before marking cancelled', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-command-db-'));
+    try {
+      const decommissionManagedGroup = vi.fn(async () => ({
+        chatId: 'event-group@g.us',
+        removedWids: ['creator@c.us'],
+        failedRemovals: [],
+        archiveReplay: {
+          chatId: 'event-group@g.us',
+          fetched: 0,
+          considered: 0,
+          archived: 0,
+          skipped: 0,
+          skippedReasons: {}
+        },
+        steps: [{ name: 'deleteChat' as const, status: 'succeeded' as const }],
+        communityUnlinked: false,
+        left: true,
+        chatDeleted: true,
+        managementMarkedLeft: true
+      }));
+      const harness = await createCancellationHarness(rootDir, { decommissionManagedGroup });
+      try {
+        const eventId = insertEventFixture(harness.db, {
+          actorWid: 'creator@c.us',
+          status: 'closed',
+          pollWaMsgId: 'poll-subgroup',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          closedAt: '2026-07-11T00:30:00.000Z'
+        });
+
+        await harness.run('/event cancel', {
+          chatId: 'event-group@g.us',
+          senderWid: 'creator@c.us',
+          authorWid: 'creator@c.us'
+        });
+        await completeCancelFlow(harness);
+
+        expect(decommissionManagedGroup).toHaveBeenCalledWith({
+          scopeId: 'scope-1',
+          chatId: 'event-group@g.us',
+          reason: 'event cancellation'
+        });
+        expect(getEvent(harness.db, eventId)?.status).toBe('cancelled');
+      } finally {
+        harness.registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
 });
 
 function i18nForEvents(): I18nService {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
   return i18n;
+}
+
+async function createCancellationHarness(rootDir: string, overrides: {
+  explainPermission?: ReturnType<typeof vi.fn> | undefined;
+  decommissionManagedGroup?: ReturnType<typeof vi.fn> | undefined;
+} = {}) {
+  await migratePluginDatabases({
+    rootDir,
+    botProfileId: 'profile-1',
+    pluginId: EVENTS_PLUGIN_ID,
+    declarations: eventsDatabases,
+    packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+  });
+  const registry = createPluginDatabaseRegistry({
+    rootDir,
+    botProfileId: 'profile-1',
+    pluginId: EVENTS_PLUGIN_ID,
+    declarations: eventsDatabases
+  });
+  const router = new CommandRouter({
+    authorize: vi.fn().mockResolvedValue({
+      allowed: true,
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      managementMode: 'MANAGE'
+    })
+  } as never, undefined, false, i18nForEvents());
+  const dataStore = new MemoryPluginDataStore();
+  const flowEngine = {
+    startFlow: vi.fn().mockResolvedValue('flow-session-1'),
+    registerPromptHandler: vi.fn(),
+    getSessionSnapshot: vi.fn()
+  };
+  const activeTransport = new MockTransportAdapter();
+  const explainPermission = overrides.explainPermission ?? vi.fn(async () => ({
+    allowed: false,
+    reasons: ['denied']
+  }));
+
+  eventsPlugin.registerCommands?.({
+    router,
+    permissions: {} as never,
+    config: {
+      BOT_PROFILE_ID: 'profile-1',
+      PLUGIN_DATABASE_DIR: rootDir
+    } as never,
+    flowEngine: flowEngine as never,
+    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    i18n: i18nForEvents(),
+    pluginId: EVENTS_PLUGIN_ID,
+    manifest: eventsManifest,
+    dataStore,
+    ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+    databases: registry,
+    configFor: vi.fn().mockResolvedValue({ enabled: true, timezone: 'Europe/Lisbon' }),
+    enabledFor: vi.fn().mockResolvedValue(true),
+    setConfig: vi.fn().mockResolvedValue(undefined),
+    communityAnnouncementGroupWidForScope: vi.fn().mockResolvedValue('announce@g.us'),
+    explainPermission,
+    enqueuePluginJob: vi.fn().mockResolvedValue(undefined),
+    ...(overrides.decommissionManagedGroup ? { decommissionManagedGroup: overrides.decommissionManagedGroup } : {})
+  });
+
+  return {
+    registry,
+    db: eventsDatabase(registry),
+    flowEngine,
+    activeTransport,
+    async run(body: string, messageOverrides: Parameters<typeof normalizedMessage>[0] = {}) {
+      const message = normalizedMessage({ body, ...messageOverrides });
+      const command = parseCommand(body, message.mentionedWids);
+      if (!command) {
+        throw new Error(`Expected ${body} to parse as a command.`);
+      }
+      return router.route({
+        message,
+        command,
+        transport: new MockTransportAdapter(),
+        actor: {
+          wid: message.senderWid,
+          aliases: [message.senderWid],
+          fromMe: false
+        }
+      });
+    }
+  };
+}
+
+async function completeCancelFlow(harness: Awaited<ReturnType<typeof createCancellationHarness>>, selection = '1') {
+  const startInput = harness.flowEngine.startFlow.mock.calls[0]?.[0];
+  const definition = startInput.definition;
+  const state = {
+    currentStepId: definition.initialStepId,
+    history: [],
+    data: startInput.initialData ?? {}
+  };
+  let resolution = resolveFlowStepInput(definition, state, selection);
+  if (resolution.status === 'continue') {
+    resolution = resolveFlowStepInput(definition, resolution.state, '1');
+  }
+  expect(resolution.status).toBe('complete');
+  harness.flowEngine.getSessionSnapshot.mockResolvedValue({
+    id: 'flow-session-1',
+    flowType: definition.flowType,
+    scopeId: 'scope-1',
+    state: resolution.state
+  });
+  const handler = harness.flowEngine.registerPromptHandler.mock.calls[0]?.[1];
+  await expect(handler({ flowSessionId: 'flow-session-1' }, harness.activeTransport)).resolves.toBe(true);
+}
+
+function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Partial<StoredEventRecord> = {}): string {
+  const eventId = overrides.id ?? newEventId();
+  insertEvent(db, {
+    scopeId: 'scope-1',
+    groupId: 'group-1',
+    groupWid: 'group@g.us',
+    profileId: 'climbing',
+    profileLabel: 'Climbing',
+    status: 'scheduled',
+    actorWid: 'creator@c.us',
+    actorLabel: 'creator@c.us',
+    announcementGroupWid: 'announce@g.us',
+    pollWaMsgId: 'poll-1',
+    pollQuestion: 'Bouldering in Sintra: Saturday, 11-07-26 By: creator@c.us',
+    pollOptions: [
+      { id: 'going', label: "I'm going", responseClassId: 'event_group_member' }
+    ],
+    responseClasses: [
+      { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
+    ],
+    answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
+    startsAt: '2026-07-11T08:30:00.000Z',
+    timezone: 'Europe/Lisbon',
+    closeAt: '2026-07-11T00:30:00.000Z',
+    cleanupAt: '2026-07-13T08:30:00.000Z',
+    groupTitle: 'Bouldering in Sintra: Saturday, 11-07-26',
+    calendarDurationMinutes: 180,
+    calendarLocation: 'Sintra',
+    createdAt: '2026-07-01T00:00:00.000Z',
+    updatedAt: '2026-07-01T00:00:00.000Z',
+    ...overrides,
+    id: eventId
+  });
+  return eventId;
 }

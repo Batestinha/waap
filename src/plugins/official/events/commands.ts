@@ -1,8 +1,12 @@
+import { randomUUID } from 'node:crypto';
+import type { FlowDefinition, FlowState } from '../../../adminBot/flows/flowTypes';
 import type { CommandMetadata, CommandTargetSpec } from '../../../adminBot/router/commandMetadata';
 import type { CommandContext } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import { requireOfficialCommandRuntime, requireScopeId } from '../shared';
+import { cancelEventLifecycle } from './cancellation';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig, type EventProfile, type EventsConfig } from './config';
+import { formatEventDateTime } from './datetime';
 import {
   calendarDescription,
   calendarLocation,
@@ -17,8 +21,18 @@ import {
   type EventFlowPrefill
 } from './flow';
 import { appendScopeEventJsonLog } from './log';
-import { EVENTS_JOBS, EVENTS_PLUGIN_ID } from './manifest';
-import { eventsDatabase, insertEvent, newEventId, type StoredEventPollOption, type StoredEventResponseClass } from './store';
+import { EVENTS_JOBS, EVENTS_PERMISSIONS, EVENTS_PLUGIN_ID } from './manifest';
+import {
+  eventsDatabase,
+  getEvent,
+  getEventBySubgroupChatId,
+  insertEvent,
+  listCancellableEvents,
+  newEventId,
+  type StoredEventPollOption,
+  type StoredEventRecord,
+  type StoredEventResponseClass
+} from './store';
 
 const CHAT_TARGET: CommandTargetSpec = {
   kind: 'group',
@@ -51,6 +65,21 @@ interface EventDraft {
   createdAt: string;
 }
 
+interface EventCancelDraft {
+  flowSessionId: string;
+  flowType: string;
+  scopeId: string;
+  chatId: string;
+  actorWid: string;
+  actorAliases: string[];
+  actorLabel: string;
+  candidateEventIds: string[];
+  createdAt: string;
+}
+
+const EVENT_CANCEL_SELECT_STEP_ID = 'event';
+const EVENT_CANCEL_CONFIRM_STEP_ID = 'confirm';
+
 export function registerEventsCommands(context: PluginCommandContext): void {
   const runtime = requireOfficialCommandRuntime(context);
   const router = context.router;
@@ -58,7 +87,7 @@ export function registerEventsCommands(context: PluginCommandContext): void {
   router.register('event', 'status', eventCommand({
     mutation: 'none',
     auditAction: 'events.status',
-    permission: 'events.configure',
+    permission: EVENTS_PERMISSIONS.configure,
     usage: '/event status'
   }), async (ctx) => {
     const config = parseEventsConfig(await runtime.configFor(requireScopeId(ctx), ctx.message.senderWid));
@@ -74,12 +103,17 @@ export function registerEventsCommands(context: PluginCommandContext): void {
 
   router.register('event', 'cancel', eventCommand({
     auditAction: 'events.cancel',
-    permission: 'events.manage',
-    usage: '/event cancel'
-  }), async (ctx) => ({
-    handled: true,
-    text: ctx.t('official.events.cancelHelp')
-  }));
+    usage: '/event cancel [eventId|event title]',
+    requiresCurrentManagedGroupMembership: false,
+    privateManagedTargetArgPosition: false,
+    assistant: {
+      intentTags: ['event', 'cancel'],
+      argumentHints: ['<eventId>', '<event title>'],
+      examples: ['/event cancel evt-1234abcd', '/event cancel Bouldering in Sintra'],
+      executable: true,
+      requiresConfirmation: true
+    }
+  }), async (ctx) => startEventCancelFlow(context, ctx));
 
   router.register('event', '*', eventCommand({
     auditAction: 'events.create',
@@ -175,6 +209,368 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
       ? ctx.t('official.events.startedPrivate')
       : ctx.t('official.events.started')
   };
+}
+
+async function startEventCancelFlow(context: PluginCommandContext, ctx: CommandContext) {
+  const runtime = requireOfficialCommandRuntime(context);
+  const scopeId = requireScopeId(ctx);
+  const db = eventsDatabase(runtime.databases);
+  const actorAliases = eventActorWids(ctx);
+  const actorWid = eventPrivateChatWid(actorAliases, ctx.actor?.wid ?? ctx.message.senderWid) ?? ctx.message.senderWid;
+  const actorLabel = ctx.message.senderDisplayName ?? actorWid;
+  const query = ctx.command.args.join(' ').trim();
+  const resolution = await resolveEventCancelCandidates(context, {
+    db,
+    scopeId,
+    chatId: ctx.message.chatId,
+    query,
+    actorWids: actorAliases
+  });
+
+  if (resolution.status === 'none') {
+    return { handled: true, text: ctx.t('official.events.cancel.noEvents') };
+  }
+  if (resolution.status === 'permission_denied') {
+    return { handled: true, text: ctx.t('official.events.cancel.permissionDenied') };
+  }
+
+  const preselectedEventId = resolution.candidates.length === 1 ? resolution.candidates[0]?.id : undefined;
+  const definition = createEventCancelFlowDefinition({
+    t: ctx.t,
+    candidates: resolution.candidates,
+    preselectedEventId
+  });
+  registerEventCancelFlowCompletionHandler(context, definition.flowType, ctx.t);
+
+  let flowSessionId: string;
+  try {
+    flowSessionId = await context.flowEngine.startFlow({
+      definition,
+      message: ctx.message,
+      scopeId,
+      ...(preselectedEventId ? { initialData: { [EVENT_CANCEL_SELECT_STEP_ID]: preselectedEventId } } : {})
+    });
+  } catch {
+    return { handled: true, text: ctx.t('official.events.cancel.startFailed') };
+  }
+
+  await runtime.dataStore.set(eventCancelDraftKey(scopeId, flowSessionId), {
+    flowSessionId,
+    flowType: definition.flowType,
+    scopeId,
+    chatId: ctx.message.chatId,
+    actorWid,
+    actorAliases,
+    actorLabel,
+    candidateEventIds: resolution.candidates.map((event) => event.id),
+    createdAt: new Date().toISOString()
+  } satisfies EventCancelDraft);
+  return { handled: true, text: ctx.t('official.events.cancel.started') };
+}
+
+function registerEventCancelFlowCompletionHandler(
+  context: PluginCommandContext,
+  flowType: string,
+  t: CommandContext['t']
+): void {
+  const runtime = requireOfficialCommandRuntime(context);
+  context.flowEngine.registerPromptHandler(eventCancelConfirmPurpose(flowType), async (lock, activeTransport) => {
+    if (!lock.flowSessionId) {
+      return false;
+    }
+    const snapshot = await context.flowEngine.getSessionSnapshot(lock.flowSessionId);
+    if (!snapshot || snapshot.flowType !== flowType || !snapshot.scopeId) {
+      return false;
+    }
+    const draft = await runtime.dataStore.get<EventCancelDraft>(eventCancelDraftKey(snapshot.scopeId, lock.flowSessionId));
+    if (!draft) {
+      return false;
+    }
+    await runtime.dataStore.delete(eventCancelDraftKey(snapshot.scopeId, lock.flowSessionId));
+
+    if (!eventCancelFlowConfirmed(snapshot)) {
+      await activeTransport.sendText(draft.chatId, t('official.events.cancel.cancelled'));
+      return true;
+    }
+
+    const eventId = eventCancelFlowSelectedEventId(snapshot);
+    if (!eventId || !draft.candidateEventIds.includes(eventId)) {
+      await activeTransport.sendText(draft.chatId, t('official.events.cancel.invalid'));
+      return true;
+    }
+
+    const db = eventsDatabase(runtime.databases);
+    const event = getEvent(db, eventId);
+    if (!event) {
+      await activeTransport.sendText(draft.chatId, t('official.events.cancel.invalid'));
+      return true;
+    }
+    if (!await eventCancellationAllowed(context, { event, actorWids: draft.actorAliases })) {
+      await activeTransport.sendText(draft.chatId, t('official.events.cancel.permissionDenied'));
+      return true;
+    }
+
+    const result = await cancelEventLifecycle({
+      context,
+      runtime,
+      db,
+      event,
+      actor: {
+        wid: draft.actorWid,
+        label: draft.actorLabel
+      }
+    });
+    if (result.status === 'cancelled') {
+      await activeTransport.sendText(draft.chatId, t('official.events.cancel.done', {
+        title: eventDisplayTitle(event),
+        eventId: event.id
+      }));
+      return true;
+    }
+    if (result.status === 'not_cancellable') {
+      await activeTransport.sendText(draft.chatId, t('official.events.cancel.notCancellable', {
+        title: eventDisplayTitle(event),
+        status: event.status
+      }));
+      return true;
+    }
+    await activeTransport.sendText(draft.chatId, t('official.events.cancel.failed', {
+      title: eventDisplayTitle(event),
+      reason: result.reason
+    }));
+    return true;
+  });
+}
+
+function createEventCancelFlowDefinition(input: {
+  t: CommandContext['t'];
+  candidates: StoredEventRecord[];
+  preselectedEventId?: string | undefined;
+}): FlowDefinition {
+  const steps: FlowDefinition['steps'] = {};
+  if (!input.preselectedEventId) {
+    steps[EVENT_CANCEL_SELECT_STEP_ID] = {
+      id: EVENT_CANCEL_SELECT_STEP_ID,
+      kind: 'choice',
+      prompt: input.t('official.events.cancel.select'),
+      options: input.candidates.map((event) => ({
+        label: eventChoiceLabel(event, input.t),
+        value: event.id
+      })),
+      minSelections: 1,
+      maxSelections: 1,
+      presentation: 'text',
+      nextStepId: EVENT_CANCEL_CONFIRM_STEP_ID
+    };
+  }
+  steps[EVENT_CANCEL_CONFIRM_STEP_ID] = {
+    id: EVENT_CANCEL_CONFIRM_STEP_ID,
+    kind: 'choice',
+    prompt: input.t('official.events.cancel.confirm', { summary: '' }),
+    promptForState: (state) => input.t('official.events.cancel.confirm', {
+      summary: eventCancelConfirmationSummary({
+        state,
+        candidates: input.candidates,
+        preselectedEventId: input.preselectedEventId,
+        t: input.t
+      })
+    }),
+    options: [
+      { label: input.t('official.events.flow.yes'), value: 'yes' },
+      { label: input.t('official.events.flow.no'), value: 'no' }
+    ],
+    minSelections: 1,
+    maxSelections: 1,
+    presentation: 'text'
+  };
+  return {
+    flowType: `official.events.cancel.${randomUUID()}`,
+    t: input.t,
+    initialStepId: input.preselectedEventId ? EVENT_CANCEL_CONFIRM_STEP_ID : EVENT_CANCEL_SELECT_STEP_ID,
+    context: 'either',
+    timeoutMinutes: 10,
+    completionReply: input.t('official.events.cancel.complete'),
+    steps
+  };
+}
+
+async function resolveEventCancelCandidates(
+  context: PluginCommandContext,
+  input: {
+    db: ReturnType<typeof eventsDatabase>;
+    scopeId: string;
+    chatId: string;
+    query: string;
+    actorWids: string[];
+  }
+): Promise<
+  | { status: 'candidates'; candidates: StoredEventRecord[] }
+  | { status: 'none' }
+  | { status: 'permission_denied' }
+> {
+  const allCandidates = listCancellableEvents(input.db, input.scopeId);
+  const subgroupCandidate = input.query
+    ? undefined
+    : getEventBySubgroupChatId(input.db, input.chatId);
+  const directSubgroupCandidate = subgroupCandidate?.scopeId === input.scopeId ? subgroupCandidate : undefined;
+  const matched = directSubgroupCandidate
+    ? [directSubgroupCandidate]
+    : input.query
+      ? findEventCancelMatches(allCandidates, input.query)
+      : allCandidates;
+  if (matched.length === 0) {
+    return { status: 'none' };
+  }
+
+  const authorized: StoredEventRecord[] = [];
+  for (const event of matched) {
+    if (await eventCancellationAllowed(context, { event, actorWids: input.actorWids })) {
+      authorized.push(event);
+    }
+  }
+  if (authorized.length === 0) {
+    return input.query || directSubgroupCandidate
+      ? { status: 'permission_denied' }
+      : { status: 'none' };
+  }
+  return { status: 'candidates', candidates: uniqueEvents(authorized) };
+}
+
+async function eventCancellationAllowed(
+  context: PluginCommandContext,
+  input: {
+    event: StoredEventRecord;
+    actorWids: string[];
+  }
+): Promise<boolean> {
+  const actorWids = uniqueEventWids(input.actorWids);
+  if (actorWids.includes(input.event.actorWid)) {
+    return true;
+  }
+  if (!context.explainPermission) {
+    return false;
+  }
+  for (const actorWid of actorWids) {
+    const decision = await context.explainPermission({
+      actorWid,
+      action: EVENTS_PERMISSIONS.manage,
+      scopeId: input.event.scopeId,
+      pluginId: EVENTS_PLUGIN_ID,
+      ...(input.event.groupId ? { groupId: input.event.groupId } : {}),
+      ...(input.event.groupWid ? { groupWid: input.event.groupWid } : {}),
+      requiresCurrentManagedGroupMembership: false
+    });
+    if (decision.allowed) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findEventCancelMatches(events: StoredEventRecord[], query: string): StoredEventRecord[] {
+  const normalizedQuery = normalizeEventSearchText(query);
+  if (!normalizedQuery) {
+    return events;
+  }
+  const exactId = events.filter((event) => event.id.toLowerCase() === query.trim().toLowerCase());
+  if (exactId.length > 0) {
+    return exactId;
+  }
+  const exactTitle = events.filter((event) => eventSearchFields(event).some((field) =>
+    normalizeEventSearchText(field) === normalizedQuery
+  ));
+  if (exactTitle.length > 0) {
+    return uniqueEvents(exactTitle);
+  }
+  return uniqueEvents(events.filter((event) => eventSearchFields(event).some((field) =>
+    normalizeEventSearchText(field).includes(normalizedQuery)
+  )));
+}
+
+function eventCancelFlowConfirmed(snapshot: { state: FlowState }): boolean {
+  const value = snapshot.state.data[EVENT_CANCEL_CONFIRM_STEP_ID];
+  return Array.isArray(value) ? value.includes('yes') : value === 'yes';
+}
+
+function eventCancelFlowSelectedEventId(snapshot: { state: FlowState }): string | undefined {
+  const value = snapshot.state.data[EVENT_CANCEL_SELECT_STEP_ID];
+  if (Array.isArray(value)) {
+    return typeof value[0] === 'string' ? value[0] : undefined;
+  }
+  return typeof value === 'string' ? value : undefined;
+}
+
+function eventCancelConfirmPurpose(flowType: string): string {
+  return `flow.${flowType}.${EVENT_CANCEL_CONFIRM_STEP_ID}`;
+}
+
+function eventCancelConfirmationSummary(input: {
+  state: FlowState;
+  candidates: StoredEventRecord[];
+  preselectedEventId?: string | undefined;
+  t: CommandContext['t'];
+}): string {
+  const eventId = eventCancelFlowSelectedEventId({ state: input.state }) ?? input.preselectedEventId;
+  const event = input.candidates.find((candidate) => candidate.id === eventId) ?? input.candidates[0];
+  if (!event) {
+    return '';
+  }
+  return input.t('official.events.cancel.summary', {
+    title: eventDisplayTitle(event),
+    startsAt: eventStartsAtLabel(event),
+    status: event.status,
+    eventId: event.id
+  });
+}
+
+function eventChoiceLabel(event: StoredEventRecord, t: CommandContext['t']): string {
+  return t('official.events.cancel.choiceLabel', {
+    title: eventDisplayTitle(event),
+    startsAt: eventStartsAtLabel(event),
+    status: event.status,
+    eventId: event.id
+  });
+}
+
+function eventStartsAtLabel(event: StoredEventRecord): string {
+  return formatEventDateTime(new Date(event.startsAt), event.timezone);
+}
+
+function eventDisplayTitle(event: StoredEventRecord): string {
+  return event.groupTitle || event.pollQuestion || event.id;
+}
+
+function eventSearchFields(event: StoredEventRecord): string[] {
+  return [
+    event.id,
+    event.groupTitle,
+    event.pollQuestion,
+    event.subgroupTitle,
+    event.profileLabel,
+    eventStartsAtLabel(event)
+  ].filter((value): value is string => Boolean(value));
+}
+
+function normalizeEventSearchText(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function uniqueEvents(events: StoredEventRecord[]): StoredEventRecord[] {
+  const seen = new Set<string>();
+  const unique: StoredEventRecord[] = [];
+  for (const event of events) {
+    if (!seen.has(event.id)) {
+      seen.add(event.id);
+      unique.push(event);
+    }
+  }
+  return unique;
 }
 
 function registerEventFlowCompletionHandlers(
@@ -351,6 +747,9 @@ function eventCommand(input: {
   auditAction: string;
   permission?: string | undefined;
   usage: string;
+  requiresCurrentManagedGroupMembership?: boolean | undefined;
+  privateManagedTargetArgPosition?: number | false | undefined;
+  assistant?: CommandMetadata['assistant'] | undefined;
 }): CommandMetadata {
   return {
     plane: 'group_operation',
@@ -358,16 +757,21 @@ function eventCommand(input: {
     pluginId: EVENTS_PLUGIN_ID,
     ...(input.permission ? { permission: input.permission } : {}),
     requiresManagedGroup: true,
+    ...(input.requiresCurrentManagedGroupMembership !== undefined
+      ? { requiresCurrentManagedGroupMembership: input.requiresCurrentManagedGroupMembership }
+      : {}),
     privateManagedTarget: {
       mode: 'infer_group_or_community',
       explicitTargetName: 'chat',
-      explicitArgPosition: 0,
+      ...(input.privateManagedTargetArgPosition !== false
+        ? { explicitArgPosition: input.privateManagedTargetArgPosition ?? 0 }
+        : {}),
       collapseCommunities: true
     },
     targets: [CHAT_TARGET, SCOPE_TARGET],
     mutation: input.mutation ?? 'durable',
     auditAction: input.auditAction,
-    assistant: {
+    assistant: input.assistant ?? {
       intentTags: ['event'],
       argumentHints: [
         '--profile <profileId>',
@@ -528,4 +932,8 @@ async function appendEventJsonLog(
 
 function eventDraftKey(scopeId: string, flowSessionId: string): string {
   return `event-draft:${scopeId}:${flowSessionId}`;
+}
+
+function eventCancelDraftKey(scopeId: string, flowSessionId: string): string {
+  return `event-cancel-draft:${scopeId}:${flowSessionId}`;
 }

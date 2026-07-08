@@ -11,6 +11,7 @@ import type { PluginMediaStore } from '../../platform/pluginRuntime/runtime/plug
 export interface OfficialPluginCommandRuntime {
   pluginId: string;
   manifest: PluginManifest;
+  config: PluginCommandContext['config'];
   dataStore: PluginDataStore;
   ephemeralStore: PluginEphemeralStore;
   databases?: PluginDatabaseRegistry | undefined;
@@ -39,6 +40,7 @@ export function requireOfficialCommandRuntime(context: PluginCommandContext): Of
   return {
     pluginId: context.pluginId,
     manifest: context.manifest,
+    config: context.config,
     dataStore: context.dataStore,
     ephemeralStore: context.ephemeralStore,
     ...(context.databases ? { databases: context.databases } : {}),

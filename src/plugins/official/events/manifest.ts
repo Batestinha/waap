@@ -56,13 +56,15 @@ export const eventsManifest: PluginManifest = {
     summary: 'Guided event creation with scoped polls, attendee subgroups, and calendar export.',
     useCases: [
       'Create event polls from configured profiles.',
+      'Cancel active event lifecycles by creator or event manager.',
       'Close polls before the event, gather attendees, and create event subgroups.',
       'Export one calendar file per scope.'
     ],
     prerequisites: [
       'official.doas must be enabled for the target scope.',
       'The bot must be an admin of the announcement and community groups.',
-      'The caller needs the configured profile-specific events.create.* permission.'
+      'The caller needs the configured profile-specific events.create.* permission to create events.',
+      'The event creator or an events.manage actor can cancel active events.'
     ],
     workflows: [
       {
@@ -74,6 +76,11 @@ export const eventsManifest: PluginManifest = {
         intent: 'event_status',
         description: 'Inspect event plugin status for the current scope.',
         commands: ['/event status']
+      },
+      {
+        intent: 'event_cancel',
+        description: 'Cancel a scheduled or open event lifecycle.',
+        commands: ['/event cancel']
       }
     ]
   }

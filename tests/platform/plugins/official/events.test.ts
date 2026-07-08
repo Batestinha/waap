@@ -702,4 +702,137 @@ describe('official.events', () => {
       rmSync(rootDir, { recursive: true, force: true });
     }
   });
+
+  it('skips close and cleanup jobs for cancelled events', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = newEventId();
+        insertEvent(db, {
+          id: eventId,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          profileId: 'climbing',
+          profileLabel: 'Climbing',
+          status: 'cancelled',
+          actorWid: 'alice@c.us',
+          actorLabel: 'Alice',
+          announcementGroupWid: 'announce@g.us',
+          pollWaMsgId: 'poll-cancelled',
+          pollQuestion: 'Bouldering in Sintra',
+          pollOptions: [
+            { id: 'going', label: "I'm going", responseClassId: 'event_group_member' }
+          ],
+          responseClasses: [
+            { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
+          ],
+          answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
+          startsAt: '2026-07-11T08:30:00.000Z',
+          timezone: 'Europe/Lisbon',
+          closeAt: '2026-07-11T00:30:00.000Z',
+          cleanupAt: '2026-07-13T08:30:00.000Z',
+          groupTitle: 'Bouldering in Sintra',
+          calendarDurationMinutes: 180,
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          createdAt: '2026-07-01T00:00:00.000Z',
+          updatedAt: '2026-07-01T00:00:00.000Z',
+          cancelledAt: '2026-07-02T00:00:00.000Z',
+          cancelledByWid: 'alice@c.us',
+          cancelledByLabel: 'Alice'
+        });
+
+        const pollVotesFor = vi.fn().mockResolvedValue([]);
+        const decommissionManagedGroup = vi.fn().mockResolvedValue({
+          chatId: 'event-group@g.us',
+          removedWids: [],
+          failedRemovals: [],
+          archiveReplay: {
+            chatId: 'event-group@g.us',
+            fetched: 0,
+            considered: 0,
+            archived: 0,
+            skipped: 0,
+            skippedReasons: {}
+          },
+          steps: [],
+          communityUnlinked: false,
+          left: false,
+          chatDeleted: false,
+          managementMarkedLeft: false
+        });
+        const hooks = createEventsHooks({
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
+          enabledFor: vi.fn().mockResolvedValue(true),
+          pollVotesFor,
+          decommissionManagedGroup
+        });
+
+        const closeActions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.close,
+          payload: { eventId },
+          runAt: new Date('2026-07-11T00:30:00.000Z')
+        });
+        const cleanupActions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId },
+          runAt: new Date('2026-07-13T08:30:00.000Z')
+        });
+
+        expect(closeActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.job.skipped'
+        }));
+        expect(cleanupActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.job.skipped'
+        }));
+        expect(pollVotesFor).not.toHaveBeenCalled();
+        expect(decommissionManagedGroup).not.toHaveBeenCalled();
+        expect(getEvent(db, eventId)?.status).toBe('cancelled');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
 });
