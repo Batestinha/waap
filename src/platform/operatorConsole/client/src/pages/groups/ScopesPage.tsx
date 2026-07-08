@@ -354,7 +354,7 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeB
                 controls.reload();
                 props.onChanged();
               }}
-              onConfigSaved={(nextConfig, successMessage) => void saveBuilderConfig(nextConfig, successMessage)}
+              onConfigSaved={(nextConfig, successMessage) => saveBuilderConfig(nextConfig, successMessage)}
             />
             {formControls.length ? (
               <SchemaForm

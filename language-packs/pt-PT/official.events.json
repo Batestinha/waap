@@ -4,6 +4,8 @@
   "official.events.notConfigured": "Os eventos nao estao configurados neste ambito.",
   "official.events.startedPrivate": "Enviei-te uma mensagem privada para terminar a criacao do evento.",
   "official.events.started": "Configuracao do evento iniciada.",
+  "official.events.privateStartFailed": "Nao consegui enviar a mensagem privada de configuracao do evento. Inicia uma conversa privada comigo e tenta /event de novo.",
+  "official.events.startFailed": "Nao consegui iniciar a configuracao do evento. Tenta novamente daqui a pouco.",
   "official.events.cancelled": "Configuracao do evento cancelada.",
   "official.events.invalid": "A configuracao do evento ja nao e valida. Comeca de novo.",
   "official.events.permissionDenied": "Nao tens permissao para criar este tipo de evento.",

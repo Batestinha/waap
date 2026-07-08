@@ -193,6 +193,13 @@ export class FlowPromptManager {
         });
       }
     }
+    if (messageIds.length === 0) {
+      await this.db.flowPrompt.updateMany({
+        where: { id: flowPrompt.id, status: FlowPromptStatus.OPEN },
+        data: { status: FlowPromptStatus.CANCELLED }
+      });
+      throw new Error('Flow prompt dispatch did not produce a WhatsApp message id.');
+    }
     if (pollMessageIds.length > 0) {
       await scheduleFlowPromptReconciliationJobs(this.queue, flowPrompt.id, normalized.expiresAt);
     }

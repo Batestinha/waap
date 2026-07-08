@@ -16,7 +16,7 @@ export interface OperatorControlBuilderProps {
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
-  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void;
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
 }
 
 export type OperatorControlBuilderRenderer = (props: OperatorControlBuilderProps) => ReactElement | null;

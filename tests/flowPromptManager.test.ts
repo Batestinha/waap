@@ -82,6 +82,30 @@ describe('FlowPromptManager', () => {
     );
   });
 
+  it('cancels the prompt and fails when dispatch returns no message ids', async () => {
+    const fixture = createFlowPromptFixture();
+    class DroppingTransport extends MockTransportAdapter {
+      override async sendPoll(...args: Parameters<MockTransportAdapter['sendPoll']>) {
+        await super.sendPoll(...args);
+        return {};
+      }
+    }
+
+    await expect(fixture.manager.prompt({
+      purpose: 'test.decision',
+      subjectId: 'subject-1',
+      question: 'Choose one',
+      options: numberedOptions(2),
+      recipientWids: ['owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, new DroppingTransport())).rejects.toThrow('Flow prompt dispatch did not produce a WhatsApp message id.');
+
+    expect(fixture.flowPrompts[0]).toMatchObject({
+      status: FlowPromptStatus.CANCELLED
+    });
+    expect(fixture.messages).toEqual([]);
+  });
+
   it('treats quoted numeric replies as decision selections', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('bot@mock', [], [

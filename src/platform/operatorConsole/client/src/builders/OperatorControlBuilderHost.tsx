@@ -8,7 +8,7 @@ import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
 import { SchemaForm } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
-import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, searchableText, stringValue, type JsonRecord } from '../components/value';
+import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
 import {
   operatorControlBuilder,
@@ -135,7 +135,7 @@ export function OperatorControlBuilderHost(props: {
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
-  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void;
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
 }): ReactElement | null {
   const rendered = uniqueBuilderControls(props.builderControls)
     .map((control) => {
@@ -526,7 +526,7 @@ function OfficialEventsProfileBuilder(props: {
   runtimeBindingId: string;
   refreshKey: number;
   onAuthLost: () => void;
-  onSaved: (nextConfig: JsonRecord) => void;
+  onSaved: (nextConfig: JsonRecord) => void | Promise<void>;
 }): ReactElement {
   const { message, modal } = App.useApp();
   const profiles = useMemo(() => eventProfiles(props.config), [props.config]);
@@ -567,14 +567,16 @@ function OfficialEventsProfileBuilder(props: {
     calendar: { ...current.calendar, ...patch }
   }));
 
-  const saveProfile = async () => {
+  const saveProfile = async (): Promise<boolean> => {
     try {
       const profile = eventProfileRecordFromDraft(draft);
       const nextProfiles = upsertProfile(profiles, stringValue(selected.id), profile);
-      props.onSaved({ ...props.config, eventProfiles: nextProfiles });
+      await props.onSaved({ ...props.config, eventProfiles: nextProfiles });
       setSelectedId(stringValue(profile.id));
+      return true;
     } catch (error) {
       message.error(errorMessage(error));
+      return false;
     }
   };
 
@@ -632,6 +634,15 @@ function OfficialEventsProfileBuilder(props: {
                   value={draft.permissionSuffix}
                   placeholder={draft.id || 'event'}
                   onChange={(event) => setDraft({ ...draft, permissionSuffix: event.target.value })}
+                />
+                <EventsProfilePermissionAssignment
+                  permissionAction={eventProfilePermissionActionFromDraft(draft)}
+                  label={draft.label || draft.id || 'Event'}
+                  scopeId={props.scopeId}
+                  runtimeBindingId={props.runtimeBindingId}
+                  refreshKey={props.refreshKey}
+                  onAuthLost={props.onAuthLost}
+                  onBeforeApply={saveProfile}
                 />
               </label>
               <label className="events-field">
@@ -715,35 +726,29 @@ function OfficialEventsProfileBuilder(props: {
           </GuidedBuilder>
         </Space>
       </Card>
-      <EventsPermissionAssignments
-        profiles={profiles}
-        scopeId={props.scopeId}
-        runtimeBindingId={props.runtimeBindingId}
-        refreshKey={props.refreshKey}
-        onAuthLost={props.onAuthLost}
-      />
     </>
   );
 }
 
-function EventsPermissionAssignments(props: {
-  profiles: JsonRecord[];
+function EventsProfilePermissionAssignment(props: {
+  permissionAction: string;
+  label: string;
   scopeId: string;
   runtimeBindingId: string;
   refreshKey: number;
   onAuthLost: () => void;
+  onBeforeApply: () => Promise<boolean>;
 }): ReactElement {
   const { message, modal } = App.useApp();
-  const [filter, setFilter] = useState('');
   const [inventory, setInventory] = useState<JsonRecord>({});
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventoryError, setInventoryError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
-  const permissionActions = props.profiles.map((profile) => ({
-    profile,
-    action: eventProfilePermissionAction(profile),
-    label: stringValue(profile.label ?? profile.id, 'Event')
-  }));
+  const [draftSelection, setDraftSelection] = useState<string[]>([]);
+  const permission = {
+    action: props.permissionAction,
+    label: props.label || 'Event'
+  };
   const permissions = useOptionalPageData<JsonRecord>(
     props.runtimeBindingId && props.scopeId
       ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId })
@@ -790,38 +795,68 @@ function EventsPermissionAssignments(props: {
   const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
     .filter((override) =>
       stringValue(override.scopeId) === props.scopeId &&
-      permissionActions.some((permission) => permission.action === stringValue(override.permissionAction))
+      permission.action === stringValue(override.permissionAction)
     );
-  const allowedOverrides = new Set(overrideRows
-    .filter((override) => stringValue(override.effect) === 'ALLOW')
-    .map((override) => `${stringValue(override.principalWid)}:${stringValue(override.permissionAction)}`));
   const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
-  const normalizedFilter = filter.trim().toLowerCase();
-  const visibleAccounts = normalizedFilter
-    ? accounts.filter((account) => searchableText(account).toLowerCase().includes(normalizedFilter))
-    : accounts;
+  const accountOptions = accounts.map((account, index) => ({
+    value: eventAccountOptionValue(account),
+    label: eventAccountSelectLabel(account),
+    searchText: eventAccountSearchText(account),
+    key: eventAccountOptionValue(account) || rowKey(account, index)
+  })).filter((option) => option.value);
+  const currentSelection = eventPermissionSelection(permission.action, accounts, overrideRows);
+  const currentSelectionKey = JSON.stringify(currentSelection);
 
-  const togglePermission = (account: JsonRecord, permission: { action: string; label: string }, checked: boolean) => {
-    const targetWid = eventAccountWid(account);
-    if (!targetWid) {
+  useEffect(() => {
+    setDraftSelection(currentSelection);
+  }, [currentSelectionKey]);
+
+  const applyPermissionSelection = () => {
+    const selected = new Set(draftSelection);
+    const grants = accounts.filter((account) => {
+      const targetWid = eventAccountOptionValue(account);
+      return targetWid && selected.has(targetWid) && eventAllowedOverrideWids(account, permission.action, overrideRows).length === 0;
+    });
+    const clears = accounts.flatMap((account) => {
+      const targetWid = eventAccountOptionValue(account);
+      return targetWid && selected.has(targetWid)
+        ? []
+        : eventAllowedOverrideWids(account, permission.action, overrideRows).map((wid) => ({ wid, account }));
+    });
+    if (grants.length === 0 && clears.length === 0) {
+      message.info('No event permission changes to apply.');
       return;
     }
-    const label = eventAccountLabel(account);
     modal.confirm({
-      title: checked ? 'Grant event permission' : 'Clear event permission',
-      content: `${checked ? 'Grant' : 'Clear'} ${permission.action} for ${label}?`,
-      okButtonProps: { danger: !checked },
+      title: 'Apply event permissions',
+      content: `Apply ${permission.label} permission changes? Grants: ${grants.length}. Clears: ${clears.length}.`,
+      okButtonProps: { danger: clears.length > 0 },
       onOk: async () => {
         try {
-          await runOperatorAction(checked ? 'permission.allow' : 'permission.clearOverride', {
-            targetWid,
-            action: permission.action,
-            scopeId: props.scopeId,
-            runtimeBindingId: props.runtimeBindingId,
-            confirm: true,
-            ...(checked ? { reason: `Event profile permission ${permission.label}` } : {})
-          });
-          message.success(checked ? 'Event permission granted.' : 'Event permission cleared.');
+          const saved = await props.onBeforeApply();
+          if (!saved) {
+            throw new Error('Save the event profile before applying permissions.');
+          }
+          for (const account of grants) {
+            await runOperatorAction('permission.allow', {
+              targetWid: eventAccountOptionValue(account),
+              action: permission.action,
+              scopeId: props.scopeId,
+              runtimeBindingId: props.runtimeBindingId,
+              confirm: true,
+              reason: `Event profile permission ${permission.label}`
+            });
+          }
+          for (const clear of clears) {
+            await runOperatorAction('permission.clearOverride', {
+              targetWid: clear.wid,
+              action: permission.action,
+              scopeId: props.scopeId,
+              runtimeBindingId: props.runtimeBindingId,
+              confirm: true
+            });
+          }
+          message.success('Event permissions saved.');
           permissions.reload();
           setLocalRefresh((value) => value + 1);
         } catch (error) {
@@ -832,49 +867,49 @@ function EventsPermissionAssignments(props: {
   };
 
   return (
-    <Card title="Event Permissions">
-      <Space direction="vertical" size="middle" className="full-width">
-        <Input.Search placeholder="Search users by name or ID" value={filter} onChange={(event) => setFilter(event.target.value)} allowClear />
-        {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
-        <AsyncBoundary state={permissions}>
-          {() => (
-            <div className="event-permission-list">
-              {visibleAccounts.map((account, index) => {
-                const targetWid = eventAccountWid(account);
-                return (
-                  <article className="resource-list-item event-permission-row" key={targetWid || rowKey(account, index)}>
-                    <div className="resource-list-heading">
-                      <div className="resource-list-title">
-                        <Typography.Text strong>{eventAccountLabel(account)}</Typography.Text>
-                        {targetWid ? <Typography.Text type="secondary">{targetWid}</Typography.Text> : null}
-                      </div>
-                    </div>
-                    <Space wrap>
-                      {permissionActions.map((permission) => (
-                        <Checkbox
-                          key={permission.action}
-                          disabled={!targetWid}
-                          checked={allowedOverrides.has(`${targetWid}:${permission.action}`)}
-                          onChange={(event) => togglePermission(account, permission, event.target.checked)}
-                        >
-                          {permission.label}
-                        </Checkbox>
-                      ))}
-                    </Space>
-                  </article>
-                );
-              })}
-              {!visibleAccounts.length ? (
+    <Space direction="vertical" size={8} className="event-permission-inline full-width">
+      <Typography.Text type="secondary">{permission.action}</Typography.Text>
+      {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
+      <AsyncBoundary state={permissions}>
+        {() => {
+          const changed = !sameStringSet(currentSelection, draftSelection);
+          return (
+            <>
+              <Select
+                mode="multiple"
+                allowClear
+                showSearch
+                loading={inventoryLoading}
+                disabled={!accountOptions.length}
+                placeholder="Add users"
+                value={draftSelection}
+                options={accountOptions}
+                optionFilterProp="searchText"
+                onChange={setDraftSelection}
+              />
+              <Space wrap>
+                <Button
+                  icon={<Play size={15} />}
+                  disabled={!changed || inventoryLoading}
+                  onClick={applyPermissionSelection}
+                >
+                  Apply
+                </Button>
+                <Typography.Text type="secondary">
+                  {draftSelection.length} selected
+                </Typography.Text>
+              </Space>
+              {!accountOptions.length ? (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                   description={inventoryLoading ? 'Loading accounts' : 'No scoped accounts found'}
                 />
               ) : null}
-            </div>
-          )}
-        </AsyncBoundary>
-      </Space>
-    </Card>
+            </>
+          );
+        }}
+      </AsyncBoundary>
+    </Space>
   );
 }
 
@@ -1349,26 +1384,36 @@ function eventProfilePermissionAction(profile: JsonRecord): string {
   return `${EVENT_CREATE_PERMISSION_PREFIX}${eventProfilePermissionSuffix(profile) || stringValue(profile.id, 'event')}`;
 }
 
+function eventProfilePermissionActionFromDraft(draft: EventsProfileDraft): string {
+  const suffix = (draft.permissionSuffix.trim() || draft.id.trim() || 'event').trim();
+  return `${EVENT_CREATE_PERMISSION_PREFIX}${suffix}`;
+}
+
 function eventPermissionAccounts(inventory: JsonRecord, overrides: JsonRecord[], scopeId: string): JsonRecord[] {
   const rows = new Map<string, JsonRecord>();
+  const candidates: JsonRecord[] = [];
   for (const account of asArray(inventory.rows).map(asRecord)) {
-    const wid = eventAccountWid(account);
+    const wid = eventAccountOptionValue(account);
     const inScope = asArray(account.scopesAndRoles)
       .map(asRecord)
       .some((scope) => stringValue(scope.scopeId) === scopeId);
     if (wid && inScope) {
-      rows.set(wid, account);
+      candidates.push(account);
     }
   }
   for (const override of overrides) {
     const wid = stringValue(override.principalWid);
-    if (wid && !rows.has(wid)) {
-      rows.set(wid, {
+    if (wid && !eventAccountForWid(candidates, wid)) {
+      candidates.push({
         wid,
         displayName: override.principalDisplayName,
         scopesAndRoles: [{ scopeId }]
       });
     }
+  }
+  const aliasSplitNames = eventAliasSplitDisplayNames(candidates);
+  for (const candidate of candidates) {
+    mergeEventPermissionAccount(rows, candidate, aliasSplitNames);
   }
   return [...rows.values()].sort((left, right) =>
     eventAccountLabel(left).localeCompare(eventAccountLabel(right)) ||
@@ -1376,17 +1421,135 @@ function eventPermissionAccounts(inventory: JsonRecord, overrides: JsonRecord[],
   );
 }
 
+function mergeEventPermissionAccount(rows: Map<string, JsonRecord>, account: JsonRecord, aliasSplitNames: Set<string>): void {
+  const key = eventAccountIdentityKey(account, aliasSplitNames);
+  const existing = rows.get(key);
+  if (!existing) {
+    rows.set(key, {
+      ...account,
+      aliases: eventAccountAliasWids(account)
+    });
+    return;
+  }
+  rows.set(key, {
+    ...existing,
+    displayName: stringValue(existing.displayName) || stringValue(account.displayName),
+    principalDisplayName: stringValue(existing.principalDisplayName) || stringValue(account.principalDisplayName),
+    wid: preferredEventWid([...eventAccountAliasWids(existing), ...eventAccountAliasWids(account)], 'c.us') ?? stringValue(existing.wid || account.wid),
+    lid: preferredEventWid([...eventAccountAliasWids(existing), ...eventAccountAliasWids(account)], 'lid') ?? stringValue(existing.lid || account.lid),
+    scopesAndRoles: [...asArray(existing.scopesAndRoles), ...asArray(account.scopesAndRoles)],
+    aliases: uniqueStrings([...eventAccountAliasWids(existing), ...eventAccountAliasWids(account)])
+  });
+}
+
+function eventAccountIdentityKey(account: JsonRecord, aliasSplitNames: Set<string>): string {
+  const identityId = stringValue(account.identityId);
+  if (identityId) {
+    return `identity:${identityId}`;
+  }
+  const displayName = stringValue(account.displayName ?? account.principalDisplayName).trim().toLowerCase();
+  const wids = eventAccountAliasWids(account);
+  if (displayName && wids.some((wid) => wid.endsWith('@lid')) && wids.some((wid) => wid.endsWith('@c.us'))) {
+    return `name:${displayName}`;
+  }
+  if (displayName && aliasSplitNames.has(displayName)) {
+    return `name:${displayName}`;
+  }
+  return `wid:${eventAccountOptionValue(account)}`;
+}
+
+function eventAliasSplitDisplayNames(accounts: JsonRecord[]): Set<string> {
+  const byName = new Map<string, Set<string>>();
+  for (const account of accounts) {
+    const displayName = stringValue(account.displayName ?? account.principalDisplayName).trim().toLowerCase();
+    if (!displayName) {
+      continue;
+    }
+    const kinds = byName.get(displayName) ?? new Set<string>();
+    for (const wid of eventAccountAliasWids(account)) {
+      if (wid.endsWith('@lid')) kinds.add('lid');
+      if (wid.endsWith('@c.us')) kinds.add('c.us');
+    }
+    byName.set(displayName, kinds);
+  }
+  return new Set([...byName.entries()]
+    .filter(([, kinds]) => kinds.has('lid') && kinds.has('c.us'))
+    .map(([displayName]) => displayName));
+}
+
+function eventAccountForWid(accounts: JsonRecord[], wid: string): JsonRecord | undefined {
+  return accounts.find((account) => eventAccountAliasWids(account).includes(wid));
+}
+
 function eventAccountWid(account: JsonRecord): string {
   return stringValue(account.wid ?? account.lid ?? account.principalWid ?? account.targetWid);
 }
 
+function eventAccountOptionValue(account: JsonRecord): string {
+  const wids = eventAccountAliasWids(account);
+  return preferredEventWid(wids, 'c.us') ?? preferredEventWid(wids, 'lid') ?? eventAccountWid(account);
+}
+
+function eventAccountAliasWids(account: JsonRecord): string[] {
+  return uniqueStrings([
+    stringValue(account.wid),
+    stringValue(account.lid),
+    stringValue(account.principalWid),
+    stringValue(account.targetWid),
+    ...asArray(account.aliases).map(String),
+    ...asArray(account.wids).map(String)
+  ]);
+}
+
 function eventAccountLabel(account: JsonRecord): string {
-  const wid = eventAccountWid(account);
+  const wid = eventAccountOptionValue(account);
   const displayName = stringValue(account.displayName ?? account.principalDisplayName).trim();
   if (displayName && displayName !== wid) {
     return displayName;
   }
   return displayNameForRecord(account, wid || 'Unknown account');
+}
+
+function eventAccountSelectLabel(account: JsonRecord): string {
+  const label = eventAccountLabel(account);
+  const reference = eventAccountAliasWids(account).join(' / ');
+  return reference && reference !== label ? `${label} (${reference})` : label;
+}
+
+function eventAccountSearchText(account: JsonRecord): string {
+  return [eventAccountLabel(account), eventAccountSelectLabel(account), ...eventAccountAliasWids(account)].join(' ');
+}
+
+function eventPermissionSelection(action: string, accounts: JsonRecord[], overrides: JsonRecord[]): string[] {
+  return accounts
+    .filter((account) => eventAllowedOverrideWids(account, action, overrides).length > 0)
+    .map(eventAccountOptionValue)
+    .filter(Boolean)
+    .sort();
+}
+
+function eventAllowedOverrideWids(account: JsonRecord, action: string, overrides: JsonRecord[]): string[] {
+  const wids = new Set(eventAccountAliasWids(account));
+  return overrides
+    .filter((override) =>
+      stringValue(override.effect) === 'ALLOW' &&
+      stringValue(override.permissionAction) === action &&
+      wids.has(stringValue(override.principalWid))
+    )
+    .map((override) => stringValue(override.principalWid))
+    .filter(Boolean);
+}
+
+function sameStringSet(left: string[], right: string[]): boolean {
+  return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function preferredEventWid(wids: string[], suffix: string): string | undefined {
+  return wids.find((wid) => wid.toLowerCase().endsWith(`@${suffix}`));
 }
 
 function eventQuestionType(value: unknown): EventQuestionType {

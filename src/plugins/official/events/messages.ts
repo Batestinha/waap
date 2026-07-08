@@ -6,6 +6,8 @@ export const eventsMessages: MessageCatalog = {
   'official.events.notConfigured': 'Events are not configured for this scope.',
   'official.events.startedPrivate': 'I sent you a private message to finish creating the event.',
   'official.events.started': 'Event setup started.',
+  'official.events.privateStartFailed': 'I could not send the private event setup message. Start a private chat with me and try /event again.',
+  'official.events.startFailed': 'I could not start the event setup. Try again in a moment.',
   'official.events.cancelled': 'Event setup cancelled.',
   'official.events.invalid': 'Event setup is no longer valid. Start again.',
   'official.events.permissionDenied': 'You do not have permission to create this event type.',

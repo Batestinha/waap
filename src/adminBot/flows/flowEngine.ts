@@ -184,8 +184,16 @@ export class FlowEngine {
     };
     const session = await this.db.flowSession.create({ data });
 
-    await this.replaceMenuOptions(session.id, step);
-    await this.sendStep(session, input.definition, step, state);
+    try {
+      await this.replaceMenuOptions(session.id, step);
+      await this.sendStep(session, input.definition, step, state);
+    } catch (error) {
+      await this.db.flowSession.update({
+        where: { id: session.id },
+        data: { status: FlowSessionStatus.CANCELLED }
+      });
+      throw error;
+    }
     return session.id;
   }
 

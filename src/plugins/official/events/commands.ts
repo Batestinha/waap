@@ -123,14 +123,24 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
   const conversationChatId = ctx.message.context === 'group'
     ? ctx.actor?.wid ?? ctx.message.senderWid
     : ctx.message.chatId;
-  const flowSessionId = await context.flowEngine.startFlow({
-    definition,
-    message: ctx.message,
-    scopeId,
-    conversationChatId,
-    conversationContext: 'private',
-    initialData
-  });
+  let flowSessionId: string;
+  try {
+    flowSessionId = await context.flowEngine.startFlow({
+      definition,
+      message: ctx.message,
+      scopeId,
+      conversationChatId,
+      conversationContext: 'private',
+      initialData
+    });
+  } catch {
+    return {
+      handled: true,
+      text: ctx.message.context === 'group'
+        ? ctx.t('official.events.privateStartFailed')
+        : ctx.t('official.events.startFailed')
+    };
+  }
   const draft: EventDraft = {
     flowSessionId,
     flowType: definition.flowType,
