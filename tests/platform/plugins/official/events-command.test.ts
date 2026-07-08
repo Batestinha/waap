@@ -167,7 +167,8 @@ describe('official.events command flow startup', () => {
         await completeCancelFlow(harness);
 
         expect(getEvent(harness.db, eventId)).toMatchObject({
-          status: 'cancelled',
+          eventStatus: 'cancelled',
+          calendarStatus: 'cancelled',
           cancelledByWid: 'creator@c.us',
           cancelledByLabel: 'creator@c.us'
         });
@@ -211,7 +212,7 @@ describe('official.events command flow startup', () => {
           text: eventsManifest.defaultMessages['official.events.cancel.permissionDenied']
         });
         expect(harness.flowEngine.startFlow).not.toHaveBeenCalled();
-        expect(getEvent(harness.db, eventId)?.status).toBe('scheduled');
+        expect(getEvent(harness.db, eventId)?.eventStatus).toBe('scheduled');
       } finally {
         harness.registry.closeAll();
       }
@@ -247,7 +248,8 @@ describe('official.events command flow startup', () => {
           requiresCurrentManagedGroupMembership: false
         }));
         expect(getEvent(harness.db, eventId)).toMatchObject({
-          status: 'cancelled',
+          eventStatus: 'cancelled',
+          calendarStatus: 'cancelled',
           cancelledByWid: 'admin@c.us'
         });
       } finally {
@@ -323,7 +325,7 @@ describe('official.events command flow startup', () => {
       try {
         const eventId = insertEventFixture(harness.db, {
           actorWid: 'creator@c.us',
-          status: 'closed',
+          groupLifecycleStatus: 'poll_closed',
           pollWaMsgId: 'poll-subgroup',
           subgroupChatId: 'event-group@g.us',
           subgroupTitle: 'Bouldering in Sintra',
@@ -342,7 +344,7 @@ describe('official.events command flow startup', () => {
           chatId: 'event-group@g.us',
           reason: 'event cancellation'
         });
-        expect(getEvent(harness.db, eventId)?.status).toBe('cancelled');
+        expect(getEvent(harness.db, eventId)?.eventStatus).toBe('cancelled');
       } finally {
         harness.registry.closeAll();
       }
@@ -476,7 +478,9 @@ function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Pa
     groupWid: 'group@g.us',
     profileId: 'climbing',
     profileLabel: 'Climbing',
-    status: 'scheduled',
+    eventStatus: 'scheduled',
+    groupLifecycleStatus: 'poll_open',
+    calendarStatus: 'included',
     actorWid: 'creator@c.us',
     actorLabel: 'creator@c.us',
     announcementGroupWid: 'announce@g.us',

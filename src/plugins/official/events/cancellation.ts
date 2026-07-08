@@ -29,12 +29,13 @@ export async function cancelEventLifecycle(input: {
   reason?: string | undefined;
 }): Promise<EventCancellationResult> {
   const { context, runtime, db, event, actor } = input;
-  if (event.status !== 'scheduled' && event.status !== 'closed' && event.status !== 'cleanup_failed') {
-    return { status: 'not_cancellable', reason: `event status is ${event.status}` };
+  if (event.eventStatus !== 'scheduled' ||
+      (event.groupLifecycleStatus !== 'poll_open' && event.groupLifecycleStatus !== 'poll_closed' && event.groupLifecycleStatus !== 'cleanup_failed')) {
+    return { status: 'not_cancellable', reason: `event lifecycle is ${event.eventStatus}/${event.groupLifecycleStatus}` };
   }
 
   let decommissionResult: PluginGroupDecommissionResult | undefined;
-  if ((event.status === 'closed' || event.status === 'cleanup_failed') && event.subgroupChatId) {
+  if ((event.groupLifecycleStatus === 'poll_closed' || event.groupLifecycleStatus === 'cleanup_failed') && event.subgroupChatId) {
     if (!context.decommissionManagedGroup) {
       const reason = 'Plugin runtime does not expose decommissionManagedGroup.';
       await recordCancellationFailure(context, runtime, db, event, actor, reason);
@@ -71,7 +72,8 @@ export async function cancelEventLifecycle(input: {
     eventId: event.id,
     action: 'events.cancelled',
     metadata: {
-      previousStatus: event.status,
+      previousEventStatus: event.eventStatus,
+      previousGroupLifecycleStatus: event.groupLifecycleStatus,
       actorWid: actor.wid,
       actorLabel: actor.label,
       reason: input.reason,
@@ -87,7 +89,8 @@ export async function cancelEventLifecycle(input: {
     pollWaMsgId: event.pollWaMsgId,
     ...(event.subgroupChatId ? { subgroupChatId: event.subgroupChatId } : {}),
     metadata: {
-      previousStatus: event.status,
+      previousEventStatus: event.eventStatus,
+      previousGroupLifecycleStatus: event.groupLifecycleStatus,
       actorLabel: actor.label,
       reason: input.reason,
       decommissionResult

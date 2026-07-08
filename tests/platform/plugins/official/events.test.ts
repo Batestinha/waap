@@ -16,11 +16,14 @@ import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsD
 import { createEventFlowDefinition, eventFlowAnswers, eventInitialFlowData, renderEventTemplate } from '../../../../src/plugins/official/events/flow';
 import { parseEventDateTime } from '../../../../src/plugins/official/events/datetime';
 import { eventJsonLogPath } from '../../../../src/plugins/official/events/log';
+import { renderIcs } from '../../../../src/plugins/official/events/ics';
 import {
   eventsDatabase,
   getEvent,
   insertEvent,
-  newEventId
+  listCalendarEvents,
+  newEventId,
+  type StoredEventRecord
 } from '../../../../src/plugins/official/events/store';
 
 describe('official.events', () => {
@@ -233,6 +236,69 @@ describe('official.events', () => {
     ]);
   });
 
+  it('exports scheduled and cancelled calendar events based on calendar status', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        insertEvent(db, eventFixture({
+          id: 'evt-scheduled',
+          pollWaMsgId: 'poll-scheduled',
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
+          groupTitle: 'Scheduled climb'
+        }));
+        insertEvent(db, eventFixture({
+          id: 'evt-cancelled',
+          pollWaMsgId: 'poll-cancelled',
+          eventStatus: 'cancelled',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'cancelled',
+          groupTitle: 'Cancelled climb',
+          cancelledAt: '2026-07-02T00:00:00.000Z',
+          cancelledByWid: 'alice@c.us',
+          cancelledByLabel: 'Alice'
+        }));
+        insertEvent(db, eventFixture({
+          id: 'evt-hidden',
+          pollWaMsgId: 'poll-hidden',
+          eventStatus: 'failed',
+          groupLifecycleStatus: 'none',
+          calendarStatus: 'hidden',
+          groupTitle: 'Hidden failed climb'
+        }));
+
+        const calendarEvents = listCalendarEvents(db, 'scope-1');
+        expect(calendarEvents.map((event) => event.id)).toEqual(['evt-cancelled', 'evt-scheduled']);
+
+        const ics = renderIcs(calendarEvents, new Date('2026-07-01T00:00:00.000Z'));
+        expect(ics).toContain('SUMMARY:Scheduled climb');
+        expect(ics).toContain('SUMMARY:Cancelled climb');
+        expect(ics).toContain('STATUS:CONFIRMED');
+        expect(ics).toContain('STATUS:CANCELLED');
+        expect(ics).not.toContain('Hidden failed climb');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('supports closed profile questions and suffix-derived create permissions', () => {
     const base = parseEventsConfig({}).eventProfiles[0]!;
     const profile = parseEventsConfig({
@@ -406,7 +472,9 @@ describe('official.events', () => {
           groupWid: 'source@g.us',
           profileId: 'climbing',
           profileLabel: 'Climbing',
-          status: 'scheduled',
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
           actorWid: 'alice@c.us',
           actorLabel: 'Alice',
           announcementGroupWid: 'announce@g.us',
@@ -537,7 +605,9 @@ describe('official.events', () => {
           displayName: 'Bouldering in Sintra: Saturday, 11-07-26'
         });
         expect(getEvent(db, eventId)).toMatchObject({
-          status: 'closed',
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
           subgroupChatId: 'event-group@g.us'
         });
         expect(closeActions).toContainEqual(expect.objectContaining({
@@ -563,7 +633,7 @@ describe('official.events', () => {
           chatId: 'event-group@g.us',
           reason: 'event cleanup'
         });
-        expect(getEvent(registry.open(EVENTS_DATABASE), eventId)?.status).toBe('cleaned');
+        expect(getEvent(registry.open(EVENTS_DATABASE), eventId)?.groupLifecycleStatus).toBe('cleaned');
         expect(setConfig).toHaveBeenCalledWith('scope-1', {
           cleanup: {
             retryDelaysMinutes: [15, 60, 360, 1440],
@@ -611,7 +681,9 @@ describe('official.events', () => {
           groupWid: 'source@g.us',
           profileId: 'climbing',
           profileLabel: 'Climbing',
-          status: 'closed',
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'included',
           actorWid: 'alice@c.us',
           actorLabel: 'Alice',
           announcementGroupWid: 'announce@g.us',
@@ -679,7 +751,9 @@ describe('official.events', () => {
           reason: 'event cleanup'
         });
         expect(getEvent(db, eventId)).toMatchObject({
-          status: 'cleanup_failed',
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'cleanup_failed',
+          calendarStatus: 'included',
           subgroupChatId: 'event-group@g.us',
           error: 'archive unavailable'
         });
@@ -729,7 +803,9 @@ describe('official.events', () => {
           groupWid: 'source@g.us',
           profileId: 'climbing',
           profileLabel: 'Climbing',
-          status: 'cancelled',
+          eventStatus: 'cancelled',
+          groupLifecycleStatus: 'poll_closed',
+          calendarStatus: 'cancelled',
           actorWid: 'alice@c.us',
           actorLabel: 'Alice',
           announcementGroupWid: 'announce@g.us',
@@ -827,7 +903,10 @@ describe('official.events', () => {
         }));
         expect(pollVotesFor).not.toHaveBeenCalled();
         expect(decommissionManagedGroup).not.toHaveBeenCalled();
-        expect(getEvent(db, eventId)?.status).toBe('cancelled');
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'cancelled',
+          calendarStatus: 'cancelled'
+        });
       } finally {
         registry.closeAll();
       }
@@ -836,3 +915,39 @@ describe('official.events', () => {
     }
   });
 });
+
+function eventFixture(overrides: Partial<StoredEventRecord> = {}): StoredEventRecord {
+  return {
+    id: 'evt-fixture',
+    scopeId: 'scope-1',
+    groupId: 'group-1',
+    groupWid: 'source@g.us',
+    profileId: 'climbing',
+    profileLabel: 'Climbing',
+    eventStatus: 'scheduled',
+    groupLifecycleStatus: 'poll_open',
+    calendarStatus: 'included',
+    actorWid: 'alice@c.us',
+    actorLabel: 'Alice',
+    announcementGroupWid: 'announce@g.us',
+    pollWaMsgId: 'poll-fixture',
+    pollQuestion: 'Bouldering in Sintra',
+    pollOptions: [
+      { id: 'going', label: "I'm going", responseClassId: 'event_group_member' }
+    ],
+    responseClasses: [
+      { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
+    ],
+    answers: { place: 'Sintra', style: 'Bouldering', startsAt: '2026-07-11T08:30:00.000Z' },
+    startsAt: '2026-07-11T08:30:00.000Z',
+    timezone: 'Europe/Lisbon',
+    closeAt: '2026-07-11T00:30:00.000Z',
+    cleanupAt: '2026-07-13T08:30:00.000Z',
+    groupTitle: 'Bouldering in Sintra',
+    calendarDurationMinutes: 180,
+    calendarLocation: 'Sintra',
+    createdAt: '2026-07-01T00:00:00.000Z',
+    updatedAt: '2026-07-01T00:00:00.000Z',
+    ...overrides
+  };
+}

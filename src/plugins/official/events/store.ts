@@ -3,7 +3,9 @@ import type { CreatedGroupParticipantResult, PollVoteUpdate } from '../../../pla
 import type { PluginDatabase, PluginDatabaseRow, PluginDatabaseRegistry } from '../../../platform/pluginRuntime/runtime/pluginDatabase';
 import { EVENTS_DATABASE } from './manifest';
 
-export type EventStatus = 'scheduled' | 'closed' | 'cleanup_failed' | 'cleaned' | 'cancelled' | 'failed';
+export type EventStatus = 'scheduled' | 'cancelled' | 'failed';
+export type EventGroupLifecycleStatus = 'poll_open' | 'poll_closed' | 'cleanup_failed' | 'cleaned' | 'none';
+export type EventCalendarStatus = 'included' | 'cancelled' | 'hidden';
 
 export interface StoredEventPollOption {
   id: string;
@@ -25,7 +27,9 @@ export interface StoredEventRecord {
   groupWid?: string | undefined;
   profileId: string;
   profileLabel: string;
-  status: EventStatus;
+  eventStatus: EventStatus;
+  groupLifecycleStatus: EventGroupLifecycleStatus;
+  calendarStatus: EventCalendarStatus;
   actorWid: string;
   actorLabel: string;
   announcementGroupWid: string;
@@ -82,7 +86,9 @@ interface EventRow extends PluginDatabaseRow {
   group_wid: string | null;
   profile_id: string;
   profile_label: string;
-  status: EventStatus;
+  event_status: EventStatus;
+  group_lifecycle_status: EventGroupLifecycleStatus;
+  calendar_status: EventCalendarStatus;
   actor_wid: string;
   actor_label: string;
   announcement_group_wid: string;
@@ -136,20 +142,23 @@ export function newEventId(): string {
 export function insertEvent(db: PluginDatabase, event: StoredEventRecord): void {
   db.run(
     `INSERT INTO event_records (
-      id, scope_id, group_id, group_wid, profile_id, profile_label, status, actor_wid, actor_label,
+      id, scope_id, group_id, group_wid, profile_id, profile_label,
+      event_status, group_lifecycle_status, calendar_status, actor_wid, actor_label,
       announcement_group_wid, poll_wa_msg_id, poll_question, poll_options_json, response_classes_json,
       answers_json, starts_at, timezone, close_at, cleanup_at, group_title,
       calendar_duration_minutes, calendar_location, calendar_description, subgroup_chat_id, subgroup_title,
       created_at, updated_at, closed_at, cleaned_at, cancelled_at, cancelled_by_wid, cancelled_by_label,
       cancel_reason, error
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     event.id,
     event.scopeId,
     event.groupId ?? null,
     event.groupWid ?? null,
     event.profileId,
     event.profileLabel,
-    event.status,
+    event.eventStatus,
+    event.groupLifecycleStatus,
+    event.calendarStatus,
     event.actorWid,
     event.actorLabel,
     event.announcementGroupWid,
@@ -192,11 +201,12 @@ export function getEventByPoll(db: PluginDatabase, pollWaMsgId: string): StoredE
 
 export function getEventBySubgroupChatId(db: PluginDatabase, subgroupChatId: string): StoredEventRecord | undefined {
   const row = db.get<EventRow>(
-    'SELECT * FROM event_records WHERE subgroup_chat_id = ? AND status IN (?, ?, ?) ORDER BY starts_at ASC, id ASC LIMIT 1',
+    'SELECT * FROM event_records WHERE subgroup_chat_id = ? AND event_status = ? AND group_lifecycle_status IN (?, ?, ?) ORDER BY starts_at ASC, id ASC LIMIT 1',
     subgroupChatId,
     'scheduled',
-    'closed',
-    'cleanup_failed'
+    'poll_closed',
+    'cleanup_failed',
+    'cleaned'
   );
   return row ? eventFromRow(row) : undefined;
 }
@@ -204,7 +214,9 @@ export function getEventBySubgroupChatId(db: PluginDatabase, subgroupChatId: str
 export function listCancellableEvents(db: PluginDatabase, scopeId: string): StoredEventRecord[] {
   return db.all<EventRow>(
     `SELECT * FROM event_records
-      WHERE scope_id = ? AND status IN ('scheduled', 'closed', 'cleanup_failed')
+      WHERE scope_id = ?
+        AND event_status = 'scheduled'
+        AND group_lifecycle_status IN ('poll_open', 'poll_closed', 'cleanup_failed')
       ORDER BY starts_at ASC, id ASC`,
     scopeId
   ).map(eventFromRow);
@@ -218,7 +230,7 @@ export function markEventClosed(db: PluginDatabase, input: {
 }): void {
   db.run(
     `UPDATE event_records
-        SET status = 'closed', subgroup_chat_id = ?, subgroup_title = ?, closed_at = ?, updated_at = ?
+        SET group_lifecycle_status = 'poll_closed', subgroup_chat_id = ?, subgroup_title = ?, closed_at = ?, updated_at = ?
       WHERE id = ?`,
     input.subgroupChatId ?? null,
     input.subgroupTitle ?? null,
@@ -230,7 +242,7 @@ export function markEventClosed(db: PluginDatabase, input: {
 
 export function markEventCleaned(db: PluginDatabase, eventId: string, cleanedAt: string): void {
   db.run(
-    `UPDATE event_records SET status = 'cleaned', cleaned_at = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE event_records SET group_lifecycle_status = 'cleaned', cleaned_at = ?, updated_at = ? WHERE id = ?`,
     cleanedAt,
     cleanedAt,
     eventId
@@ -246,7 +258,8 @@ export function markEventCancelled(db: PluginDatabase, input: {
 }): void {
   db.run(
     `UPDATE event_records
-        SET status = 'cancelled',
+        SET event_status = 'cancelled',
+            calendar_status = 'cancelled',
             cancelled_at = ?,
             cancelled_by_wid = ?,
             cancelled_by_label = ?,
@@ -265,7 +278,7 @@ export function markEventCancelled(db: PluginDatabase, input: {
 
 export function markEventCleanupFailed(db: PluginDatabase, eventId: string, reason: string, failedAt: string): void {
   db.run(
-    `UPDATE event_records SET status = 'cleanup_failed', error = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE event_records SET group_lifecycle_status = 'cleanup_failed', error = ?, updated_at = ? WHERE id = ?`,
     reason,
     failedAt,
     eventId
@@ -274,7 +287,13 @@ export function markEventCleanupFailed(db: PluginDatabase, eventId: string, reas
 
 export function markEventFailed(db: PluginDatabase, eventId: string, reason: string, failedAt: string): void {
   db.run(
-    `UPDATE event_records SET status = 'failed', error = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE event_records
+        SET event_status = 'failed',
+            group_lifecycle_status = 'none',
+            calendar_status = 'hidden',
+            error = ?,
+            updated_at = ?
+      WHERE id = ?`,
     reason,
     failedAt,
     eventId
@@ -360,7 +379,7 @@ export function appendEventLog(db: PluginDatabase, input: {
 export function listCalendarEvents(db: PluginDatabase, scopeId: string): StoredEventRecord[] {
   return db.all<EventRow>(
     `SELECT * FROM event_records
-      WHERE scope_id = ? AND status IN ('closed', 'cleanup_failed', 'cleaned')
+      WHERE scope_id = ? AND calendar_status IN ('included', 'cancelled')
       ORDER BY starts_at ASC, id ASC`,
     scopeId
   ).map(eventFromRow);
@@ -374,7 +393,9 @@ function eventFromRow(row: EventRow): StoredEventRecord {
     ...(row.group_wid ? { groupWid: row.group_wid } : {}),
     profileId: row.profile_id,
     profileLabel: row.profile_label,
-    status: row.status,
+    eventStatus: row.event_status,
+    groupLifecycleStatus: row.group_lifecycle_status,
+    calendarStatus: row.calendar_status,
     actorWid: row.actor_wid,
     actorLabel: row.actor_label,
     announcementGroupWid: row.announcement_group_wid,

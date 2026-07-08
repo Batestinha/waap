@@ -75,8 +75,8 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
     return [audit('events.job.skipped', { jobName: job.jobName, reason: 'missing eventId' })];
   }
   const record = getEvent(db, eventId);
-  if (!record || record.status !== 'scheduled') {
-    return [audit('events.job.skipped', { jobName: job.jobName, eventId, reason: 'event missing or not scheduled' })];
+  if (!record || record.eventStatus !== 'scheduled' || record.groupLifecycleStatus !== 'poll_open') {
+    return [audit('events.job.skipped', { jobName: job.jobName, eventId, reason: 'event missing or poll not open' })];
   }
 
   try {
@@ -207,11 +207,11 @@ async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent):
     return [audit('events.job.skipped', { jobName: job.jobName, reason: 'missing eventId' })];
   }
   const record = getEvent(db, eventId);
-  if (!record || record.status === 'cleaned') {
+  if (!record || record.groupLifecycleStatus === 'cleaned') {
     return [audit('events.job.skipped', { jobName: job.jobName, eventId, reason: 'event missing or already cleaned' })];
   }
-  if (record.status !== 'closed' && record.status !== 'cleanup_failed') {
-    return [audit('events.job.skipped', { jobName: job.jobName, eventId, reason: `event status is ${record.status}` })];
+  if (record.eventStatus !== 'scheduled' || (record.groupLifecycleStatus !== 'poll_closed' && record.groupLifecycleStatus !== 'cleanup_failed')) {
+    return [audit('events.job.skipped', { jobName: job.jobName, eventId, reason: `event lifecycle is ${record.eventStatus}/${record.groupLifecycleStatus}` })];
   }
 
   const config = parseEventsConfig(await context.configFor(record.scopeId));

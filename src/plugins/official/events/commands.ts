@@ -7,6 +7,7 @@ import { requireOfficialCommandRuntime, requireScopeId } from '../shared';
 import { cancelEventLifecycle } from './cancellation';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig, type EventProfile, type EventsConfig } from './config';
 import { formatEventDateTime } from './datetime';
+import { writeScopeCalendar } from './ics';
 import {
   calendarDescription,
   calendarLocation,
@@ -28,6 +29,7 @@ import {
   getEventBySubgroupChatId,
   insertEvent,
   listCancellableEvents,
+  listCalendarEvents,
   newEventId,
   type StoredEventPollOption,
   type StoredEventRecord,
@@ -330,7 +332,7 @@ function registerEventCancelFlowCompletionHandler(
     if (result.status === 'not_cancellable') {
       await activeTransport.sendText(draft.chatId, t('official.events.cancel.notCancellable', {
         title: eventDisplayTitle(event),
-        status: event.status
+        status: eventLifecycleLabel(event)
       }));
       return true;
     }
@@ -518,7 +520,7 @@ function eventCancelConfirmationSummary(input: {
   return input.t('official.events.cancel.summary', {
     title: eventDisplayTitle(event),
     startsAt: eventStartsAtLabel(event),
-    status: event.status,
+    status: eventLifecycleLabel(event),
     eventId: event.id
   });
 }
@@ -527,9 +529,13 @@ function eventChoiceLabel(event: StoredEventRecord, t: CommandContext['t']): str
   return t('official.events.cancel.choiceLabel', {
     title: eventDisplayTitle(event),
     startsAt: eventStartsAtLabel(event),
-    status: event.status,
+    status: eventLifecycleLabel(event),
     eventId: event.id
   });
+}
+
+function eventLifecycleLabel(event: StoredEventRecord): string {
+  return `${event.eventStatus}/${event.groupLifecycleStatus}`;
 }
 
 function eventStartsAtLabel(event: StoredEventRecord): string {
@@ -674,7 +680,9 @@ function registerEventFlowCompletionHandlers(
           ...(draft.groupWid ? { groupWid: draft.groupWid } : {}),
           profileId: profile.id,
           profileLabel: profile.label,
-          status: 'scheduled',
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
           actorWid: draft.actorWid,
           actorLabel: draft.actorLabel,
           announcementGroupWid: draft.announcementGroupWid,
@@ -694,6 +702,44 @@ function registerEventFlowCompletionHandlers(
           createdAt: now.toISOString(),
           updatedAt: now.toISOString()
         });
+        try {
+          await writeScopeCalendar({
+            appConfig: runtime.config,
+            config: {
+              enabled: true,
+              timezone: draft.timezone,
+              announcementGroupWid: draft.announcementGroupWid,
+              calendar: draft.calendar,
+              cleanup: {
+                retryDelaysMinutes: [],
+                lastFailureMessage: '',
+                lastFailureAt: ''
+              },
+              eventProfiles: draft.profiles
+            },
+            scopeId: draft.scopeId,
+            events: listCalendarEvents(db, draft.scopeId)
+          });
+          await appendEventJsonLog(context, {
+            action: 'calendar.exported',
+            scopeId: draft.scopeId,
+            eventId,
+            actorWid: draft.actorWid,
+            profileId: profile.id,
+            pollWaMsgId: sent.messageId,
+            metadata: { calendarEnabled: draft.calendar.enabled }
+          });
+        } catch (error) {
+          await appendEventJsonLog(context, {
+            action: 'calendar.export_failed',
+            scopeId: draft.scopeId,
+            eventId,
+            actorWid: draft.actorWid,
+            profileId: profile.id,
+            pollWaMsgId: sent.messageId,
+            metadata: { reason: error instanceof Error ? error.message : String(error) }
+          });
+        }
         await appendEventJsonLog(context, {
           action: 'event.created',
           scopeId: draft.scopeId,

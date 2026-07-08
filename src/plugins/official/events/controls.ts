@@ -36,7 +36,7 @@ export const eventsControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Enable guided event creation in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
   control('timezone', 'Timezone', 'IANA timezone used when users enter event date and time without an offset.', 20, { type: 'string' }, { widget: 'text' }),
   control('announcementGroupWid', 'Announcement group override', 'Optional WhatsApp group id that receives event polls instead of the default community announcement group.', 30, { type: 'string' }, { widget: 'entity-picker', label: 'Group' }),
-  control('calendar.enabled', 'Calendar export', 'Write a scoped .ics export for closed events.', 40, { type: 'boolean' }, {
+  control('calendar.enabled', 'Calendar export', 'Write a scoped .ics export for event subscribers.', 40, { type: 'boolean' }, {
     widget: 'toggle',
     builderId: 'official.events.calendar-subscription.v1',
     builderEndpoints: {

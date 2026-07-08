@@ -121,7 +121,7 @@
         "id": "plugin.official.events.calendar.enabled",
         "path": "calendar.enabled",
         "label": "Calendar export",
-        "description": "Write a scoped .ics export for closed events.",
+        "description": "Write a scoped .ics export for event subscribers.",
         "section": "Events",
         "order": 40,
         "schema": { "type": "boolean" },
