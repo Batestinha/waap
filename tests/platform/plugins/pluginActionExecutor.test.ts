@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { AssistantCancelledError } from '../../../src/platform/nlAssistant/cancellation';
 import { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
 import { MockTransportAdapter, type GroupCapabilities } from '../../../src/platform/transport/transportTypes';
@@ -564,6 +565,36 @@ describe('PluginActionExecutor', () => {
       metadataJson: { reason: 'transport failed' }
     }));
     expect(transport.sentMessages).toMatchObject([{ kind: 'text' }]);
+  });
+
+  it('stops action batches cooperatively when the cancellation signal aborts', async () => {
+    const controller = new AbortController();
+    class AbortAfterFirstSendTransport extends MockTransportAdapter {
+      override async sendText(...args: Parameters<MockTransportAdapter['sendText']>): ReturnType<MockTransportAdapter['sendText']> {
+        const result = await super.sendText(...args);
+        controller.abort(new AssistantCancelledError());
+        return result;
+      }
+    }
+    const transport = new AbortAfterFirstSendTransport();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await expect(executor.executeMany({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      signal: controller.signal,
+      actions: [
+        { type: 'message.sendText', chatId: 'group@g.us', text: 'first' },
+        { type: 'message.sendText', chatId: 'group@g.us', text: 'second' }
+      ]
+    })).rejects.toBeInstanceOf(AssistantCancelledError);
+
+    expect(transport.sentMessages).toMatchObject([
+      { kind: 'text', payload: { text: 'first' } }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+    expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.failed' }));
   });
 
   it('validates declared plugin job names', async () => {

@@ -18,16 +18,17 @@ import {
   GoogleGeminiAssistantModel,
   OllamaAssistantModel,
   OpenAiAssistantModel,
-	  OpenRouterAssistantModel,
-	  AssistantThreadStore,
-	  buildAssistantContext,
-	  commandInventoryForAssistant,
-	  createAssistantModelWithApiKey,
-	  parseAssistantConfig,
-	  resolveAssistantQuoteThread,
-	  type AssistantTool,
-	  type AssistantModel
-	} from '../../../../src/platform/nlAssistant';
+  OpenRouterAssistantModel,
+  AssistantRunRegistry,
+  AssistantThreadStore,
+  buildAssistantContext,
+  commandInventoryForAssistant,
+  createAssistantModelWithApiKey,
+  parseAssistantConfig,
+  resolveAssistantQuoteThread,
+  type AssistantTool,
+  type AssistantModel
+} from '../../../../src/platform/nlAssistant';
 import {
   assistantQuotaDimensions,
   type AssistantQuotaObservation,
@@ -40,6 +41,7 @@ import { moderationManifest } from '../../../../src/plugins/official/moderation-
 import { insightsManifest } from '../../../../src/plugins/official/insights/manifest';
 import { doasManifest } from '../../../../src/plugins/official/doas/manifest';
 import { summarizeOfficialPluginConfig } from '../../../../src/plugins/official/nl-assistant/contextSummaries';
+import { cancelPendingAssistantToolApprovals } from '../../../../src/plugins/official/nl-assistant/execution';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { MockTransportAdapter } from '../../../../src/platform/transport/transportTypes';
@@ -642,6 +644,114 @@ describe('official.nl-assistant', () => {
     expect(executeCommand).not.toHaveBeenCalled();
   });
 
+  it('clears pending assistant tool approvals when a request is cancelled', async () => {
+    const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
+    const cancelPromptBySubject = vi.fn().mockResolvedValue(1);
+    const executeCommand = vi.fn().mockResolvedValue({
+      commandBody: '/assistant status',
+      handled: true,
+      metadata: { plane: 'group_operation', invocation: 'group_only', conversation: 'same_chat', mutation: 'none' }
+    });
+    const harness = assistantHarness({
+      config: { enabled: true, allowCommandExecution: true },
+      flowEngine: { promptChoice, cancelPromptBySubject },
+      executeCommand,
+      model: fakeModel({
+        kind: 'tool_calls',
+        calls: [{
+          id: 'call-1',
+          name: 'command.execute',
+          input: { body: '/assistant status' }
+        }]
+      })
+    });
+
+    const result = await harness.run('/assistant ask check status');
+    const pendingId = promptChoice.mock.calls[0]?.[0]?.subjectId;
+
+    expect(result.text).toContain('Approval is required');
+    expect(pendingId).toEqual(expect.any(String));
+    await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.toMatchObject({
+      id: pendingId,
+      chatId: 'group@g.us',
+      actorWid: 'admin@c.us'
+    });
+    await expect(harness.ephemeralStore.get('assistant-tool-execution-index:group@g.us:admin@c.us')).resolves.toEqual([pendingId]);
+
+    const cancelled = await cancelPendingAssistantToolApprovals({
+      ephemeralStore: harness.ephemeralStore,
+      flowEngine: { cancelPromptBySubject } as never,
+      chatId: 'group@g.us',
+      actorWids: ['admin@c.us']
+    });
+
+    expect(cancelled).toBeGreaterThan(0);
+    expect(cancelPromptBySubject).toHaveBeenCalledWith({
+      purpose: 'official.nl-assistant.tool.confirm',
+      subjectId: pendingId
+    });
+    await expect(harness.ephemeralStore.get(`assistant-tool-execution:${pendingId}`)).resolves.toBeUndefined();
+    await expect(harness.ephemeralStore.get('assistant-tool-execution-index:group@g.us:admin@c.us')).resolves.toBeUndefined();
+    expect(executeCommand).not.toHaveBeenCalled();
+  });
+
+  it('cancels active assistant model calls through the run registry', async () => {
+    let started!: () => void;
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const runRegistry = new AssistantRunRegistry();
+    let modelSignal: AbortSignal | undefined;
+    const model: AssistantModel = {
+      decide: vi.fn(async (input) => {
+        modelSignal = input.signal;
+        started();
+        if (!input.signal) {
+          throw new Error('Expected assistant cancellation signal.');
+        }
+        return await new Promise<never>((_resolve, reject) => {
+          if (input.signal.aborted) {
+            reject(input.signal.reason);
+            return;
+          }
+          input.signal.addEventListener('abort', () => reject(input.signal?.reason), { once: true });
+        });
+      })
+    };
+    const harness = assistantHarness({
+      config: { enabled: true },
+      model,
+      assistantRunRegistry: runRegistry
+    });
+
+    const runPromise = harness.run('/assistant ask wait for cancellation');
+    await startedPromise;
+    expect(runRegistry.activeFor({
+      runtimeBindingId: 'test-runtime',
+      chatId: 'group@g.us',
+      actorWids: ['admin@c.us']
+    })).toHaveLength(1);
+
+    const cancelledRuns = runRegistry.cancel({
+      runtimeBindingId: 'test-runtime',
+      chatId: 'group@g.us',
+      actorWids: ['admin@c.us'],
+      reason: 'Assistant request cancelled.'
+    });
+
+    expect(cancelledRuns).toHaveLength(1);
+    await expect(runPromise).resolves.toMatchObject({
+      handled: true,
+      text: 'Assistant request cancelled.'
+    });
+    expect(modelSignal?.aborted).toBe(true);
+    expect(runRegistry.activeFor({
+      runtimeBindingId: 'test-runtime',
+      chatId: 'group@g.us',
+      actorWids: ['admin@c.us']
+    })).toHaveLength(0);
+  });
+
   it('executes plugin actions returned by approved plugin assistant tools', async () => {
     let promptHandler: ((lock: never, transport: never) => Promise<boolean | void> | boolean | void) | undefined;
     const promptChoice = vi.fn().mockResolvedValue({ flowPromptId: 'prompt-1', messageIds: ['poll-1'] });
@@ -965,6 +1075,7 @@ describe('official.nl-assistant', () => {
 
   it('sends structured context to the OpenAI Responses API and parses structured output', async () => {
     let request: { url: string; init: RequestInit } | undefined;
+    const controller = new AbortController();
     const model = new OpenAiAssistantModel({
       apiKey: 'test-key',
       model: DEFAULT_OPENAI_ASSISTANT_MODEL,
@@ -999,7 +1110,8 @@ describe('official.nl-assistant', () => {
         responseLocale
       },
       tools: [],
-      history: []
+      history: [],
+      signal: controller.signal
     });
 
     expect(decision).toEqual({
@@ -1015,6 +1127,7 @@ describe('official.nl-assistant', () => {
       Authorization: 'Bearer test-key',
       'Content-Type': 'application/json'
     });
+    expect(request?.init.signal).toBe(controller.signal);
     const body = JSON.parse(String(request?.init.body)) as Record<string, unknown>;
     expect(body).toMatchObject({
       model: DEFAULT_OPENAI_ASSISTANT_MODEL,
@@ -1148,6 +1261,7 @@ function assistantHarness(input: {
   assistantTools?: AssistantTool[] | undefined;
   executeAssistantToolPluginActions?: ReturnType<typeof vi.fn> | undefined;
   assistantPlatformContext?: (() => Promise<{ summaries: string[] }>) | undefined;
+  assistantRunRegistry?: AssistantRunRegistry | undefined;
 } = {}) {
   const guard = {
     authorize: vi.fn().mockResolvedValue({
@@ -1180,7 +1294,7 @@ function assistantHarness(input: {
   registerAssistantCommands({
     router,
     permissions: {} as never,
-    config: {} as never,
+    config: { RUNTIME_BINDING_ID: 'test-runtime' } as never,
     flowEngine: (input.flowEngine ?? {}) as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n,
@@ -1228,11 +1342,13 @@ function assistantHarness(input: {
       : {}),
     commandInventory: () => router.listCommands(),
     assistantPlatformContext: input.assistantPlatformContext ?? (async () => ({ summaries: [] })),
+    ...(input.assistantRunRegistry ? { assistantRunRegistry: input.assistantRunRegistry } : {}),
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)
   }, { model: input.model, quotaStore: input.quotaStore });
 
   return {
     router,
+    ephemeralStore,
     get config() {
       return config;
     },
@@ -1240,6 +1356,7 @@ function assistantHarness(input: {
       actorWid?: string | undefined;
       mentionedWids?: string[] | undefined;
       context?: 'group' | 'private' | undefined;
+      signal?: AbortSignal | undefined;
     } = {}) {
       const actorWid = options.actorWid ?? 'admin@c.us';
       const message = normalizedMessage({
@@ -1258,7 +1375,8 @@ function assistantHarness(input: {
         message,
         command,
         transport: new MockTransportAdapter('bot@mock', [], [], {}, {}, {}, capabilities()),
-        actor: { wid: actorWid, aliases: [actorWid], fromMe: false }
+        actor: { wid: actorWid, aliases: [actorWid], fromMe: false },
+        ...(options.signal ? { signal: options.signal } : {})
       });
     }
   };
