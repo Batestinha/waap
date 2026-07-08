@@ -194,7 +194,8 @@ export function registerAssistantCommands(
         ...(context.botCapabilitiesFor ? { botCapabilitiesFor: context.botCapabilitiesFor } : {}),
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
         ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
-        ...(context.assistantTools ? { assistantTools: context.assistantTools } : {})
+        ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
+        resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput)
       },
       model: options.model,
       quotaStore: options.quotaStore,
@@ -264,7 +265,8 @@ export function registerAssistantCommands(
         ...(context.botCapabilitiesFor ? { botCapabilitiesFor: context.botCapabilitiesFor } : {}),
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
         ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
-        ...(context.assistantTools ? { assistantTools: context.assistantTools } : {})
+        ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
+        resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput)
       },
       model: options.model,
       quotaStore: options.quotaStore,
@@ -326,6 +328,15 @@ async function toolContextFromPending(
     ...createCoreAssistantTools(),
     ...(context.assistantTools ?? [])
   ]);
+  const responseLocale = await context.i18n.resolveLocale({
+    message: pending.message,
+    actor: {
+      wid: pending.actorWid,
+      aliases: pending.actorAliases,
+      fromMe: false
+    },
+    scopeId: pending.scopeId
+  }).catch(() => undefined);
   const assistantContext = await buildAssistantContext({
     plane: pending.plane,
     scopeId: pending.scopeId,
@@ -339,6 +350,7 @@ async function toolContextFromPending(
     botCapabilities,
     commandInventory,
     message: pending.message,
+    ...(responseLocale ? { responseLocale } : {}),
     tools: registry.list().map((tool) => tool.descriptor),
     ...(pending.plane === 'platform_admin' && context.assistantPlatformContext
       ? { platform: await context.assistantPlatformContext() }

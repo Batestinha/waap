@@ -582,7 +582,8 @@ async function main(): Promise<void> {
         catalog: assistantCatalog,
         botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
         explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput),
-        assistantPlatformContext
+        assistantPlatformContext,
+        resolveLocale: (localeInput) => i18n.resolveLocale(localeInput)
       }
     });
     await pluginActionExecutor.executeMany({

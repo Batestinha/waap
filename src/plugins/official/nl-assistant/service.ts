@@ -27,6 +27,7 @@ import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runti
 import type { PluginMediaStore } from '../../../platform/pluginRuntime/runtime/pluginMediaStore';
 import type { PluginRuntimeCatalog, PluginPermissionExplanation } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import type { GroupCapabilities, NormalizedMessage } from '../../../platform/transport/transportTypes';
+import type { LocaleResolutionContext, ResolvedLocale } from '../../../platform/i18n/types';
 import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginActions } from './auditAdapter';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { executeAssistantToolCall } from './execution';
@@ -51,6 +52,7 @@ export interface AssistantConversationRuntime {
   }) => Promise<PluginPermissionExplanation>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
   assistantTools?: AssistantTool[] | undefined;
+  resolveLocale?: ((input: LocaleResolutionContext) => Promise<ResolvedLocale>) | undefined;
 }
 
 export interface AssistantConversationInput {
@@ -104,6 +106,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
   const botCapabilities = input.plane === 'managed_group' && groupWid && input.runtime.botCapabilitiesFor
     ? await input.runtime.botCapabilitiesFor(groupWid).catch(() => undefined)
     : undefined;
+  const responseLocale = await resolveAssistantResponseLocale(input);
   const commandInventory = await commandInventoryForAssistant({
     commands: input.runtime.commandInventory?.() ?? [],
     plane: input.plane,
@@ -138,6 +141,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     ...(input.botWid ? { botWid: input.botWid } : {}),
     ...(input.botWids ? { botWids: input.botWids } : {}),
     ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
+    ...(responseLocale ? { responseLocale } : {}),
     tools,
     ...(input.plane === 'platform_admin' && input.runtime.assistantPlatformContext
       ? { platform: await input.runtime.assistantPlatformContext() }
@@ -228,4 +232,17 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
       ...toolPluginActions
     ]
   };
+}
+
+async function resolveAssistantResponseLocale(
+  input: AssistantConversationInput
+): Promise<ResolvedLocale | undefined> {
+  if (!input.runtime.resolveLocale) {
+    return undefined;
+  }
+  return input.runtime.resolveLocale({
+    message: input.message,
+    actor: input.actor,
+    scopeId: input.scopeId
+  }).catch(() => undefined);
 }

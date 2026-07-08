@@ -3,6 +3,7 @@ import type { CommandAssistantMetadata, CommandHelpMetadata } from '../../adminB
 import type { PluginAssistantMetadata, PluginManifest } from '../pluginRuntime/manifest';
 import type { ControlDescriptor } from '../operatorConsole/controlCatalog/types';
 import type { NormalizedMessage } from '../transport/transportTypes';
+import type { ResolvedLocale } from '../i18n/types';
 import type {
   PluginGroupCapabilities,
   PluginPermissionExplanation,
@@ -33,11 +34,18 @@ export interface AssistantContext {
     model: AssistantConfig['model'];
   };
   message?: AssistantMessageSummary | undefined;
+  responseLocale?: AssistantResponseLocale | undefined;
   botCapabilities?: PluginGroupCapabilities | undefined;
   platform?: AssistantPlatformContext | undefined;
   tools: AssistantToolDescriptor[];
   plugins: AssistantPluginSummary[];
   commands: AssistantCommandSummary[];
+}
+
+export interface AssistantResponseLocale {
+  locale: string;
+  source: ResolvedLocale['source'];
+  subjectId?: string | undefined;
 }
 
 export interface AssistantPlatformContext {
@@ -117,6 +125,7 @@ export async function buildAssistantContext(input: {
   botWid?: string | undefined;
   botWids?: string[] | undefined;
   isQuoteReplyToBot?: boolean | undefined;
+  responseLocale?: Pick<ResolvedLocale, 'locale' | 'source' | 'subjectId'> | undefined;
   tools?: AssistantToolDescriptor[] | undefined;
   summarizePluginConfig?: AssistantPluginConfigSummarizer | undefined;
 }): Promise<AssistantContext> {
@@ -143,6 +152,7 @@ export async function buildAssistantContext(input: {
       model: input.assistantConfig.model
     },
     ...(input.message ? { message: summarizeMessage(input.message, input.botWid, input.botWids, input.isQuoteReplyToBot) } : {}),
+    ...(input.responseLocale ? { responseLocale: summarizeResponseLocale(input.responseLocale) } : {}),
     ...(input.botCapabilities ? { botCapabilities: input.botCapabilities } : {}),
     ...(input.platform ? { platform: input.platform } : {}),
     tools: input.tools ?? [],
@@ -150,6 +160,16 @@ export async function buildAssistantContext(input: {
       summarizePlugin(manifest, input.scopeId, input.catalog, input.summarizePluginConfig)
     )),
     commands: input.commandInventory ?? commandInventoryFromManifests(manifests)
+  };
+}
+
+function summarizeResponseLocale(
+  responseLocale: Pick<ResolvedLocale, 'locale' | 'source' | 'subjectId'>
+): AssistantResponseLocale {
+  return {
+    locale: responseLocale.locale,
+    source: responseLocale.source,
+    ...(responseLocale.subjectId ? { subjectId: responseLocale.subjectId } : {})
   };
 }
 

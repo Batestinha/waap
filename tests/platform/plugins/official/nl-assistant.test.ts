@@ -120,7 +120,14 @@ describe('official.nl-assistant', () => {
 
   it('handles mention aliases for bot LID and phone WIDs', async () => {
     const model = fakeModel({ kind: 'final', text: 'assistant answer' });
-    const enabled = createAssistantHooks(assistantRuntime({ enabled: true }), { model });
+    const runtime = assistantRuntime({ enabled: true });
+    const resolveLocale = vi.spyOn(runtime.i18n, 'resolveLocale').mockResolvedValue({
+      locale: 'pt-PT',
+      source: 'SCOPE',
+      subjectId: 'scope-1',
+      languagePackScopes: []
+    });
+    const enabled = createAssistantHooks(runtime, { model });
 
     const actions = await enabled.onMessage?.(messageEvent({
       body: '@Magnélson como funciona o plugin de piwigo?',
@@ -137,7 +144,18 @@ describe('official.nl-assistant', () => {
       context: expect.objectContaining({
         message: expect.objectContaining({
           mentionedBot: true
-        })
+        }),
+        responseLocale: {
+          locale: 'pt-PT',
+          source: 'SCOPE',
+          subjectId: 'scope-1'
+        }
+      })
+    }));
+    expect(resolveLocale).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-1',
+      actor: expect.objectContaining({
+        wid: 'admin@c.us'
       })
     }));
   });
@@ -823,6 +841,29 @@ describe('official.nl-assistant', () => {
     ]);
   });
 
+  it('summarizes resolved response locale for language-biased answers', async () => {
+    const context = await buildAssistantContext({
+      plane: 'managed_group',
+      scopeId: 'scope-1',
+      groupId: 'group-1',
+      groupWid: 'group@g.us',
+      actorWid: 'admin@c.us',
+      assistantConfig: parseAssistantConfig({ enabled: true }),
+      permission: { allowed: true, reasons: [] },
+      responseLocale: {
+        locale: 'pt-PT',
+        source: 'SCOPE',
+        subjectId: 'scope-1'
+      }
+    });
+
+    expect(context.responseLocale).toEqual({
+      locale: 'pt-PT',
+      source: 'SCOPE',
+      subjectId: 'scope-1'
+    });
+  });
+
   it('builds an OpenAI assistant model from provider-specific key material', () => {
     const model = createAssistantModelWithApiKey(parseAssistantConfig({
       model: {
@@ -858,9 +899,17 @@ describe('official.nl-assistant', () => {
       }) as typeof fetch
     });
 
+    const responseLocale = {
+      locale: 'pt-PT',
+      source: 'SCOPE' as const,
+      subjectId: 'scope-1'
+    };
     const decision = await model.decide({
       question: 'how should we handle spam?',
-      context: assistantContextForModel(),
+      context: {
+        ...assistantContextForModel(),
+        responseLocale
+      },
       tools: [],
       history: []
     });
@@ -882,6 +931,15 @@ describe('official.nl-assistant', () => {
     expect(body).toMatchObject({
       model: DEFAULT_OPENAI_ASSISTANT_MODEL,
       reasoning: { effort: 'high' }
+    });
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input[0]).toMatchObject({
+      role: 'developer',
+      content: expect.stringContaining('prefer context.responseLocale.locale')
+    });
+    const userPayload = JSON.parse(String(input[1]?.content)) as Record<string, unknown>;
+    expect(userPayload.context).toMatchObject({
+      responseLocale
     });
     expect(body.text).toMatchObject({
       format: {
