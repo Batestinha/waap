@@ -71,6 +71,7 @@ import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
 import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
 import {
   AssistantThreadStore,
+  AssistantRunRegistry,
   parseAssistantConfig,
   rememberOutboundAssistantThreadMessage,
   resolveAssistantQuoteThread,
@@ -78,6 +79,7 @@ import {
 } from '../../platform/nlAssistant';
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
 import { askAssistant } from '../../plugins/official/nl-assistant/service';
+import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-assistant/execution';
 import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
@@ -165,6 +167,7 @@ async function main(): Promise<void> {
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const assistantThreadStore = new AssistantThreadStore(assistantEphemeralStore);
+  const assistantRunRegistry = new AssistantRunRegistry();
   const resolveAssistantQuoteThreadForRuntime = (input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -274,7 +277,8 @@ async function main(): Promise<void> {
       ...(input.scopeId ? { scopeId: input.scopeId } : {}),
       pluginActionExecutor,
       pluginManifests: loadedPluginManifests,
-      dispatchResponse: input.dispatchResponse
+      dispatchResponse: input.dispatchResponse,
+      ...(input.signal ? { signal: input.signal } : {})
     });
     const responseText = commandResponseText(result.response);
     return {
@@ -304,6 +308,7 @@ async function main(): Promise<void> {
     commandInventory: () => router.listCommands(),
     assistantPlatformContext,
     assistantTools,
+    assistantRunRegistry,
     resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
     rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
     ephemeralStoreFactory: pluginEphemeralStores.create,
@@ -622,6 +627,7 @@ async function main(): Promise<void> {
         botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
         explainPermission: (permissionInput) => pluginPolicy.explain(permissionInput),
         assistantPlatformContext,
+        runRegistry: assistantRunRegistry,
         resolveQuoteThread: resolveAssistantQuoteThreadForRuntime,
         rememberQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
         resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
@@ -817,6 +823,48 @@ async function main(): Promise<void> {
     return true;
   };
 
+  const handleAssistantCancelCommand = async (
+    message: NormalizedMessage,
+    actor: MessageActor
+  ): Promise<boolean> => {
+    const normalized = message.body.trim().toLowerCase();
+    if (normalized !== '/cancel' && normalized !== '/stop') {
+      return false;
+    }
+    if (await flowEngine.hasActiveFlow(message)) {
+      return false;
+    }
+
+    const actorWids = [...new Set([actor.wid, ...actor.aliases].filter(Boolean))];
+    const cancelledRuns = assistantRunRegistry.cancel({
+      runtimeBindingId: config.RUNTIME_BINDING_ID,
+      chatId: message.chatId,
+      actorWids,
+      reason: 'Assistant request cancelled.'
+    });
+    const cancelledApprovals = await cancelPendingAssistantToolApprovals({
+      ephemeralStore: assistantEphemeralStore,
+      flowEngine,
+      chatId: message.chatId,
+      actorWids
+    });
+    if (cancelledRuns.length === 0 && cancelledApprovals === 0) {
+      return false;
+    }
+
+    const scopeId = cancelledRuns[0]?.scopeId;
+    const locale = await i18n.resolveLocale({
+      message,
+      actor,
+      ...(scopeId ? { scopeId } : {})
+    });
+    const t = i18n.translator(locale.locale, locale.languagePackScopes);
+    await transport.sendText(message.chatId, t('official.nl-assistant.cancelled'), {
+      quotedMessageId: message.id
+    });
+    return true;
+  };
+
   flowEngine.registerPromptHandler(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
     ownerManager.handleFlowPromptLock(lock, activeTransport)
   );
@@ -885,6 +933,7 @@ async function main(): Promise<void> {
         groupWid?: string | undefined;
         managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
         actions: PluginAction[];
+        signal?: AbortSignal | undefined;
       }) => {
         const ownerPluginId = input.tool.descriptor.pluginId ?? assistantManifest.pluginId;
         const manifest = loadedPluginManifests.find((candidate) => candidate.pluginId === ownerPluginId);
@@ -898,12 +947,14 @@ async function main(): Promise<void> {
           ...(input.groupId ? { groupId: input.groupId } : {}),
           ...(input.groupWid ? { groupWid: input.groupWid } : {}),
           ...(input.managementMode ? { managementMode: input.managementMode } : {}),
-          actions: input.actions
+          actions: input.actions,
+          ...(input.signal ? { signal: input.signal } : {})
         });
       },
       commandInventory: () => router.listCommands(),
       assistantPlatformContext,
       assistantTools,
+      assistantRunRegistry,
       resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
       rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
@@ -1094,6 +1145,10 @@ async function main(): Promise<void> {
           source: actorMessage.fromMe ? 'self_message' : 'message'
         });
         const knownActor = await actorWithKnownAliases(actor);
+
+        if (await handleAssistantCancelCommand(actorMessage, knownActor)) {
+          return;
+        }
 
         if (actorMessage.context === 'group') {
           await groupManager.ensureCommunityInheritanceForGroup(actorMessage.chatId, transport);

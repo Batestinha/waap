@@ -5,12 +5,14 @@ import type { AssistantContext, AssistantPluginSummary } from './context';
 import type { AssistantToolDescriptor } from './tools';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS, BotSettingsService } from '../settings';
+import { throwIfAborted } from './cancellation';
 
 export interface AssistantModelInput {
   question: string;
   context: AssistantContext;
   tools: AssistantToolDescriptor[];
   history: AssistantTurnHistoryEntry[];
+  signal?: AbortSignal | undefined;
 }
 
 export interface AssistantModel {
@@ -178,6 +180,7 @@ export class OpenAiAssistantModel implements AssistantModel {
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
     const response = await this.fetchFn(this.endpoint, {
       method: 'POST',
+      ...(input.signal ? { signal: input.signal } : {}),
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json'
@@ -239,6 +242,7 @@ export class AnthropicAssistantModel implements AssistantModel {
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
     const response = await this.fetchFn(this.endpoint, {
       method: 'POST',
+      ...(input.signal ? { signal: input.signal } : {}),
       headers: {
         'x-api-key': this.apiKey,
         'anthropic-version': '2023-06-01',
@@ -278,6 +282,7 @@ export class GoogleGeminiAssistantModel implements AssistantModel {
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
     const response = await this.fetchFn(this.endpoint, {
       method: 'POST',
+      ...(input.signal ? { signal: input.signal } : {}),
       headers: {
         'x-goog-api-key': this.apiKey,
         'Content-Type': 'application/json'
@@ -315,6 +320,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
     const response = await this.fetchFn(this.endpoint, {
       method: 'POST',
+      ...(input.signal ? { signal: input.signal } : {}),
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json'
@@ -362,6 +368,7 @@ export class OllamaAssistantModel implements AssistantModel {
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
     const response = await this.fetchFn(this.endpoint, {
       method: 'POST',
+      ...(input.signal ? { signal: input.signal } : {}),
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json'
@@ -387,6 +394,7 @@ export class OllamaAssistantModel implements AssistantModel {
 
 export class DeterministicAssistantModel implements AssistantModel {
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
+    throwIfAborted(input.signal);
     const latestResults = input.history.at(-1)?.results ?? [];
     if (latestResults.length > 0) {
       return summarizeToolResults(latestResults);

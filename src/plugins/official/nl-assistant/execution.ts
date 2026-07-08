@@ -12,6 +12,7 @@ import type {
   AssistantToolRegistry,
   AssistantToolResult
 } from '../../../platform/nlAssistant';
+import { isAssistantCancellation, throwIfAborted } from '../../../platform/nlAssistant';
 import type { PluginCommandExecutionResult } from '../../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import type { PluginEphemeralStore } from '../../../platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
@@ -40,6 +41,7 @@ export interface AssistantToolExecutionInput {
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   toolContext: AssistantToolContext;
   runtime: AssistantToolExecutionRuntime;
+  signal?: AbortSignal | undefined;
 }
 
 export interface AssistantToolApprovalRuntime {
@@ -52,6 +54,7 @@ export interface AssistantToolApprovalRuntime {
     pending: PendingAssistantToolExecution;
     toolContext: AssistantToolContext;
     actions: PluginAction[];
+    signal?: AbortSignal | undefined;
   }): Promise<void>;
 }
 
@@ -75,6 +78,7 @@ export async function executeAssistantToolCall(input: AssistantToolExecutionInpu
   result: AssistantToolResult;
   pluginActions: PluginAction[];
 }> {
+  throwIfAborted(input.signal);
   const tool = input.runtime.toolRegistry.get(input.call.name);
   if (!tool) {
     return {
@@ -89,6 +93,7 @@ export async function executeAssistantToolCall(input: AssistantToolExecutionInpu
   }
 
   const parsed = tool.inputSchema.safeParse(input.call.input);
+  throwIfAborted(input.signal);
   if (!parsed.success) {
     return {
       result: {
@@ -102,6 +107,7 @@ export async function executeAssistantToolCall(input: AssistantToolExecutionInpu
   }
 
   const permission = await permissionForTool(input.toolContext, tool);
+  throwIfAborted(input.signal);
   if (!permission.allowed) {
     return {
       result: {
@@ -131,6 +137,7 @@ export async function executeAssistantToolCall(input: AssistantToolExecutionInpu
   if (await requiresApproval(input, tool, parsed.data)) {
     const pending = pendingToolExecution(input);
     await input.runtime.ephemeralStore.set(pendingKey(pending.id), pending, PENDING_TOOL_TTL_SECONDS);
+    await indexPendingToolExecution(input.runtime.ephemeralStore, pending);
     if (!input.runtime.flowEngine || typeof input.runtime.flowEngine.promptChoice !== 'function') {
       return {
         result: {
@@ -142,22 +149,31 @@ export async function executeAssistantToolCall(input: AssistantToolExecutionInpu
         pluginActions: []
       };
     }
-    await input.runtime.flowEngine.promptChoice({
-      purpose: ASSISTANT_TOOL_APPROVAL_PURPOSE,
-      subjectType: 'AssistantToolExecution',
-      subjectId: pending.id,
-      question: confirmationQuestion(input.toolContext, [input.call]),
-      options: [
-        { id: 'confirm', label: translate(input.toolContext, 'official.nl-assistant.approval.confirm', {}, 'Confirm') },
-        { id: 'cancel', label: translate(input.toolContext, 'official.nl-assistant.approval.cancel', {}, 'Cancel') }
-      ],
-      recipientWids: [input.message.chatId],
-      eligibleVoterWids: pending.actorAliases,
-      selectionRule: PollSelectionRule.SINGLE,
-      minSelections: 1,
-      maxSelections: 1,
-      expiresAt: new Date(Date.now() + PENDING_TOOL_TTL_SECONDS * 1000)
-    });
+    try {
+      throwIfAborted(input.signal);
+      await input.runtime.flowEngine.promptChoice({
+        purpose: ASSISTANT_TOOL_APPROVAL_PURPOSE,
+        subjectType: 'AssistantToolExecution',
+        subjectId: pending.id,
+        question: confirmationQuestion(input.toolContext, [input.call]),
+        options: [
+          { id: 'confirm', label: translate(input.toolContext, 'official.nl-assistant.approval.confirm', {}, 'Confirm') },
+          { id: 'cancel', label: translate(input.toolContext, 'official.nl-assistant.approval.cancel', {}, 'Cancel') }
+        ],
+        recipientWids: [input.message.chatId],
+        eligibleVoterWids: pending.actorAliases,
+        selectionRule: PollSelectionRule.SINGLE,
+        minSelections: 1,
+        maxSelections: 1,
+        expiresAt: new Date(Date.now() + PENDING_TOOL_TTL_SECONDS * 1000)
+      });
+    } catch (error) {
+      if (isAssistantCancellation(error)) {
+        await input.runtime.ephemeralStore.delete(pendingKey(pending.id));
+        await clearPendingToolExecutionIndexes(input.runtime.ephemeralStore, pending);
+      }
+      throw error;
+    }
     return {
       result: {
         id: input.call.id,
@@ -183,7 +199,7 @@ export async function executeAssistantToolCall(input: AssistantToolExecutionInpu
     };
   }
 
-  return executeApprovedTool(tool, input.toolContext, input.call, parsed.data);
+  return executeApprovedTool(tool, input.toolContext, input.call, parsed.data, input.signal);
 }
 
 export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToolApprovalRuntime): void {
@@ -198,6 +214,7 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
       return false;
     }
     await runtime.ephemeralStore.delete(pendingKey(pending.id));
+    await clearPendingToolExecutionIndexes(runtime.ephemeralStore, pending);
     const toolContext = await runtime.createToolContext(pending);
     if (lock.selectedOptions.some((option) => option.id === 'cancel')) {
       await activeTransport.sendText(
@@ -243,7 +260,7 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
         });
         continue;
       }
-      const executed = await executeApprovedTool(tool, toolContext, call, parsed.data);
+      const executed = await executeApprovedTool(tool, toolContext, call, parsed.data, toolContext.signal);
       results.push(executed.result);
       if (executed.pluginActions.length > 0) {
         if (runtime.executePluginActions) {
@@ -251,7 +268,8 @@ export function registerAssistantToolApprovalPromptHandler(runtime: AssistantToo
             tool,
             pending,
             toolContext,
-            actions: executed.pluginActions
+            actions: executed.pluginActions,
+            ...(toolContext.signal ? { signal: toolContext.signal } : {})
           });
         } else {
           results.push({
@@ -283,10 +301,13 @@ async function executeApprovedTool(
   tool: AssistantTool,
   context: AssistantToolContext,
   call: AssistantToolCall,
-  parsedInput: unknown
+  parsedInput: unknown,
+  signal?: AbortSignal | undefined
 ): Promise<{ result: AssistantToolResult; pluginActions: PluginAction[] }> {
   try {
+    throwIfAborted(signal);
     const output = await tool.run(context, parsedInput);
+    throwIfAborted(signal);
     const parsedOutput = tool.outputSchema.safeParse(output.content);
     return {
       result: {
@@ -312,6 +333,9 @@ async function executeApprovedTool(
       ]
     };
   } catch (error) {
+    if (isAssistantCancellation(error)) {
+      throw error;
+    }
     return {
       result: {
         id: call.id,
@@ -331,6 +355,39 @@ async function executeApprovedTool(
       }]
     };
   }
+}
+
+export async function cancelPendingAssistantToolApprovals(input: {
+  ephemeralStore: PluginEphemeralStore;
+  flowEngine?: FlowEngine | undefined;
+  chatId: string;
+  actorWids: string[];
+}): Promise<number> {
+  const pendingIds = new Set<string>();
+  for (const actorWid of uniqueNonEmpty(input.actorWids)) {
+    const ids = await input.ephemeralStore.get<string[]>(pendingIndexKey(input.chatId, actorWid));
+    for (const id of ids ?? []) {
+      pendingIds.add(id);
+    }
+    await input.ephemeralStore.delete(pendingIndexKey(input.chatId, actorWid));
+  }
+
+  let cancelled = 0;
+  for (const pendingId of pendingIds) {
+    const pending = await input.ephemeralStore.get<PendingAssistantToolExecution>(pendingKey(pendingId));
+    if (pending) {
+      await input.ephemeralStore.delete(pendingKey(pendingId));
+      await clearPendingToolExecutionIndexes(input.ephemeralStore, pending);
+      cancelled += 1;
+    }
+    if (input.flowEngine && typeof input.flowEngine.cancelPromptBySubject === 'function') {
+      cancelled += await input.flowEngine.cancelPromptBySubject({
+        purpose: ASSISTANT_TOOL_APPROVAL_PURPOSE,
+        subjectId: pendingId
+      });
+    }
+  }
+  return cancelled;
 }
 
 async function permissionForTool(
@@ -446,4 +503,39 @@ function translate(
 
 function pendingKey(id: string): string {
   return `assistant-tool-execution:${id}`;
+}
+
+async function indexPendingToolExecution(
+  store: PluginEphemeralStore,
+  pending: PendingAssistantToolExecution
+): Promise<void> {
+  for (const actorWid of uniqueNonEmpty(pending.actorAliases)) {
+    const key = pendingIndexKey(pending.chatId, actorWid);
+    const existing = await store.get<string[]>(key) ?? [];
+    await store.set(key, [...new Set([...existing, pending.id])], PENDING_TOOL_TTL_SECONDS);
+  }
+}
+
+async function clearPendingToolExecutionIndexes(
+  store: PluginEphemeralStore,
+  pending: PendingAssistantToolExecution
+): Promise<void> {
+  for (const actorWid of uniqueNonEmpty(pending.actorAliases)) {
+    const key = pendingIndexKey(pending.chatId, actorWid);
+    const existing = await store.get<string[]>(key) ?? [];
+    const next = existing.filter((id) => id !== pending.id);
+    if (next.length > 0) {
+      await store.set(key, next, PENDING_TOOL_TTL_SECONDS);
+    } else {
+      await store.delete(key);
+    }
+  }
+}
+
+function pendingIndexKey(chatId: string, actorWid: string): string {
+  return `assistant-tool-execution-index:${chatId}:${actorWid}`;
+}
+
+function uniqueNonEmpty(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }

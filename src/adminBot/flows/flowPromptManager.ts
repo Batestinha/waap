@@ -295,6 +295,21 @@ export class FlowPromptManager {
     });
   }
 
+  async cancelBySubject(input: {
+    purpose: string;
+    subjectId: string;
+  }): Promise<number> {
+    const result = await this.db.flowPrompt.updateMany({
+      where: {
+        purpose: input.purpose,
+        subjectId: input.subjectId,
+        status: FlowPromptStatus.OPEN
+      },
+      data: { status: FlowPromptStatus.CANCELLED }
+    });
+    return result.count;
+  }
+
   async reconcile(flowPromptId: string, transport: TransportAdapter): Promise<FlowPromptObservationResult[]> {
     const messages = await this.db.flowPromptMessage.findMany({
       where: {

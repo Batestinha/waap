@@ -16,6 +16,7 @@ import { IdentityResolver } from '../../platform/identity/identityResolver';
 import { I18nService, type TranslateFn } from '../../platform/i18n';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { ResolvedCommandTargets } from './commandTargets';
+import { isAssistantCancellation, throwIfAborted } from '../../platform/nlAssistant/cancellation';
 
 export interface CommandRouteInput {
   message: NormalizedMessage;
@@ -23,6 +24,7 @@ export interface CommandRouteInput {
   transport: TransportAdapter;
   actor?: MessageActor | undefined;
   scopeId?: string | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 export interface CommandContext extends CommandRouteInput {
@@ -122,6 +124,7 @@ export class CommandRouter {
 
   async route(context: CommandRouteInput): Promise<RoutedCommandResult> {
     const actor = context.actor ?? await resolveMessageActor(context.message, context.transport);
+    throwIfAborted(context.signal);
     const resolvedLocale = await this.i18n.resolveLocale({
       message: context.message,
       actor,
@@ -153,6 +156,7 @@ export class CommandRouter {
       remainingArgs: routeCommand.args
     };
 
+    throwIfAborted(context.signal);
     const decision = await this.guard.authorize(baseActorContext, registration.metadata);
     const effectiveScopeId = context.scopeId ?? decision.scopeId;
     const scopedLocale = effectiveScopeId
@@ -183,6 +187,7 @@ export class CommandRouter {
       };
     }
 
+    throwIfAborted(context.signal);
     let result: CommandResult;
     try {
       result = await registration.handler({
@@ -195,6 +200,9 @@ export class CommandRouter {
         remainingArgs: decision.remainingArgs ?? context.command.args
       });
     } catch (error) {
+      if (isAssistantCancellation(error)) {
+        throw error;
+      }
       logger.error({
         error,
         command: `${registration.namespace}:${registration.subcommand}`,

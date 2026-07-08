@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { AssistantTool, AssistantToolContext } from '../../../platform/nlAssistant';
-import { jsonSchemaForZodObject } from '../../../platform/nlAssistant';
+import { jsonSchemaForZodObject, throwIfAborted } from '../../../platform/nlAssistant';
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import type { GroupParticipant } from '../../../platform/transport/transportTypes';
@@ -170,8 +170,11 @@ function participantsPreviewTool(
     inputSchema: participantPreviewInputSchema,
     outputSchema: previewOutputSchema,
     async run(toolContext, input) {
+      throwIfAborted(toolContext.signal);
       const groups = await resolveGroups(pluginContext, toolContext, input.fanout, input.groupWids);
+      throwIfAborted(toolContext.signal);
       const selection = await selectParticipants(pluginContext, toolContext, groups.targets, input, actionEligibilityForFilter(input.filter));
+      throwIfAborted(toolContext.signal);
       return { content: previewContent(toolContext, selection, groups.warnings) };
     }
   };
@@ -195,7 +198,9 @@ function participantExecuteTool(
     outputSchema: executeOutputSchema,
     requiresApproval: (toolContext, input) => dynamicPermissionAllowed(pluginContext, toolContext, permissionForParticipantAction(input.action)),
     async run(toolContext, input) {
+      throwIfAborted(toolContext.signal);
       const permission = await dynamicPermission(pluginContext, toolContext, permissionForParticipantAction(input.action));
+      throwIfAborted(toolContext.signal);
       if (!permission.allowed) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolPermissionDenied', {
           action: permission.action,
@@ -203,12 +208,14 @@ function participantExecuteTool(
         }, `Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`)) };
       }
       const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
+      throwIfAborted(toolContext.signal);
       if (!config.enabled) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolDisabled', {
           scopeId: toolContext.scopeId
         }, `DoAS is disabled for scope ${toolContext.scopeId}.`)) };
       }
       const protectedBotTarget = await destructiveBotTarget(pluginContext, input.action, input.targets);
+      throwIfAborted(toolContext.signal);
       if (protectedBotTarget) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolProtectedSession', {
           action: input.action,
@@ -217,6 +224,7 @@ function participantExecuteTool(
       }
       const requestedGroupWids = input.targets.map((target) => target.groupWid);
       const groups = await resolveGroups(pluginContext, toolContext, input.fanout, requestedGroupWids);
+      throwIfAborted(toolContext.signal);
       if (!participantActionNeedsCurrentMember(input.action)) {
         const actions = input.targets.flatMap((target) =>
           target.userWids.map((userWid) => participantAction(input.action, target.groupWid, userWid, input.reason))
@@ -244,6 +252,7 @@ function participantExecuteTool(
         userWids: [...new Set(input.targets.flatMap((target) => target.userWids))],
         exclude: input.exclude
       }, actionEligibilityForParticipantAction(input.action), explicitWidsByGroup);
+      throwIfAborted(toolContext.signal);
       const mismatch = exactTargetMismatch(input.targets, selection);
       if (mismatch) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolTargetChanged', {
@@ -294,7 +303,9 @@ function groupExecuteTool(
     outputSchema: executeOutputSchema,
     requiresApproval: (toolContext, input) => dynamicPermissionAllowed(pluginContext, toolContext, permissionForGroupAction(input.action)),
     async run(toolContext, input) {
+      throwIfAborted(toolContext.signal);
       const permission = await dynamicPermission(pluginContext, toolContext, permissionForGroupAction(input.action));
+      throwIfAborted(toolContext.signal);
       if (!permission.allowed) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolPermissionDenied', {
           action: permission.action,
@@ -302,6 +313,7 @@ function groupExecuteTool(
         }, `Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`)) };
       }
       const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
+      throwIfAborted(toolContext.signal);
       if (!config.enabled) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolDisabled', {
           scopeId: toolContext.scopeId
@@ -331,7 +343,9 @@ function groupExecuteTool(
         )) };
       }
       const groups = await resolveGroups(pluginContext, toolContext, input.fanout, input.groupWids);
+      throwIfAborted(toolContext.signal);
       const parentCommunityWid = await parentCommunityWidForAction(pluginContext, toolContext.scopeId, input.action);
+      throwIfAborted(toolContext.signal);
       if (input.action === 'unlink-community' && !parentCommunityWid) {
         return { content: emptyExecution(t(
           toolContext,
@@ -368,12 +382,14 @@ async function resolveGroups(
   fanout: DoasFanoutMode | 'none',
   requestedGroupWids?: string[] | undefined
 ): Promise<{ targets: ResolvedGroupTarget[]; warnings: string[] }> {
+  throwIfAborted(toolContext.signal);
   const primaryGroupWid = toolContext.groupWid ?? (toolContext.message.context === 'group' ? toolContext.message.chatId : undefined);
   if (!primaryGroupWid) {
     throw new Error('DoAS assistant tools require a managed group target.');
   }
 
   const config = parseDoasConfig(await pluginContext.configFor?.(toolContext.scopeId, toolContext.actor.wid) ?? {});
+  throwIfAborted(toolContext.signal);
   let targets: ResolvedGroupTarget[];
   if (fanout === 'none') {
     targets = [{
@@ -395,12 +411,14 @@ async function resolveGroups(
     if (!permission?.allowed) {
       throw new Error(`Community fan-out permission denied: ${permission?.reasons.join('; ') ?? 'unavailable'}`);
     }
+    throwIfAborted(toolContext.signal);
     targets = await resolveDoasFanoutTargets({
       rootGroupWid: primaryGroupWid,
       mode: fanout,
       includeParentByDefault: config.fanout.includeParentByDefault,
       botProfileId: pluginContext.config.BOT_PROFILE_ID
     });
+    throwIfAborted(toolContext.signal);
   }
 
   const requested = new Set(requestedGroupWids ?? []);
@@ -434,11 +452,14 @@ async function selectParticipants(
     throw new Error('Group participant lookup is unavailable in this runtime.');
   }
   const protectedWids = await excludedWids(pluginContext, toolContext, input.exclude);
+  throwIfAborted(toolContext.signal);
   const explicitGlobal = new Set(input.userWids ?? []);
 
   const result: ParticipantSelection[] = [];
   for (const group of groups) {
+    throwIfAborted(toolContext.signal);
     const participants = await pluginContext.getGroupParticipants(group.groupWid);
+    throwIfAborted(toolContext.signal);
     const explicitForGroup = explicitWidsByGroup?.get(group.groupWid) ?? explicitGlobal;
     const selected: GroupParticipant[] = [];
     const excluded: Array<{ participant: GroupParticipant; reason: string }> = [];

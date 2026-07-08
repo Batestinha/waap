@@ -15,6 +15,7 @@
   "official.nl-assistant.usageQuota": "Utilização: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear",
   "official.nl-assistant.invalidQuotaConfig": "Configuracao de quota do assistente invalida: {reason}",
   "official.nl-assistant.questionTooLong": "A pergunta e demasiado longa. Limite={limit} caracteres.",
+  "official.nl-assistant.cancelled": "Pedido do assistente cancelado.",
   "official.nl-assistant.approval.confirm": "Confirmar",
   "official.nl-assistant.approval.cancel": "Cancelar",
   "official.nl-assistant.approval.question": "Confirmar execucao da ferramenta do assistente?\n{calls}",

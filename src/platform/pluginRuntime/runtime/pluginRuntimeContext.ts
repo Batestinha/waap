@@ -31,7 +31,7 @@ import type {
   PluginCommandExecutionResult
 } from './pluginCommandExecution';
 import type { PluginAction } from './pluginActionTypes';
-import type { AssistantConversationContext, AssistantPlatformContext, AssistantTool } from '../../nlAssistant';
+import type { AssistantConversationContext, AssistantPlatformContext, AssistantRunRegistry, AssistantTool } from '../../nlAssistant';
 
 export type PluginGroupCapabilities = GroupCapabilities;
 
@@ -164,10 +164,12 @@ export interface PluginRuntimeContext {
     groupWid?: string | undefined;
     managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
     actions: PluginAction[];
+    signal?: AbortSignal | undefined;
   }): Promise<void>;
   commandInventory?(): ReturnType<CommandRouter['listCommands']>;
   assistantPlatformContext?(): Promise<AssistantPlatformContext>;
   assistantTools?: AssistantTool[] | undefined;
+  assistantRunRegistry?: AssistantRunRegistry | undefined;
   resolveAssistantQuoteThread?(input: {
     scopeId: string;
     message: NormalizedMessage;

@@ -40,6 +40,7 @@ export async function routeReplyOrCommand(input: {
   outbox?: OutboxService | undefined;
   queue?: BotJobQueue | undefined;
   scopeId?: string | undefined;
+  signal?: AbortSignal | undefined;
   pluginActionExecutor?: PluginActionExecutor | undefined;
   pluginManifests?: PluginManifest[] | undefined;
   textFallback?: ((input: {
@@ -113,6 +114,7 @@ export async function routeReplyOrCommand(input: {
     outbox: input.outbox,
     queue: input.queue,
     ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+    ...(input.signal ? { signal: input.signal } : {}),
     ...(input.pluginActionExecutor ? { pluginActionExecutor: input.pluginActionExecutor } : {}),
     ...(input.pluginManifests ? { pluginManifests: input.pluginManifests } : {})
   });
@@ -127,6 +129,7 @@ export async function executeParsedCommand(input: {
   outbox?: OutboxService | undefined;
   queue?: BotJobQueue | undefined;
   scopeId?: string | undefined;
+  signal?: AbortSignal | undefined;
   pluginActionExecutor?: PluginActionExecutor | undefined;
   pluginManifests?: PluginManifest[] | undefined;
   dispatchResponse?: boolean | undefined;
@@ -136,7 +139,8 @@ export async function executeParsedCommand(input: {
     command: input.command,
     transport: input.transport,
     ...(input.actor ? { actor: input.actor } : {}),
-    ...(input.scopeId ? { scopeId: input.scopeId } : {})
+    ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+    ...(input.signal ? { signal: input.signal } : {})
   });
 
   if (result.pluginActions?.length) {
@@ -150,7 +154,8 @@ export async function executeParsedCommand(input: {
         ...(result.groupId ? { groupId: result.groupId } : {}),
         ...(result.groupWid ? { groupWid: result.groupWid } : {}),
         ...(result.managementMode ? { managementMode: result.managementMode } : {}),
-        actions: result.pluginActions
+        actions: result.pluginActions,
+        ...(input.signal ? { signal: input.signal } : {})
       });
     }
   }

@@ -17,7 +17,7 @@ import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from './runtime/pluginMediaStore';
 import type { PluginDatabaseRegistry } from './runtime/pluginDatabase';
-import type { AssistantConversationContext, AssistantPlatformContext, AssistantTool } from '../nlAssistant';
+import type { AssistantConversationContext, AssistantPlatformContext, AssistantRunRegistry, AssistantTool } from '../nlAssistant';
 import type {
   PluginIdentityConfigMutationResult,
   PluginPermissionExplanation,
@@ -131,10 +131,12 @@ export interface PluginCommandContext {
     groupWid?: string | undefined;
     managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
     actions: PluginAction[];
+    signal?: AbortSignal | undefined;
   }): Promise<void>;
   commandInventory?(): ReturnType<CommandRouter['listCommands']>;
   assistantPlatformContext?(): Promise<AssistantPlatformContext>;
   assistantTools?: AssistantTool[] | undefined;
+  assistantRunRegistry?: AssistantRunRegistry | undefined;
   resolveAssistantQuoteThread?(input: {
     scopeId: string;
     message: NormalizedMessage;

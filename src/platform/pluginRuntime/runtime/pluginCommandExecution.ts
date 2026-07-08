@@ -8,6 +8,7 @@ export interface PluginCommandExecutionInput {
   actor?: MessageActor | undefined;
   scopeId?: string | undefined;
   dispatchResponse?: boolean | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 export interface PluginCommandExecutionResult {

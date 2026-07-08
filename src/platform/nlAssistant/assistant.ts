@@ -7,6 +7,7 @@ import type {
   AssistantToolDescriptor,
   AssistantToolResult
 } from './tools';
+import { isAssistantCancellation, throwIfAborted } from './cancellation';
 
 const MAX_ASSISTANT_STEPS = 6;
 
@@ -50,10 +51,12 @@ export interface AssistantRunInput {
   model?: AssistantModel | undefined;
   executeTool(call: AssistantToolCall): Promise<AssistantToolResult>;
   maxSteps?: number | undefined;
+  signal?: AbortSignal | undefined;
+  cancelledText?: string | undefined;
 }
 
 export interface AssistantRunResult {
-  kind: 'final' | 'clarify' | 'refusal' | 'stopped';
+  kind: 'final' | 'clarify' | 'refusal' | 'stopped' | 'cancelled';
   text: string;
   history: AssistantTurnHistoryEntry[];
 }
@@ -63,49 +66,69 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
   const history: AssistantTurnHistoryEntry[] = [];
   const maxSteps = input.maxSteps ?? MAX_ASSISTANT_STEPS;
 
-  for (let step = 0; step < maxSteps; step += 1) {
-    const turn = parseAssistantModelTurn(await model.decide({
-      question: input.question,
-      context: input.context,
-      tools: input.tools,
-      history
-    }));
-
-    if (turn.kind === 'final') {
-      history.push({ turn, results: [] });
-      return { kind: 'final', text: turn.text, history };
-    }
-    if (turn.kind === 'clarify') {
-      history.push({ turn, results: [] });
-      return { kind: 'clarify', text: turn.question, history };
-    }
-    if (turn.kind === 'refusal') {
-      history.push({ turn, results: [] });
-      return { kind: 'refusal', text: turn.reason, history };
-    }
-
-    const results: AssistantToolResult[] = [];
-    for (const call of turn.calls) {
-      results.push(await input.executeTool({
-        id: call.id,
-        name: call.name,
-        input: call.input ?? {}
+  try {
+    for (let step = 0; step < maxSteps; step += 1) {
+      throwIfAborted(input.signal);
+      const turn = parseAssistantModelTurn(await model.decide({
+        question: input.question,
+        context: input.context,
+        tools: input.tools,
+        history,
+        ...(input.signal ? { signal: input.signal } : {})
       }));
-    }
-    history.push({ turn, results });
+      throwIfAborted(input.signal);
 
-    if (results.some((result) => result.status === 'needs_approval')) {
-      return {
-        kind: 'stopped',
-        text: renderApprovalPending(results),
-        history
-      };
+      if (turn.kind === 'final') {
+        history.push({ turn, results: [] });
+        return { kind: 'final', text: turn.text, history };
+      }
+      if (turn.kind === 'clarify') {
+        history.push({ turn, results: [] });
+        return { kind: 'clarify', text: turn.question, history };
+      }
+      if (turn.kind === 'refusal') {
+        history.push({ turn, results: [] });
+        return { kind: 'refusal', text: turn.reason, history };
+      }
+
+      const results: AssistantToolResult[] = [];
+      for (const call of turn.calls) {
+        throwIfAborted(input.signal);
+        results.push(await input.executeTool({
+          id: call.id,
+          name: call.name,
+          input: call.input ?? {}
+        }));
+        throwIfAborted(input.signal);
+      }
+      history.push({ turn, results });
+
+      if (results.some((result) => result.status === 'needs_approval')) {
+        return {
+          kind: 'stopped',
+          text: renderApprovalPending(results),
+          history
+        };
+      }
     }
+  } catch (error) {
+    if (isAssistantCancellation(error)) {
+      return cancelledResult(input, history);
+    }
+    throw error;
   }
 
   return {
     kind: 'stopped',
     text: 'I reached the assistant tool step limit before completing the request.',
+    history
+  };
+}
+
+function cancelledResult(input: AssistantRunInput, history: AssistantTurnHistoryEntry[]): AssistantRunResult {
+  return {
+    kind: 'cancelled',
+    text: input.cancelledText ?? 'Assistant request cancelled.',
     history
   };
 }

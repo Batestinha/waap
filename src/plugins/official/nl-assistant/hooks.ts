@@ -79,7 +79,7 @@ export function createAssistantHooks(
         message: event.message,
         actor: {
           wid: event.actorWid,
-          aliases: [event.actorWid],
+          aliases: event.actorAliases?.length ? event.actorAliases : [event.actorWid],
           fromMe: event.message.fromMe
         },
         plane: 'managed_group',
@@ -102,6 +102,7 @@ export function createAssistantHooks(
           ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
           ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
           ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
+          ...(context.assistantRunRegistry ? { runRegistry: context.assistantRunRegistry } : {}),
           ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
           ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
           resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),

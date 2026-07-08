@@ -11,6 +11,8 @@ import {
   resolveAssistantModelProviderFromSettings,
   runAssistant,
   StaticAssistantToolRegistry,
+  throwIfAborted,
+  type AssistantRunRegistry,
   type AssistantConfig,
   type AssistantInteractionSource,
   type AssistantModel,
@@ -53,6 +55,7 @@ export interface AssistantConversationRuntime {
   }) => Promise<PluginPermissionExplanation>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
   assistantTools?: AssistantTool[] | undefined;
+  runRegistry?: AssistantRunRegistry | undefined;
   resolveQuoteThread?: ((input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -90,6 +93,7 @@ export interface AssistantConversationInput {
   botWid?: string | undefined;
   botWids?: string[] | undefined;
   isQuoteReplyToBot?: boolean | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 export interface AssistantConversationResult {
@@ -98,9 +102,36 @@ export interface AssistantConversationResult {
 }
 
 export async function askAssistant(input: AssistantConversationInput): Promise<AssistantConversationResult> {
+  const runHandle = input.runtime.runRegistry?.start({
+    runtimeBindingId: input.runtime.config.RUNTIME_BINDING_ID,
+    chatId: input.message.chatId,
+    actorWids: actorWids(input.actor),
+    scopeId: input.scopeId,
+    ...(input.groupId ? { groupId: input.groupId } : {}),
+    ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+    source: input.source,
+    question: input.question,
+    startedAt: input.now ?? input.message.timestamp
+  });
+  const signal = input.signal ?? runHandle?.signal;
+  try {
+    return await askAssistantWithSignal(input, signal);
+  } finally {
+    if (runHandle) {
+      input.runtime.runRegistry?.finish(runHandle.id);
+    }
+  }
+}
+
+async function askAssistantWithSignal(
+  input: AssistantConversationInput,
+  signal?: AbortSignal | undefined
+): Promise<AssistantConversationResult> {
+  throwIfAborted(signal);
   const effectiveProvider = input.model
     ? input.config.model.provider
     : await resolveAssistantModelProviderFromSettings(input.config, input.runtime.config);
+  throwIfAborted(signal);
   const assistantConfig: AssistantConfig = {
     ...input.config,
     model: {
@@ -119,11 +150,14 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     allowed: true,
     reasons: [`Command authorization succeeded for ${permissionAction}.`]
   };
+  throwIfAborted(signal);
   const groupWid = input.groupWid ?? (input.plane === 'managed_group' ? input.message.chatId : undefined);
   const botCapabilities = input.plane === 'managed_group' && groupWid && input.runtime.botCapabilitiesFor
     ? await input.runtime.botCapabilitiesFor(groupWid).catch(() => undefined)
     : undefined;
+  throwIfAborted(signal);
   const responseLocale = await resolveAssistantResponseLocale(input);
+  throwIfAborted(signal);
   const translate = responseLocale && input.runtime.translateResolvedLocale
     ? input.runtime.translateResolvedLocale(responseLocale)
     : undefined;
@@ -135,6 +169,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
         question: input.question
       })
     : undefined;
+  throwIfAborted(signal);
   const commandInventory = await commandInventoryForAssistant({
     commands: input.runtime.commandInventory?.() ?? [],
     plane: input.plane,
@@ -146,6 +181,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     botCapabilities,
     ...(input.runtime.explainPermission ? { explainPermission: input.runtime.explainPermission } : {})
   });
+  throwIfAborted(signal);
   const toolRegistry = new StaticAssistantToolRegistry([
     ...createCoreAssistantTools().filter((tool) =>
       assistantConfig.allowCommandExecution || tool.descriptor.name !== 'command.execute'
@@ -177,7 +213,9 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
       : {}),
     summarizePluginConfig: summarizeOfficialPluginConfig
   });
+  throwIfAborted(signal);
   const model = input.model ?? await createAssistantModelFromSettings(assistantConfig, input.runtime.config);
+  throwIfAborted(signal);
   const quota = await checkAssistantQuota({
     quotaKey: pluginId,
     config: assistantConfig,
@@ -187,6 +225,7 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     ...(input.quotaStore ? { store: input.quotaStore } : {}),
     now: input.now ?? input.message.timestamp
   });
+  throwIfAborted(signal);
   if (quota.kind === 'blocked') {
     return {
       text: quota.text,
@@ -203,12 +242,14 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     source: input.source,
     storeText: assistantConfig.audit.storeQuestionText
   });
+  throwIfAborted(signal);
 
   const toolContext: AssistantToolContext = {
     appConfig: input.runtime.config,
     assistantConfig,
     plane: input.plane,
     source: input.source,
+    ...(signal ? { signal } : {}),
     message: input.message,
     actor: input.actor,
     scopeId: input.scopeId,
@@ -234,6 +275,8 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
     config: assistantConfig,
     tools,
     model,
+    ...(signal ? { signal } : {}),
+    cancelledText: translate?.('official.nl-assistant.cancelled', {}) ?? 'Assistant request cancelled.',
     executeTool: async (call) => {
       const executed = await executeAssistantToolCall({
         call,
@@ -251,7 +294,8 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
           ephemeralStore: input.runtime.ephemeralStore,
           toolRegistry,
           ...(input.runtime.flowEngine ? { flowEngine: input.runtime.flowEngine } : {})
-        }
+        },
+        ...(signal ? { signal } : {})
       });
       toolPluginActions.push(...executed.pluginActions);
       return executed.result;
@@ -272,6 +316,10 @@ export async function askAssistant(input: AssistantConversationInput): Promise<A
       ...toolPluginActions
     ]
   };
+}
+
+function actorWids(actor: MessageActor): string[] {
+  return [...new Set([actor.wid, ...actor.aliases].filter(Boolean))];
 }
 
 async function resolveAssistantResponseLocale(

@@ -3,6 +3,7 @@ import { parseCommand } from '../../adminBot/router/commandParser';
 import { normalizeCommandUsage } from './context';
 import type { AssistantTool, AssistantToolContext } from './tools';
 import { emptyJsonSchema, emptyObjectSchema, jsonSchemaForZodObject } from './tools';
+import { throwIfAborted } from './cancellation';
 
 const queryInputSchema = z.object({
   query: z.string().max(1000).optional()
@@ -47,6 +48,7 @@ function pluginsDescribeTool(): AssistantTool<z.infer<typeof queryInputSchema>, 
     inputSchema: queryInputSchema,
     outputSchema: linesOutputSchema,
     run(ctx) {
+      throwIfAborted(ctx.signal);
       const lines = ctx.context.plugins.flatMap((plugin) => [
         `${plugin.pluginId}: ${plugin.enabled ? 'enabled' : 'disabled'} - ${plugin.description}`,
         ...(plugin.assistant?.summary ? [`  ${plugin.assistant.summary}`] : []),
@@ -74,6 +76,7 @@ function commandsExplainTool(): AssistantTool<z.infer<typeof queryInputSchema>, 
     inputSchema: queryInputSchema,
     outputSchema: linesOutputSchema,
     run(ctx) {
+      throwIfAborted(ctx.signal);
       const lines = ctx.context.commands.map((command) => [
         command.usage,
         command.pluginId ? `plugin=${command.pluginId}` : undefined,
@@ -104,6 +107,7 @@ function scopeStatusTool(): AssistantTool<Record<string, never>, z.infer<typeof 
     inputSchema: emptyObjectSchema,
     outputSchema: linesOutputSchema,
     run(ctx) {
+      throwIfAborted(ctx.signal);
       return {
         content: {
           lines: [
@@ -136,6 +140,7 @@ function capabilitiesInspectTool(): AssistantTool<Record<string, never>, z.infer
     inputSchema: emptyObjectSchema,
     outputSchema: linesOutputSchema,
     run(ctx) {
+      throwIfAborted(ctx.signal);
       const capabilities = ctx.context.botCapabilities;
       if (!capabilities) {
         return { content: { lines: ['Bot capabilities are unavailable for this request.'] } };
@@ -163,6 +168,7 @@ function messageInspectTool(): AssistantTool<Record<string, never>, z.infer<type
     inputSchema: emptyObjectSchema,
     outputSchema: linesOutputSchema,
     run(ctx) {
+      throwIfAborted(ctx.signal);
       const message = ctx.context.message;
       if (!message) {
         return { content: { lines: ['Current message metadata is unavailable.'] } };
@@ -209,6 +215,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
     inputSchema: commandExecuteInputSchema,
     outputSchema: commandExecuteOutputSchema,
     requiresApproval(ctx, input) {
+      throwIfAborted(ctx.signal);
       if (commandExecutionRejection(ctx, input.body)) {
         return false;
       }
@@ -220,6 +227,7 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
         command.mutation !== 'none';
     },
     async run(ctx, input) {
+      throwIfAborted(ctx.signal);
       const rejection = commandExecutionRejection(ctx, input.body);
       if (rejection) {
         return {
@@ -244,8 +252,10 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
         message: executionMessage(ctx, input.body),
         actor: ctx.actor,
         scopeId: ctx.scopeId,
-        dispatchResponse: true
+        dispatchResponse: true,
+        ...(ctx.signal ? { signal: ctx.signal } : {})
       });
+      throwIfAborted(ctx.signal);
       return {
         content: {
           commandBody: result.commandBody,

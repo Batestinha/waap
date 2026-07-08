@@ -84,6 +84,13 @@ export class FlowEngine {
     return this.prompts.lockBySubject(input);
   }
 
+  cancelPromptBySubject(input: {
+    purpose: string;
+    subjectId: string;
+  }): Promise<number> {
+    return this.prompts.cancelBySubject(input);
+  }
+
   observeVote(
     vote: PollVoteUpdate,
     transport: TransportAdapter = this.transport,

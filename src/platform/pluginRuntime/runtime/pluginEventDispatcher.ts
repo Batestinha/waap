@@ -33,7 +33,7 @@ import type { PluginChatArchiveExportInput, PluginPermissionExplanation, PluginR
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
-import type { AssistantConversationContext, AssistantPlatformContext, AssistantTool } from '../../nlAssistant';
+import type { AssistantConversationContext, AssistantPlatformContext, AssistantRunRegistry, AssistantTool } from '../../nlAssistant';
 
 type HookName = keyof PluginRuntimeHooks;
 
@@ -59,6 +59,7 @@ export interface PluginEventDispatcherDeps {
   commandInventory?: (() => ReturnType<CommandRouter['listCommands']>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
   assistantTools?: AssistantTool[] | undefined;
+  assistantRunRegistry?: AssistantRunRegistry | undefined;
   resolveAssistantQuoteThread?: ((input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -370,6 +371,7 @@ export class PluginEventDispatcher {
       ...(this.deps.commandInventory ? { commandInventory: this.deps.commandInventory } : {}),
       ...(this.deps.assistantPlatformContext ? { assistantPlatformContext: this.deps.assistantPlatformContext } : {}),
       ...(this.deps.assistantTools ? { assistantTools: this.deps.assistantTools } : {}),
+      ...(this.deps.assistantRunRegistry ? { assistantRunRegistry: this.deps.assistantRunRegistry } : {}),
       ...(this.deps.resolveAssistantQuoteThread ? { resolveAssistantQuoteThread: this.deps.resolveAssistantQuoteThread } : {}),
       ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
       configFor: async (scopeId: string, actorWid?: string | undefined) =>

@@ -17,6 +17,7 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.usageQuota': 'Usage: /assistant quota @user daily=20 monthly=500 scopeDaily=200 mode=enforce enabled=true | /assistant quota @user clear',
   'official.nl-assistant.invalidQuotaConfig': 'Invalid assistant quota config: {reason}',
   'official.nl-assistant.questionTooLong': 'Question is too long. Limit={limit} characters.',
+  'official.nl-assistant.cancelled': 'Assistant request cancelled.',
   'official.nl-assistant.approval.confirm': 'Confirm',
   'official.nl-assistant.approval.cancel': 'Cancel',
   'official.nl-assistant.approval.question': 'Confirm assistant tool execution?\n{calls}',

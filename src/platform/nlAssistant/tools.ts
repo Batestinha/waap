@@ -34,6 +34,7 @@ export interface AssistantToolContext {
   assistantConfig: AssistantConfig;
   plane: AssistantPlane;
   source: AssistantInteractionSource;
+  signal?: AbortSignal | undefined;
   message: NormalizedMessage;
   actor: MessageActor;
   scopeId: string;

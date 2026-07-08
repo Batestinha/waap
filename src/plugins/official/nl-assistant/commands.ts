@@ -47,14 +47,15 @@ export function registerAssistantCommands(
     createToolContext: (pending) => toolContextFromPending(context, runtime, pending),
     ...(context.executeAssistantToolPluginActions
       ? {
-          executePluginActions: async ({ tool, pending, actions }) =>
+          executePluginActions: async ({ tool, pending, actions, signal }) =>
             context.executeAssistantToolPluginActions?.({
               tool,
               scopeId: pending.scopeId,
               ...(pending.groupId ? { groupId: pending.groupId } : {}),
               ...(pending.groupWid ? { groupWid: pending.groupWid } : {}),
               ...(pending.managementMode ? { managementMode: pending.managementMode } : {}),
-              actions
+              actions,
+              ...(signal ? { signal } : {})
             })
         }
       : {})
@@ -200,6 +201,7 @@ export function registerAssistantCommands(
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
         ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
         ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
+        ...(context.assistantRunRegistry ? { runRegistry: context.assistantRunRegistry } : {}),
         ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
         ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
         resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
@@ -280,6 +282,7 @@ export function registerAssistantCommands(
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {}),
         ...(context.assistantPlatformContext ? { assistantPlatformContext: context.assistantPlatformContext } : {}),
         ...(context.assistantTools ? { assistantTools: context.assistantTools } : {}),
+        ...(context.assistantRunRegistry ? { runRegistry: context.assistantRunRegistry } : {}),
         ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
         ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
         resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),

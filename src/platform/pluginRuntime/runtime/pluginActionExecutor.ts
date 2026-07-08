@@ -7,6 +7,7 @@ import { serializeScheduledEvent, type OutboxService } from '../../outbox/outbox
 import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
 import { decommissionManagedGroup, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { PluginManifest } from '../manifest';
+import { isAssistantCancellation, throwIfAborted } from '../../nlAssistant/cancellation';
 import {
   isDangerousPluginActionType,
   isKnownPluginAction,
@@ -29,6 +30,7 @@ export interface ExecutePluginActionInput {
   groupWid?: string | undefined;
   managementMode?: ManagementMode | undefined;
   action: PluginAction;
+  signal?: AbortSignal | undefined;
 }
 
 type ActionAuditStatus = 'executed' | 'rejected' | 'failed';
@@ -37,6 +39,7 @@ export class PluginActionExecutor {
   constructor(private readonly deps: PluginActionExecutorDeps) {}
 
   async execute(input: ExecutePluginActionInput): Promise<void> {
+    throwIfAborted(input.signal);
     if (!isKnownPluginAction(input.action)) {
       await this.audit(input, 'rejected', 'Unknown plugin action type');
       return;
@@ -55,6 +58,7 @@ export class PluginActionExecutor {
       }
 
       const capabilityCheck = await this.checkCapabilities(input);
+      throwIfAborted(input.signal);
       if (!capabilityCheck.ok) {
         await this.audit(input, 'rejected', capabilityCheck.reason);
         return;
@@ -63,6 +67,7 @@ export class PluginActionExecutor {
 
     if (this.isGroupMessageSend(input.action)) {
       const capabilityCheck = await this.checkMessageSendCapabilities(input.action.chatId);
+      throwIfAborted(input.signal);
       if (!capabilityCheck.ok) {
         await this.audit(input, 'rejected', capabilityCheck.reason);
         return;
@@ -70,15 +75,21 @@ export class PluginActionExecutor {
     }
 
     try {
+      throwIfAborted(input.signal);
       await this.executeKnownAction(input);
       await this.audit(input, 'executed');
+      throwIfAborted(input.signal);
     } catch (error) {
+      if (isAssistantCancellation(error)) {
+        throw error;
+      }
       await this.audit(input, 'failed', error instanceof Error ? error.message : String(error));
     }
   }
 
   async executeMany(input: Omit<ExecutePluginActionInput, 'action'> & { actions: PluginAction[] }): Promise<void> {
     for (const action of input.actions) {
+      throwIfAborted(input.signal);
       await this.execute({ ...input, action });
     }
   }
