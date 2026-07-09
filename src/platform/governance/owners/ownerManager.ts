@@ -66,6 +66,14 @@ export class OwnerManager {
     }
 
     const isMockRuntime = !this.config.ENABLE_WHATSAPP_RUNTIME;
+    const runtimeBindingId = this.config.RUNTIME_BINDING_ID.trim();
+    if (!runtimeBindingId) {
+      if (isMockRuntime) {
+        return;
+      }
+      throw new Error('Cannot bootstrap owner without RUNTIME_BINDING_ID.');
+    }
+
     await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.BOT_PROFILE_ID);
     await this.identities.ensureIdentity(botWid);
     await this.access.rememberBotAdmin({ wid: botWid, sourceKind: KnownAccessSourceKind.OWNER });

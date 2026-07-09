@@ -285,6 +285,35 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.auditRecords.some((row) => row.action === 'owner.bound')).toBe(false);
   });
 
+  it('keeps an unbound mock runtime startup non-fatal', async () => {
+    const fixture = createBotReadyFixture({
+      config: {
+        WHATSAPP_SESSION_ID: '',
+        RUNTIME_BINDING_ID: '',
+        ENABLE_WHATSAPP_RUNTIME: false
+      }
+    });
+
+    await expect(fixture.manager.handleBotReady('bot@mock')).resolves.toBeUndefined();
+
+    expect(fixture.runtimeEvents).toEqual([]);
+    expect(fixture.runtimeBindings).toEqual([]);
+    expect(fixture.accessRecords).toEqual([]);
+    expect(fixture.whatsAppSessions).toEqual([]);
+    expect(fixture.botProfiles).toEqual([]);
+  });
+
+  it('rejects live WhatsApp startup without a runtime binding', async () => {
+    const fixture = createBotReadyFixture({
+      config: {
+        RUNTIME_BINDING_ID: '',
+        ENABLE_WHATSAPP_RUNTIME: true
+      }
+    });
+
+    await expect(fixture.manager.handleBotReady('351920121402@c.us')).rejects.toThrow('RUNTIME_BINDING_ID');
+  });
+
   it('replaces an old mock owner binding when real WhatsApp runtime is enabled', async () => {
     const fixture = createBotReadyFixture({
       config: { ENABLE_WHATSAPP_RUNTIME: true },
