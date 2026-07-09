@@ -1,35 +1,40 @@
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppConfig } from '../../../platform/config/runtimeConfig';
-import type { EventsConfig } from './config';
+import type { EventCalendarResource, EventsConfig } from './config';
 import type { StoredEventRecord } from './store';
 
 export async function writeScopeCalendar(input: {
   appConfig: AppConfig;
   config: EventsConfig;
   scopeId: string;
+  calendarId: string;
   events: StoredEventRecord[];
 }): Promise<string | undefined> {
-  if (!input.config.calendar.enabled) {
+  const calendar = input.config.calendars.find((candidate) => candidate.id === input.calendarId);
+  if (!calendar || !calendar.enabled) {
     return undefined;
   }
-  const filePath = scopeCalendarPath(input.appConfig, input.config, input.scopeId);
+  const profileIds = new Set(input.config.eventProfiles
+    .filter((profile) => profile.calendar.calendarId === calendar.id)
+    .map((profile) => profile.id));
+  const filePath = scopeCalendarPath(input.appConfig, calendar, input.scopeId);
   await mkdir(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.tmp`;
-  await writeFile(tempPath, renderIcs(input.events), 'utf8');
+  await writeFile(tempPath, renderIcs(input.events.filter((event) => profileIds.has(event.profileId))), 'utf8');
   await rename(tempPath, filePath);
   return filePath;
 }
 
-export function scopeCalendarPath(appConfig: AppConfig, config: EventsConfig, scopeId: string): string {
+export function scopeCalendarPath(appConfig: AppConfig, calendar: EventCalendarResource, scopeId: string): string {
   const root = path.resolve(
     appConfig.PLUGIN_DATABASE_DIR,
     sanitizePathSegment(appConfig.BOT_PROFILE_ID),
     'official.events',
     'exports'
   );
-  const directory = safeRelativeDirectory(config.calendar.directory);
-  const resolved = path.resolve(root, directory, `${sanitizePathSegment(scopeId)}.ics`);
+  const directory = safeRelativeDirectory(calendar.directory);
+  const resolved = path.resolve(root, directory, sanitizePathSegment(scopeId), `${sanitizePathSegment(calendar.id)}.ics`);
   if (!resolved.startsWith(`${root}${path.sep}`) && resolved !== root) {
     throw new Error('Calendar export path escapes the events plugin data directory.');
   }

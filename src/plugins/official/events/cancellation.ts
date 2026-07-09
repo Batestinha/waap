@@ -96,7 +96,7 @@ export async function cancelEventLifecycle(input: {
       decommissionResult
     }
   });
-  await refreshCalendar(runtime, db, event.scopeId);
+  await refreshCalendar(runtime, db, event);
   return {
     status: 'cancelled',
     cancelledAt,
@@ -149,14 +149,16 @@ async function recordCancellationFailure(
 async function refreshCalendar(
   runtime: OfficialPluginCommandRuntime,
   db: Parameters<typeof markEventCancelled>[0],
-  scopeId: string
+  event: StoredEventRecord
 ): Promise<void> {
-  const config = parseEventsConfig(await runtime.configFor(scopeId));
+  const config = parseEventsConfig(await runtime.configFor(event.scopeId));
+  const profile = config.eventProfiles.find((candidate) => candidate.id === event.profileId);
   await writeScopeCalendar({
     appConfig: runtime.config,
     config,
-    scopeId,
-    events: listCalendarEvents(db, scopeId)
+    scopeId: event.scopeId,
+    calendarId: profile?.calendar.calendarId ?? '',
+    events: listCalendarEvents(db, event.scopeId)
   });
 }
 

@@ -153,6 +153,33 @@ describe('official.events', () => {
     expect(localizedEditedProfile.questions.map((question) => question.prompt)).toEqual(['Meeting point', 'Quando', 'Estilo de escalada']);
   });
 
+  it('ignores legacy root announcement and calendar settings', () => {
+    const config = parseEventsConfig({
+      enabled: true,
+      announcementGroupWid: 'legacy-announce@g.us',
+      calendar: {
+        enabled: false,
+        directory: 'legacy-calendar',
+        subscriptionToken: 'legacy-token'
+      }
+    });
+
+    expect(config).not.toHaveProperty('announcementGroupWid');
+    expect(config).not.toHaveProperty('calendar');
+    expect(config.eventProfiles[0]).toMatchObject({
+      announcementGroupWid: '',
+      calendar: {
+        calendarId: 'events'
+      }
+    });
+    expect(config.calendars[0]).toMatchObject({
+      id: 'events',
+      enabled: true,
+      directory: 'calendar',
+      subscriptionToken: ''
+    });
+  });
+
   it('rejects event profile templates that reference undeclared variables', () => {
     const profile = parseEventsConfig({}).eventProfiles[0]!;
     expect(parseEventsConfig({
@@ -619,7 +646,7 @@ describe('official.events', () => {
           type: 'plugin.enqueueJob',
           jobName: EVENTS_JOBS.cleanup
         }));
-        const calendarPath = path.join(rootDir, 'profile-1', 'official.events', 'exports', 'calendar', 'scope-1.ics');
+        const calendarPath = path.join(rootDir, 'profile-1', 'official.events', 'exports', 'calendar', 'scope-1', 'events.ics');
         expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra: Saturday\\, 11-07-26');
 
         await hooks.onPluginJob?.({
@@ -686,6 +713,14 @@ describe('official.events', () => {
           context: adoptionContext({
             rootDir,
             registry,
+            config: {
+              enabled: true,
+              timezone: 'Europe/Lisbon',
+              eventProfiles: [{
+                ...parseEventsConfig({}).eventProfiles[0]!,
+                announcementGroupWid: 'announce@g.us'
+              }]
+            },
             pollVotesFor,
             enqueuePluginJob
           }),
@@ -699,7 +734,6 @@ describe('official.events', () => {
               style: 'Bouldering'
             },
             pollWaMsgId: 'poll-adopt',
-            announcementGroupWid: 'announce@g.us',
             actorWid: 'operator@c.us',
             actorLabel: 'Operator'
           }

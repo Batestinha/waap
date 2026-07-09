@@ -77,11 +77,8 @@
     "configPaths": [
       "enabled",
       "timezone",
-      "announcementGroupWid",
-      "calendar.enabled",
-      "calendar.directory",
-      "calendar.subscriptionToken",
       "eventProfiles",
+      "calendars",
       "adoption",
       "cleanup.retryDelaysMinutes",
       "cleanup.lastFailureMessage",
@@ -109,44 +106,6 @@
         "ui": { "widget": "text" }
       },
       {
-        "id": "plugin.official.events.announcementGroupWid",
-        "path": "announcementGroupWid",
-        "label": "Announcement group override",
-        "description": "Optional WhatsApp group id that receives event polls instead of the default community announcement group.",
-        "section": "Events",
-        "order": 30,
-        "schema": { "type": "string" },
-        "ui": { "widget": "entity-picker", "label": "Group" }
-      },
-      {
-        "id": "plugin.official.events.calendar.enabled",
-        "path": "calendar.enabled",
-        "label": "Calendar export",
-        "description": "Write a scoped .ics export for event subscribers.",
-        "section": "Events",
-        "order": 40,
-        "schema": { "type": "boolean" },
-        "ui": {
-          "widget": "toggle",
-          "builderId": "official.events.calendar-subscription.v1",
-          "builderEndpoints": {
-            "state": "/api/v1/plugins/official.events/calendar/:scopeId",
-            "configureFunnel": "/api/v1/plugins/official.events/calendar/:scopeId/funnel",
-            "rotateToken": "/api/v1/plugins/official.events/calendar/:scopeId/token"
-          }
-        }
-      },
-      {
-        "id": "plugin.official.events.calendar.directory",
-        "path": "calendar.directory",
-        "label": "Calendar directory",
-        "description": "Relative export directory under the events plugin data directory.",
-        "section": "Events",
-        "order": 50,
-        "schema": { "type": "string", "format": "path" },
-        "ui": { "widget": "path" }
-      },
-      {
         "id": "plugin.official.events.eventProfiles",
         "path": "eventProfiles",
         "label": "Event profiles",
@@ -154,7 +113,30 @@
         "section": "Events",
         "order": 60,
         "schema": { "type": "array", "items": { "type": "object" } },
-        "ui": { "widget": "builder", "builderId": "official.events.event-profiles.v1" }
+        "ui": {
+          "widget": "builder",
+          "builderId": "official.events.event-profiles.v1",
+          "builderEndpoints": {
+            "options": "/api/v1/plugins/official.events/profiles/:scopeId/options",
+            "calendarState": "/api/v1/plugins/official.events/calendar/:scopeId/:calendarId",
+            "configureFunnel": "/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/funnel",
+            "rotateToken": "/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/token"
+          }
+        }
+      },
+      {
+        "id": "plugin.official.events.calendars",
+        "path": "calendars",
+        "label": "Event calendars",
+        "description": "Reusable calendar export resources managed by the event profile builder.",
+        "section": "Events",
+        "order": 65,
+        "schema": { "type": "array", "items": { "type": "object" } },
+        "ui": {
+          "widget": "builder",
+          "builderId": "official.events.event-profiles.v1",
+          "hideWhenBuilderMounted": true
+        }
       },
       {
         "id": "plugin.official.events.adoption",
@@ -205,11 +187,6 @@
         "ui": { "widget": "text" }
       }
     ],
-    "internalConfigPaths": [
-      {
-        "path": "calendar.subscriptionToken",
-        "reason": "Calendar subscription tokens are generated and rotated through the scoped calendar endpoint."
-      }
-    ]
+    "internalConfigPaths": []
   }
 }

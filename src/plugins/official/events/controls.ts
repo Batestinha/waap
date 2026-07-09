@@ -35,18 +35,21 @@ function control(
 export const eventsControls: ControlDescriptor[] = [
   control('enabled', 'Enabled', 'Enable guided event creation in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
   control('timezone', 'Timezone', 'IANA timezone used when users enter event date and time without an offset.', 20, { type: 'string' }, { widget: 'text' }),
-  control('announcementGroupWid', 'Announcement group override', 'Optional WhatsApp group id that receives event polls instead of the default community announcement group.', 30, { type: 'string' }, { widget: 'entity-picker', label: 'Group' }),
-  control('calendar.enabled', 'Calendar export', 'Write a scoped .ics export for event subscribers.', 40, { type: 'boolean' }, {
-    widget: 'toggle',
-    builderId: 'official.events.calendar-subscription.v1',
+  control('eventProfiles', 'Event profiles', 'Event profile definitions managed by the event profile builder.', 60, { type: 'array', items: { type: 'object' } }, {
+    widget: 'builder',
+    builderId: 'official.events.event-profiles.v1',
     builderEndpoints: {
-      state: '/api/v1/plugins/official.events/calendar/:scopeId',
-      configureFunnel: '/api/v1/plugins/official.events/calendar/:scopeId/funnel',
-      rotateToken: '/api/v1/plugins/official.events/calendar/:scopeId/token'
+      options: '/api/v1/plugins/official.events/profiles/:scopeId/options',
+      calendarState: '/api/v1/plugins/official.events/calendar/:scopeId/:calendarId',
+      configureFunnel: '/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/funnel',
+      rotateToken: '/api/v1/plugins/official.events/calendar/:scopeId/:calendarId/token'
     }
   }),
-  control('calendar.directory', 'Calendar directory', 'Relative export directory under the events plugin data directory.', 50, { type: 'string', format: 'path' }, { widget: 'path' }),
-  control('eventProfiles', 'Event profiles', 'Event profile definitions managed by the event profile builder.', 60, { type: 'array', items: { type: 'object' } }, { widget: 'builder', builderId: 'official.events.event-profiles.v1' }),
+  control('calendars', 'Event calendars', 'Reusable calendar export resources managed by the event profile builder.', 65, { type: 'array', items: { type: 'object' } }, {
+    widget: 'builder',
+    builderId: 'official.events.event-profiles.v1',
+    hideWhenBuilderMounted: true
+  }),
   control('adoption', 'Adopt existing event', 'Adopt an existing WhatsApp poll or event group into official.events lifecycle management.', 70, { type: 'object', properties: {} }, {
     widget: 'builder',
     builderId: 'official.events.adoption.v1',

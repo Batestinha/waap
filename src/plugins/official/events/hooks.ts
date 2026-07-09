@@ -162,10 +162,15 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
       metadata: { attendeeCount: attendeeWids.length, subgroupTitle }
     });
     const config = parseEventsConfig(await context.configFor(record.scopeId));
+    const calendarProfile = config.eventProfiles.find((profile) => profile.id === record.profileId);
+    const calendar = calendarProfile
+      ? config.calendars.find((candidate) => candidate.id === calendarProfile.calendar.calendarId)
+      : undefined;
     await writeScopeCalendar({
       appConfig: context.config,
       config,
       scopeId: record.scopeId,
+      calendarId: calendarProfile?.calendar.calendarId ?? '',
       events: listCalendarEvents(db, record.scopeId)
     });
     await appendJsonLog(context, {
@@ -174,7 +179,10 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
       eventId: record.id,
       profileId: record.profileId,
       pollWaMsgId: record.pollWaMsgId,
-      metadata: { calendarEnabled: config.calendar.enabled }
+      metadata: {
+        calendarEnabled: calendar?.enabled === true,
+        calendarId: calendar?.id ?? ''
+      }
     });
     return [
       {

@@ -128,7 +128,7 @@ describe('tailscale operator-console access', () => {
         OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
       } as NodeJS.ProcessEnv
     });
-    const feedPath = '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics';
+    const feedPath = '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics';
     const feedUrl = `http://localhost:3100${feedPath}?token=calendar-token`;
     const calls: string[] = [];
     let funnelStatusCalls = 0;
@@ -199,7 +199,7 @@ describe('tailscale operator-console access', () => {
         OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
       } as NodeJS.ProcessEnv
     });
-    const feedPath = '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics';
+    const feedPath = '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics';
     const feedUrl = `http://localhost:3100${feedPath}?token=calendar-token`;
     const calls: string[] = [];
     let running = false;
@@ -257,7 +257,7 @@ describe('tailscale operator-console access', () => {
         OPERATOR_CONSOLE_ALLOW_BROAD_BIND: 'true'
       } as NodeJS.ProcessEnv
     });
-    const feedPath = '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics';
+    const feedPath = '/api/v1/plugins/official.events/calendar/runtime-1/scope-1/events.ics';
     const feedUrl = `http://localhost:3100${feedPath}?token=calendar-token`;
     const calls: string[] = [];
     const runCommand: RunCommand = async (_command, args) => {

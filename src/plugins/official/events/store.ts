@@ -406,13 +406,22 @@ export function appendEventLog(db: PluginDatabase, input: {
   );
 }
 
-export function listCalendarEvents(db: PluginDatabase, scopeId: string): StoredEventRecord[] {
-  return db.all<EventRow>(
-    `SELECT * FROM event_records
-      WHERE scope_id = ? AND calendar_status IN ('included', 'cancelled')
-      ORDER BY starts_at ASC, id ASC`,
-    scopeId
-  ).map(eventFromRow);
+export function listCalendarEvents(db: PluginDatabase, scopeId: string, profileId?: string | undefined): StoredEventRecord[] {
+  const rows = profileId
+    ? db.all<EventRow>(
+      `SELECT * FROM event_records
+        WHERE scope_id = ? AND profile_id = ? AND calendar_status IN ('included', 'cancelled')
+        ORDER BY starts_at ASC, id ASC`,
+      scopeId,
+      profileId
+    )
+    : db.all<EventRow>(
+      `SELECT * FROM event_records
+        WHERE scope_id = ? AND calendar_status IN ('included', 'cancelled')
+        ORDER BY starts_at ASC, id ASC`,
+      scopeId
+    );
+  return rows.map(eventFromRow);
 }
 
 function eventFromRow(row: EventRow): StoredEventRecord {

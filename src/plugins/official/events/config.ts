@@ -6,6 +6,7 @@ export const EVENT_CHOICE_QUESTION_TYPE = 'choice';
 export const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 export const EVENT_DATE_TEMPLATE_TOKENS = ['weekday', 'dd', 'mm', 'yy', 'yyyy', 'hour', 'minute'] as const;
 export const EVENT_PROFILE_TEMPLATE_TOKENS = ['profileId', 'profileLabel', 'creatorDisplayName'] as const;
+export const DEFAULT_EVENT_CALENDAR_ID = 'events';
 
 export const eventQuestionChoiceSchema = z.object({
   id: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
@@ -60,10 +61,19 @@ export const eventResponseClassSchema = z.object({
   includeInAttendanceCount: z.boolean().default(false)
 }).strict();
 
+const eventCalendarResourceSchema = z.object({
+  id: z.string().trim().regex(/^[a-z][a-z0-9-]*$/),
+  label: z.string().trim().min(1),
+  enabled: z.boolean().default(true),
+  directory: z.string().trim().min(1).default('calendar'),
+  subscriptionToken: z.string().trim().default('')
+}).strict();
+
 const eventProfileObjectSchema = z.object({
   id: z.string().trim().regex(/^[a-z][a-z0-9-]*$/),
   label: z.string().trim().min(1),
   permissionSuffix: z.string().trim().regex(/^[a-z][a-z0-9-]*$/).optional(),
+  announcementGroupWid: z.string().trim().optional().default(''),
   startsAtQuestionKey: z.string().trim().min(1).default('startsAt'),
   questions: z.array(eventQuestionSchema).min(1),
   poll: z.object({
@@ -78,6 +88,7 @@ const eventProfileObjectSchema = z.object({
     cleanupOffsetHoursAfterStart: z.number().int().min(0).max(24 * 365).default(48)
   }).strict(),
   calendar: z.object({
+    calendarId: z.string().trim().regex(/^[a-z][a-z0-9-]*$/).or(z.literal('')).default(DEFAULT_EVENT_CALENDAR_ID),
     durationMinutes: z.number().int().positive().max(24 * 60 * 7).default(240),
     locationQuestionKey: z.string().trim().min(1).optional(),
     descriptionTemplate: z.string().trim().optional()
@@ -162,6 +173,7 @@ export const defaultClimbingEventProfile: EventProfile = {
   id: 'climbing',
   label: 'Climbing',
   permissionSuffix: 'climbing',
+  announcementGroupWid: '',
   startsAtQuestionKey: 'startsAt',
   questions: [
     { key: 'place', prompt: 'Where', type: 'text', required: true, choices: [] },
@@ -190,38 +202,57 @@ export const defaultClimbingEventProfile: EventProfile = {
     cleanupOffsetHoursAfterStart: 48
   },
   calendar: {
+    calendarId: DEFAULT_EVENT_CALENDAR_ID,
     durationMinutes: 240,
     locationQuestionKey: 'place'
   }
 };
 
-export const eventsConfigSchema = z.object({
+export const defaultEventsCalendarResource: EventCalendarResource = {
+  id: DEFAULT_EVENT_CALENDAR_ID,
+  label: 'Events',
+  enabled: true,
+  directory: 'calendar',
+  subscriptionToken: ''
+};
+
+const eventsConfigObjectSchema = z.object({
   enabled: z.boolean().default(false),
   timezone: z.string().trim().min(1).default('UTC'),
-  announcementGroupWid: z.string().trim().optional().default(''),
-  calendar: z.object({
-    enabled: z.boolean().default(true),
-    directory: z.string().trim().min(1).default('calendar'),
-    subscriptionToken: z.string().trim().default('')
-  }).strict().default({}),
   cleanup: z.object({
     retryDelaysMinutes: z.array(z.number().int().positive().max(24 * 60 * 30)).max(12).default([15, 60, 360, 1440]),
     lastFailureMessage: z.string().trim().default(''),
     lastFailureAt: z.string().trim().default('')
   }).strict().default({}),
   adoption: z.object({}).strict().default({}),
+  calendars: z.array(eventCalendarResourceSchema).min(1).default([defaultEventsCalendarResource]),
   eventProfiles: z.array(eventProfileSchema).min(1).default([defaultClimbingEventProfile])
-}).strict();
+}).strict().superRefine((config, ctx) => {
+  const calendarIds = new Set(config.calendars.map((calendar) => calendar.id));
+  config.eventProfiles.forEach((profile, index) => {
+    const calendarId = profile.calendar.calendarId.trim();
+    if (calendarId && !calendarIds.has(calendarId)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'calendar.calendarId must reference a configured calendar',
+        path: ['eventProfiles', index, 'calendar', 'calendarId']
+      });
+    }
+  });
+});
+
+export const eventsConfigSchema = z.preprocess(normalizeEventsConfigInput, eventsConfigObjectSchema);
 
 export type EventQuestion = z.infer<typeof eventQuestionSchema>;
 export type EventQuestionChoice = z.infer<typeof eventQuestionChoiceSchema>;
 export type EventPollOption = z.infer<typeof eventPollOptionSchema>;
 export type EventResponseClass = z.infer<typeof eventResponseClassSchema>;
+export type EventCalendarResource = z.infer<typeof eventCalendarResourceSchema>;
 export type EventProfile = z.infer<typeof eventProfileSchema>;
 export type EventsConfig = z.infer<typeof eventsConfigSchema>;
 
 export function parseEventsConfig(input: unknown): EventsConfig {
-  return eventsConfigSchema.parse(normalizeEventsConfigInput(input));
+  return eventsConfigSchema.parse(input);
 }
 
 export function localizeDefaultEventProfiles(profiles: EventProfile[], t: TranslateFn): EventProfile[] {
@@ -232,6 +263,11 @@ export function localizeDefaultEventProfiles(profiles: EventProfile[], t: Transl
 
 export function eventProfilePermission(profile: EventProfile): string {
   return `${EVENT_CREATE_PERMISSION_PREFIX}${profile.permissionSuffix?.trim() || profile.id}`;
+}
+
+export function calendarResourceForProfile(config: EventsConfig, profile: EventProfile): EventCalendarResource | undefined {
+  const calendarId = profile.calendar.calendarId.trim();
+  return calendarId ? config.calendars.find((calendar) => calendar.id === calendarId) : undefined;
 }
 
 function localizedDefaultClimbingEventProfile(profile: EventProfile, t: TranslateFn): EventProfile {
@@ -323,11 +359,19 @@ function defaultPollOptionById(id: string): EventPollOption | undefined {
 }
 
 function normalizeEventsConfigInput(input: unknown): unknown {
-  if (!isRecord(input) || !Array.isArray(input.eventProfiles)) {
+  if (!isRecord(input)) {
     return input;
   }
+  const {
+    announcementGroupWid: _legacyAnnouncementGroupWid,
+    calendar: _legacyCalendar,
+    ...inputWithoutLegacyProfileSettings
+  } = input;
+  if (!Array.isArray(input.eventProfiles)) {
+    return inputWithoutLegacyProfileSettings;
+  }
   return {
-    ...input,
+    ...inputWithoutLegacyProfileSettings,
     eventProfiles: input.eventProfiles.map((profile) => normalizeEventProfileInput(profile))
   };
 }
@@ -338,6 +382,12 @@ function normalizeEventProfileInput(profile: unknown): unknown {
   }
   const permissionSuffix = legacyPermissionSuffix(profile.permission, profile.permissionSuffix, profile.id);
   const { permission: _legacyPermission, ...profileWithoutLegacyPermission } = profile;
+  const normalizedProfile = {
+    ...profileWithoutLegacyPermission,
+    ...(isRecord(profileWithoutLegacyPermission.calendar) ? {
+      calendar: normalizeEventProfileCalendarInput(profileWithoutLegacyPermission.calendar)
+    } : {})
+  };
   const rawResponseClasses = Array.isArray(profile.poll.responseClasses)
     ? profile.poll.responseClasses.filter(isRecord)
     : [];
@@ -366,7 +416,7 @@ function normalizeEventProfileInput(profile: unknown): unknown {
     };
   });
   return {
-    ...profileWithoutLegacyPermission,
+    ...normalizedProfile,
     ...(permissionSuffix ? { permissionSuffix } : {}),
     questions: Array.isArray(profile.questions)
       ? profile.questions.map((question) => normalizeEventQuestionInput(question))
@@ -377,6 +427,16 @@ function normalizeEventProfileInput(profile: unknown): unknown {
       options
     }
   };
+}
+
+function normalizeEventProfileCalendarInput(calendar: Record<string, unknown>): Record<string, unknown> {
+  const {
+    enabled: _legacyEnabled,
+    directory: _legacyDirectory,
+    subscriptionToken: _legacySubscriptionToken,
+    ...nextCalendar
+  } = calendar;
+  return nextCalendar;
 }
 
 function normalizeEventQuestionInput(input: unknown): unknown {

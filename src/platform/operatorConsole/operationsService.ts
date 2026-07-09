@@ -175,11 +175,17 @@ const chatArchiveMediaParamsSchema = z.object({
   runtimeBindingId: requiredRuntimeBindingIdSchema
 }).strict();
 const eventCalendarParamsSchema = z.object({
-  scopeId: z.string().trim().min(1)
+  scopeId: z.string().trim().min(1),
+  calendarId: z.string().trim().min(1)
 });
 const eventCalendarRuntimeParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
 const eventCalendarFeedParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
-const eventAdoptionRuntimeParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
+const eventProfileOptionsRuntimeParamsSchema = z.object({
+  scopeId: z.string().trim().min(1)
+}).merge(selectedRuntimeSchema);
+const eventAdoptionRuntimeParamsSchema = eventProfileOptionsRuntimeParamsSchema.extend({
+  profileId: z.preprocess(firstQueryValue, z.string().trim().min(1))
+});
 const eventCalendarSubscriptionQuerySchema = z.object({
   token: z.preprocess(firstQueryValue, z.string().trim().min(1)),
   disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
@@ -191,7 +197,6 @@ const eventAdoptionInputSchema = selectedRuntimeSchema.extend({
   answers: z.record(z.string()).default({}),
   locale: z.string().trim().min(1).optional(),
   pollWaMsgId: z.string().trim().min(1).optional(),
-  announcementGroupWid: groupChatIdSchema.optional(),
   subgroupChatId: groupChatIdSchema.optional(),
   subgroupTitle: z.string().trim().min(1).optional()
 }).strict();
@@ -1900,6 +1905,29 @@ export class OperatorConsoleOperationsService {
       .map((group) => eventsGroupOption(group.chatId, group.displayName));
   }
 
+  private async eventsCommunityChildGroupOptions(
+    context: SelectedRuntimeContext,
+    communityGroup: OfficialEventsAdoptionOption | null
+  ): Promise<OfficialEventsAdoptionOption[]> {
+    if (!communityGroup) {
+      return [];
+    }
+    const groups = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        enrollmentStatus: { not: EnrollmentStatus.LEFT },
+        communityMetadata: {
+          is: {
+            linkedParentChatId: communityGroup.value
+          }
+        }
+      },
+      orderBy: { displayName: 'asc' },
+      select: { chatId: true, displayName: true }
+    });
+    return groups.map((group) => eventsGroupOption(group.chatId, group.displayName));
+  }
+
   private async assertScopeForRuntime(context: SelectedRuntimeContext, scopeId: string): Promise<void> {
     const scope = await this.db.scope.findFirst({
       where: { id: scopeId, botProfileId: context.botProfileId },
@@ -2479,48 +2507,86 @@ export class OperatorConsoleOperationsService {
   }
 
   async eventsCalendarSubscriptionInfo(input: unknown = {}) {
-    const { scopeId, runtimeBindingId } = eventCalendarRuntimeParamsSchema.parse(input ?? {});
+    const { scopeId, calendarId, runtimeBindingId } = eventCalendarRuntimeParamsSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
     const config = await this.eventsConfigForScope(scopeId, context);
-    const token = config.calendar.subscriptionToken.trim();
+    const calendar = eventsCalendarOrThrow(config, calendarId);
+    const token = calendar.subscriptionToken.trim();
     return {
       scopeId,
-      enabled: config.calendar.enabled,
+      calendarId,
+      label: calendar.label,
+      enabled: calendar.enabled,
       tokenConfigured: Boolean(token),
-      url: token ? this.eventsCalendarSubscriptionUrl(scopeId, runtimeBindingId, token) : ''
+      subscriptionToken: token,
+      url: token ? this.eventsCalendarSubscriptionUrl(scopeId, calendarId, runtimeBindingId, token) : ''
     };
   }
 
   async rotateEventsCalendarSubscriptionToken(input: unknown = {}) {
-    const { scopeId, runtimeBindingId } = eventCalendarRuntimeParamsSchema.parse(input ?? {});
+    const { scopeId, calendarId, runtimeBindingId } = eventCalendarRuntimeParamsSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
     const manager = await this.pluginStore.createPluginManager(context);
     const current = parseEventsConfig((await manager.resolveConfig(EVENTS_PLUGIN_ID, scopeId)).config);
+    const calendar = eventsCalendarOrThrow(current, calendarId);
     const token = randomBytes(32).toString('base64url');
-    await manager.configure(EVENTS_PLUGIN_ID, scopeId, {
-      ...current,
-      calendar: {
-        ...current.calendar,
-        subscriptionToken: token
-      }
-    });
-    await this.auditOperatorConsoleAction('official.events.calendar.token.rotated', { scopeId, runtimeBindingId });
+    await manager.configure(EVENTS_PLUGIN_ID, scopeId, eventsConfigWithUpdatedCalendar(current, calendarId, (candidate) => ({
+      ...candidate,
+      subscriptionToken: token
+    })));
+    await this.auditOperatorConsoleAction('official.events.calendar.token.rotated', { scopeId, calendarId, runtimeBindingId });
     return {
       scopeId,
-      enabled: current.calendar.enabled,
+      calendarId,
+      label: calendar.label,
+      enabled: calendar.enabled,
       tokenConfigured: true,
-      url: this.eventsCalendarSubscriptionUrl(scopeId, runtimeBindingId, token)
+      subscriptionToken: token,
+      url: this.eventsCalendarSubscriptionUrl(scopeId, calendarId, runtimeBindingId, token)
+    };
+  }
+
+  async officialEventsProfileOptions(input: unknown = {}) {
+    const { scopeId, runtimeBindingId } = eventProfileOptionsRuntimeParamsSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext({ runtimeBindingId });
+    await this.assertScopeForRuntime(context, scopeId);
+    const communityGroup = await this.eventsCommunityGroupForScope(context, scopeId);
+    const config = await this.eventsConfigForScope(scopeId, context);
+    const [announcementGroup, childGroupOptions] = await Promise.all([
+      this.eventsAnnouncementGroupForCommunity(context, communityGroup),
+      this.eventsCommunityChildGroupOptions(context, communityGroup)
+    ]);
+    const warnings = [
+      !communityGroup ? 'No scoped community group is registered for this scope.' : '',
+      communityGroup && childGroupOptions.length === 0 ? 'No child groups were found under the scoped community.' : ''
+    ].filter(Boolean);
+    return {
+      scopeId,
+      runtimeBindingId,
+      communityGroup,
+      announcementGroup,
+      childGroupOptions,
+      calendarOptions: config.calendars.map((calendar) => ({
+        value: calendar.id,
+        label: calendar.label && calendar.label !== calendar.id ? `${calendar.label} / ${calendar.id}` : calendar.id,
+        calendarId: calendar.id,
+        enabled: calendar.enabled,
+        directory: calendar.directory,
+        tokenConfigured: Boolean(calendar.subscriptionToken.trim())
+      })),
+      warnings
     };
   }
 
   async officialEventsAdoptionOptions(input: unknown = {}) {
-    const { scopeId, runtimeBindingId } = eventAdoptionRuntimeParamsSchema.parse(input ?? {});
+    const { scopeId, profileId, runtimeBindingId } = eventAdoptionRuntimeParamsSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
     await this.assertScopeForRuntime(context, scopeId);
     const config = await this.eventsConfigForScope(scopeId, context);
+    const profile = eventsProfileOrThrow(config, profileId);
     const communityGroup = await this.eventsCommunityGroupForScope(context, scopeId);
-    const announcementGroup = config.announcementGroupWid
-      ? await this.eventsGroupOptionForChatId(context, config.announcementGroupWid, 'Announcement group override')
+    const announcementGroup = profile.announcementGroupWid
+      ? await this.eventsGroupOptionForChatId(context, profile.announcementGroupWid, 'Announcement group override')
       : await this.eventsAnnouncementGroupForCommunity(context, communityGroup);
     const [pollOptions, groupOptions] = await Promise.all([
       this.eventsAdoptionPollOptions(context, announcementGroup),
@@ -2534,6 +2600,7 @@ export class OperatorConsoleOperationsService {
     ].filter(Boolean);
     return {
       scopeId,
+      profileId,
       runtimeBindingId,
       communityGroup,
       announcementGroup,
@@ -2559,20 +2626,21 @@ export class OperatorConsoleOperationsService {
   }
 
   async eventsCalendarSubscriptionDocument(params: unknown = {}, query: unknown = {}) {
-    const { scopeId, runtimeBindingId } = eventCalendarFeedParamsSchema.parse(params ?? {});
+    const { scopeId, calendarId, runtimeBindingId } = eventCalendarFeedParamsSchema.parse(params ?? {});
     const { token, disposition } = eventCalendarSubscriptionQuerySchema.parse(query ?? {});
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
     const config = await this.eventsConfigForScope(scopeId, context);
-    if (!config.calendar.enabled) {
-      throw httpError(404, 'Calendar subscription is disabled for this scope.');
+    const calendar = eventsCalendarOrThrow(config, calendarId);
+    if (!calendar.enabled) {
+      throw httpError(404, 'Calendar subscription is disabled for this calendar.');
     }
-    const expected = config.calendar.subscriptionToken.trim();
+    const expected = calendar.subscriptionToken.trim();
     if (!expected || !constantTimeEqual(expected, token)) {
       throw httpError(403, 'Invalid calendar subscription token.');
     }
-    const body = await this.refreshEventsCalendarDocument(context, config, scopeId);
+    const body = await this.refreshEventsCalendarDocument(context, config, scopeId, calendarId);
     return {
-      filename: `${safeFilename(scopeId)}.ics`,
+      filename: `${safeFilename(scopeId)}-${safeFilename(calendarId)}.ics`,
       mimeType: 'text/calendar; charset=utf-8',
       disposition: disposition ?? 'inline',
       body
@@ -2729,7 +2797,8 @@ export class OperatorConsoleOperationsService {
   private async refreshEventsCalendarDocument(
     context: SelectedRuntimeContext,
     config: ReturnType<typeof parseEventsConfig>,
-    scopeId: string
+    scopeId: string,
+    calendarId: string
   ): Promise<string> {
     const selectedConfig = this.configForRuntime(context);
     const registry = createPluginDatabaseRegistry({
@@ -2744,10 +2813,11 @@ export class OperatorConsoleOperationsService {
         appConfig: selectedConfig,
         config,
         scopeId,
+        calendarId,
         events
       });
       if (!filePath) {
-        throw httpError(404, 'Calendar subscription is disabled for this scope.');
+        throw httpError(404, 'Calendar subscription is disabled for this calendar.');
       }
       return await readFile(filePath, 'utf8');
     } finally {
@@ -2755,8 +2825,8 @@ export class OperatorConsoleOperationsService {
     }
   }
 
-  private eventsCalendarSubscriptionUrl(scopeId: string, runtimeBindingId: string, token: string): string {
-    const url = new URL(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(runtimeBindingId)}/${encodeURIComponent(scopeId)}.ics`, this.operatorConsolePublicOrigin());
+  private eventsCalendarSubscriptionUrl(scopeId: string, calendarId: string, runtimeBindingId: string, token: string): string {
+    const url = new URL(`/api/v1/plugins/official.events/calendar/${encodeURIComponent(runtimeBindingId)}/${encodeURIComponent(scopeId)}/${encodeURIComponent(calendarId)}.ics`, this.operatorConsolePublicOrigin());
     url.searchParams.set('token', token);
     return url.toString();
   }
@@ -3159,10 +3229,11 @@ function constantTimeEqual(left: string, right: string): boolean {
 
 function calendarEventsOrEmpty(
   registry: ReturnType<typeof createPluginDatabaseRegistry>,
-  scopeId: string
+  scopeId: string,
+  profileId?: string | undefined
 ) {
   try {
-    return listCalendarEvents(eventsDatabase(registry), scopeId);
+    return listCalendarEvents(eventsDatabase(registry), scopeId, profileId);
   } catch (error) {
     if (isMissingPluginDatabaseTable(error)) {
       return [];
@@ -3177,6 +3248,33 @@ function eventsGroupOption(chatId: string, displayName: string): OfficialEventsA
     value: chatId,
     label,
     chatId
+  };
+}
+
+function eventsProfileOrThrow(config: ReturnType<typeof parseEventsConfig>, profileId: string): ReturnType<typeof parseEventsConfig>['eventProfiles'][number] {
+  const profile = config.eventProfiles.find((candidate) => candidate.id === profileId);
+  if (!profile) {
+    throw httpError(404, `Unknown event profile: ${profileId}`);
+  }
+  return profile;
+}
+
+function eventsCalendarOrThrow(config: ReturnType<typeof parseEventsConfig>, calendarId: string): ReturnType<typeof parseEventsConfig>['calendars'][number] {
+  const calendar = config.calendars.find((candidate) => candidate.id === calendarId);
+  if (!calendar) {
+    throw httpError(404, `Unknown event calendar: ${calendarId}`);
+  }
+  return calendar;
+}
+
+function eventsConfigWithUpdatedCalendar(
+  config: ReturnType<typeof parseEventsConfig>,
+  calendarId: string,
+  update: (calendar: ReturnType<typeof parseEventsConfig>['calendars'][number]) => ReturnType<typeof parseEventsConfig>['calendars'][number]
+): ReturnType<typeof parseEventsConfig> {
+  return {
+    ...config,
+    calendars: config.calendars.map((calendar) => calendar.id === calendarId ? update(calendar) : calendar)
   };
 }
 

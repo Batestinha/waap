@@ -1386,7 +1386,6 @@ const runtimeActionSchemas = {
     answers: z.record(z.string()).default({}),
     locale: z.string().trim().min(1).optional(),
     pollWaMsgId: z.string().trim().min(1).optional(),
-    announcementGroupWid: runtimeGroupChatIdSchema.optional(),
     subgroupChatId: runtimeGroupChatIdSchema.optional(),
     subgroupTitle: z.string().trim().min(1).optional(),
     actorWid: z.string().trim().min(1).optional(),

@@ -5,7 +5,7 @@ import type { CommandContext } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
 import { requireOfficialCommandRuntime, requireScopeId } from '../shared';
 import { cancelEventLifecycle } from './cancellation';
-import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig, type EventProfile, type EventsConfig } from './config';
+import { calendarResourceForProfile, eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig, type EventCalendarResource, type EventProfile } from './config';
 import { formatEventDateTime } from './datetime';
 import { writeScopeCalendar } from './ics';
 import {
@@ -55,10 +55,10 @@ interface EventDraft {
   actorWid: string;
   actorAliases?: string[] | undefined;
   actorLabel: string;
-  announcementGroupWid: string;
+  defaultAnnouncementGroupWid?: string | undefined;
   timezone: string;
   profiles: EventProfile[];
-  calendar: EventsConfig['calendar'];
+  calendars: EventCalendarResource[];
   prefill: EventFlowPrefill;
   createdAt: string;
 }
@@ -130,10 +130,9 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     return { handled: true, text: ctx.t('official.events.notConfigured') };
   }
   const eventProfiles = localizeDefaultEventProfiles(config.eventProfiles, ctx.t);
-  const announcementGroupWid = config.announcementGroupWid ||
-    await context.communityAnnouncementGroupWidForScope?.(scopeId) ||
+  const defaultAnnouncementGroupWid = await context.communityAnnouncementGroupWidForScope?.(scopeId) ||
     ctx.groupWid;
-  if (!announcementGroupWid) {
+  if (!defaultAnnouncementGroupWid && !eventProfiles.some((profile) => profile.announcementGroupWid)) {
     return { handled: true, text: ctx.t('official.events.notConfigured') };
   }
 
@@ -193,10 +192,10 @@ async function startEventFlow(context: PluginCommandContext, ctx: CommandContext
     actorWid: ctx.message.senderWid,
     actorAliases,
     actorLabel: ctx.message.senderDisplayName ?? ctx.message.senderWid,
-    announcementGroupWid,
+    ...(defaultAnnouncementGroupWid ? { defaultAnnouncementGroupWid } : {}),
     timezone: config.timezone,
     profiles: eventProfiles,
-    calendar: config.calendar,
+    calendars: config.calendars,
     prefill,
     createdAt: new Date().toISOString()
   };
@@ -622,6 +621,11 @@ function registerEventFlowCompletionHandlers(
         await activeTransport.sendText(draft.chatId, t('official.events.permissionDenied'));
         return true;
       }
+      const announcementGroupWid = profile.announcementGroupWid || draft.defaultAnnouncementGroupWid;
+      if (!announcementGroupWid) {
+        await activeTransport.sendText(draft.chatId, t('official.events.notConfigured'));
+        return true;
+      }
       try {
         const db = eventsDatabase(runtime.databases);
         const eventId = newEventId();
@@ -635,7 +639,7 @@ function registerEventFlowCompletionHandlers(
           actorWid: draft.actorWid,
           scopeId: draft.scopeId,
           ...(draft.groupId ? { groupId: draft.groupId } : {}),
-          groupWid: draft.announcementGroupWid,
+          groupWid: announcementGroupWid,
           question: materialized.pollQuestion,
           options: selectedOptionLabels(profile),
           allowMultipleAnswers: profile.poll.allowMultipleAnswers,
@@ -659,7 +663,7 @@ function registerEventFlowCompletionHandlers(
           calendarStatus: 'included',
           actorWid: draft.actorWid,
           actorLabel: draft.actorLabel,
-          announcementGroupWid: draft.announcementGroupWid,
+          announcementGroupWid,
           pollWaMsgId: sent.messageId,
           pollQuestion: materialized.pollQuestion,
           pollOptions: materialized.pollOptions,
@@ -677,22 +681,26 @@ function registerEventFlowCompletionHandlers(
           updatedAt: now.toISOString()
         });
         try {
+          const calendar = calendarResourceForProfile(parseEventsConfig({
+            enabled: true,
+            timezone: draft.timezone,
+            cleanup: { retryDelaysMinutes: [], lastFailureMessage: '', lastFailureAt: '' },
+            adoption: {},
+            calendars: draft.calendars,
+            eventProfiles: draft.profiles
+          }), profile);
           await writeScopeCalendar({
             appConfig: runtime.config,
-            config: {
+            config: parseEventsConfig({
               enabled: true,
               timezone: draft.timezone,
-              announcementGroupWid: draft.announcementGroupWid,
-              calendar: draft.calendar,
-              cleanup: {
-                retryDelaysMinutes: [],
-                lastFailureMessage: '',
-                lastFailureAt: ''
-              },
+              cleanup: { retryDelaysMinutes: [], lastFailureMessage: '', lastFailureAt: '' },
               adoption: {},
+              calendars: draft.calendars,
               eventProfiles: draft.profiles
-            },
+            }),
             scopeId: draft.scopeId,
+            calendarId: profile.calendar.calendarId,
             events: listCalendarEvents(db, draft.scopeId)
           });
           await appendEventJsonLog(context, {
@@ -702,7 +710,7 @@ function registerEventFlowCompletionHandlers(
             actorWid: draft.actorWid,
             profileId: profile.id,
             pollWaMsgId: sent.messageId,
-            metadata: { calendarEnabled: draft.calendar.enabled }
+            metadata: { calendarEnabled: calendar?.enabled === true, calendarId: profile.calendar.calendarId }
           });
         } catch (error) {
           await appendEventJsonLog(context, {
@@ -723,7 +731,7 @@ function registerEventFlowCompletionHandlers(
           profileId: profile.id,
           pollWaMsgId: sent.messageId,
           metadata: {
-            announcementGroupWid: draft.announcementGroupWid,
+            announcementGroupWid,
             pollQuestion: materialized.pollQuestion,
             pollOptions: materialized.pollOptions,
             responseClasses: materialized.responseClasses,

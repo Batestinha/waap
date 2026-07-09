@@ -66,6 +66,7 @@ interface EventsProfileDraft {
   id: string;
   label: string;
   permissionSuffix: string;
+  announcementGroupWid: string;
   startsAtQuestionKey: string;
   questions: EventsQuestionDraft[];
   poll: {
@@ -80,30 +81,30 @@ interface EventsProfileDraft {
     cleanupOffsetHoursAfterStart: number;
   };
   calendar: {
+    calendarId: string;
     durationMinutes: number;
     locationQuestionKey: string;
     descriptionTemplate: string;
   };
 }
 
+interface EventCalendarDraft {
+  id: string;
+  label: string;
+  enabled: boolean;
+  directory: string;
+  subscriptionToken: string;
+}
+
 registerOperatorControlBuilder('official.events.event-profiles.v1', (props) => (
   <OfficialEventsProfileBuilder
+    control={props.control}
     config={props.config}
     scopeId={builderContextValue(props.context, 'scopeId')}
     runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
     refreshKey={props.refreshKey}
     onAuthLost={props.onAuthLost}
     onSaved={(nextConfig) => props.onConfigSaved(nextConfig, 'Event profile saved.')}
-  />
-));
-
-registerOperatorControlBuilder('official.events.calendar-subscription.v1', (props) => (
-  <EventsCalendarCard
-    control={props.control}
-    scopeId={builderContextValue(props.context, 'scopeId')}
-    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
-    refreshKey={props.refreshKey}
-    onAuthLost={props.onAuthLost}
   />
 ));
 
@@ -312,11 +313,20 @@ function secretConfigured(control: ControlValueResponse | undefined): boolean {
   return asRecord(control?.effectiveValue).configured === true;
 }
 
-function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void }): ReactElement {
+function EventsProfileCalendarSubscription(props: {
+  control: ControlValueResponse;
+  scopeId: string;
+  calendarId: string;
+  runtimeBindingId: string;
+  refreshKey: number;
+  onAuthLost: () => void;
+  onTokenChanged: (subscriptionToken: string) => void;
+}): ReactElement {
   const { message } = App.useApp();
   const [configuringFunnel, setConfiguringFunnel] = useState(false);
-  const statePath = props.scopeId && props.runtimeBindingId
-    ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
+  const endpointParams = { scopeId: props.scopeId, calendarId: props.calendarId };
+  const statePath = props.scopeId && props.calendarId && props.runtimeBindingId
+    ? withQueryParams(builderEndpoint(props.control, 'calendarState', endpointParams), { runtimeBindingId: props.runtimeBindingId })
     : null;
   const info = useOptionalPageData<JsonRecord>(
     statePath,
@@ -325,7 +335,8 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
   );
   const rotate = async () => {
     try {
-      await api(withQueryParams(builderEndpoint(props.control, 'rotateToken', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
+      const result = await api<JsonRecord>(withQueryParams(builderEndpoint(props.control, 'rotateToken', endpointParams), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
+      props.onTokenChanged(stringValue(result.subscriptionToken));
       message.success('Calendar token rotated.');
       info.reload();
     } catch (error) {
@@ -340,7 +351,7 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
     }
     setConfiguringFunnel(true);
     try {
-      await api(withQueryParams(builderEndpoint(props.control, 'configureFunnel', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
+      await api(withQueryParams(builderEndpoint(props.control, 'configureFunnel', endpointParams), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
       message.success('Calendar Funnel configuration requested.');
       info.reload();
     } catch (error) {
@@ -362,31 +373,30 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
         const funnelError = stringValue(funnel.lastError);
         const loginUrl = stringValue(funnel.loginUrl);
         return (
-          <Card title="Calendar Subscription" extra={<StatusTag value={data.enabled ? 'enabled' : 'disabled'} />}>
-            <Space direction="vertical" className="full-width">
-              {!publicUrl && privateUrl ? <Alert type="warning" showIcon message="Public calendar Funnel is not active. Cloud calendars may not be able to fetch the private URL." /> : null}
-              <Descriptions bordered size="small" column={1}>
-                <Descriptions.Item label="Token"><StatusTag value={data.tokenConfigured ? 'configured' : 'missing'} /></Descriptions.Item>
-                <Descriptions.Item label="Funnel"><StatusTag value={funnelActive ? 'public' : 'private'} /></Descriptions.Item>
-                <Descriptions.Item label="Subscription URL">{subscriptionUrl || 'No subscription URL'}</Descriptions.Item>
-                <Descriptions.Item label="Private URL">{privateUrl || 'No private URL'}</Descriptions.Item>
-              </Descriptions>
-              {funnelMessage ? funnelError
-                ? <Typography.Text type="danger">{funnelMessage}</Typography.Text>
-                : <Typography.Text>{funnelMessage}</Typography.Text> : null}
-              {funnelError ? <Typography.Text type="danger">{funnelError}</Typography.Text> : null}
-              <Space wrap>
-                <Button icon={<Settings size={15} />} loading={configuringFunnel} disabled={funnelActive} onClick={() => void configureFunnel()}>
-                  {funnelActive ? 'Funnel configured' : 'Configure public Funnel'}
-                </Button>
-                <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
-                <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
-                <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>
-                <Button disabled={!downloadUrl} href={downloadUrl} icon={<Download size={15} />}>Download .ics</Button>
-                {loginUrl ? <Button href={loginUrl} target="_blank" rel="noreferrer" icon={<ExternalLink size={15} />}>Open Tailscale login</Button> : null}
-              </Space>
+          <Space direction="vertical" className="full-width">
+            {!publicUrl && privateUrl ? <Alert type="warning" showIcon message="Public calendar Funnel is not active. Cloud calendars may not be able to fetch the private URL." /> : null}
+            <Descriptions bordered size="small" column={1}>
+              <Descriptions.Item label="Export"><StatusTag value={data.enabled ? 'enabled' : 'disabled'} /></Descriptions.Item>
+              <Descriptions.Item label="Token"><StatusTag value={data.tokenConfigured ? 'configured' : 'missing'} /></Descriptions.Item>
+              <Descriptions.Item label="Funnel"><StatusTag value={funnelActive ? 'public' : 'private'} /></Descriptions.Item>
+              <Descriptions.Item label="Subscription URL">{subscriptionUrl || 'No subscription URL'}</Descriptions.Item>
+              <Descriptions.Item label="Private URL">{privateUrl || 'No private URL'}</Descriptions.Item>
+            </Descriptions>
+            {funnelMessage ? funnelError
+              ? <Typography.Text type="danger">{funnelMessage}</Typography.Text>
+              : <Typography.Text>{funnelMessage}</Typography.Text> : null}
+            {funnelError ? <Typography.Text type="danger">{funnelError}</Typography.Text> : null}
+            <Space wrap>
+              <Button icon={<Settings size={15} />} loading={configuringFunnel} disabled={funnelActive} onClick={() => void configureFunnel()}>
+                {funnelActive ? 'Funnel configured' : 'Configure public Funnel'}
+              </Button>
+              <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
+              <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
+              <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>
+              <Button disabled={!downloadUrl} href={downloadUrl} icon={<Download size={15} />}>Download .ics</Button>
+              {loginUrl ? <Button href={loginUrl} target="_blank" rel="noreferrer" icon={<ExternalLink size={15} />}>Open Tailscale login</Button> : null}
             </Space>
-          </Card>
+          </Space>
         );
       }}
     </AsyncBoundary>
@@ -414,10 +424,6 @@ function OfficialEventsAdoptionPanel(props: {
   const [subgroupTitle, setSubgroupTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<JsonRecord | undefined>();
-  const optionsPath = props.control.descriptor.ui.builderEndpoints?.options
-    ? withQueryParams(builderEndpoint(props.control, 'options', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
-    : null;
-  const adoptionOptions = useOptionalPageData<JsonRecord>(optionsPath, props.refreshKey, props.onAuthLost);
 
   useEffect(() => {
     if (!profiles.some((profile) => profile.id === profileId)) {
@@ -426,15 +432,16 @@ function OfficialEventsAdoptionPanel(props: {
   }, [profiles, profileId]);
 
   const selectedProfile = profiles.find((profile) => profile.id === profileId) ?? profiles[0];
+  const optionsPath = props.control.descriptor.ui.builderEndpoints?.options && selectedProfile?.id
+    ? withQueryParams(builderEndpoint(props.control, 'options', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId, profileId: selectedProfile.id })
+    : null;
+  const adoptionOptions = useOptionalPageData<JsonRecord>(optionsPath, props.refreshKey, props.onAuthLost);
   const requiresPoll = mode === 'poll';
   const requiresGroup = mode === 'group';
   const adoptionOptionsData = adoptionOptions.data ?? {};
   const pollOptions = adoptionSelectOptions(adoptionOptionsData.pollOptions);
   const groupOptions = adoptionSelectOptions(adoptionOptionsData.groupOptions);
-  const selectedPoll = adoptionOptionForValue(pollOptions, pollWaMsgId);
   const selectedGroup = adoptionOptionForValue(groupOptions, subgroupChatId);
-  const announcementGroup = asRecord(adoptionOptionsData.announcementGroup);
-  const effectiveAnnouncementGroupWid = stringValue(announcementGroup.value);
   const profileOptions = profiles.map((profile) => ({
     value: profile.id,
     label: profile.label && profile.label !== profile.id ? `${profile.label} / ${profile.id}` : profile.id
@@ -489,7 +496,6 @@ function OfficialEventsAdoptionPanel(props: {
           locale: navigator.language || 'en',
           answers,
           ...(requiresPoll ? { pollWaMsgId: pollWaMsgId.trim() } : {}),
-          ...(requiresPoll && (selectedPoll?.chatId || effectiveAnnouncementGroupWid) ? { announcementGroupWid: selectedPoll?.chatId ?? effectiveAnnouncementGroupWid } : {}),
           ...(requiresGroup ? { subgroupChatId: subgroupChatId.trim() } : {}),
           ...(requiresGroup && (selectedGroup?.label || subgroupTitle.trim()) ? { subgroupTitle: selectedGroup?.label ?? subgroupTitle.trim() } : {})
         }
@@ -534,6 +540,9 @@ function OfficialEventsAdoptionPanel(props: {
               options={profileOptions}
               onChange={(value) => {
                 setProfileId(value ?? '');
+                setPollWaMsgId('');
+                setSubgroupChatId('');
+                setSubgroupTitle('');
                 setResult(undefined);
               }}
             />
@@ -889,6 +898,7 @@ function builderEndpoint(control: ControlValueResponse, key: string, params: Rec
 }
 
 function OfficialEventsProfileBuilder(props: {
+  control: ControlValueResponse;
   config: JsonRecord;
   scopeId: string;
   runtimeBindingId: string;
@@ -898,9 +908,14 @@ function OfficialEventsProfileBuilder(props: {
 }): ReactElement {
   const { message, modal } = App.useApp();
   const profiles = useMemo(() => eventProfiles(props.config), [props.config]);
+  const [calendars, setCalendars] = useState<EventCalendarDraft[]>(() => eventCalendarDrafts(props.config));
   const [selectedId, setSelectedId] = useState('');
   const selected = profiles.find((profile) => stringValue(profile.id) === selectedId) ?? profiles[0] ?? defaultEventProfile('event');
   const [draft, setDraft] = useState<EventsProfileDraft>(() => eventProfileDraftFromRecord(selected));
+  const optionsPath = props.control.descriptor.ui.builderEndpoints?.options
+    ? withQueryParams(builderEndpoint(props.control, 'options', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
+    : null;
+  const profileOptions = useOptionalPageData<JsonRecord>(optionsPath, props.refreshKey, props.onAuthLost);
 
   useEffect(() => {
     if (!profiles.some((profile) => stringValue(profile.id) === selectedId)) {
@@ -912,9 +927,19 @@ function OfficialEventsProfileBuilder(props: {
     setDraft(eventProfileDraftFromRecord(selected));
   }, [selected]);
 
+  useEffect(() => {
+    setCalendars(eventCalendarDrafts(props.config));
+  }, [props.config]);
+
   const questionOptions = draft.questions.map((question) => ({
     value: question.key,
     label: `${question.prompt || question.key} (${question.key || 'new'})`
+  }));
+  const childGroupOptions = adoptionSelectOptions(profileOptions.data?.childGroupOptions);
+  const selectedCalendar = calendars.find((calendar) => calendar.id === draft.calendar.calendarId);
+  const calendarOptions = calendars.map((calendar) => ({
+    value: calendar.id,
+    label: calendar.label && calendar.label !== calendar.id ? `${calendar.label} / ${calendar.id}` : calendar.id
   }));
   const datetimeQuestionOptions = draft.questions
     .filter((question) => question.type === 'datetime')
@@ -934,12 +959,17 @@ function OfficialEventsProfileBuilder(props: {
     ...current,
     calendar: { ...current.calendar, ...patch }
   }));
+  const updateCalendarResource = (patch: Partial<EventCalendarDraft>) => {
+    if (!selectedCalendar) return;
+    setCalendars((current) => current.map((calendar) => calendar.id === selectedCalendar.id ? { ...calendar, ...patch } : calendar));
+  };
+  const updateCalendarToken = (subscriptionToken: string) => updateCalendarResource({ subscriptionToken });
 
   const saveProfile = async (): Promise<boolean> => {
     try {
-      const profile = eventProfileRecordFromDraft(draft);
+      const profile = eventProfileRecordFromDraft(draft, new Set(calendars.map((calendar) => calendar.id)));
       const nextProfiles = upsertProfile(profiles, stringValue(selected.id), profile);
-      await props.onSaved({ ...props.config, eventProfiles: nextProfiles });
+      await props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles });
       setSelectedId(stringValue(profile.id));
       return true;
     } catch (error) {
@@ -950,8 +980,31 @@ function OfficialEventsProfileBuilder(props: {
 
   const addProfile = () => {
     const profile = defaultEventProfile(uniqueProfileId(profiles, 'event'));
-    props.onSaved({ ...props.config, eventProfiles: [...profiles, profile] });
+    props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: [...profiles, profile] });
     setSelectedId(stringValue(profile.id));
+  };
+
+  const generateCalendar = async () => {
+    const calendar = defaultEventCalendarDraft(uniqueCalendarId(calendars, draft.id || 'calendar'), draft.label || draft.id || 'Calendar');
+    const nextCalendars = [...calendars, calendar];
+    const nextDraft = {
+      ...draft,
+      calendar: {
+        ...draft.calendar,
+        calendarId: calendar.id
+      }
+    };
+    try {
+      const profile = eventProfileRecordFromDraft(nextDraft, new Set(nextCalendars.map((candidate) => candidate.id)));
+      const nextProfiles = upsertProfile(profiles, stringValue(selected.id), profile);
+      await props.onSaved({ ...props.config, calendars: nextCalendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles });
+      setCalendars(nextCalendars);
+      setDraft(nextDraft);
+      setSelectedId(stringValue(profile.id));
+      message.success('Calendar generated.');
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
   };
 
   const deleteProfile = () => {
@@ -965,7 +1018,7 @@ function OfficialEventsProfileBuilder(props: {
       okButtonProps: { danger: true },
       onOk: () => {
         const nextProfiles = profiles.filter((profile) => stringValue(profile.id) !== stringValue(selected.id));
-        props.onSaved({ ...props.config, eventProfiles: nextProfiles });
+        props.onSaved({ ...props.config, calendars: calendars.map(eventCalendarRecordFromDraft), eventProfiles: nextProfiles });
         setSelectedId(stringValue(nextProfiles[0]?.id));
       }
     });
@@ -1024,7 +1077,24 @@ function OfficialEventsProfileBuilder(props: {
                   onChange={(value) => setDraft({ ...draft, startsAtQuestionKey: value ?? '' })}
                 />
               </label>
+              <label className="events-field">
+                <span>Announcement group override</span>
+                <StringListInput
+                  mode="multiple"
+                  maxCount={1}
+                  value={draft.announcementGroupWid ? [draft.announcementGroupWid] : []}
+                  options={childGroupOptions.map(({ value, label }) => ({ value, label }))}
+                  placeholder="Default announcement group"
+                  onChange={(value) => setDraft({ ...draft, announcementGroupWid: value.at(-1) ?? '' })}
+                  onCommit={() => undefined}
+                />
+              </label>
             </div>
+
+            {profileOptions.error ? <Alert type="warning" showIcon message="Unable to load profile options" description={profileOptions.error} /> : null}
+            {asArray(profileOptions.data?.warnings).map((warning, index) => (
+              <Alert key={index} type="warning" showIcon message={stringValue(warning)} />
+            ))}
 
             <EventsQuestionBuilder questions={draft.questions} onChange={(questions) => setDraft((current) => reconcileEventQuestionReferences(current, questions))} />
 
@@ -1068,7 +1138,41 @@ function OfficialEventsProfileBuilder(props: {
             />
 
             <BuilderSection title="Calendar">
+              <Typography.Text type="secondary">Write a scoped .ics export for event subscribers.</Typography.Text>
               <div className="page-grid two-column">
+                <label className="events-field">
+                  <span>Calendar export</span>
+                  <Select
+                    allowClear
+                    value={draft.calendar.calendarId || undefined}
+                    options={calendarOptions}
+                    placeholder="Select calendar"
+                    notFoundContent="Generate a calendar"
+                    onChange={(value) => updateCalendar({ calendarId: value ?? '' })}
+                  />
+                </label>
+                <Space align="end" wrap>
+                  <Button icon={<Plus size={15} />} onClick={() => void generateCalendar()}>Generate calendar</Button>
+                  {selectedCalendar ? (
+                    <Checkbox checked={selectedCalendar.enabled} onChange={(event) => updateCalendarResource({ enabled: event.target.checked })}>Enabled</Checkbox>
+                  ) : null}
+                </Space>
+                {selectedCalendar ? (
+                  <>
+                    <label className="events-field">
+                      <span>Calendar label</span>
+                      <Input value={selectedCalendar.label} onChange={(event) => updateCalendarResource({ label: event.target.value })} />
+                    </label>
+                    <label className="events-field">
+                      <span>Calendar directory</span>
+                      <Input value={selectedCalendar.directory} onChange={(event) => updateCalendarResource({ directory: event.target.value })} />
+                    </label>
+                  </>
+                ) : null}
+                <label className="events-field">
+                  <span>Calendar ID</span>
+                  <Input disabled value={selectedCalendar?.id ?? 'No calendar selected'} />
+                </label>
                 <label className="events-field">
                   <span>Duration minutes</span>
                   <InputNumber min={1} max={10080} value={draft.calendar.durationMinutes} className="full-width" onChange={(value) => updateCalendar({ durationMinutes: Number(value ?? 240) })} />
@@ -1090,6 +1194,19 @@ function OfficialEventsProfileBuilder(props: {
                 multiline
                 onChange={(descriptionTemplate) => updateCalendar({ descriptionTemplate })}
               />
+              {selectedCalendar ? (
+                <EventsProfileCalendarSubscription
+                  control={props.control}
+                  scopeId={props.scopeId}
+                  calendarId={selectedCalendar.id}
+                  runtimeBindingId={props.runtimeBindingId}
+                  refreshKey={props.refreshKey}
+                  onAuthLost={props.onAuthLost}
+                  onTokenChanged={updateCalendarToken}
+                />
+              ) : (
+                <Alert type="info" showIcon message="Select or generate a calendar export for this profile." />
+              )}
             </BuilderSection>
 
             <Button type="primary" icon={<CheckCircle2 size={15} />} onClick={() => void saveProfile()}>Save profile</Button>
@@ -1585,6 +1702,35 @@ function eventProfiles(config: JsonRecord): JsonRecord[] {
   return profiles.length ? profiles : [defaultEventProfile('event')];
 }
 
+function eventCalendarDrafts(config: JsonRecord): EventCalendarDraft[] {
+  const calendars = asArray(config.calendars).map(asRecord)
+    .map(eventCalendarDraftFromRecord)
+    .filter((calendar) => calendar.id || calendar.label);
+  return calendars.length ? calendars : [defaultEventCalendarDraft('events', 'Events')];
+}
+
+function eventCalendarDraftFromRecord(calendar: JsonRecord): EventCalendarDraft {
+  const fallback = defaultEventCalendarDraft(stringValue(calendar.id, 'events'), stringValue(calendar.label, 'Events'));
+  return {
+    id: stringValue(calendar.id, fallback.id),
+    label: stringValue(calendar.label, fallback.label),
+    enabled: calendar.enabled !== false,
+    directory: stringValue(calendar.directory, fallback.directory),
+    subscriptionToken: stringValue(calendar.subscriptionToken, fallback.subscriptionToken)
+  };
+}
+
+function eventCalendarRecordFromDraft(calendar: EventCalendarDraft): JsonRecord {
+  validateEventCalendarDraft(calendar);
+  return {
+    id: calendar.id.trim(),
+    label: calendar.label.trim(),
+    enabled: calendar.enabled,
+    directory: calendar.directory.trim() || 'calendar',
+    subscriptionToken: calendar.subscriptionToken.trim()
+  };
+}
+
 function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   const fallback = defaultEventProfileDraft(stringValue(profile.id, 'event'));
   const poll = asRecord(profile.poll);
@@ -1630,6 +1776,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     id: stringValue(profile.id, 'event'),
     label: stringValue(profile.label, 'Event'),
     permissionSuffix: eventProfilePermissionSuffix(profile),
+    announcementGroupWid: stringValue(profile.announcementGroupWid),
     startsAtQuestionKey: stringValue(profile.startsAtQuestionKey, 'startsAt'),
     questions: questions.length ? questions : fallback.questions,
     poll: {
@@ -1644,6 +1791,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
       cleanupOffsetHoursAfterStart: Number(group.cleanupOffsetHoursAfterStart ?? fallback.group.cleanupOffsetHoursAfterStart)
     },
     calendar: {
+      calendarId: stringValue(calendar.calendarId, fallback.calendar.calendarId),
       durationMinutes: Number(calendar.durationMinutes ?? fallback.calendar.durationMinutes),
       locationQuestionKey: stringValue(calendar.locationQuestionKey, fallback.calendar.locationQuestionKey),
       descriptionTemplate: stringValue(calendar.descriptionTemplate, fallback.calendar.descriptionTemplate)
@@ -1651,7 +1799,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
   };
 }
 
-function eventProfileRecordFromDraft(draft: EventsProfileDraft): JsonRecord {
+function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = new Set<string>(['events'])): JsonRecord {
   const id = draft.id.trim();
   const label = draft.label.trim();
   const permissionSuffix = (draft.permissionSuffix.trim() || id).trim();
@@ -1687,6 +1835,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft): JsonRecord {
     id,
     label,
     permissionSuffix,
+    announcementGroupWid: draft.announcementGroupWid.trim(),
     startsAtQuestionKey: draft.startsAtQuestionKey.trim(),
     questions,
     poll: {
@@ -1701,12 +1850,14 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft): JsonRecord {
       cleanupOffsetHoursAfterStart: Number(draft.group.cleanupOffsetHoursAfterStart)
     },
     calendar: {
+      calendarId: draft.calendar.calendarId.trim(),
       durationMinutes: Number(draft.calendar.durationMinutes),
       locationQuestionKey: draft.calendar.locationQuestionKey.trim(),
       descriptionTemplate: draft.calendar.descriptionTemplate.trim()
     }
-  }, responseClassIds);
+  }, responseClassIds, calendarIds);
   const calendar: JsonRecord = {
+    calendarId: draft.calendar.calendarId.trim(),
     durationMinutes: Number(draft.calendar.durationMinutes)
   };
   if (draft.calendar.locationQuestionKey.trim()) {
@@ -1719,6 +1870,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft): JsonRecord {
     id,
     label,
     permissionSuffix,
+    ...(draft.announcementGroupWid.trim() ? { announcementGroupWid: draft.announcementGroupWid.trim() } : {}),
     startsAtQuestionKey: draft.startsAtQuestionKey.trim(),
     questions: storedQuestions,
     poll: {
@@ -1742,6 +1894,7 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     id,
     label: 'Event',
     permissionSuffix: id,
+    announcementGroupWid: '',
     startsAtQuestionKey: 'startsAt',
     questions: [
       { key: 'startsAt', prompt: 'When', type: 'datetime', required: true, choices: [] },
@@ -1759,6 +1912,7 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
       cleanupOffsetHoursAfterStart: 48
     },
     calendar: {
+      calendarId: 'events',
       durationMinutes: 240,
       locationQuestionKey: 'place',
       descriptionTemplate: ''
@@ -1770,10 +1924,40 @@ function defaultEventProfile(id: string): JsonRecord {
   return eventProfileRecordFromDraft(defaultEventProfileDraft(id));
 }
 
+function defaultEventCalendarDraft(id: string, label: string): EventCalendarDraft {
+  return {
+    id: normalizeCalendarId(id),
+    label: label.trim() || 'Calendar',
+    enabled: true,
+    directory: 'calendar',
+    subscriptionToken: ''
+  };
+}
+
 function upsertProfile(profiles: JsonRecord[], previousId: string, profile: JsonRecord): JsonRecord[] {
   const index = profiles.findIndex((candidate) => stringValue(candidate.id) === previousId);
   if (index === -1) return [...profiles, profile];
   return profiles.map((candidate, candidateIndex) => candidateIndex === index ? profile : candidate);
+}
+
+function uniqueCalendarId(calendars: EventCalendarDraft[], base: string): string {
+  const used = new Set(calendars.map((calendar) => calendar.id));
+  const normalizedBase = normalizeCalendarId(base || 'calendar');
+  let index = calendars.length + 1;
+  let candidate = normalizedBase;
+  while (used.has(candidate)) {
+    candidate = `${normalizedBase}-${index}`;
+    index += 1;
+  }
+  return candidate;
+}
+
+function normalizeCalendarId(input: string): string {
+  const normalized = input.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').replace(/-+/g, '-');
+  if (/^[a-z][a-z0-9-]*$/.test(normalized)) {
+    return normalized;
+  }
+  return 'calendar';
 }
 
 function uniqueProfileId(profiles: JsonRecord[], base: string): string {
@@ -2095,9 +2279,12 @@ function uniqueDraftId<T>(items: T[], base: string, key: keyof T): string {
   return candidate;
 }
 
-function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: Set<string>): void {
+function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: Set<string>, calendarIds: Set<string>): void {
   if (!/^[a-z][a-z0-9-]*$/.test(draft.id)) {
     throw new Error('Profile ID must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens.');
+  }
+  if (draft.announcementGroupWid && !/^[^\s@]+@g\.us$/i.test(draft.announcementGroupWid)) {
+    throw new Error('Announcement group override must be a WhatsApp group ID selected from the scoped community.');
   }
   if (!draft.label) {
     throw new Error('Profile label is required.');
@@ -2193,6 +2380,9 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
   if (!Number.isInteger(draft.calendar.durationMinutes) || draft.calendar.durationMinutes < 1 || draft.calendar.durationMinutes > 10080) {
     throw new Error('Calendar duration must be between 1 and 10080 minutes.');
   }
+  if (draft.calendar.calendarId && !calendarIds.has(draft.calendar.calendarId)) {
+    throw new Error('Calendar export must reference a configured calendar.');
+  }
   if (draft.calendar.locationQuestionKey && !questionKeys.has(draft.calendar.locationQuestionKey)) {
     throw new Error('Calendar location question must reference an existing question.');
   }
@@ -2208,6 +2398,21 @@ function validateEventProfileDraft(draft: EventsProfileDraft, responseClassIds: 
         throw new Error(`${label} references unknown token {${tokenName}}.`);
       }
     }
+  }
+}
+
+function validateEventCalendarDraft(calendar: EventCalendarDraft): void {
+  if (!/^[a-z][a-z0-9-]*$/.test(calendar.id.trim())) {
+    throw new Error('Calendar ID must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens.');
+  }
+  if (!calendar.label.trim()) {
+    throw new Error('Calendar label is required.');
+  }
+  if (!calendar.directory.trim()) {
+    throw new Error('Calendar directory is required.');
+  }
+  if (calendar.directory.startsWith('/') || calendar.directory.split(/[\\/]+/).some((part) => part === '.' || part === '..')) {
+    throw new Error('Calendar directory must be a relative path without dot segments.');
   }
 }
 

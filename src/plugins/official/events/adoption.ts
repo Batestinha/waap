@@ -2,7 +2,7 @@ import type { PluginCommandContext } from '../../../platform/pluginRuntime/types
 import { requireOfficialCommandRuntime, type OfficialPluginCommandRuntime } from '../shared';
 import { eventFlowAnswersFromRaw } from './flow';
 import { materializeEventLifecycle } from './materialize';
-import { parseEventsConfig } from './config';
+import { calendarResourceForProfile, parseEventsConfig } from './config';
 import { writeScopeCalendar } from './ics';
 import { appendScopeEventJsonLog } from './log';
 import { EVENTS_JOBS } from './manifest';
@@ -28,7 +28,6 @@ export interface EventAdoptionInput {
   answers: Record<string, string>;
   locale?: string | undefined;
   pollWaMsgId?: string | undefined;
-  announcementGroupWid?: string | undefined;
   subgroupChatId?: string | undefined;
   subgroupTitle?: string | undefined;
   actorWid: string;
@@ -83,6 +82,11 @@ export async function adoptEventLifecycle(input: {
   if (!profile) {
     return { status: 'failed', reason: `Unknown event profile: ${adoption.profileId}` };
   }
+  const announcementGroupWid = profile.announcementGroupWid ||
+    await input.context.communityAnnouncementGroupWidForScope?.(adoption.scopeId);
+  if (origin === 'adopted_poll' && !announcementGroupWid) {
+    return { status: 'failed', reason: 'Announcement group is not configured for this event profile.' };
+  }
   const answers = eventFlowAnswersFromRaw({
     profile,
     answers: adoption.answers,
@@ -124,7 +128,7 @@ export async function adoptEventLifecycle(input: {
     calendarStatus: 'included',
     actorWid: adoption.actorWid,
     actorLabel: adoption.actorLabel,
-    ...(adoption.announcementGroupWid ? { announcementGroupWid: adoption.announcementGroupWid } : {}),
+    ...(announcementGroupWid ? { announcementGroupWid } : {}),
     ...(adoption.pollWaMsgId ? { pollWaMsgId: adoption.pollWaMsgId } : {}),
     ...(adoption.pollWaMsgId ? { pollQuestion: materialized.pollQuestion } : {}),
     pollOptions: adoption.pollWaMsgId ? materialized.pollOptions : [],
@@ -172,8 +176,10 @@ export async function adoptEventLifecycle(input: {
     appConfig: runtime.config,
     config,
     scopeId: adoption.scopeId,
+    calendarId: profile.calendar.calendarId,
     events: listCalendarEvents(db, adoption.scopeId)
   });
+  const calendar = calendarResourceForProfile(config, profile);
   appendEventLog(db, {
     eventId: event.id,
     action: 'events.adopted',
@@ -200,6 +206,8 @@ export async function adoptEventLifecycle(input: {
       startsAt: event.startsAt,
       closeAt: event.closeAt,
       cleanupAt: event.cleanupAt,
+      calendarId: calendar?.id ?? '',
+      calendarEnabled: calendar?.enabled === true,
       groupValidation
     }
   });
@@ -246,7 +254,6 @@ function normalizeAdoptionInput(input: EventAdoptionInput): EventAdoptionInput {
   return {
     ...input,
     pollWaMsgId: input.pollWaMsgId?.trim() || undefined,
-    announcementGroupWid: input.announcementGroupWid?.trim() || undefined,
     subgroupChatId: input.subgroupChatId?.trim().toLowerCase() || undefined,
     subgroupTitle: input.subgroupTitle?.trim() || undefined,
     actorWid: input.actorWid.trim() || 'operator-console@system',
