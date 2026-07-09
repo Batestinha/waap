@@ -6,7 +6,7 @@ import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
-import { SchemaForm } from '../components/SchemaForm';
+import { SchemaForm, StringListInput } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
@@ -113,6 +113,7 @@ registerOperatorControlBuilder('official.events.adoption.v1', (props) => (
     config={props.config}
     scopeId={builderContextValue(props.context, 'scopeId')}
     runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+    refreshKey={props.refreshKey}
     onAuthLost={props.onAuthLost}
     onChanged={props.onChanged}
   />
@@ -392,31 +393,31 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
   );
 }
 
-type EventAdoptionMode = 'poll' | 'group' | 'pair';
+type EventAdoptionMode = 'poll' | 'group';
 
 function OfficialEventsAdoptionPanel(props: {
   control: ControlValueResponse;
   config: JsonRecord;
   scopeId: string;
   runtimeBindingId: string;
+  refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
 }): ReactElement {
   const { message } = App.useApp();
   const profiles = useMemo(() => eventProfiles(props.config).map(eventProfileDraftFromRecord), [props.config]);
-  const [mode, setMode] = useState<EventAdoptionMode>('pair');
+  const [mode, setMode] = useState<EventAdoptionMode>('poll');
   const [profileId, setProfileId] = useState('');
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [pollWaMsgId, setPollWaMsgId] = useState('');
-  const [announcementGroupWid, setAnnouncementGroupWid] = useState(() => stringValue(props.config.announcementGroupWid));
   const [subgroupChatId, setSubgroupChatId] = useState('');
   const [subgroupTitle, setSubgroupTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<JsonRecord | undefined>();
-
-  useEffect(() => {
-    setAnnouncementGroupWid(stringValue(props.config.announcementGroupWid));
-  }, [props.config]);
+  const optionsPath = props.control.descriptor.ui.builderEndpoints?.options
+    ? withQueryParams(builderEndpoint(props.control, 'options', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
+    : null;
+  const adoptionOptions = useOptionalPageData<JsonRecord>(optionsPath, props.refreshKey, props.onAuthLost);
 
   useEffect(() => {
     if (!profiles.some((profile) => profile.id === profileId)) {
@@ -425,8 +426,15 @@ function OfficialEventsAdoptionPanel(props: {
   }, [profiles, profileId]);
 
   const selectedProfile = profiles.find((profile) => profile.id === profileId) ?? profiles[0];
-  const requiresPoll = mode === 'poll' || mode === 'pair';
-  const requiresGroup = mode === 'group' || mode === 'pair';
+  const requiresPoll = mode === 'poll';
+  const requiresGroup = mode === 'group';
+  const adoptionOptionsData = adoptionOptions.data ?? {};
+  const pollOptions = adoptionSelectOptions(adoptionOptionsData.pollOptions);
+  const groupOptions = adoptionSelectOptions(adoptionOptionsData.groupOptions);
+  const selectedPoll = adoptionOptionForValue(pollOptions, pollWaMsgId);
+  const selectedGroup = adoptionOptionForValue(groupOptions, subgroupChatId);
+  const announcementGroup = asRecord(adoptionOptionsData.announcementGroup);
+  const effectiveAnnouncementGroupWid = stringValue(announcementGroup.value);
   const profileOptions = profiles.map((profile) => ({
     value: profile.id,
     label: profile.label && profile.label !== profile.id ? `${profile.label} / ${profile.id}` : profile.id
@@ -435,6 +443,14 @@ function OfficialEventsAdoptionPanel(props: {
   useEffect(() => {
     setAnswers((current) => reconcileAdoptionAnswers(current, selectedProfile));
   }, [selectedProfile]);
+
+  const selectedGroupLabel = selectedGroup?.label ?? '';
+
+  useEffect(() => {
+    if (selectedGroupLabel) {
+      setSubgroupTitle(selectedGroupLabel);
+    }
+  }, [selectedGroupLabel]);
 
   const updateAnswer = (key: string, value: string) => {
     setAnswers((current) => ({ ...current, [key]: value }));
@@ -446,11 +462,11 @@ function OfficialEventsAdoptionPanel(props: {
       return;
     }
     if (requiresPoll && !pollWaMsgId.trim()) {
-      message.error('Enter the poll message ID.');
+      message.error('Select a poll.');
       return;
     }
     if (requiresGroup && !subgroupChatId.trim()) {
-      message.error('Enter the event group ID.');
+      message.error('Select an event group.');
       return;
     }
     const missing = selectedProfile.questions
@@ -473,9 +489,9 @@ function OfficialEventsAdoptionPanel(props: {
           locale: navigator.language || 'en',
           answers,
           ...(requiresPoll ? { pollWaMsgId: pollWaMsgId.trim() } : {}),
-          ...(announcementGroupWid.trim() ? { announcementGroupWid: announcementGroupWid.trim() } : {}),
+          ...(requiresPoll && (selectedPoll?.chatId || effectiveAnnouncementGroupWid) ? { announcementGroupWid: selectedPoll?.chatId ?? effectiveAnnouncementGroupWid } : {}),
           ...(requiresGroup ? { subgroupChatId: subgroupChatId.trim() } : {}),
-          ...(subgroupTitle.trim() ? { subgroupTitle: subgroupTitle.trim() } : {})
+          ...(requiresGroup && (selectedGroup?.label || subgroupTitle.trim()) ? { subgroupTitle: selectedGroup?.label ?? subgroupTitle.trim() } : {})
         }
       });
       setResult(payload);
@@ -505,7 +521,6 @@ function OfficialEventsAdoptionPanel(props: {
             <Select
               value={mode}
               options={[
-                { value: 'pair', label: 'Poll and group' },
                 { value: 'poll', label: 'Poll only' },
                 { value: 'group', label: 'Group only' }
               ]}
@@ -526,30 +541,52 @@ function OfficialEventsAdoptionPanel(props: {
         </div>
 
         {requiresPoll ? (
-          <div className="page-grid two-column">
+          <div className="page-grid single-column">
             <label className="events-field">
-              <span>Poll message ID</span>
-              <Input value={pollWaMsgId} onChange={(event) => setPollWaMsgId(event.target.value)} />
-            </label>
-            <label className="events-field">
-              <span>Announcement group</span>
-              <Input value={announcementGroupWid} onChange={(event) => setAnnouncementGroupWid(event.target.value)} />
+              <span>Poll</span>
+              <StringListInput
+                mode="multiple"
+                maxCount={1}
+                value={pollWaMsgId ? [pollWaMsgId] : []}
+                options={pollOptions.map(({ value, label }) => ({ value, label }))}
+                placeholder="Select a poll"
+                onChange={(value) => {
+                  setPollWaMsgId(value.at(-1) ?? '');
+                  setResult(undefined);
+                }}
+                onCommit={() => undefined}
+              />
             </label>
           </div>
         ) : null}
 
         {requiresGroup ? (
-          <div className="page-grid two-column">
+          <div className="page-grid single-column">
             <label className="events-field">
-              <span>Event group ID</span>
-              <Input value={subgroupChatId} onChange={(event) => setSubgroupChatId(event.target.value)} />
-            </label>
-            <label className="events-field">
-              <span>Event group title</span>
-              <Input value={subgroupTitle} onChange={(event) => setSubgroupTitle(event.target.value)} />
+              <span>Event group</span>
+              <StringListInput
+                mode="multiple"
+                maxCount={1}
+                value={subgroupChatId ? [subgroupChatId] : []}
+                options={groupOptions.map(({ value, label }) => ({ value, label }))}
+                placeholder="Select a child group"
+                onChange={(value) => {
+                  const next = value.at(-1) ?? '';
+                  setSubgroupChatId(next);
+                  const option = adoptionOptionForValue(groupOptions, next);
+                  setSubgroupTitle(option?.label ?? '');
+                  setResult(undefined);
+                }}
+                onCommit={() => undefined}
+              />
             </label>
           </div>
         ) : null}
+
+        {adoptionOptions.error ? <Alert type="warning" showIcon message="Unable to load adoption options" description={adoptionOptions.error} /> : null}
+        {asArray(adoptionOptionsData.warnings).map((warning, index) => (
+          <Alert key={index} type="warning" showIcon message={stringValue(warning)} />
+        ))}
 
         {selectedProfile ? (
           <BuilderSection title="Event Answers">
@@ -611,6 +648,31 @@ function EventAdoptionAnswerInput(props: {
       />
     </label>
   );
+}
+
+interface AdoptionSelectOption {
+  value: string;
+  label: string;
+  chatId?: string | undefined;
+}
+
+function adoptionSelectOptions(value: unknown): AdoptionSelectOption[] {
+  return asArray(value)
+    .map(asRecord)
+    .map((option) => {
+      const chatId = stringValue(option.chatId);
+      const item: AdoptionSelectOption = {
+        value: stringValue(option.value),
+        label: stringValue(option.label),
+        ...(chatId ? { chatId } : {})
+      };
+      return item.value && item.label ? item : undefined;
+    })
+    .filter((option): option is AdoptionSelectOption => Boolean(option));
+}
+
+function adoptionOptionForValue(options: AdoptionSelectOption[], value: string): AdoptionSelectOption | undefined {
+  return options.find((option) => option.value === value);
 }
 
 function EventAdoptionResultSummary(props: { result: JsonRecord }): ReactElement {

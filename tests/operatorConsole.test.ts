@@ -1419,6 +1419,14 @@ describe('operator console', () => {
         tokenConfigured: true,
         url: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=next-token'
       })),
+      officialEventsAdoptionOptions: vi.fn(async () => ({
+        scopeId: 'scope-1',
+        runtimeBindingId: 'runtime-1',
+        announcementGroup: { value: 'announce@g.us', label: 'Announcements', chatId: 'announce@g.us' },
+        pollOptions: [{ value: 'poll-1', label: 'Bouldering in Sintra', chatId: 'announce@g.us' }],
+        groupOptions: [{ value: 'event-group@g.us', label: 'Bouldering Crew', chatId: 'event-group@g.us' }],
+        warnings: []
+      })),
       auditOperatorConsoleSystemAction: vi.fn(async () => undefined)
     };
     const calendarFunnelState = {
@@ -1472,11 +1480,21 @@ describe('operator console', () => {
       url: '/api/v1/plugins/official.events/calendar/scope-1/funnel?runtimeBindingId=runtime-1',
       headers
     });
+    const adoptionOptionsResponse = await server.inject({
+      method: 'GET',
+      url: '/api/v1/plugins/official.events/adoptions/scope-1/options?runtimeBindingId=runtime-1',
+      headers
+    });
     await server.close();
 
     expect(stateResponse.statusCode).toBe(200);
     expect(rotateResponse.statusCode).toBe(200);
     expect(configureFunnelResponse.statusCode).toBe(200);
+    expect(adoptionOptionsResponse.statusCode).toBe(200);
+    expect(adoptionOptionsResponse.json()).toMatchObject({
+      pollOptions: [{ value: 'poll-1', label: 'Bouldering in Sintra' }],
+      groupOptions: [{ value: 'event-group@g.us', label: 'Bouldering Crew' }]
+    });
     expect(stateResponse.json()).toMatchObject({
       publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token',
       calendarFunnel: {
@@ -1497,6 +1515,10 @@ describe('operator console', () => {
       path: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics'
     });
     expect(operations.rotateEventsCalendarSubscriptionToken).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      runtimeBindingId: 'runtime-1'
+    });
+    expect(operations.officialEventsAdoptionOptions).toHaveBeenCalledWith({
       scopeId: 'scope-1',
       runtimeBindingId: 'runtime-1'
     });
@@ -1667,6 +1689,8 @@ describe('operator console', () => {
     const pluginsPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/plugins/PluginsPage.tsx'), 'utf8');
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
     const builderRegistry = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/operatorControlBuilderRegistry.tsx'), 'utf8');
+    const operationsService = readFileSync(path.resolve('src/platform/operatorConsole/operationsService.ts'), 'utf8');
+    const botRuntimeMain = readFileSync(path.resolve('src/runtime/botProfile/main.ts'), 'utf8');
     const agents = readFileSync(path.resolve('AGENTS.md'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
@@ -1727,12 +1751,27 @@ describe('operator console', () => {
     expect(app).not.toContain("props.pluginId === 'official.nl-assistant'");
     expect(eventsControls).toContain("builderId: 'official.events.event-profiles.v1'");
     expect(eventsControls).toContain("builderId: 'official.events.calendar-subscription.v1'");
+    expect(eventsControls).toContain('Adopt an existing WhatsApp poll or event group');
+    expect(eventsControls).not.toContain('poll/group pair');
+    expect(eventsControls).toContain("options: '/api/v1/plugins/official.events/adoptions/:scopeId/options'");
     expect(eventsControls).toContain("state: '/api/v1/plugins/official.events/calendar/:scopeId'");
     expect(eventsControls).toContain("configureFunnel: '/api/v1/plugins/official.events/calendar/:scopeId/funnel'");
     expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.events/calendar/:scopeId/token'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
     expect(assistantControls).toContain("test: '/api/v1/plugins/official.nl-assistant/model-provider/test'");
     expect(builderHost).toContain('builderEndpoint(props.control');
+    expect(builderHost).toContain("type EventAdoptionMode = 'poll' | 'group'");
+    expect(builderHost).toContain('StringListInput');
+    expect(builderHost).toContain('adoptionSelectOptions');
+    expect(builderHost).not.toContain('Poll message ID');
+    expect(builderHost).not.toContain('Event group ID');
+    expect(builderHost).not.toContain('Poll and group');
+    expect(operationsService).toContain("mode: z.enum(['poll', 'group'])");
+    expect(operationsService).toContain('officialEventsAdoptionOptions');
+    expect(operationsService).toContain("messageType: 'poll_creation'");
+    expect(operationsService).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
+    expect(botRuntimeMain).toContain("mode: z.enum(['poll', 'group'])");
+    expect(botRuntimeMain).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
     expect(builderHost).not.toContain('/api/v1/plugins/official.events/calendar/');
     expect(builderHost).not.toContain('/api/v1/plugins/official.nl-assistant/model-provider/test');
     expect(schemaForm).toContain("descriptor.ui.widget === 'builder'");

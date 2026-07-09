@@ -47,10 +47,11 @@ export const eventsControls: ControlDescriptor[] = [
   }),
   control('calendar.directory', 'Calendar directory', 'Relative export directory under the events plugin data directory.', 50, { type: 'string', format: 'path' }, { widget: 'path' }),
   control('eventProfiles', 'Event profiles', 'Event profile definitions managed by the event profile builder.', 60, { type: 'array', items: { type: 'object' } }, { widget: 'builder', builderId: 'official.events.event-profiles.v1' }),
-  control('adoption', 'Adopt existing event', 'Adopt an existing WhatsApp poll, event group, or poll/group pair into official.events lifecycle management.', 70, { type: 'object', properties: {} }, {
+  control('adoption', 'Adopt existing event', 'Adopt an existing WhatsApp poll or event group into official.events lifecycle management.', 70, { type: 'object', properties: {} }, {
     widget: 'builder',
     builderId: 'official.events.adoption.v1',
     builderEndpoints: {
+      options: '/api/v1/plugins/official.events/adoptions/:scopeId/options',
       adopt: '/api/v1/plugins/official.events/adoptions'
     },
     hideWhenBuilderMounted: true

@@ -115,6 +115,7 @@ const eventCalendarScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
 const eventCalendarScopeContextSchema = eventCalendarScopeParamsSchema.merge(runtimeBindingQuerySchema);
+const eventAdoptionScopeContextSchema = eventCalendarScopeParamsSchema.merge(runtimeBindingQuerySchema);
 const archiveHistoryOnJoinScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
@@ -354,6 +355,11 @@ function platformSettingsModule(): OperatorConsoleModule {
       });
       server.post('/api/v1/plugins/official.events/calendar/:scopeId/token', async (request) =>
         deps.operations.rotateEventsCalendarSubscriptionToken(eventCalendarScopeContextSchema.parse({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        })));
+      server.get('/api/v1/plugins/official.events/adoptions/:scopeId/options', async (request) =>
+        deps.operations.officialEventsAdoptionOptions(eventAdoptionScopeContextSchema.parse({
           ...(request.params as Record<string, unknown>),
           ...(request.query as Record<string, unknown>)
         })));

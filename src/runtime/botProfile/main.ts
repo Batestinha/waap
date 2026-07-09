@@ -1381,7 +1381,7 @@ const runtimeActionSchemas = {
   }).strict(),
   officialEventsAdopt: z.object({
     scopeId: z.string().trim().min(1),
-    mode: z.enum(['poll', 'group', 'pair']),
+    mode: z.enum(['poll', 'group']),
     profileId: z.string().trim().min(1),
     answers: z.record(z.string()).default({}),
     locale: z.string().trim().min(1).optional(),

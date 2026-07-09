@@ -179,13 +179,14 @@ const eventCalendarParamsSchema = z.object({
 });
 const eventCalendarRuntimeParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
 const eventCalendarFeedParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
+const eventAdoptionRuntimeParamsSchema = eventCalendarParamsSchema.merge(selectedRuntimeSchema);
 const eventCalendarSubscriptionQuerySchema = z.object({
   token: z.preprocess(firstQueryValue, z.string().trim().min(1)),
   disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
 }).strict();
 const eventAdoptionInputSchema = selectedRuntimeSchema.extend({
   scopeId: z.string().trim().min(1),
-  mode: z.enum(['poll', 'group', 'pair']),
+  mode: z.enum(['poll', 'group']),
   profileId: z.string().trim().min(1),
   answers: z.record(z.string()).default({}),
   locale: z.string().trim().min(1).optional(),
@@ -203,6 +204,13 @@ type ChatArchiveBrowseInput = z.infer<typeof chatArchiveBrowseInputSchema>;
 type ChatArchiveDeleteInput = z.infer<typeof chatArchiveDeleteInputSchema>;
 type ChatArchiveExportInput = z.infer<typeof chatArchiveExportInputSchema>;
 type ChatArchiveMediaParams = z.infer<typeof chatArchiveMediaParamsSchema>;
+
+interface OfficialEventsAdoptionOption {
+  value: string;
+  label: string;
+  chatId?: string | undefined;
+  timestamp?: string | undefined;
+}
 
 const actionSchemas = {
   groupStatus: z.object({ chatId: groupChatIdSchema }),
@@ -1726,6 +1734,172 @@ export class OperatorConsoleOperationsService {
     return new ChatArchiveAccessService(this.db, context.botProfileId, context.runtimeBindingId);
   }
 
+  private async eventsCommunityGroupForScope(
+    context: SelectedRuntimeContext,
+    scopeId: string
+  ): Promise<OfficialEventsAdoptionOption | null> {
+    const policyGroup = await this.db.groupRegistry.findFirst({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        communityPolicy: {
+          is: {
+            enabled: true,
+            communityScopeId: scopeId
+          }
+        }
+      },
+      orderBy: { displayName: 'asc' },
+      select: { chatId: true, displayName: true }
+    });
+    if (policyGroup) {
+      return eventsGroupOption(policyGroup.chatId, policyGroup.displayName);
+    }
+
+    const scopeGroups = await this.db.scopeGroup.findMany({
+      where: {
+        scopeId,
+        group: { runtimeBindingId: context.runtimeBindingId }
+      },
+      include: {
+        group: {
+          include: { communityMetadata: true }
+        }
+      }
+    });
+    const scopedCommunity = scopeGroups
+      .map((link) => link.group)
+      .find((group) => group.communityMetadata?.isCommunity === true);
+    if (scopedCommunity) {
+      return eventsGroupOption(scopedCommunity.chatId, scopedCommunity.displayName);
+    }
+
+    const scopedChatIds = new Set(scopeGroups.map((link) => link.group.chatId));
+    const parentChatIds = uniqueStrings(scopeGroups
+      .map((link) => link.group.communityMetadata?.linkedParentChatId ?? '')
+      .filter((chatId) => chatId && !scopedChatIds.has(chatId)));
+    if (!parentChatIds.length) {
+      return null;
+    }
+    const parent = await this.db.groupRegistry.findFirst({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        chatId: { in: parentChatIds }
+      },
+      orderBy: { displayName: 'asc' },
+      select: { chatId: true, displayName: true }
+    });
+    return parent ? eventsGroupOption(parent.chatId, parent.displayName) : null;
+  }
+
+  private async eventsGroupOptionForChatId(
+    context: SelectedRuntimeContext,
+    chatId: string,
+    fallbackLabel: string
+  ): Promise<OfficialEventsAdoptionOption | null> {
+    const normalizedChatId = chatId.trim().toLowerCase();
+    if (!normalizedChatId) {
+      return null;
+    }
+    const group = await this.db.groupRegistry.findUnique({
+      where: {
+        runtimeBindingId_chatId: {
+          runtimeBindingId: context.runtimeBindingId,
+          chatId: normalizedChatId
+        }
+      },
+      select: { chatId: true, displayName: true }
+    });
+    return eventsGroupOption(normalizedChatId, group?.displayName || fallbackLabel);
+  }
+
+  private async eventsAnnouncementGroupForCommunity(
+    context: SelectedRuntimeContext,
+    communityGroup: OfficialEventsAdoptionOption | null
+  ): Promise<OfficialEventsAdoptionOption | null> {
+    if (!communityGroup) {
+      return null;
+    }
+    const announcementGroup = await this.db.groupRegistry.findFirst({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        enrollmentStatus: EnrollmentStatus.ENROLLED,
+        communityMetadata: {
+          is: {
+            linkedParentChatId: communityGroup.value,
+            isCommunityAnnounce: true
+          }
+        }
+      },
+      orderBy: { displayName: 'asc' },
+      select: { chatId: true, displayName: true }
+    });
+    return announcementGroup
+      ? eventsGroupOption(announcementGroup.chatId, announcementGroup.displayName)
+      : communityGroup;
+  }
+
+  private async eventsAdoptionPollOptions(
+    context: SelectedRuntimeContext,
+    announcementGroup: OfficialEventsAdoptionOption | null
+  ): Promise<OfficialEventsAdoptionOption[]> {
+    if (!announcementGroup) {
+      return [];
+    }
+    const rows = await this.db.waMessageSearchDocument.findMany({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        chatId: announcementGroup.value,
+        messageType: 'poll_creation',
+        redactedAt: null
+      },
+      include: {
+        message: {
+          select: {
+            waMsgId: true,
+            payloadJson: true,
+            displayText: true
+          }
+        }
+      },
+      orderBy: { timestamp: 'desc' },
+      take: 100
+    });
+    return rows.map((row) => ({
+      value: row.message.waMsgId,
+      label: pollTitleFromArchive(row.message.payloadJson, row.bodyText || row.message.displayText, row.message.waMsgId),
+      chatId: row.chatId,
+      timestamp: row.timestamp.toISOString()
+    }));
+  }
+
+  private async eventsAdoptionGroupOptions(
+    context: SelectedRuntimeContext,
+    communityGroup: OfficialEventsAdoptionOption | null,
+    announcementGroup: OfficialEventsAdoptionOption | null
+  ): Promise<OfficialEventsAdoptionOption[]> {
+    if (!communityGroup) {
+      return [];
+    }
+    const excludedChatIds = new Set([communityGroup.value, announcementGroup?.value].filter((value): value is string => Boolean(value)));
+    const groups = await this.db.groupRegistry.findMany({
+      where: {
+        runtimeBindingId: context.runtimeBindingId,
+        enrollmentStatus: { not: EnrollmentStatus.LEFT },
+        communityMetadata: {
+          is: {
+            linkedParentChatId: communityGroup.value
+          }
+        }
+      },
+      include: { communityMetadata: true },
+      orderBy: { displayName: 'asc' }
+    });
+    return groups
+      .filter((group) => !excludedChatIds.has(group.chatId))
+      .filter((group) => group.communityMetadata?.isCommunityAnnounce !== true)
+      .map((group) => eventsGroupOption(group.chatId, group.displayName));
+  }
+
   private async assertScopeForRuntime(context: SelectedRuntimeContext, scopeId: string): Promise<void> {
     const scope = await this.db.scope.findFirst({
       where: { id: scopeId, botProfileId: context.botProfileId },
@@ -2336,6 +2510,36 @@ export class OperatorConsoleOperationsService {
       enabled: current.calendar.enabled,
       tokenConfigured: true,
       url: this.eventsCalendarSubscriptionUrl(scopeId, runtimeBindingId, token)
+    };
+  }
+
+  async officialEventsAdoptionOptions(input: unknown = {}) {
+    const { scopeId, runtimeBindingId } = eventAdoptionRuntimeParamsSchema.parse(input ?? {});
+    const context = await this.resolveRuntimeContext({ runtimeBindingId });
+    await this.assertScopeForRuntime(context, scopeId);
+    const config = await this.eventsConfigForScope(scopeId, context);
+    const communityGroup = await this.eventsCommunityGroupForScope(context, scopeId);
+    const announcementGroup = config.announcementGroupWid
+      ? await this.eventsGroupOptionForChatId(context, config.announcementGroupWid, 'Announcement group override')
+      : await this.eventsAnnouncementGroupForCommunity(context, communityGroup);
+    const [pollOptions, groupOptions] = await Promise.all([
+      this.eventsAdoptionPollOptions(context, announcementGroup),
+      this.eventsAdoptionGroupOptions(context, communityGroup, announcementGroup)
+    ]);
+    const warnings = [
+      !communityGroup ? 'No scoped community group is registered for this scope.' : '',
+      !announcementGroup ? 'No announcement group is registered for this scope.' : '',
+      announcementGroup && pollOptions.length === 0 ? 'No archived poll messages were found in the announcement group.' : '',
+      communityGroup && groupOptions.length === 0 ? 'No child event groups were found under the scoped community.' : ''
+    ].filter(Boolean);
+    return {
+      scopeId,
+      runtimeBindingId,
+      communityGroup,
+      announcementGroup,
+      pollOptions,
+      groupOptions,
+      warnings
     };
   }
 
@@ -2965,6 +3169,26 @@ function calendarEventsOrEmpty(
     }
     throw error;
   }
+}
+
+function eventsGroupOption(chatId: string, displayName: string): OfficialEventsAdoptionOption {
+  const label = displayName?.trim() || chatId;
+  return {
+    value: chatId,
+    label,
+    chatId
+  };
+}
+
+function pollTitleFromArchive(payload: unknown, bodyText: string, fallback: string): string {
+  const payloadRecord = isRecord(payload) ? payload : {};
+  const poll = isRecord(payloadRecord.poll) ? payloadRecord.poll : {};
+  const title = typeof poll.question === 'string' ? poll.question.trim() : '';
+  if (title) {
+    return title;
+  }
+  const display = bodyText.trim().replace(/^\[poll\]\s*/i, '').trim();
+  return display || fallback;
 }
 
 function isMissingPluginDatabaseTable(error: unknown): boolean {

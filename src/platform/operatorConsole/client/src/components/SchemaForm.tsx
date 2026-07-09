@@ -260,24 +260,27 @@ export function SchemaValueInput(props: {
   );
 }
 
-function StringListInput(props: {
+export function StringListInput(props: {
   value: string[];
   disabled?: boolean | undefined;
   placeholder?: string | undefined;
   options?: Array<{ value: string; label: string }> | undefined;
+  mode?: 'multiple' | 'tags' | undefined;
+  maxCount?: number | undefined;
   autoCommit?: boolean | undefined;
   onChange: (value: string[]) => void;
   onCommit: (value: string[]) => void;
 }): ReactElement {
   return (
     <Select
-      mode="tags"
+      mode={props.mode ?? 'tags'}
       disabled={Boolean(props.disabled)}
       value={props.value}
       {...(props.options ? { options: props.options } : {})}
+      {...(props.maxCount !== undefined ? { maxCount: props.maxCount } : {})}
       showSearch
       optionFilterProp="label"
-      tokenSeparators={[',', '\n']}
+      {...((props.mode ?? 'tags') === 'tags' ? { tokenSeparators: [',', '\n'] } : {})}
       placeholder={props.placeholder ?? 'Add values'}
       className="full-width"
       onChange={(value) => {

@@ -19,7 +19,7 @@ import {
   type StoredEventRecord
 } from './store';
 
-export type EventAdoptionMode = 'poll' | 'group' | 'pair';
+export type EventAdoptionMode = 'poll' | 'group';
 
 export interface EventAdoptionInput {
   scopeId: string;
@@ -65,10 +65,10 @@ export async function adoptEventLifecycle(input: {
   const adoption = normalizeAdoptionInput(input.adoption);
   const origin = adoptionOrigin(adoption.mode);
 
-  if ((origin === 'adopted_poll' || origin === 'adopted_pair') && !adoption.pollWaMsgId) {
+  if (origin === 'adopted_poll' && !adoption.pollWaMsgId) {
     return { status: 'failed', reason: 'Poll message id is required.' };
   }
-  if ((origin === 'adopted_group' || origin === 'adopted_pair') && !adoption.subgroupChatId) {
+  if (origin === 'adopted_group' && !adoption.subgroupChatId) {
     return { status: 'failed', reason: 'Event group id is required.' };
   }
   if (adoption.pollWaMsgId && getActiveEventByPoll(db, adoption.pollWaMsgId)) {
@@ -239,10 +239,7 @@ function adoptionOrigin(mode: EventAdoptionMode): EventOrigin {
   if (mode === 'poll') {
     return 'adopted_poll';
   }
-  if (mode === 'group') {
-    return 'adopted_group';
-  }
-  return 'adopted_pair';
+  return 'adopted_group';
 }
 
 function normalizeAdoptionInput(input: EventAdoptionInput): EventAdoptionInput {
