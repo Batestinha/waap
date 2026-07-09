@@ -1,5 +1,5 @@
-import type { ReactElement } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import type { ReactElement, ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, Typography } from 'antd';
 import { Plus, Trash2 } from 'lucide-react';
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueResponse } from '../types';
@@ -11,6 +11,7 @@ export function SchemaForm(props: {
   scopeId?: string;
   onChanged: () => void;
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
+  renderAfterControl?: (control: ControlValueResponse) => ReactNode;
 }): ReactElement {
   const visible = useMemo(() => props.controls
     .filter((control) => control.descriptor.visibility !== 'internal')
@@ -34,14 +35,16 @@ export function SchemaForm(props: {
           <h3>{section}</h3>
           <Space direction="vertical" size="middle" className="full-width">
             {controls.map((control) => (
-              <ControlField
-                key={control.descriptor.id}
-                control={control}
-                onChanged={props.onChanged}
-                onMessage={props.onMessage}
-                {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
-                {...(props.scopeId ? { scopeId: props.scopeId } : {})}
-              />
+              <Fragment key={control.descriptor.id}>
+                <ControlField
+                  control={control}
+                  onChanged={props.onChanged}
+                  onMessage={props.onMessage}
+                  {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
+                  {...(props.scopeId ? { scopeId: props.scopeId } : {})}
+                />
+                {props.renderAfterControl?.(control)}
+              </Fragment>
             ))}
           </Space>
         </section>

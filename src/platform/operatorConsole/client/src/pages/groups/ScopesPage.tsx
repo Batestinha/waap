@@ -6,7 +6,7 @@ import { Eye, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
-import { builderControlsFor, OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
+import { builderControlsFor, inlineBuilderControlsFor, OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
@@ -337,7 +337,13 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeB
     control.descriptor.ui.widget !== 'builder' &&
     !(control.descriptor.ui.builderId && control.descriptor.ui.hideWhenBuilderMounted)
   );
+  const inlineBuilderControlIds = new Set(inlineBuilderControlsFor(pluginControls).map((control) => control.descriptor.id));
   const config = pluginConfigFromControls(pluginControls);
+  const builderContext = { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId };
+  const builderChanged = () => {
+    props.reloadControls();
+    props.onChanged();
+  };
   const saveBuilderConfig = async (nextConfig: JsonRecord, successMessage?: string | undefined) => {
     const currentConfig = pluginConfigFromControls(pluginControls);
     const changedControls = pluginControls.filter((control) => {
@@ -366,16 +372,13 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeB
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <OperatorControlBuilderHost
-        context={{ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId }}
+        context={builderContext}
         config={config}
         controls={props.controls}
         builderControls={builderControlsFor(pluginControls)}
         refreshKey={props.refreshKey}
         onAuthLost={props.onAuthLost}
-        onChanged={() => {
-          props.reloadControls();
-          props.onChanged();
-        }}
+        onChanged={builderChanged}
         onConfigSaved={(nextConfig, successMessage) => saveBuilderConfig(nextConfig, successMessage)}
       />
       {formControls.length ? (
@@ -388,6 +391,20 @@ function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeB
             props.onChanged();
           }}
           onMessage={(type, content) => void message[type](content)}
+          renderAfterControl={(control) => inlineBuilderControlIds.has(control.descriptor.id)
+            ? (
+              <OperatorControlBuilderHost
+                context={builderContext}
+                config={config}
+                controls={props.controls}
+                builderControls={[control]}
+                refreshKey={props.refreshKey}
+                onAuthLost={props.onAuthLost}
+                onChanged={builderChanged}
+                onConfigSaved={(nextConfig, successMessage) => saveBuilderConfig(nextConfig, successMessage)}
+              />
+            )
+            : null}
         />
       ) : null}
     </Space>

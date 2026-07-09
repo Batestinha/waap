@@ -229,17 +229,20 @@ export class TailscaleAccessService {
       });
     }
 
-    const started = await this.runCompose(['up', '-d', SERVICE_NAME], { rejectOnError: false });
-    const running = await this.serviceRunning();
-    if (started.status !== 0 || !running) {
-      return this.baseCalendarFunnelState({
-        available: true,
-        running,
-        privateUrl: calendarUrl.toString(),
-        path: calendarUrl.pathname,
-        message: 'Tailscale sidecar could not be started for calendar Funnel.',
-        lastError: combinedOutput(started) || 'Tailscale sidecar is not running.'
-      });
+    let running = await this.serviceRunning();
+    if (!running) {
+      const started = await this.runCompose(['up', '-d', SERVICE_NAME], { rejectOnError: false });
+      running = await this.serviceRunning();
+      if (started.status !== 0 || !running) {
+        return this.baseCalendarFunnelState({
+          available: true,
+          running,
+          privateUrl: calendarUrl.toString(),
+          path: calendarUrl.pathname,
+          message: 'Tailscale sidecar could not be started for calendar Funnel.',
+          lastError: combinedOutput(started) || 'Tailscale sidecar is not running.'
+        });
+      }
     }
 
     let status = await this.tailscaleStatus();

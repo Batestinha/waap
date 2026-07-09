@@ -1703,6 +1703,7 @@ describe('operator console', () => {
     expect(app).toContain("withQueryParams('/api/v1/operator-console/controls'");
     expect(app).toContain('runtimeBindingId: props.runtimeBindingId');
     expect(app).toContain('SchemaForm');
+    expect(app).toContain('inlineBuilderControlsFor');
     expect(app).toContain('No UI controls are registered for this plugin scope.');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
     expect(pluginsPage).not.toContain('builderControlsFor');
@@ -1711,6 +1712,7 @@ describe('operator console', () => {
     expect(builderHost).not.toContain('OPERATOR_CONTROL_BUILDERS');
     expect(builderHost).toContain('registerOperatorControlBuilder');
     expect(builderHost).toContain('operatorControlBuilder(builderId)');
+    expect(builderHost).toContain('function builderRendersInline');
     expect(builderRegistry).toContain('generic.endpoint-action-panel.v1');
     expect(builderRegistry).toContain('generic.endpoint-status-card.v1');
     expect(builderHost).toContain('function OperatorControlBuilderHost');
@@ -1735,6 +1737,7 @@ describe('operator console', () => {
     expect(builderHost).not.toContain('/api/v1/plugins/official.nl-assistant/model-provider/test');
     expect(schemaForm).toContain("descriptor.ui.widget === 'builder'");
     expect(schemaForm).toContain('dedicated builder');
+    expect(schemaForm).toContain('renderAfterControl');
     expect(agents).toContain('custom builder selection must be declared through backend/plugin/operator metadata');
     expect(agents).toContain('shared builder components');
     expect(app).not.toContain('questionsJson');

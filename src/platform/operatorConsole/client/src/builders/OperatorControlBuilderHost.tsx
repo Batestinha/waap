@@ -175,7 +175,15 @@ export function OperatorControlBuilderHost(props: {
 }
 
 export function builderControlsFor(controls: ControlValueResponse[]): ControlValueResponse[] {
-  return controls.filter((control) => Boolean(control.descriptor.ui.builderId));
+  return controls.filter((control) => Boolean(control.descriptor.ui.builderId) && !builderRendersInline(control));
+}
+
+export function inlineBuilderControlsFor(controls: ControlValueResponse[]): ControlValueResponse[] {
+  return controls.filter(builderRendersInline);
+}
+
+function builderRendersInline(control: ControlValueResponse): boolean {
+  return Boolean(control.descriptor.ui.builderId && control.descriptor.ui.widget !== 'builder' && !control.descriptor.ui.hideWhenBuilderMounted);
 }
 
 function uniqueBuilderControls(controls: ControlValueResponse[]): ControlValueResponse[] {
@@ -324,6 +332,11 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
     }
   };
   const configureFunnel = async () => {
+    const funnel = asRecord(info.data?.calendarFunnel);
+    if (funnel.funnel === true) {
+      message.info('Calendar Funnel is already active.');
+      return;
+    }
     setConfiguringFunnel(true);
     try {
       await api(withQueryParams(builderEndpoint(props.control, 'configureFunnel', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
@@ -362,7 +375,9 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
                 : <Typography.Text>{funnelMessage}</Typography.Text> : null}
               {funnelError ? <Typography.Text type="danger">{funnelError}</Typography.Text> : null}
               <Space wrap>
-                <Button icon={<Settings size={15} />} loading={configuringFunnel} onClick={() => void configureFunnel()}>Configure public Funnel</Button>
+                <Button icon={<Settings size={15} />} loading={configuringFunnel} disabled={funnelActive} onClick={() => void configureFunnel()}>
+                  {funnelActive ? 'Funnel configured' : 'Configure public Funnel'}
+                </Button>
                 <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
                 <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
                 <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>
