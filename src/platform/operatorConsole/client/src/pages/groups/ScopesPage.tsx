@@ -2,13 +2,13 @@ import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, List, Select, Space, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { Eye, Plus, Trash2 } from 'lucide-react';
+import { Eye, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { builderControlsFor, OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
-import { AsyncBoundary } from '../../components/AsyncState';
+import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { SchemaForm } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
@@ -217,9 +217,16 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   const scopeId = stringValue(props.scope.id);
+  const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(
+    scopeId && instances.length ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId: props.runtimeBindingId, scopeId }) : null,
+    props.refreshKey,
+    props.onAuthLost
+  );
+  const controlsData = controls.data?.controls ?? null;
   return (
     <Card title="Plugins">
       <Space direction="vertical" size="middle" className="full-width">
+        <PluginControlsStatus state={controls} active={Boolean(scopeId && instances.length)} />
         {pluginRows.map((plugin, index) => {
           const pluginId = stringValue(plugin.pluginId);
           const instance = instances.find((candidate) => stringValue(candidate.pluginId) === pluginId);
@@ -233,7 +240,11 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
                   <Button danger disabled={!enabled || !scopeId || !pluginId} onClick={() => void props.runAction({ actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: 'Disable plugin for scope', confirmContent: `Disable ${pluginId} for ${scopeId}?`, successMessage: 'Plugin disabled for scope.' })}>Disable</Button>
                   {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
                 </Space>
-                {instance ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} runtimeBindingId={props.runtimeBindingId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} /> : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
+                {instance
+                  ? controlsData
+                    ? <PluginConfigEditor pluginId={pluginId} scopeId={scopeId} runtimeBindingId={props.runtimeBindingId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={props.onChanged} controls={controlsData} reloadControls={controls.reload} />
+                    : <Typography.Text type="secondary">{controls.loading ? 'Loading plugin controls.' : 'Plugin controls are unavailable.'}</Typography.Text>
+                  : <Typography.Text type="secondary">Enable this plugin before editing scope config.</Typography.Text>}
               </Space>
             </Card>
           );
@@ -241,6 +252,25 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
         {!pluginRows.length ? <Typography.Text type="secondary">No downloaded plugins are available.</Typography.Text> : null}
       </Space>
     </Card>
+  );
+}
+
+function PluginControlsStatus(props: {
+  state: AsyncState<{ controls: ControlValueResponse[] }>;
+  active: boolean;
+}): ReactElement | null {
+  if (!props.active || !props.state.error) {
+    return null;
+  }
+  const stale = props.state.data !== null;
+  return (
+    <Alert
+      type={stale ? 'warning' : 'error'}
+      showIcon
+      message={stale ? 'Using last loaded plugin controls' : 'Unable to load plugin controls'}
+      description={props.state.error}
+      action={<Button size="small" icon={<RefreshCw size={14} />} onClick={props.state.reload}>Retry</Button>}
+    />
   );
 }
 
@@ -297,81 +327,70 @@ function PluginQuotaUsageList(props: { scopeId: string; rows: JsonRecord[] }): R
   );
 }
 
-function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function PluginConfigEditor(props: { pluginId: string; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void }): ReactElement {
   const { message } = App.useApp();
-  const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(
-    props.scopeId ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId }) : null,
-    props.refreshKey,
-    props.onAuthLost
+  const pluginControls = pluginScopeControls(props.controls, props.pluginId);
+  if (!pluginControls.length) {
+    return <Typography.Text type="secondary">No UI controls are registered for this plugin scope.</Typography.Text>;
+  }
+  const formControls = pluginControls.filter((control) =>
+    control.descriptor.ui.widget !== 'builder' &&
+    !(control.descriptor.ui.builderId && control.descriptor.ui.hideWhenBuilderMounted)
   );
-  return (
-    <AsyncBoundary state={controls}>
-      {(data) => {
-        const pluginControls = pluginScopeControls(data.controls, props.pluginId);
-        if (!pluginControls.length) {
-          return <Typography.Text type="secondary">No UI controls are registered for this plugin scope.</Typography.Text>;
+  const config = pluginConfigFromControls(pluginControls);
+  const saveBuilderConfig = async (nextConfig: JsonRecord, successMessage?: string | undefined) => {
+    const currentConfig = pluginConfigFromControls(pluginControls);
+    const changedControls = pluginControls.filter((control) => {
+      const path = pluginConfigPath(control);
+      return Boolean(path && control.descriptor.configurable && hasConfigPath(nextConfig, path) && !sameConfigValue(valueAtConfigPath(currentConfig, path), valueAtConfigPath(nextConfig, path)));
+    });
+    if (!changedControls.length) {
+      return;
+    }
+    try {
+      await Promise.all(changedControls.map((control) => api(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}`, {
+        method: 'PATCH',
+        bodyJson: {
+          value: valueAtConfigPath(nextConfig, pluginConfigPath(control) ?? ''),
+          runtimeBindingId: props.runtimeBindingId,
+          scopeId: props.scopeId
         }
-        const formControls = pluginControls.filter((control) =>
-          control.descriptor.ui.widget !== 'builder' &&
-          !(control.descriptor.ui.builderId && control.descriptor.ui.hideWhenBuilderMounted)
-        );
-        const config = pluginConfigFromControls(pluginControls);
-        const saveBuilderConfig = async (nextConfig: JsonRecord, successMessage?: string | undefined) => {
-          const currentConfig = pluginConfigFromControls(pluginControls);
-          const changedControls = pluginControls.filter((control) => {
-            const path = pluginConfigPath(control);
-            return Boolean(path && control.descriptor.configurable && hasConfigPath(nextConfig, path) && !sameConfigValue(valueAtConfigPath(currentConfig, path), valueAtConfigPath(nextConfig, path)));
-          });
-          if (!changedControls.length) {
-            return;
-          }
-          try {
-            await Promise.all(changedControls.map((control) => api(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}`, {
-              method: 'PATCH',
-              bodyJson: {
-                value: valueAtConfigPath(nextConfig, pluginConfigPath(control) ?? ''),
-                runtimeBindingId: props.runtimeBindingId,
-                scopeId: props.scopeId
-              }
-            })));
-            message.success(successMessage ?? 'Plugin configuration saved.');
-            controls.reload();
+      })));
+      message.success(successMessage ?? 'Plugin configuration saved.');
+      props.reloadControls();
+      props.onChanged();
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+  };
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      <OperatorControlBuilderHost
+        context={{ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId }}
+        config={config}
+        controls={props.controls}
+        builderControls={builderControlsFor(pluginControls)}
+        refreshKey={props.refreshKey}
+        onAuthLost={props.onAuthLost}
+        onChanged={() => {
+          props.reloadControls();
+          props.onChanged();
+        }}
+        onConfigSaved={(nextConfig, successMessage) => saveBuilderConfig(nextConfig, successMessage)}
+      />
+      {formControls.length ? (
+        <SchemaForm
+          controls={formControls}
+          runtimeBindingId={props.runtimeBindingId}
+          scopeId={props.scopeId}
+          onChanged={() => {
+            props.reloadControls();
             props.onChanged();
-          } catch (error) {
-            message.error(errorMessage(error));
-          }
-        };
-        return (
-          <Space direction="vertical" size="middle" className="full-width">
-            <OperatorControlBuilderHost
-              context={{ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId }}
-              config={config}
-              controls={data.controls}
-              builderControls={builderControlsFor(pluginControls)}
-              refreshKey={props.refreshKey}
-              onAuthLost={props.onAuthLost}
-              onChanged={() => {
-                controls.reload();
-                props.onChanged();
-              }}
-              onConfigSaved={(nextConfig, successMessage) => saveBuilderConfig(nextConfig, successMessage)}
-            />
-            {formControls.length ? (
-              <SchemaForm
-                controls={formControls}
-                runtimeBindingId={props.runtimeBindingId}
-                scopeId={props.scopeId}
-                onChanged={() => {
-                  controls.reload();
-                  props.onChanged();
-                }}
-                onMessage={(type, content) => void message[type](content)}
-              />
-            ) : null}
-          </Space>
-        );
-      }}
-    </AsyncBoundary>
+          }}
+          onMessage={(type, content) => void message[type](content)}
+        />
+      ) : null}
+    </Space>
   );
 }
 
