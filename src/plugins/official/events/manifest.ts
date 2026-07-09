@@ -49,7 +49,10 @@ export const eventsManifest: PluginManifest = {
     EVENTS_JOBS.close,
     EVENTS_JOBS.cleanup
   ],
-  dependencies: [{ pluginId: 'official.doas', versionRange: '>=0.1.0' }],
+  dependencies: [
+    { pluginId: 'official.doas', versionRange: '>=0.1.0' },
+    { pluginId: 'official.community-subgroups', versionRange: '>=0.1.0' }
+  ],
   databases: eventsDatabases,
   dataVersion: '1',
   assistant: {
@@ -62,6 +65,7 @@ export const eventsManifest: PluginManifest = {
     ],
     prerequisites: [
       'official.doas must be enabled for the target scope.',
+      'official.community-subgroups must be installed so event subgroups use the shared creation policy.',
       'The bot must be an admin of the announcement and community groups.',
       'The caller needs the configured profile-specific events.create.* permission to create events.',
       'The event creator or an events.manage actor can cancel active events.'

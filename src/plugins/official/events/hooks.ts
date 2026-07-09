@@ -2,6 +2,8 @@ import type { PluginAction } from '../../../platform/pluginRuntime/runtime/plugi
 import type { PluginJobEvent, PluginPollVotePluginEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
 import type { PollVoteUpdate } from '../../../platform/transport/transportTypes';
 import type { PluginGroupDecommissionResult, PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
+import { parseCommunitySubgroupsConfig } from '../community-subgroups/config';
+import { COMMUNITY_SUBGROUPS_PLUGIN_ID } from '../community-subgroups/manifest';
 import { parseEventsConfig } from './config';
 import { writeScopeCalendar } from './ics';
 import { appendScopeEventJsonLog } from './log';
@@ -106,17 +108,24 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
     let subgroupTitle: string | undefined;
 
     if (attendeeWids.length > 0) {
-      if (!context.createGroup) {
-        throw new Error('Plugin runtime does not expose createGroup.');
+      if (!context.createManagedCommunitySubgroup) {
+        throw new Error('Plugin runtime does not expose createManagedCommunitySubgroup.');
       }
       await context.ensureChatArchivePolicyForScope?.(record.scopeId);
-      const parentGroupWid = await context.communityGroupWidForScope?.(record.scopeId);
-      const created = await context.createGroup({
+      const parentCommunityWid = await context.communityGroupWidForScope?.(record.scopeId);
+      if (!parentCommunityWid) {
+        throw new Error('No parent community is mapped for this scope.');
+      }
+      const creationPolicy = await communitySubgroupCreationPolicyForScope(context, record.scopeId, record.actorWid);
+      const result = await context.createManagedCommunitySubgroup({
+        scopeId: record.scopeId,
+        actorWid: record.actorWid,
         title: record.groupTitle,
         participantWids: attendeeWids,
-        ...(parentGroupWid ? { parentGroupWid } : {}),
-        autoSendInviteV4: true
+        parentCommunityWid,
+        creationPolicy
       });
+      const created = result.created;
       subgroupChatId = created.chatId;
       subgroupTitle = created.title;
       saveCreatedGroupParticipants(db, record.id, created.participants);
@@ -132,11 +141,6 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
           attendeeWids,
           participants: created.participants
         }
-      });
-      await context.registerManagedGroup?.({
-        scopeId: record.scopeId,
-        chatId: created.chatId,
-        displayName: created.title
       });
     }
 
@@ -209,6 +213,17 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
     });
     return [audit('events.close.failed', { eventId: record.id, reason })];
   }
+}
+
+async function communitySubgroupCreationPolicyForScope(
+  context: PluginRuntimeContext,
+  scopeId: string,
+  actorWid?: string | undefined
+) {
+  const rawConfig = context.catalog
+    ? await context.catalog.configFor(COMMUNITY_SUBGROUPS_PLUGIN_ID, scopeId, actorWid)
+    : {};
+  return parseCommunitySubgroupsConfig(rawConfig).creationPolicy;
 }
 
 async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent): Promise<PluginAction[]> {

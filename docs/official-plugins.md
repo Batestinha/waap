@@ -131,7 +131,7 @@ Dangerous actions: `group.setSubject`, `group.setDescription`, `message.pin`, `m
 
 Jobs: none
 
-Safety defaults: `enabled=true`, invite fallback enabled, maximum 128 requested members per subgroup creation flow.
+Safety defaults: `enabled=true`, maximum 128 requested members per subgroup creation flow. New subgroup policy defaults: invite fallback enabled, group info editable by admins only, messages open to all members, member adding open to all members, join approval off, disappearing messages off, parent community group creation limited to community admins, and parent community member adding open to everyone.
 
 Commands:
 
@@ -141,7 +141,7 @@ Commands:
 - `/pin`
 - `/unpin`
 
-Notes: subgroup creation and profile changes still require the bot to have the relevant WhatsApp community or child-group admin capability.
+Notes: subgroup creation and profile changes still require the bot to have the relevant WhatsApp community or child-group admin capability. The plugin owns the shared community subgroup creation policy used by first-party subgroup creators such as `official.events`.
 
 ## `official.events`
 
@@ -151,7 +151,7 @@ Purpose: guided event creation with scoped polls, event subgroup lifecycle, and 
 
 Events: `poll.vote`, `plugin.job`
 
-Dangerous actions: none directly; group creation and poll publishing go through the configured `official.doas` dependency.
+Dangerous actions: none directly; poll publishing goes through the configured `official.doas` dependency, and event subgroup creation uses the shared `official.community-subgroups` creation policy.
 
 Jobs: `event.close`, `event.cleanup`
 
@@ -163,7 +163,9 @@ Commands:
 - `/event status`
 - `/event cancel`
 
-Notes: event profile JSON defines poll response classes separately from visible poll options. Options reference `responseClassId`; response classes define neutral behavior flags such as `includeInEventGroup` and `includeInAttendanceCount`, so operators can choose their own response vocabulary without code-level response meanings.
+Dependencies: `official.doas`, `official.community-subgroups`
+
+Notes: event profile JSON defines poll response classes separately from visible poll options. Options reference `responseClassId`; response classes define neutral behavior flags such as `includeInEventGroup` and `includeInAttendanceCount`, so operators can choose their own response vocabulary without code-level response meanings. Event-created subgroups use `official.community-subgroups` scoped creation-policy defaults.
 
 ## `official.doas`
 

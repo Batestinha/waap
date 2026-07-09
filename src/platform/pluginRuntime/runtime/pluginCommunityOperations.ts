@@ -31,7 +31,7 @@ export interface PluginCommunityOperations {
     description?: string | undefined;
     participantWids: string[];
     parentCommunityWid: string;
-    autoSendInviteV4?: boolean | undefined;
+    creationPolicy: ManagedCommunitySubgroupCreationPolicy;
   }): Promise<{
     created: CreatedGroup;
     participantCount?: number | undefined;
@@ -73,6 +73,17 @@ export interface PluginCommunityOperations {
     managementMarkedLeft: boolean;
     managementMarkLeftFailed?: string | undefined;
   }>;
+}
+
+export interface ManagedCommunitySubgroupCreationPolicy {
+  autoSendInviteV4: boolean;
+  infoEditPermission: 'all_members' | 'admins_only';
+  sendMessagesPermission: 'all_members' | 'admins_only';
+  memberAddPermission: 'all_members' | 'admins_only';
+  joinApproval: boolean;
+  disappearingMessages: 'off' | '24h' | '7d' | '90d';
+  parentGroupAddPermission: 'everyone' | 'community_admins';
+  parentMemberAddPermission: 'everyone' | 'community_admins';
 }
 
 const DECOMMISSION_ARCHIVE_REPLAY_LIMIT = 500;
@@ -171,28 +182,40 @@ export function createPluginCommunityOperations(
         throw new Error('Bot must be a community admin before creating subgroups.');
       }
 
-      await deps.transport.setCommunityGroupAddEveryoneAllowed(input.parentCommunityWid, false);
-      await deps.transport.setGroupAddMembersAdminsOnly(input.parentCommunityWid, false);
+      const policy = input.creationPolicy;
+      const disappearingSeconds = disappearingMessagesSeconds(policy.disappearingMessages);
+      const infoAdminsOnly = policy.infoEditPermission === 'admins_only';
+      const messagesAdminsOnly = policy.sendMessagesPermission === 'admins_only';
+      const memberAddAdminsOnly = policy.memberAddPermission === 'admins_only';
+
+      await deps.transport.setCommunityGroupAddEveryoneAllowed(
+        input.parentCommunityWid,
+        policy.parentGroupAddPermission === 'everyone'
+      );
+      await deps.transport.setGroupAddMembersAdminsOnly(
+        input.parentCommunityWid,
+        policy.parentMemberAddPermission === 'community_admins'
+      );
 
       const created = await deps.transport.createGroup(title, uniqueStrings(input.participantWids), {
         parentGroupId: input.parentCommunityWid,
-        messageTimer: 0,
-        autoSendInviteV4: input.autoSendInviteV4 ?? true,
-        memberAddMode: false,
-        membershipApprovalMode: false,
-        isRestrict: true,
-        isAnnounce: false
+        messageTimer: disappearingSeconds,
+        autoSendInviteV4: policy.autoSendInviteV4,
+        memberAddMode: memberAddAdminsOnly,
+        membershipApprovalMode: policy.joinApproval,
+        isRestrict: infoAdminsOnly,
+        isAnnounce: messagesAdminsOnly
       });
 
       const description = input.description?.trim();
       if (description) {
         await deps.transport.setGroupDescription(created.chatId, description);
       }
-      await deps.transport.setGroupDisappearingMessages(created.chatId, 0);
-      await deps.transport.setGroupInfoAdminsOnly(created.chatId, true);
-      await deps.transport.setGroupMessagesAdminsOnly(created.chatId, false);
-      await deps.transport.setGroupAddMembersAdminsOnly(created.chatId, false);
-      await deps.transport.setGroupMembershipApprovalMode(created.chatId, false);
+      await deps.transport.setGroupDisappearingMessages(created.chatId, disappearingSeconds);
+      await deps.transport.setGroupInfoAdminsOnly(created.chatId, infoAdminsOnly);
+      await deps.transport.setGroupMessagesAdminsOnly(created.chatId, messagesAdminsOnly);
+      await deps.transport.setGroupAddMembersAdminsOnly(created.chatId, memberAddAdminsOnly);
+      await deps.transport.setGroupMembershipApprovalMode(created.chatId, policy.joinApproval);
 
       await deps.groups.syncGroupCommunityMetadata(created.chatId, deps.transport, created.title);
       await deps.groups.attach(input.scopeId, created.chatId, created.title);
@@ -276,4 +299,17 @@ function sameStringSet(left: string[], right: string[]): boolean {
   const normalizedRight = uniqueStrings(right);
   return normalizedLeft.length === normalizedRight.length &&
     normalizedLeft.every((value, index) => value === normalizedRight[index]);
+}
+
+function disappearingMessagesSeconds(value: ManagedCommunitySubgroupCreationPolicy['disappearingMessages']): number {
+  switch (value) {
+    case '24h':
+      return 86_400;
+    case '7d':
+      return 604_800;
+    case '90d':
+      return 7_776_000;
+    case 'off':
+      return 0;
+  }
 }

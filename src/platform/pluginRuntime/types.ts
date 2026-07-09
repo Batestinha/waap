@@ -17,6 +17,7 @@ import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '
 import type { PluginEphemeralStore } from './runtime/pluginEphemeralStore';
 import type { PluginMediaStore } from './runtime/pluginMediaStore';
 import type { PluginDatabaseRegistry } from './runtime/pluginDatabase';
+import type { ManagedCommunitySubgroupCreationPolicy } from './runtime/pluginCommunityOperations';
 import type { AssistantConversationContext, AssistantPlatformContext, AssistantRunRegistry, AssistantTool } from '../nlAssistant';
 import type {
   PluginIdentityConfigMutationResult,
@@ -73,7 +74,7 @@ export interface PluginCommandContext {
     description?: string | undefined;
     participantWids: string[];
     parentCommunityWid: string;
-    autoSendInviteV4?: boolean | undefined;
+    creationPolicy: ManagedCommunitySubgroupCreationPolicy;
   }): Promise<{
     created: CreatedGroup;
     participantCount?: number | undefined;

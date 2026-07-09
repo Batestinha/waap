@@ -12,6 +12,8 @@ import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntim
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import type { PluginCommandContext } from '../../../../src/platform/pluginRuntime/types';
 import type { GroupCapabilities, PollVoteUpdate } from '../../../../src/platform/transport/transportTypes';
+import { parseCommunitySubgroupsConfig } from '../../../../src/plugins/official/community-subgroups/config';
+import { COMMUNITY_SUBGROUPS_PLUGIN_ID } from '../../../../src/plugins/official/community-subgroups/manifest';
 import { adoptEventLifecycle } from '../../../../src/plugins/official/events/adoption';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/events/config';
 import { createEventsHooks } from '../../../../src/plugins/official/events/hooks';
@@ -546,20 +548,22 @@ describe('official.events', () => {
           updatedAt: '2026-07-01T00:00:00.000Z'
         });
 
-        const createGroup = vi.fn(async (input: { title: string; participantWids: string[]; autoSendInviteV4?: boolean }) => ({
-          chatId: 'event-group@g.us',
-          title: input.title,
-          participants: Object.fromEntries(input.participantWids.map((wid) => [
-            wid,
-            {
-              statusCode: 200,
-              message: 'added',
-              isGroupCreator: false,
-              isInviteV4Sent: wid === 'bob@c.us'
-            }
-          ]))
+        const createManagedCommunitySubgroup = vi.fn(async (input: { title: string; participantWids: string[] }) => ({
+          created: {
+            chatId: 'event-group@g.us',
+            title: input.title,
+            participants: Object.fromEntries(input.participantWids.map((wid) => [
+              wid,
+              {
+                statusCode: 200,
+                message: 'added',
+                isGroupCreator: false,
+                isInviteV4Sent: wid === 'bob@c.us'
+              }
+            ]))
+          },
+          participantCount: input.participantWids.length
         }));
-        const registerManagedGroup = vi.fn(async () => undefined);
         const decommissionManagedGroup = vi.fn(async () => ({
           chatId: 'event-group@g.us',
           removedWids: ['bob@c.us'],
@@ -598,6 +602,18 @@ describe('official.events', () => {
           i18n: new I18nService(),
           configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
           enabledFor: vi.fn().mockResolvedValue(true),
+          catalog: {
+            listManifests: vi.fn(() => [eventsManifest]),
+            enabledFor: vi.fn().mockResolvedValue(true),
+            configFor: vi.fn(async (pluginId: string) => pluginId === COMMUNITY_SUBGROUPS_PLUGIN_ID
+              ? parseCommunitySubgroupsConfig({
+                creationPolicy: {
+                  autoSendInviteV4: false,
+                  sendMessagesPermission: 'admins_only'
+                }
+              })
+              : {})
+          },
           pollVotesFor: vi.fn().mockResolvedValue([
             {
               pollWaMsgId: 'poll-1',
@@ -620,8 +636,7 @@ describe('official.events', () => {
           ]),
           communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
           ensureChatArchivePolicyForScope,
-          createGroup,
-          registerManagedGroup,
+          createManagedCommunitySubgroup,
           setConfig,
           decommissionManagedGroup
         };
@@ -637,18 +652,20 @@ describe('official.events', () => {
           runAt: new Date('2026-07-11T00:30:00.000Z')
         });
 
-        expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
+        expect(createManagedCommunitySubgroup).toHaveBeenCalledWith(expect.objectContaining({
+          scopeId: 'scope-1',
+          actorWid: 'alice@c.us',
           title: 'Bouldering in Sintra: Saturday, 11-07-26',
           participantWids: ['bob@c.us'],
-          parentGroupWid: 'community@g.us',
-          autoSendInviteV4: true
+          parentCommunityWid: 'community@g.us',
+          creationPolicy: expect.objectContaining({
+            autoSendInviteV4: false,
+            sendMessagesPermission: 'admins_only',
+            infoEditPermission: 'admins_only',
+            memberAddPermission: 'all_members'
+          })
         }));
         expect(ensureChatArchivePolicyForScope).toHaveBeenCalledWith('scope-1');
-        expect(registerManagedGroup).toHaveBeenCalledWith({
-          scopeId: 'scope-1',
-          chatId: 'event-group@g.us',
-          displayName: 'Bouldering in Sintra: Saturday, 11-07-26'
-        });
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'scheduled',
           groupLifecycleStatus: 'poll_closed',

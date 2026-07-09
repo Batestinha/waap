@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createPluginCommunityOperations } from '../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
+import { defaultCommunitySubgroupCreationPolicy } from '../../../src/plugins/official/community-subgroups/creationPolicy';
 
 describe('PluginCommunityOperations', () => {
   it('creates managed community subgroups with enforced parent and child defaults', async () => {
@@ -63,7 +64,8 @@ describe('PluginCommunityOperations', () => {
       title: ' Launch Crew ',
       description: ' Coordination ',
       participantWids: ['creator@c.us', 'friend@c.us', 'creator@c.us'],
-      parentCommunityWid: 'community@g.us'
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: defaultCommunitySubgroupCreationPolicy
     })).resolves.toMatchObject({
       created: { chatId: 'child@g.us', title: 'Launch Crew' },
       participantCount: 3
@@ -92,6 +94,90 @@ describe('PluginCommunityOperations', () => {
       'metadata',
       'attach',
       'participants'
+    ]);
+  });
+
+  it('applies custom managed community subgroup creation policy', async () => {
+    const calls: string[] = [];
+    const transport = {
+      getGroupCapabilities: vi.fn(async () => capabilities()),
+      setCommunityGroupAddEveryoneAllowed: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`parent-group-add:${chatId}:${String(enabled)}`);
+      }),
+      setGroupAddMembersAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`member-add:${chatId}:${String(enabled)}`);
+      }),
+      createGroup: vi.fn(async () => {
+        calls.push('create');
+        return { chatId: 'child@g.us', title: 'Launch Crew', participants: {} };
+      }),
+      setGroupDescription: vi.fn(async () => undefined),
+      setGroupDisappearingMessages: vi.fn(async (chatId: string, duration: number) => {
+        calls.push(`disappearing:${chatId}:${String(duration)}`);
+      }),
+      setGroupInfoAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`info:${chatId}:${String(enabled)}`);
+      }),
+      setGroupMessagesAdminsOnly: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`messages:${chatId}:${String(enabled)}`);
+      }),
+      setGroupMembershipApprovalMode: vi.fn(async (chatId: string, enabled: boolean) => {
+        calls.push(`approval:${chatId}:${String(enabled)}`);
+      })
+    };
+    const ops = createPluginCommunityOperations({
+      db: {} as never,
+      botProfileId: 'profile-1',
+      config: {} as never,
+      runtimeConfig: {
+        chatArchivePolicy: vi.fn(),
+        setChatArchivePolicy: vi.fn()
+      } as never,
+      groups: {
+        syncGroupCommunityMetadata: vi.fn(async () => undefined),
+        attach: vi.fn(async () => undefined),
+        syncCurrentGroupMembers: vi.fn(async () => undefined)
+      } as never,
+      transport: transport as never,
+      chatArchive: {} as never
+    });
+
+    await ops.createManagedCommunitySubgroup({
+      scopeId: 'scope-1',
+      actorWid: 'creator@c.us',
+      title: 'Launch Crew',
+      participantWids: ['creator@c.us'],
+      parentCommunityWid: 'community@g.us',
+      creationPolicy: {
+        autoSendInviteV4: false,
+        infoEditPermission: 'all_members',
+        sendMessagesPermission: 'admins_only',
+        memberAddPermission: 'admins_only',
+        joinApproval: true,
+        disappearingMessages: '7d',
+        parentGroupAddPermission: 'everyone',
+        parentMemberAddPermission: 'community_admins'
+      }
+    });
+
+    expect(transport.createGroup).toHaveBeenCalledWith('Launch Crew', ['creator@c.us'], {
+      parentGroupId: 'community@g.us',
+      messageTimer: 604800,
+      autoSendInviteV4: false,
+      memberAddMode: true,
+      membershipApprovalMode: true,
+      isRestrict: false,
+      isAnnounce: true
+    });
+    expect(calls).toEqual([
+      'parent-group-add:community@g.us:true',
+      'member-add:community@g.us:true',
+      'create',
+      'disappearing:child@g.us:604800',
+      'info:child@g.us:false',
+      'messages:child@g.us:true',
+      'member-add:child@g.us:true',
+      'approval:child@g.us:true'
     ]);
   });
 

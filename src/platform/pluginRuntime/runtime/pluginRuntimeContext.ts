@@ -26,6 +26,7 @@ import type { PluginDataStore } from '../manager/pluginDataStore';
 import type { PluginEphemeralStore } from './pluginEphemeralStore';
 import type { PluginMediaStore } from './pluginMediaStore';
 import type { PluginDatabaseRegistry } from './pluginDatabase';
+import type { ManagedCommunitySubgroupCreationPolicy } from './pluginCommunityOperations';
 import type {
   PluginCommandExecutionInput,
   PluginCommandExecutionResult
@@ -116,7 +117,7 @@ export interface PluginRuntimeContext {
     description?: string | undefined;
     participantWids: string[];
     parentCommunityWid: string;
-    autoSendInviteV4?: boolean | undefined;
+    creationPolicy: ManagedCommunitySubgroupCreationPolicy;
   }): Promise<{
     created: CreatedGroup;
     participantCount?: number | undefined;

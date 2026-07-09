@@ -8,6 +8,7 @@ import { I18nService } from '../../../../src/platform/i18n';
 import { MockTransportAdapter, type GroupMetadataSnapshot, type NormalizedMessage } from '../../../../src/platform/transport/transportTypes';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 import { communitySubgroupsPlugin } from '../../../../src/plugins/official/community-subgroups';
+import { defaultCommunitySubgroupCreationPolicy } from '../../../../src/plugins/official/community-subgroups/creationPolicy';
 import { PIN_DURATION_OPTIONS, parseParticipantWids } from '../../../../src/plugins/official/community-subgroups/flow';
 
 describe('official.community-subgroups', () => {
@@ -109,7 +110,7 @@ describe('official.community-subgroups', () => {
       participantCount: 2
     }));
     const harness = createHarness({
-      config: { autoSendInviteV4: false, maxParticipants: 5 },
+      config: { creationPolicy: { autoSendInviteV4: false }, maxParticipants: 5 },
       createManagedCommunitySubgroup
     });
 
@@ -153,7 +154,10 @@ describe('official.community-subgroups', () => {
       description: 'Launch coordination',
       participantWids: ['user@c.us', 'friend@c.us'],
       parentCommunityWid: 'community@g.us',
-      autoSendInviteV4: false
+      creationPolicy: {
+        ...defaultCommunitySubgroupCreationPolicy,
+        autoSendInviteV4: false
+      }
     });
   });
 });
