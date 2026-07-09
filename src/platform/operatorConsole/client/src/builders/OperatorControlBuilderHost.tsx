@@ -305,6 +305,7 @@ function secretConfigured(control: ControlValueResponse | undefined): boolean {
 
 function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void }): ReactElement {
   const { message } = App.useApp();
+  const [configuringFunnel, setConfiguringFunnel] = useState(false);
   const statePath = props.scopeId && props.runtimeBindingId
     ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
@@ -320,6 +321,18 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
       info.reload();
     } catch (error) {
       message.error(errorMessage(error));
+    }
+  };
+  const configureFunnel = async () => {
+    setConfiguringFunnel(true);
+    try {
+      await api(withQueryParams(builderEndpoint(props.control, 'configureFunnel', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId }), { method: 'POST' });
+      message.success('Calendar Funnel configuration requested.');
+      info.reload();
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setConfiguringFunnel(false);
     }
   };
   return (
@@ -349,6 +362,7 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
                 : <Typography.Text>{funnelMessage}</Typography.Text> : null}
               {funnelError ? <Typography.Text type="danger">{funnelError}</Typography.Text> : null}
               <Space wrap>
+                <Button icon={<Settings size={15} />} loading={configuringFunnel} onClick={() => void configureFunnel()}>Configure public Funnel</Button>
                 <Button icon={<RefreshCw size={15} />} onClick={() => void rotate()}>Rotate token</Button>
                 <Button disabled={!subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(subscriptionUrl, message.success, message.error)}>Copy subscription URL</Button>
                 <Button disabled={!privateUrl || privateUrl === subscriptionUrl} icon={<Copy size={15} />} onClick={() => void copyToClipboard(privateUrl, message.success, message.error)}>Copy private URL</Button>

@@ -1421,15 +1421,14 @@ describe('operator console', () => {
       })),
       auditOperatorConsoleSystemAction: vi.fn(async () => undefined)
     };
-    const tailscale = {
-      ensureCalendarFunnel: vi.fn(async () => ({
+    const calendarFunnelState = {
         mode: 'calendar-funnel',
         serviceName: 'tailscale-operator-console',
         available: true,
         running: true,
         loggedIn: true,
         funnel: true,
-        configuredNow: true,
+        configuredNow: false,
         privateUrl: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token',
         publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token',
         publicOrigin: 'https://wa-bot-operator-console.example.ts.net:8443',
@@ -1439,7 +1438,14 @@ describe('operator console', () => {
         dnsName: 'wa-bot-operator-console.example.ts.net',
         message: 'Tailscale Funnel is active for this calendar feed.',
         lastError: null
-      }))
+      };
+    const configuredFunnelState = {
+      ...calendarFunnelState,
+      configuredNow: true
+    };
+    const tailscale = {
+      calendarFunnelState: vi.fn(async () => calendarFunnelState),
+      ensureCalendarFunnel: vi.fn(async () => configuredFunnelState)
     };
     const server = createOperatorConsoleServer({
       config,
@@ -1461,14 +1467,21 @@ describe('operator console', () => {
       url: '/api/v1/plugins/official.events/calendar/scope-1/token?runtimeBindingId=runtime-1',
       headers
     });
+    const configureFunnelResponse = await server.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/official.events/calendar/scope-1/funnel?runtimeBindingId=runtime-1',
+      headers
+    });
     await server.close();
 
     expect(stateResponse.statusCode).toBe(200);
     expect(rotateResponse.statusCode).toBe(200);
+    expect(configureFunnelResponse.statusCode).toBe(200);
     expect(stateResponse.json()).toMatchObject({
       publicUrl: 'https://wa-bot-operator-console.example.ts.net:8443/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token',
       calendarFunnel: {
         funnel: true,
+        configuredNow: false,
         path: '/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics'
       }
     });
@@ -1476,6 +1489,7 @@ describe('operator console', () => {
       scopeId: 'scope-1',
       runtimeBindingId: 'runtime-1'
     });
+    expect(tailscale.calendarFunnelState).toHaveBeenCalledWith('/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token');
     expect(tailscale.ensureCalendarFunnel).toHaveBeenCalledWith('/api/v1/plugins/official.events/calendar/runtime-1/scope-1.ics?token=calendar-token');
     expect(operations.auditOperatorConsoleSystemAction).toHaveBeenCalledWith('official.events.calendar.funnel.configured', {
       scopeId: 'scope-1',
@@ -1712,6 +1726,7 @@ describe('operator console', () => {
     expect(eventsControls).toContain("builderId: 'official.events.event-profiles.v1'");
     expect(eventsControls).toContain("builderId: 'official.events.calendar-subscription.v1'");
     expect(eventsControls).toContain("state: '/api/v1/plugins/official.events/calendar/:scopeId'");
+    expect(eventsControls).toContain("configureFunnel: '/api/v1/plugins/official.events/calendar/:scopeId/funnel'");
     expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.events/calendar/:scopeId/token'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.model-provider-test.v1'");
     expect(assistantControls).toContain("test: '/api/v1/plugins/official.nl-assistant/model-provider/test'");

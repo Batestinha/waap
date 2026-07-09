@@ -325,6 +325,19 @@ function platformSettingsModule(): OperatorConsoleModule {
           ...(request.query as Record<string, unknown>)
         });
         const info = await deps.operations.eventsCalendarSubscriptionInfo(context);
+        const funnel = await deps.tailscale.calendarFunnelState(info.url);
+        return {
+          ...info,
+          publicUrl: funnel.publicUrl ?? '',
+          calendarFunnel: funnel
+        };
+      });
+      server.post('/api/v1/plugins/official.events/calendar/:scopeId/funnel', async (request) => {
+        const context = eventCalendarScopeContextSchema.parse({
+          ...(request.params as Record<string, unknown>),
+          ...(request.query as Record<string, unknown>)
+        });
+        const info = await deps.operations.eventsCalendarSubscriptionInfo(context);
         const funnel = await deps.tailscale.ensureCalendarFunnel(info.url);
         if (funnel.configuredNow) {
           await deps.operations.auditOperatorConsoleSystemAction('official.events.calendar.funnel.configured', {
