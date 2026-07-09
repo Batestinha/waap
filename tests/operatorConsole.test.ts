@@ -1345,7 +1345,7 @@ describe('operator console', () => {
 
   it('serves official events calendar subscriptions through scoped tokens', async () => {
     const repoRoot = makeTempDir();
-    const calendarPath = path.join(repoRoot, 'bot-profile-1', 'official.events', 'exports', 'calendar', 'scope-1', 'events.ics');
+    const calendarPath = path.join(repoRoot, 'bot-profile-1', 'official.events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
     mkdirSync(path.dirname(calendarPath), { recursive: true });
     writeFileSync(calendarPath, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'utf8');
     const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
@@ -1396,7 +1396,7 @@ describe('operator console', () => {
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-empty', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
-    expect(readFileSync(path.join(repoRoot, 'bot-profile-1', 'official.events', 'exports', 'calendar', 'scope-empty', 'events.ics'), 'utf8'))
+    expect(readFileSync(path.join(repoRoot, 'bot-profile-1', 'official.events', 'calendar-exports', 'calendar', 'scope-empty', 'events.ics'), 'utf8'))
       .toContain('END:VCALENDAR');
     await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
       .rejects.toMatchObject({ statusCode: 403 });

@@ -23,6 +23,7 @@ import { renderIcs } from '../../../../src/plugins/official/events/ics';
 import {
   eventsDatabase,
   getEvent,
+  getEventByPoll,
   insertEvent,
   listCalendarEvents,
   listVotes,
@@ -658,7 +659,7 @@ describe('official.events', () => {
           type: 'plugin.enqueueJob',
           jobName: EVENTS_JOBS.cleanup
         }));
-        const calendarPath = path.join(rootDir, 'profile-1', 'official.events', 'exports', 'calendar', 'scope-1', 'events.ics');
+        const calendarPath = path.join(rootDir, 'profile-1', 'official.events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
         expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra: Saturday\\, 11-07-26');
 
         await hooks.onPluginJob?.({
@@ -786,6 +787,76 @@ describe('official.events', () => {
           payload: { eventId: result.event.id },
           dedupeKey: `${EVENTS_JOBS.close}:${result.event.id}`
         }));
+        const calendarPath = path.join(rootDir, 'profile-1', 'official.events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
+        expect(readFileSync(calendarPath, 'utf8')).toContain('SUMMARY:Bouldering in Sintra: Saturday\\, 11-07-26');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not reserve a poll when poll-only adoption cannot export the calendar', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const baseConfig = parseEventsConfig({});
+        const pollVotesFor = vi.fn().mockResolvedValue([
+          pollVote('poll-adopt', 'bob@c.us', "I'm going ✅", 1, 'going')
+        ]);
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+
+        await expect(adoptEventLifecycle({
+          context: adoptionContext({
+            rootDir,
+            registry,
+            config: {
+              ...baseConfig,
+              calendars: [{
+                ...baseConfig.calendars[0]!,
+                directory: '../calendar'
+              }],
+              eventProfiles: [{
+                ...baseConfig.eventProfiles[0]!,
+                announcementGroupWid: 'announce@g.us'
+              }]
+            },
+            pollVotesFor,
+            enqueuePluginJob
+          }),
+          adoption: {
+            scopeId: 'scope-1',
+            mode: 'poll',
+            profileId: 'climbing',
+            answers: {
+              place: 'Sintra',
+              startsAt: '2026-07-11 09:30',
+              style: 'Bouldering'
+            },
+            pollWaMsgId: 'poll-adopt',
+            actorWid: 'operator@c.us',
+            actorLabel: 'Operator'
+          }
+        })).rejects.toThrow('Calendar directory cannot contain relative path segments.');
+
+        expect(getEventByPoll(db, 'poll-adopt')).toBeUndefined();
+        expect(pollVotesFor).toHaveBeenCalledWith('poll-adopt');
+        expect(enqueuePluginJob).not.toHaveBeenCalled();
       } finally {
         registry.closeAll();
       }

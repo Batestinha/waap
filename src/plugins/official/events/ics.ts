@@ -4,6 +4,8 @@ import type { AppConfig } from '../../../platform/config/runtimeConfig';
 import type { EventCalendarResource, EventsConfig } from './config';
 import type { StoredEventRecord } from './store';
 
+const CALENDAR_EXPORT_ROOT = 'calendar-exports';
+
 export async function writeScopeCalendar(input: {
   appConfig: AppConfig;
   config: EventsConfig;
@@ -31,7 +33,7 @@ export function scopeCalendarPath(appConfig: AppConfig, calendar: EventCalendarR
     appConfig.PLUGIN_DATABASE_DIR,
     sanitizePathSegment(appConfig.BOT_PROFILE_ID),
     'official.events',
-    'exports'
+    CALENDAR_EXPORT_ROOT
   );
   const directory = safeRelativeDirectory(calendar.directory);
   const resolved = path.resolve(root, directory, sanitizePathSegment(scopeId), `${sanitizePathSegment(calendar.id)}.ics`);

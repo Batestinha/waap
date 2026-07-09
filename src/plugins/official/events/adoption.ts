@@ -1,4 +1,5 @@
 import type { PluginCommandContext } from '../../../platform/pluginRuntime/types';
+import type { PollVoteUpdate } from '../../../platform/transport/transportTypes';
 import { requireOfficialCommandRuntime, type OfficialPluginCommandRuntime } from '../shared';
 import { eventFlowAnswersFromRaw } from './flow';
 import { materializeEventLifecycle } from './materialize';
@@ -150,24 +151,13 @@ export async function adoptEventLifecycle(input: {
   };
 
   let snapshotVoteCount = 0;
-  db.transaction(() => {
-    insertEvent(db, event);
-  });
-  if (adoption.subgroupChatId) {
-    await input.context.registerManagedGroup?.({
-      scopeId: adoption.scopeId,
-      chatId: adoption.subgroupChatId,
-      displayName: adoption.subgroupTitle || materialized.groupTitle
-    });
-  }
+  let snapshotVotes: PollVoteUpdate[] = [];
   if (adoption.pollWaMsgId && input.context.pollVotesFor) {
     try {
-      const votes = await input.context.pollVotesFor(adoption.pollWaMsgId);
-      for (const vote of votes) {
-        upsertVote(db, event.id, vote);
-      }
-      snapshotVoteCount = votes.length;
+      snapshotVotes = await input.context.pollVotesFor(adoption.pollWaMsgId);
+      snapshotVoteCount = snapshotVotes.length;
     } catch {
+      snapshotVotes = [];
       snapshotVoteCount = 0;
     }
   }
@@ -177,21 +167,34 @@ export async function adoptEventLifecycle(input: {
     config,
     scopeId: adoption.scopeId,
     calendarId: profile.calendar.calendarId,
-    events: listCalendarEvents(db, adoption.scopeId)
+    events: [...listCalendarEvents(db, adoption.scopeId), event]
   });
   const calendar = calendarResourceForProfile(config, profile);
-  appendEventLog(db, {
-    eventId: event.id,
-    action: 'events.adopted',
-    metadata: {
-      origin,
-      pollWaMsgId: adoption.pollWaMsgId,
-      subgroupChatId: adoption.subgroupChatId,
-      actorWid: adoption.actorWid,
-      snapshotVoteCount,
-      groupValidation
+  db.transaction(() => {
+    insertEvent(db, event);
+    for (const vote of snapshotVotes) {
+      upsertVote(db, event.id, vote);
     }
+    appendEventLog(db, {
+      eventId: event.id,
+      action: 'events.adopted',
+      metadata: {
+        origin,
+        pollWaMsgId: adoption.pollWaMsgId,
+        subgroupChatId: adoption.subgroupChatId,
+        actorWid: adoption.actorWid,
+        snapshotVoteCount,
+        groupValidation
+      }
+    });
   });
+  if (adoption.subgroupChatId) {
+    await input.context.registerManagedGroup?.({
+      scopeId: adoption.scopeId,
+      chatId: adoption.subgroupChatId,
+      displayName: adoption.subgroupTitle || materialized.groupTitle
+    });
+  }
   await appendEventJsonLog(input.context, {
     action: 'event.adopted',
     scopeId: event.scopeId,
