@@ -10,7 +10,7 @@ import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { BUNDLED_OFFICIAL_PLUGIN_CONTROLS, OFFICIAL_CATALOG_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { eventProfilePermission, parseEventsConfig } from '../../../plugins/official/events/config';
-import { BUNDLED_PLUGINS, getOfficialPluginManifest, getPluginManifest } from '../../pluginRuntime/registry';
+import { BUNDLED_PLUGIN_SOURCES, getOfficialPluginManifest, getPluginManifest } from '../../pluginRuntime/registry';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/pluginConfig';
@@ -598,7 +598,7 @@ export class ControlCatalogService {
     try {
       const runtime = await new PluginRuntimeLoader({
         db: this.db,
-        bundledPlugins: BUNDLED_PLUGINS,
+        bundledPlugins: BUNDLED_PLUGIN_SOURCES,
         policy: pluginLoadPolicyFromConfig(this.appConfig)
       }).loadPlugins();
       return runtime.plugins.find((plugin) => plugin.manifest.pluginId === pluginId)?.manifest;

@@ -7,7 +7,7 @@ import { OperatorConsoleAuth } from '../src/platform/operatorConsole/auth';
 import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
 import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/moduleRegistry';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
-import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
+import { OperatorConsoleOperationsService, runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/operationsService';
 import { OperatorConsoleProfileService } from '../src/platform/operatorConsole/profileService';
 import { setOperatorConsoleBootServiceEnabled } from '../src/platform/operatorConsole/bootService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
@@ -107,6 +107,14 @@ describe('operator console', () => {
     expect(response.statusCode).toBe(200);
     expect(String(response.headers['set-cookie'])).toContain('operator_console_session=');
     expect(String(response.headers['set-cookie'])).toContain('Secure');
+  });
+
+  it('uses runtime bridge message details ahead of generic HTTP errors', () => {
+    expect(runtimeBridgeErrorMessage({
+      statusCode: 404,
+      error: 'Not Found',
+      message: 'Unknown runtime admin action: official.events.adopt'
+    })).toBe('Unknown runtime admin action: official.events.adopt');
   });
 
   it('builds a manifest from registered modules', () => {

@@ -2169,9 +2169,10 @@ export class OperatorConsoleOperationsService {
       ok?: boolean;
       result?: unknown;
       error?: string;
+      message?: string;
     } | null;
     if (!response.ok) {
-      throw httpError(response.status, payload?.error ?? `Bot runtime bridge returned HTTP ${response.status}.`);
+      throw httpError(response.status, runtimeBridgeErrorMessage(payload) ?? `Bot runtime bridge returned HTTP ${response.status}.`);
     }
     return payload?.result;
   }
@@ -3185,6 +3186,18 @@ function summarizeNativeBulkResults(results: Array<{ status?: unknown }>): Recor
 
 function errorMessageText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export function runtimeBridgeErrorMessage(payload: unknown): string | undefined {
+  if (!isRecord(payload)) {
+    return undefined;
+  }
+  const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+  if (message) {
+    return message;
+  }
+  const error = typeof payload.error === 'string' ? payload.error.trim() : '';
+  return error || undefined;
 }
 
 function parseKnownType(value: string | undefined): KnownTypeFilter | undefined {

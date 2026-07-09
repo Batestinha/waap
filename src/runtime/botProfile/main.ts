@@ -41,10 +41,10 @@ import { OpsService, registerOpsCommands } from '../../platform/operations';
 import { PluginManager } from '../../platform/pluginRuntime/manager/pluginManager';
 import { registerPluginCommands } from '../../adminBot/commands/pluginCommands';
 import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchiveCommands';
-import { BUNDLED_PLUGINS } from '../../platform/pluginRuntime/registry';
+import { BUNDLED_PLUGIN_SOURCES } from '../../platform/pluginRuntime/registry';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../platform/pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
-import { installedOfficialCatalogPlugins } from '../../platform/pluginRuntime/manager/officialCatalogRuntime';
+import { installedOfficialCatalogPluginSources } from '../../platform/pluginRuntime/manager/officialCatalogRuntime';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
 import { nativeControlById, nativeControlByRuntimeActionId, nativeControlStates, nativeControlTargetKind, parseNativeControlValue } from '../../platform/whatsappControls/nativeControls';
@@ -53,6 +53,7 @@ import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runti
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createRedisPluginEphemeralStoreFactory } from '../../platform/pluginRuntime/runtime/pluginEphemeralStore';
+import { migrateRuntimePluginDatabases } from '../../platform/pluginRuntime/runtime/pluginStartupMigrations';
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import { FlowEngine, type FlowPromptLock } from '../../adminBot/flows/flowEngine';
@@ -126,12 +127,18 @@ async function main(): Promise<void> {
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
   await i18n.refreshSourceBackedLanguagePacks();
   await i18n.loadInstalledLanguagePacks();
-  const officialCatalogPlugins = await installedOfficialCatalogPlugins(prisma);
+  const officialCatalogPlugins = await installedOfficialCatalogPluginSources(prisma);
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
-    bundledPlugins: [...BUNDLED_PLUGINS, ...officialCatalogPlugins],
+    bundledPlugins: [...BUNDLED_PLUGIN_SOURCES, ...officialCatalogPlugins],
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
+  await migrateRuntimePluginDatabases({
+    rootDir: config.PLUGIN_DATABASE_DIR,
+    botProfileId: config.BOT_PROFILE_ID,
+    plugins: pluginRuntime.pluginRecords,
+    logger
+  });
   const loadedPlugins = pluginRuntime.plugins;
   const loadedPluginManifests = loadedPlugins.map((plugin) => plugin.manifest);
   for (const manifest of loadedPluginManifests) {

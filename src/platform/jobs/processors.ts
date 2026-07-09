@@ -8,14 +8,15 @@ import { PermissionManager } from '../governance/permissions/permissionManager';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
-import { installedOfficialCatalogPlugins } from '../pluginRuntime/manager/officialCatalogRuntime';
-import { BUNDLED_PLUGINS } from '../pluginRuntime/registry';
+import { installedOfficialCatalogPluginSources } from '../pluginRuntime/manager/officialCatalogRuntime';
+import { BUNDLED_PLUGIN_SOURCES } from '../pluginRuntime/registry';
 import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecutor';
 import { createPluginCommunityOperations } from '../pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
+import { migrateRuntimePluginDatabases } from '../pluginRuntime/runtime/pluginStartupMigrations';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
 import { FlowEngine } from '../../adminBot/flows/flowEngine';
 import { GroupManager } from '../governance/groups/groupManager';
@@ -44,12 +45,18 @@ async function main(): Promise<void> {
   const i18n = new I18nService({ db: prisma, botProfileId: config.BOT_PROFILE_ID });
   await i18n.refreshSourceBackedLanguagePacks();
   await i18n.loadInstalledLanguagePacks();
-  const officialCatalogPlugins = await installedOfficialCatalogPlugins(prisma);
+  const officialCatalogPlugins = await installedOfficialCatalogPluginSources(prisma);
   const pluginRuntime = await new PluginRuntimeLoader({
     db: prisma,
-    bundledPlugins: [...BUNDLED_PLUGINS, ...officialCatalogPlugins],
+    bundledPlugins: [...BUNDLED_PLUGIN_SOURCES, ...officialCatalogPlugins],
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
+  await migrateRuntimePluginDatabases({
+    rootDir: config.PLUGIN_DATABASE_DIR,
+    botProfileId: config.BOT_PROFILE_ID,
+    plugins: pluginRuntime.pluginRecords,
+    logger
+  });
   for (const plugin of pluginRuntime.plugins) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), plugin.manifest.messageNamespace, plugin.manifest.defaultMessages);
   }

@@ -16,12 +16,20 @@ import { isTrustLevelLoadable, type PluginLoadPolicy } from './pluginTrust';
 
 export interface PluginRuntimeLoaderOptions {
   db?: PrismaClient | undefined;
-  bundledPlugins?: BotPlugin[] | undefined;
+  bundledPlugins?: PluginRuntimeSource[] | undefined;
   policy: PluginLoadPolicy;
 }
 
+export interface PluginRuntimeSource {
+  plugin: BotPlugin;
+  packageDir: string;
+}
+
+export interface LoadedPluginRecord extends PluginRuntimeSource {}
+
 export interface LoadedPluginRuntime {
   plugins: BotPlugin[];
+  pluginRecords: LoadedPluginRecord[];
   skipped: Array<{ pluginId: string; reason: string }>;
 }
 
@@ -32,7 +40,7 @@ type InstallationRecord = Pick<
 
 export class PluginRuntimeLoader {
   private readonly db: PrismaClient;
-  private readonly bundledPlugins: BotPlugin[];
+  private readonly bundledPlugins: PluginRuntimeSource[];
 
   constructor(private readonly options: PluginRuntimeLoaderOptions) {
     this.db = options.db ?? prisma;
@@ -41,24 +49,24 @@ export class PluginRuntimeLoader {
 
   async loadPlugins(): Promise<LoadedPluginRuntime> {
     const skipped: LoadedPluginRuntime['skipped'] = [];
-    const loaded: BotPlugin[] = [...this.bundledPlugins];
+    const loaded: LoadedPluginRecord[] = [...this.bundledPlugins];
     const installations = await this.db.pluginInstallation.findMany({
       where: { status: PluginInstallationStatus.INSTALLED },
       orderBy: [{ pluginId: 'asc' }, { installedAt: 'desc' }]
     });
-    const seen = new Set(this.bundledPlugins.map((plugin) => plugin.manifest.pluginId));
+    const seen = new Set(this.bundledPlugins.map((record) => record.plugin.manifest.pluginId));
     for (const installation of installations) {
       if (seen.has(installation.pluginId)) {
         continue;
       }
       try {
-        const plugin = await this.loadInstallation(installation);
-        if (!plugin) {
+        const record = await this.loadInstallation(installation);
+        if (!record) {
           skipped.push({ pluginId: installation.pluginId, reason: 'not loadable by trust or compatibility policy' });
           continue;
         }
-        loaded.push(plugin);
-        seen.add(plugin.manifest.pluginId);
+        loaded.push(record);
+        seen.add(record.plugin.manifest.pluginId);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         logger.warn({ error, pluginId: installation.pluginId }, 'Plugin runtime load failed');
@@ -66,13 +74,15 @@ export class PluginRuntimeLoader {
       }
     }
 
+    const pluginRecords = orderPluginRecordsByDependencies(loaded);
     return {
-      plugins: orderPluginsByDependencies(loaded),
+      plugins: pluginRecords.map((record) => record.plugin),
+      pluginRecords,
       skipped
     };
   }
 
-  async loadInstallation(installation: InstallationRecord): Promise<BotPlugin | undefined> {
+  async loadInstallation(installation: InstallationRecord): Promise<LoadedPluginRecord | undefined> {
     if (!isTrustLevelLoadable(installation.trustLevel, this.options.policy)) {
       return undefined;
     }
@@ -88,18 +98,25 @@ export class PluginRuntimeLoader {
     const plugin = extractBotPlugin(moduleValue);
     validatePluginManifest(plugin.manifest);
     assertRuntimeManifestMatchesPackage(plugin.manifest, packageManifest);
-    return plugin;
+    return {
+      plugin,
+      packageDir: installation.installedPath
+    };
   }
 }
 
 export function orderPluginsByDependencies(plugins: BotPlugin[]): BotPlugin[] {
-  const byId = new Map(plugins.map((plugin) => [plugin.manifest.pluginId, plugin]));
-  const ordered: BotPlugin[] = [];
+  return orderPluginRecordsByDependencies(plugins.map((plugin) => ({ plugin, packageDir: '' }))).map((record) => record.plugin);
+}
+
+export function orderPluginRecordsByDependencies<T extends { plugin: BotPlugin }>(records: T[]): T[] {
+  const byId = new Map(records.map((record) => [record.plugin.manifest.pluginId, record]));
+  const ordered: T[] = [];
   const visiting = new Set<string>();
   const visited = new Set<string>();
 
-  const visit = (plugin: BotPlugin) => {
-    const pluginId = plugin.manifest.pluginId;
+  const visit = (record: T) => {
+    const pluginId = record.plugin.manifest.pluginId;
     if (visited.has(pluginId)) {
       return;
     }
@@ -107,19 +124,19 @@ export function orderPluginsByDependencies(plugins: BotPlugin[]): BotPlugin[] {
       throw new Error(`Plugin dependency cycle detected at ${pluginId}.`);
     }
     visiting.add(pluginId);
-    for (const dependency of plugin.manifest.dependencies ?? []) {
-      const dependencyPlugin = byId.get(dependency.pluginId);
-      if (dependencyPlugin && satisfiesSemverRange(dependencyPlugin.manifest.version, dependency.versionRange)) {
-        visit(dependencyPlugin);
+    for (const dependency of record.plugin.manifest.dependencies ?? []) {
+      const dependencyRecord = byId.get(dependency.pluginId);
+      if (dependencyRecord && satisfiesSemverRange(dependencyRecord.plugin.manifest.version, dependency.versionRange)) {
+        visit(dependencyRecord);
       }
     }
     visiting.delete(pluginId);
     visited.add(pluginId);
-    ordered.push(plugin);
+    ordered.push(record);
   };
 
-  for (const plugin of plugins) {
-    visit(plugin);
+  for (const record of records) {
+    visit(record);
   }
   return ordered;
 }

@@ -1,9 +1,10 @@
 import { PluginInstallationStatus, type PrismaClient } from '@prisma/client';
-import { OFFICIAL_CATALOG_PLUGINS } from '../../../plugins/official';
+import { OFFICIAL_CATALOG_PLUGIN_SOURCES } from '../../../plugins/official';
 import type { BotPlugin } from '../types';
+import type { PluginRuntimeSource } from './pluginRuntimeLoader';
 
-export async function installedOfficialCatalogPlugins(db: PrismaClient): Promise<BotPlugin[]> {
-  const officialCatalogById = new Map(OFFICIAL_CATALOG_PLUGINS.map((plugin) => [plugin.manifest.pluginId, plugin]));
+export async function installedOfficialCatalogPluginSources(db: PrismaClient): Promise<PluginRuntimeSource[]> {
+  const officialCatalogById = new Map(OFFICIAL_CATALOG_PLUGIN_SOURCES.map((source) => [source.plugin.manifest.pluginId, source]));
   const installations = await db.pluginInstallation.findMany({
     where: {
       status: PluginInstallationStatus.INSTALLED,
@@ -12,5 +13,9 @@ export async function installedOfficialCatalogPlugins(db: PrismaClient): Promise
     select: { pluginId: true }
   });
   const installedPluginIds = new Set(installations.map((installation) => installation.pluginId));
-  return OFFICIAL_CATALOG_PLUGINS.filter((plugin) => installedPluginIds.has(plugin.manifest.pluginId));
+  return OFFICIAL_CATALOG_PLUGIN_SOURCES.filter((source) => installedPluginIds.has(source.plugin.manifest.pluginId));
+}
+
+export async function installedOfficialCatalogPlugins(db: PrismaClient): Promise<BotPlugin[]> {
+  return (await installedOfficialCatalogPluginSources(db)).map((source) => source.plugin);
 }

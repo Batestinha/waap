@@ -720,6 +720,7 @@ describe('official.events', () => {
         const pollVotesFor = vi.fn().mockResolvedValue([
           pollVote('poll-adopt', 'bob@c.us', "I'm going ✅", 1, 'going')
         ]);
+        const botCapabilitiesFor = vi.fn().mockResolvedValue(groupCapabilities());
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
         const result = await adoptEventLifecycle({
           context: adoptionContext({
@@ -734,6 +735,7 @@ describe('official.events', () => {
               }]
             },
             pollVotesFor,
+            botCapabilitiesFor,
             enqueuePluginJob
           }),
           adoption: {
@@ -777,6 +779,7 @@ describe('official.events', () => {
           })
         ]);
         expect(pollVotesFor).toHaveBeenCalledWith('poll-adopt');
+        expect(botCapabilitiesFor).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.close,
           scopeId: 'scope-1',

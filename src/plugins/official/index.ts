@@ -1,4 +1,6 @@
+import path from 'node:path';
 import type { BotPlugin } from '../../platform/pluginRuntime/types';
+import type { PluginRuntimeSource } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
 import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
 import { defineOfficialPlugins } from './languageCatalog';
 import { archiveHistoryOnJoinControls } from './archive-history-on-join/controls';
@@ -24,19 +26,22 @@ import { piwigoGalleryPlugin } from './piwigo-gallery';
 import { schedulerAnnouncementsControls } from './scheduler-announcements/controls';
 import { schedulerAnnouncementsPlugin } from './scheduler-announcements';
 
-export const OFFICIAL_PLUGINS: BotPlugin[] = defineOfficialPlugins([
-  moderationBasicPlugin,
-  onboardingRulesPlugin,
-  archiveHistoryOnJoinPlugin,
-  schedulerAnnouncementsPlugin,
-  communitySubgroupsPlugin,
-  doasPlugin,
-  eventsPlugin,
-  piwigoGalleryPlugin,
-  climbingGuidePlugin,
-  insightsPlugin,
-  nlAssistantPlugin
-]);
+const OFFICIAL_PLUGIN_SOURCE_ENTRIES = [
+  officialPluginSource(moderationBasicPlugin, 'moderation-basic'),
+  officialPluginSource(onboardingRulesPlugin, 'onboarding-rules'),
+  officialPluginSource(archiveHistoryOnJoinPlugin, 'archive-history-on-join'),
+  officialPluginSource(schedulerAnnouncementsPlugin, 'scheduler-announcements'),
+  officialPluginSource(communitySubgroupsPlugin, 'community-subgroups'),
+  officialPluginSource(doasPlugin, 'doas'),
+  officialPluginSource(eventsPlugin, 'events'),
+  officialPluginSource(piwigoGalleryPlugin, 'piwigo-gallery'),
+  officialPluginSource(climbingGuidePlugin, 'climbing-guide'),
+  officialPluginSource(insightsPlugin, 'insights'),
+  officialPluginSource(nlAssistantPlugin, 'nl-assistant')
+];
+
+export const OFFICIAL_PLUGINS: BotPlugin[] = defineOfficialPlugins(OFFICIAL_PLUGIN_SOURCE_ENTRIES.map((source) => source.plugin));
+export const OFFICIAL_PLUGIN_SOURCES: PluginRuntimeSource[] = OFFICIAL_PLUGIN_SOURCE_ENTRIES;
 
 export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
   archiveHistoryOnJoinPlugin,
@@ -45,10 +50,12 @@ export const OFFICIAL_CATALOG_PLUGINS: BotPlugin[] = [
   piwigoGalleryPlugin,
   climbingGuidePlugin
 ];
+export const OFFICIAL_CATALOG_PLUGIN_SOURCES: PluginRuntimeSource[] = officialPluginSourcesFor(OFFICIAL_CATALOG_PLUGINS);
 
 export const BUNDLED_OFFICIAL_PLUGINS: BotPlugin[] = OFFICIAL_PLUGINS.filter((plugin) =>
   !OFFICIAL_CATALOG_PLUGINS.some((catalogPlugin) => catalogPlugin.manifest.pluginId === plugin.manifest.pluginId)
 );
+export const BUNDLED_OFFICIAL_PLUGIN_SOURCES: PluginRuntimeSource[] = officialPluginSourcesFor(BUNDLED_OFFICIAL_PLUGINS);
 
 export const OFFICIAL_PLUGIN_CONTROLS = [
   ...moderationBasicControls,
@@ -77,6 +84,18 @@ export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = OFFICIAL_PLUGIN_CONTROLS.filter(
 );
 
 export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [];
+
+function officialPluginSource(plugin: BotPlugin, directory: string): PluginRuntimeSource {
+  return {
+    plugin,
+    packageDir: path.join(process.cwd(), 'src/plugins/official', directory)
+  };
+}
+
+function officialPluginSourcesFor(plugins: BotPlugin[]): PluginRuntimeSource[] {
+  const pluginIds = new Set(plugins.map((plugin) => plugin.manifest.pluginId));
+  return OFFICIAL_PLUGIN_SOURCE_ENTRIES.filter((source) => pluginIds.has(source.plugin.manifest.pluginId));
+}
 
 export {
   archiveHistoryOnJoinControls,
