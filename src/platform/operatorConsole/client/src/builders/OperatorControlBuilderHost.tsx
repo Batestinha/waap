@@ -1546,7 +1546,7 @@ function EventsQuestionChoiceBuilder(props: {
   return (
     <div className="events-choice-list">
       {props.choices.map((choice, index) => (
-        <div className="events-choice-grid" key={`${index}-${choice.id}`}>
+        <div className="events-choice-grid" key={index}>
           <label className="events-field">
             <span>Choice ID</span>
             <Input value={choice.id} onChange={(event) => update(index, { id: event.target.value })} />

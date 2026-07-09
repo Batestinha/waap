@@ -1810,6 +1810,8 @@ describe('operator console', () => {
     expect(builderHost).toContain('Allow current and future scope members');
     expect(builderHost).toContain('optionFilterProp="label"');
     expect(builderHost).toContain('Announcement group override');
+    expect(builderHost).toContain('key={index}');
+    expect(builderHost).not.toContain('key={`${index}-${choice.id}`}');
     expect(builderHost).toContain('Calendar export');
     expect(builderHost).toContain('Generate calendar');
     expect(builderHost).toContain('calendarId');
