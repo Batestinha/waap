@@ -503,7 +503,8 @@ function insertEventFixture(db: ReturnType<typeof eventsDatabase>, overrides: Pa
     createdAt: '2026-07-01T00:00:00.000Z',
     updatedAt: '2026-07-01T00:00:00.000Z',
     ...overrides,
-    id: eventId
+    id: eventId,
+    origin: overrides.origin ?? 'created'
   });
   return eventId;
 }

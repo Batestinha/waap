@@ -46,7 +46,15 @@ export const eventsControls: ControlDescriptor[] = [
   }),
   control('calendar.directory', 'Calendar directory', 'Relative export directory under the events plugin data directory.', 50, { type: 'string', format: 'path' }, { widget: 'path' }),
   control('eventProfiles', 'Event profiles', 'Event profile definitions managed by the event profile builder.', 60, { type: 'array', items: { type: 'object' } }, { widget: 'builder', builderId: 'official.events.event-profiles.v1' }),
-  control('cleanup.retryDelaysMinutes', 'Cleanup retry delays', 'Retry delays, in minutes, for subgroup transcript capture or deletion failures.', 70, { type: 'array', items: { type: 'number' } }, { widget: 'number' }),
-  control('cleanup.lastFailureMessage', 'Cleanup failure', 'Most recent subgroup transcript capture or deletion failure.', 80, { type: 'string' }, { widget: 'text' }, false),
-  control('cleanup.lastFailureAt', 'Cleanup failure time', 'ISO timestamp for the most recent subgroup cleanup failure.', 90, { type: 'string' }, { widget: 'text' }, false)
+  control('adoption', 'Adopt existing event', 'Adopt an existing WhatsApp poll, event group, or poll/group pair into official.events lifecycle management.', 70, { type: 'object', properties: {} }, {
+    widget: 'builder',
+    builderId: 'official.events.adoption.v1',
+    builderEndpoints: {
+      adopt: '/api/v1/plugins/official.events/adoptions'
+    },
+    hideWhenBuilderMounted: true
+  }, false),
+  control('cleanup.retryDelaysMinutes', 'Cleanup retry delays', 'Retry delays, in minutes, for subgroup transcript capture or deletion failures.', 80, { type: 'array', items: { type: 'number' } }, { widget: 'number' }),
+  control('cleanup.lastFailureMessage', 'Cleanup failure', 'Most recent subgroup transcript capture or deletion failure.', 90, { type: 'string' }, { widget: 'text' }, false),
+  control('cleanup.lastFailureAt', 'Cleanup failure time', 'ISO timestamp for the most recent subgroup cleanup failure.', 100, { type: 'string' }, { widget: 'text' }, false)
 ];

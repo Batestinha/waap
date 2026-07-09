@@ -10,6 +10,9 @@ import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
+import type { PluginCommandContext } from '../../../../src/platform/pluginRuntime/types';
+import type { GroupCapabilities, PollVoteUpdate } from '../../../../src/platform/transport/transportTypes';
+import { adoptEventLifecycle } from '../../../../src/plugins/official/events/adoption';
 import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig } from '../../../../src/plugins/official/events/config';
 import { createEventsHooks } from '../../../../src/plugins/official/events/hooks';
 import { eventsManifest, EVENTS_DATABASE, EVENTS_JOBS, EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../src/plugins/official/events/manifest';
@@ -22,6 +25,7 @@ import {
   getEvent,
   insertEvent,
   listCalendarEvents,
+  listVotes,
   newEventId,
   type StoredEventRecord
 } from '../../../../src/plugins/official/events/store';
@@ -472,6 +476,7 @@ describe('official.events', () => {
           groupWid: 'source@g.us',
           profileId: 'climbing',
           profileLabel: 'Climbing',
+          origin: 'created',
           eventStatus: 'scheduled',
           groupLifecycleStatus: 'poll_open',
           calendarStatus: 'included',
@@ -655,6 +660,239 @@ describe('official.events', () => {
     }
   });
 
+  it('adopts a poll-only event and snapshots existing votes', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const pollVotesFor = vi.fn().mockResolvedValue([
+          pollVote('poll-adopt', 'bob@c.us', "I'm going ✅", 1, 'going')
+        ]);
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+        const result = await adoptEventLifecycle({
+          context: adoptionContext({
+            rootDir,
+            registry,
+            pollVotesFor,
+            enqueuePluginJob
+          }),
+          adoption: {
+            scopeId: 'scope-1',
+            mode: 'poll',
+            profileId: 'climbing',
+            answers: {
+              place: 'Sintra',
+              startsAt: '2026-07-11 09:30',
+              style: 'Bouldering'
+            },
+            pollWaMsgId: 'poll-adopt',
+            announcementGroupWid: 'announce@g.us',
+            actorWid: 'operator@c.us',
+            actorLabel: 'Operator'
+          }
+        });
+
+        expect(result.status).toBe('adopted');
+        if (result.status !== 'adopted') {
+          throw new Error(result.reason);
+        }
+        expect(result.snapshotVoteCount).toBe(1);
+        expect(result.event).toMatchObject({
+          origin: 'adopted_poll',
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'poll_open',
+          calendarStatus: 'included',
+          pollWaMsgId: 'poll-adopt',
+          pollQuestion: 'Bouldering in Sintra: Saturday, 11-07-26 By: Operator'
+        });
+        expect(getEvent(db, result.event.id)).toMatchObject({
+          origin: 'adopted_poll',
+          groupLifecycleStatus: 'poll_open',
+          pollWaMsgId: 'poll-adopt'
+        });
+        expect(listVotes(db, result.event.id)).toEqual([
+          expect.objectContaining({
+            voterWid: 'bob@c.us',
+            selectedOptionIds: ['going'],
+            selectedOptionNames: ["I'm going ✅"]
+          })
+        ]);
+        expect(pollVotesFor).toHaveBeenCalledWith('poll-adopt');
+        expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.close,
+          scopeId: 'scope-1',
+          payload: { eventId: result.event.id },
+          dedupeKey: `${EVENTS_JOBS.close}:${result.event.id}`
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('adopts a group-only event after validating bot admin capabilities', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const pollVotesFor = vi.fn().mockResolvedValue([]);
+        const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+        const result = await adoptEventLifecycle({
+          context: adoptionContext({
+            rootDir,
+            registry,
+            pollVotesFor,
+            registerManagedGroup,
+            enqueuePluginJob,
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
+          }),
+          adoption: {
+            scopeId: 'scope-1',
+            mode: 'group',
+            profileId: 'climbing',
+            answers: {
+              place: 'Sintra',
+              startsAt: '2026-07-11 09:30',
+              style: 'Bouldering'
+            },
+            subgroupChatId: 'event-group@g.us',
+            actorWid: 'operator@c.us',
+            actorLabel: 'Operator'
+          }
+        });
+
+        expect(result.status).toBe('adopted');
+        if (result.status !== 'adopted') {
+          throw new Error(result.reason);
+        }
+        expect(result.event).toMatchObject({
+          origin: 'adopted_group',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us'
+        });
+        expect(result.event.pollWaMsgId).toBeUndefined();
+        expect(result.event.pollOptions).toEqual([]);
+        expect(getEvent(db, result.event.id)).toMatchObject({
+          origin: 'adopted_group',
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us'
+        });
+        expect(registerManagedGroup).toHaveBeenCalledWith({
+          scopeId: 'scope-1',
+          chatId: 'event-group@g.us',
+          displayName: 'Bouldering in Sintra: Saturday, 11-07-26'
+        });
+        expect(pollVotesFor).not.toHaveBeenCalled();
+        expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
+          jobName: EVENTS_JOBS.cleanup,
+          scopeId: 'scope-1',
+          payload: { eventId: result.event.id, attempt: 0 },
+          dedupeKey: `${EVENTS_JOBS.cleanup}:${result.event.id}:adopted`
+        }));
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails group adoption when the bot is not an event group admin', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const registerManagedGroup = vi.fn().mockResolvedValue(undefined);
+        const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
+        const result = await adoptEventLifecycle({
+          context: adoptionContext({
+            rootDir,
+            registry,
+            registerManagedGroup,
+            enqueuePluginJob,
+            botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities({
+              botIsAdmin: false,
+              canRemoveMembers: false
+            }))
+          }),
+          adoption: {
+            scopeId: 'scope-1',
+            mode: 'group',
+            profileId: 'climbing',
+            answers: {
+              place: 'Sintra',
+              startsAt: '2026-07-11 09:30',
+              style: 'Bouldering'
+            },
+            subgroupChatId: 'event-group@g.us',
+            actorWid: 'operator@c.us',
+            actorLabel: 'Operator'
+          }
+        });
+
+        expect(result).toMatchObject({
+          status: 'failed',
+          reason: expect.stringContaining('bot must be a member and group admin'),
+          groupValidation: {
+            chatId: 'event-group@g.us',
+            botIsMember: true,
+            botIsAdmin: false,
+            canRemoveMembers: false
+          }
+        });
+        expect(registerManagedGroup).not.toHaveBeenCalled();
+        expect(enqueuePluginJob).not.toHaveBeenCalled();
+        expect(db.all('SELECT id FROM event_records')).toEqual([]);
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('records cleanup failures for the operator console without deleting the subgroup', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
@@ -681,6 +919,7 @@ describe('official.events', () => {
           groupWid: 'source@g.us',
           profileId: 'climbing',
           profileLabel: 'Climbing',
+          origin: 'created',
           eventStatus: 'scheduled',
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'included',
@@ -803,6 +1042,7 @@ describe('official.events', () => {
           groupWid: 'source@g.us',
           profileId: 'climbing',
           profileLabel: 'Climbing',
+          origin: 'created',
           eventStatus: 'cancelled',
           groupLifecycleStatus: 'poll_closed',
           calendarStatus: 'cancelled',
@@ -916,6 +1156,73 @@ describe('official.events', () => {
   });
 });
 
+function adoptionContext(input: {
+  rootDir: string;
+  registry: ReturnType<typeof createPluginDatabaseRegistry>;
+  config?: Record<string, unknown> | undefined;
+  botCapabilitiesFor?: PluginCommandContext['botCapabilitiesFor'] | undefined;
+  pollVotesFor?: PluginCommandContext['pollVotesFor'] | undefined;
+  registerManagedGroup?: PluginCommandContext['registerManagedGroup'] | undefined;
+  enqueuePluginJob?: NonNullable<PluginCommandContext['enqueuePluginJob']> | undefined;
+}): PluginCommandContext {
+  const i18n = new I18nService();
+  i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
+  return {
+    router: {} as never,
+    permissions: {} as never,
+    config: {
+      BOT_PROFILE_ID: 'profile-1',
+      PLUGIN_DATABASE_DIR: input.rootDir
+    } as never,
+    flowEngine: {} as never,
+    queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+    i18n,
+    pluginId: EVENTS_PLUGIN_ID,
+    manifest: eventsManifest,
+    dataStore: new MemoryPluginDataStore(),
+    ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+    databases: input.registry,
+    configFor: vi.fn().mockResolvedValue(parseEventsConfig(input.config ?? { enabled: true, timezone: 'Europe/Lisbon' })),
+    enabledFor: vi.fn().mockResolvedValue(true),
+    setConfig: vi.fn().mockResolvedValue(undefined),
+    enqueuePluginJob: input.enqueuePluginJob ?? vi.fn().mockResolvedValue(undefined),
+    ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
+    ...(input.pollVotesFor ? { pollVotesFor: input.pollVotesFor } : {}),
+    ...(input.registerManagedGroup ? { registerManagedGroup: input.registerManagedGroup } : {})
+  };
+}
+
+function groupCapabilities(overrides: Partial<GroupCapabilities> = {}): GroupCapabilities {
+  return {
+    botIsMember: true,
+    botIsAdmin: true,
+    botIsSuperAdmin: false,
+    canSend: true,
+    canChangeInfo: true,
+    canAddMembers: true,
+    canRemoveMembers: true,
+    canPromoteDemote: true,
+    canDeleteMessages: true,
+    canApproveMembers: true,
+    canManageInvite: true,
+    canSetSubject: true,
+    canSetDescription: true,
+    ...overrides
+  };
+}
+
+function pollVote(pollWaMsgId: string, voterWid: string, optionName: string, optionNumber: number, optionId?: string | undefined): PollVoteUpdate {
+  return {
+    pollWaMsgId,
+    pollChatId: 'announce@g.us',
+    voterWid,
+    selectedOptions: [{ name: optionName, number: optionNumber, ...(optionId ? { id: optionId } : {}) }],
+    selectedOptionIds: optionId ? [optionId] : [],
+    selectedOptionNames: [optionName],
+    selectedOptionNumbers: [optionNumber]
+  };
+}
+
 function eventFixture(overrides: Partial<StoredEventRecord> = {}): StoredEventRecord {
   return {
     id: 'evt-fixture',
@@ -948,6 +1255,7 @@ function eventFixture(overrides: Partial<StoredEventRecord> = {}): StoredEventRe
     calendarLocation: 'Sintra',
     createdAt: '2026-07-01T00:00:00.000Z',
     updatedAt: '2026-07-01T00:00:00.000Z',
-    ...overrides
+    ...overrides,
+    origin: overrides.origin ?? 'created'
   };
 }

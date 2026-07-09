@@ -194,6 +194,46 @@ export function eventFlowAnswers(
   return eventFlowAnswersFromData(snapshot.state.data, profile);
 }
 
+export function eventFlowAnswersFromRaw(input: {
+  profile: EventProfile;
+  answers: Record<string, string>;
+  timezone: string;
+  locale: string;
+  now?: Date | undefined;
+}): EventFlowAnswers | undefined {
+  const data: Record<string, unknown> = {
+    [EVENT_PROFILE_STEP_ID]: input.profile.id
+  };
+  for (const question of input.profile.questions) {
+    const value = input.answers[question.key]?.trim() ?? '';
+    if (!value) {
+      continue;
+    }
+    if (question.type === EVENT_DATETIME_QUESTION_TYPE) {
+      const parsed = parseEventDateTimeInput(value, {
+        timezone: input.timezone,
+        locale: input.locale,
+        now: input.now
+      });
+      if (parsed.status !== 'ok') {
+        return undefined;
+      }
+      data[questionStepId(input.profile, question)] = eventDateTimeAnswer(parsed);
+      continue;
+    }
+    if (question.type === EVENT_CHOICE_QUESTION_TYPE) {
+      const selected = initialChoiceValue(question, value);
+      if (!selected) {
+        return undefined;
+      }
+      data[questionStepId(input.profile, question)] = selected;
+      continue;
+    }
+    data[questionStepId(input.profile, question)] = value;
+  }
+  return eventFlowAnswersFromData(data, input.profile);
+}
+
 export function renderEventTemplate(input: {
   template: string;
   profile: EventProfile;

@@ -209,6 +209,7 @@ export const eventsConfigSchema = z.object({
     lastFailureMessage: z.string().trim().default(''),
     lastFailureAt: z.string().trim().default('')
   }).strict().default({}),
+  adoption: z.object({}).strict().default({}),
   eventProfiles: z.array(eventProfileSchema).min(1).default([defaultClimbingEventProfile])
 }).strict();
 

@@ -107,6 +107,17 @@ registerOperatorControlBuilder('official.events.calendar-subscription.v1', (prop
   />
 ));
 
+registerOperatorControlBuilder('official.events.adoption.v1', (props) => (
+  <OfficialEventsAdoptionPanel
+    control={props.control}
+    config={props.config}
+    scopeId={builderContextValue(props.context, 'scopeId')}
+    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
+    onAuthLost={props.onAuthLost}
+    onChanged={props.onChanged}
+  />
+));
+
 registerOperatorControlBuilder('official.archive-history-on-join.prepare-history.v1', (props) => (
   <ArchiveHistoryOnJoinPreparePanel
     control={props.control}
@@ -349,6 +360,254 @@ function EventsCalendarCard(props: { control: ControlValueResponse; scopeId: str
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+type EventAdoptionMode = 'poll' | 'group' | 'pair';
+
+function OfficialEventsAdoptionPanel(props: {
+  control: ControlValueResponse;
+  config: JsonRecord;
+  scopeId: string;
+  runtimeBindingId: string;
+  onAuthLost: () => void;
+  onChanged: () => void;
+}): ReactElement {
+  const { message } = App.useApp();
+  const profiles = useMemo(() => eventProfiles(props.config).map(eventProfileDraftFromRecord), [props.config]);
+  const [mode, setMode] = useState<EventAdoptionMode>('pair');
+  const [profileId, setProfileId] = useState('');
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [pollWaMsgId, setPollWaMsgId] = useState('');
+  const [announcementGroupWid, setAnnouncementGroupWid] = useState(() => stringValue(props.config.announcementGroupWid));
+  const [subgroupChatId, setSubgroupChatId] = useState('');
+  const [subgroupTitle, setSubgroupTitle] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState<JsonRecord | undefined>();
+
+  useEffect(() => {
+    setAnnouncementGroupWid(stringValue(props.config.announcementGroupWid));
+  }, [props.config]);
+
+  useEffect(() => {
+    if (!profiles.some((profile) => profile.id === profileId)) {
+      setProfileId(profiles[0]?.id ?? '');
+    }
+  }, [profiles, profileId]);
+
+  const selectedProfile = profiles.find((profile) => profile.id === profileId) ?? profiles[0];
+  const requiresPoll = mode === 'poll' || mode === 'pair';
+  const requiresGroup = mode === 'group' || mode === 'pair';
+  const profileOptions = profiles.map((profile) => ({
+    value: profile.id,
+    label: profile.label && profile.label !== profile.id ? `${profile.label} / ${profile.id}` : profile.id
+  }));
+
+  useEffect(() => {
+    setAnswers((current) => reconcileAdoptionAnswers(current, selectedProfile));
+  }, [selectedProfile]);
+
+  const updateAnswer = (key: string, value: string) => {
+    setAnswers((current) => ({ ...current, [key]: value }));
+  };
+
+  const submit = async () => {
+    if (!selectedProfile) {
+      message.error('Select an event profile.');
+      return;
+    }
+    if (requiresPoll && !pollWaMsgId.trim()) {
+      message.error('Enter the poll message ID.');
+      return;
+    }
+    if (requiresGroup && !subgroupChatId.trim()) {
+      message.error('Enter the event group ID.');
+      return;
+    }
+    const missing = selectedProfile.questions
+      .filter((question) => question.required && !stringValue(answers[question.key]).trim())
+      .map((question) => question.prompt || question.key);
+    if (missing.length) {
+      message.error(`Complete required answers: ${missing.join(', ')}`);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload = await api<JsonRecord>(builderEndpoint(props.control, 'adopt'), {
+        method: 'POST',
+        bodyJson: {
+          runtimeBindingId: props.runtimeBindingId,
+          scopeId: props.scopeId,
+          mode,
+          profileId: selectedProfile.id,
+          locale: navigator.language || 'en',
+          answers,
+          ...(requiresPoll ? { pollWaMsgId: pollWaMsgId.trim() } : {}),
+          ...(announcementGroupWid.trim() ? { announcementGroupWid: announcementGroupWid.trim() } : {}),
+          ...(requiresGroup ? { subgroupChatId: subgroupChatId.trim() } : {}),
+          ...(subgroupTitle.trim() ? { subgroupTitle: subgroupTitle.trim() } : {})
+        }
+      });
+      setResult(payload);
+      if (stringValue(payload.status) === 'adopted') {
+        message.success('Event adopted.');
+        props.onChanged();
+      } else {
+        message.error(stringValue(payload.reason, 'Event adoption failed.'));
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        props.onAuthLost();
+        return;
+      }
+      message.error(errorMessage(error));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Card title="Adopt Existing Event">
+      <Space direction="vertical" size="middle" className="full-width">
+        <div className="page-grid two-column">
+          <label className="events-field">
+            <span>Adoption mode</span>
+            <Select
+              value={mode}
+              options={[
+                { value: 'pair', label: 'Poll and group' },
+                { value: 'poll', label: 'Poll only' },
+                { value: 'group', label: 'Group only' }
+              ]}
+              onChange={(value) => setMode(value)}
+            />
+          </label>
+          <label className="events-field">
+            <span>Event profile</span>
+            <Select
+              value={selectedProfile?.id}
+              options={profileOptions}
+              onChange={(value) => {
+                setProfileId(value ?? '');
+                setResult(undefined);
+              }}
+            />
+          </label>
+        </div>
+
+        {requiresPoll ? (
+          <div className="page-grid two-column">
+            <label className="events-field">
+              <span>Poll message ID</span>
+              <Input value={pollWaMsgId} onChange={(event) => setPollWaMsgId(event.target.value)} />
+            </label>
+            <label className="events-field">
+              <span>Announcement group</span>
+              <Input value={announcementGroupWid} onChange={(event) => setAnnouncementGroupWid(event.target.value)} />
+            </label>
+          </div>
+        ) : null}
+
+        {requiresGroup ? (
+          <div className="page-grid two-column">
+            <label className="events-field">
+              <span>Event group ID</span>
+              <Input value={subgroupChatId} onChange={(event) => setSubgroupChatId(event.target.value)} />
+            </label>
+            <label className="events-field">
+              <span>Event group title</span>
+              <Input value={subgroupTitle} onChange={(event) => setSubgroupTitle(event.target.value)} />
+            </label>
+          </div>
+        ) : null}
+
+        {selectedProfile ? (
+          <BuilderSection title="Event Answers">
+            <div className="page-grid two-column">
+              {selectedProfile.questions.map((question) => (
+                <EventAdoptionAnswerInput
+                  key={question.key}
+                  question={question}
+                  value={answers[question.key] ?? ''}
+                  onChange={(value) => updateAnswer(question.key, value)}
+                />
+              ))}
+            </div>
+          </BuilderSection>
+        ) : (
+          <Empty description="No event profiles configured" />
+        )}
+
+        {result ? <EventAdoptionResultSummary result={result} /> : null}
+
+        <Space wrap>
+          <Button type="primary" icon={<Plus size={15} />} loading={submitting} onClick={() => void submit()}>
+            Adopt event
+          </Button>
+        </Space>
+      </Space>
+    </Card>
+  );
+}
+
+function EventAdoptionAnswerInput(props: {
+  question: EventsQuestionDraft;
+  value: string;
+  onChange: (value: string) => void;
+}): ReactElement {
+  if (props.question.type === 'choice') {
+    return (
+      <label className="events-field">
+        <span>{eventQuestionLabel(props.question)}</span>
+        <Select
+          allowClear={!props.question.required}
+          value={props.value || undefined}
+          options={props.question.choices.map((choice) => ({
+            value: choice.id,
+            label: choice.label || choice.id
+          }))}
+          onChange={(value) => props.onChange(value ?? '')}
+        />
+      </label>
+    );
+  }
+  return (
+    <label className="events-field">
+      <span>{eventQuestionLabel(props.question)}</span>
+      <Input
+        value={props.value}
+        placeholder={props.question.type === 'datetime' ? 'YYYY-MM-DD HH:mm' : undefined}
+        onChange={(event) => props.onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function EventAdoptionResultSummary(props: { result: JsonRecord }): ReactElement {
+  const event = asRecord(props.result.event);
+  const groupValidation = asRecord(props.result.groupValidation);
+  const adopted = stringValue(props.result.status) === 'adopted';
+  return (
+    <Descriptions bordered size="small" column={1}>
+      <Descriptions.Item label="Status">
+        <StatusTag value={stringValue(props.result.status, 'unknown')} positive={['adopted']} negative={['failed']} />
+      </Descriptions.Item>
+      {adopted ? <Descriptions.Item label="Event">{stringValue(event.groupTitle, stringValue(event.id, 'Created'))}</Descriptions.Item> : null}
+      {adopted ? <Descriptions.Item label="Event ID">{stringValue(event.id)}</Descriptions.Item> : null}
+      {adopted ? <Descriptions.Item label="Origin"><StatusTag value={stringValue(event.origin)} positive={['adopted_poll', 'adopted_group', 'adopted_pair']} /></Descriptions.Item> : null}
+      {Object.hasOwn(props.result, 'snapshotVoteCount') ? <Descriptions.Item label="Snapshot votes">{numberValue(props.result.snapshotVoteCount)}</Descriptions.Item> : null}
+      {stringValue(props.result.reason) ? <Descriptions.Item label="Reason">{stringValue(props.result.reason)}</Descriptions.Item> : null}
+      {stringValue(groupValidation.chatId) ? (
+        <Descriptions.Item label="Group validation">
+          <Space wrap>
+            <StatusTag value={groupValidation.botIsMember === true ? 'member' : 'not member'} positive={['member']} negative={['not member']} />
+            <StatusTag value={groupValidation.botIsAdmin === true ? 'admin' : 'not admin'} positive={['admin']} negative={['not admin']} />
+            <StatusTag value={groupValidation.canRemoveMembers === true ? 'can remove members' : 'cannot remove members'} positive={['can remove members']} negative={['cannot remove members']} />
+          </Space>
+        </Descriptions.Item>
+      ) : null}
+    </Descriptions>
   );
 }
 
@@ -1655,6 +1914,31 @@ function preferredEventWid(wids: string[], suffix: string): string | undefined {
 
 function eventQuestionType(value: unknown): EventQuestionType {
   return value === 'datetime' || value === 'choice' ? value : 'text';
+}
+
+function eventQuestionLabel(question: EventsQuestionDraft): string {
+  const label = question.prompt || question.key || 'Answer';
+  return question.required ? `${label} *` : label;
+}
+
+function reconcileAdoptionAnswers(current: Record<string, string>, profile: EventsProfileDraft | undefined): Record<string, string> {
+  if (!profile) {
+    return {};
+  }
+  const next: Record<string, string> = {};
+  for (const question of profile.questions) {
+    if (!question.key) {
+      continue;
+    }
+    if (Object.hasOwn(current, question.key)) {
+      next[question.key] = stringValue(current[question.key]);
+    } else if (question.type === 'choice' && question.required) {
+      next[question.key] = stringValue(question.choices[0]?.id);
+    } else {
+      next[question.key] = '';
+    }
+  }
+  return next;
 }
 
 function defaultQuestionChoices(): EventsQuestionChoiceDraft[] {

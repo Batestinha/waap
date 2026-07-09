@@ -49,7 +49,7 @@ async function handlePollVote(context: PluginRuntimeContext, event: PluginPollVo
     eventId: record.id,
     actorWid: event.vote.voterWid,
     profileId: record.profileId,
-    pollWaMsgId: record.pollWaMsgId,
+    pollWaMsgId: event.vote.pollWaMsgId,
     metadata: {
       selectedOptionIds: event.vote.selectedOptionIds,
       selectedOptionNames: event.vote.selectedOptionNames,
@@ -77,6 +77,9 @@ async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): P
   const record = getEvent(db, eventId);
   if (!record || record.eventStatus !== 'scheduled' || record.groupLifecycleStatus !== 'poll_open') {
     return [audit('events.job.skipped', { jobName: job.jobName, eventId, reason: 'event missing or poll not open' })];
+  }
+  if (!record.pollWaMsgId) {
+    return [audit('events.job.skipped', { jobName: job.jobName, eventId, reason: 'event has no poll' })];
   }
 
   try {
@@ -248,7 +251,7 @@ async function cleanupEvent(context: PluginRuntimeContext, job: PluginJobEvent):
       scopeId: record.scopeId,
       eventId: record.id,
       profileId: record.profileId,
-      pollWaMsgId: record.pollWaMsgId,
+      ...(record.pollWaMsgId ? { pollWaMsgId: record.pollWaMsgId } : {}),
       ...(record.subgroupChatId ? { subgroupChatId: record.subgroupChatId } : {}),
       metadata: { decommissionResult }
     });
@@ -292,7 +295,7 @@ async function cleanupFailed(
     scopeId: record.scopeId,
     eventId: record.id,
     profileId: record.profileId,
-    pollWaMsgId: record.pollWaMsgId,
+    ...(record.pollWaMsgId ? { pollWaMsgId: record.pollWaMsgId } : {}),
     ...(record.subgroupChatId ? { subgroupChatId: record.subgroupChatId } : {}),
     metadata: {
       reason,
@@ -414,7 +417,7 @@ function selectedEventOptionIds(record: StoredEventRecord, vote: PollVoteUpdate)
 
 function votesFromStore(votes: StoredEventVote[], record: StoredEventRecord): PollVoteUpdate[] {
   return votes.map((vote) => ({
-    pollWaMsgId: record.pollWaMsgId,
+    pollWaMsgId: record.pollWaMsgId ?? '',
     pollChatId: record.announcementGroupWid,
     voterWid: vote.voterWid,
     selectedOptions: [],

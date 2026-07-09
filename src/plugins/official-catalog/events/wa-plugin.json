@@ -82,6 +82,7 @@
       "calendar.directory",
       "calendar.subscriptionToken",
       "eventProfiles",
+      "adoption",
       "cleanup.retryDelaysMinutes",
       "cleanup.lastFailureMessage",
       "cleanup.lastFailureAt"
@@ -155,12 +156,29 @@
         "ui": { "widget": "builder", "builderId": "official.events.event-profiles.v1" }
       },
       {
+        "id": "plugin.official.events.adoption",
+        "path": "adoption",
+        "label": "Adopt existing event",
+        "description": "Adopt an existing WhatsApp poll, event group, or poll/group pair into official.events lifecycle management.",
+        "section": "Events",
+        "order": 70,
+        "schema": { "type": "object", "properties": {} },
+        "ui": {
+          "widget": "builder",
+          "builderId": "official.events.adoption.v1",
+          "builderEndpoints": {
+            "adopt": "/api/v1/plugins/official.events/adoptions"
+          },
+          "hideWhenBuilderMounted": true
+        }
+      },
+      {
         "id": "plugin.official.events.cleanup.retryDelaysMinutes",
         "path": "cleanup.retryDelaysMinutes",
         "label": "Cleanup retry delays",
         "description": "Retry delays, in minutes, for subgroup transcript capture or deletion failures.",
         "section": "Events",
-        "order": 70,
+        "order": 80,
         "schema": { "type": "array", "items": { "type": "number" } },
         "ui": { "widget": "number" }
       },
@@ -170,7 +188,7 @@
         "label": "Cleanup failure",
         "description": "Most recent subgroup transcript capture or deletion failure.",
         "section": "Events",
-        "order": 80,
+        "order": 90,
         "schema": { "type": "string" },
         "ui": { "widget": "text" }
       },
@@ -180,7 +198,7 @@
         "label": "Cleanup failure time",
         "description": "ISO timestamp for the most recent subgroup cleanup failure.",
         "section": "Events",
-        "order": 90,
+        "order": 100,
         "schema": { "type": "string" },
         "ui": { "widget": "text" }
       }

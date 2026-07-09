@@ -86,7 +86,7 @@ export async function cancelEventLifecycle(input: {
     eventId: event.id,
     actorWid: actor.wid,
     profileId: event.profileId,
-    pollWaMsgId: event.pollWaMsgId,
+    ...(event.pollWaMsgId ? { pollWaMsgId: event.pollWaMsgId } : {}),
     ...(event.subgroupChatId ? { subgroupChatId: event.subgroupChatId } : {}),
     metadata: {
       previousEventStatus: event.eventStatus,
@@ -136,7 +136,7 @@ async function recordCancellationFailure(
     eventId: event.id,
     actorWid: actor.wid,
     profileId: event.profileId,
-    pollWaMsgId: event.pollWaMsgId,
+    ...(event.pollWaMsgId ? { pollWaMsgId: event.pollWaMsgId } : {}),
     ...(event.subgroupChatId ? { subgroupChatId: event.subgroupChatId } : {}),
     metadata: {
       reason,

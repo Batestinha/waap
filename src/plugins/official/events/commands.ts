@@ -9,19 +9,17 @@ import { eventProfilePermission, localizeDefaultEventProfiles, parseEventsConfig
 import { formatEventDateTime } from './datetime';
 import { writeScopeCalendar } from './ics';
 import {
-  calendarDescription,
-  calendarLocation,
   createEventFlowDefinition,
   eventConfirmPurpose,
   eventFlowAnswers,
   eventFlowConfirmed,
   eventInitialFlowData,
   eventFlowSelectedProfileId,
-  renderEventTemplate,
   selectedOptionLabels,
   type EventFlowPrefill
 } from './flow';
 import { appendScopeEventJsonLog } from './log';
+import { materializeEventLifecycle } from './materialize';
 import { EVENTS_JOBS, EVENTS_PERMISSIONS, EVENTS_PLUGIN_ID } from './manifest';
 import {
   eventsDatabase,
@@ -31,9 +29,7 @@ import {
   listCancellableEvents,
   listCalendarEvents,
   newEventId,
-  type StoredEventPollOption,
   type StoredEventRecord,
-  type StoredEventResponseClass
 } from './store';
 
 const CHAT_TARGET: CommandTargetSpec = {
@@ -629,19 +625,9 @@ function registerEventFlowCompletionHandlers(
       try {
         const db = eventsDatabase(runtime.databases);
         const eventId = newEventId();
-        const pollQuestion = renderEventTemplate({
-          template: profile.poll.titleTemplate,
+        const materialized = materializeEventLifecycle({
           profile,
-          answers: answers.answers,
-          startsAt: answers.startsAt,
-          timezone: draft.timezone,
-          creatorDisplayName: draft.actorLabel || draft.actorWid
-        });
-        const groupTitle = renderEventTemplate({
-          template: profile.group.titleTemplate,
-          profile,
-          answers: answers.answers,
-          startsAt: answers.startsAt,
+          answers,
           timezone: draft.timezone,
           creatorDisplayName: draft.actorLabel || draft.actorWid
         });
@@ -650,7 +636,7 @@ function registerEventFlowCompletionHandlers(
           scopeId: draft.scopeId,
           ...(draft.groupId ? { groupId: draft.groupId } : {}),
           groupWid: draft.announcementGroupWid,
-          question: pollQuestion,
+          question: materialized.pollQuestion,
           options: selectedOptionLabels(profile),
           allowMultipleAnswers: profile.poll.allowMultipleAnswers,
           reason: `event ${profile.id}`,
@@ -660,19 +646,6 @@ function registerEventFlowCompletionHandlers(
           throw new Error('doas poll publisher did not return a message id');
         }
         const now = new Date();
-        const closeAt = new Date(answers.startsAt.getTime() - profile.poll.closeOffsetHoursBeforeStart * 3_600_000);
-        const cleanupAt = new Date(answers.startsAt.getTime() + profile.group.cleanupOffsetHoursAfterStart * 3_600_000);
-        const pollOptions: StoredEventPollOption[] = profile.poll.options.map((option) => ({
-          id: option.id,
-          label: option.label,
-          responseClassId: option.responseClassId
-        }));
-        const responseClasses: StoredEventResponseClass[] = profile.poll.responseClasses.map((responseClass) => ({
-          id: responseClass.id,
-          label: responseClass.label,
-          includeInEventGroup: responseClass.includeInEventGroup,
-          includeInAttendanceCount: responseClass.includeInAttendanceCount
-        }));
         insertEvent(db, {
           id: eventId,
           scopeId: draft.scopeId,
@@ -680,6 +653,7 @@ function registerEventFlowCompletionHandlers(
           ...(draft.groupWid ? { groupWid: draft.groupWid } : {}),
           profileId: profile.id,
           profileLabel: profile.label,
+          origin: 'created',
           eventStatus: 'scheduled',
           groupLifecycleStatus: 'poll_open',
           calendarStatus: 'included',
@@ -687,18 +661,18 @@ function registerEventFlowCompletionHandlers(
           actorLabel: draft.actorLabel,
           announcementGroupWid: draft.announcementGroupWid,
           pollWaMsgId: sent.messageId,
-          pollQuestion,
-          pollOptions,
-          responseClasses,
-          answers: answers.answers,
-          startsAt: answers.startsAt.toISOString(),
+          pollQuestion: materialized.pollQuestion,
+          pollOptions: materialized.pollOptions,
+          responseClasses: materialized.responseClasses,
+          answers: materialized.answers,
+          startsAt: materialized.startsAt.toISOString(),
           timezone: draft.timezone,
-          closeAt: closeAt.toISOString(),
-          cleanupAt: cleanupAt.toISOString(),
-          groupTitle,
-          calendarDurationMinutes: profile.calendar.durationMinutes,
-          ...(calendarLocation(profile, answers.answers) ? { calendarLocation: calendarLocation(profile, answers.answers) } : {}),
-          ...(calendarDescription(profile, answers.answers, answers.startsAt, draft.timezone) ? { calendarDescription: calendarDescription(profile, answers.answers, answers.startsAt, draft.timezone) } : {}),
+          closeAt: materialized.closeAt.toISOString(),
+          cleanupAt: materialized.cleanupAt.toISOString(),
+          groupTitle: materialized.groupTitle,
+          calendarDurationMinutes: materialized.calendarDurationMinutes,
+          ...(materialized.calendarLocation ? { calendarLocation: materialized.calendarLocation } : {}),
+          ...(materialized.calendarDescription ? { calendarDescription: materialized.calendarDescription } : {}),
           createdAt: now.toISOString(),
           updatedAt: now.toISOString()
         });
@@ -715,6 +689,7 @@ function registerEventFlowCompletionHandlers(
                 lastFailureMessage: '',
                 lastFailureAt: ''
               },
+              adoption: {},
               eventProfiles: draft.profiles
             },
             scopeId: draft.scopeId,
@@ -749,13 +724,13 @@ function registerEventFlowCompletionHandlers(
           pollWaMsgId: sent.messageId,
           metadata: {
             announcementGroupWid: draft.announcementGroupWid,
-            pollQuestion,
-            pollOptions,
-            responseClasses,
-            answers: answers.answers,
-            startsAt: answers.startsAt.toISOString(),
-            closeAt: closeAt.toISOString(),
-            cleanupAt: cleanupAt.toISOString(),
+            pollQuestion: materialized.pollQuestion,
+            pollOptions: materialized.pollOptions,
+            responseClasses: materialized.responseClasses,
+            answers: materialized.answers,
+            startsAt: materialized.startsAt.toISOString(),
+            closeAt: materialized.closeAt.toISOString(),
+            cleanupAt: materialized.cleanupAt.toISOString(),
             prefill: draft.prefill
           }
         });
@@ -764,7 +739,7 @@ function registerEventFlowCompletionHandlers(
           scopeId: draft.scopeId,
           ...(draft.groupId ? { groupId: draft.groupId } : {}),
           ...(draft.groupWid ? { groupWid: draft.groupWid } : {}),
-          runAt: closeAt,
+          runAt: materialized.closeAt,
           payload: { eventId },
           dedupeKey: `${EVENTS_JOBS.close}:${eventId}`
         });

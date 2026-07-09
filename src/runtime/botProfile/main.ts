@@ -84,6 +84,8 @@ import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-a
 import { publishDoasPoll } from '../../plugins/official/doas/service';
 import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
+import { adoptEventLifecycle } from '../../plugins/official/events/adoption';
+import { EVENTS_PLUGIN_ID } from '../../plugins/official/events/manifest';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 
@@ -385,6 +387,7 @@ async function main(): Promise<void> {
   let capabilityRefreshInFlight = false;
   let participantRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let participantRefreshInFlight = false;
+  let officialEventsAdopt: ((body: unknown) => Promise<unknown>) | undefined;
   const server = createServer({
     config,
     runtimeStatus: () => runtimeStatus,
@@ -398,6 +401,12 @@ async function main(): Promise<void> {
       chatArchive,
       runtimeConfig,
       queue,
+      officialEventsAdopt: async (body) => {
+        if (!officialEventsAdopt) {
+          throw new Error('official.events adoption is not initialized.');
+        }
+        return officialEventsAdopt(body);
+      },
       piwigoConfigForScope: async (scopeId) => (await pluginManager.resolveConfig(PIWIGO_GALLERY_PLUGIN_ID, scopeId)).config,
       piwigoGroupBelongsToScope: (scopeId, groupWid) => groupBelongsToResolvedScope(pluginScopeResolver, scopeId, groupWid),
       markWhatsappUnpaired: () => {
@@ -898,6 +907,7 @@ async function main(): Promise<void> {
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
+      pollVotesFor: (pollWaMsgId: string) => transport.getPollVotes(pollWaMsgId),
       protectedWidsForActions: async () => {
         const [ownerWid, subowners] = await Promise.all([
           ownerManager.getOwnerWid(),
@@ -914,6 +924,12 @@ async function main(): Promise<void> {
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createManagedCommunitySubgroup: pluginCommunityOperations.createManagedCommunitySubgroup,
+      createGroup: pluginCommunityOperations.createGroup,
+      registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
+      detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
+      removeParticipant: pluginCommunityOperations.removeParticipant,
+      leaveGroup: pluginCommunityOperations.leaveGroup,
+      decommissionManagedGroup: pluginCommunityOperations.decommissionManagedGroup,
       doasPublishPoll,
       getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
       explainPermission: (input: {
@@ -979,6 +995,21 @@ async function main(): Promise<void> {
         ...input
       })
     };
+  };
+  officialEventsAdopt = async (body: unknown): Promise<unknown> => {
+    const parsed = runtimeActionSchemas.officialEventsAdopt.parse(body);
+    const plugin = loadedPlugins.find((candidate) => candidate.manifest.pluginId === EVENTS_PLUGIN_ID);
+    if (!plugin) {
+      throw new Error('official.events is not loaded in this bot runtime.');
+    }
+    return adoptEventLifecycle({
+      context: pluginCommandContextFor(plugin, assistantTools),
+      adoption: {
+        ...parsed,
+        actorWid: parsed.actorWid || OPERATOR_CONSOLE_ACTOR_WID,
+        actorLabel: parsed.actorLabel || 'Operator Console'
+      }
+    });
   };
   assistantTools.push(...loadedPlugins.flatMap((plugin) =>
     plugin.registerAssistantTools?.(pluginCommandContextFor(plugin, [])) ?? []
@@ -1348,6 +1379,19 @@ const runtimeActionSchemas = {
     until: z.string().trim().datetime().optional(),
     fromMe: z.boolean().optional()
   }).strict(),
+  officialEventsAdopt: z.object({
+    scopeId: z.string().trim().min(1),
+    mode: z.enum(['poll', 'group', 'pair']),
+    profileId: z.string().trim().min(1),
+    answers: z.record(z.string()).default({}),
+    locale: z.string().trim().min(1).optional(),
+    pollWaMsgId: z.string().trim().min(1).optional(),
+    announcementGroupWid: runtimeGroupChatIdSchema.optional(),
+    subgroupChatId: runtimeGroupChatIdSchema.optional(),
+    subgroupTitle: z.string().trim().min(1).optional(),
+    actorWid: z.string().trim().min(1).optional(),
+    actorLabel: z.string().trim().min(1).optional()
+  }).strict(),
   ownerSession: z.object({
     sessionId: z.string().trim().min(1)
   })
@@ -1363,6 +1407,7 @@ function createRuntimeAdminActions(input: {
   chatArchive: ChatArchiveService;
   runtimeConfig: RuntimeConfigService;
   queue: ReturnType<typeof createJobQueue>;
+  officialEventsAdopt: (body: unknown) => Promise<unknown>;
   piwigoConfigForScope: (scopeId: string) => Promise<Record<string, unknown>>;
   piwigoGroupBelongsToScope: (scopeId: string, groupWid: string) => Promise<boolean>;
   markWhatsappUnpaired: () => void;
@@ -1381,6 +1426,8 @@ function createRuntimeAdminActions(input: {
         return piwigoRuntimeActions.execute(actionId, body);
       }
       switch (actionId) {
+        case 'official.events.adopt':
+          return input.officialEventsAdopt(body);
         case 'group.discover': {
           const groups = await input.groups.discover(input.transport);
           await input.groups.refreshCapabilitySnapshots(input.transport);

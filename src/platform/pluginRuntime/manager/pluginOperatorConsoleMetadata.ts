@@ -76,7 +76,8 @@ const operatorConsoleUiHintSchema = z.object({
   affectedService: z.string().min(1).optional(),
   options: z.array(schemaEnumOptionSchema).optional(),
   builderId: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\.v[0-9]+$/).optional(),
-  builderEndpoints: z.record(z.string().min(1), z.string().min(1)).optional()
+  builderEndpoints: z.record(z.string().min(1), z.string().min(1)).optional(),
+  hideWhenBuilderMounted: z.boolean().optional()
 }).strict();
 
 const operatorConsoleNavIconSchema = z.enum(['home', 'runtime', 'whatsapp', 'bot', 'database', 'plugins', 'developer']);
@@ -195,7 +196,11 @@ export function flattenConfigPaths(value: unknown, prefix = ''): string[] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return [];
   }
-  return Object.entries(value as Record<string, unknown>).flatMap(([key, child]) => {
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (!entries.length && prefix) {
+    return [prefix];
+  }
+  return entries.flatMap(([key, child]) => {
     const path = prefix ? `${prefix}.${key}` : key;
     return child && typeof child === 'object' && !Array.isArray(child)
       ? flattenConfigPaths(child, path)

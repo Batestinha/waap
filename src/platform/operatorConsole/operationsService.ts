@@ -183,6 +183,17 @@ const eventCalendarSubscriptionQuerySchema = z.object({
   token: z.preprocess(firstQueryValue, z.string().trim().min(1)),
   disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
 }).strict();
+const eventAdoptionInputSchema = selectedRuntimeSchema.extend({
+  scopeId: z.string().trim().min(1),
+  mode: z.enum(['poll', 'group', 'pair']),
+  profileId: z.string().trim().min(1),
+  answers: z.record(z.string()).default({}),
+  locale: z.string().trim().min(1).optional(),
+  pollWaMsgId: z.string().trim().min(1).optional(),
+  announcementGroupWid: groupChatIdSchema.optional(),
+  subgroupChatId: groupChatIdSchema.optional(),
+  subgroupTitle: z.string().trim().min(1).optional()
+}).strict();
 const archiveHistoryOnJoinScopeParamsSchema = z.object({
   scopeId: z.string().trim().min(1)
 });
@@ -2326,6 +2337,21 @@ export class OperatorConsoleOperationsService {
       tokenConfigured: true,
       url: this.eventsCalendarSubscriptionUrl(scopeId, runtimeBindingId, token)
     };
+  }
+
+  async adoptOfficialEvent(input: unknown = {}) {
+    const parsed = eventAdoptionInputSchema.parse(input ?? {});
+    const { runtimeBindingId, ...runtimeBody } = parsed;
+    const result = await this.executeRuntimeBridgeActionForBinding('official.events.adopt', runtimeBody, runtimeBindingId);
+    await this.auditOperatorConsoleAction('official.events.adopted', {
+      runtimeBindingId,
+      scopeId: parsed.scopeId,
+      mode: parsed.mode,
+      profileId: parsed.profileId,
+      pollWaMsgId: parsed.pollWaMsgId,
+      subgroupChatId: parsed.subgroupChatId
+    });
+    return result;
   }
 
   async eventsCalendarSubscriptionDocument(params: unknown = {}, query: unknown = {}) {

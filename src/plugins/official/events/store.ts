@@ -6,6 +6,7 @@ import { EVENTS_DATABASE } from './manifest';
 export type EventStatus = 'scheduled' | 'cancelled' | 'failed';
 export type EventGroupLifecycleStatus = 'poll_open' | 'poll_closed' | 'cleanup_failed' | 'cleaned' | 'none';
 export type EventCalendarStatus = 'included' | 'cancelled' | 'hidden';
+export type EventOrigin = 'created' | 'adopted_poll' | 'adopted_group' | 'adopted_pair';
 
 export interface StoredEventPollOption {
   id: string;
@@ -27,14 +28,15 @@ export interface StoredEventRecord {
   groupWid?: string | undefined;
   profileId: string;
   profileLabel: string;
+  origin: EventOrigin;
   eventStatus: EventStatus;
   groupLifecycleStatus: EventGroupLifecycleStatus;
   calendarStatus: EventCalendarStatus;
   actorWid: string;
   actorLabel: string;
-  announcementGroupWid: string;
-  pollWaMsgId: string;
-  pollQuestion: string;
+  announcementGroupWid?: string | undefined;
+  pollWaMsgId?: string | undefined;
+  pollQuestion?: string | undefined;
   pollOptions: StoredEventPollOption[];
   responseClasses: StoredEventResponseClass[];
   answers: Record<string, string>;
@@ -86,14 +88,15 @@ interface EventRow extends PluginDatabaseRow {
   group_wid: string | null;
   profile_id: string;
   profile_label: string;
+  origin: EventOrigin;
   event_status: EventStatus;
   group_lifecycle_status: EventGroupLifecycleStatus;
   calendar_status: EventCalendarStatus;
   actor_wid: string;
   actor_label: string;
-  announcement_group_wid: string;
-  poll_wa_msg_id: string;
-  poll_question: string;
+  announcement_group_wid: string | null;
+  poll_wa_msg_id: string | null;
+  poll_question: string | null;
   poll_options_json: string;
   response_classes_json: string;
   answers_json: string;
@@ -142,28 +145,29 @@ export function newEventId(): string {
 export function insertEvent(db: PluginDatabase, event: StoredEventRecord): void {
   db.run(
     `INSERT INTO event_records (
-      id, scope_id, group_id, group_wid, profile_id, profile_label,
+      id, scope_id, group_id, group_wid, profile_id, profile_label, origin,
       event_status, group_lifecycle_status, calendar_status, actor_wid, actor_label,
       announcement_group_wid, poll_wa_msg_id, poll_question, poll_options_json, response_classes_json,
       answers_json, starts_at, timezone, close_at, cleanup_at, group_title,
       calendar_duration_minutes, calendar_location, calendar_description, subgroup_chat_id, subgroup_title,
       created_at, updated_at, closed_at, cleaned_at, cancelled_at, cancelled_by_wid, cancelled_by_label,
       cancel_reason, error
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     event.id,
     event.scopeId,
     event.groupId ?? null,
     event.groupWid ?? null,
     event.profileId,
     event.profileLabel,
+    event.origin,
     event.eventStatus,
     event.groupLifecycleStatus,
     event.calendarStatus,
     event.actorWid,
     event.actorLabel,
-    event.announcementGroupWid,
-    event.pollWaMsgId,
-    event.pollQuestion,
+    event.announcementGroupWid ?? null,
+    event.pollWaMsgId ?? null,
+    event.pollQuestion ?? null,
     JSON.stringify(event.pollOptions),
     JSON.stringify(event.responseClasses),
     JSON.stringify(event.answers),
@@ -196,6 +200,32 @@ export function getEvent(db: PluginDatabase, eventId: string): StoredEventRecord
 
 export function getEventByPoll(db: PluginDatabase, pollWaMsgId: string): StoredEventRecord | undefined {
   const row = db.get<EventRow>('SELECT * FROM event_records WHERE poll_wa_msg_id = ?', pollWaMsgId);
+  return row ? eventFromRow(row) : undefined;
+}
+
+export function getActiveEventByPoll(db: PluginDatabase, pollWaMsgId: string): StoredEventRecord | undefined {
+  const row = db.get<EventRow>(
+    `SELECT * FROM event_records
+      WHERE poll_wa_msg_id = ?
+        AND event_status = 'scheduled'
+        AND group_lifecycle_status IN ('poll_open', 'poll_closed', 'cleanup_failed')
+      ORDER BY starts_at ASC, id ASC
+      LIMIT 1`,
+    pollWaMsgId
+  );
+  return row ? eventFromRow(row) : undefined;
+}
+
+export function getActiveEventBySubgroup(db: PluginDatabase, subgroupChatId: string): StoredEventRecord | undefined {
+  const row = db.get<EventRow>(
+    `SELECT * FROM event_records
+      WHERE subgroup_chat_id = ?
+        AND event_status = 'scheduled'
+        AND group_lifecycle_status IN ('poll_open', 'poll_closed', 'cleanup_failed')
+      ORDER BY starts_at ASC, id ASC
+      LIMIT 1`,
+    subgroupChatId
+  );
   return row ? eventFromRow(row) : undefined;
 }
 
@@ -393,14 +423,15 @@ function eventFromRow(row: EventRow): StoredEventRecord {
     ...(row.group_wid ? { groupWid: row.group_wid } : {}),
     profileId: row.profile_id,
     profileLabel: row.profile_label,
+    origin: row.origin ?? 'created',
     eventStatus: row.event_status,
     groupLifecycleStatus: row.group_lifecycle_status,
     calendarStatus: row.calendar_status,
     actorWid: row.actor_wid,
     actorLabel: row.actor_label,
-    announcementGroupWid: row.announcement_group_wid,
-    pollWaMsgId: row.poll_wa_msg_id,
-    pollQuestion: row.poll_question,
+    ...(row.announcement_group_wid ? { announcementGroupWid: row.announcement_group_wid } : {}),
+    ...(row.poll_wa_msg_id ? { pollWaMsgId: row.poll_wa_msg_id } : {}),
+    ...(row.poll_question ? { pollQuestion: row.poll_question } : {}),
     pollOptions: parseJson<StoredEventPollOption[]>(row.poll_options_json, []),
     responseClasses: parseJson<StoredEventResponseClass[]>(row.response_classes_json, []),
     answers: parseJson<Record<string, string>>(row.answers_json, {}),
