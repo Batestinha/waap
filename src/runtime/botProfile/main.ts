@@ -940,6 +940,7 @@ async function main(): Promise<void> {
         groupId?: string | undefined;
         groupWid?: string | undefined;
         requiresCurrentManagedGroupMembership?: boolean | undefined;
+        allowCurrentManagedGroupMember?: boolean | undefined;
       }) => pluginPolicy.explain(input),
       executeCommand,
       executeAssistantToolPluginActions: async (input: {

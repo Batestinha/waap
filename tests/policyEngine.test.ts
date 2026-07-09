@@ -55,6 +55,20 @@ describe('policy engine', () => {
     expect(decision.reasons).toContain('Current managed group membership is required for this action.');
   });
 
+  it('can allow a current managed group member without a per-user permission override', () => {
+    const decision = evaluatePolicySnapshot({
+      actorWid: 'member@c.us',
+      action: 'events.create.climbing',
+      currentManagedGroupMembershipRequired: true,
+      currentManagedGroupMembershipOk: true,
+      allowCurrentManagedGroupMember: true,
+      actorRoles: [],
+      actorPermissionEffects: [],
+      rolePermissionEffects: []
+    });
+    expect(decision.allowed).toBe(true);
+  });
+
   it('honors explicit deny overrides', () => {
     const decision = evaluatePolicySnapshot({
       actorWid: 'user@c.us',

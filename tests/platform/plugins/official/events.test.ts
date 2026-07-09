@@ -153,6 +153,18 @@ describe('official.events', () => {
     expect(localizedEditedProfile.questions.map((question) => question.prompt)).toEqual(['Meeting point', 'Quando', 'Estilo de escalada']);
   });
 
+  it('preserves profile scope-member creation access', () => {
+    const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
+    const profile = parseEventsConfig({
+      eventProfiles: [{
+        ...baseProfile,
+        allowScopeMemberCreation: true
+      }]
+    }).eventProfiles[0]!;
+
+    expect(profile.allowScopeMemberCreation).toBe(true);
+  });
+
   it('ignores legacy root announcement and calendar settings', () => {
     const config = parseEventsConfig({
       enabled: true,

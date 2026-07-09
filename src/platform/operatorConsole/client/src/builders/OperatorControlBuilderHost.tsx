@@ -6,7 +6,7 @@ import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
-import { SchemaForm, StringListInput } from '../components/SchemaForm';
+import { SchemaForm } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
@@ -66,6 +66,7 @@ interface EventsProfileDraft {
   id: string;
   label: string;
   permissionSuffix: string;
+  allowScopeMemberCreation: boolean;
   announcementGroupWid: string;
   startsAtQuestionKey: string;
   questions: EventsQuestionDraft[];
@@ -553,17 +554,17 @@ function OfficialEventsAdoptionPanel(props: {
           <div className="page-grid single-column">
             <label className="events-field">
               <span>Poll</span>
-              <StringListInput
-                mode="multiple"
-                maxCount={1}
-                value={pollWaMsgId ? [pollWaMsgId] : []}
+              <Select
+                allowClear
+                showSearch
+                value={pollWaMsgId || undefined}
                 options={pollOptions.map(({ value, label }) => ({ value, label }))}
+                optionFilterProp="label"
                 placeholder="Select a poll"
                 onChange={(value) => {
-                  setPollWaMsgId(value.at(-1) ?? '');
+                  setPollWaMsgId(value ?? '');
                   setResult(undefined);
                 }}
-                onCommit={() => undefined}
               />
             </label>
           </div>
@@ -573,20 +574,20 @@ function OfficialEventsAdoptionPanel(props: {
           <div className="page-grid single-column">
             <label className="events-field">
               <span>Event group</span>
-              <StringListInput
-                mode="multiple"
-                maxCount={1}
-                value={subgroupChatId ? [subgroupChatId] : []}
+              <Select
+                allowClear
+                showSearch
+                value={subgroupChatId || undefined}
                 options={groupOptions.map(({ value, label }) => ({ value, label }))}
+                optionFilterProp="label"
                 placeholder="Select a child group"
                 onChange={(value) => {
-                  const next = value.at(-1) ?? '';
+                  const next = value ?? '';
                   setSubgroupChatId(next);
                   const option = adoptionOptionForValue(groupOptions, next);
                   setSubgroupTitle(option?.label ?? '');
                   setResult(undefined);
                 }}
-                onCommit={() => undefined}
               />
             </label>
           </div>
@@ -911,6 +912,7 @@ function OfficialEventsProfileBuilder(props: {
   const [calendars, setCalendars] = useState<EventCalendarDraft[]>(() => eventCalendarDrafts(props.config));
   const [selectedId, setSelectedId] = useState('');
   const selected = profiles.find((profile) => stringValue(profile.id) === selectedId) ?? profiles[0] ?? defaultEventProfile('event');
+  const selectedProfileId = stringValue(selected.id, 'event');
   const [draft, setDraft] = useState<EventsProfileDraft>(() => eventProfileDraftFromRecord(selected));
   const optionsPath = props.control.descriptor.ui.builderEndpoints?.options
     ? withQueryParams(builderEndpoint(props.control, 'options', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
@@ -925,7 +927,7 @@ function OfficialEventsProfileBuilder(props: {
 
   useEffect(() => {
     setDraft(eventProfileDraftFromRecord(selected));
-  }, [selected]);
+  }, [selectedProfileId]);
 
   useEffect(() => {
     setCalendars(eventCalendarDrafts(props.config));
@@ -1061,10 +1063,12 @@ function OfficialEventsProfileBuilder(props: {
                   profilePermissionAction={eventProfilePermissionAction(selected)}
                   draftPermissionAction={eventProfilePermissionActionFromDraft(draft)}
                   label={draft.label || draft.id || 'Event'}
+                  scopeMemberAccess={draft.allowScopeMemberCreation}
                   scopeId={props.scopeId}
                   runtimeBindingId={props.runtimeBindingId}
                   refreshKey={props.refreshKey}
                   onAuthLost={props.onAuthLost}
+                  onScopeMemberAccessChange={(allowScopeMemberCreation) => setDraft((current) => ({ ...current, allowScopeMemberCreation }))}
                   onBeforeApply={saveProfile}
                 />
               </div>
@@ -1079,14 +1083,14 @@ function OfficialEventsProfileBuilder(props: {
               </label>
               <label className="events-field">
                 <span>Announcement group override</span>
-                <StringListInput
-                  mode="multiple"
-                  maxCount={1}
-                  value={draft.announcementGroupWid ? [draft.announcementGroupWid] : []}
+                <Select
+                  allowClear
+                  showSearch
+                  value={draft.announcementGroupWid || undefined}
                   options={childGroupOptions.map(({ value, label }) => ({ value, label }))}
+                  optionFilterProp="label"
                   placeholder="Default announcement group"
-                  onChange={(value) => setDraft({ ...draft, announcementGroupWid: value.at(-1) ?? '' })}
-                  onCommit={() => undefined}
+                  onChange={(value) => setDraft({ ...draft, announcementGroupWid: value ?? '' })}
                 />
               </label>
             </div>
@@ -1222,10 +1226,12 @@ function EventsProfilePermissionAssignment(props: {
   profilePermissionAction: string;
   draftPermissionAction: string;
   label: string;
+  scopeMemberAccess: boolean;
   scopeId: string;
   runtimeBindingId: string;
   refreshKey: number;
   onAuthLost: () => void;
+  onScopeMemberAccessChange: (enabled: boolean) => void;
   onBeforeApply: () => Promise<boolean>;
 }): ReactElement {
   const { message, modal } = App.useApp();
@@ -1435,6 +1441,9 @@ function EventsProfilePermissionAssignment(props: {
                 >
                   Apply
                 </Button>
+                <Checkbox checked={props.scopeMemberAccess} onChange={(event) => props.onScopeMemberAccessChange(event.target.checked)}>
+                  Allow current and future scope members
+                </Checkbox>
                 <Typography.Text type="secondary">
                   {draftSelection.length} selected
                 </Typography.Text>
@@ -1462,9 +1471,11 @@ function EventsQuestionBuilder(props: {
   };
   const updateType = (index: number, type: EventQuestionType) => {
     const question = props.questions[index];
+    const nextType = eventQuestionType(type);
+    const choices = question?.choices ?? [];
     update(index, {
-      type,
-      choices: type === 'choice' && !question?.choices.length ? defaultQuestionChoices() : question?.choices ?? []
+      type: nextType,
+      choices: nextType === 'choice' && choices.length === 0 ? defaultQuestionChoices() : choices
     });
   };
   return (
@@ -1776,6 +1787,7 @@ function eventProfileDraftFromRecord(profile: JsonRecord): EventsProfileDraft {
     id: stringValue(profile.id, 'event'),
     label: stringValue(profile.label, 'Event'),
     permissionSuffix: eventProfilePermissionSuffix(profile),
+    allowScopeMemberCreation: profile.allowScopeMemberCreation === true,
     announcementGroupWid: stringValue(profile.announcementGroupWid),
     startsAtQuestionKey: stringValue(profile.startsAtQuestionKey, 'startsAt'),
     questions: questions.length ? questions : fallback.questions,
@@ -1835,6 +1847,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     id,
     label,
     permissionSuffix,
+    allowScopeMemberCreation: draft.allowScopeMemberCreation,
     announcementGroupWid: draft.announcementGroupWid.trim(),
     startsAtQuestionKey: draft.startsAtQuestionKey.trim(),
     questions,
@@ -1870,6 +1883,7 @@ function eventProfileRecordFromDraft(draft: EventsProfileDraft, calendarIds = ne
     id,
     label,
     permissionSuffix,
+    allowScopeMemberCreation: draft.allowScopeMemberCreation,
     ...(draft.announcementGroupWid.trim() ? { announcementGroupWid: draft.announcementGroupWid.trim() } : {}),
     startsAtQuestionKey: draft.startsAtQuestionKey.trim(),
     questions: storedQuestions,
@@ -1894,6 +1908,7 @@ function defaultEventProfileDraft(id: string): EventsProfileDraft {
     id,
     label: 'Event',
     permissionSuffix: id,
+    allowScopeMemberCreation: false,
     announcementGroupWid: '',
     startsAtQuestionKey: 'startsAt',
     questions: [

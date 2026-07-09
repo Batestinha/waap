@@ -151,6 +151,7 @@ export interface PluginRuntimeContext {
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
+    allowCurrentManagedGroupMember?: boolean | undefined;
   }): Promise<PluginPermissionExplanation>;
   executeCommand?(input: PluginCommandExecutionInput): Promise<PluginCommandExecutionResult>;
   executeAssistantToolPluginActions?(input: {

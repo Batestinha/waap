@@ -627,6 +627,7 @@ describe('operator console', () => {
       id: 'night-climb',
       label: 'Night Climb',
       permissionSuffix: 'night-climb',
+      allowScopeMemberCreation: false,
       announcementGroupWid: '',
       startsAtQuestionKey: 'startsAt',
       questions: [
@@ -1806,7 +1807,8 @@ describe('operator console', () => {
     expect(assistantControls).toContain("test: '/api/v1/plugins/official.nl-assistant/model-provider/test'");
     expect(builderHost).toContain('builderEndpoint(props.control');
     expect(builderHost).toContain("type EventAdoptionMode = 'poll' | 'group'");
-    expect(builderHost).toContain('StringListInput');
+    expect(builderHost).toContain('Allow current and future scope members');
+    expect(builderHost).toContain('optionFilterProp="label"');
     expect(builderHost).toContain('Announcement group override');
     expect(builderHost).toContain('Calendar export');
     expect(builderHost).toContain('Generate calendar');

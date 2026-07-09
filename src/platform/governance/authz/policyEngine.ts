@@ -21,6 +21,7 @@ export interface PolicySnapshot {
   actorHasBotAdminAccessPlane?: boolean | undefined;
   actorPermissionEffects: Array<'ALLOW' | 'DENY'>;
   rolePermissionEffects: Array<'ALLOW' | 'DENY'>;
+  allowCurrentManagedGroupMember?: boolean | undefined;
   targetWid?: string | undefined;
   targetRoles?: string[] | undefined;
   targetIsSubowner?: boolean | undefined;
@@ -67,7 +68,8 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
     snapshot.actorIsSubowner ||
     snapshot.actorHasBotAdminAccessPlane ||
     snapshot.actorPermissionEffects.includes('ALLOW') ||
-    snapshot.rolePermissionEffects.includes('ALLOW');
+    snapshot.rolePermissionEffects.includes('ALLOW') ||
+    (snapshot.allowCurrentManagedGroupMember === true && snapshot.currentManagedGroupMembershipOk === true);
 
   if (!hasAllow) {
     reasons.push(`No role or override grants ${snapshot.action}.`);
@@ -104,6 +106,7 @@ export class PolicyEngine {
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
+    allowCurrentManagedGroupMember?: boolean | undefined;
     targetWid?: string | undefined;
   }): Promise<PolicyDecision> {
     const actorHasBotAdminAccessPlane = await this.access.hasPlane({
@@ -226,6 +229,7 @@ export class PolicyEngine {
       rolePermissionEffects: assignments.flatMap((assignment) =>
         assignment.role.permissions.map((permissionRow) => permissionRow.effect)
       ),
+      allowCurrentManagedGroupMember: input.allowCurrentManagedGroupMember,
       targetWid: input.targetWid,
       targetRoles: target?.roleAssignments.map((assignment) => assignment.role.name),
       targetIsSubowner: activeSubownerStatus(target) === 'ACTIVE'

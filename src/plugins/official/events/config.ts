@@ -73,6 +73,7 @@ const eventProfileObjectSchema = z.object({
   id: z.string().trim().regex(/^[a-z][a-z0-9-]*$/),
   label: z.string().trim().min(1),
   permissionSuffix: z.string().trim().regex(/^[a-z][a-z0-9-]*$/).optional(),
+  allowScopeMemberCreation: z.boolean().default(false),
   announcementGroupWid: z.string().trim().optional().default(''),
   startsAtQuestionKey: z.string().trim().min(1).default('startsAt'),
   questions: z.array(eventQuestionSchema).min(1),
@@ -173,6 +174,7 @@ export const defaultClimbingEventProfile: EventProfile = {
   id: 'climbing',
   label: 'Climbing',
   permissionSuffix: 'climbing',
+  allowScopeMemberCreation: false,
   announcementGroupWid: '',
   startsAtQuestionKey: 'startsAt',
   questions: [
