@@ -1780,6 +1780,7 @@ describe('operator console', () => {
     expect(app).toContain('runtimeBindingId: props.runtimeBindingId');
     expect(app).toContain('SchemaForm');
     expect(app).toContain('inlineBuilderControlsFor');
+    expect(app).toContain("stringValue(storage.path) !== 'enabled' || control.descriptor.ui.widget === 'builder'");
     expect(app).toContain('No UI controls are registered for this plugin scope.');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
     expect(pluginsPage).not.toContain('builderControlsFor');

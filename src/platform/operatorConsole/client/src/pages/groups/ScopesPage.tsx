@@ -415,7 +415,7 @@ function pluginScopeControls(controls: ControlValueResponse[], pluginId: string)
   return controls.filter((control) => {
     const storage = asRecord(control.descriptor.storage);
     const matchesPlugin = stringValue(storage.pluginId) === pluginId || control.descriptor.id.includes(pluginId);
-    return matchesPlugin && stringValue(storage.path) !== 'enabled';
+    return matchesPlugin && (stringValue(storage.path) !== 'enabled' || control.descriptor.ui.widget === 'builder');
   });
 }
 
