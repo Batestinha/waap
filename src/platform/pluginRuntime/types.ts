@@ -214,6 +214,8 @@ export interface PluginParticipantChangeEvent extends PluginBaseEvent {
   groupDisplayName?: string | undefined;
   actorWid?: string | undefined;
   affectedWids: string[];
+  botWid?: string | undefined;
+  botWids?: string[] | undefined;
   action:
     | 'join'
     | 'leave'

@@ -133,6 +133,8 @@ export interface DispatchPluginMessageInput {
 
 export interface DispatchPluginParticipantChangeInput {
   event: NormalizedParticipantChangeEvent;
+  botWid?: string | undefined;
+  botWids?: string[] | undefined;
   receivedAt?: Date | undefined;
 }
 
@@ -234,6 +236,8 @@ export class PluginEventDispatcher {
         chatId: input.event.chatId,
         ...(input.event.actorWid ? { actorWid: input.event.actorWid } : {}),
         affectedWids: input.event.affectedWids,
+        ...(input.botWid ? { botWid: input.botWid } : {}),
+        ...(input.botWids ? { botWids: input.botWids } : {}),
         action: input.event.action,
         raw: input.event.raw
       })

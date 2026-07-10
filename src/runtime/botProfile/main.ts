@@ -1280,7 +1280,13 @@ async function main(): Promise<void> {
       onParticipantChange: async (event) => {
         await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
         await syncParticipantChangeMembership(event);
-        await pluginEventDispatcher.dispatchParticipantChange({ event, receivedAt: new Date() });
+        const botWids = currentBotWids ?? (currentBotWid ? [currentBotWid] : undefined);
+        await pluginEventDispatcher.dispatchParticipantChange({
+          event,
+          ...(currentBotWid ? { botWid: currentBotWid } : {}),
+          ...(botWids ? { botWids } : {}),
+          receivedAt: new Date()
+        });
       }
     });
   } catch (error) {

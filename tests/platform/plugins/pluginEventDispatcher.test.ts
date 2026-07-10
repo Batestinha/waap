@@ -189,6 +189,39 @@ describe('PluginEventDispatcher', () => {
       actions: [expect.objectContaining({ action: 'archive.exported' })]
     }));
   });
+
+  it('passes bot identities to participant change hooks', async () => {
+    const onParticipantChange = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'seen' }]);
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('identity.plugin', ['participant.change'], { onParticipantChange })
+      ],
+      manager: managerMock({ enabled: { 'identity.plugin': true } }),
+      actionExecutor
+    });
+
+    await dispatcher.dispatchParticipantChange({
+      event: {
+        id: 'join-1',
+        chatId: 'group@g.us',
+        affectedWids: ['bot-device@lid'],
+        action: 'join',
+        timestamp: new Date()
+      },
+      botWid: 'bot@c.us',
+      botWids: ['bot@c.us', 'bot-device@lid']
+    });
+
+    expect(onParticipantChange).toHaveBeenCalledWith(expect.objectContaining({
+      botWid: 'bot@c.us',
+      botWids: ['bot@c.us', 'bot-device@lid']
+    }));
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'identity.plugin',
+      actions: [{ type: 'audit.record', action: 'seen' }]
+    }));
+  });
 });
 
 function dispatcherFor(input: {

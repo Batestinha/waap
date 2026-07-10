@@ -198,6 +198,28 @@ describe('official.send-group-history', () => {
     })]);
   });
 
+  it('skips delivery to the current bot identity', async () => {
+    const exportChatArchive = vi.fn(async () => archiveDocument());
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true },
+      exportChatArchive
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent({
+      affectedWids: ['bot-device@lid'],
+      botWid: 'bot@c.us',
+      botWids: ['bot@c.us', 'bot-device@lid']
+    })));
+
+    expect(exportChatArchive).not.toHaveBeenCalled();
+    expect(actions).toEqual([expect.objectContaining({
+      action: 'send-group-history.skipped',
+      metadataJson: expect.objectContaining({ reason: 'self-recipient' })
+    })]);
+  });
+
   it('sends archive documents without applying a plugin size ceiling', async () => {
     const buffer = Buffer.from('%PDF-large');
     const exportChatArchive = vi.fn(async () => archiveDocument({ buffer }));
@@ -237,6 +259,32 @@ describe('official.send-group-history', () => {
 
     const first = await hookActions(hooks.onParticipantChange?.(event));
     const second = await hookActions(hooks.onParticipantChange?.(event));
+
+    expect(first.some((action) => action.type === 'message.sendDocument')).toBe(true);
+    expect(second).toEqual([expect.objectContaining({
+      action: 'send-group-history.skipped',
+      metadataJson: expect.objectContaining({ reason: 'duplicate-event' })
+    })]);
+    expect(exportChatArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it('dedupes duplicate participant delivery across resolved scopes', async () => {
+    const exportChatArchive = vi.fn(async () => archiveDocument());
+    const ephemeralStore = new MemoryPluginEphemeralStore(sendGroupHistoryManifest.pluginId);
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, introText: '' },
+      ephemeralStore,
+      exportChatArchive
+    }));
+    const event = participantEvent();
+
+    const first = await hookActions(hooks.onParticipantChange?.(event));
+    const second = await hookActions(hooks.onParticipantChange?.({
+      ...event,
+      scopeId: 'scope-2'
+    }));
 
     expect(first.some((action) => action.type === 'message.sendDocument')).toBe(true);
     expect(second).toEqual([expect.objectContaining({
