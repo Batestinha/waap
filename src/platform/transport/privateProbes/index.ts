@@ -134,8 +134,8 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
   {
     id: 'community.linkedGroups.list',
     risk: 'read-only',
-    modules: ['WAWap', 'WADeprecatedSendIq', 'WAWebWidFactory', 'WAWebQuerySubGroupAction', 'WAWebCollections.WAWebUnjoinedSubgroupMetadataCollection'],
-    fallback: 'Unsupported when WhatsApp Web community IQ and unjoined-subgroup modules are unavailable.'
+    modules: ['WAWap', 'WADeprecatedSendIq', 'WAWebWidFactory', 'WAWebQuerySubGroupAction', 'WAWebCollections.WAWebGroupMetadataCollection', 'WAWebCollections.WAWebUnjoinedSubgroupMetadataCollection'],
+    fallback: 'Unsupported when WhatsApp Web community IQ and subgroup metadata modules are unavailable.'
   },
   {
     id: 'community.create',
@@ -718,6 +718,12 @@ export async function runPrivateProbeInPage(
       errors.push(error instanceof Error ? error.message : String(error));
     }
 
+    try {
+      groups.push(...listJoinedCommunitySubgroups(requireModule, communityJid));
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+    }
+
     const uniqueGroups = uniqueLinkedGroups(groups);
     if (uniqueGroups.length === 0 && errors.length > 0) {
       throw new Error(errors.join(' '));
@@ -1005,24 +1011,57 @@ export async function runPrivateProbeInPage(
     });
   }
 
+  function listJoinedCommunitySubgroups(
+    requireModule: (moduleName: string) => any,
+    communityJid: string
+  ): PrivateProbeCommunityLinkedGroup[] {
+    const collections = requireModule('WAWebCollections');
+    const collection = collections?.GroupMetadata ?? collections?.WAWebGroupMetadataCollection;
+    if (!collection) {
+      return [];
+    }
+
+    return collectionModels(collection).flatMap((model) => {
+      const raw = modelRecord(model);
+      return linkedGroupFromRecord(raw, communityJid, {}, { requireParentMatch: true });
+    });
+  }
+
   function linkedGroupFromRecord(
     attrs: Record<string, any>,
     communityJid: string,
-    defaults: Partial<Pick<PrivateProbeCommunityLinkedGroup, 'isCommunityAnnounce' | 'isDefaultSubgroup' | 'isGeneralSubgroup'>> = {}
+    defaults: Partial<Pick<PrivateProbeCommunityLinkedGroup, 'isCommunityAnnounce' | 'isDefaultSubgroup' | 'isGeneralSubgroup'>> = {},
+    options: { requireParentMatch?: boolean } = {}
   ): PrivateProbeCommunityLinkedGroup[] {
     const chatId = normalizeWid(
       attrs.id ??
       attrs.jid ??
       attrs.gid ??
       attrs.wid ??
+      attrs.chatId ??
       attrs.groupId ??
       attrs.groupJid ??
-      attrs.group_jid
+      attrs.group_jid ??
+      attrs.groupWid ??
+      attrs.group_wid
     );
     if (!chatId || chatId === communityJid) {
       return [];
     }
-    const parentGroupId = normalizeWid(attrs.parentGroupId ?? attrs.parentGroup ?? attrs.parent_group);
+    const parentGroupId = normalizeWid(
+      attrs.parentGroupId ??
+      attrs.parentGroup ??
+      attrs.parent_group ??
+      attrs.parentGroupJid ??
+      attrs.parent_group_jid ??
+      attrs.parentGroupWid ??
+      attrs.parent_group_wid ??
+      attrs.communityJid ??
+      attrs.communityWid
+    );
+    if (options.requireParentMatch && parentGroupId !== communityJid) {
+      return [];
+    }
     if (parentGroupId && parentGroupId !== communityJid) {
       return [];
     }
@@ -1036,6 +1075,89 @@ export async function runPrivateProbeInPage(
       ...defaults,
       ...flags
     }];
+  }
+
+  function collectionModels(collection: any): any[] {
+    const candidates = [
+      collection?._models,
+      collection?.models,
+      collection?._index,
+      collection?._map
+    ];
+    for (const methodName of ['getModelsArray', 'toArray']) {
+      try {
+        if (typeof collection?.[methodName] === 'function') {
+          candidates.push(collection[methodName]());
+        }
+      } catch {
+        // Continue with the backing collections when a convenience accessor is unavailable.
+      }
+    }
+    const models: any[] = [];
+    const seen = new Set<any>();
+    for (const candidate of candidates) {
+      for (const model of modelsFromCandidate(candidate)) {
+        if (model && !seen.has(model)) {
+          seen.add(model);
+          models.push(model);
+        }
+      }
+    }
+    return models;
+  }
+
+  function modelsFromCandidate(candidate: any): any[] {
+    if (!candidate) {
+      return [];
+    }
+    if (Array.isArray(candidate)) {
+      return candidate;
+    }
+    if (typeof candidate.values === 'function') {
+      try {
+        return Array.from(candidate.values());
+      } catch {
+        return [];
+      }
+    }
+    if (isRecord(candidate)) {
+      return Object.values(candidate);
+    }
+    return [];
+  }
+
+  function modelRecord(model: any): Record<string, any> {
+    const serialized = typeof model?.serialize === 'function' ? model.serialize() : model;
+    const record: Record<string, any> = isRecord(serialized) ? { ...serialized } : {};
+    if (!isRecord(model)) {
+      return record;
+    }
+    for (const key of [
+      'id',
+      'jid',
+      'gid',
+      'wid',
+      'chatId',
+      'groupId',
+      'groupJid',
+      'groupWid',
+      'parentGroup',
+      'parentGroupId',
+      'parentGroupJid',
+      'parentGroupWid',
+      'communityJid',
+      'communityWid',
+      'subject',
+      'name',
+      'title',
+      'participantCount',
+      'size'
+    ]) {
+      if (record[key] === undefined && model[key] !== undefined) {
+        record[key] = model[key];
+      }
+    }
+    return record;
   }
 
   function linkedGroupFlags(record: Record<string, any>): Pick<PrivateProbeCommunityLinkedGroup, 'isCommunityAnnounce' | 'isDefaultSubgroup' | 'isGeneralSubgroup'> {
@@ -1119,6 +1241,12 @@ export async function runPrivateProbeInPage(
     }
     if (typeof value?.id === 'string') {
       return value.id.endsWith('@g.us') ? value.id : `${value.id}@g.us`;
+    }
+    if (value && typeof value === 'object' && typeof value.toString === 'function') {
+      const stringValue = value.toString();
+      if (typeof stringValue === 'string' && stringValue && stringValue !== '[object Object]') {
+        return normalizeWid(stringValue);
+      }
     }
     return '';
   }

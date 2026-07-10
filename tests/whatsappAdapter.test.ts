@@ -886,6 +886,27 @@ describe('WhatsappWebJsAdapter', () => {
                 size: 9
               })
             }]
+          },
+          GroupMetadata: {
+            _models: [{
+              serialize: () => ({
+                id: 'child-e@g.us',
+                parentGroup: 'community@g.us',
+                subject: 'Child E',
+                participantCount: 5
+              })
+            }, {
+              serialize: () => ({
+                id: 'standalone@g.us',
+                subject: 'Standalone'
+              })
+            }, {
+              serialize: () => ({
+                id: 'other-community-child@g.us',
+                parentGroup: 'other-community@g.us',
+                subject: 'Other Community Child'
+              })
+            }]
           }
         };
       }
@@ -901,7 +922,8 @@ describe('WhatsappWebJsAdapter', () => {
         { chatId: 'child-c@g.us', displayName: 'Child C', participantCount: 7 },
         { chatId: 'announce@g.us', displayName: 'Announcements', isCommunityAnnounce: true, isDefaultSubgroup: true },
         { chatId: 'general@g.us', displayName: 'General', isGeneralSubgroup: true },
-        { chatId: 'child-d@g.us', displayName: 'Child D', participantCount: 9 }
+        { chatId: 'child-d@g.us', displayName: 'Child D', participantCount: 9 },
+        { chatId: 'child-e@g.us', displayName: 'Child E', participantCount: 5 }
       ]);
     });
 
