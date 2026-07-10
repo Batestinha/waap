@@ -69,6 +69,7 @@ import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
 import { KnownAccountService, type KnownAccountClassification } from '../../platform/governance/authz/knownAccounts';
 import { actorMatchesWid, messageWithActor, resolveMessageActor, type MessageActor } from '../../platform/identity/messageActor';
 import { IdentityResolver } from '../../platform/identity/identityResolver';
+import { PrivateRecipientResolver } from '../../platform/identity/privateRecipientResolver';
 import { MessageLedger } from '../../platform/transport/messageLedger';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
 import { ChatArchiveAccessService, ChatArchiveExportService, ChatArchiveService, LocalChatArchiveMediaStore } from '../../platform/chatArchive';
@@ -187,6 +188,7 @@ async function main(): Promise<void> {
       enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
       configFor: async (pluginId, scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
     }, input);
+  const privateRecipientResolver = new PrivateRecipientResolver(prisma, transport, logger);
   let pluginEventDispatcher: PluginEventDispatcher | undefined;
   const finalizeGroupDecommission = async (
     result: DecommissionManagedGroupResult,
@@ -201,6 +203,7 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     outbox,
     groups: groupManager,
+    privateRecipientResolver,
     afterGroupDecommission: finalizeGroupDecommission
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
@@ -333,6 +336,7 @@ async function main(): Promise<void> {
     databaseRegistryFactory: databaseRegistryFor,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
+    resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
     doasPublishPoll,
     exportChatArchive: (input) => chatArchiveExporter.exportChat(input),
     ...pluginCommunityOperations,

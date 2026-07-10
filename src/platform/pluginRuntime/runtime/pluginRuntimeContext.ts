@@ -9,6 +9,7 @@ import type {
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { DecommissionManagedGroupStep } from '../../governance/groups/groupLifecycle';
 import type { MessageActor } from '../../identity/messageActor';
+import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
 import type { I18nService } from '../../i18n';
 import type { BotJobQueue } from '../../jobs/queue';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
@@ -101,6 +102,7 @@ export interface PluginRuntimeContext {
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
   getCurrentBotWid?(): Promise<string | undefined>;
+  resolvePrivateRecipient?(wid: string): Promise<PrivateRecipientResolution>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVotesFor?(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;

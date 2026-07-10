@@ -6,6 +6,7 @@ import type { PluginManifest } from '../../../../src/platform/pluginRuntime/mani
 import type { PluginDataStore } from '../../../../src/platform/pluginRuntime/manager/pluginDataStore';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { PrivateRecipientResolution } from '../../../../src/platform/identity/privateRecipientResolver';
 import type { BotPlugin } from '../../../../src/platform/pluginRuntime/types';
 import type { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { CommandRouter as Router } from '../../../../src/adminBot/router/commandRouter';
@@ -44,6 +45,7 @@ export function runtimeContext(input: {
   ephemeralStore?: MemoryPluginEphemeralStore | undefined;
   audit?: PluginRuntimeContext['audit'] | undefined;
   exportChatArchive?: PluginRuntimeContext['exportChatArchive'] | undefined;
+  resolvePrivateRecipient?: ((wid: string) => Promise<PrivateRecipientResolution>) | undefined;
 }): PluginRuntimeContext {
   const i18n = new I18nService();
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), input.manifest.messageNamespace, input.manifest.defaultMessages);
@@ -59,6 +61,7 @@ export function runtimeContext(input: {
     i18n,
     configFor: vi.fn().mockResolvedValue(input.config ?? {}),
     enabledFor: vi.fn().mockResolvedValue(true),
+    ...(input.resolvePrivateRecipient ? { resolvePrivateRecipient: input.resolvePrivateRecipient } : {}),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive } : {})
   };
 }

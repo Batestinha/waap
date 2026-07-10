@@ -7,6 +7,7 @@ import { serializeScheduledEvent, type OutboxService } from '../../outbox/outbox
 import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
 import { decommissionManagedGroup, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
+import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
 import type { PluginManifest } from '../manifest';
 import type { PluginGroupDecommissionSource } from '../types';
 import { isAssistantCancellation, throwIfAborted } from '../../nlAssistant/cancellation';
@@ -22,6 +23,7 @@ export interface PluginActionExecutorDeps {
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
   groups: Pick<GroupManager, 'registerLinkedCommunityChild'>;
+  privateRecipientResolver?: { resolve(wid: string): Promise<PrivateRecipientResolution> } | undefined;
   afterGroupDecommission?: ((result: DecommissionManagedGroupResult, source: PluginGroupDecommissionSource) => Promise<void>) | undefined;
 }
 
@@ -37,6 +39,17 @@ export interface ExecutePluginActionInput {
 }
 
 type ActionAuditStatus = 'executed' | 'rejected' | 'failed';
+type ResolvedExecutePluginActionInput = ExecutePluginActionInput & {
+  recipientResolution?: PluginActionRecipientResolutionAudit | undefined;
+};
+
+interface PluginActionRecipientResolutionAudit {
+  originalChatId: string;
+  resolvedChatId: string;
+  canonicalWid: string;
+  aliases: string[];
+  identityId?: string | undefined;
+}
 
 export class PluginActionExecutor {
   constructor(private readonly deps: PluginActionExecutorDeps) {}
@@ -79,8 +92,10 @@ export class PluginActionExecutor {
 
     try {
       throwIfAborted(input.signal);
-      await this.executeKnownAction(input);
-      await this.audit(input, 'executed');
+      const resolvedInput = await this.withResolvedPrivateRecipient(input);
+      throwIfAborted(input.signal);
+      await this.executeKnownAction(resolvedInput);
+      await this.audit(resolvedInput, 'executed');
       throwIfAborted(input.signal);
     } catch (error) {
       if (isAssistantCancellation(error)) {
@@ -240,6 +255,47 @@ export class PluginActionExecutor {
     return actionType === 'group.decommission' ||
       actionType === 'community.decommission' ||
       actionType === 'community.decommissionWithChildren';
+  }
+
+  private async withResolvedPrivateRecipient(input: ExecutePluginActionInput): Promise<ResolvedExecutePluginActionInput> {
+    const action = input.action;
+    if (!this.isPrivateMessageSendAction(action) || !this.deps.privateRecipientResolver) {
+      return input;
+    }
+    if (action.chatId.endsWith('@g.us')) {
+      return input;
+    }
+
+    const recipient = await this.deps.privateRecipientResolver.resolve(action.chatId);
+    const resolvedAction = recipient.chatId === action.chatId
+      ? action
+      : { ...action, chatId: recipient.chatId } as PluginAction;
+    const recipientResolution = recipient.chatId === action.chatId && recipient.aliases.length <= 1
+      ? undefined
+      : {
+          originalChatId: recipient.originalWid,
+          resolvedChatId: recipient.chatId,
+          canonicalWid: recipient.canonicalWid,
+          aliases: recipient.aliases,
+          ...(recipient.identityId ? { identityId: recipient.identityId } : {})
+        };
+
+    return {
+      ...input,
+      action: resolvedAction,
+      ...(recipientResolution ? { recipientResolution } : {})
+    };
+  }
+
+  private isPrivateMessageSendAction(action: PluginAction): action is Extract<
+    PluginAction,
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' }
+  > {
+    return action.type === 'message.sendText' ||
+      action.type === 'message.sendPoll' ||
+      action.type === 'message.sendScheduledEvent' ||
+      action.type === 'message.sendDocument' ||
+      action.type === 'message.sendMedia';
   }
 
   private async executeKnownAction(input: ExecutePluginActionInput): Promise<void> {
@@ -515,7 +571,7 @@ export class PluginActionExecutor {
   }
 
   private async audit(
-    input: ExecutePluginActionInput,
+    input: ResolvedExecutePluginActionInput,
     status: ActionAuditStatus,
     reason?: string | undefined
   ): Promise<void> {
@@ -526,7 +582,8 @@ export class PluginActionExecutor {
       targetJson: {
         pluginId: input.pluginId,
         actionType: isKnownPluginAction(input.action) ? input.action.type : 'unknown',
-        action: this.auditAction(input.action)
+        action: this.auditAction(input.action),
+        ...(input.recipientResolution ? { recipientResolution: input.recipientResolution } : {})
       },
       ...(reason ? { metadataJson: { reason } } : {})
     });

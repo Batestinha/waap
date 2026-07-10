@@ -23,6 +23,7 @@ import { FlowEngine } from '../../adminBot/flows/flowEngine';
 import { GroupManager } from '../governance/groups/groupManager';
 import { ContactCacheService } from '../governance/authz/contactCache';
 import { PolicyEngine } from '../governance/authz/policyEngine';
+import { PrivateRecipientResolver } from '../identity/privateRecipientResolver';
 import { createBotJobWorker } from './botJobProcessor';
 import { createJobQueue } from './queue';
 import { recoverStartupJobs } from './startupRecovery';
@@ -104,6 +105,7 @@ async function main(): Promise<void> {
       enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
       configFor: async (pluginId, scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
     }, input);
+  const privateRecipientResolver = new PrivateRecipientResolver(prisma, transport, logger);
   const databaseRegistryFor = (plugin: (typeof pluginRuntime.plugins)[number]) => (plugin.manifest.databases ?? []).length > 0
     ? createPluginDatabaseRegistry({
         rootDir: config.PLUGIN_DATABASE_DIR,
@@ -122,7 +124,8 @@ async function main(): Promise<void> {
       queue,
       audit: new PrismaAuditLogger(prisma),
       outbox,
-      groups: groupManager
+      groups: groupManager,
+      privateRecipientResolver
     }),
     scopeResolver: new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID),
     logger,
@@ -133,6 +136,7 @@ async function main(): Promise<void> {
     mediaStoreFactory: (pluginId) => pluginMediaStore.forPlugin(pluginId),
     databaseRegistryFactory: databaseRegistryFor,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+    resolvePrivateRecipient: (wid) => privateRecipientResolver.resolve(wid),
     pollVotesFor: (pollWaMsgId) => transport.getPollVotes(pollWaMsgId),
     doasPublishPoll,
     ...pluginCommunityOperations,

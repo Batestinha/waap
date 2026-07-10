@@ -3,6 +3,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import type { ChatArchiveExportDocument, ChatArchivePolicy } from '../../chatArchive';
 import type { I18nService } from '../../i18n';
 import type { MessageActor } from '../../identity/messageActor';
+import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { BotJobQueue } from '../../jobs/queue';
 import type {
@@ -85,6 +86,7 @@ export interface PluginEventDispatcherDeps {
   databaseRegistryFactory?: ((plugin: BotPlugin) => PluginDatabaseRegistry | undefined) | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
   pollVotesFor?: ((pollWaMsgId: string) => Promise<PollVoteUpdate[]>) | undefined;
+  resolvePrivateRecipient?: ((wid: string) => Promise<PrivateRecipientResolution>) | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   doasPublishPoll?: NonNullable<PluginRuntimeContext['doasPublishPoll']> | undefined;
@@ -438,6 +440,7 @@ export class PluginEventDispatcher {
       },
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
       ...(this.deps.pollVotesFor ? { pollVotesFor: this.deps.pollVotesFor } : {}),
+      ...(this.deps.resolvePrivateRecipient ? { resolvePrivateRecipient: this.deps.resolvePrivateRecipient } : {}),
       ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
       ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
       ...(this.deps.doasPublishPoll ? { doasPublishPoll: this.deps.doasPublishPoll } : {}),

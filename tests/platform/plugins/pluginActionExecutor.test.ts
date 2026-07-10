@@ -149,6 +149,60 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('canonicalizes private message recipients before transport sends and audit', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const privateRecipientResolver = {
+      resolve: vi.fn(async () => ({
+        originalWid: '75570285142027@lid',
+        chatId: '351962326736@c.us',
+        canonicalWid: '351962326736@c.us',
+        aliases: ['351962326736@c.us', '75570285142027@lid'],
+        dedupeKey: 'identity:ivo-id',
+        identityId: 'ivo-id'
+      }))
+    };
+    const executor = executorFor({ transport, audit, privateRecipientResolver });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendDocument',
+        chatId: '75570285142027@lid',
+        file: {
+          filename: 'archive.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF')
+        }
+      }
+    });
+
+    expect(transport.sentMessages).toEqual([
+      {
+        chatId: '351962326736@c.us',
+        kind: 'document',
+        payload: { filename: 'archive.pdf', mimeType: 'application/pdf' }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.executed',
+      targetJson: expect.objectContaining({
+        action: expect.objectContaining({
+          type: 'message.sendDocument',
+          chatId: '351962326736@c.us'
+        }),
+        recipientResolution: {
+          originalChatId: '75570285142027@lid',
+          resolvedChatId: '351962326736@c.us',
+          canonicalWid: '351962326736@c.us',
+          aliases: ['351962326736@c.us', '75570285142027@lid'],
+          identityId: 'ivo-id'
+        }
+      })
+    }));
+  });
+
   it('sends media actions directly and audits file metadata only', async () => {
     const queue = { add: vi.fn().mockResolvedValue(undefined) };
     const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
@@ -665,6 +719,7 @@ function executorFor(input: {
   audit: ReturnType<typeof auditMock>;
   queue?: { add: ReturnType<typeof vi.fn> } | undefined;
   outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
+  privateRecipientResolver?: ConstructorParameters<typeof PluginActionExecutor>[0]['privateRecipientResolver'] | undefined;
   afterGroupDecommission?: ReturnType<typeof vi.fn> | undefined;
   groups?: ReturnType<typeof groupsMock> | undefined;
 }): PluginActionExecutor {
@@ -673,6 +728,7 @@ function executorFor(input: {
     audit: input.audit,
     queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,
     ...(input.outbox ? { outbox: input.outbox as never } : {}),
+    ...(input.privateRecipientResolver ? { privateRecipientResolver: input.privateRecipientResolver } : {}),
     groups: input.groups ?? groupsMock(),
     ...(input.afterGroupDecommission ? { afterGroupDecommission: input.afterGroupDecommission } : {})
   });

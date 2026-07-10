@@ -294,6 +294,60 @@ describe('official.send-group-history', () => {
     expect(exportChatArchive).toHaveBeenCalledTimes(1);
   });
 
+  it('uses resolved private recipient aliases for delivery, export, audit, and dedupe', async () => {
+    const exportChatArchive = vi.fn(async () => archiveDocument());
+    const ephemeralStore = new MemoryPluginEphemeralStore(sendGroupHistoryManifest.pluginId);
+    const resolvePrivateRecipient = vi.fn(async (wid: string) => ({
+      originalWid: wid,
+      chatId: '351962326736@c.us',
+      canonicalWid: '351962326736@c.us',
+      aliases: ['351962326736@c.us', '75570285142027@lid'],
+      dedupeKey: 'identity:ivo-id',
+      identityId: 'ivo-id'
+    }));
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, introText: 'Catch up here.' },
+      ephemeralStore,
+      exportChatArchive,
+      resolvePrivateRecipient
+    }));
+
+    const first = await hookActions(hooks.onParticipantChange?.(participantEvent({
+      affectedWids: ['75570285142027@lid']
+    })));
+    const second = await hookActions(hooks.onParticipantChange?.(participantEvent({
+      affectedWids: ['351962326736@c.us']
+    })));
+
+    expect(exportChatArchive).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      actorWid: '351962326736@c.us',
+      chatId: 'group@g.us',
+      format: 'pdf',
+      skipAuthorization: true
+    });
+    expect(first).toEqual([
+      { type: 'message.sendText', chatId: '351962326736@c.us', text: 'Catch up here.' },
+      expect.objectContaining({ type: 'message.sendDocument', chatId: '351962326736@c.us' }),
+      expect.objectContaining({
+        action: 'send-group-history.sent',
+        targetJson: expect.objectContaining({
+          userWid: '351962326736@c.us',
+          eventUserWid: '75570285142027@lid',
+          deliveryChatId: '351962326736@c.us',
+          aliases: ['351962326736@c.us', '75570285142027@lid']
+        })
+      })
+    ]);
+    expect(second).toEqual([expect.objectContaining({
+      action: 'send-group-history.skipped',
+      metadataJson: expect.objectContaining({ reason: 'duplicate-event' })
+    })]);
+    expect(exportChatArchive).toHaveBeenCalledTimes(1);
+  });
+
   it('allows retry after export failure', async () => {
     const exportChatArchive = vi.fn()
       .mockRejectedValueOnce(new Error('export failed'))
