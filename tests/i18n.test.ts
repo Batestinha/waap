@@ -175,6 +175,33 @@ describe('I18nService', () => {
     expect(runtime.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
   });
 
+  it('can refresh source-backed language pack rows across bot profiles during startup', async () => {
+    const db = createI18nDb();
+    const sourcePath = await createLanguagePack({
+      packId: 'community.pt',
+      locale: 'pt',
+      displayName: 'Portuguese',
+      catalog: {
+        'router.unknownCommand': 'Comando antigo.'
+      }
+    });
+    const currentInstaller = new I18nService({ db, botProfileId: 'current-profile' });
+    const otherInstaller = new I18nService({ db, botProfileId: 'other-profile' });
+
+    await currentInstaller.installFromDirectory(sourcePath);
+    await otherInstaller.installFromDirectory(sourcePath);
+    await writeFile(path.join(sourcePath, 'core.json'), JSON.stringify({
+      'router.unknownCommand': 'Comando atualizado.'
+    }), 'utf8');
+
+    const startup = new I18nService({ db, botProfileId: 'current-profile' });
+    await startup.refreshSourceBackedLanguagePacks({ allBotProfiles: true });
+    const otherRuntime = new I18nService({ db, botProfileId: 'other-profile' });
+    await otherRuntime.loadInstalledLanguagePacks();
+
+    expect(otherRuntime.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
+  });
+
   it('ignores identity language packs and preferences in groups', async () => {
     const db = createI18nDb();
     const i18n = new I18nService({ db });
@@ -267,6 +294,7 @@ function createI18nDb(): PrismaClient {
       upsert: vi.fn(async ({ where, create, update }) => {
         const key = where.botProfileId_scopeKind_scopeId_packId_version_locale ?? where.scopeKind_scopeId_packId_version_locale;
         const existing = packs.find((pack) =>
+          (key.botProfileId === undefined || pack.botProfileId === key.botProfileId) &&
           pack.scopeKind === key.scopeKind &&
           pack.scopeId === key.scopeId &&
           pack.packId === key.packId &&

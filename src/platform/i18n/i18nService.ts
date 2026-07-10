@@ -715,13 +715,16 @@ export class I18nService {
     return installed.length > 0;
   }
 
-  async refreshSourceBackedLanguagePacks(): Promise<void> {
+  async refreshSourceBackedLanguagePacks(input: { allBotProfiles?: boolean | undefined } = {}): Promise<void> {
     const db = this.requireDb();
+    const where: Prisma.LanguagePackInstallationWhereInput = {
+      source: { not: null }
+    };
+    if (!input.allBotProfiles) {
+      where.botProfileId = this.botProfileId;
+    }
     const packs = await db.languagePackInstallation.findMany({
-      where: {
-        botProfileId: this.botProfileId,
-        source: { not: null }
-      }
+      where
     });
     for (const pack of packs) {
       if (!pack.source) {

@@ -48,7 +48,7 @@ async function main(): Promise<void> {
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
     botProfileId: config.BOT_PROFILE_ID
   });
-  await i18n.refreshSourceBackedLanguagePacks();
+  await i18n.refreshSourceBackedLanguagePacks({ allBotProfiles: true });
   await i18n.loadInstalledLanguagePacks();
   const officialCatalogPlugins = await installedOfficialCatalogPluginSources(prisma);
   const pluginRuntime = await new PluginRuntimeLoader({
