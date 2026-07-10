@@ -31,6 +31,7 @@ import {
   normalizePluginDependency,
   packageManifestToStoredManifest,
   pluginPackageManifestSchema,
+  readPluginPackageManifest,
   resolvePluginEntrypoint,
   type PluginPackageManifest
 } from './pluginPackageManifest';
@@ -1395,20 +1396,20 @@ export class PluginManager {
     if (!this.hasInstallationModel()) {
       return;
     }
-    const packageManifest = packageManifestFromRuntime(manifest);
     const existing = await this.activeInstallation(manifest.pluginId);
+    const packageManifest = await packageManifestForBundledSync(manifest, existing);
     if (existing) {
       if (existing.sourceKind === 'BUNDLED') {
         await this.db.pluginInstallation.update({
           where: { id: existing.id },
           data: {
-            version: manifest.version,
+            version: packageManifest.version,
             checksumSha256: manifest.package?.checksumSha256 ?? null,
-            manifestJson: toJsonInput(storedManifestFromRuntime(manifest)),
+            manifestJson: toJsonInput(packageManifestToStoredManifest(packageManifest)),
             packageManifestJson: toJsonInput(packageManifest),
-            compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: manifest.coreApiRange, compatible: true }),
-            dependencyJson: toJsonInput(manifest.dependencies ?? []),
-            dataVersion: manifest.dataVersion ?? null
+            compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: packageManifest.coreApiRange, compatible: true }),
+            dependencyJson: toJsonInput(packageManifest.dependencies),
+            dataVersion: packageManifest.dataVersion ?? null
           }
         });
       }
@@ -1427,11 +1428,11 @@ export class PluginManager {
         signatureJson: Prisma.JsonNull,
         signerKeyId: null,
         trustLevel: 'OFFICIAL',
-        manifestJson: toJsonInput(storedManifestFromRuntime(manifest)),
+        manifestJson: toJsonInput(packageManifestToStoredManifest(packageManifest)),
         packageManifestJson: toJsonInput(packageManifest),
-        compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: manifest.coreApiRange, compatible: true }),
-        dependencyJson: toJsonInput(manifest.dependencies ?? []),
-        dataVersion: manifest.dataVersion ?? null
+        compatibilityJson: toJsonInput({ coreApiVersion: PLUGIN_CORE_API_VERSION, coreApiRange: packageManifest.coreApiRange, compatible: true }),
+        dependencyJson: toJsonInput(packageManifest.dependencies),
+        dataVersion: packageManifest.dataVersion ?? null
       }
     });
   }
@@ -1899,6 +1900,23 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     ...(manifest.assistant ? { assistant: manifest.assistant } : {}),
     ...(manifest.dataVersion ? { dataVersion: manifest.dataVersion } : {})
   });
+}
+
+async function packageManifestForBundledSync(
+  manifest: PluginManifest,
+  existing?: PluginInstallation | null | undefined
+): Promise<PluginPackageManifest> {
+  if (existing?.installedPath) {
+    try {
+      const packageManifest = await readPluginPackageManifest(existing.installedPath);
+      if (packageManifest.pluginId === manifest.pluginId) {
+        return packageManifest;
+      }
+    } catch {
+      // Fall back to the runtime manifest for legacy bundled installs without a readable package manifest.
+    }
+  }
+  return packageManifestFromRuntime(manifest);
 }
 
 function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unknown> {

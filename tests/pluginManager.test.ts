@@ -1,9 +1,11 @@
+import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
+import { eventsPlugin } from '../src/plugins/official/community-events';
 import { createPluginDb } from './pluginLifecycleTestUtils';
 
 const TEST_PLUGIN_MANIFESTS = [
@@ -141,6 +143,61 @@ describe('PluginManager', () => {
       }),
       packageManifestJson: expect.objectContaining({
         assistant: expect.objectContaining({ summary: 'Updated bundled assistant metadata.' })
+      })
+    });
+  });
+
+  it('preserves official catalog package controls during definition sync', async () => {
+    const store = createPluginDb();
+    const manifest = eventsPlugin.manifest;
+    store.pluginInstallations.push({
+      id: 'installation-official-catalog',
+      pluginId: manifest.pluginId,
+      version: manifest.version,
+      status: 'INSTALLED',
+      sourceKind: 'BUNDLED',
+      sourceUri: 'file:///app/src/plugins/official-catalog/community-events',
+      installedPath: path.resolve('src/plugins/official-catalog/community-events'),
+      packageName: null,
+      checksumSha256: null,
+      signatureJson: null,
+      signerKeyId: null,
+      trustLevel: 'OFFICIAL',
+      manifestJson: {},
+      packageManifestJson: {
+        pluginId: manifest.pluginId,
+        name: manifest.pluginId,
+        operatorConsole: { configPaths: [], controls: [], pages: [], internalConfigPaths: [] }
+      },
+      compatibilityJson: {},
+      dependencyJson: [],
+      dataVersion: null,
+      installedAt: new Date('2026-06-24T00:00:00.000Z'),
+      updatedAt: new Date('2026-06-24T00:00:00.000Z'),
+      removedAt: null,
+      lastVerifiedAt: null,
+      lastError: null
+    });
+    const manager = new PluginManager(store.db, [manifest]);
+
+    await manager.syncDefinitions();
+
+    expect(store.pluginInstallations[0]).toMatchObject({
+      pluginId: 'official.community-events',
+      packageManifestJson: expect.objectContaining({
+        name: 'Community Events',
+        operatorConsole: expect.objectContaining({
+          controls: expect.arrayContaining([
+            expect.objectContaining({ id: 'plugin.official.community-events.enabled' })
+          ])
+        })
+      }),
+      manifestJson: expect.objectContaining({
+        operatorConsole: expect.objectContaining({
+          controls: expect.arrayContaining([
+            expect.objectContaining({ id: 'plugin.official.community-events.enabled' })
+          ])
+        })
       })
     });
   });
