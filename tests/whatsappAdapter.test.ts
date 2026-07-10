@@ -343,6 +343,44 @@ describe('WhatsappWebJsAdapter', () => {
     }));
   });
 
+  it('does not forward duplicate message ids twice', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onMessage = vi.fn();
+
+    await adapter.start({ onMessage });
+    const duplicate = rawMessage({
+      id: 'duplicate-message-1',
+      from: 'user@c.us',
+      to: 'owner@c.us',
+      fromMe: false,
+      body: 'hello'
+    });
+    await fake.client.emit('message', duplicate);
+    await fake.client.emit('message', duplicate);
+
+    expect(onMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not forward duplicate outgoing self message ids twice', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onMessage = vi.fn();
+
+    await adapter.start({ onMessage });
+    const duplicate = rawMessage({
+      id: 'duplicate-self-message-1',
+      from: 'owner@c.us',
+      to: 'group@g.us',
+      fromMe: true,
+      body: 'hello'
+    });
+    await fake.client.emit('message_create', duplicate);
+    await fake.client.emit('message_create', duplicate);
+
+    expect(onMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('logs message event handler failures without rejecting the event', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -476,6 +514,7 @@ describe('WhatsappWebJsAdapter', () => {
       await vi.advanceTimersByTimeAsync(1000);
 
       expect(onReady).toHaveBeenCalledWith('owner@c.us');
+      expect(fake.client.attachEventListenersCalls).toBe(1);
     } finally {
       await adapter.stop();
       vi.useRealTimers();
@@ -1198,6 +1237,7 @@ class FakeWhatsappClient {
   initializeCalls = 0;
   destroyCalls = 0;
   logoutCalls = 0;
+  attachEventListenersCalls = 0;
   initializeError: Error | undefined;
   requestPairingCodeError: Error | undefined;
   requestPairingCodeResult = 'ABCD1234';
@@ -1234,6 +1274,10 @@ class FakeWhatsappClient {
 
   async destroy(): Promise<void> {
     this.destroyCalls += 1;
+  }
+
+  async attachEventListeners(): Promise<void> {
+    this.attachEventListenersCalls += 1;
   }
 
   async logout(): Promise<void> {

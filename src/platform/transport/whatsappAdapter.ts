@@ -71,6 +71,7 @@ type WhatsappClientLike = {
   getContactById?(contactId: string): Promise<any>;
   getPollVotes?(messageId: string): Promise<any[]>;
   syncHistory?(chatId: string): Promise<boolean>;
+  attachEventListeners?(): Promise<void>;
   pupPage?: {
     evaluate<T>(pageFunction: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T>;
   };
@@ -97,6 +98,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private client: WhatsappClientLike | undefined;
   private handlers: TransportEventHandlers = {};
   private readonly messageCache = new Map<string, any>();
+  private readonly deliveredMessageIds = new Set<string>();
   private pollCharacterLimits: PollCharacterLimits | undefined;
   private readonly messageCacheLimit: number;
   private readonly createClient: (config: AppConfig) => WhatsappClientLike;
@@ -107,6 +109,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private readyDeliveryInFlight: Promise<void> | undefined;
   private readyFallbackTimer: ReturnType<typeof setInterval> | undefined;
   private readyFallbackPolls = 0;
+  private readyFallbackEventListenersAttached = false;
 
   constructor(
     private readonly config: AppConfig,
@@ -125,6 +128,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   private createRegisteredClient(): WhatsappClientLike {
+    this.readyFallbackEventListenersAttached = false;
     const client = this.createClient(this.config);
     this.registerClientEventHandlers(client);
     return client;
@@ -170,6 +174,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return this.runEventHandler('message', async () => {
         const normalized = await this.normalizeMessage(message);
         this.cacheMessage(normalized.id, message);
+        if (this.skipDeliveredMessage(normalized.id)) {
+          return;
+        }
         await this.handlers.onMessage?.(normalized);
       });
     });
@@ -179,6 +186,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         const normalized = await this.normalizeMessage(message);
         this.cacheMessage(normalized.id, message);
         if (normalized.fromMe) {
+          if (this.skipDeliveredMessage(normalized.id)) {
+            return;
+          }
           await this.handlers.onMessage?.(normalized);
         }
       });
@@ -1175,6 +1185,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       return this.readyDeliveryInFlight;
     }
     this.readyDeliveryInFlight = this.runEventHandler('ready', async () => {
+      await this.attachFallbackEventListeners(source);
       const botWid = await this.getCurrentBotWid();
       if (!botWid) {
         throw new Error('WhatsApp client ready source did not expose a bot wid.');
@@ -1187,6 +1198,17 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       this.readyDeliveryInFlight = undefined;
     });
     return this.readyDeliveryInFlight;
+  }
+
+  private async attachFallbackEventListeners(source: 'ready-event' | 'client-info-fallback'): Promise<void> {
+    if (source !== 'client-info-fallback' || this.readyFallbackEventListenersAttached) {
+      return;
+    }
+    const client = this.requireClient();
+    if (typeof client.attachEventListeners === 'function') {
+      await client.attachEventListeners();
+      this.readyFallbackEventListenersAttached = true;
+    }
   }
 
   private startReadyFallbackPoll(): void {
@@ -1214,6 +1236,22 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       this.readyFallbackTimer = undefined;
     }
     this.readyFallbackPolls = 0;
+  }
+
+  private skipDeliveredMessage(messageId: string): boolean {
+    if (this.deliveredMessageIds.has(messageId)) {
+      return true;
+    }
+    this.deliveredMessageIds.add(messageId);
+    const maxDeliveredIds = Math.max(this.messageCacheLimit, 1);
+    while (this.deliveredMessageIds.size > maxDeliveredIds) {
+      const oldestMessageId = this.deliveredMessageIds.keys().next().value as string | undefined;
+      if (!oldestMessageId) {
+        break;
+      }
+      this.deliveredMessageIds.delete(oldestMessageId);
+    }
+    return false;
   }
 
   private async getPollCharacterLimits(): Promise<PollCharacterLimits> {
