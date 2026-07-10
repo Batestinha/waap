@@ -1632,23 +1632,25 @@ export class OperatorConsoleProfileService {
   }
 
   private sharedRuntimeInfraEnv(envMap: Record<string, string | undefined>): Record<string, string> {
+    const databaseUrl = sharedRuntimeValue(envMap.DATABASE_URL, process.env.DATABASE_URL, DEFAULT_LOCAL_DATABASE_URL);
+    const redisUrl = sharedRuntimeValue(envMap.REDIS_URL, process.env.REDIS_URL, DEFAULT_LOCAL_REDIS_URL);
     const sharedEnv: Record<string, string> = {
       COMPOSE_INFRA_MODE: SHARED_INFRA_COMPOSE_MODE,
       DATABASE_URL: rewriteUrlHost(
-        envMap.DATABASE_URL || process.env.DATABASE_URL || DEFAULT_LOCAL_DATABASE_URL,
+        databaseUrl,
         LOCAL_POSTGRES_HOST,
         SHARED_POSTGRES_HOST,
         DEFAULT_LOCAL_DATABASE_URL
       ),
       REDIS_URL: rewriteUrlHost(
-        envMap.REDIS_URL || process.env.REDIS_URL || DEFAULT_LOCAL_REDIS_URL,
+        redisUrl,
         LOCAL_REDIS_HOST,
         SHARED_REDIS_HOST,
         DEFAULT_LOCAL_REDIS_URL
       )
     };
     for (const key of SHARED_RUNTIME_DEPLOYMENT_KEYS) {
-      const value = envMap[key] || process.env[key];
+      const value = sharedRuntimeValue(envMap[key], process.env[key], sharedRuntimePlaceholderValue(key));
       if (value) {
         sharedEnv[key] = value;
       }
@@ -2220,5 +2222,27 @@ function readEnvSecretFile(filePath?: string | undefined): string {
     return readFileSync(trimmedPath, 'utf8').trim();
   } catch {
     return '';
+  }
+}
+
+function sharedRuntimeValue(
+  configuredValue: string | undefined,
+  liveValue: string | undefined,
+  placeholderValue: string
+): string {
+  const configured = configuredValue?.trim() ?? '';
+  const live = liveValue?.trim() ?? '';
+  if (live && (!configured || configured === placeholderValue)) {
+    return live;
+  }
+  return configured || live;
+}
+
+function sharedRuntimePlaceholderValue(key: typeof SHARED_RUNTIME_DEPLOYMENT_KEYS[number]): string {
+  switch (key) {
+    case 'PIWIGO_WABP_CONFIG_DIR':
+      return '/absolute/path/to/piwigo/local/config';
+    default:
+      return '';
   }
 }

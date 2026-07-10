@@ -1347,6 +1347,7 @@ function isWhatsappWebNavigationRace(error: unknown): boolean {
 }
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
+const LIVE_DETAIL_TIMEOUT_MS = 8000;
 const runtimeGroupChatIdSchema = z.string().trim().regex(/^[^\s@]+@g\.us$/i).transform((value) => value.toLowerCase());
 const runtimeActionSchemas = {
   groupChat: z.object({
@@ -1776,11 +1777,25 @@ async function boundOwnerWid(owners: OwnerManager): Promise<string> {
 
 async function liveDetailValue<T>(label: string, promise: Promise<T>, fallback: T, errors: string[]): Promise<T> {
   try {
-    return await promise;
+    return await withLiveDetailTimeout(promise);
   } catch (error) {
     errors.push(`${label}: ${runtimeErrorMessage(error)}`);
     return fallback;
   }
+}
+
+function withLiveDetailTimeout<T>(promise: Promise<T>): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timeout = setTimeout(() => {
+      reject(new Error('WhatsApp runtime is not ready or live detail timed out after ' + LIVE_DETAIL_TIMEOUT_MS + 'ms.'));
+    }, LIVE_DETAIL_TIMEOUT_MS);
+    promise.then(resolve, reject).finally(() => {
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+    });
+  });
 }
 
 function liveDetailErrorMessage(errors: string[]): string {
