@@ -1410,15 +1410,20 @@ function SessionStatusPanel(props: { session: WhatsappSessionState | undefined }
   );
 }
 
+const QR_QUIET_ZONE_MODULES = 4;
+const QR_TARGET_SIZE_PX = 360;
+
 function QrMatrixCanvas(props: { matrix: string[] }): ReactElement | null {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !props.matrix.length) return;
     const moduleCount = props.matrix.length;
-    const cellSize = Math.max(3, Math.floor(220 / moduleCount));
-    canvas.width = moduleCount * cellSize;
-    canvas.height = moduleCount * cellSize;
+    const totalModules = moduleCount + (QR_QUIET_ZONE_MODULES * 2);
+    const cellSize = Math.max(5, Math.floor(QR_TARGET_SIZE_PX / totalModules));
+    const canvasSize = totalModules * cellSize;
+    canvas.width = canvasSize;
+    canvas.height = canvasSize;
     const context = canvas.getContext('2d');
     if (!context) return;
     context.fillStyle = '#ffffff';
@@ -1427,7 +1432,12 @@ function QrMatrixCanvas(props: { matrix: string[] }): ReactElement | null {
     props.matrix.forEach((row, y) => {
       [...row].forEach((cell, x) => {
         if (cell !== ' ' && cell !== '0') {
-          context.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
+          context.fillRect(
+            (x + QR_QUIET_ZONE_MODULES) * cellSize,
+            (y + QR_QUIET_ZONE_MODULES) * cellSize,
+            cellSize,
+            cellSize
+          );
         }
       });
     });

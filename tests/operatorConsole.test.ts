@@ -967,6 +967,7 @@ describe('operator console', () => {
     expect(app).toContain("setSessionWorkspaceTab('linking')");
     expect(app).not.toContain("setSessionWorkspaceTab('profiles')");
     expect(app).toContain('qr-canvas');
+    expect(app).toContain('QR_QUIET_ZONE_MODULES');
     expect(app).toContain('Pairing code');
     expect(app).not.toContain('/unlink');
     expect(app).not.toContain('Create Bot Account');
