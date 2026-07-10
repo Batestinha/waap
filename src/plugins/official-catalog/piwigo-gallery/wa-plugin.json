@@ -84,6 +84,7 @@
       "enabled",
       "autoFinalizeMinutes",
       "maxFileBytes",
+      "mediaDumpDocumentsHint",
       "newAlbumAnnouncementsEnabled",
       "announcementGroupWid",
       "newAlbumAnnouncementDelayMinutes"
@@ -118,6 +119,16 @@
         "order": 50,
         "schema": { "type": "number", "unit": "bytes", "min": 1, "max": 26843545600 },
         "ui": { "widget": "number" }
+      },
+      {
+        "id": "plugin.official.piwigo-gallery.mediaDumpDocumentsHint",
+        "path": "mediaDumpDocumentsHint",
+        "label": "Media dump hint",
+        "description": "Quote-reply text sent when WhatsApp photos/videos arrive as a media dump. Leave blank to use the localized language-pack message.",
+        "section": "Piwigo Gallery",
+        "order": 60,
+        "schema": { "type": "string", "max": 500 },
+        "ui": { "widget": "text" }
       },
       {
         "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementsEnabled",

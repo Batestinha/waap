@@ -420,6 +420,24 @@ describe('Piwigo gallery scoped contract', () => {
     }]);
   });
 
+  it('uses configured media dump hint text when one is set for the scope', async () => {
+    const hooks = createPiwigoMessageHooks({
+      config: {
+        enabled: true,
+        mediaDumpDocumentsHint: 'Send these as documents and I will upload them.'
+      }
+    });
+
+    const actions = await hooks.onMessage?.(piwigoMediaEvent('album-message-1', 'album', { hasMedia: false }));
+
+    expect(actions).toEqual([{
+      type: 'message.sendText',
+      chatId: 'group@g.us',
+      quotedMessageId: 'album-message-1',
+      text: 'Send these as documents and I will upload them.'
+    }]);
+  });
+
   it('detects repeated image and video media as a single dump reminder', async () => {
     const hooks = createPiwigoMessageHooks();
 
@@ -971,6 +989,7 @@ function piwigoMediaEvent(
 }
 
 function createPiwigoMessageHooks(input: {
+  config?: Record<string, unknown> | undefined;
   dataStore?: MemoryPluginDataStore | undefined;
   ephemeralStore?: MemoryPluginEphemeralStore | undefined;
   i18n?: unknown;
@@ -987,7 +1006,7 @@ function createPiwigoMessageHooks(input: {
     ...(input.mediaStore ? { mediaStore: input.mediaStore } : {}),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
     i18n: (input.i18n ?? piwigoTestI18n()) as never,
-    configFor: vi.fn(async () => ({ enabled: true })),
+    configFor: vi.fn(async () => input.config ?? { enabled: true }),
     enabledFor: vi.fn(async () => true)
   } as never);
 }

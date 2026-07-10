@@ -177,6 +177,35 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
+  it('patches the Piwigo media dump hint through the installed catalog control', async () => {
+    const db = fakeDb({
+      scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
+      pluginInstallations: [{
+        pluginId: 'official.piwigo-gallery',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('src/plugins/official-catalog/piwigo-gallery/wa-plugin.json'), 'utf8'))
+      }]
+    });
+    const { service } = fixture({ db });
+
+    const updated = await service.patchControl('plugin.official.piwigo-gallery.mediaDumpDocumentsHint', {
+      ...SELECTED_RUNTIME,
+      scopeId: 'scope-1',
+      value: 'Send those as documents and I will upload them.'
+    });
+
+    expect(updated).toMatchObject({
+      effectiveValue: 'Send those as documents and I will upload them.',
+      source: 'db'
+    });
+    expect(db.state.pluginInstances[0]).toMatchObject({
+      pluginId: 'official.piwigo-gallery',
+      scopeId: 'scope-1',
+      configJson: expect.objectContaining({
+        mediaDumpDocumentsHint: 'Send those as documents and I will upload them.'
+      })
+    });
+  });
+
   it('hydrates installed official catalog controls from current descriptors when install metadata is stale', async () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', botProfileId: 'docker-local' }],
@@ -205,7 +234,7 @@ describe('operator console container runtime catalog', () => {
       'historyDays',
       'introText'
     ]));
-    expect(pathsByPlugin.get('official.piwigo-gallery')).toEqual(expect.arrayContaining(['announcementGroupWid', 'newAlbumAnnouncementDelayMinutes']));
+    expect(pathsByPlugin.get('official.piwigo-gallery')).toEqual(expect.arrayContaining(['announcementGroupWid', 'mediaDumpDocumentsHint', 'newAlbumAnnouncementDelayMinutes']));
     expect(archiveSendOnJoin).toMatchObject({ effectiveValue: true, source: 'default' });
     expect(piwigoAnnouncementGroup).toMatchObject({ effectiveValue: '', source: 'default' });
   });
