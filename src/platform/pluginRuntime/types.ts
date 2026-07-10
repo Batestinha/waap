@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { Logger } from 'pino';
 import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../chatArchive';
 import type { AppConfig } from '../config/runtimeConfig';
-import type { DecommissionManagedGroupStep } from '../governance/groups/groupLifecycle';
+import type { DecommissionManagedGroupResult, DecommissionManagedGroupStep } from '../governance/groups/groupLifecycle';
 import type { MessageActor } from '../identity/messageActor';
 import type { I18nService } from '../i18n';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
@@ -237,6 +237,17 @@ export interface PluginJobEvent extends PluginBaseEvent {
   runAt: Date;
 }
 
+export type PluginGroupDecommissionSource =
+  | { kind: 'runtime_action'; actionId: string; reason?: string | undefined }
+  | { kind: 'native_control'; controlId: string; reason?: string | undefined }
+  | { kind: 'plugin_action'; pluginId: string; actionType: string; reason?: string | undefined };
+
+export interface PluginGroupDecommissionedEvent extends PluginBaseEvent {
+  chatId: string;
+  result: DecommissionManagedGroupResult;
+  source?: PluginGroupDecommissionSource | undefined;
+}
+
 export interface PluginRuntimeHooks {
   onMessage?(event: PluginMessageEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onParticipantChange?(
@@ -244,6 +255,7 @@ export interface PluginRuntimeHooks {
   ): Promise<PluginAction[] | void> | PluginAction[] | void;
   onPollVote?(event: PluginPollVotePluginEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   onPluginJob?(job: PluginJobEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
+  onGroupDecommissioned?(event: PluginGroupDecommissionedEvent): Promise<void> | void;
 }
 
 export interface PluginLifecycleContext {

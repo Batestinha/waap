@@ -8,7 +8,8 @@ export const PLUGIN_EVENT_SUBSCRIPTIONS = [
   'message',
   'participant.change',
   'poll.vote',
-  'plugin.job'
+  'plugin.job',
+  'group.decommissioned'
 ] as const;
 
 export type PluginEventSubscription = (typeof PLUGIN_EVENT_SUBSCRIPTIONS)[number];

@@ -17,6 +17,8 @@ import { PrismaPluginDataStore, type PluginDataStore } from '../manager/pluginDa
 import type { PluginManager } from '../manager/pluginManager';
 import type {
   BotPlugin,
+  PluginGroupDecommissionedEvent,
+  PluginGroupDecommissionSource,
   PluginJobEvent,
   PluginMessageEvent,
   PluginParticipantChangeEvent,
@@ -34,6 +36,7 @@ import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from './pluginCommandExecution';
 import type { AssistantConversationContext, AssistantPlatformContext, AssistantRunRegistry, AssistantTool } from '../../nlAssistant';
+import type { DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 
 type HookName = keyof PluginRuntimeHooks;
 
@@ -145,6 +148,12 @@ export interface DispatchPluginJobInput {
   groupId?: string | undefined;
   groupWid?: string | undefined;
   runAt?: Date | undefined;
+  receivedAt?: Date | undefined;
+}
+
+export interface DispatchGroupDecommissionedInput {
+  result: DecommissionManagedGroupResult;
+  source?: PluginGroupDecommissionSource | undefined;
   receivedAt?: Date | undefined;
 }
 
@@ -271,6 +280,29 @@ export class PluginEventDispatcher {
     });
   }
 
+  async dispatchGroupDecommissioned(input: DispatchGroupDecommissionedInput): Promise<void> {
+    const receivedAt = input.receivedAt ?? new Date();
+    for (const result of flattenDecommissionResults(input.result)) {
+      const scopes = await this.resolveGroupLifecycleScopes(result.chatId);
+      await this.dispatchToPlugins({
+        subscription: 'group.decommissioned',
+        hookName: 'onGroupDecommissioned',
+        scopes,
+        buildEvent: (plugin, scope): PluginGroupDecommissionedEvent => ({
+          pluginId: plugin.manifest.pluginId,
+          scopeId: scope.scopeId,
+          ...(scope.groupId ? { groupId: scope.groupId } : {}),
+          ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+          ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
+          receivedAt,
+          chatId: result.chatId,
+          result,
+          ...(input.source ? { source: input.source } : {})
+        })
+      });
+    }
+  }
+
   private async dispatchToPlugins<Event>(input: {
     subscription: PluginEventSubscription;
     hookName: HookName;
@@ -332,6 +364,14 @@ export class PluginEventDispatcher {
     const scopes = await this.deps.scopeResolver.resolveGroupScopes(groupWid);
     if (scopes.length === 0) {
       this.deps.logger.debug({ groupWid }, 'Skipping plugin event for unmanaged group');
+    }
+    return scopes.map(toDispatchScope);
+  }
+
+  private async resolveGroupLifecycleScopes(groupWid: string): Promise<DispatchScope[]> {
+    const scopes = await this.deps.scopeResolver.resolveGroupLifecycleScopes(groupWid);
+    if (scopes.length === 0) {
+      this.deps.logger.debug({ groupWid }, 'Skipping plugin group lifecycle event for unmanaged group');
     }
     return scopes.map(toDispatchScope);
   }
@@ -418,6 +458,13 @@ export class PluginEventDispatcher {
 
 function normalizeActions(actions: PluginAction[] | void): PluginAction[] {
   return Array.isArray(actions) ? actions : [];
+}
+
+function flattenDecommissionResults(result: DecommissionManagedGroupResult): DecommissionManagedGroupResult[] {
+  return [
+    ...(result.childResults ?? []).flatMap((child) => flattenDecommissionResults(child)),
+    result
+  ];
 }
 
 function toDispatchScope(scope: ResolvedPluginScope): DispatchScope {

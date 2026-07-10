@@ -7,6 +7,7 @@ import { serializeScheduledEvent, type OutboxService } from '../../outbox/outbox
 import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
 import { decommissionManagedGroup, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { PluginManifest } from '../manifest';
+import type { PluginGroupDecommissionSource } from '../types';
 import { isAssistantCancellation, throwIfAborted } from '../../nlAssistant/cancellation';
 import {
   isDangerousPluginActionType,
@@ -19,7 +20,7 @@ export interface PluginActionExecutorDeps {
   queue: BotJobQueue;
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
-  afterGroupDecommission?: ((result: DecommissionManagedGroupResult) => Promise<void>) | undefined;
+  afterGroupDecommission?: ((result: DecommissionManagedGroupResult, source: PluginGroupDecommissionSource) => Promise<void>) | undefined;
 }
 
 export interface ExecutePluginActionInput {
@@ -406,10 +407,27 @@ export class PluginActionExecutor {
         return;
       case 'group.decommission':
       case 'community.decommission':
-        await this.executeGroupDecommission({ chatId: action.groupWid });
+        await this.executeGroupDecommission({
+          chatId: action.groupWid,
+          source: {
+            kind: 'plugin_action',
+            pluginId: input.pluginId,
+            actionType: action.type,
+            reason: action.reason
+          }
+        });
         return;
       case 'community.decommissionWithChildren':
-        await this.executeGroupDecommission({ chatId: action.groupWid, decommissionChildren: true });
+        await this.executeGroupDecommission({
+          chatId: action.groupWid,
+          decommissionChildren: true,
+          source: {
+            kind: 'plugin_action',
+            pluginId: input.pluginId,
+            actionType: action.type,
+            reason: action.reason
+          }
+        });
         return;
       case 'chat.delete':
         await this.deps.transport.deleteChat(action.chatId);
@@ -444,13 +462,17 @@ export class PluginActionExecutor {
     }
   }
 
-  private async executeGroupDecommission(input: { chatId: string; decommissionChildren?: boolean | undefined }): Promise<void> {
+  private async executeGroupDecommission(input: {
+    chatId: string;
+    decommissionChildren?: boolean | undefined;
+    source: PluginGroupDecommissionSource;
+  }): Promise<void> {
     const result = await decommissionManagedGroup({
       transport: this.deps.transport,
       chatId: input.chatId,
       ...(input.decommissionChildren !== undefined ? { decommissionChildren: input.decommissionChildren } : {})
     });
-    await this.deps.afterGroupDecommission?.(result);
+    await this.deps.afterGroupDecommission?.(result, input.source);
   }
 
   private actionGroupWid(action: PluginAction): string | undefined {

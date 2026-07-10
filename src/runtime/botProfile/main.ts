@@ -32,7 +32,11 @@ import { registerPermissionCommands } from '../../adminBot/commands/permissionCo
 import { AccountManager } from '../../platform/governance/accounts/accountManager';
 import { registerAccountCommands } from '../../adminBot/commands/accountCommands';
 import { GroupManager } from '../../platform/governance/groups/groupManager';
-import { decommissionManagedGroup, markDecommissionedGroupsLeftForArchiveLineage } from '../../platform/governance/groups/groupLifecycle';
+import {
+  decommissionManagedGroup,
+  markDecommissionedGroupsLeftForArchiveLineage,
+  type DecommissionManagedGroupResult
+} from '../../platform/governance/groups/groupLifecycle';
 import { registerGroupCommands } from '../../adminBot/commands/groupCommands';
 import { ScopeManager } from '../../platform/governance/scopes/scopeManager';
 import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
@@ -56,6 +60,7 @@ import { createRedisPluginEphemeralStoreFactory } from '../../platform/pluginRun
 import { migrateRuntimePluginDatabases } from '../../platform/pluginRuntime/runtime/pluginStartupMigrations';
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
+import type { PluginGroupDecommissionSource } from '../../platform/pluginRuntime/types';
 import { FlowEngine, type FlowPromptLock } from '../../adminBot/flows/flowEngine';
 import { ContactCacheService } from '../../platform/governance/authz/contactCache';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
@@ -177,12 +182,20 @@ async function main(): Promise<void> {
       enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
       configFor: async (pluginId, scopeId, actorWid) => (await pluginManager.resolveConfig(pluginId, scopeId, actorWid)).config
     }, input);
+  let pluginEventDispatcher: PluginEventDispatcher | undefined;
+  const finalizeGroupDecommission = async (
+    result: DecommissionManagedGroupResult,
+    source: PluginGroupDecommissionSource
+  ) => {
+    await markDecommissionedGroupsLeftForArchiveLineage({ groups: groupManager, transport, result });
+    await pluginEventDispatcher?.dispatchGroupDecommissioned({ result, source });
+  };
   const pluginActionExecutor = new PluginActionExecutor({
     transport,
     queue,
     audit: new PrismaAuditLogger(prisma),
     outbox,
-    afterGroupDecommission: (result) => markDecommissionedGroupsLeftForArchiveLineage({ groups: groupManager, transport, result })
+    afterGroupDecommission: finalizeGroupDecommission
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
   const assistantThreadStore = new AssistantThreadStore(assistantEphemeralStore);
@@ -291,7 +304,7 @@ async function main(): Promise<void> {
     };
   };
   const assistantTools: AssistantTool[] = [];
-  const pluginEventDispatcher = new PluginEventDispatcher({
+  pluginEventDispatcher = new PluginEventDispatcher({
     plugins: loadedPlugins,
     config,
     pluginManager,
@@ -416,6 +429,7 @@ async function main(): Promise<void> {
       },
       piwigoConfigForScope: async (scopeId) => (await pluginManager.resolveConfig(PIWIGO_GALLERY_PLUGIN_ID, scopeId)).config,
       piwigoGroupBelongsToScope: (scopeId, groupWid) => groupBelongsToResolvedScope(pluginScopeResolver, scopeId, groupWid),
+      finalizeGroupDecommission,
       markWhatsappUnpaired: () => {
         currentBotWid = undefined;
         currentBotWids = undefined;
@@ -1417,6 +1431,7 @@ function createRuntimeAdminActions(input: {
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
   piwigoConfigForScope: (scopeId: string) => Promise<Record<string, unknown>>;
   piwigoGroupBelongsToScope: (scopeId: string, groupWid: string) => Promise<boolean>;
+  finalizeGroupDecommission(result: DecommissionManagedGroupResult, source: PluginGroupDecommissionSource): Promise<void>;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
   const piwigoRuntimeActions = new PiwigoRuntimeActions({
@@ -1596,7 +1611,7 @@ function createRuntimeAdminActions(input: {
         case 'group.decommission': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
           const result = await decommissionManagedGroup({ transport: input.transport, chatId: parsed.chatId });
-          await markDecommissionedGroupsLeftForArchiveLineage({ groups: input.groups, transport: input.transport, result });
+          await input.finalizeGroupDecommission(result, { kind: 'runtime_action', actionId: 'group.decommission' });
           return result;
         }
         case 'community.decommission': {
@@ -1606,7 +1621,7 @@ function createRuntimeAdminActions(input: {
             chatId: parsed.chatId,
             decommissionChildren: parsed.decommissionChildren === true
           });
-          await markDecommissionedGroupsLeftForArchiveLineage({ groups: input.groups, transport: input.transport, result });
+          await input.finalizeGroupDecommission(result, { kind: 'runtime_action', actionId: 'community.decommission' });
           return result;
         }
         case 'native.community.name.set':
@@ -1642,7 +1657,8 @@ function createRuntimeAdminActions(input: {
         case 'native.group.decommission':
           return executeNativeControlMutation(actionId, body, {
             transport: input.transport,
-            groups: input.groups
+            groups: input.groups,
+            finalizeGroupDecommission: input.finalizeGroupDecommission
           });
         case 'transport.privateProbes.status':
           if (!input.transport.getPrivateProbeStatuses) {
@@ -1781,7 +1797,11 @@ async function replayTargetChatIds(
 async function executeNativeControlMutation(
   actionId: string,
   body: unknown,
-  deps: { transport: TransportAdapter; groups: GroupManager }
+  deps: {
+    transport: TransportAdapter;
+    groups: GroupManager;
+    finalizeGroupDecommission(result: DecommissionManagedGroupResult, source: PluginGroupDecommissionSource): Promise<void>;
+  }
 ): Promise<unknown> {
   const parsed = runtimeActionSchemas.nativeControlMutation.parse(body);
   const requestedDescriptor = parsed.controlId ? nativeControlById(parsed.controlId) : undefined;
@@ -1887,7 +1907,7 @@ async function executeNativeControlMutation(
     case 'native.community.deactivate':
     case 'native.group.decommission': {
       const result = await decommissionManagedGroup({ transport: deps.transport, chatId: parsed.chatId });
-      await markDecommissionedGroupsLeftForArchiveLineage({ groups: deps.groups, transport: deps.transport, result });
+      await deps.finalizeGroupDecommission(result, { kind: 'native_control', controlId: descriptor.id });
       return { controlId: descriptor.id, ...result };
     }
     case 'native.message.send': {

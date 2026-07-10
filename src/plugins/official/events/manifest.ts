@@ -36,7 +36,7 @@ export const eventsManifest: PluginManifest = {
     '/event status',
     '/event cancel'
   ],
-  eventSubscriptions: ['poll.vote', 'plugin.job'],
+  eventSubscriptions: ['poll.vote', 'plugin.job', 'group.decommissioned'],
   requiredPermissions: [
     EVENTS_PERMISSIONS.configure,
     EVENTS_PERMISSIONS.manage,

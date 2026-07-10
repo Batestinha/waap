@@ -149,7 +149,7 @@ Distribution: official catalog, not bundled.
 
 Purpose: guided event creation with scoped polls, event subgroup lifecycle, and calendar export.
 
-Events: `poll.vote`, `plugin.job`
+Events: `poll.vote`, `plugin.job`, `group.decommissioned`
 
 Dangerous actions: none directly; poll publishing goes through the configured `official.doas` dependency, and event subgroup creation uses the shared `official.community-subgroups` creation policy.
 

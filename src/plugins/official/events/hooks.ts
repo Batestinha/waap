@@ -1,5 +1,10 @@
 import type { PluginAction } from '../../../platform/pluginRuntime/runtime/pluginActionTypes';
-import type { PluginJobEvent, PluginPollVotePluginEvent, PluginRuntimeHooks } from '../../../platform/pluginRuntime/types';
+import type {
+  PluginGroupDecommissionedEvent,
+  PluginJobEvent,
+  PluginPollVotePluginEvent,
+  PluginRuntimeHooks
+} from '../../../platform/pluginRuntime/types';
 import type { PollVoteUpdate } from '../../../platform/transport/transportTypes';
 import type { PluginGroupDecommissionResult, PluginRuntimeContext } from '../../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { parseCommunitySubgroupsConfig } from '../community-subgroups/config';
@@ -12,6 +17,7 @@ import {
   appendEventLog,
   eventsDatabase,
   getEvent,
+  getActiveEventBySubgroup,
   getEventByPoll,
   listCalendarEvents,
   listVotes,
@@ -34,6 +40,9 @@ export function createEventsHooks(context: PluginRuntimeContext): PluginRuntimeH
     },
     async onPluginJob(event) {
       return handleEventJob(context, event);
+    },
+    async onGroupDecommissioned(event) {
+      await handleGroupDecommissioned(context, event);
     }
   };
 }
@@ -68,6 +77,48 @@ async function handleEventJob(context: PluginRuntimeContext, event: PluginJobEve
     return cleanupEvent(context, event);
   }
   return [];
+}
+
+async function handleGroupDecommissioned(
+  context: PluginRuntimeContext,
+  event: PluginGroupDecommissionedEvent
+): Promise<void> {
+  if (event.source?.kind === 'plugin_action' && event.source.pluginId === EVENTS_PLUGIN_ID) {
+    return;
+  }
+  if (!decommissionCompleted(event.result)) {
+    return;
+  }
+  const db = eventsDatabase(context.databases);
+  const record = getActiveEventBySubgroup(db, event.chatId);
+  if (!record || record.eventStatus !== 'scheduled' ||
+      (record.groupLifecycleStatus !== 'poll_closed' && record.groupLifecycleStatus !== 'cleanup_failed')) {
+    return;
+  }
+
+  const cleanedAt = event.receivedAt.toISOString();
+  markEventCleaned(db, record.id, cleanedAt);
+  await setCleanupFailureStatus(context, record.scopeId, null);
+  appendEventLog(db, {
+    eventId: record.id,
+    action: 'events.cleaned.external',
+    metadata: {
+      source: event.source,
+      decommissionResult: event.result
+    }
+  });
+  await appendJsonLog(context, {
+    action: 'event.cleaned_external',
+    scopeId: record.scopeId,
+    eventId: record.id,
+    profileId: record.profileId,
+    ...(record.pollWaMsgId ? { pollWaMsgId: record.pollWaMsgId } : {}),
+    ...(record.subgroupChatId ? { subgroupChatId: record.subgroupChatId } : {}),
+    metadata: {
+      source: event.source,
+      decommissionResult: event.result
+    }
+  });
 }
 
 async function closeEvent(context: PluginRuntimeContext, job: PluginJobEvent): Promise<PluginAction[]> {
@@ -470,6 +521,10 @@ function partialCleanupReason(result: PluginGroupDecommissionResult): string {
   return `failed to remove ${result.failedRemovals.length} subgroup participant${result.failedRemovals.length === 1 ? '' : 's'}: ${
     result.failedRemovals.map((failure) => `${failure.wid} (${failure.reason})`).join(', ')
   }`;
+}
+
+function decommissionCompleted(result: PluginGroupDecommissionedEvent['result']): boolean {
+  return result.left || result.chatDeleted || result.managementMarkedLeft === true;
 }
 
 async function appendJsonLog(

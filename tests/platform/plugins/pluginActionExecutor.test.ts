@@ -468,10 +468,18 @@ describe('PluginActionExecutor', () => {
       expect.objectContaining({ chatId: 'community@g.us', kind: 'leaveGroup' }),
       expect.objectContaining({ chatId: 'community@g.us', kind: 'deleteChat' })
     ]));
-    expect(afterGroupDecommission).toHaveBeenCalledWith(expect.objectContaining({
-      chatId: 'community@g.us',
-      childResults: [expect.objectContaining({ chatId: 'child@g.us', chatDeleted: true })]
-    }));
+    expect(afterGroupDecommission).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: 'community@g.us',
+        childResults: [expect.objectContaining({ chatId: 'child@g.us', chatDeleted: true })]
+      }),
+      {
+        kind: 'plugin_action',
+        pluginId: 'test.plugin',
+        actionType: 'community.decommissionWithChildren',
+        reason: 'cleanup'
+      }
+    );
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
@@ -533,11 +541,19 @@ describe('PluginActionExecutor', () => {
       'leaveGroup',
       'deleteChat'
     ]);
-    expect(afterGroupDecommission).toHaveBeenCalledWith(expect.objectContaining({
-      chatId: 'group@g.us',
-      participantRemovalSkippedReason: 'Bot cannot remove group members.',
-      chatDeleted: true
-    }));
+    expect(afterGroupDecommission).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: 'group@g.us',
+        participantRemovalSkippedReason: 'Bot cannot remove group members.',
+        chatDeleted: true
+      }),
+      {
+        kind: 'plugin_action',
+        pluginId: 'test.plugin',
+        actionType: 'group.decommission',
+        reason: 'cleanup'
+      }
+    );
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 

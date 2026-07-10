@@ -16,7 +16,8 @@
   ],
   "eventSubscriptions": [
     "poll.vote",
-    "plugin.job"
+    "plugin.job",
+    "group.decommissioned"
   ],
   "requiredPermissions": [
     "events.configure",

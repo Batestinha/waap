@@ -53,6 +53,43 @@ export class PluginScopeResolver {
     ], (scope) => scope.scopeId);
   }
 
+  async resolveGroupLifecycleScopes(groupWid: string): Promise<ResolvedPluginScope[]> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: {
+        runtimeBindingId_chatId: {
+          runtimeBindingId: this.runtimeBindingId,
+          chatId: groupWid
+        }
+      },
+      include: {
+        communityMetadata: true,
+        scopes: {
+          orderBy: { id: 'asc' }
+        }
+      }
+    });
+    if (!group) {
+      return [];
+    }
+    const inheritedScopeId = await this.resolveCommunityInheritanceScopeForGroup(group);
+    return uniqueBy([
+      ...(inheritedScopeId
+        ? [{
+            scopeId: inheritedScopeId,
+            groupId: group.id,
+            groupWid: group.chatId,
+            managementMode: group.managementMode
+          }]
+        : []),
+      ...group.scopes.map((scopeGroup) => ({
+        scopeId: scopeGroup.scopeId,
+        groupId: group.id,
+        groupWid: group.chatId,
+        managementMode: group.managementMode
+      }))
+    ], (scope) => scope.scopeId);
+  }
+
   async resolveEffectiveScopeIds(scopeId: string): Promise<string[]> {
     const physicalLineage = await this.physicalScopeLineage(scopeId);
     const communityScopeId = await this.resolveCommunityInheritanceScopeForScope(scopeId);

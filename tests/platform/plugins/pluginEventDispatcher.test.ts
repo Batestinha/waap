@@ -91,6 +91,47 @@ describe('PluginEventDispatcher', () => {
     expect(otherJob).not.toHaveBeenCalled();
   });
 
+  it('dispatches group decommission lifecycle events to subscribed plugins', async () => {
+    const onGroupDecommissioned = vi.fn();
+    const skipped = vi.fn();
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('events.plugin', ['group.decommissioned'], { onGroupDecommissioned }),
+        plugin('other.plugin', ['message'], { onGroupDecommissioned: skipped })
+      ],
+      manager: managerMock({ enabled: { 'events.plugin': true, 'other.plugin': true } }),
+      actionExecutor
+    });
+
+    await dispatcher.dispatchGroupDecommissioned({
+      receivedAt: new Date('2026-07-12T00:00:00.000Z'),
+      source: { kind: 'native_control', controlId: 'group.decommission' },
+      result: {
+        chatId: 'group@g.us',
+        steps: [],
+        removedParticipantWids: [],
+        failedParticipantRemovals: [],
+        communityUnlinked: false,
+        left: true,
+        chatDeleted: true,
+        managementMarkedLeft: true
+      }
+    });
+
+    expect(onGroupDecommissioned).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'events.plugin',
+      scopeId: 'scope-1',
+      chatId: 'group@g.us',
+      source: { kind: 'native_control', controlId: 'group.decommission' }
+    }));
+    expect(skipped).not.toHaveBeenCalled();
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'events.plugin',
+      actions: []
+    }));
+  });
+
   it('exposes scoped chat archive export to subscribed hooks', async () => {
     const exportChatArchive = vi.fn(async () => ({
       filename: 'group-archive.html',
@@ -213,6 +254,14 @@ function actionExecutorMock() {
 function scopeResolverMock() {
   return {
     resolveGroupScopes: vi.fn().mockResolvedValue([
+      {
+        scopeId: 'scope-1',
+        groupId: 'group-1',
+        groupWid: 'group@g.us',
+        managementMode: 'MANAGE'
+      }
+    ]),
+    resolveGroupLifecycleScopes: vi.fn().mockResolvedValue([
       {
         scopeId: 'scope-1',
         groupId: 'group-1',

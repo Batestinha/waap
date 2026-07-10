@@ -717,6 +717,116 @@ describe('official.events', () => {
     }
   });
 
+  it('marks closed event subgroups cleaned when they are externally decommissioned', async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
+    try {
+      await migratePluginDatabases({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases,
+        packageDir: path.join(process.cwd(), 'src/plugins/official/events')
+      });
+      const registry = createPluginDatabaseRegistry({
+        rootDir,
+        botProfileId: 'profile-1',
+        pluginId: EVENTS_PLUGIN_ID,
+        declarations: eventsDatabases
+      });
+      try {
+        const db = eventsDatabase(registry);
+        const eventId = 'evt-external-clean';
+        insertEvent(db, eventFixture({
+          id: eventId,
+          groupLifecycleStatus: 'poll_closed',
+          subgroupChatId: 'event-group@g.us',
+          subgroupTitle: 'Bouldering in Sintra',
+          closedAt: '2026-07-11T00:30:00.000Z',
+          updatedAt: '2026-07-11T00:30:00.000Z'
+        }));
+        const setConfig = vi.fn().mockResolvedValue(undefined);
+        const context: PluginRuntimeContext = {
+          pluginId: EVENTS_PLUGIN_ID,
+          manifest: eventsManifest,
+          config: {
+            BOT_PROFILE_ID: 'profile-1',
+            PLUGIN_DATABASE_DIR: rootDir
+          } as never,
+          logger,
+          audit: { record: vi.fn().mockResolvedValue(undefined) },
+          dataStore: new MemoryPluginDataStore(),
+          ephemeralStore: new MemoryPluginEphemeralStore(EVENTS_PLUGIN_ID),
+          databases: registry,
+          queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+          i18n: new I18nService(),
+          configFor: vi.fn().mockResolvedValue(parseEventsConfig({ enabled: true, timezone: 'Europe/Lisbon' })),
+          enabledFor: vi.fn().mockResolvedValue(true),
+          setConfig
+        };
+        const hooks = createEventsHooks(context);
+
+        await hooks.onGroupDecommissioned?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'event-group@g.us',
+          managementMode: 'MANAGE',
+          receivedAt: new Date('2026-07-12T00:00:00.000Z'),
+          chatId: 'event-group@g.us',
+          source: { kind: 'native_control', controlId: 'group.decommission' },
+          result: {
+            chatId: 'event-group@g.us',
+            steps: [],
+            removedParticipantWids: [],
+            failedParticipantRemovals: [],
+            communityUnlinked: false,
+            left: true,
+            chatDeleted: true,
+            managementMarkedLeft: true
+          }
+        });
+
+        expect(getEvent(db, eventId)).toMatchObject({
+          eventStatus: 'scheduled',
+          groupLifecycleStatus: 'cleaned',
+          cleanedAt: '2026-07-12T00:00:00.000Z',
+          subgroupChatId: 'event-group@g.us'
+        });
+        expect(setConfig).toHaveBeenCalledWith('scope-1', {
+          cleanup: {
+            retryDelaysMinutes: [15, 60, 360, 1440],
+            lastFailureMessage: '',
+            lastFailureAt: ''
+          }
+        });
+
+        const cleanupActions = await hooks.onPluginJob?.({
+          pluginId: EVENTS_PLUGIN_ID,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'source@g.us',
+          receivedAt: new Date(),
+          jobName: EVENTS_JOBS.cleanup,
+          payload: { eventId },
+          runAt: new Date('2026-07-13T08:30:00.000Z')
+        });
+        expect(cleanupActions).toContainEqual(expect.objectContaining({
+          type: 'audit.record',
+          action: 'events.job.skipped'
+        }));
+        const jsonLog = readFileSync(eventJsonLogPath({
+          BOT_PROFILE_ID: 'profile-1',
+          PLUGIN_DATABASE_DIR: rootDir
+        } as never, 'scope-1'), 'utf8');
+        expect(jsonLog).toContain('"action":"event.cleaned_external"');
+      } finally {
+        registry.closeAll();
+      }
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it('adopts a poll-only event and snapshots existing votes', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-db-'));
     try {
