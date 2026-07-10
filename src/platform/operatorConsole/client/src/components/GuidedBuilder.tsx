@@ -7,6 +7,8 @@ export interface BuilderTemplateVariable {
   label: string;
 }
 
+const TOKEN_CARET_BOUNDARY = '\u200b';
+
 export function GuidedBuilder(props: { children: ReactNode; className?: string | undefined }): ReactElement {
   return <div className={['guided-builder', props.className].filter(Boolean).join(' ')}>{props.children}</div>;
 }
@@ -86,7 +88,11 @@ export function BuilderTokenTemplateInput(props: {
     const range = document.createRange();
     range.setStartBefore(chip);
     range.collapse(true);
+    const boundary = chip.nextSibling;
     chip.remove();
+    if (isTokenCaretBoundaryText(boundary)) {
+      boundary.remove();
+    }
     const selection = window.getSelection();
     selection?.removeAllRanges();
     selection?.addRange(range);
@@ -187,7 +193,7 @@ function renderTemplateEditorHtml(value: string, variables: BuilderTemplateVaria
     const token = match[1] ?? '';
     parts.push(escapeHtml(value.slice(index, start)));
     if (known.has(token)) {
-      parts.push(`<span class="guided-template-chip" contenteditable="false" data-token="${escapeHtml(token)}" title="Remove token">{${escapeHtml(token)}}</span>`);
+      parts.push(`<span class="guided-template-chip" contenteditable="false" data-token="${escapeHtml(token)}" title="Remove token">{${escapeHtml(token)}}</span>${TOKEN_CARET_BOUNDARY}`);
     } else {
       parts.push(escapeHtml(match[0]));
     }
@@ -200,7 +206,7 @@ function renderTemplateEditorHtml(value: string, variables: BuilderTemplateVaria
 function templateStringFromEditor(editor: HTMLElement): string {
   const visit = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) {
-      return node.textContent ?? '';
+      return stripTokenCaretBoundaries(node.textContent ?? '');
     }
     if (!(node instanceof HTMLElement)) {
       return '';
@@ -245,11 +251,12 @@ function insertTokenChip(editor: HTMLElement, token: string, savedRange: Range |
   chip.dataset.token = token;
   chip.title = 'Remove token';
   chip.textContent = `{${token}}`;
-  const spacer = document.createTextNode('');
+  const boundary = document.createTextNode(TOKEN_CARET_BOUNDARY);
+  const fragment = document.createDocumentFragment();
+  fragment.append(chip, boundary);
   range.deleteContents();
-  range.insertNode(spacer);
-  range.insertNode(chip);
-  range.setStartAfter(spacer);
+  range.insertNode(fragment);
+  range.setStart(boundary, boundary.data.length);
   range.collapse(true);
   selection?.removeAllRanges();
   selection?.addRange(range);
@@ -272,24 +279,32 @@ function adjacentTokenChip(editor: HTMLElement | null, key: 'Backspace' | 'Delet
 
 function previousCaretNode(container: Node, offset: number): Node | undefined {
   if (container.nodeType === Node.TEXT_NODE) {
+    const textBeforeCaret = (container.textContent ?? '').slice(0, offset);
+    if (textBeforeCaret && isOnlyTokenCaretBoundaries(textBeforeCaret)) {
+      return previousSiblingOrParentSibling(container);
+    }
     if (offset > 0) {
       return undefined;
     }
     return previousSiblingOrParentSibling(container);
   }
   const child = container.childNodes.item(offset - 1);
-  return child ?? previousSiblingOrParentSibling(container);
+  return previousNodeSkippingCaretBoundary(child ?? previousSiblingOrParentSibling(container));
 }
 
 function nextCaretNode(container: Node, offset: number): Node | undefined {
   if (container.nodeType === Node.TEXT_NODE) {
+    const textAfterCaret = (container.textContent ?? '').slice(offset);
+    if (textAfterCaret && isOnlyTokenCaretBoundaries(textAfterCaret)) {
+      return nextSiblingOrParentSibling(container);
+    }
     if (offset < (container.textContent ?? '').length) {
       return undefined;
     }
     return nextSiblingOrParentSibling(container);
   }
   const child = container.childNodes.item(offset);
-  return child ?? nextSiblingOrParentSibling(container);
+  return nextNodeSkippingCaretBoundary(child ?? nextSiblingOrParentSibling(container));
 }
 
 function previousSiblingOrParentSibling(node: Node): Node | undefined {
@@ -311,6 +326,26 @@ function tokenChipElement(editor: HTMLElement, node: Node | undefined): HTMLElem
     return undefined;
   }
   return editor.contains(node) && node.classList.contains('guided-template-chip') ? node : undefined;
+}
+
+function previousNodeSkippingCaretBoundary(node: Node | undefined): Node | undefined {
+  return isTokenCaretBoundaryText(node) ? previousSiblingOrParentSibling(node) : node;
+}
+
+function nextNodeSkippingCaretBoundary(node: Node | undefined): Node | undefined {
+  return isTokenCaretBoundaryText(node) ? nextSiblingOrParentSibling(node) : node;
+}
+
+function isTokenCaretBoundaryText(node: Node | null | undefined): node is Text {
+  return node?.nodeType === Node.TEXT_NODE && isOnlyTokenCaretBoundaries(node.textContent ?? '');
+}
+
+function isOnlyTokenCaretBoundaries(value: string): boolean {
+  return Boolean(value) && stripTokenCaretBoundaries(value) === '';
+}
+
+function stripTokenCaretBoundaries(value: string): string {
+  return value.replaceAll(TOKEN_CARET_BOUNDARY, '');
 }
 
 function escapeHtml(value: string): string {
