@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { logger } from '../src/platform/logging/logger';
+import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../src/platform/transport/textChunking';
 import { WhatsappWebJsAdapter } from '../src/platform/transport/whatsappAdapter';
 
 const fake = vi.hoisted(() => ({
@@ -1154,6 +1155,37 @@ describe('WhatsappWebJsAdapter', () => {
       content: '@123 choose an option',
       options: { mentions: ['123@c.us'] }
     });
+  });
+
+  it('splits long text sends before handing them to WhatsApp', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const firstParagraph = 'A'.repeat(TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT - 10);
+
+    await adapter.start({});
+    await adapter.sendText('group@g.us', `${firstParagraph}\n\nSecond chunk`, {
+      quotedMessageId: 'source-message',
+      mentionedWids: ['123@c.us']
+    });
+
+    expect(fake.client.sentMessages).toHaveLength(2);
+    expect(Array.from(String(fake.client.sentMessages[0]?.content)).length).toBeLessThanOrEqual(TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT);
+    expect(fake.client.sentMessages[0]).toMatchObject({
+      chatId: 'group@g.us',
+      content: firstParagraph,
+      options: {
+        quotedMessageId: 'source-message',
+        mentions: ['123@c.us']
+      }
+    });
+    expect(fake.client.sentMessages[1]).toMatchObject({
+      chatId: 'group@g.us',
+      content: 'Second chunk',
+      options: {
+        mentions: ['123@c.us']
+      }
+    });
+    expect(fake.client.sentMessages[1]?.options).not.toHaveProperty('quotedMessageId');
   });
 
   it('evicts old raw messages from the media lookup cache', async () => {

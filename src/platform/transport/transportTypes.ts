@@ -1,3 +1,5 @@
+import { splitTransportText } from './textChunking';
+
 export type ChatContext = 'private' | 'group';
 
 export interface OutboundSendResult {
@@ -447,8 +449,20 @@ export class MockTransportAdapter implements TransportAdapter {
   }
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
-    this.sent.push({ chatId, kind: 'text', payload: { text, options } });
-    return { messageId: `mock-text-${this.sent.length}` };
+    let messageId: string | undefined;
+    for (const [index, chunk] of splitTransportText(text).entries()) {
+      const chunkOptions = mockSendTextOptions(options, index);
+      this.sent.push({
+        chatId,
+        kind: 'text',
+        payload: {
+          text: chunk,
+          ...(chunkOptions ? { options: chunkOptions } : {})
+        }
+      });
+      messageId = `mock-text-${this.sent.length}`;
+    }
+    return messageId ? { messageId } : {};
   }
 
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
@@ -809,6 +823,14 @@ export class MockTransportAdapter implements TransportAdapter {
 
 function fitsCharacterLimit(value: string, maxCharacters: number | undefined): boolean {
   return maxCharacters === undefined || Array.from(value).length <= maxCharacters;
+}
+
+function mockSendTextOptions(options: SendTextOptions | undefined, chunkIndex: number): SendTextOptions | undefined {
+  const chunkOptions: SendTextOptions = {
+    ...(chunkIndex === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+    ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {})
+  };
+  return Object.keys(chunkOptions).length > 0 ? chunkOptions : undefined;
 }
 
 function compareMessagesByTimestamp(left: NormalizedMessage, right: NormalizedMessage): number {

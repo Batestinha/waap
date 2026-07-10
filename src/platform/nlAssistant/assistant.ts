@@ -8,6 +8,7 @@ import type {
   AssistantToolResult
 } from './tools';
 import { isAssistantCancellation, throwIfAborted } from './cancellation';
+import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
 
 const MAX_ASSISTANT_STEPS = 6;
 
@@ -20,7 +21,7 @@ export const assistantToolCallSchema = z.object({
 export const assistantModelTurnSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('final'),
-    text: z.string().min(1).max(4000)
+    text: z.string().min(1).max(ASSISTANT_FINAL_TEXT_MAX_CHARACTERS)
   }).strict(),
   z.object({
     kind: z.literal('clarify'),

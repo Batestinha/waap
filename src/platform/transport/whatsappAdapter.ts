@@ -6,6 +6,7 @@ import { createWhatsappClient, normalizePairingPhoneNumber } from './clientFacto
 import { normalizeWhatsAppMessage } from './normalizer';
 import { normalizePollVote } from './pollVoteNormalizer';
 import { qrCodeMatrix } from './qrCodeMatrix';
+import { splitTransportText } from './textChunking';
 import {
   executePrivateProbe,
   getPrivateProbeHealthReport,
@@ -360,11 +361,17 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
-    const sent = await this.requireClient().sendMessage(chatId, text, {
-      quotedMessageId: options?.quotedMessageId,
-      ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
-    });
-    return { messageId: sent?.id?._serialized };
+    const client = this.requireClient();
+    let messageId: string | undefined;
+    const chunks = splitTransportText(text);
+    for (const [index, chunk] of chunks.entries()) {
+      const sent = await client.sendMessage(chatId, chunk, {
+        ...(index === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+        ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
+      });
+      messageId = sent?.id?._serialized;
+    }
+    return messageId ? { messageId } : {};
   }
 
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {

@@ -6,6 +6,7 @@ import type { AssistantToolDescriptor } from './tools';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
 import { ASSISTANT_MODEL_CREDENTIAL_SETTING_KEYS, BotSettingsService } from '../settings';
 import { throwIfAborted } from './cancellation';
+import { ASSISTANT_FINAL_TEXT_MAX_CHARACTERS } from './limits';
 
 export interface AssistantModelInput {
   question: string;
@@ -819,6 +820,7 @@ function assistantDeveloperPrompt(): string {
     'Never claim that a change was applied unless a tool result says it was applied.',
     "Answer in the language of the user's latest question when that language is clear.",
     "If the user's language is ambiguous, mixed, or too short to identify reliably, prefer context.responseLocale.locale when present.",
+    'Long final text may be split into multiple WhatsApp messages by the runtime; prioritize a complete answer and never stop mid-sentence.',
     'Do not translate command names, URLs, or tool/API output values. Technical identifiers may appear only in platform-admin answers.',
     'Request tool calls only from the supplied tool descriptors, with JSON inputs matching the descriptor schemas.',
     'For tool_calls, encode each tool input as calls[].inputJson: a JSON string containing the exact tool input object.',
@@ -836,7 +838,7 @@ const assistantTurnJsonSchema = {
   required: ['kind', 'text', 'question', 'reason', 'calls'],
   properties: {
     kind: { type: 'string', enum: ['final', 'clarify', 'refusal', 'tool_calls'] },
-    text: nullableString(4000),
+    text: nullableString(ASSISTANT_FINAL_TEXT_MAX_CHARACTERS),
     question: nullableString(1000),
     reason: nullableString(2000),
     calls: {

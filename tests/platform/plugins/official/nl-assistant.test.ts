@@ -13,6 +13,7 @@ import { registerAssistantCommands } from '../../../../src/plugins/official/nl-a
 import { createAssistantHooks } from '../../../../src/plugins/official/nl-assistant/hooks';
 import {
   AnthropicAssistantModel,
+  ASSISTANT_FINAL_TEXT_MAX_CHARACTERS,
   ASSISTANT_MODEL_PROVIDERS,
   DEFAULT_OPENAI_ASSISTANT_MODEL,
   GoogleGeminiAssistantModel,
@@ -1165,7 +1166,7 @@ describe('official.nl-assistant', () => {
     const input = body.input as Array<Record<string, unknown>>;
     expect(input[0]).toMatchObject({
       role: 'developer',
-      content: expect.stringContaining('prefer context.responseLocale.locale')
+      content: expect.stringContaining('never stop mid-sentence')
     });
     const userPayload = JSON.parse(String(input[1]?.content)) as Record<string, unknown>;
     expect(userPayload.context).toMatchObject({
@@ -1181,6 +1182,10 @@ describe('official.nl-assistant', () => {
     const schema = (((body.text as Record<string, unknown>).format as Record<string, unknown>).schema as Record<string, unknown>);
     const properties = schema.properties as Record<string, unknown>;
     expect(properties.kind).toMatchObject({ type: 'string' });
+    const text = properties.text as Record<string, unknown>;
+    expect((text.anyOf as Record<string, unknown>[])[0]).toMatchObject({
+      maxLength: ASSISTANT_FINAL_TEXT_MAX_CHARACTERS
+    });
     const calls = properties.calls as Record<string, unknown>;
     const callsArray = (calls.anyOf as Record<string, unknown>[])[0] as Record<string, unknown>;
     const callItem = callsArray.items as Record<string, unknown>;

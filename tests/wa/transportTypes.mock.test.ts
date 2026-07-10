@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MockTransportAdapter, type NormalizedMessage, type NormalizedParticipantChangeEvent } from '../../src/platform/transport/transportTypes';
+import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../../src/platform/transport/textChunking';
 
 describe('MockTransportAdapter plugin runtime support', () => {
   it('records new group and message operations', async () => {
@@ -82,6 +83,31 @@ describe('MockTransportAdapter plugin runtime support', () => {
     await transport.injectParticipantChange(event);
 
     expect(onParticipantChange).toHaveBeenCalledWith(event);
+  });
+
+  it('splits long text sends like the WhatsApp transport', async () => {
+    const transport = new MockTransportAdapter();
+    const firstParagraph = 'A'.repeat(TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT - 10);
+
+    await expect(transport.sendText('group@g.us', `${firstParagraph}\n\nSecond chunk`, {
+      quotedMessageId: 'source-message'
+    })).resolves.toEqual({ messageId: 'mock-text-2' });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        chatId: 'group@g.us',
+        kind: 'text',
+        payload: {
+          text: firstParagraph,
+          options: { quotedMessageId: 'source-message' }
+        }
+      },
+      {
+        chatId: 'group@g.us',
+        kind: 'text',
+        payload: { text: 'Second chunk' }
+      }
+    ]);
   });
 
   it('seeds and fetches recent chat messages', async () => {
