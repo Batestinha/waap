@@ -66,6 +66,60 @@ describe('WhatsappWebJsAdapter', () => {
     }));
   });
 
+  it('keeps group notification authors out of affected participants for admin adds', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onParticipantChange = vi.fn();
+
+    await adapter.start({ onParticipantChange });
+    await fake.client.emit('group_join', {
+      id: {
+        remote: 'group@g.us',
+        participant: 'new-member@lid',
+        _serialized: 'false_group@g.us_add-new-member_admin@lid'
+      },
+      chatId: 'group@g.us',
+      type: 'add',
+      author: 'admin@lid',
+      recipientIds: ['new-member@lid'],
+      timestamp: 1781059700
+    });
+
+    expect(onParticipantChange).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      action: 'add',
+      actorWid: 'admin@lid',
+      affectedWids: ['new-member@lid']
+    }));
+  });
+
+  it('uses membership request author as the affected requester when recipients are empty', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onParticipantChange = vi.fn();
+
+    await adapter.start({ onParticipantChange });
+    await fake.client.emit('group_membership_request', {
+      id: {
+        remote: 'group@g.us',
+        participant: 'requester@c.us',
+        _serialized: 'false_group@g.us_membership-request_requester@c.us'
+      },
+      chatId: 'group@g.us',
+      type: 'created_membership_requests',
+      author: 'requester@c.us',
+      recipientIds: [],
+      timestamp: 1781059700
+    });
+
+    expect(onParticipantChange).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'group@g.us',
+      action: 'membership_request',
+      actorWid: 'requester@c.us',
+      affectedWids: ['requester@c.us']
+    }));
+  });
+
   it('does not request a pairing code automatically after WhatsApp startup', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.pupPage = undefined;

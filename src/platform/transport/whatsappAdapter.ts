@@ -1382,11 +1382,8 @@ function normalizeParticipantChangeEvent(
     nestedValue(record, ['notification', 'chatId'])
   ]);
   const action = participantActionFromEvent(eventName, firstString([record.type, record.action]));
-  const affectedWids = unique([
-    ...stringArray(record.recipientIds),
-    ...stringArray(record.participants),
-    firstString([record.recipientId, record.participant, record.author, nestedValue(record, ['id', 'participant'])])
-  ]);
+  const actorWid = firstString([record.actor, record.author, record.by]);
+  const affectedWids = affectedParticipantWids(record, action);
 
   if (!chatId || affectedWids.length === 0) {
     return undefined;
@@ -1399,9 +1396,27 @@ function normalizeParticipantChangeEvent(
     affectedWids,
     action,
     timestamp: new Date(timestampSeconds * 1000),
-    ...(firstString([record.actor, record.author, record.by]) ? { actorWid: firstString([record.actor, record.author, record.by]) } : {}),
+    ...(actorWid ? { actorWid } : {}),
     raw: payload
   };
+}
+
+function affectedParticipantWids(
+  record: Record<string, unknown>,
+  action: NormalizedParticipantChangeEvent['action']
+): string[] {
+  const explicitTargets = unique([
+    ...stringArray(record.recipientIds),
+    ...stringArray(record.recipients),
+    ...stringArray(record.participants),
+    firstString([record.recipientId, record.participant, nestedValue(record, ['id', 'participant'])])
+  ]);
+  if (explicitTargets.length > 0) {
+    return explicitTargets;
+  }
+  return action === 'membership_request'
+    ? unique([firstString([record.author])])
+    : [];
 }
 
 function participantActionFromEvent(
