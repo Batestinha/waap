@@ -107,6 +107,7 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';
 const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
+const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
 
 const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1).optional())
   .transform((value) => value || undefined);
@@ -2698,10 +2699,12 @@ export class OperatorConsoleOperationsService {
       chatIds: groups.map((group) => group.chatId)
     })).map((summary) => [summary.chatId, summary]));
     const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
+    const historySince = sendGroupHistorySince(config.historyDays);
 
     const groupRows = await Promise.all(groups.map(async (group) => {
       const archiveSummary = archiveSummaries.get(group.chatId);
       const archivedMessageCount = archiveSummary?.archivedMessageCount ?? 0;
+      let deliveryMessageCount = archivedMessageCount;
       let estimatedPdfExportBytes = 0;
       let exportError: string | undefined;
 
@@ -2711,9 +2714,12 @@ export class OperatorConsoleOperationsService {
             actorWid: OPERATOR_CONSOLE_ACTOR_WID,
             chatId: group.chatId,
             format: 'pdf',
+            titleOverride: sendGroupHistoryDisplayName(config.historyDisplayNameTemplate, group.displayName || group.chatId),
+            ...(historySince ? { since: historySince } : {}),
             skipAuthorization: true
           });
           estimatedPdfExportBytes = exportSummary.sizeBytes;
+          deliveryMessageCount = exportSummary.messageCount;
         } catch (error) {
           exportError = error instanceof Error ? error.message : String(error);
         }
@@ -2733,10 +2739,11 @@ export class OperatorConsoleOperationsService {
           group.communityMetadata.linkedParentChatId !== group.chatId
         ),
         archivedMessageCount,
+        deliveryMessageCount,
         firstMessageAt: archiveSummary?.firstMessageAt ?? null,
         lastMessageAt: archiveSummary?.lastMessageAt ?? null,
         estimatedPdfExportBytes,
-        empty: archivedMessageCount === 0,
+        empty: deliveryMessageCount === 0,
         ...(exportError ? { exportError } : {})
       };
     }));
@@ -2746,6 +2753,8 @@ export class OperatorConsoleOperationsService {
       scopeId: parsed.scopeId,
       enabled: await manager.isEnabled(SEND_GROUP_HISTORY_PLUGIN_ID, parsed.scopeId),
       ensureArchivePolicy: config.ensureArchivePolicy,
+      historyDays: config.historyDays,
+      historySince: historySince?.toISOString() ?? null,
       archivePolicy: policyStatus,
       groups: groupRows,
       warnings: archiveHistoryPreparationWarnings(policyStatus.active === true, groupRows),
@@ -3063,6 +3072,14 @@ function archivePolicyStatus(policy: ChatArchivePolicy, scopeLineageIds: string[
     configuredScopeIds,
     matchedScopeIds
   };
+}
+
+function sendGroupHistorySince(historyDays: number | null): Date | undefined {
+  return historyDays ? new Date(Date.now() - historyDays * SEND_GROUP_HISTORY_DAY_MS) : undefined;
+}
+
+function sendGroupHistoryDisplayName(template: string, groupDisplayName: string): string {
+  return template.replace(/\{groupDisplayName\}/g, groupDisplayName).trim() || groupDisplayName;
 }
 
 function archiveHistoryPreparationWarnings(

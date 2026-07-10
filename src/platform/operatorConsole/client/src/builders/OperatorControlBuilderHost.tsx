@@ -17,8 +17,12 @@ import {
 } from './operatorControlBuilderRegistry';
 
 const EVENTS_TEMPLATE_TOKEN_MIME = 'application/x-official-events-template-token';
+const SEND_GROUP_HISTORY_TEMPLATE_TOKEN_MIME = 'application/x-send-group-history-template-token';
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
+const SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES = [
+  { token: 'groupDisplayName', label: 'Group display name' }
+];
 const EVENTS_PROFILE_TEMPLATE_TOKENS = [
   { token: 'profileId', label: 'Profile ID' },
   { token: 'profileLabel', label: 'Profile label' },
@@ -130,6 +134,7 @@ registerOperatorControlBuilder('official.send-group-history.prepare-history.v1',
     refreshKey={props.refreshKey}
     onAuthLost={props.onAuthLost}
     onChanged={props.onChanged}
+    onConfigSaved={props.onConfigSaved}
   />
 ));
 
@@ -720,12 +725,20 @@ function SendGroupHistoryPreparePanel(props: {
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
+  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
 }): ReactElement {
   const { message, modal } = App.useApp();
   const [selectedChatIds, setSelectedChatIds] = useState<string[]>([]);
+  const [enabled, setEnabled] = useState(() => props.config.enabled === true);
+  const [historyDisplayNameTemplate, setHistoryDisplayNameTemplate] = useState(() =>
+    stringValue(props.config.historyDisplayNameTemplate, '{groupDisplayName}')
+  );
+  const [exemptGroupChatIds, setExemptGroupChatIds] = useState<string[]>(() => configStringArray(props.config.exemptGroupChatIds));
+  const [historyDays, setHistoryDays] = useState<number | null>(() => configPositiveNumberOrNull(props.config.historyDays));
   const [limit, setLimit] = useState(500);
   const [since, setSince] = useState('');
   const [until, setUntil] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
   const [ensuring, setEnsuring] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const statePath = props.scopeId && props.runtimeBindingId
@@ -733,11 +746,20 @@ function SendGroupHistoryPreparePanel(props: {
     : null;
   const state = useOptionalPageData<JsonRecord>(statePath, props.refreshKey, props.onAuthLost);
   const groups = useMemo(() => asArray(state.data?.groups).map(asRecord), [state.data]);
+  const exemptGroupOptions = useMemo(() => sendGroupHistoryGroupOptions(groups, exemptGroupChatIds), [groups, exemptGroupChatIds]);
+  const historyDisplayPreview = renderSendGroupHistoryDisplayPreview(historyDisplayNameTemplate, groups);
 
   useEffect(() => {
     const available = new Set(groups.map((group) => stringValue(group.chatId)).filter(Boolean));
     setSelectedChatIds((current) => current.filter((chatId) => available.has(chatId)));
   }, [groups]);
+
+  useEffect(() => {
+    setEnabled(props.config.enabled === true);
+    setHistoryDisplayNameTemplate(stringValue(props.config.historyDisplayNameTemplate, '{groupDisplayName}'));
+    setExemptGroupChatIds(configStringArray(props.config.exemptGroupChatIds));
+    setHistoryDays(configPositiveNumberOrNull(props.config.historyDays));
+  }, [props.config.enabled, props.config.historyDisplayNameTemplate, props.config.exemptGroupChatIds, props.config.historyDays]);
 
   const allChatIds = groups.map((group) => stringValue(group.chatId)).filter(Boolean);
   const allSelected = allChatIds.length > 0 && allChatIds.every((chatId) => selectedChatIds.includes(chatId));
@@ -745,6 +767,49 @@ function SendGroupHistoryPreparePanel(props: {
   const policy = asRecord(state.data?.archivePolicy);
   const policyActive = policy.active === true;
   const ensureArchivePolicy = props.config.ensureArchivePolicy !== false;
+
+  const saveSettings = async (patch: JsonRecord, successMessage: string) => {
+    setSavingSettings(true);
+    try {
+      await props.onConfigSaved({ ...props.config, ...patch }, successMessage);
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const saveEnabled = (nextEnabled: boolean) => {
+    setEnabled(nextEnabled);
+    void saveSettings({ enabled: nextEnabled }, nextEnabled ? 'History delivery enabled.' : 'History delivery disabled.');
+  };
+
+  const saveHistoryDisplayNameTemplate = (nextTemplate: string) => {
+    const trimmed = nextTemplate.trim();
+    const invalidToken = firstUnknownSendGroupHistoryTemplateToken(trimmed);
+    if (!trimmed) {
+      message.error('History display name is required.');
+      setHistoryDisplayNameTemplate(stringValue(props.config.historyDisplayNameTemplate, '{groupDisplayName}'));
+      return;
+    }
+    if (invalidToken) {
+      message.error(`History display name references unknown token {${invalidToken}}.`);
+      setHistoryDisplayNameTemplate(stringValue(props.config.historyDisplayNameTemplate, '{groupDisplayName}'));
+      return;
+    }
+    setHistoryDisplayNameTemplate(trimmed);
+    void saveSettings({ historyDisplayNameTemplate: trimmed }, 'History display name saved.');
+  };
+
+  const saveExemptGroups = (nextChatIds: string[]) => {
+    const uniqueChatIds = uniqueStrings(nextChatIds.map((chatId) => chatId.trim()).filter(Boolean));
+    setExemptGroupChatIds(uniqueChatIds);
+    void saveSettings({ exemptGroupChatIds: uniqueChatIds }, 'Exempt groups saved.');
+  };
+
+  const saveHistoryDays = (value: number | string | null) => {
+    const nextHistoryDays = typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : null;
+    setHistoryDays(nextHistoryDays);
+    void saveSettings({ historyDays: nextHistoryDays }, 'History window saved.');
+  };
 
   const ensurePolicy = async () => {
     setEnsuring(true);
@@ -819,6 +884,68 @@ function SendGroupHistoryPreparePanel(props: {
           return (
             <Space direction="vertical" size="middle" className="full-width">
               {warnings.map((warning) => <Alert key={warning} type="warning" showIcon message={warning} />)}
+              <BuilderSection title="Delivery Settings">
+                <Checkbox checked={enabled} disabled={savingSettings} onChange={(event) => saveEnabled(event.target.checked)}>
+                  Enabled
+                </Checkbox>
+                <BuilderItemList>
+                  <BuilderItemCard>
+                    <BuilderTokenTemplateInput
+                      label="History display name"
+                      value={historyDisplayNameTemplate}
+                      variables={SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES}
+                      preview={historyDisplayPreview}
+                      mimeType={SEND_GROUP_HISTORY_TEMPLATE_TOKEN_MIME}
+                      onChange={setHistoryDisplayNameTemplate}
+                      onCommit={saveHistoryDisplayNameTemplate}
+                    />
+                  </BuilderItemCard>
+                </BuilderItemList>
+                <div className="page-grid two-column">
+                  <label className="events-field">
+                    <span>Exempt groups</span>
+                    <Select
+                      mode="multiple"
+                      allowClear
+                      showSearch
+                      className="full-width"
+                      disabled={savingSettings || !exemptGroupOptions.length}
+                      placeholder="Select managed groups"
+                      value={exemptGroupChatIds}
+                      options={exemptGroupOptions}
+                      optionLabelProp="label"
+                      optionFilterProp="searchText"
+                      popupMatchSelectWidth={360}
+                      maxTagCount="responsive"
+                      onChange={saveExemptGroups}
+                      optionRender={(option) => {
+                        const data = option.data as SendGroupHistoryGroupOption;
+                        return (
+                          <Space direction="vertical" size={0} className="event-permission-option">
+                            <Typography.Text>{data.label}</Typography.Text>
+                            {data.reference && data.reference !== data.label ? (
+                              <Typography.Text type="secondary">{data.reference}</Typography.Text>
+                            ) : null}
+                          </Space>
+                        );
+                      }}
+                    />
+                  </label>
+                  <label className="events-field">
+                    <span>History days</span>
+                    <InputNumber
+                      min={1}
+                      max={3650}
+                      value={historyDays}
+                      disabled={savingSettings}
+                      placeholder="All available"
+                      className="full-width"
+                      addonAfter="days"
+                      onChange={saveHistoryDays}
+                    />
+                  </label>
+                </div>
+              </BuilderSection>
               <div className="archive-replay-summary">
                 <Statistic title="Groups" value={groups.length} />
                 <Statistic title="Archived" value={groups.reduce((sum, group) => sum + numberValue(group.archivedMessageCount), 0)} />
@@ -869,7 +996,7 @@ function SendGroupHistoryPreparePanel(props: {
                         </Space>
                       </div>
                       <dl className="resource-list-fields">
-                        <div className="resource-list-field"><dt>Messages</dt><dd>{numberValue(group.archivedMessageCount)}</dd></div>
+                        <div className="resource-list-field"><dt>Sendable</dt><dd>{numberValue(group.deliveryMessageCount ?? group.archivedMessageCount)}</dd></div>
                         <div className="resource-list-field"><dt>First</dt><dd>{stringValue(group.firstMessageAt, 'None')}</dd></div>
                         <div className="resource-list-field"><dt>Last</dt><dd>{stringValue(group.lastMessageAt, 'None')}</dd></div>
                         <div className="resource-list-field"><dt>PDF size</dt><dd>{formatBytes(numberValue(group.estimatedPdfExportBytes))}</dd></div>
@@ -1706,6 +1833,71 @@ function formatBytes(value: number): string {
     unitIndex += 1;
   }
   return `${amount >= 10 || unitIndex === 0 ? amount.toFixed(0) : amount.toFixed(1)} ${units[unitIndex]}`;
+}
+
+interface SendGroupHistoryGroupOption {
+  value: string;
+  label: string;
+  reference: string;
+  searchText: string;
+}
+
+function configStringArray(value: unknown): string[] {
+  return uniqueStrings(asArray(value).map((item) => stringValue(item).trim()).filter(Boolean));
+}
+
+function configPositiveNumberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : null;
+}
+
+function sendGroupHistoryGroupOptions(groups: JsonRecord[], selectedChatIds: string[]): SendGroupHistoryGroupOption[] {
+  const options = groups
+    .map((group) => {
+      const chatId = stringValue(group.chatId);
+      if (!chatId) {
+        return undefined;
+      }
+      const label = stringValue(group.displayName, chatId);
+      return {
+        value: chatId,
+        label,
+        reference: chatId,
+        searchText: `${label} ${chatId}`.trim()
+      };
+    })
+    .filter((option): option is SendGroupHistoryGroupOption => Boolean(option));
+  const available = new Set(options.map((option) => option.value));
+  for (const chatId of selectedChatIds) {
+    if (!available.has(chatId)) {
+      options.push({
+        value: chatId,
+        label: chatId,
+        reference: 'Saved exemption outside current affected scope',
+        searchText: chatId
+      });
+    }
+  }
+  return options;
+}
+
+function renderSendGroupHistoryDisplayPreview(template: string, groups: JsonRecord[]): string {
+  if (!template.trim()) {
+    return 'No preview';
+  }
+  const groupDisplayName = groups
+    .map((group) => stringValue(group.displayName))
+    .find(Boolean) ?? 'Group name';
+  return template.replace(/\{groupDisplayName\}/g, groupDisplayName);
+}
+
+function firstUnknownSendGroupHistoryTemplateToken(template: string): string | undefined {
+  for (const match of template.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+    const token = match[1] ?? '';
+    if (token !== 'groupDisplayName') {
+      return token;
+    }
+  }
+  return undefined;
 }
 
 function eventProfiles(config: JsonRecord): JsonRecord[] {

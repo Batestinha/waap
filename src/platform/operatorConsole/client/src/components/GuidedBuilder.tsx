@@ -43,6 +43,7 @@ export function BuilderTokenTemplateInput(props: {
   multiline?: boolean | undefined;
   mimeType: string;
   onChange: (value: string) => void;
+  onCommit?: ((value: string) => void) | undefined;
 }): ReactElement {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const rangeRef = useRef<Range | null>(null);
@@ -106,7 +107,9 @@ export function BuilderTokenTemplateInput(props: {
     if (!editor) {
       return;
     }
-    editor.innerHTML = renderTemplateEditorHtml(templateStringFromEditor(editor), props.variables);
+    const value = templateStringFromEditor(editor);
+    editor.innerHTML = renderTemplateEditorHtml(value, props.variables);
+    props.onCommit?.(value);
   };
   return (
     <div className="guided-template-builder" data-template-builder onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>

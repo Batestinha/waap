@@ -14,8 +14,17 @@ describe('official.send-group-history', () => {
       ensureArchivePolicy: true,
       sendOnJoin: true,
       sendOnAdd: true,
-      sendOnApproval: true
+      sendOnApproval: true,
+      historyDisplayNameTemplate: '{groupDisplayName}',
+      exemptGroupChatIds: [],
+      historyDays: null
     });
+  });
+
+  it('rejects unknown history display name tokens', () => {
+    expect(() => parseSendGroupHistoryConfig({
+      historyDisplayNameTemplate: '{groupDisplayName} {unknown}'
+    })).toThrow('unknown template variable {unknown}');
   });
 
   it('does nothing when disabled', async () => {
@@ -63,6 +72,7 @@ describe('official.send-group-history', () => {
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
+      titleOverride: 'Launch Group',
       skipAuthorization: true
     });
     expect(actions).toEqual([
@@ -110,6 +120,52 @@ describe('official.send-group-history', () => {
 
     await expect(hooks.onParticipantChange?.(participantEvent({ action: 'add' }))).resolves.toBeUndefined();
     expect(exportChatArchive).not.toHaveBeenCalled();
+  });
+
+  it('skips configured exempt groups', async () => {
+    const exportChatArchive = vi.fn(async () => archiveDocument());
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, exemptGroupChatIds: ['group@g.us'] },
+      exportChatArchive
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+
+    expect(exportChatArchive).not.toHaveBeenCalled();
+    expect(actions).toEqual([expect.objectContaining({
+      type: 'audit.record',
+      action: 'send-group-history.skipped',
+      metadataJson: expect.objectContaining({ reason: 'exempt-group' })
+    })]);
+  });
+
+  it('applies configured history window and display name template to exports', async () => {
+    const exportChatArchive = vi.fn(async () => archiveDocument());
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: {
+        enabled: true,
+        introText: '',
+        historyDays: 7,
+        historyDisplayNameTemplate: 'History for {groupDisplayName}'
+      },
+      exportChatArchive
+    }));
+
+    await hookActions(hooks.onParticipantChange?.(participantEvent()));
+
+    expect(exportChatArchive).toHaveBeenCalledWith({
+      scopeId: 'scope-1',
+      actorWid: 'new@c.us',
+      chatId: 'group@g.us',
+      format: 'pdf',
+      titleOverride: 'History for Launch Group',
+      since: new Date('2026-06-30T10:00:00.000Z'),
+      skipAuthorization: true
+    });
   });
 
   it('skips empty archives', async () => {
@@ -222,6 +278,7 @@ function participantEvent(overrides: Partial<PluginParticipantChangeEvent> = {})
     receivedAt: new Date('2026-07-07T10:00:00.000Z'),
     eventId: 'join-1',
     chatId: 'group@g.us',
+    groupDisplayName: 'Launch Group',
     affectedWids: ['new@c.us'],
     action: 'join',
     ...overrides

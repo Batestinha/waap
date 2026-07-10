@@ -211,6 +211,7 @@ export interface PluginMessageEvent extends PluginBaseEvent {
 export interface PluginParticipantChangeEvent extends PluginBaseEvent {
   eventId: string;
   chatId: string;
+  groupDisplayName?: string | undefined;
   actorWid?: string | undefined;
   affectedWids: string[];
   action:

@@ -6,6 +6,7 @@ export interface ResolvedPluginScope {
   scopeId: string;
   groupId: string;
   groupWid: string;
+  groupDisplayName?: string | undefined;
   managementMode: ManagementMode;
 }
 
@@ -41,6 +42,7 @@ export class PluginScopeResolver {
             scopeId: inheritedScopeId,
             groupId: group.id,
             groupWid: group.chatId,
+            ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
             managementMode: group.managementMode
           }]
         : []),
@@ -48,6 +50,7 @@ export class PluginScopeResolver {
         scopeId: scopeGroup.scopeId,
         groupId: group.id,
         groupWid: group.chatId,
+        ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
         managementMode: group.managementMode
       }))
     ], (scope) => scope.scopeId);
@@ -78,6 +81,7 @@ export class PluginScopeResolver {
             scopeId: inheritedScopeId,
             groupId: group.id,
             groupWid: group.chatId,
+            ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
             managementMode: group.managementMode
           }]
         : []),
@@ -85,6 +89,7 @@ export class PluginScopeResolver {
         scopeId: scopeGroup.scopeId,
         groupId: group.id,
         groupWid: group.chatId,
+        ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
         managementMode: group.managementMode
       }))
     ], (scope) => scope.scopeId);

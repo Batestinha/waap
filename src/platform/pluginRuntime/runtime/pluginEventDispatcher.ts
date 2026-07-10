@@ -44,6 +44,7 @@ interface DispatchScope {
   scopeId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
+  groupDisplayName?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
 }
 
@@ -226,6 +227,7 @@ export class PluginEventDispatcher {
         scopeId: scope.scopeId,
         ...(scope.groupId ? { groupId: scope.groupId } : {}),
         ...(scope.groupWid ? { groupWid: scope.groupWid } : {}),
+        ...(scope.groupDisplayName ? { groupDisplayName: scope.groupDisplayName } : {}),
         ...(scope.managementMode ? { managementMode: scope.managementMode } : {}),
         receivedAt: input.receivedAt ?? new Date(),
         eventId: input.event.id,
@@ -472,6 +474,7 @@ function toDispatchScope(scope: ResolvedPluginScope): DispatchScope {
     scopeId: scope.scopeId,
     groupId: scope.groupId,
     groupWid: scope.groupWid,
+    ...(scope.groupDisplayName ? { groupDisplayName: scope.groupDisplayName } : {}),
     managementMode: scope.managementMode
   };
 }

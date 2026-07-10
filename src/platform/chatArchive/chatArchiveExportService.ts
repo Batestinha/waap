@@ -16,6 +16,7 @@ export interface ChatArchiveExportInput {
   chatId: string;
   policy?: ChatArchivePolicy | undefined;
   format?: ChatArchiveExportFormat | undefined;
+  titleOverride?: string | undefined;
   since?: Date | undefined;
   until?: Date | undefined;
   skipAuthorization?: boolean | undefined;
@@ -63,7 +64,8 @@ export class ChatArchiveExportService {
       includeExpired: false,
       order: 'asc'
     });
-    const chatTitle = chat?.chatDisplayName || chat?.groupDisplayName || input.chatId;
+    const titleOverride = input.titleOverride?.trim();
+    const chatTitle = titleOverride || chat?.chatDisplayName || chat?.groupDisplayName || input.chatId;
     const generatedAt = new Date();
     const embeddedMedia = format === 'html'
       ? await this.embeddedMedia(messages)

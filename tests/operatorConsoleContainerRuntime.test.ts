@@ -198,7 +198,13 @@ describe('operator console container runtime catalog', () => {
     const archiveSendOnJoin = await service.controlValue('plugin.official.send-group-history.sendOnJoin', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
     const piwigoAnnouncementGroup = await service.controlValue('plugin.official.piwigo-gallery.announcementGroupWid', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
 
-    expect(pathsByPlugin.get('official.send-group-history')).toEqual(expect.arrayContaining(['sendOnJoin', 'dedupeTtlSeconds']));
+    expect(pathsByPlugin.get('official.send-group-history')).toEqual(expect.arrayContaining([
+      'sendOnJoin',
+      'dedupeTtlSeconds',
+      'historyDisplayNameTemplate',
+      'exemptGroupChatIds',
+      'historyDays'
+    ]));
     expect(pathsByPlugin.get('official.piwigo-gallery')).toEqual(expect.arrayContaining(['announcementGroupWid', 'newAlbumAnnouncementDelayMinutes']));
     expect(archiveSendOnJoin).toMatchObject({ effectiveValue: true, source: 'default' });
     expect(piwigoAnnouncementGroup).toMatchObject({ effectiveValue: '', source: 'default' });

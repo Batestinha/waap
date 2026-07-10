@@ -35,6 +35,9 @@
               "sendOnAdd",
               "sendOnApproval",
               "ensureArchivePolicy",
+              "historyDisplayNameTemplate",
+              "exemptGroupChatIds",
+              "historyDays",
               "introText",
               "dedupeTtlSeconds"
             ],
@@ -48,7 +51,7 @@
                 "order": 10,
                 "schema": { "type": "boolean" },
                 "ui": {
-                  "widget": "toggle",
+                  "widget": "builder",
                   "builderId": "official.send-group-history.prepare-history.v1",
                   "builderEndpoints": {
                     "state": "/api/v1/plugins/official.send-group-history/:scopeId/preparation",
@@ -96,6 +99,45 @@
                 "order": 50,
                 "schema": { "type": "boolean" },
                 "ui": { "widget": "toggle" }
+              },
+              {
+                "id": "plugin.official.send-group-history.historyDisplayNameTemplate",
+                "path": "historyDisplayNameTemplate",
+                "label": "History display name",
+                "description": "Template for the private archive document title.",
+                "section": "Send Group History",
+                "order": 55,
+                "schema": { "type": "string", "required": true },
+                "ui": {
+                  "widget": "builder",
+                  "builderId": "official.send-group-history.prepare-history.v1"
+                }
+              },
+              {
+                "id": "plugin.official.send-group-history.exemptGroupChatIds",
+                "path": "exemptGroupChatIds",
+                "label": "Exempt groups",
+                "description": "Managed groups in this affected scope that should not receive automatic history delivery.",
+                "section": "Send Group History",
+                "order": 56,
+                "schema": { "type": "array", "items": { "type": "string" } },
+                "ui": {
+                  "widget": "builder",
+                  "builderId": "official.send-group-history.prepare-history.v1"
+                }
+              },
+              {
+                "id": "plugin.official.send-group-history.historyDays",
+                "path": "historyDays",
+                "label": "History days",
+                "description": "Number of days of archived history to send. Blank sends all available history.",
+                "section": "Send Group History",
+                "order": 57,
+                "schema": { "type": "number", "unit": "days", "min": 1, "max": 3650 },
+                "ui": {
+                  "widget": "builder",
+                  "builderId": "official.send-group-history.prepare-history.v1"
+                }
               },
               {
                 "id": "plugin.official.send-group-history.introText",

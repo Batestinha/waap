@@ -75,6 +75,7 @@ export interface PluginChatArchiveExportInput {
   actorWid: string;
   chatId: string;
   format: ChatArchiveExportFormat;
+  titleOverride?: string | undefined;
   since?: Date | undefined;
   until?: Date | undefined;
   skipAuthorization?: boolean | undefined;

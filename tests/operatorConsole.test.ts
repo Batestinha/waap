@@ -2008,6 +2008,13 @@ describe('operator console', () => {
     expect(app).toContain("official.send-group-history.prepare-history.v1");
     expect(app).toContain('Managed Group History Backfill');
     expect(app).toContain('Prepare History');
+    expect(app).toContain('Delivery Settings');
+    expect(app).toContain('History display name');
+    expect(app).toContain('Exempt groups');
+    expect(app).toContain('History days');
+    expect(app).toContain('Sendable');
+    expect(app).toContain('SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES');
+    expect(app).toContain('maxTagCount="responsive"');
     expect(app).toContain('Ensure archive policy');
     expect(app).toContain('Fetch pre-enrollment history');
     expect(app).toContain('function ArchiveChatCard');
@@ -2025,6 +2032,9 @@ describe('operator console', () => {
     expect(app).toContain('Retired Standalone Groups');
     expect(actions).toContain("id: 'official.send-group-history.ensureArchivePolicy'");
     expect(controls).toContain("builderId: 'official.send-group-history.prepare-history.v1'");
+    expect(controls).toContain("control('historyDisplayNameTemplate'");
+    expect(controls).toContain("control('exemptGroupChatIds'");
+    expect(controls).toContain("control('historyDays'");
     expect(controls).toContain("control('ensureArchivePolicy'");
     expect(modules).toContain('/api/v1/plugins/official.send-group-history/:scopeId/preparation');
     expect(app).not.toContain('/api/v1/groups?filter=ENROLLED');
