@@ -1792,6 +1792,7 @@ describe('operator console', () => {
     const eventsControls = readFileSync(path.resolve('src/plugins/official/community-events/controls.ts'), 'utf8');
     const assistantControls = readFileSync(path.resolve('src/plugins/official/nl-assistant/controls.ts'), 'utf8');
     const schemaForm = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/SchemaForm.tsx'), 'utf8');
+    const guidedBuilder = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/GuidedBuilder.tsx'), 'utf8');
     const pluginsPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/plugins/PluginsPage.tsx'), 'utf8');
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
     const builderRegistry = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/operatorControlBuilderRegistry.tsx'), 'utf8');
@@ -1851,7 +1852,13 @@ describe('operator console', () => {
     expect(builderHost).toContain('GuidedBuilder');
     expect(builderHost).toContain('function EventsQuestionBuilder');
     expect(builderHost).toContain('function EventsTemplateBuilder');
-    expect(builderHost).toContain('EVENTS_TEMPLATE_TOKEN_MIME');
+    expect(builderHost).not.toContain('EVENTS_TEMPLATE_TOKEN_MIME');
+    expect(builderHost).not.toContain('SEND_GROUP_HISTORY_TEMPLATE_TOKEN_MIME');
+    expect(guidedBuilder).not.toContain('dangerouslySetInnerHTML');
+    expect(guidedBuilder).not.toContain('draggable');
+    expect(guidedBuilder).not.toContain('onDragStart');
+    expect(guidedBuilder).toContain('useLayoutEffect');
+    expect(guidedBuilder).toContain('onMouseDown={(event) => event.preventDefault()}');
     expect(builderHost).toContain('Response Classes');
     expect(builderHost).toContain('Poll Options');
     expect(app).not.toContain("props.pluginId === 'official.community-events'");

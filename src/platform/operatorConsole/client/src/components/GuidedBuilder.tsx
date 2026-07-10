@@ -1,5 +1,5 @@
 import type { KeyboardEvent, MouseEvent, ReactElement, ReactNode } from 'react';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Button, Typography } from 'antd';
 
 export interface BuilderTemplateVariable {
@@ -46,12 +46,8 @@ export function BuilderTokenTemplateInput(props: {
 }): ReactElement {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const rangeRef = useRef<Range | null>(null);
-  const initialEditorHtmlRef = useRef<string | null>(null);
-  if (initialEditorHtmlRef.current === null) {
-    initialEditorHtmlRef.current = renderTemplateEditorHtml(props.value, props.variables);
-  }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const editor = editorRef.current;
     if (!editor || document.activeElement === editor) {
       return;
@@ -157,7 +153,6 @@ export function BuilderTokenTemplateInput(props: {
         role="textbox"
         aria-label={props.label}
         data-placeholder="Template"
-        dangerouslySetInnerHTML={{ __html: initialEditorHtmlRef.current }}
         onInput={updateValue}
         onBlur={normalizeEditor}
         onClick={onEditorClick}
