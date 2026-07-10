@@ -496,7 +496,7 @@ function whatsAppSessionsProfilesModule(): OperatorConsoleModule {
       });
       server.post('/api/v1/whatsapp-sessions/:sessionId/link', async (request) => {
         const { sessionId } = sessionIdParamsSchema.parse(request.params);
-        return deps.whatsappLinks.startSessionLink(decodeURIComponent(sessionId));
+        return deps.whatsappLinks.startSessionLink(decodeURIComponent(sessionId), request.body);
       });
       server.post('/api/v1/whatsapp-sessions/:sessionId/pairing-code', async (request) => {
         const { sessionId } = sessionIdParamsSchema.parse(request.params);

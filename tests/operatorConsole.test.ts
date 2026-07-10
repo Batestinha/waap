@@ -952,6 +952,8 @@ describe('operator console', () => {
     expect(app).toContain('Start linking');
     expect(app).toContain('Cancel linking');
     expect(app).toContain('Restart linking');
+    expect(app).toContain('Stop bot and restart linking?');
+    expect(app).toContain('stopRunningRuntime: true');
     expect(app).toContain('This account link is not running.');
     expect(app).toContain('Linking QR state is ignored while this account has a WhatsApp WID.');
     expect(app).toContain('No WhatsApp WID is bound, so deletion happens immediately.');
@@ -2548,7 +2550,7 @@ describe('operator console', () => {
     });
     const whatsappLinks = {
       linkNewSession: vi.fn(async (body: unknown) => ({ ok: true, body })),
-      startSessionLink: vi.fn(async (accountId: string) => ({ accountId, started: true })),
+      startSessionLink: vi.fn(async (accountId: string, body: unknown) => ({ accountId, body, started: true })),
       sessionState: vi.fn(async (accountId: string) => ({ accountId, session: null })),
       requestPairingCode: vi.fn(async (accountId: string, body: unknown) => ({ accountId, body })),
       stopLinkSession: vi.fn(async (accountId: string) => ({ accountId, stopped: true })),
@@ -2568,7 +2570,7 @@ describe('operator console', () => {
     const [create, state, start, pairing, stop, forget] = await Promise.all([
       server.inject({ method: 'POST', url: '/api/v1/whatsapp-sessions/link', headers, payload: { displayName: 'Support WA' } }),
       server.inject({ method: 'GET', url: '/api/v1/whatsapp-sessions/account-a/link', headers }),
-      server.inject({ method: 'POST', url: '/api/v1/whatsapp-sessions/account-a/link', headers }),
+      server.inject({ method: 'POST', url: '/api/v1/whatsapp-sessions/account-a/link', headers, payload: { stopRunningRuntime: true } }),
       server.inject({
         method: 'POST',
         url: '/api/v1/whatsapp-sessions/account-a/pairing-code',
@@ -2588,7 +2590,7 @@ describe('operator console', () => {
     expect(forget.statusCode).toBe(200);
     expect(whatsappLinks.linkNewSession).toHaveBeenCalledWith({ displayName: 'Support WA' });
     expect(whatsappLinks.sessionState).toHaveBeenCalledWith('account-a');
-    expect(whatsappLinks.startSessionLink).toHaveBeenCalledWith('account-a');
+    expect(whatsappLinks.startSessionLink).toHaveBeenCalledWith('account-a', { stopRunningRuntime: true });
     expect(whatsappLinks.requestPairingCode).toHaveBeenCalledWith('account-a', { phoneNumber: '+351 999 000 111' });
     expect(whatsappLinks.stopLinkSession).toHaveBeenCalledWith('account-a');
     expect(whatsappLinks.forgetSession).toHaveBeenCalledWith('account-a', { confirm: true });

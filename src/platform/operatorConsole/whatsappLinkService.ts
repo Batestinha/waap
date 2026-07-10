@@ -74,8 +74,8 @@ export class OperatorConsoleWhatsAppLinkService {
     return this.startLinkSession(sessionId);
   }
 
-  async startSessionLink(sessionId: string): Promise<unknown> {
-    return this.startLinkSession(sessionId);
+  async startSessionLink(sessionId: string, rawInput: unknown = {}): Promise<unknown> {
+    return this.startLinkSession(sessionId, rawInput);
   }
 
   async recoverOrphanedSessions(): Promise<number> {
@@ -227,7 +227,7 @@ export class OperatorConsoleWhatsAppLinkService {
     this.managed.clear();
   }
 
-  private async startLinkSession(sessionId: string): Promise<unknown> {
+  private async startLinkSession(sessionId: string, rawInput: unknown = {}): Promise<unknown> {
     if (this.managed.has(sessionId)) {
       return this.sessionState(sessionId);
     }
@@ -238,10 +238,8 @@ export class OperatorConsoleWhatsAppLinkService {
     if (!session) {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
     }
-    const runtime = await this.profiles.runningRuntimeForSession(sessionId);
-    if (runtime) {
-      throw new Error(`Runtime ${runtime.runtimeBindingId} is running for this WhatsApp session. Stop it in Container Runtime before linking.`);
-    }
+    const input = isRecord(rawInput) ? rawInput : {};
+    const stoppedRuntimes = await this.stopSessionRuntimes(sessionId, input, 'linking');
     await this.setState(sessionId, WhatsAppSessionState.STARTING, {
       lastError: null,
       clearQr: true,
@@ -256,7 +254,10 @@ export class OperatorConsoleWhatsAppLinkService {
     };
     this.registerChild(managed);
     await this.appendLog(sessionId, `Started WhatsApp linker for ${sessionId}.`);
-    return this.sessionState(sessionId);
+    return {
+      stoppedRuntimes,
+      ...(await this.sessionState(sessionId) as Record<string, unknown>)
+    };
   }
 
   private registerChild(managed: ManagedSessionLink): void {

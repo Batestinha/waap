@@ -623,7 +623,7 @@ function SessionLinkingPanel(props: {
   linkState: AsyncState<WhatsAppSessionLinkState>;
   onChanged: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [phoneNumber, setPhoneNumber] = useState('');
 
   useEffect(() => {
@@ -638,14 +638,31 @@ function SessionLinkingPanel(props: {
     props.onChanged();
   };
 
-  const startLinking = async () => {
+  const startLinkingRequest = async (stopRunningRuntime: boolean) => {
     try {
-      await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/link`, { method: 'POST' });
-      message.success('WhatsApp linking started.');
+      await api('/api/v1/whatsapp-sessions/' + encodeURIComponent(props.account.whatsAppSessionId) + '/link', {
+        method: 'POST',
+        ...(stopRunningRuntime ? { bodyJson: { stopRunningRuntime: true } } : {})
+      });
+      message.success(stopRunningRuntime ? 'Bot stopped and WhatsApp linking started.' : 'WhatsApp linking started.');
       refresh();
     } catch (error) {
       message.error(errorMessage(error));
     }
+  };
+
+  const startLinking = () => {
+    if (props.account.runningProfiles > 0) {
+      modal.confirm({
+        title: 'Stop bot and restart linking?',
+        content: 'Restarting linking requires exclusive access to this WhatsApp session. The running bot will be stopped first.',
+        okText: 'Stop bot and restart linking',
+        okButtonProps: { danger: true },
+        onOk: () => startLinkingRequest(true)
+      });
+      return;
+    }
+    void startLinkingRequest(false);
   };
 
   const cancelLinking = async () => {
@@ -697,7 +714,7 @@ function SessionLinkingPanel(props: {
             ) : null}
             <Space wrap>
               {canStart ? (
-                <Button type="primary" icon={<RefreshCw size={15} />} onClick={() => void startLinking()}>{data.session ? 'Restart linking' : 'Start linking'}</Button>
+                <Button type="primary" icon={<RefreshCw size={15} />} onClick={startLinking}>{data.session ? 'Restart linking' : 'Start linking'}</Button>
               ) : null}
               {canCancel ? (
                 <Button onClick={() => void cancelLinking()}>Cancel linking</Button>

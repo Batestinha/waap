@@ -29,6 +29,41 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.rows.get('ready')?.state).toBe(WhatsAppSessionState.READY);
   });
 
+  it('requires explicit runtime stop confirmation before linking a running session', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => [{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', botProfileId: 'profile-a' }]),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.startSessionLink('session-a')).rejects.toThrow('Confirm runtime stop before linking');
+
+    expect(profiles.stopBot).not.toHaveBeenCalled();
+    expect(vi.mocked(fork)).not.toHaveBeenCalled();
+  });
+
+  it('stops running session runtimes before linking when confirmed', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({ wid: null });
+    const profiles = {
+      runningRuntimesForSession: vi.fn()
+        .mockResolvedValueOnce([{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', botProfileId: 'profile-a' }])
+        .mockResolvedValueOnce([]),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    await expect(service.startSessionLink('session-a', { stopRunningRuntime: true })).resolves.toMatchObject({
+      stoppedRuntimes: [{ envFile: '.env.session-a', runtimeBindingId: 'binding-a', botProfileId: 'profile-a' }],
+      session: { whatsAppSessionId: 'session-a', state: WhatsAppSessionState.STARTING, active: true }
+    });
+
+    expect(profiles.stopBot).toHaveBeenCalledWith('.env.session-a');
+    expect(vi.mocked(fork)).toHaveBeenCalled();
+  });
+
   it('requires explicit runtime stop confirmation before forgetting a running session', async () => {
     const db = linkDbFixture();
     const profiles = {
