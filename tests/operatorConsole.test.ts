@@ -2082,6 +2082,7 @@ describe('operator console', () => {
     expect(app).toContain('send-history-group-select');
     expect(app).toContain('SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES');
     expect(app).toContain('maxTagCount="responsive"');
+    expect(css).toContain('width: min(420px, calc(100vw - 64px));');
     expect(app).toContain('Ensure archive policy');
     expect(app).toContain('Fetch pre-enrollment history');
     expect(app).toContain('function ArchiveChatCard');
@@ -2121,6 +2122,7 @@ describe('operator console', () => {
     expect(app).not.toContain('data-chat-archive-select-all');
     expect(app).not.toContain('historyGroupSections');
     expect(css).toContain('.archive-history-backfill-select');
+    expect(css).toContain('width: min(520px, calc(100vw - 64px));');
     expect(css).not.toContain('.archive-history-group-row');
     expect(css).toContain('.archive-chat-card');
     expect(css).toContain('.archive-replay-summary');

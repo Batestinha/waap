@@ -147,12 +147,15 @@ select {
 }
 
 .send-history-group-select {
-  min-width: min(420px, 100%);
+  width: min(420px, calc(100vw - 64px));
+  min-width: min(320px, calc(100vw - 64px));
+  max-width: 100%;
 }
 
 .archive-history-backfill-select {
-  flex: 1 1 360px;
-  min-width: min(520px, 100%);
+  width: min(520px, calc(100vw - 64px));
+  min-width: min(360px, calc(100vw - 64px));
+  max-width: 100%;
 }
 
 .page-grid.two-column {
