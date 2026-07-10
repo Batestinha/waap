@@ -1,4 +1,4 @@
-import type { DragEvent, ReactElement, ReactNode } from 'react';
+import type { DragEvent, KeyboardEvent, MouseEvent, ReactElement, ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
 import { Button, Typography } from 'antd';
 
@@ -76,6 +76,45 @@ export function BuilderTokenTemplateInput(props: {
     props.onChange(templateStringFromEditor(editor));
     rememberSelection();
   };
+  const removeTokenChip = (chip: HTMLElement) => {
+    const editor = editorRef.current;
+    if (!editor || !editor.contains(chip)) {
+      return;
+    }
+    const range = document.createRange();
+    range.setStartBefore(chip);
+    range.collapse(true);
+    chip.remove();
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    props.onChange(templateStringFromEditor(editor));
+    rangeRef.current = range.cloneRange();
+    editor.focus();
+  };
+  const onEditorClick = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) {
+      return;
+    }
+    const chip = target.closest('.guided-template-chip');
+    if (!(chip instanceof HTMLElement)) {
+      return;
+    }
+    event.preventDefault();
+    removeTokenChip(chip);
+  };
+  const onEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Backspace' && event.key !== 'Delete') {
+      return;
+    }
+    const chip = adjacentTokenChip(editorRef.current, event.key);
+    if (!chip) {
+      return;
+    }
+    event.preventDefault();
+    removeTokenChip(chip);
+  };
 
   const insertToken = (token: string) => {
     const editor = editorRef.current;
@@ -128,6 +167,8 @@ export function BuilderTokenTemplateInput(props: {
         dangerouslySetInnerHTML={{ __html: renderTemplateEditorHtml(props.value, props.variables) }}
         onInput={updateValue}
         onBlur={normalizeEditor}
+        onClick={onEditorClick}
+        onKeyDown={onEditorKeyDown}
         onKeyUp={rememberSelection}
         onMouseUp={rememberSelection}
       />
@@ -159,7 +200,7 @@ function renderTemplateEditorHtml(value: string, variables: BuilderTemplateVaria
     const token = match[1] ?? '';
     parts.push(escapeHtml(value.slice(index, start)));
     if (known.has(token)) {
-      parts.push(`<span class="guided-template-chip" contenteditable="false" data-token="${escapeHtml(token)}">{${escapeHtml(token)}}</span>`);
+      parts.push(`<span class="guided-template-chip" contenteditable="false" data-token="${escapeHtml(token)}" title="Remove token">{${escapeHtml(token)}}</span>`);
     } else {
       parts.push(escapeHtml(match[0]));
     }
@@ -206,6 +247,7 @@ function insertTokenChip(editor: HTMLElement, token: string, savedRange: Range |
   chip.className = 'guided-template-chip';
   chip.contentEditable = 'false';
   chip.dataset.token = token;
+  chip.title = 'Remove token';
   chip.textContent = `{${token}}`;
   const spacer = document.createTextNode('');
   range.deleteContents();
@@ -215,6 +257,64 @@ function insertTokenChip(editor: HTMLElement, token: string, savedRange: Range |
   range.collapse(true);
   selection?.removeAllRanges();
   selection?.addRange(range);
+}
+
+function adjacentTokenChip(editor: HTMLElement | null, key: 'Backspace' | 'Delete'): HTMLElement | undefined {
+  const selection = window.getSelection();
+  if (!editor || !selection?.rangeCount) {
+    return undefined;
+  }
+  const range = selection.getRangeAt(0);
+  if (!range.collapsed || !editor.contains(range.commonAncestorContainer)) {
+    return undefined;
+  }
+  const node = key === 'Backspace'
+    ? previousCaretNode(range.startContainer, range.startOffset)
+    : nextCaretNode(range.startContainer, range.startOffset);
+  return tokenChipElement(editor, node);
+}
+
+function previousCaretNode(container: Node, offset: number): Node | undefined {
+  if (container.nodeType === Node.TEXT_NODE) {
+    if (offset > 0) {
+      return undefined;
+    }
+    return previousSiblingOrParentSibling(container);
+  }
+  const child = container.childNodes.item(offset - 1);
+  return child ?? previousSiblingOrParentSibling(container);
+}
+
+function nextCaretNode(container: Node, offset: number): Node | undefined {
+  if (container.nodeType === Node.TEXT_NODE) {
+    if (offset < (container.textContent ?? '').length) {
+      return undefined;
+    }
+    return nextSiblingOrParentSibling(container);
+  }
+  const child = container.childNodes.item(offset);
+  return child ?? nextSiblingOrParentSibling(container);
+}
+
+function previousSiblingOrParentSibling(node: Node): Node | undefined {
+  if (node.previousSibling) {
+    return node.previousSibling;
+  }
+  return node.parentNode?.previousSibling ?? undefined;
+}
+
+function nextSiblingOrParentSibling(node: Node): Node | undefined {
+  if (node.nextSibling) {
+    return node.nextSibling;
+  }
+  return node.parentNode?.nextSibling ?? undefined;
+}
+
+function tokenChipElement(editor: HTMLElement, node: Node | undefined): HTMLElement | undefined {
+  if (!(node instanceof HTMLElement)) {
+    return undefined;
+  }
+  return editor.contains(node) && node.classList.contains('guided-template-chip') ? node : undefined;
 }
 
 function setEditorDropRange(event: DragEvent<HTMLDivElement>, editor: HTMLDivElement | null): void {

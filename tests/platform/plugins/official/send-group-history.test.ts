@@ -15,16 +15,13 @@ describe('official.send-group-history', () => {
       sendOnJoin: true,
       sendOnAdd: true,
       sendOnApproval: true,
-      historyDisplayNameTemplate: '{groupDisplayName}',
       exemptGroupChatIds: [],
       historyDays: null
     });
   });
 
-  it('rejects unknown history display name tokens', () => {
-    expect(() => parseSendGroupHistoryConfig({
-      historyDisplayNameTemplate: '{groupDisplayName} {unknown}'
-    })).toThrow('unknown template variable {unknown}');
+  it('rejects unknown intro text template variables', () => {
+    expect(() => parseSendGroupHistoryConfig({ introText: 'History for {roomTitle}.' })).toThrow(/unknown template variable/);
   });
 
   it('does nothing when disabled', async () => {
@@ -72,7 +69,6 @@ describe('official.send-group-history', () => {
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
-      titleOverride: 'Launch Group',
       skipAuthorization: true
     });
     expect(actions).toEqual([
@@ -141,7 +137,7 @@ describe('official.send-group-history', () => {
     })]);
   });
 
-  it('applies configured history window and display name template to exports', async () => {
+  it('applies configured history window to exports', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument());
     const hooks = createSendGroupHistoryHooks(runtimeContext({
       pluginId: sendGroupHistoryManifest.pluginId,
@@ -149,8 +145,7 @@ describe('official.send-group-history', () => {
       config: {
         enabled: true,
         introText: '',
-        historyDays: 7,
-        historyDisplayNameTemplate: 'History for {groupDisplayName}'
+        historyDays: 7
       },
       exportChatArchive
     }));
@@ -162,10 +157,23 @@ describe('official.send-group-history', () => {
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
-      titleOverride: 'History for Launch Group',
       since: new Date('2026-06-30T10:00:00.000Z'),
       skipAuthorization: true
     });
+  });
+
+  it('renders group display names in the intro message', async () => {
+    const exportChatArchive = vi.fn(async () => archiveDocument());
+    const hooks = createSendGroupHistoryHooks(runtimeContext({
+      pluginId: sendGroupHistoryManifest.pluginId,
+      manifest: sendGroupHistoryManifest,
+      config: { enabled: true, introText: 'History for {groupDisplayName}.' },
+      exportChatArchive
+    }));
+
+    const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
+
+    expect(actions).toContainEqual({ type: 'message.sendText', chatId: 'new@c.us', text: 'History for Launch Group.' });
   });
 
   it('skips empty archives', async () => {

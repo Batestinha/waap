@@ -201,9 +201,9 @@ describe('operator console container runtime catalog', () => {
     expect(pathsByPlugin.get('official.send-group-history')).toEqual(expect.arrayContaining([
       'sendOnJoin',
       'dedupeTtlSeconds',
-      'historyDisplayNameTemplate',
       'exemptGroupChatIds',
-      'historyDays'
+      'historyDays',
+      'introText'
     ]));
     expect(pathsByPlugin.get('official.piwigo-gallery')).toEqual(expect.arrayContaining(['announcementGroupWid', 'newAlbumAnnouncementDelayMinutes']));
     expect(archiveSendOnJoin).toMatchObject({ effectiveValue: true, source: 'default' });

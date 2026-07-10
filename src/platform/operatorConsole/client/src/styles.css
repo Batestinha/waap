@@ -137,6 +137,10 @@ select {
   gap: 16px;
 }
 
+.send-history-group-select {
+  min-width: min(420px, 100%);
+}
+
 .page-grid.two-column {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -613,6 +617,7 @@ select {
   line-height: 1.7;
   vertical-align: baseline;
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .guided-token-palette,

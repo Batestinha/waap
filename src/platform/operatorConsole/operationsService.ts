@@ -2714,7 +2714,6 @@ export class OperatorConsoleOperationsService {
             actorWid: OPERATOR_CONSOLE_ACTOR_WID,
             chatId: group.chatId,
             format: 'pdf',
-            titleOverride: sendGroupHistoryDisplayName(config.historyDisplayNameTemplate, group.displayName || group.chatId),
             ...(historySince ? { since: historySince } : {}),
             skipAuthorization: true
           });
@@ -3076,10 +3075,6 @@ function archivePolicyStatus(policy: ChatArchivePolicy, scopeLineageIds: string[
 
 function sendGroupHistorySince(historyDays: number | null): Date | undefined {
   return historyDays ? new Date(Date.now() - historyDays * SEND_GROUP_HISTORY_DAY_MS) : undefined;
-}
-
-function sendGroupHistoryDisplayName(template: string, groupDisplayName: string): string {
-  return template.replace(/\{groupDisplayName\}/g, groupDisplayName).trim() || groupDisplayName;
 }
 
 function archiveHistoryPreparationWarnings(

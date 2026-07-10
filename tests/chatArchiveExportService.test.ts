@@ -72,36 +72,6 @@ describe('ChatArchiveExportService', () => {
     expect(archive.listMessages.mock.calls[0]?.[0]).not.toHaveProperty('limit');
   });
 
-  it('uses a title override for rendered export labels and filenames', async () => {
-    const archive = {
-      listChats: vi.fn(async (_input: unknown) => [{
-        chatId: 'group@g.us',
-        chatDisplayName: 'Launch Group',
-        context: 'group',
-        archivedMessageCount: 1,
-        firstMessageAt: messageAt(0),
-        lastMessageAt: messageAt(0),
-        retired: false
-      }]),
-      listMessages: vi.fn(async (_input: unknown) => [message('one')])
-    };
-    const access = { canReadChat: vi.fn(async () => true) };
-    const service = new ChatArchiveExportService(archive as never, access as never);
-
-    const document = await service.exportChat({
-      actorWid: 'member@c.us',
-      chatId: 'group@g.us',
-      format: 'txt',
-      titleOverride: 'History for Launch Group'
-    });
-
-    expect(document).toMatchObject({
-      filename: 'history-for-launch-group-archive.txt',
-      chatTitle: 'History for Launch Group'
-    });
-    expect(document.buffer.toString('utf8')).toContain('History for Launch Group');
-  });
-
   it('applies excerpt dates and format without adding stricter export authorization', async () => {
     const since = new Date('2026-06-01T00:00:00.000Z');
     const until = new Date('2026-06-02T00:00:00.000Z');

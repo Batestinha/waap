@@ -45,7 +45,6 @@
       "sendOnAdd",
       "sendOnApproval",
       "ensureArchivePolicy",
-      "historyDisplayNameTemplate",
       "exemptGroupChatIds",
       "historyDays",
       "introText",
@@ -111,19 +110,6 @@
         "ui": { "widget": "toggle" }
       },
       {
-        "id": "plugin.official.send-group-history.historyDisplayNameTemplate",
-        "path": "historyDisplayNameTemplate",
-        "label": "History display name",
-        "description": "Template for the private archive document title.",
-        "section": "Send Group History",
-        "order": 55,
-        "schema": { "type": "string", "required": true },
-        "ui": {
-          "widget": "builder",
-          "builderId": "official.send-group-history.prepare-history.v1"
-        }
-      },
-      {
         "id": "plugin.official.send-group-history.exemptGroupChatIds",
         "path": "exemptGroupChatIds",
         "label": "Exempt groups",
@@ -152,12 +138,15 @@
       {
         "id": "plugin.official.send-group-history.introText",
         "path": "introText",
-        "label": "Intro text",
+        "label": "Message sent with PDF",
         "description": "Private message sent before the archive document. Leave blank to send only the document.",
         "section": "Send Group History",
         "order": 60,
         "schema": { "type": "string" },
-        "ui": { "widget": "text" }
+        "ui": {
+          "widget": "builder",
+          "builderId": "official.send-group-history.prepare-history.v1"
+        }
       },
       {
         "id": "plugin.official.send-group-history.dedupeTtlSeconds",
