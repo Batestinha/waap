@@ -1848,43 +1848,63 @@ async function sendConfiguredGroupHistoryManually(
       continue;
     }
 
-    const introText = pluginConfig.introText.trim();
-    if (introText.length > 0) {
-      const t = await input.i18n.translatorForIdentity(recipient.canonicalWid, parsed.scopeId);
-      const text = introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
-        ? t('official.send-group-history.introText')
-        : introText;
-      await input.transport.sendText(
-        recipient.chatId,
-        renderSendGroupHistoryIntroText(text, document.chatTitle || parsed.chatId)
-      );
-    }
+    try {
+      const introText = pluginConfig.introText.trim();
+      if (introText.length > 0) {
+        const t = await input.i18n.translatorForIdentity(recipient.canonicalWid, parsed.scopeId);
+        const text = introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
+          ? t('official.send-group-history.introText')
+          : introText;
+        await input.transport.sendText(
+          recipient.chatId,
+          renderSendGroupHistoryIntroText(text, document.chatTitle || parsed.chatId),
+          { requiredRemoteChatId: recipient.chatId }
+        );
+      }
 
-    const sent = await input.transport.sendDocument(recipient.chatId, {
-      filename: document.filename,
-      mimeType: document.mimeType,
-      buffer: document.buffer
-    });
-    await input.audit.record({
-      scopeId: parsed.scopeId,
-      action: 'send-group-history.manual_sent',
-      targetJson: sendGroupHistoryManualTarget(parsed, recipient),
-      metadataJson: {
+      const sent = await input.transport.sendDocument(recipient.chatId, {
+        filename: document.filename,
+        mimeType: document.mimeType,
+        buffer: document.buffer
+      }, {
+        requiredRemoteChatId: recipient.chatId
+      });
+      await input.audit.record({
+        scopeId: parsed.scopeId,
+        action: 'send-group-history.manual_sent',
+        targetJson: sendGroupHistoryManualTarget(parsed, recipient),
+        metadataJson: {
+          filename: document.filename,
+          sizeBytes: document.buffer.length,
+          messageCount: document.messageCount,
+          ...(sent.messageId ? { messageId: sent.messageId } : {})
+        }
+      });
+      results.push({
+        requestedWid,
+        deliveryChatId: recipient.chatId,
+        canonicalWid: recipient.canonicalWid,
         filename: document.filename,
         sizeBytes: document.buffer.length,
         messageCount: document.messageCount,
         ...(sent.messageId ? { messageId: sent.messageId } : {})
-      }
-    });
-    results.push({
-      requestedWid,
-      deliveryChatId: recipient.chatId,
-      canonicalWid: recipient.canonicalWid,
-      filename: document.filename,
-      sizeBytes: document.buffer.length,
-      messageCount: document.messageCount,
-      ...(sent.messageId ? { messageId: sent.messageId } : {})
-    });
+      });
+    } catch (error) {
+      const reason = errorMessage(error);
+      await input.audit.record({
+        scopeId: parsed.scopeId,
+        action: 'send-group-history.manual_failed',
+        targetJson: sendGroupHistoryManualTarget(parsed, recipient),
+        metadataJson: { reason }
+      });
+      results.push({
+        requestedWid,
+        deliveryChatId: recipient.chatId,
+        canonicalWid: recipient.canonicalWid,
+        failed: true,
+        reason
+      });
+    }
   }
 
   return {
@@ -1912,6 +1932,10 @@ function sendGroupHistoryManualTarget(
 
 function renderSendGroupHistoryIntroText(text: string, groupDisplayName: string): string {
   return text.replace(/\{groupDisplayName\}/g, groupDisplayName.trim() || groupDisplayName);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function boundOwnerWid(owners: OwnerManager): Promise<string> {

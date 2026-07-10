@@ -72,21 +72,25 @@ describe('official.send-group-history', () => {
       skipAuthorization: true
     });
     expect(actions).toEqual([
-      { type: 'message.sendText', chatId: 'new@c.us', text: 'Catch up here.' },
       {
-        type: 'message.sendDocument',
+        type: 'message.sendTextAndDocument',
         chatId: 'new@c.us',
+        text: 'Catch up here.',
+        requiredRemoteChatId: 'new@c.us',
         file: {
           filename: 'launch-group-archive.pdf',
           mimeType: 'application/pdf',
           buffer: Buffer.from('%PDF-archive')
+        },
+        successAudit: expect.objectContaining({
+          action: 'send-group-history.sent',
+          metadataJson: expect.objectContaining({ messageCount: 12 })
+        }),
+        failureAudit: {
+          action: 'send-group-history.failed',
+          targetJson: expect.any(Object)
         }
-      },
-      expect.objectContaining({
-        type: 'audit.record',
-        action: 'send-group-history.sent',
-        metadataJson: expect.objectContaining({ messageCount: 12 })
-      })
+      }
     ]);
   });
 
@@ -101,7 +105,7 @@ describe('official.send-group-history', () => {
 
     const actions = await hookActions(hooks.onParticipantChange?.(participantEvent({ action: 'membership_approved' })));
 
-    expect(actions.map((action) => action.type)).toEqual(['message.sendDocument', 'audit.record']);
+    expect(actions.map((action) => action.type)).toEqual(['message.sendTextAndDocument']);
     expect(exportChatArchive).toHaveBeenCalledTimes(1);
   });
 
@@ -173,7 +177,12 @@ describe('official.send-group-history', () => {
 
     const actions = await hookActions(hooks.onParticipantChange?.(participantEvent()));
 
-    expect(actions).toContainEqual({ type: 'message.sendText', chatId: 'new@c.us', text: 'History for Launch Group.' });
+    expect(actions).toContainEqual(expect.objectContaining({
+      type: 'message.sendTextAndDocument',
+      chatId: 'new@c.us',
+      text: 'History for Launch Group.',
+      requiredRemoteChatId: 'new@c.us'
+    }));
   });
 
   it('skips empty archives', async () => {
@@ -234,13 +243,12 @@ describe('official.send-group-history', () => {
 
     expect(actions).toEqual([
       expect.objectContaining({
-        type: 'message.sendDocument',
-        file: expect.objectContaining({ buffer })
-      }),
-      expect.objectContaining({
-        type: 'audit.record',
-        action: 'send-group-history.sent',
-        metadataJson: expect.objectContaining({ sizeBytes: buffer.length })
+        type: 'message.sendTextAndDocument',
+        file: expect.objectContaining({ buffer }),
+        successAudit: expect.objectContaining({
+          action: 'send-group-history.sent',
+          metadataJson: expect.objectContaining({ sizeBytes: buffer.length })
+        })
       })
     ]);
   });
@@ -260,7 +268,7 @@ describe('official.send-group-history', () => {
     const first = await hookActions(hooks.onParticipantChange?.(event));
     const second = await hookActions(hooks.onParticipantChange?.(event));
 
-    expect(first.some((action) => action.type === 'message.sendDocument')).toBe(true);
+    expect(first.some((action) => action.type === 'message.sendTextAndDocument')).toBe(true);
     expect(second).toEqual([expect.objectContaining({
       action: 'send-group-history.skipped',
       metadataJson: expect.objectContaining({ reason: 'duplicate-event' })
@@ -286,7 +294,7 @@ describe('official.send-group-history', () => {
       scopeId: 'scope-2'
     }));
 
-    expect(first.some((action) => action.type === 'message.sendDocument')).toBe(true);
+    expect(first.some((action) => action.type === 'message.sendTextAndDocument')).toBe(true);
     expect(second).toEqual([expect.objectContaining({
       action: 'send-group-history.skipped',
       metadataJson: expect.objectContaining({ reason: 'duplicate-event' })
@@ -329,15 +337,19 @@ describe('official.send-group-history', () => {
       skipAuthorization: true
     });
     expect(first).toEqual([
-      { type: 'message.sendText', chatId: '351962326736@c.us', text: 'Catch up here.' },
-      expect.objectContaining({ type: 'message.sendDocument', chatId: '351962326736@c.us' }),
       expect.objectContaining({
-        action: 'send-group-history.sent',
-        targetJson: expect.objectContaining({
-          userWid: '351962326736@c.us',
-          eventUserWid: '75570285142027@lid',
-          deliveryChatId: '351962326736@c.us',
-          aliases: ['351962326736@c.us', '75570285142027@lid']
+        type: 'message.sendTextAndDocument',
+        chatId: '351962326736@c.us',
+        text: 'Catch up here.',
+        requiredRemoteChatId: '351962326736@c.us',
+        successAudit: expect.objectContaining({
+          action: 'send-group-history.sent',
+          targetJson: expect.objectContaining({
+            userWid: '351962326736@c.us',
+            eventUserWid: '75570285142027@lid',
+            deliveryChatId: '351962326736@c.us',
+            aliases: ['351962326736@c.us', '75570285142027@lid']
+          })
         })
       })
     ]);
@@ -369,7 +381,7 @@ describe('official.send-group-history', () => {
       action: 'send-group-history.failed',
       metadataJson: { reason: 'export failed' }
     })]);
-    expect(second.some((action) => action.type === 'message.sendDocument')).toBe(true);
+    expect(second.some((action) => action.type === 'message.sendTextAndDocument')).toBe(true);
     expect(exportChatArchive).toHaveBeenCalledTimes(2);
   });
 });

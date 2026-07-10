@@ -1,11 +1,18 @@
 import type { GroupHistoryMessageCount, ScheduledEventInput, TransportFile } from '../../transport/transportTypes';
 
+export interface PluginActionAuditRecord {
+  action: string;
+  targetJson?: Record<string, unknown> | undefined;
+  metadataJson?: Record<string, unknown> | undefined;
+}
+
 export type PluginAction =
   | {
       type: 'message.sendText';
       chatId: string;
       text: string;
       quotedMessageId?: string | undefined;
+      requiredRemoteChatId?: string | undefined;
     }
   | {
       type: 'message.sendPoll';
@@ -24,6 +31,7 @@ export type PluginAction =
       chatId: string;
       file: TransportFile;
       quotedMessageId?: string | undefined;
+      requiredRemoteChatId?: string | undefined;
     }
   | {
       type: 'message.sendMedia';
@@ -32,6 +40,16 @@ export type PluginAction =
       caption?: string | undefined;
       quotedMessageId?: string | undefined;
       waitUntilMsgSent?: boolean | undefined;
+      requiredRemoteChatId?: string | undefined;
+    }
+  | {
+      type: 'message.sendTextAndDocument';
+      chatId: string;
+      text?: string | undefined;
+      file: TransportFile;
+      requiredRemoteChatId?: string | undefined;
+      successAudit?: PluginActionAuditRecord | undefined;
+      failureAudit?: PluginActionAuditRecord | undefined;
     }
   | {
       type: 'message.delete';
@@ -283,6 +301,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'message.sendScheduledEvent',
   'message.sendDocument',
   'message.sendMedia',
+  'message.sendTextAndDocument',
   'message.delete',
   'message.pin',
   'message.unpin',

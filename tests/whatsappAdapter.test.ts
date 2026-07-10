@@ -1113,6 +1113,36 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.sentMessages).toHaveLength(1);
   });
 
+  it('verifies required private phone remotes for document sends', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.sendMessageIds = ['true_351962326736@c.us_3EB0PHONE'];
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await expect(adapter.sendDocument('351962326736@c.us', {
+      filename: 'history.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF')
+    }, {
+      requiredRemoteChatId: '351962326736@c.us'
+    })).resolves.toEqual({
+      messageId: 'true_351962326736@c.us_3EB0PHONE',
+      remoteChatId: '351962326736@c.us'
+    });
+  });
+
+  it('rejects private sends when WhatsApp remaps a required phone JID to a LID remote', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.sendMessageIds = ['true_75570285142027@lid_3EB0LID'];
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await expect(adapter.sendText('351962326736@c.us', 'Catch up here.', {
+      requiredRemoteChatId: '351962326736@c.us'
+    })).rejects.toThrow('sendText returned remote 75570285142027@lid for 351962326736@c.us; expected 351962326736@c.us.');
+    expect(fake.client.deletedMessageIds).toEqual(['true_75570285142027@lid_3EB0LID']);
+  });
+
   it('sends media without the document flag and preserves captions', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -1263,6 +1293,7 @@ describe('WhatsappWebJsAdapter', () => {
 class FakeWhatsappClient {
   readonly listeners = new Map<string, (...args: any[]) => unknown>();
   readonly sentMessages: Array<{ chatId: string; content: unknown; options?: Record<string, unknown> }> = [];
+  readonly deletedMessageIds: string[] = [];
   readonly createGroupCalls: Array<{ title: string; participants: string[]; options?: Record<string, unknown> }> = [];
   readonly requestPairingCodeCalls: Array<{ phoneNumber: string; showNotification: boolean | undefined; intervalMs: number | undefined }> = [];
   readonly info = { wid: { _serialized: 'owner@c.us' } };
@@ -1275,6 +1306,7 @@ class FakeWhatsappClient {
   requestPairingCodeResult = 'ABCD1234';
   syncHistoryCalls: string[] = [];
   syncHistoryResult = false;
+  sendMessageIds: string[] = [];
   createGroupResult: unknown = {
     title: 'Created Group',
     gid: { _serialized: 'created-group@g.us' },
@@ -1336,7 +1368,18 @@ class FakeWhatsappClient {
       content,
       ...(options ? { options } : {})
     });
-    return { id: { _serialized: 'sent-message-1' } };
+    const serialized = this.sendMessageIds.shift() ?? 'sent-message-1';
+    return {
+      id: {
+        _serialized: serialized,
+        remote: remoteFromSerializedMessageId(serialized)
+          ? { _serialized: remoteFromSerializedMessageId(serialized) }
+          : undefined
+      },
+      delete: async () => {
+        this.deletedMessageIds.push(serialized);
+      }
+    };
   }
 
   async createGroup(title: string, participants: string[], options?: Record<string, unknown>): Promise<unknown> {
@@ -1358,6 +1401,10 @@ class FakeWhatsappClient {
     }
     return this.getContactByIdResult;
   }
+}
+
+function remoteFromSerializedMessageId(messageId: string): string | undefined {
+  return (/^(?:true|false)_([^_]+)_[^_]+$/.exec(messageId))?.[1];
 }
 
 async function withPageGlobals(globals: Record<string, unknown>, run: () => Promise<void>): Promise<void> {

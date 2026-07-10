@@ -647,6 +647,106 @@ describe('PluginActionExecutor', () => {
     expect(transport.sentMessages).toMatchObject([{ kind: 'text' }]);
   });
 
+  it('executes verified text and document sends as one audited action', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendTextAndDocument',
+        chatId: '351962326736@c.us',
+        text: 'Catch up here.',
+        requiredRemoteChatId: '351962326736@c.us',
+        file: {
+          filename: 'history.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF')
+        },
+        successAudit: {
+          action: 'send-group-history.sent',
+          metadataJson: { messageCount: 12 }
+        },
+        failureAudit: {
+          action: 'send-group-history.failed'
+        }
+      }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'text',
+        chatId: '351962326736@c.us',
+        payload: {
+          text: 'Catch up here.',
+          options: { requiredRemoteChatId: '351962326736@c.us' }
+        }
+      },
+      {
+        kind: 'document',
+        chatId: '351962326736@c.us',
+        payload: {
+          filename: 'history.pdf',
+          mimeType: 'application/pdf',
+          options: { requiredRemoteChatId: '351962326736@c.us' }
+        }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.sent',
+      metadataJson: { messageCount: 12 }
+    }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('records composite send failure audit and blocks success audit when delivery fails', async () => {
+    class FailingDocumentTransport extends MockTransportAdapter {
+      override async sendDocument(): Promise<never> {
+        throw new Error('remote mismatch');
+      }
+    }
+    const transport = new FailingDocumentTransport();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendTextAndDocument',
+        chatId: '351962326736@c.us',
+        text: 'Catch up here.',
+        requiredRemoteChatId: '351962326736@c.us',
+        file: {
+          filename: 'history.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF')
+        },
+        successAudit: {
+          action: 'send-group-history.sent'
+        },
+        failureAudit: {
+          action: 'send-group-history.failed',
+          metadataJson: { filename: 'history.pdf' }
+        }
+      }
+    });
+
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.failed',
+      metadataJson: { filename: 'history.pdf', reason: 'remote mismatch' }
+    }));
+    expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.sent'
+    }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed',
+      metadataJson: { reason: 'remote mismatch' }
+    }));
+  });
+
   it('stops action batches cooperatively when the cancellation signal aborts', async () => {
     const controller = new AbortController();
     class AbortAfterFirstSendTransport extends MockTransportAdapter {

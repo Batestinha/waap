@@ -127,7 +127,8 @@ export class PluginActionExecutor {
         actionType === 'message.sendPoll' ||
         actionType === 'message.sendScheduledEvent' ||
         actionType === 'message.sendDocument' ||
-        actionType === 'message.sendMedia';
+        actionType === 'message.sendMedia' ||
+        actionType === 'message.sendTextAndDocument';
     }
     return true;
   }
@@ -289,33 +290,35 @@ export class PluginActionExecutor {
 
   private isPrivateMessageSendAction(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' }
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
   > {
     return action.type === 'message.sendText' ||
       action.type === 'message.sendPoll' ||
       action.type === 'message.sendScheduledEvent' ||
       action.type === 'message.sendDocument' ||
-      action.type === 'message.sendMedia';
+      action.type === 'message.sendMedia' ||
+      action.type === 'message.sendTextAndDocument';
   }
 
   private async executeKnownAction(input: ExecutePluginActionInput): Promise<void> {
     const action = input.action;
     switch (action.type) {
       case 'message.sendText':
-        if (this.deps.outbox) {
-	      await this.deps.outbox.enqueue({
-	        dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
-	        chatId: action.chatId,
-	        payload: {
-	          kind: 'text',
-	          text: action.text,
-	          ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {})
-	        }
-	      });
+        if (this.deps.outbox && !action.requiredRemoteChatId) {
+          await this.deps.outbox.enqueue({
+            dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+            chatId: action.chatId,
+            payload: {
+              kind: 'text',
+              text: action.text,
+              ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {})
+            }
+          });
           await enqueueJob(this.deps.queue, 'outbox.send', { limit: 25 });
         } else {
           await this.deps.transport.sendText(action.chatId, action.text, {
-            ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {})
+            ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+            ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
           });
         }
         return;
@@ -352,15 +355,52 @@ export class PluginActionExecutor {
         return;
       case 'message.sendDocument':
         await this.deps.transport.sendDocument(action.chatId, action.file, {
-          ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {})
+          ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
         });
         return;
       case 'message.sendMedia':
         await this.deps.transport.sendMedia(action.chatId, action.file, {
           ...(action.caption ? { caption: action.caption } : {}),
           ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
-          ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {})
+          ...(action.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: action.waitUntilMsgSent } : {}),
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
         });
+        return;
+      case 'message.sendTextAndDocument':
+        try {
+          if (action.text?.trim()) {
+            await this.deps.transport.sendText(action.chatId, action.text, {
+              ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
+            });
+          }
+          await this.deps.transport.sendDocument(action.chatId, action.file, {
+            ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
+          });
+          if (action.successAudit) {
+            await this.deps.audit.record({
+              scopeId: input.scopeId,
+              ...(input.groupId ? { groupId: input.groupId } : {}),
+              action: action.successAudit.action,
+              ...(action.successAudit.targetJson ? { targetJson: action.successAudit.targetJson } : {}),
+              ...(action.successAudit.metadataJson ? { metadataJson: action.successAudit.metadataJson } : {})
+            });
+          }
+        } catch (error) {
+          if (action.failureAudit) {
+            await this.deps.audit.record({
+              scopeId: input.scopeId,
+              ...(input.groupId ? { groupId: input.groupId } : {}),
+              action: action.failureAudit.action,
+              ...(action.failureAudit.targetJson ? { targetJson: action.failureAudit.targetJson } : {}),
+              metadataJson: {
+                ...(action.failureAudit.metadataJson ?? {}),
+                reason: error instanceof Error ? error.message : String(error)
+              }
+            });
+          }
+          throw error;
+        }
         return;
       case 'message.delete':
         await this.deps.transport.deleteMessage(action.messageId);
@@ -559,14 +599,15 @@ export class PluginActionExecutor {
 
   private isGroupMessageSend(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' }
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendTextAndDocument' }
   > {
     return (
       action.type === 'message.sendText' ||
       action.type === 'message.sendPoll' ||
       action.type === 'message.sendScheduledEvent' ||
       action.type === 'message.sendDocument' ||
-      action.type === 'message.sendMedia'
+      action.type === 'message.sendMedia' ||
+      action.type === 'message.sendTextAndDocument'
     ) && action.chatId.endsWith('@g.us');
   }
 
@@ -590,7 +631,12 @@ export class PluginActionExecutor {
   }
 
   private auditAction(action: PluginAction): unknown {
-    if (action.type !== 'message.sendDocument' && action.type !== 'message.sendMedia' && action.type !== 'group.setPicture') {
+    if (
+      action.type !== 'message.sendDocument' &&
+      action.type !== 'message.sendMedia' &&
+      action.type !== 'message.sendTextAndDocument' &&
+      action.type !== 'group.setPicture'
+    ) {
       return action;
     }
     if (action.type === 'group.setPicture') {
@@ -610,7 +656,11 @@ export class PluginActionExecutor {
       type: action.type,
       chatId: action.chatId,
       ...(action.type === 'message.sendMedia' && action.caption ? { caption: action.caption } : {}),
-      ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+      ...('quotedMessageId' in action && action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
+      ...('text' in action && action.text ? { hasText: true } : {}),
+      ...('requiredRemoteChatId' in action && action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+      ...('successAudit' in action && action.successAudit ? { successAuditAction: action.successAudit.action } : {}),
+      ...('failureAudit' in action && action.failureAudit ? { failureAuditAction: action.failureAudit.action } : {}),
       file: {
         filename: action.file.filename,
         mimeType: action.file.mimeType,

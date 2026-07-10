@@ -362,16 +362,16 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async sendText(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {
     const client = this.requireClient();
-    let messageId: string | undefined;
+    let result: OutboundSendResult | undefined;
     const chunks = splitTransportText(text);
     for (const [index, chunk] of chunks.entries()) {
       const sent = await client.sendMessage(chatId, chunk, {
         ...(index === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
         ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
       });
-      messageId = sent?.id?._serialized;
+      result = this.verifiedOutboundSendResult('sendText', chatId, sent, options?.requiredRemoteChatId);
     }
-    return messageId ? { messageId } : {};
+    return result ?? {};
   }
 
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
@@ -495,7 +495,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       sendMediaAsDocument: true,
       quotedMessageId: options?.quotedMessageId
     });
-    return { messageId: sent?.id?._serialized };
+    return this.verifiedOutboundSendResult('sendDocument', chatId, sent, options?.requiredRemoteChatId);
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
@@ -505,7 +505,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
       ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {})
     });
-    return { messageId: sent?.id?._serialized };
+    return this.verifiedOutboundSendResult('sendMedia', chatId, sent, options?.requiredRemoteChatId);
   }
 
   async downloadMedia(messageId: string): Promise<DownloadedMedia | null> {
@@ -1117,6 +1117,65 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error(`${operation} requires either an in-memory buffer or a file path.`);
     }
     return new wwebjs.MessageMedia(file.mimeType, buffer.toString('base64'), file.filename);
+  }
+
+  private verifiedOutboundSendResult(
+    operation: string,
+    requestedChatId: string,
+    sent: any,
+    requiredRemoteChatId?: string | undefined
+  ): OutboundSendResult {
+    const result = outboundSendResultFromMessage(sent);
+    if (!requiredRemoteChatId) {
+      return result;
+    }
+    if (!result.messageId) {
+      throw new Error(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
+    }
+    if (!result.remoteChatId) {
+      void this.deleteMisdeliveredMessage(sent, operation, requestedChatId, requiredRemoteChatId, undefined);
+      throw new Error(`${operation} could not verify the WhatsApp remote for ${result.messageId}; expected ${requiredRemoteChatId}.`);
+    }
+    if (result.remoteChatId !== requiredRemoteChatId) {
+      void this.deleteMisdeliveredMessage(sent, operation, requestedChatId, requiredRemoteChatId, result.remoteChatId);
+      throw new Error(`${operation} returned remote ${result.remoteChatId} for ${requestedChatId}; expected ${requiredRemoteChatId}.`);
+    }
+    return result;
+  }
+
+  private async deleteMisdeliveredMessage(
+    sent: any,
+    operation: string,
+    requestedChatId: string,
+    requiredRemoteChatId: string,
+    actualRemoteChatId: string | undefined
+  ): Promise<void> {
+    if (typeof sent?.delete !== 'function') {
+      logger.warn({
+        operation,
+        requestedChatId,
+        requiredRemoteChatId,
+        actualRemoteChatId
+      }, 'Unable to delete misdelivered WhatsApp message because the returned message has no delete method');
+      return;
+    }
+    try {
+      await sent.delete(true);
+      logger.warn({
+        operation,
+        requestedChatId,
+        requiredRemoteChatId,
+        actualRemoteChatId
+      }, 'Deleted WhatsApp message after remote verification failed');
+    } catch (error) {
+      logger.warn({
+        error,
+        operation,
+        requestedChatId,
+        requiredRemoteChatId,
+        actualRemoteChatId
+      }, 'Unable to delete WhatsApp message after remote verification failed');
+    }
   }
 
   private async setVerifiedGroupProperty(
@@ -1809,6 +1868,39 @@ function numberPollOptions(options: string[]): string[] {
     const trimmed = option.trim();
     return /^\d+[).:-]\s+/.test(trimmed) ? trimmed : `${index + 1}) ${trimmed}`;
   });
+}
+
+function outboundSendResultFromMessage(sent: any): OutboundSendResult {
+  const messageId = stringValue(sent?.id?._serialized) || stringValue(sent?.id?.id);
+  const remoteChatId = widString(sent?.id?.remote) ?? remoteChatIdFromSerializedMessageId(messageId);
+  return {
+    ...(messageId ? { messageId } : {}),
+    ...(remoteChatId ? { remoteChatId } : {})
+  };
+}
+
+function remoteChatIdFromSerializedMessageId(messageId: string | undefined): string | undefined {
+  if (!messageId) {
+    return undefined;
+  }
+  const match = /^true_([^_]+)_[^_]+$/.exec(messageId) ?? /^false_([^_]+)_[^_]+$/.exec(messageId);
+  return match?.[1];
+}
+
+function widString(value: unknown): string | undefined {
+  const direct = stringValue(value);
+  if (direct) {
+    return direct;
+  }
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  return stringValue(record._serialized) || stringValue(record.id) || undefined;
+}
+
+function stringValue(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 function normalizeMessageCacheLimit(value: number | undefined): number {

@@ -4,11 +4,13 @@ export type ChatContext = 'private' | 'group';
 
 export interface OutboundSendResult {
   messageId?: string;
+  remoteChatId?: string;
 }
 
 export interface SendTextOptions {
   quotedMessageId?: string | undefined;
   mentionedWids?: string[] | undefined;
+  requiredRemoteChatId?: string | undefined;
 }
 
 export interface SendMediaOptions extends SendTextOptions {
@@ -583,8 +585,17 @@ export class MockTransportAdapter implements TransportAdapter {
     }));
   }
 
-  async sendDocument(chatId: string, file: TransportFile): Promise<OutboundSendResult> {
-    this.sent.push({ chatId, kind: 'document', payload: { filename: file.filename, mimeType: file.mimeType } });
+  async sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult> {
+    const cleanOptions = cleanSendOptions(options);
+    this.sent.push({
+      chatId,
+      kind: 'document',
+      payload: {
+        filename: file.filename,
+        mimeType: file.mimeType,
+        ...(cleanOptions ? { options: cleanOptions } : {})
+      }
+    });
     return { messageId: `mock-document-${this.sent.length}` };
   }
 
@@ -828,9 +839,19 @@ function fitsCharacterLimit(value: string, maxCharacters: number | undefined): b
 function mockSendTextOptions(options: SendTextOptions | undefined, chunkIndex: number): SendTextOptions | undefined {
   const chunkOptions: SendTextOptions = {
     ...(chunkIndex === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
-    ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {})
+    ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
+    ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {})
   };
   return Object.keys(chunkOptions).length > 0 ? chunkOptions : undefined;
+}
+
+function cleanSendOptions(options: SendTextOptions | undefined): SendTextOptions | undefined {
+  const clean: SendTextOptions = {
+    ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
+    ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
+    ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {})
+  };
+  return Object.keys(clean).length > 0 ? clean : undefined;
 }
 
 function compareMessagesByTimestamp(left: NormalizedMessage, right: NormalizedMessage): number {
