@@ -89,6 +89,16 @@ const DEFAULT_HISTORY_PREPARATION_WAIT_MS = 4_000;
 const MAX_HISTORY_PREPARATION_WAIT_MS = 30_000;
 const READY_FALLBACK_POLL_INTERVAL_MS = 1_000;
 const READY_FALLBACK_MAX_POLLS = 120;
+const ACK_ERROR = -1;
+const ACK_SERVER = 1;
+const DEFAULT_DELIVERY_ACK_TIMEOUT_MS = 30_000;
+const MAX_RECENT_ACKS = 1_000;
+
+interface AckWaiter {
+  resolve: (ack: number) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
 
 interface WhatsappWebJsAdapterOptions {
   messageCacheLimit?: number | undefined;
@@ -111,6 +121,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private readyFallbackTimer: ReturnType<typeof setInterval> | undefined;
   private readyFallbackPolls = 0;
   private readyFallbackEventListenersAttached = false;
+  private readonly ackWaiters = new Map<string, AckWaiter[]>();
+  private readonly recentAcks = new Map<string, number>();
 
   constructor(
     private readonly config: AppConfig,
@@ -193,6 +205,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           await this.handlers.onMessage?.(normalized);
         }
       });
+    });
+
+    client.on('message_ack', (message: any, ack: number) => {
+      this.rememberAck(message?.id?._serialized ?? message?.id?.id, ack);
     });
 
     client.on('vote_update', (vote: any) => {
@@ -346,6 +362,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async stop(): Promise<void> {
     this.stopReadyFallbackPoll();
+    this.rejectAckWaiters(new Error('WhatsApp transport stopped before message delivery was acknowledged.'));
     await this.client?.destroy();
     this.client = undefined;
   }
@@ -356,6 +373,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       throw new Error('Installed whatsapp-web.js version does not expose logout.');
     }
     this.stopReadyFallbackPoll();
+    this.rejectAckWaiters(new Error('WhatsApp transport unpaired before message delivery was acknowledged.'));
     await client.logout();
     this.client = undefined;
   }
@@ -369,7 +387,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         ...(index === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
         ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {})
       });
-      result = this.verifiedOutboundSendResult('sendText', chatId, sent, options?.requiredRemoteChatId);
+      result = await this.verifiedOutboundSendResult('sendText', chatId, sent, options);
     }
     return result ?? {};
   }
@@ -495,7 +513,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       sendMediaAsDocument: true,
       quotedMessageId: options?.quotedMessageId
     });
-    return this.verifiedOutboundSendResult('sendDocument', chatId, sent, options?.requiredRemoteChatId);
+    return this.verifiedOutboundSendResult('sendDocument', chatId, sent, options);
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
@@ -505,7 +523,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
       ...(options?.waitUntilMsgSent !== undefined ? { waitUntilMsgSent: options.waitUntilMsgSent } : {})
     });
-    return this.verifiedOutboundSendResult('sendMedia', chatId, sent, options?.requiredRemoteChatId);
+    return this.verifiedOutboundSendResult('sendMedia', chatId, sent, options);
   }
 
   async downloadMedia(messageId: string): Promise<DownloadedMedia | null> {
@@ -1119,15 +1137,18 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return new wwebjs.MessageMedia(file.mimeType, buffer.toString('base64'), file.filename);
   }
 
-  private verifiedOutboundSendResult(
+  private async verifiedOutboundSendResult(
     operation: string,
     requestedChatId: string,
     sent: any,
-    requiredRemoteChatId?: string | undefined
-  ): OutboundSendResult {
+    options?: SendTextOptions | undefined
+  ): Promise<OutboundSendResult> {
     const result = outboundSendResultFromMessage(sent);
+    const requiredRemoteChatId = options?.requiredRemoteChatId;
     if (!requiredRemoteChatId) {
-      return result;
+      return options?.waitForServerAck
+        ? this.withServerAck(operation, requestedChatId, sent, result, options.deliveryAckTimeoutMs)
+        : result;
     }
     if (!result.messageId) {
       throw new Error(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
@@ -1140,7 +1161,114 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       void this.deleteMisdeliveredMessage(sent, operation, requestedChatId, requiredRemoteChatId, result.remoteChatId);
       throw new Error(`${operation} returned remote ${result.remoteChatId} for ${requestedChatId}; expected ${requiredRemoteChatId}.`);
     }
-    return result;
+    return options?.waitForServerAck
+      ? this.withServerAck(operation, requestedChatId, sent, result, options.deliveryAckTimeoutMs)
+      : result;
+  }
+
+  private async withServerAck(
+    operation: string,
+    requestedChatId: string,
+    sent: any,
+    result: OutboundSendResult,
+    timeoutMs: number | undefined
+  ): Promise<OutboundSendResult> {
+    if (!result.messageId) {
+      throw new Error(`${operation} did not return a WhatsApp message id for ${requestedChatId}.`);
+    }
+    const ack = await this.waitForServerAck(result.messageId, sent?.ack, timeoutMs);
+    return { ...result, ack };
+  }
+
+  private async waitForServerAck(
+    messageId: string,
+    initialAck: unknown,
+    timeoutMs: number | undefined
+  ): Promise<number> {
+    const currentAck = maxAck(normalizeAck(initialAck), this.recentAcks.get(messageId));
+    if (currentAck !== undefined) {
+      if (currentAck === ACK_ERROR) {
+        throw new Error(`WhatsApp reported an error ACK for ${messageId}.`);
+      }
+      if (currentAck >= ACK_SERVER) {
+        return currentAck;
+      }
+    }
+
+    return new Promise<number>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.removeAckWaiter(messageId, waiter);
+        reject(new Error(`Timed out waiting for WhatsApp server ACK for ${messageId}.`));
+      }, normalizeDeliveryAckTimeoutMs(timeoutMs));
+      const waiter: AckWaiter = {
+        timer,
+        resolve: (ack) => {
+          clearTimeout(timer);
+          resolve(ack);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        }
+      };
+      const waiters = this.ackWaiters.get(messageId) ?? [];
+      waiters.push(waiter);
+      this.ackWaiters.set(messageId, waiters);
+    });
+  }
+
+  private rememberAck(messageId: string | undefined, ackValue: unknown): void {
+    const ack = normalizeAck(ackValue);
+    if (!messageId || ack === undefined) {
+      return;
+    }
+    this.recentAcks.set(messageId, ack);
+    while (this.recentAcks.size > MAX_RECENT_ACKS) {
+      const oldestKey = this.recentAcks.keys().next().value as string | undefined;
+      if (!oldestKey) {
+        break;
+      }
+      this.recentAcks.delete(oldestKey);
+    }
+    const waiters = this.ackWaiters.get(messageId) ?? [];
+    if (waiters.length === 0) {
+      return;
+    }
+    if (ack === ACK_ERROR) {
+      this.ackWaiters.delete(messageId);
+      for (const waiter of waiters) {
+        waiter.reject(new Error(`WhatsApp reported an error ACK for ${messageId}.`));
+      }
+      return;
+    }
+    if (ack >= ACK_SERVER) {
+      this.ackWaiters.delete(messageId);
+      for (const waiter of waiters) {
+        waiter.resolve(ack);
+      }
+    }
+  }
+
+  private removeAckWaiter(messageId: string, waiter: AckWaiter): void {
+    const waiters = this.ackWaiters.get(messageId);
+    if (!waiters) {
+      return;
+    }
+    const next = waiters.filter((candidate) => candidate !== waiter);
+    if (next.length > 0) {
+      this.ackWaiters.set(messageId, next);
+    } else {
+      this.ackWaiters.delete(messageId);
+    }
+  }
+
+  private rejectAckWaiters(error: Error): void {
+    for (const waiters of this.ackWaiters.values()) {
+      for (const waiter of waiters) {
+        waiter.reject(error);
+      }
+    }
+    this.ackWaiters.clear();
   }
 
   private async deleteMisdeliveredMessage(
@@ -1873,9 +2001,11 @@ function numberPollOptions(options: string[]): string[] {
 function outboundSendResultFromMessage(sent: any): OutboundSendResult {
   const messageId = stringValue(sent?.id?._serialized) || stringValue(sent?.id?.id);
   const remoteChatId = widString(sent?.id?.remote) ?? remoteChatIdFromSerializedMessageId(messageId);
+  const ack = normalizeAck(sent?.ack);
   return {
     ...(messageId ? { messageId } : {}),
-    ...(remoteChatId ? { remoteChatId } : {})
+    ...(remoteChatId ? { remoteChatId } : {}),
+    ...(ack !== undefined ? { ack } : {})
   };
 }
 
@@ -1903,6 +2033,20 @@ function stringValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function normalizeAck(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function maxAck(left: number | undefined, right: number | undefined): number | undefined {
+  if (left === undefined) {
+    return right;
+  }
+  if (right === undefined) {
+    return left;
+  }
+  return Math.max(left, right);
+}
+
 function normalizeMessageCacheLimit(value: number | undefined): number {
   const requested = value ?? DEFAULT_MESSAGE_CACHE_LIMIT;
   if (!Number.isFinite(requested) || requested < 0) {
@@ -1917,6 +2061,14 @@ function normalizeHistoryPreparationWaitMs(value: number | undefined): number {
     return DEFAULT_HISTORY_PREPARATION_WAIT_MS;
   }
   return Math.min(MAX_HISTORY_PREPARATION_WAIT_MS, Math.floor(requested));
+}
+
+function normalizeDeliveryAckTimeoutMs(value: number | undefined): number {
+  const requested = value ?? DEFAULT_DELIVERY_ACK_TIMEOUT_MS;
+  if (!Number.isFinite(requested) || requested <= 0) {
+    return DEFAULT_DELIVERY_ACK_TIMEOUT_MS;
+  }
+  return Math.floor(requested);
 }
 
 function pairingCodeCooldownMs(value: number | undefined): number {

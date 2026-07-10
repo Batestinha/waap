@@ -4,7 +4,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import type { BotJobQueue } from '../../jobs/queue';
 import { enqueueJob, enqueuePluginJob } from '../../jobs/queue';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
-import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
+import type { GroupCapabilities, OutboundSendResult, TransportAdapter } from '../../transport/transportTypes';
 import { decommissionManagedGroup, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
 import type { GroupManager } from '../../governance/groups/groupManager';
 import type { PrivateRecipientResolution } from '../../identity/privateRecipientResolver';
@@ -46,9 +46,16 @@ type ResolvedExecutePluginActionInput = ExecutePluginActionInput & {
 interface PluginActionRecipientResolutionAudit {
   originalChatId: string;
   resolvedChatId: string;
+  deliveryChatIds: string[];
   canonicalWid: string;
   aliases: string[];
   identityId?: string | undefined;
+}
+
+interface TextAndDocumentSendResult {
+  deliveryChatId: string;
+  documentSent: OutboundSendResult;
+  textSent?: OutboundSendResult | undefined;
 }
 
 export class PluginActionExecutor {
@@ -276,6 +283,7 @@ export class PluginActionExecutor {
       : {
           originalChatId: recipient.originalWid,
           resolvedChatId: recipient.chatId,
+          deliveryChatIds: recipient.deliveryChatIds,
           canonicalWid: recipient.canonicalWid,
           aliases: recipient.aliases,
           ...(recipient.identityId ? { identityId: recipient.identityId } : {})
@@ -369,21 +377,23 @@ export class PluginActionExecutor {
         return;
       case 'message.sendTextAndDocument':
         try {
-          if (action.text?.trim()) {
-            await this.deps.transport.sendText(action.chatId, action.text, {
-              ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
-            });
-          }
-          await this.deps.transport.sendDocument(action.chatId, action.file, {
-            ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
-          });
+          const sent = await this.sendTextAndDocumentWithPrivateFallback(input, action);
           if (action.successAudit) {
             await this.deps.audit.record({
               scopeId: input.scopeId,
               ...(input.groupId ? { groupId: input.groupId } : {}),
               action: action.successAudit.action,
               ...(action.successAudit.targetJson ? { targetJson: action.successAudit.targetJson } : {}),
-              ...(action.successAudit.metadataJson ? { metadataJson: action.successAudit.metadataJson } : {})
+              metadataJson: {
+                ...(action.successAudit.metadataJson ?? {}),
+                deliveryChatId: sent.deliveryChatId,
+                ...(sent.documentSent.messageId ? { documentMessageId: sent.documentSent.messageId } : {}),
+                ...(sent.documentSent.remoteChatId ? { documentRemoteChatId: sent.documentSent.remoteChatId } : {}),
+                ...(sent.documentSent.ack !== undefined ? { documentAck: sent.documentSent.ack } : {}),
+                ...(sent.textSent?.messageId ? { textMessageId: sent.textSent.messageId } : {}),
+                ...(sent.textSent?.remoteChatId ? { textRemoteChatId: sent.textSent.remoteChatId } : {}),
+                ...(sent.textSent?.ack !== undefined ? { textAck: sent.textSent.ack } : {})
+              }
             });
           }
         } catch (error) {
@@ -580,6 +590,38 @@ export class PluginActionExecutor {
     }
   }
 
+  private async sendTextAndDocumentWithPrivateFallback(
+    input: ResolvedExecutePluginActionInput,
+    action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>
+  ): Promise<TextAndDocumentSendResult> {
+    const deliveryChatIds = deliveryChatIdsFor(input, action);
+    const failures: Array<{ chatId: string; reason: string }> = [];
+
+    for (const deliveryChatId of deliveryChatIds) {
+      let documentSent: OutboundSendResult;
+      try {
+        documentSent = await this.deps.transport.sendDocument(deliveryChatId, action.file, {
+          waitForServerAck: true,
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
+        });
+      } catch (error) {
+        failures.push({ chatId: deliveryChatId, reason: errorMessage(error) });
+        continue;
+      }
+
+      let textSent: OutboundSendResult | undefined;
+      if (action.text?.trim()) {
+        textSent = await this.deps.transport.sendText(deliveryChatId, action.text, {
+          waitForServerAck: true,
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {})
+        });
+      }
+      return { deliveryChatId, documentSent, ...(textSent ? { textSent } : {}) };
+    }
+
+    throw new Error(deliveryFailureMessage(failures));
+  }
+
   private async executeGroupDecommission(input: {
     chatId: string;
     decommissionChildren?: boolean | undefined;
@@ -669,4 +711,35 @@ export class PluginActionExecutor {
       }
     };
   }
+}
+
+function deliveryChatIdsFor(
+  input: ResolvedExecutePluginActionInput,
+  action: Extract<PluginAction, { type: 'message.sendTextAndDocument' }>
+): string[] {
+  if (action.requiredRemoteChatId) {
+    return [action.chatId];
+  }
+  return uniqueStrings([
+    action.chatId,
+    ...(input.recipientResolution?.deliveryChatIds ?? [])
+  ]);
+}
+
+function deliveryFailureMessage(failures: Array<{ chatId: string; reason: string }>): string {
+  if (failures.length === 0) {
+    return 'No delivery aliases were available.';
+  }
+  if (failures.length === 1) {
+    return failures[0]!.reason;
+  }
+  return `All delivery aliases failed: ${failures.map((failure) => `${failure.chatId}: ${failure.reason}`).join('; ')}`;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }

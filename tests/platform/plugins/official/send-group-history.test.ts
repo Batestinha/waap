@@ -76,7 +76,6 @@ describe('official.send-group-history', () => {
         type: 'message.sendTextAndDocument',
         chatId: 'new@c.us',
         text: 'Catch up here.',
-        requiredRemoteChatId: 'new@c.us',
         file: {
           filename: 'launch-group-archive.pdf',
           mimeType: 'application/pdf',
@@ -180,8 +179,7 @@ describe('official.send-group-history', () => {
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'message.sendTextAndDocument',
       chatId: 'new@c.us',
-      text: 'History for Launch Group.',
-      requiredRemoteChatId: 'new@c.us'
+      text: 'History for Launch Group.'
     }));
   });
 
@@ -308,6 +306,7 @@ describe('official.send-group-history', () => {
     const resolvePrivateRecipient = vi.fn(async (wid: string) => ({
       originalWid: wid,
       chatId: '351962326736@c.us',
+      deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
       canonicalWid: '351962326736@c.us',
       aliases: ['351962326736@c.us', '75570285142027@lid'],
       dedupeKey: 'identity:ivo-id',
@@ -341,13 +340,13 @@ describe('official.send-group-history', () => {
         type: 'message.sendTextAndDocument',
         chatId: '351962326736@c.us',
         text: 'Catch up here.',
-        requiredRemoteChatId: '351962326736@c.us',
         successAudit: expect.objectContaining({
           action: 'send-group-history.sent',
           targetJson: expect.objectContaining({
             userWid: '351962326736@c.us',
             eventUserWid: '75570285142027@lid',
             deliveryChatId: '351962326736@c.us',
+            deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
             aliases: ['351962326736@c.us', '75570285142027@lid']
           })
         })

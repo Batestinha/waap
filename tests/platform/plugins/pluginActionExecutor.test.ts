@@ -156,6 +156,7 @@ describe('PluginActionExecutor', () => {
       resolve: vi.fn(async () => ({
         originalWid: '75570285142027@lid',
         chatId: '351962326736@c.us',
+        deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
         canonicalWid: '351962326736@c.us',
         aliases: ['351962326736@c.us', '75570285142027@lid'],
         dedupeKey: 'identity:ivo-id',
@@ -195,6 +196,7 @@ describe('PluginActionExecutor', () => {
         recipientResolution: {
           originalChatId: '75570285142027@lid',
           resolvedChatId: '351962326736@c.us',
+          deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
           canonicalWid: '351962326736@c.us',
           aliases: ['351962326736@c.us', '75570285142027@lid'],
           identityId: 'ivo-id'
@@ -659,7 +661,6 @@ describe('PluginActionExecutor', () => {
         type: 'message.sendTextAndDocument',
         chatId: '351962326736@c.us',
         text: 'Catch up here.',
-        requiredRemoteChatId: '351962326736@c.us',
         file: {
           filename: 'history.pdf',
           mimeType: 'application/pdf',
@@ -677,28 +678,105 @@ describe('PluginActionExecutor', () => {
 
     expect(transport.sentMessages).toMatchObject([
       {
-        kind: 'text',
-        chatId: '351962326736@c.us',
-        payload: {
-          text: 'Catch up here.',
-          options: { requiredRemoteChatId: '351962326736@c.us' }
-        }
-      },
-      {
         kind: 'document',
         chatId: '351962326736@c.us',
         payload: {
           filename: 'history.pdf',
           mimeType: 'application/pdf',
-          options: { requiredRemoteChatId: '351962326736@c.us' }
+          options: { waitForServerAck: true }
+        }
+      },
+      {
+        kind: 'text',
+        chatId: '351962326736@c.us',
+        payload: {
+          text: 'Catch up here.',
+          options: { waitForServerAck: true }
         }
       }
     ]);
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
       action: 'send-group-history.sent',
-      metadataJson: { messageCount: 12 }
+      metadataJson: expect.objectContaining({
+        messageCount: 12,
+        documentAck: 1,
+        textAck: 1
+      })
     }));
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  it('falls back to an equivalent private delivery alias when the document ACK fails', async () => {
+    class FallbackTransport extends MockTransportAdapter {
+      override async sendDocument(...args: Parameters<MockTransportAdapter['sendDocument']>): ReturnType<MockTransportAdapter['sendDocument']> {
+        if (args[0] === '351962326736@c.us') {
+          throw new Error('WhatsApp reported an error ACK for true_75570285142027@lid_msg.');
+        }
+        return super.sendDocument(...args);
+      }
+    }
+    const transport = new FallbackTransport();
+    const audit = auditMock();
+    const privateRecipientResolver = {
+      resolve: vi.fn(async () => ({
+        originalWid: '351962326736@c.us',
+        chatId: '351962326736@c.us',
+        deliveryChatIds: ['351962326736@c.us', '75570285142027@lid'],
+        canonicalWid: '351962326736@c.us',
+        aliases: ['351962326736@c.us', '75570285142027@lid'],
+        dedupeKey: 'identity:ivo-id',
+        identityId: 'ivo-id'
+      }))
+    };
+    const executor = executorFor({ transport, audit, privateRecipientResolver });
+
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: {
+        type: 'message.sendTextAndDocument',
+        chatId: '351962326736@c.us',
+        text: 'Catch up here.',
+        file: {
+          filename: 'history.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF')
+        },
+        successAudit: {
+          action: 'send-group-history.sent',
+          metadataJson: { messageCount: 12 }
+        },
+        failureAudit: {
+          action: 'send-group-history.failed'
+        }
+      }
+    });
+
+    expect(transport.sentMessages).toMatchObject([
+      {
+        kind: 'document',
+        chatId: '75570285142027@lid',
+        payload: {
+          options: { waitForServerAck: true }
+        }
+      },
+      {
+        kind: 'text',
+        chatId: '75570285142027@lid',
+        payload: {
+          text: 'Catch up here.',
+          options: { waitForServerAck: true }
+        }
+      }
+    ]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'send-group-history.sent',
+      metadataJson: expect.objectContaining({
+        deliveryChatId: '75570285142027@lid',
+        documentAck: 1,
+        textAck: 1
+      })
+    }));
   });
 
   it('records composite send failure audit and blocks success audit when delivery fails', async () => {
@@ -718,7 +796,6 @@ describe('PluginActionExecutor', () => {
         type: 'message.sendTextAndDocument',
         chatId: '351962326736@c.us',
         text: 'Catch up here.',
-        requiredRemoteChatId: '351962326736@c.us',
         file: {
           filename: 'history.pdf',
           mimeType: 'application/pdf',

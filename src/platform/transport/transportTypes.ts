@@ -5,12 +5,15 @@ export type ChatContext = 'private' | 'group';
 export interface OutboundSendResult {
   messageId?: string;
   remoteChatId?: string;
+  ack?: number;
 }
 
 export interface SendTextOptions {
   quotedMessageId?: string | undefined;
   mentionedWids?: string[] | undefined;
   requiredRemoteChatId?: string | undefined;
+  waitForServerAck?: boolean | undefined;
+  deliveryAckTimeoutMs?: number | undefined;
 }
 
 export interface SendMediaOptions extends SendTextOptions {
@@ -464,7 +467,7 @@ export class MockTransportAdapter implements TransportAdapter {
       });
       messageId = `mock-text-${this.sent.length}`;
     }
-    return messageId ? { messageId } : {};
+    return messageId ? { messageId, ...(options?.waitForServerAck ? { ack: 1 } : {}) } : {};
   }
 
   async sendPoll(chatId: string, question: string, options: string[], config?: SendPollConfig): Promise<OutboundSendResult> {
@@ -596,12 +599,18 @@ export class MockTransportAdapter implements TransportAdapter {
         ...(cleanOptions ? { options: cleanOptions } : {})
       }
     });
-    return { messageId: `mock-document-${this.sent.length}` };
+    return {
+      messageId: `mock-document-${this.sent.length}`,
+      ...(options?.waitForServerAck ? { ack: 1 } : {})
+    };
   }
 
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
     this.sent.push({ chatId, kind: 'media', payload: { filename: file.filename, mimeType: file.mimeType, options } });
-    return { messageId: `mock-media-${this.sent.length}` };
+    return {
+      messageId: `mock-media-${this.sent.length}`,
+      ...(options?.waitForServerAck ? { ack: 1 } : {})
+    };
   }
 
   async downloadMedia(): Promise<DownloadedMedia | null> {
@@ -840,7 +849,9 @@ function mockSendTextOptions(options: SendTextOptions | undefined, chunkIndex: n
   const chunkOptions: SendTextOptions = {
     ...(chunkIndex === 0 && options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
     ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
-    ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {})
+    ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {}),
+    ...(options?.waitForServerAck ? { waitForServerAck: options.waitForServerAck } : {}),
+    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {})
   };
   return Object.keys(chunkOptions).length > 0 ? chunkOptions : undefined;
 }
@@ -849,7 +860,9 @@ function cleanSendOptions(options: SendTextOptions | undefined): SendTextOptions
   const clean: SendTextOptions = {
     ...(options?.quotedMessageId ? { quotedMessageId: options.quotedMessageId } : {}),
     ...(options?.mentionedWids?.length ? { mentionedWids: options.mentionedWids } : {}),
-    ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {})
+    ...(options?.requiredRemoteChatId ? { requiredRemoteChatId: options.requiredRemoteChatId } : {}),
+    ...(options?.waitForServerAck ? { waitForServerAck: options.waitForServerAck } : {}),
+    ...(options?.deliveryAckTimeoutMs ? { deliveryAckTimeoutMs: options.deliveryAckTimeoutMs } : {})
   };
   return Object.keys(clean).length > 0 ? clean : undefined;
 }

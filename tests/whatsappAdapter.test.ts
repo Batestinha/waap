@@ -1143,6 +1143,49 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.deletedMessageIds).toEqual(['true_75570285142027@lid_3EB0LID']);
   });
 
+  it('waits for WhatsApp server ACK when requested', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.sendMessageIds = ['true_188321565282367@lid_3EB0ACK'];
+    fake.client.sendMessageAcks = [0];
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    const send = adapter.sendDocument('188321565282367@lid', {
+      filename: 'history.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF')
+    }, {
+      waitForServerAck: true,
+      deliveryAckTimeoutMs: 1_000
+    });
+    await fake.client.emit('message_ack', {
+      id: { _serialized: 'true_188321565282367@lid_3EB0ACK' }
+    }, 1);
+
+    await expect(send).resolves.toEqual({
+      messageId: 'true_188321565282367@lid_3EB0ACK',
+      remoteChatId: '188321565282367@lid',
+      ack: 1
+    });
+  });
+
+  it('fails verified sends when WhatsApp never ACKs local message creation', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.sendMessageIds = ['true_75570285142027@lid_3EB0LOCALONLY'];
+    fake.client.sendMessageAcks = [0];
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await adapter.start({});
+    await expect(adapter.sendDocument('75570285142027@lid', {
+      filename: 'history.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF')
+    }, {
+      waitForServerAck: true,
+      deliveryAckTimeoutMs: 1
+    })).rejects.toThrow('Timed out waiting for WhatsApp server ACK for true_75570285142027@lid_3EB0LOCALONLY.');
+  });
+
   it('sends media without the document flag and preserves captions', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
@@ -1307,6 +1350,7 @@ class FakeWhatsappClient {
   syncHistoryCalls: string[] = [];
   syncHistoryResult = false;
   sendMessageIds: string[] = [];
+  sendMessageAcks: number[] = [];
   createGroupResult: unknown = {
     title: 'Created Group',
     gid: { _serialized: 'created-group@g.us' },
@@ -1369,6 +1413,7 @@ class FakeWhatsappClient {
       ...(options ? { options } : {})
     });
     const serialized = this.sendMessageIds.shift() ?? 'sent-message-1';
+    const ack = this.sendMessageAcks.shift();
     return {
       id: {
         _serialized: serialized,
@@ -1376,6 +1421,7 @@ class FakeWhatsappClient {
           ? { _serialized: remoteFromSerializedMessageId(serialized) }
           : undefined
       },
+      ...(ack !== undefined ? { ack } : {}),
       delete: async () => {
         this.deletedMessageIds.push(serialized);
       }

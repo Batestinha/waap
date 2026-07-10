@@ -10,6 +10,7 @@ import {
   MockTransportAdapter,
   type NormalizedMessage,
   type NormalizedParticipantChangeEvent,
+  type OutboundSendResult,
   type TransportAdapter,
   type TransportFile,
   type TransportPrivateProbeHealthReport
@@ -1850,25 +1851,22 @@ async function sendConfiguredGroupHistoryManually(
 
     try {
       const introText = pluginConfig.introText.trim();
+      let text: string | undefined;
       if (introText.length > 0) {
         const t = await input.i18n.translatorForIdentity(recipient.canonicalWid, parsed.scopeId);
-        const text = introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
-          ? t('official.send-group-history.introText')
-          : introText;
-        await input.transport.sendText(
-          recipient.chatId,
-          renderSendGroupHistoryIntroText(text, document.chatTitle || parsed.chatId),
-          { requiredRemoteChatId: recipient.chatId }
+        text = renderSendGroupHistoryIntroText(
+          introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
+            ? t('official.send-group-history.introText')
+            : introText,
+          document.chatTitle || parsed.chatId
         );
       }
-
-      const sent = await input.transport.sendDocument(recipient.chatId, {
+      const sent = await sendManualGroupHistoryBundle(input.transport, recipient, {
         filename: document.filename,
         mimeType: document.mimeType,
         buffer: document.buffer
-      }, {
-        requiredRemoteChatId: recipient.chatId
-      });
+      }, text);
+
       await input.audit.record({
         scopeId: parsed.scopeId,
         action: 'send-group-history.manual_sent',
@@ -1877,17 +1875,28 @@ async function sendConfiguredGroupHistoryManually(
           filename: document.filename,
           sizeBytes: document.buffer.length,
           messageCount: document.messageCount,
-          ...(sent.messageId ? { messageId: sent.messageId } : {})
+          deliveryChatId: sent.deliveryChatId,
+          ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
+          ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
+          ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {}),
+          ...(sent.textSent?.messageId ? { textMessageId: sent.textSent.messageId } : {}),
+          ...(sent.textSent?.remoteChatId ? { textRemoteChatId: sent.textSent.remoteChatId } : {}),
+          ...(sent.textSent?.ack !== undefined ? { textAck: sent.textSent.ack } : {})
         }
       });
       results.push({
         requestedWid,
-        deliveryChatId: recipient.chatId,
+        deliveryChatId: sent.deliveryChatId,
         canonicalWid: recipient.canonicalWid,
         filename: document.filename,
         sizeBytes: document.buffer.length,
         messageCount: document.messageCount,
-        ...(sent.messageId ? { messageId: sent.messageId } : {})
+        ...(sent.documentSent.messageId ? { messageId: sent.documentSent.messageId } : {}),
+        ...(sent.documentSent.remoteChatId ? { remoteChatId: sent.documentSent.remoteChatId } : {}),
+        ...(sent.documentSent.ack !== undefined ? { ack: sent.documentSent.ack } : {}),
+        ...(sent.textSent?.messageId ? { textMessageId: sent.textSent.messageId } : {}),
+        ...(sent.textSent?.remoteChatId ? { textRemoteChatId: sent.textSent.remoteChatId } : {}),
+        ...(sent.textSent?.ack !== undefined ? { textAck: sent.textSent.ack } : {})
       });
     } catch (error) {
       const reason = errorMessage(error);
@@ -1915,6 +1924,43 @@ async function sendConfiguredGroupHistoryManually(
   };
 }
 
+interface ManualGroupHistoryBundleSendResult {
+  deliveryChatId: string;
+  documentSent: OutboundSendResult;
+  textSent?: OutboundSendResult | undefined;
+}
+
+async function sendManualGroupHistoryBundle(
+  transport: TransportAdapter,
+  recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>,
+  file: TransportFile,
+  text: string | undefined
+): Promise<ManualGroupHistoryBundleSendResult> {
+  const failures: Array<{ chatId: string; reason: string }> = [];
+  const deliveryChatIds = uniqueStrings([
+    recipient.chatId,
+    ...recipient.deliveryChatIds
+  ]);
+
+  for (const deliveryChatId of deliveryChatIds) {
+    let documentSent: OutboundSendResult;
+    try {
+      documentSent = await transport.sendDocument(deliveryChatId, file, { waitForServerAck: true });
+    } catch (error) {
+      failures.push({ chatId: deliveryChatId, reason: errorMessage(error) });
+      continue;
+    }
+
+    let textSent: OutboundSendResult | undefined;
+    if (text?.trim()) {
+      textSent = await transport.sendText(deliveryChatId, text, { waitForServerAck: true });
+    }
+    return { deliveryChatId, documentSent, ...(textSent ? { textSent } : {}) };
+  }
+
+  throw new Error(deliveryFailureMessage(failures));
+}
+
 function sendGroupHistoryManualTarget(
   parsed: z.infer<typeof runtimeActionSchemas.sendGroupHistoryManual>,
   recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>
@@ -1926,6 +1972,7 @@ function sendGroupHistoryManualTarget(
     userWid: recipient.canonicalWid,
     requestedWid: recipient.originalWid,
     deliveryChatId: recipient.chatId,
+    deliveryChatIds: recipient.deliveryChatIds,
     aliases: recipient.aliases
   };
 }
@@ -1936,6 +1983,20 @@ function renderSendGroupHistoryIntroText(text: string, groupDisplayName: string)
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function deliveryFailureMessage(failures: Array<{ chatId: string; reason: string }>): string {
+  if (failures.length === 0) {
+    return 'No delivery aliases were available.';
+  }
+  if (failures.length === 1) {
+    return failures[0]!.reason;
+  }
+  return `All delivery aliases failed: ${failures.map((failure) => `${failure.chatId}: ${failure.reason}`).join('; ')}`;
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
 async function boundOwnerWid(owners: OwnerManager): Promise<string> {

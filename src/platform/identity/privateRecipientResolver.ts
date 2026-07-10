@@ -7,6 +7,7 @@ import { IdentityRepository, type IdentityAddressInput } from '../governance/own
 export interface PrivateRecipientResolution {
   originalWid: string;
   chatId: string;
+  deliveryChatIds: string[];
   canonicalWid: string;
   aliases: string[];
   dedupeKey: string;
@@ -47,7 +48,8 @@ export class PrivateRecipientResolver {
       persistedIdentity?.wid,
       ...(persistedIdentity?.aliases.map((alias) => alias.wid) ?? [])
     ].filter((alias): alias is string => Boolean(alias)));
-    const chatId = preferredPrivateWid(allAliases, originalWid);
+    const deliveryChatIds = preferredDeliveryPrivateWids(allAliases, originalWid);
+    const chatId = deliveryChatIds[0] ?? originalWid;
     const canonicalWid = preferredPrivateWid([
       persistedIdentity?.wid,
       ...allAliases
@@ -56,6 +58,7 @@ export class PrivateRecipientResolver {
     return {
       originalWid,
       chatId,
+      deliveryChatIds,
       canonicalWid,
       aliases: allAliases,
       dedupeKey: persistedIdentity?.id ? `identity:${persistedIdentity.id}` : `wid:${canonicalWid}`,
@@ -134,6 +137,7 @@ function unresolvedRecipient(wid: string): PrivateRecipientResolution {
   return {
     originalWid: wid,
     chatId: wid,
+    deliveryChatIds: wid ? [wid] : [],
     canonicalWid: wid,
     aliases: wid ? [wid] : [],
     dedupeKey: `wid:${wid}`
@@ -153,6 +157,16 @@ function preferredPrivateWid(wids: string[], fallback: string): string {
     wids.find(isLidWid) ??
     wids.find((wid) => wid && !isGroupWid(wid)) ??
     fallback;
+}
+
+function preferredDeliveryPrivateWids(wids: string[], fallback: string): string[] {
+  const candidates = uniqueStrings(wids.filter((wid) => wid && !isGroupWid(wid)));
+  return uniqueStrings([
+    ...(fallback && !isGroupWid(fallback) ? [fallback] : []),
+    ...candidates.filter(isLidWid),
+    ...candidates.filter(isPhoneWid),
+    ...candidates
+  ]);
 }
 
 function addressKind(wid: string): string | undefined {
