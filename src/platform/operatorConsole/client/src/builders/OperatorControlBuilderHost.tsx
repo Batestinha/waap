@@ -992,9 +992,7 @@ function SendGroupHistoryPreparePanel(props: {
                         <div className="resource-list-field"><dt>Sendable</dt><dd>{numberValue(group.deliveryMessageCount ?? group.archivedMessageCount)}</dd></div>
                         <div className="resource-list-field"><dt>First</dt><dd>{stringValue(group.firstMessageAt, 'None')}</dd></div>
                         <div className="resource-list-field"><dt>Last</dt><dd>{stringValue(group.lastMessageAt, 'None')}</dd></div>
-                        <div className="resource-list-field"><dt>PDF size</dt><dd>{formatBytes(numberValue(group.estimatedPdfExportBytes))}</dd></div>
                       </dl>
-                      {stringValue(group.exportError) ? <Alert type="error" showIcon message={stringValue(group.exportError)} /> : null}
                     </article>
                   );
                 })}
@@ -1811,20 +1809,6 @@ function EventsTemplateBuilder(props: {
 
 function controlById(controls: ControlValueResponse[], id: string): ControlValueResponse | undefined {
   return controls.find((control) => control.descriptor.id === id);
-}
-
-function formatBytes(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) {
-    return '0 B';
-  }
-  const units = ['B', 'KiB', 'MiB', 'GiB'];
-  let amount = value;
-  let unitIndex = 0;
-  while (amount >= 1024 && unitIndex < units.length - 1) {
-    amount /= 1024;
-    unitIndex += 1;
-  }
-  return `${amount >= 10 || unitIndex === 0 ? amount.toFixed(0) : amount.toFixed(1)} ${units[unitIndex]}`;
 }
 
 interface SendGroupHistoryGroupOption {
