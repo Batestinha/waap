@@ -94,9 +94,15 @@ import { PiwigoRuntimeActions } from './piwigoRuntimeActions';
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../../plugins/official/piwigo-gallery/manifest';
 import { adoptEventLifecycle } from '../../plugins/official/community-events/adoption';
 import { EVENTS_PLUGIN_ID } from '../../plugins/official/community-events/manifest';
+import {
+  DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT,
+  parseSendGroupHistoryConfig
+} from '../../plugins/official/send-group-history/config';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
 import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adminRoleMutation';
 
+const SEND_GROUP_HISTORY_PLUGIN_ID = 'official.send-group-history';
+const SEND_GROUP_HISTORY_DAY_MS = 24 * 60 * 60 * 1000;
 const GROUP_CAPABILITY_REFRESH_INTERVAL_MS = 60_000;
 const GROUP_PARTICIPANT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 const GROUP_PARTICIPANT_SYNC_ACTIONS = new Set<NormalizedParticipantChangeEvent['action']>([
@@ -429,7 +435,11 @@ async function main(): Promise<void> {
       config,
       transport,
       chatArchive,
+      chatArchiveExporter,
       runtimeConfig,
+      pluginManager,
+      privateRecipientResolver,
+      audit: new PrismaAuditLogger(prisma),
       queue,
       officialEventsAdopt: async (body) => {
         if (!officialEventsAdopt) {
@@ -1406,6 +1416,11 @@ const runtimeActionSchemas = {
     chatId: runtimeGroupChatIdSchema,
     value: z.unknown().optional()
   }).strict(),
+  sendGroupHistoryManual: z.object({
+    scopeId: z.string().trim().min(1),
+    chatId: runtimeGroupChatIdSchema,
+    recipientWids: z.array(z.string().trim().min(1)).min(1).max(10)
+  }).strict(),
   groupScopeLink: z.object({
     scopeId: z.string().trim().min(1),
     chatId: runtimeGroupChatIdSchema
@@ -1443,7 +1458,11 @@ function createRuntimeAdminActions(input: {
   config: Awaited<ReturnType<typeof loadConfigWithDbOverrides>>;
   transport: TransportAdapter;
   chatArchive: ChatArchiveService;
+  chatArchiveExporter: ChatArchiveExportService;
   runtimeConfig: RuntimeConfigService;
+  pluginManager: PluginManager;
+  privateRecipientResolver: PrivateRecipientResolver;
+  audit: PrismaAuditLogger;
   queue: ReturnType<typeof createJobQueue>;
   officialEventsAdopt: (body: unknown) => Promise<unknown>;
   piwigoConfigForScope: (scopeId: string) => Promise<Record<string, unknown>>;
@@ -1467,6 +1486,8 @@ function createRuntimeAdminActions(input: {
       switch (actionId) {
         case 'official.community-events.adopt':
           return input.officialEventsAdopt(body);
+        case 'official.send-group-history.manualSend':
+          return sendConfiguredGroupHistoryManually(body, input);
         case 'group.discover': {
           const groups = await input.groups.discover(input.transport);
           await input.groups.refreshCapabilitySnapshots(input.transport);
@@ -1775,6 +1796,122 @@ function createRuntimeAdminActions(input: {
       }
     }
   };
+}
+
+async function sendConfiguredGroupHistoryManually(
+  body: unknown,
+  input: {
+    i18n: I18nService;
+    transport: TransportAdapter;
+    chatArchiveExporter: ChatArchiveExportService;
+    pluginManager: PluginManager;
+    privateRecipientResolver: PrivateRecipientResolver;
+    audit: PrismaAuditLogger;
+  }
+): Promise<unknown> {
+  const parsed = runtimeActionSchemas.sendGroupHistoryManual.parse(body);
+  const pluginConfig = parseSendGroupHistoryConfig(
+    (await input.pluginManager.resolveConfig(SEND_GROUP_HISTORY_PLUGIN_ID, parsed.scopeId)).config
+  );
+  const since = pluginConfig.historyDays
+    ? new Date(Date.now() - pluginConfig.historyDays * SEND_GROUP_HISTORY_DAY_MS)
+    : undefined;
+  const results = [];
+
+  for (const requestedWid of parsed.recipientWids) {
+    const recipient = await input.privateRecipientResolver.resolve(requestedWid);
+    const document = await input.chatArchiveExporter.exportChat({
+      actorWid: recipient.canonicalWid,
+      chatId: parsed.chatId,
+      format: 'pdf',
+      ...(since ? { since } : {}),
+      skipAuthorization: true
+    });
+
+    if (document.messageCount === 0) {
+      await input.audit.record({
+        scopeId: parsed.scopeId,
+        action: 'send-group-history.manual_skipped',
+        targetJson: sendGroupHistoryManualTarget(parsed, recipient),
+        metadataJson: {
+          reason: 'empty-archive',
+          messageCount: document.messageCount
+        }
+      });
+      results.push({
+        requestedWid,
+        deliveryChatId: recipient.chatId,
+        canonicalWid: recipient.canonicalWid,
+        skipped: true,
+        reason: 'empty-archive'
+      });
+      continue;
+    }
+
+    const introText = pluginConfig.introText.trim();
+    if (introText.length > 0) {
+      const t = await input.i18n.translatorForIdentity(recipient.canonicalWid, parsed.scopeId);
+      const text = introText === DEFAULT_ARCHIVE_HISTORY_INTRO_TEXT
+        ? t('official.send-group-history.introText')
+        : introText;
+      await input.transport.sendText(
+        recipient.chatId,
+        renderSendGroupHistoryIntroText(text, document.chatTitle || parsed.chatId)
+      );
+    }
+
+    const sent = await input.transport.sendDocument(recipient.chatId, {
+      filename: document.filename,
+      mimeType: document.mimeType,
+      buffer: document.buffer
+    });
+    await input.audit.record({
+      scopeId: parsed.scopeId,
+      action: 'send-group-history.manual_sent',
+      targetJson: sendGroupHistoryManualTarget(parsed, recipient),
+      metadataJson: {
+        filename: document.filename,
+        sizeBytes: document.buffer.length,
+        messageCount: document.messageCount,
+        ...(sent.messageId ? { messageId: sent.messageId } : {})
+      }
+    });
+    results.push({
+      requestedWid,
+      deliveryChatId: recipient.chatId,
+      canonicalWid: recipient.canonicalWid,
+      filename: document.filename,
+      sizeBytes: document.buffer.length,
+      messageCount: document.messageCount,
+      ...(sent.messageId ? { messageId: sent.messageId } : {})
+    });
+  }
+
+  return {
+    scopeId: parsed.scopeId,
+    chatId: parsed.chatId,
+    historySince: since?.toISOString() ?? null,
+    results
+  };
+}
+
+function sendGroupHistoryManualTarget(
+  parsed: z.infer<typeof runtimeActionSchemas.sendGroupHistoryManual>,
+  recipient: Awaited<ReturnType<PrivateRecipientResolver['resolve']>>
+): Record<string, unknown> {
+  return {
+    pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,
+    scopeId: parsed.scopeId,
+    chatId: parsed.chatId,
+    userWid: recipient.canonicalWid,
+    requestedWid: recipient.originalWid,
+    deliveryChatId: recipient.chatId,
+    aliases: recipient.aliases
+  };
+}
+
+function renderSendGroupHistoryIntroText(text: string, groupDisplayName: string): string {
+  return text.replace(/\{groupDisplayName\}/g, groupDisplayName.trim() || groupDisplayName);
 }
 
 async function boundOwnerWid(owners: OwnerManager): Promise<string> {
