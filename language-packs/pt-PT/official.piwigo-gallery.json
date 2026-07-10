@@ -30,6 +30,8 @@
   "official.piwigo-gallery.registered": "Conta Piwigo criada para {username}.",
   "official.piwigo-gallery.registeredPending": "Conta Piwigo criada para {username}; está à espera de aprovação antes de os carregamentos/inícios de sessão funcionarem.",
   "official.piwigo-gallery.multipleEligibleScopes": "Esta conta de WhatsApp pertence a vários grupos com Piwigo ativo. Faz o registo pela página web do Piwigo para poderes escolher o grupo.",
+  "official.piwigo-gallery.accountRequiredWithProfileUrl": "O carregamento para a galeria precisa de uma conta Piwigo ligada a esta identidade WhatsApp.\n\n1. Cria uma conta {accountLabel}: responde /register gallery O Teu Nome.\n\nJá tens uma conta? Vai a {profileUrl}, inicia sessão e adiciona o teu número de WhatsApp.",
+  "official.piwigo-gallery.accountRequired": "O carregamento para a galeria precisa de uma conta Piwigo ligada a esta identidade WhatsApp.\n\n1. Cria uma conta {accountLabel}: responde /register gallery O Teu Nome.\n\nJá tens uma conta? Inicia sessão no Piwigo e adiciona o teu número de WhatsApp.",
   "official.piwigo-gallery.noPeople": "O Piwigo não devolveu pessoas selecionáveis.",
   "official.piwigo-gallery.uploadAlreadyActive": "Já tens um carregamento de galeria ativo aqui. Usa /upload ou /cancel primeiro.",
   "official.piwigo-gallery.uploadStartedGroup": "Enviei aqui as perguntas de configuração. Responde-lhes para começar a recolher documentos.",

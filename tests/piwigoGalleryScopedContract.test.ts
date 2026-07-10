@@ -290,6 +290,79 @@ describe('Piwigo gallery scoped contract', () => {
     expect(registerPromptHandler).toHaveBeenCalledOnce();
   });
 
+  it('directs unlinked upload users to account setup instead of starting an upload', async () => {
+    const store = new MemoryPluginDataStore();
+    const startFlow = vi.fn(async () => 'flow-1');
+    const registerPromptHandler = vi.fn();
+    const router = new CommandRouter(
+      {
+        authorize: vi.fn(async () => ({
+          allowed: true,
+          scopeId: 'scope-1',
+          groupId: 'group-1',
+          groupWid: 'group@g.us',
+          managementMode: 'MANAGE'
+        }))
+      } as never,
+      undefined,
+      false,
+      new I18nService()
+    );
+    piwigoGalleryPlugin.registerCommands?.({
+      router,
+      permissions: {} as never,
+      config: {
+        PIWIGO_GALLERY_DEFAULT_BASE_URL: 'http://piwigo-gallery',
+        PIWIGO_GALLERY_DEFAULT_BOT_SECRET: 'secret'
+      } as never,
+      flowEngine: {
+        startFlow,
+        registerPromptHandler
+      } as never,
+      queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
+      i18n: piwigoTestI18n(),
+      pluginId: piwigoGalleryPlugin.manifest.pluginId,
+      manifest: piwigoGalleryPlugin.manifest,
+      dataStore: store,
+      ephemeralStore: new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId),
+      configFor: async () => ({
+        enabled: true,
+        accountCreationLabel: 'topomare.de',
+        accountProfileUrl: 'https://gallery.example/profile.php'
+      }),
+      enabledFor: async () => true,
+      setConfig: vi.fn(async () => undefined),
+      enqueuePluginJob: vi.fn(async () => undefined)
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      const method = new URL(url).searchParams.get('method');
+      if (method === 'wabp.piwigo.media.people') {
+        return piwigoFail('WhatsApp account is not linked for this Piwigo scope');
+      }
+      throw new Error(`Unexpected Piwigo method: ${method}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await routePiwigoCommand(router, '/send gallery', {
+      chatId: 'group@g.us',
+      senderWid: '351928338869@c.us',
+      authorWid: '351928338869@c.us',
+      senderDisplayName: 'Diogo Batista',
+      context: 'group'
+    });
+
+    expect(result.response).toMatchObject({
+      kind: 'text',
+      text: translatePiwigoMessage('official.piwigo-gallery.accountRequiredWithProfileUrl', {
+        accountLabel: 'topomare.de',
+        profileUrl: 'https://gallery.example/profile.php'
+      })
+    });
+    expect(startFlow).not.toHaveBeenCalled();
+    expect(registerPromptHandler).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it('downloads Piwigo files through a scoped gallery command', async () => {
     const store = new MemoryPluginDataStore();
     const router = new CommandRouter(
@@ -1026,6 +1099,10 @@ function createPiwigoMessageHooks(input: {
 
 function piwigoOk(result: unknown): Response {
   return new Response(JSON.stringify({ stat: 'ok', result }));
+}
+
+function piwigoFail(message: string, err = 403): Response {
+  return new Response(JSON.stringify({ stat: 'fail', err, message }));
 }
 
 function piwigoTestI18n(

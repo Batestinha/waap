@@ -589,6 +589,8 @@
               "autoFinalizeMinutes",
               "maxFileBytes",
               "mediaDumpDocumentsHint",
+              "accountCreationLabel",
+              "accountProfileUrl",
               "newAlbumAnnouncementsEnabled",
               "announcementGroupWid",
               "newAlbumAnnouncementDelayMinutes"
@@ -633,6 +635,26 @@
                 "order": 60,
                 "schema": { "type": "string", "max": 500 },
                 "ui": { "widget": "text" }
+              },
+              {
+                "id": "plugin.official.piwigo-gallery.accountCreationLabel",
+                "path": "accountCreationLabel",
+                "label": "Account creation label",
+                "description": "Name shown in WhatsApp when an upload user needs to create a Piwigo account.",
+                "section": "Piwigo Gallery",
+                "order": 62,
+                "schema": { "type": "string", "max": 120 },
+                "ui": { "widget": "text" }
+              },
+              {
+                "id": "plugin.official.piwigo-gallery.accountProfileUrl",
+                "path": "accountProfileUrl",
+                "label": "Account profile URL",
+                "description": "Public Piwigo profile page where existing users can log in and add their WhatsApp phone number.",
+                "section": "Piwigo Gallery",
+                "order": 64,
+                "schema": { "type": "string", "format": "url" },
+                "ui": { "widget": "url" }
               },
               {
                 "id": "plugin.official.piwigo-gallery.newAlbumAnnouncementsEnabled",
