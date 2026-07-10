@@ -6,7 +6,7 @@
     {
       "pluginId": "official.send-group-history",
       "name": "Send Group History",
-      "description": "Send existing archived group history to new members as a private HTML document.",
+      "description": "Send existing archived group history to new members as a private PDF document.",
       "trust": "official",
       "category": "community",
       "tags": ["archive", "history", "onboarding"],
@@ -15,7 +15,7 @@
       ],
       "versions": [
         {
-          "version": "0.1.0",
+          "version": "0.2.0",
           "coreApiRange": ">=0.2.0",
           "source": {
             "kind": "directory",

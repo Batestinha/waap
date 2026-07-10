@@ -2702,7 +2702,7 @@ export class OperatorConsoleOperationsService {
     const groupRows = await Promise.all(groups.map(async (group) => {
       const archiveSummary = archiveSummaries.get(group.chatId);
       const archivedMessageCount = archiveSummary?.archivedMessageCount ?? 0;
-      let estimatedHtmlExportBytes = 0;
+      let estimatedPdfExportBytes = 0;
       let exportError: string | undefined;
 
       if (archivedMessageCount > 0) {
@@ -2710,10 +2710,10 @@ export class OperatorConsoleOperationsService {
           const exportSummary = await exporter.describeChatExport({
             actorWid: OPERATOR_CONSOLE_ACTOR_WID,
             chatId: group.chatId,
-            format: 'html',
+            format: 'pdf',
             skipAuthorization: true
           });
-          estimatedHtmlExportBytes = exportSummary.sizeBytes;
+          estimatedPdfExportBytes = exportSummary.sizeBytes;
         } catch (error) {
           exportError = error instanceof Error ? error.message : String(error);
         }
@@ -2735,7 +2735,7 @@ export class OperatorConsoleOperationsService {
         archivedMessageCount,
         firstMessageAt: archiveSummary?.firstMessageAt ?? null,
         lastMessageAt: archiveSummary?.lastMessageAt ?? null,
-        estimatedHtmlExportBytes,
+        estimatedPdfExportBytes,
         empty: archivedMessageCount === 0,
         ...(exportError ? { exportError } : {})
       };
@@ -3083,7 +3083,7 @@ function archiveHistoryPreparationWarnings(
     warnings.push('One or more groups have no retained archive messages.');
   }
   if (groups.some((group) => group.exportError)) {
-    warnings.push('One or more HTML export estimates could not be generated.');
+    warnings.push('One or more PDF export estimates could not be generated.');
   }
   return warnings;
 }
@@ -3433,8 +3433,8 @@ function parseIsoDate(value: string, label: string): Date {
 }
 
 function parseArchiveFormat(value: string | undefined): ChatArchiveExportFormat {
-  if (value === 'txt' || value === 'json' || value === 'html' || value === undefined || value === '') {
-    return value || 'html';
+  if (value === 'txt' || value === 'json' || value === 'html' || value === 'pdf' || value === undefined || value === '') {
+    return value || 'pdf';
   }
   throw new Error(`Unsupported archive export format: ${value}`);
 }

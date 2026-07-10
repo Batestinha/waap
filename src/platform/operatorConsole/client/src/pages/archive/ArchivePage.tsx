@@ -640,6 +640,7 @@ function ArchiveExportButtons(props: { chatId: string; filters: ArchiveFilters; 
   };
   return (
     <Space size={4}>
+      <Button aria-label="Download PDF export" size="small" type="text" icon={<FileText size={15} />} onClick={() => window.location.assign(exportUrl('pdf'))}>PDF</Button>
       <Button aria-label="View HTML export" size="small" type="text" icon={<Eye size={15} />} onClick={() => window.open(exportUrl('html', 'inline'), '_blank', 'noopener,noreferrer')} />
       <Button aria-label="Download HTML export" size="small" type="text" icon={<Download size={15} />} onClick={() => window.location.assign(exportUrl('html'))} />
       <Button size="small" type="text" icon={<FileText size={15} />} onClick={() => window.location.assign(exportUrl('txt'))}>TXT</Button>

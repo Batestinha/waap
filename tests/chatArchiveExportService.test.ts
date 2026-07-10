@@ -2,7 +2,43 @@ import { describe, expect, it, vi } from 'vitest';
 import { ChatArchiveExportService, type ChatArchiveSearchResult } from '../src/platform/chatArchive';
 
 describe('ChatArchiveExportService', () => {
-  it('exports the full retained chat as readable HTML by default', async () => {
+  it('exports the full retained chat as readable PDF by default', async () => {
+    const archive = {
+      listChats: vi.fn(async (_input: unknown) => [{
+        chatId: 'group@g.us',
+        chatDisplayName: 'Launch Group',
+        context: 'group',
+        archivedMessageCount: 2,
+        firstMessageAt: messageAt(0),
+        lastMessageAt: messageAt(1),
+        retired: true,
+        communityDisplayName: 'Main Community'
+      }]),
+      listMessages: vi.fn(async (_input: unknown) => [message('one'), message('two')])
+    };
+    const access = { canReadChat: vi.fn(async () => true) };
+    const pdfRenderer = vi.fn(async (html: string) => Buffer.from(`%PDF-FAKE\n${html}`));
+    const service = new ChatArchiveExportService(archive as never, access as never, pdfRenderer);
+
+    const document = await service.exportChat({ actorWid: 'member@c.us', chatId: 'group@g.us' });
+
+    expect(document).toMatchObject({
+      filename: 'launch-group-archive.pdf',
+      mimeType: 'application/pdf',
+      messageCount: 2,
+      chatTitle: 'Launch Group',
+      format: 'pdf'
+    });
+    expect(document.buffer.toString('utf8')).toContain('%PDF-FAKE');
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('<h1>Launch Group</h1>'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('Alice Display (wid: alice@c.us, lid: alice-device@lid)'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('one'));
+    expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('two'));
+    expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
+    expect(archive.listMessages.mock.calls[0]?.[0]).not.toHaveProperty('limit');
+  });
+
+  it('exports the full retained chat as readable HTML when requested', async () => {
     const archive = {
       listChats: vi.fn(async (_input: unknown) => [{
         chatId: 'group@g.us',
@@ -19,7 +55,7 @@ describe('ChatArchiveExportService', () => {
     const access = { canReadChat: vi.fn(async () => true) };
     const service = new ChatArchiveExportService(archive as never, access as never);
 
-    const document = await service.exportChat({ actorWid: 'member@c.us', chatId: 'group@g.us' });
+    const document = await service.exportChat({ actorWid: 'member@c.us', chatId: 'group@g.us', format: 'html' });
 
     expect(document).toMatchObject({
       filename: 'launch-group-archive.html',
@@ -138,7 +174,8 @@ describe('ChatArchiveExportService', () => {
 
     const document = await service.exportChat({
       actorWid: 'member@c.us',
-      chatId: 'group@g.us'
+      chatId: 'group@g.us',
+      format: 'html'
     });
 
     const html = document.buffer.toString('utf8');

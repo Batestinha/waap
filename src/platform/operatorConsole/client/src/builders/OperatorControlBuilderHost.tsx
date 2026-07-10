@@ -872,7 +872,7 @@ function SendGroupHistoryPreparePanel(props: {
                         <div className="resource-list-field"><dt>Messages</dt><dd>{numberValue(group.archivedMessageCount)}</dd></div>
                         <div className="resource-list-field"><dt>First</dt><dd>{stringValue(group.firstMessageAt, 'None')}</dd></div>
                         <div className="resource-list-field"><dt>Last</dt><dd>{stringValue(group.lastMessageAt, 'None')}</dd></div>
-                        <div className="resource-list-field"><dt>HTML size</dt><dd>{formatBytes(numberValue(group.estimatedHtmlExportBytes))}</dd></div>
+                        <div className="resource-list-field"><dt>PDF size</dt><dd>{formatBytes(numberValue(group.estimatedPdfExportBytes))}</dd></div>
                       </dl>
                       {stringValue(group.exportError) ? <Alert type="error" showIcon message={stringValue(group.exportError)} /> : null}
                     </article>

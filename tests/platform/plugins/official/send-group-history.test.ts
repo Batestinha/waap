@@ -46,7 +46,7 @@ describe('official.send-group-history', () => {
 
   it('sends existing archive documents privately on direct join', async () => {
     const exportChatArchive = vi.fn(async () => archiveDocument({
-      filename: 'launch-group-archive.html',
+      filename: 'launch-group-archive.pdf',
       messageCount: 12
     }));
     const hooks = createSendGroupHistoryHooks(runtimeContext({
@@ -62,7 +62,7 @@ describe('official.send-group-history', () => {
       scopeId: 'scope-1',
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
-      format: 'html',
+      format: 'pdf',
       skipAuthorization: true
     });
     expect(actions).toEqual([
@@ -71,9 +71,9 @@ describe('official.send-group-history', () => {
         type: 'message.sendDocument',
         chatId: 'new@c.us',
         file: {
-          filename: 'launch-group-archive.html',
-          mimeType: 'text/html; charset=utf-8',
-          buffer: Buffer.from('<html>archive</html>')
+          filename: 'launch-group-archive.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF-archive')
         }
       },
       expect.objectContaining({
@@ -135,7 +135,7 @@ describe('official.send-group-history', () => {
   });
 
   it('sends archive documents without applying a plugin size ceiling', async () => {
-    const buffer = Buffer.from('<html>large</html>');
+    const buffer = Buffer.from('%PDF-large');
     const exportChatArchive = vi.fn(async () => archiveDocument({ buffer }));
     const hooks = createSendGroupHistoryHooks(runtimeContext({
       pluginId: sendGroupHistoryManifest.pluginId,
@@ -236,11 +236,11 @@ function archiveDocument(overrides: Partial<{
   chatTitle: string;
 }> = {}) {
   return {
-    filename: overrides.filename ?? 'group-archive.html',
-    mimeType: overrides.mimeType ?? 'text/html; charset=utf-8',
-    buffer: overrides.buffer ?? Buffer.from('<html>archive</html>'),
+    filename: overrides.filename ?? 'group-archive.pdf',
+    mimeType: overrides.mimeType ?? 'application/pdf',
+    buffer: overrides.buffer ?? Buffer.from('%PDF-archive'),
     messageCount: overrides.messageCount ?? 3,
     chatTitle: overrides.chatTitle ?? 'Group',
-    format: 'html' as const
+    format: 'pdf' as const
   };
 }

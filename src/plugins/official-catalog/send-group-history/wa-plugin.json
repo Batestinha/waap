@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "pluginId": "official.send-group-history",
   "name": "Send Group History",
-  "description": "Send existing archived group history to new members as a private HTML document.",
+  "description": "Send existing archived group history to new members as a private PDF document.",
   "kind": "managed_group",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "coreApiRange": ">=0.2.0",
   "entrypoint": "index.js",
   "messageNamespace": "official.send-group-history",
@@ -21,7 +21,7 @@
   "backgroundJobs": [],
   "dependencies": [],
   "assistant": {
-    "summary": "Automatically sends existing non-empty HTML chat archive exports to new members after they join or are approved.",
+    "summary": "Automatically sends existing non-empty PDF chat archive exports to new members after they join or are approved.",
     "useCases": [
       "Explain whether new members will receive archived group history.",
       "Describe which participant arrival events trigger archive delivery.",

@@ -6,8 +6,10 @@ import {
   type ChatArchiveService
 } from './chatArchiveService';
 import { ChatArchiveAccessService } from './chatArchiveAccessService';
+import puppeteer from 'puppeteer';
 
-export type ChatArchiveExportFormat = 'html' | 'txt' | 'json';
+export type ChatArchiveExportFormat = 'html' | 'txt' | 'json' | 'pdf';
+export type ChatArchivePdfRenderer = (html: string) => Promise<Buffer>;
 
 export interface ChatArchiveExportInput {
   actorWid: string;
@@ -40,7 +42,8 @@ export interface ChatArchiveExportSummary {
 export class ChatArchiveExportService {
   constructor(
     private readonly archive: ChatArchiveService,
-    private readonly access: ChatArchiveAccessService
+    private readonly access: ChatArchiveAccessService,
+    private readonly pdfRenderer: ChatArchivePdfRenderer = renderPdfWithPuppeteer
   ) {}
 
   async exportChat(input: ChatArchiveExportInput): Promise<ChatArchiveExportDocument> {
@@ -51,7 +54,7 @@ export class ChatArchiveExportService {
       }
     }
 
-    const format = input.format ?? 'html';
+    const format = input.format ?? 'pdf';
     const [chat] = await this.archive.listChats({ chatIds: [input.chatId], includeExpired: false });
     const messages = await this.archive.listMessages({
       chatId: input.chatId,
@@ -62,8 +65,12 @@ export class ChatArchiveExportService {
     });
     const chatTitle = chat?.chatDisplayName || chat?.groupDisplayName || input.chatId;
     const generatedAt = new Date();
-    const embeddedMedia = format === 'html' ? await this.embeddedMedia(messages) : new Map<string, EmbeddedArchiveMedia>();
-    const rendered = renderExport({
+    const embeddedMedia = format === 'html'
+      ? await this.embeddedMedia(messages)
+      : format === 'pdf'
+        ? await this.embeddedMedia(messages, { imagesOnly: true })
+        : new Map<string, EmbeddedArchiveMedia>();
+    const renderInput = {
       format,
       chatTitle,
       chatId: input.chatId,
@@ -74,11 +81,14 @@ export class ChatArchiveExportService {
       until: input.until,
       messages,
       embeddedMedia
-    });
+    };
+    const buffer = format === 'pdf'
+      ? await this.pdfRenderer(renderPdfHtmlExport(renderInput))
+      : Buffer.from(renderExport(renderInput), 'utf8');
     return {
       filename: `${safeFilename(chatTitle)}-archive.${format}`,
       mimeType: mimeTypeForFormat(format),
-      buffer: Buffer.from(rendered, 'utf8'),
+      buffer,
       messageCount: messages.length,
       chatTitle,
       format
@@ -97,10 +107,13 @@ export class ChatArchiveExportService {
     };
   }
 
-  private async embeddedMedia(messages: ChatArchiveSearchResult[]): Promise<Map<string, EmbeddedArchiveMedia>> {
+  private async embeddedMedia(
+    messages: ChatArchiveSearchResult[],
+    options: { imagesOnly?: boolean } = {}
+  ): Promise<Map<string, EmbeddedArchiveMedia>> {
     const mediaIds = uniqueStrings(messages
       .flatMap((message) => mediaForMessage(message))
-      .filter((media) => media.hasBinary)
+      .filter((media) => media.hasBinary && (!options.imagesOnly || (media.mimeType ?? '').startsWith('image/')))
       .map((media) => media.id));
     const embedded = new Map<string, EmbeddedArchiveMedia>();
     await Promise.all(mediaIds.map(async (mediaId) => {
@@ -238,6 +251,57 @@ function renderHtmlExport(input: Parameters<typeof renderExport>[0]): string {
 </html>`;
 }
 
+function renderPdfHtmlExport(input: Parameters<typeof renderExport>[0]): string {
+  const days = groupMessagesByDay(input.messages);
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>${escapeHtml(input.chatTitle)} archive</title>
+  <style>
+    @page { size: A4; margin: 16mm 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, "Liberation Sans", sans-serif; margin: 0; color: #17202a; background: #fff; font-size: 11px; line-height: 1.45; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    main { width: 100%; }
+    header { border-bottom: 1px solid #c8d0da; margin-bottom: 14px; padding-bottom: 10px; }
+    h1 { font-size: 22px; margin: 0 0 6px; font-weight: 700; }
+    .meta { color: #5f6b7a; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+    .day { margin: 16px 0 8px; color: #334155; font-size: 12px; font-weight: 700; break-after: avoid; }
+    .message { border: 1px solid #d8dee6; border-radius: 6px; padding: 8px 10px; margin: 6px 0; break-inside: avoid; page-break-inside: avoid; }
+    .message-head { display: flex; gap: 8px; align-items: baseline; color: #536170; font-size: 10px; margin-bottom: 4px; }
+    .author { color: #1e4f7a; font-weight: 700; }
+    .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .media-preview { margin: 8px 0 0; break-inside: avoid; page-break-inside: avoid; }
+    .media-preview img { display: block; max-width: 100%; max-height: 120mm; border-radius: 4px; border: 1px solid #d8dee6; background: #fff; }
+    .media-preview figcaption, .media-note { margin-top: 5px; color: #5f6b7a; font-size: 10px; line-height: 1.35; overflow-wrap: anywhere; }
+    a { color: #0b62a3; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>${escapeHtml(input.chatTitle)}</h1>
+      <div class="meta">
+        <div>Chat ID: ${escapeHtml(input.chatId)}</div>
+        ${input.communityTitle ? `<div>Community: ${escapeHtml(input.communityTitle)}</div>` : ''}
+        <div>Exported by: ${escapeHtml(input.actorWid)}</div>
+        <div>Generated at: ${escapeHtml(input.generatedAt.toISOString())}</div>
+        ${input.since ? `<div>Since: ${escapeHtml(input.since.toISOString())}</div>` : ''}
+        ${input.until ? `<div>Until: ${escapeHtml(input.until.toISOString())}</div>` : ''}
+        <div>Messages: ${input.messages.length}</div>
+      </div>
+    </header>
+    ${days.map(([day, messages]) => `
+      <section>
+        <div class="day">${escapeHtml(day)}</div>
+        ${messages.map((message) => renderPdfMessage(message, input.embeddedMedia)).join('\n')}
+      </section>
+    `).join('\n')}
+  </main>
+</body>
+</html>`;
+}
+
 function renderHtmlMessage(message: ChatArchiveSearchResult, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
   const author = authorLabel(message);
   const body = renderHtmlMessageBody(message, embeddedMedia);
@@ -257,6 +321,29 @@ function renderHtmlMessageBody(message: ChatArchiveSearchResult, embeddedMedia: 
   }
   for (const media of mediaForMessage(message)) {
     blocks.push(renderHtmlMedia(media, embeddedMedia.get(media.id)));
+  }
+  return blocks.join('\n');
+}
+
+function renderPdfMessage(message: ChatArchiveSearchResult, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
+  const author = authorLabel(message);
+  const body = renderPdfMessageBody(message, embeddedMedia);
+  return `<article class="message">
+    <div class="message-head"><span class="author">${escapeHtml(author)}</span><time>${escapeHtml(message.timestamp.toISOString())}</time></div>
+    <div class="body">${body}</div>
+  </article>`;
+}
+
+function renderPdfMessageBody(message: ChatArchiveSearchResult, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
+  const blocks = [linkify(escapeHtml(message.bodyText))];
+  const location = payloadObject(message.payload)?.location;
+  const lat = numberValue(payloadObject(location)?.latitude);
+  const lng = numberValue(payloadObject(location)?.longitude);
+  if (lat !== undefined && lng !== undefined) {
+    blocks.push(`<div class="meta"><a href="https://maps.google.com/?q=${encodeURIComponent(`${lat},${lng}`)}">Open location: ${escapeHtml(`${lat},${lng}`)}</a></div>`);
+  }
+  for (const media of mediaForMessage(message)) {
+    blocks.push(renderPdfMedia(media, embeddedMedia.get(media.id)));
   }
   return blocks.join('\n');
 }
@@ -285,6 +372,18 @@ function renderHtmlMedia(media: ChatArchiveMediaSummary, embedded: EmbeddedArchi
     </figure>`;
   }
   return `<div class="meta">${escapeHtml(details)}<div><a href="${escapeHtml(embedded.dataUrl)}" download="${escapeHtml(media.filename || embedded.filename || 'media')}">Download ${escapeHtml(media.filename || embedded.filename || 'media')}</a></div></div>`;
+}
+
+function renderPdfMedia(media: ChatArchiveMediaSummary, embedded: EmbeddedArchiveMedia | undefined): string {
+  const details = mediaSummaryText(media);
+  if (embedded?.mimeType.startsWith('image/')) {
+    return `<figure class="media-preview">
+      <img src="${escapeHtml(embedded.dataUrl)}" alt="${escapeHtml(media.filename || embedded.filename || 'image')}">
+      <figcaption>${escapeHtml(details)}</figcaption>
+    </figure>`;
+  }
+  const retained = media.hasBinary ? 'Binary retained; open the full archive export to access this attachment.' : 'Binary not retained.';
+  return `<div class="media-note">${escapeHtml(details)}<div>${escapeHtml(retained)}</div></div>`;
 }
 
 function renderHtmlMediaItem(entry: ChatArchiveMediaItem, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
@@ -339,7 +438,52 @@ function mimeTypeForFormat(format: ChatArchiveExportFormat): string {
     case 'html': return 'text/html; charset=utf-8';
     case 'txt': return 'text/plain; charset=utf-8';
     case 'json': return 'application/json; charset=utf-8';
+    case 'pdf': return 'application/pdf';
   }
+}
+
+async function renderPdfWithPuppeteer(html: string): Promise<Buffer> {
+  const launchOptions: Parameters<typeof puppeteer.launch>[0] = {
+    headless: true,
+    args: archivePdfPuppeteerArgs()
+  };
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) {
+    launchOptions.executablePath = process.env.PUPPETEER_EXECUTABLE_PATH;
+  }
+
+  const browser = await puppeteer.launch(launchOptions);
+  let page: Awaited<ReturnType<typeof browser.newPage>> | undefined;
+  try {
+    page = await browser.newPage();
+    page.setDefaultTimeout(30_000);
+    await page.emulateMediaType('print');
+    await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
+    const pdf = await page.pdf({
+      format: 'A4',
+      printBackground: true,
+      margin: {
+        top: '16mm',
+        right: '14mm',
+        bottom: '16mm',
+        left: '14mm'
+      }
+    });
+    return Buffer.from(pdf);
+  } finally {
+    if (page) {
+      await page.close().catch(() => undefined);
+    }
+    await browser.close().catch(() => undefined);
+  }
+}
+
+function archivePdfPuppeteerArgs(): string[] {
+  const configured = process.env.PUPPETEER_ARGS?.split(',')
+    .map((arg) => arg.trim())
+    .filter(Boolean);
+  return configured && configured.length > 0
+    ? configured
+    : ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'];
 }
 
 function safeFilename(value: string): string {

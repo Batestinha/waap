@@ -23,12 +23,12 @@ describe('chat archive commands', () => {
       },
       exporter: {
         exportChat: vi.fn(async () => ({
-          filename: 'launch-group-archive.html',
-          mimeType: 'text/html; charset=utf-8',
-          buffer: Buffer.from('<html>archive</html>'),
+          filename: 'launch-group-archive.pdf',
+          mimeType: 'application/pdf',
+          buffer: Buffer.from('%PDF-archive'),
           messageCount: 12,
           chatTitle: 'Launch Group',
-          format: 'html'
+          format: 'pdf'
         }))
       }
     };
@@ -38,13 +38,13 @@ describe('chat archive commands', () => {
 
     expect(result.response).toMatchObject({
       kind: 'text',
-      text: 'Sent launch-group-archive.html (12 archived messages).'
+      text: 'Sent launch-group-archive.pdf (12 archived messages).'
     });
     expect(services.exporter.exportChat).toHaveBeenCalledWith(expect.objectContaining({
       actorWid: 'member@c.us',
       chatId: 'group@g.us',
       policy: { communityMemberAccess: true },
-      format: 'html',
+      format: 'pdf',
       since: new Date('2026-06-01T00:00:00.000Z'),
       until: new Date('2026-06-03T00:00:00.000Z')
     }));
@@ -52,7 +52,7 @@ describe('chat archive commands', () => {
       {
         chatId: 'member@c.us',
         kind: 'document',
-        payload: { filename: 'launch-group-archive.html', mimeType: 'text/html; charset=utf-8' }
+        payload: { filename: 'launch-group-archive.pdf', mimeType: 'application/pdf' }
       }
     ]);
   });

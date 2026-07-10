@@ -2049,6 +2049,7 @@ describe('operator console', () => {
     const css = operatorClientStyles();
 
     expect(app).toContain('/api/v1/chat/archive-export');
+    expect(app).toContain("window.location.assign(exportUrl('pdf'))");
     expect(app).toContain("window.open(exportUrl('html', 'inline')");
     expect(app).toContain("params.set('disposition', disposition)");
     expect(app).toContain("window.location.assign(exportUrl('html'))");

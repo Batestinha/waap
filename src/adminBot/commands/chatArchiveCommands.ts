@@ -51,7 +51,7 @@ export function registerChatArchiveCommands(router: CommandRouter, services: Cha
     help: {
       familyKey: 'core.help.family.chatArchive',
       descriptionKey: 'core.help.description.archiveExport',
-      usage: '/archive export --chat chatName [--format html|txt|json] [--since YYYY-MM-DD] [--until YYYY-MM-DD]'
+      usage: '/archive export --chat chatName [--format pdf|html|txt|json] [--since YYYY-MM-DD] [--until YYYY-MM-DD]'
     }
   }, async (ctx) => archiveExport(ctx, services));
 }
@@ -190,9 +190,9 @@ function parseArchiveArgs(args: string[]): { flags: Record<string, string>; rest
 }
 
 function parseFormat(value: string | undefined): ChatArchiveExportFormat {
-  if (!value) return 'html';
-  if (value === 'html' || value === 'txt' || value === 'json') return value;
-  throw new Error('Format must be html, txt, or json.');
+  if (!value) return 'pdf';
+  if (value === 'html' || value === 'txt' || value === 'json' || value === 'pdf') return value;
+  throw new Error('Format must be pdf, html, txt, or json.');
 }
 
 function parseDate(value: string, label: string): Date {
