@@ -45,6 +45,7 @@
   "official.piwigo-gallery.collectingReady": "Pronto. Envia fotos/vídeos como documentos do WhatsApp, não como multimédia normal. Usa /upload quando terminares, ou eu carregarei automaticamente {minutes} minutos depois do último documento aceite.",
   "official.piwigo-gallery.documentStaged": "Documento adicionado ({count} no total). Usa /upload quando terminares, ou espera pelo carregamento automático.",
   "official.piwigo-gallery.sendAsDocument": "Reenvia esse ficheiro como documento para preservar a qualidade original.",
+  "official.piwigo-gallery.mediaDumpDocumentsHint": "Se enviares esses ficheiros como documentos em vez de multimédia (preserva a qualidade), posso carregá-los diretamente para a galeria por ti.",
   "official.piwigo-gallery.fileRejected": "Esse tipo de documento não é aceite pela galeria.",
   "official.piwigo-gallery.fileTooLarge": "Esse documento é maior do que o limite de carregamento configurado.",
   "official.piwigo-gallery.mediaUnavailable": "Não consegui descarregar esse documento do WhatsApp. Envia-o novamente como documento.",
