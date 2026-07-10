@@ -633,7 +633,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('counts archived messages without loading rows or identities', async () => {
-    const count = vi.fn(async () => 7);
+    const count = vi.fn(async (_args: unknown) => 7);
     const findMany = vi.fn();
     const identityFindMany = vi.fn();
     const since = new Date('2026-06-12T00:00:00.000Z');
@@ -645,7 +645,8 @@ describe('ChatArchiveService', () => {
     await expect(service.countMessages({ chatId: 'group@g.us', since })).resolves.toBe(7);
 
     expect(count).toHaveBeenCalledTimes(1);
-    const where = count.mock.calls[0]?.[0]?.where as Record<string, unknown>;
+    const countInput = count.mock.calls[0]?.[0] as { where?: Record<string, unknown> } | undefined;
+    const where = countInput?.where ?? {};
     expect(where).toMatchObject({ redactedAt: null });
     expect(where.AND).toEqual(expect.arrayContaining([
       { chatId: { in: ['group@g.us'] } },
