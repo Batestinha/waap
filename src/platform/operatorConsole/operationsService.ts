@@ -2698,33 +2698,21 @@ export class OperatorConsoleOperationsService {
     const archiveSummaries = new Map((await archive.listChats({
       chatIds: groups.map((group) => group.chatId)
     })).map((summary) => [summary.chatId, summary]));
-    const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
     const historySince = sendGroupHistorySince(config.historyDays);
 
-    const groupRows = await Promise.all(groups.map(async (group) => {
+    const groupRows = [];
+    for (const group of groups) {
       const archiveSummary = archiveSummaries.get(group.chatId);
       const archivedMessageCount = archiveSummary?.archivedMessageCount ?? 0;
-      let deliveryMessageCount = archivedMessageCount;
-      let estimatedPdfExportBytes = 0;
-      let exportError: string | undefined;
+      const deliveryMessageCount = archivedMessageCount > 0 && historySince
+        ? await archive.countMessages({
+          chatId: group.chatId,
+          since: historySince,
+          includeExpired: false
+        })
+        : archivedMessageCount;
 
-      if (archivedMessageCount > 0) {
-        try {
-          const exportSummary = await exporter.describeChatExport({
-            actorWid: OPERATOR_CONSOLE_ACTOR_WID,
-            chatId: group.chatId,
-            format: 'pdf',
-            ...(historySince ? { since: historySince } : {}),
-            skipAuthorization: true
-          });
-          estimatedPdfExportBytes = exportSummary.sizeBytes;
-          deliveryMessageCount = exportSummary.messageCount;
-        } catch (error) {
-          exportError = error instanceof Error ? error.message : String(error);
-        }
-      }
-
-      return {
+      groupRows.push({
         chatId: group.chatId,
         displayName: group.displayName,
         groupId: group.id,
@@ -2741,11 +2729,9 @@ export class OperatorConsoleOperationsService {
         deliveryMessageCount,
         firstMessageAt: archiveSummary?.firstMessageAt ?? null,
         lastMessageAt: archiveSummary?.lastMessageAt ?? null,
-        estimatedPdfExportBytes,
-        empty: deliveryMessageCount === 0,
-        ...(exportError ? { exportError } : {})
-      };
-    }));
+        empty: deliveryMessageCount === 0
+      });
+    }
 
     return {
       pluginId: SEND_GROUP_HISTORY_PLUGIN_ID,

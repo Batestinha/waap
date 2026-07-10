@@ -10,6 +10,8 @@ import puppeteer from 'puppeteer';
 
 export type ChatArchiveExportFormat = 'html' | 'txt' | 'json' | 'pdf';
 export type ChatArchivePdfRenderer = (html: string) => Promise<Buffer>;
+const DEFAULT_PDF_RENDER_CONCURRENCY = 1;
+const MAX_PDF_RENDER_CONCURRENCY = 4;
 
 export interface ChatArchiveExportInput {
   actorWid: string;
@@ -443,6 +445,10 @@ function mimeTypeForFormat(format: ChatArchiveExportFormat): string {
 }
 
 async function renderPdfWithPuppeteer(html: string): Promise<Buffer> {
+  return pdfRenderLimiter.run(() => renderPdfWithPuppeteerUnbounded(html));
+}
+
+async function renderPdfWithPuppeteerUnbounded(html: string): Promise<Buffer> {
   const launchOptions: Parameters<typeof puppeteer.launch>[0] = {
     headless: true,
     args: archivePdfPuppeteerArgs()
@@ -485,6 +491,46 @@ function archivePdfPuppeteerArgs(): string[] {
     ? configured
     : ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'];
 }
+
+function pdfRenderConcurrency(): number {
+  const raw = Number(process.env.CHAT_ARCHIVE_PDF_RENDER_CONCURRENCY);
+  if (!Number.isFinite(raw) || raw <= 0) {
+    return DEFAULT_PDF_RENDER_CONCURRENCY;
+  }
+  return Math.min(Math.trunc(raw), MAX_PDF_RENDER_CONCURRENCY);
+}
+
+class AsyncSemaphore {
+  private active = 0;
+  private readonly waiters: Array<() => void> = [];
+
+  constructor(private readonly capacity: number) {}
+
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    await this.acquire();
+    try {
+      return await task();
+    } finally {
+      this.release();
+    }
+  }
+
+  private async acquire(): Promise<void> {
+    if (this.active < this.capacity) {
+      this.active += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => this.waiters.push(resolve));
+    this.active += 1;
+  }
+
+  private release(): void {
+    this.active = Math.max(0, this.active - 1);
+    this.waiters.shift()?.();
+  }
+}
+
+const pdfRenderLimiter = new AsyncSemaphore(pdfRenderConcurrency());
 
 function safeFilename(value: string): string {
   const normalized = value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');

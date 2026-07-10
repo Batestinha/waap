@@ -632,6 +632,29 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('counts archived messages without loading rows or identities', async () => {
+    const count = vi.fn(async () => 7);
+    const findMany = vi.fn();
+    const identityFindMany = vi.fn();
+    const since = new Date('2026-06-12T00:00:00.000Z');
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { count, findMany },
+      waIdentity: { findMany: identityFindMany }
+    } as never);
+
+    await expect(service.countMessages({ chatId: 'group@g.us', since })).resolves.toBe(7);
+
+    expect(count).toHaveBeenCalledTimes(1);
+    const where = count.mock.calls[0]?.[0]?.where as Record<string, unknown>;
+    expect(where).toMatchObject({ redactedAt: null });
+    expect(where.AND).toEqual(expect.arrayContaining([
+      { chatId: { in: ['group@g.us'] } },
+      { timestamp: { gte: since } }
+    ]));
+    expect(findMany).not.toHaveBeenCalled();
+    expect(identityFindMany).not.toHaveBeenCalled();
+  });
+
   it('lists retired archived chats with the remembered display name', async () => {
     const firstMessageAt = new Date('2026-06-12T09:00:00.000Z');
     const lastMessageAt = new Date('2026-06-12T10:00:00.000Z');

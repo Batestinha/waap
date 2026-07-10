@@ -574,6 +574,34 @@ export class ChatArchiveService {
     return this.withAuthorIdentities(rows.map(toSearchResult));
   }
 
+  async countMessages(input: ChatArchiveListMessagesInput = {}): Promise<number> {
+    const chatIdFilter = await this.resolveSearchChatIds({
+      query: '*',
+      chatIds: [
+        ...(input.chatId ? [input.chatId] : []),
+        ...(input.chatIds ?? [])
+      ]
+    });
+    if (chatIdFilter.kind === 'none') {
+      return 0;
+    }
+
+    const where: Prisma.WaMessageSearchDocumentWhereInput = {
+      runtimeBindingId: this.runtimeBindingId,
+      redactedAt: null,
+      AND: [
+        expirationPredicate(input),
+        ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
+        ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
+        ...(input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
+        ...(input.since ? [{ timestamp: { gte: input.since } }] : []),
+        ...(input.until ? [{ timestamp: { lt: input.until } }] : [])
+      ]
+    };
+
+    return this.db.waMessageSearchDocument.count({ where });
+  }
+
   async listChats(input: {
     chatIds?: string[] | undefined;
     includeExpired?: boolean | undefined;
