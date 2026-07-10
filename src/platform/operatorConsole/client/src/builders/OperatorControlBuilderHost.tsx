@@ -16,8 +16,6 @@ import {
   type OperatorControlBuilderProps
 } from './operatorControlBuilderRegistry';
 
-const EVENTS_TEMPLATE_TOKEN_MIME = 'application/x-official-events-template-token';
-const SEND_GROUP_HISTORY_TEMPLATE_TOKEN_MIME = 'application/x-send-group-history-template-token';
 const EVENT_CREATE_PERMISSION_PREFIX = 'events.create.';
 const EVENT_PERMISSION_ALL_VALUE = '__event_permission_all__';
 const SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES = [
@@ -884,7 +882,6 @@ function SendGroupHistoryPreparePanel(props: {
                       variables={SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES}
                       preview={introTextPreview}
                       multiline
-                      mimeType={SEND_GROUP_HISTORY_TEMPLATE_TOKEN_MIME}
                       onChange={setIntroText}
                       onCommit={saveIntroText}
                     />
@@ -932,6 +929,7 @@ function SendGroupHistoryPreparePanel(props: {
                       addonAfter="days"
                       onChange={saveHistoryDays}
                     />
+                    <Typography.Text type="secondary">Leave blank to send entire history.</Typography.Text>
                   </label>
                 </div>
               </BuilderSection>
@@ -1806,7 +1804,6 @@ function EventsTemplateBuilder(props: {
       variables={variables}
       preview={renderEventsTemplatePreview(props.value, props.profile)}
       multiline={props.multiline}
-      mimeType={EVENTS_TEMPLATE_TOKEN_MIME}
       onChange={props.onChange}
     />
   );
