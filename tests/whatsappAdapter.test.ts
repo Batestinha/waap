@@ -464,6 +464,24 @@ describe('WhatsappWebJsAdapter', () => {
     );
   });
 
+  it('marks the client ready from client info when the ready event is missed', async () => {
+    vi.useFakeTimers();
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onReady = vi.fn();
+
+    try {
+      await adapter.start({ onReady });
+      await fake.client.emit('authenticated');
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(onReady).toHaveBeenCalledWith('owner@c.us');
+    } finally {
+      await adapter.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('treats failed contact lookups as not known contacts', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.getContactByIdResult = new Error('lookup failed');

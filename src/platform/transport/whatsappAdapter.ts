@@ -85,6 +85,8 @@ type WhatsappClientLike = {
 const DEFAULT_MESSAGE_CACHE_LIMIT = 500;
 const DEFAULT_HISTORY_PREPARATION_WAIT_MS = 4_000;
 const MAX_HISTORY_PREPARATION_WAIT_MS = 30_000;
+const READY_FALLBACK_POLL_INTERVAL_MS = 1_000;
+const READY_FALLBACK_MAX_POLLS = 120;
 
 interface WhatsappWebJsAdapterOptions {
   messageCacheLimit?: number | undefined;
@@ -101,6 +103,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private pairingCodeRequest: Promise<void> | undefined;
   private lastPairingCodeRequestAt = 0;
   private readonly privateProbeState = new Map<string, PrivateProbeState>();
+  private readyDelivered = false;
+  private readyDeliveryInFlight: Promise<void> | undefined;
+  private readyFallbackTimer: ReturnType<typeof setInterval> | undefined;
+  private readyFallbackPolls = 0;
 
   constructor(
     private readonly config: AppConfig,
@@ -112,6 +118,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async start(handlers: TransportEventHandlers): Promise<void> {
     this.handlers = handlers;
+    this.readyDelivered = false;
+    this.stopReadyFallbackPoll();
     this.client = this.createRegisteredClient();
     await this.initializeClientWithRetry();
   }
@@ -142,17 +150,16 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
     client.on('authenticated', () => {
       logger.info('WhatsApp client authenticated');
+      this.startReadyFallbackPoll();
     });
 
     client.on('ready', () => {
-      return this.runEventHandler('ready', async () => {
-        const botWid = await this.getCurrentBotWid();
-        logger.info({ botWid }, 'WhatsApp client ready');
-        await this.handlers.onReady?.(botWid);
-      });
+      return this.emitReadyOnce('ready-event');
     });
 
     client.on('disconnected', (reason: string) => {
+      this.readyDelivered = false;
+      this.stopReadyFallbackPoll();
       return this.runEventHandler('disconnected', async () => {
         logger.warn({ reason }, 'WhatsApp client disconnected');
         await this.handlers.onDisconnected?.(reason);
@@ -327,6 +334,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async stop(): Promise<void> {
+    this.stopReadyFallbackPoll();
     await this.client?.destroy();
     this.client = undefined;
   }
@@ -336,6 +344,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (!client.logout) {
       throw new Error('Installed whatsapp-web.js version does not expose logout.');
     }
+    this.stopReadyFallbackPoll();
     await client.logout();
     this.client = undefined;
   }
@@ -1156,6 +1165,55 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     } catch (error) {
       logger.error({ error, event }, 'WhatsApp event handler failed');
     }
+  }
+
+  private emitReadyOnce(source: 'ready-event' | 'client-info-fallback'): Promise<void> {
+    if (this.readyDelivered) {
+      return Promise.resolve();
+    }
+    if (this.readyDeliveryInFlight) {
+      return this.readyDeliveryInFlight;
+    }
+    this.readyDeliveryInFlight = this.runEventHandler('ready', async () => {
+      const botWid = await this.getCurrentBotWid();
+      if (!botWid) {
+        throw new Error('WhatsApp client ready source did not expose a bot wid.');
+      }
+      this.readyDelivered = true;
+      this.stopReadyFallbackPoll();
+      logger.info({ botWid, source }, 'WhatsApp client ready');
+      await this.handlers.onReady?.(botWid);
+    }).finally(() => {
+      this.readyDeliveryInFlight = undefined;
+    });
+    return this.readyDeliveryInFlight;
+  }
+
+  private startReadyFallbackPoll(): void {
+    if (this.readyDelivered || this.readyFallbackTimer) {
+      return;
+    }
+    this.readyFallbackPolls = 0;
+    this.readyFallbackTimer = setInterval(() => {
+      this.readyFallbackPolls += 1;
+      const wid = this.client?.info?.wid;
+      const serialized = wid?._serialized ?? (wid?.user ? `${wid.user}@c.us` : '');
+      if (serialized) {
+        void this.emitReadyOnce('client-info-fallback');
+        return;
+      }
+      if (this.readyFallbackPolls >= READY_FALLBACK_MAX_POLLS) {
+        this.stopReadyFallbackPoll();
+      }
+    }, READY_FALLBACK_POLL_INTERVAL_MS);
+  }
+
+  private stopReadyFallbackPoll(): void {
+    if (this.readyFallbackTimer) {
+      clearInterval(this.readyFallbackTimer);
+      this.readyFallbackTimer = undefined;
+    }
+    this.readyFallbackPolls = 0;
   }
 
   private async getPollCharacterLimits(): Promise<PollCharacterLimits> {
