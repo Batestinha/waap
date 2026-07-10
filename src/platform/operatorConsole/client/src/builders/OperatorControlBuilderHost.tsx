@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Empty, Input, InputNumber, Select, Space, Statistic, Tag, Typography } from 'antd';
-import { CheckCircle2, Copy, Download, ExternalLink, History, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { CheckCircle2, Copy, Download, ExternalLink, Eye, History, Play, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
@@ -737,6 +737,7 @@ function SendGroupHistoryPreparePanel(props: {
   const [savingSettings, setSavingSettings] = useState(false);
   const [ensuring, setEnsuring] = useState(false);
   const [replaying, setReplaying] = useState(false);
+  const [groupStatusOpen, setGroupStatusOpen] = useState(false);
   const statePath = props.scopeId && props.runtimeBindingId
     ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
@@ -929,6 +930,7 @@ function SendGroupHistoryPreparePanel(props: {
               <Space wrap className="operator-toolbar">
                 <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh</Button>
                 <Button size="small" icon={<Settings size={15} />} loading={ensuring} onClick={() => void ensurePolicy()}>Ensure archive policy</Button>
+                <Button size="small" icon={<Eye size={15} />} disabled={!groups.length} onClick={() => setGroupStatusOpen(true)}>View group status</Button>
                 <StringListInput
                   mode="multiple"
                   allowClear
@@ -954,35 +956,53 @@ function SendGroupHistoryPreparePanel(props: {
                   Fetch pre-enrollment history
                 </Button>
               </Space>
-              <div className="resource-list">
-                {groups.map((group) => {
-                  const chatId = stringValue(group.chatId);
-                  return (
-                    <article className="resource-list-item" key={chatId}>
-                      <div className="resource-list-heading">
-                        <div className="resource-list-title">
-                          <Typography.Text strong>{stringValue(group.displayName, chatId)}</Typography.Text>
-                          <Typography.Text type="secondary">{chatId}</Typography.Text>
-                        </div>
-                        <Space size={[6, 6]} wrap>
-                          {group.empty === true ? <Tag color="warning">empty</Tag> : <Tag color="success">ready</Tag>}
-                          {group.inheritedFromCommunity === true ? <Tag>inherited</Tag> : null}
-                        </Space>
-                      </div>
-                      <dl className="resource-list-fields">
-                        <div className="resource-list-field"><dt>Sendable</dt><dd>{numberValue(group.deliveryMessageCount ?? group.archivedMessageCount)}</dd></div>
-                        <div className="resource-list-field"><dt>First</dt><dd>{stringValue(group.firstMessageAt, 'None')}</dd></div>
-                        <div className="resource-list-field"><dt>Last</dt><dd>{stringValue(group.lastMessageAt, 'None')}</dd></div>
-                      </dl>
-                    </article>
-                  );
-                })}
-              </div>
+              <Drawer
+                title={`Managed group status (${groups.length})`}
+                open={groupStatusOpen}
+                onClose={() => setGroupStatusOpen(false)}
+                width={920}
+                extra={<Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh</Button>}
+              >
+                <SendGroupHistoryGroupStatusList groups={groups} />
+              </Drawer>
             </Space>
           );
         }}
       </AsyncBoundary>
     </Card>
+  );
+}
+
+function SendGroupHistoryGroupStatusList(props: { groups: JsonRecord[] }): ReactElement {
+  if (!props.groups.length) {
+    return <Empty description="No managed groups found." />;
+  }
+
+  return (
+    <div className="resource-list">
+      {props.groups.map((group) => {
+        const chatId = stringValue(group.chatId);
+        return (
+          <article className="resource-list-item" key={chatId}>
+            <div className="resource-list-heading">
+              <div className="resource-list-title">
+                <Typography.Text strong>{stringValue(group.displayName, chatId)}</Typography.Text>
+                <Typography.Text type="secondary">{chatId}</Typography.Text>
+              </div>
+              <Space size={[6, 6]} wrap>
+                {group.empty === true ? <Tag color="warning">empty</Tag> : <Tag color="success">ready</Tag>}
+                {group.inheritedFromCommunity === true ? <Tag>inherited</Tag> : null}
+              </Space>
+            </div>
+            <dl className="resource-list-fields">
+              <div className="resource-list-field"><dt>Sendable</dt><dd>{numberValue(group.deliveryMessageCount ?? group.archivedMessageCount)}</dd></div>
+              <div className="resource-list-field"><dt>First</dt><dd>{stringValue(group.firstMessageAt, 'None')}</dd></div>
+              <div className="resource-list-field"><dt>Last</dt><dd>{stringValue(group.lastMessageAt, 'None')}</dd></div>
+            </dl>
+          </article>
+        );
+      })}
+    </div>
   );
 }
 

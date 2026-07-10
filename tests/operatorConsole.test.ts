@@ -2079,6 +2079,9 @@ describe('operator console', () => {
     expect(app).toContain('Exempt groups');
     expect(app).toContain('History days');
     expect(app).toContain('Sendable');
+    expect(app).toContain('function SendGroupHistoryGroupStatusList');
+    expect(app).toContain('View group status');
+    expect(app).toContain('Managed group status');
     expect(app).toContain('send-history-group-select');
     expect(app).toContain('SEND_GROUP_HISTORY_DISPLAY_TEMPLATE_VARIABLES');
     expect(app).toContain('maxTagCount="responsive"');
