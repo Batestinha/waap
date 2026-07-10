@@ -420,6 +420,19 @@ describe('Piwigo gallery scoped contract', () => {
     }]);
   });
 
+  it('ignores bot-sent media dumps defensively', async () => {
+    const hooks = createPiwigoMessageHooks();
+
+    const actions = await hooks.onMessage?.(piwigoMediaEvent('bot-album-message-1', 'album', {
+      authorWid: 'bot@c.us',
+      senderWid: 'bot@c.us',
+      fromMe: true,
+      hasMedia: false
+    }));
+
+    expect(actions).toBeUndefined();
+  });
+
   it('uses configured media dump hint text when one is set for the scope', async () => {
     const hooks = createPiwigoMessageHooks({
       config: {
