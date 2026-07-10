@@ -3,6 +3,8 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { IdentityRepository } from '../governance/owners/identityRepository';
 import type { AssistantConfig, AssistantQuotaConfig } from './config';
+import type { AssistantPlane } from './context';
+import type { TranslateFn } from '../i18n';
 import { ensureRuntimeBinding, resolveBotProfileId, resolveRuntimeBindingId } from '../tenancy/botProfileTenant';
 import type { AssistantAuditRecord } from './audit';
 
@@ -161,6 +163,8 @@ export async function checkAssistantQuota(input: {
   actorWid: string;
   scopeId: string;
   source: AssistantQuotaSource;
+  plane?: AssistantPlane | undefined;
+  translate?: TranslateFn | undefined;
   store?: AssistantQuotaStore | undefined;
   now?: Date | undefined;
 }): Promise<AssistantQuotaCheckResult> {
@@ -187,7 +191,7 @@ export async function checkAssistantQuota(input: {
       kind: 'blocked',
       identityId: reservation.identityId,
       blocked: reservation.blocked,
-      text: quotaBlockedText(provider, reservation.blocked),
+      text: quotaBlockedText(provider, reservation.blocked, input.plane ?? 'platform_admin', input.translate),
       auditRecords: [quotaAuditRecord('assistant.quota.blocked', {
         quotaKey: input.quotaKey,
         source: input.source,
@@ -262,7 +266,15 @@ export function assistantQuotaDimensions(
   return dimensions;
 }
 
-export function quotaBlockedText(provider: string, observation: AssistantQuotaObservation): string {
+export function quotaBlockedText(
+  provider: string,
+  observation: AssistantQuotaObservation,
+  plane: AssistantPlane = 'platform_admin',
+  translate?: TranslateFn | undefined
+): string {
+  if (plane === 'managed_group') {
+    return memberQuotaBlockedText(observation, translate);
+  }
   const limitText = observation.limit === 0
     ? `No ${observation.label} requests are allowed`
     : `${capitalize(observation.label)} quota is ${observation.limit} request${observation.limit === 1 ? '' : 's'}`;
@@ -271,6 +283,52 @@ export function quotaBlockedText(provider: string, observation: AssistantQuotaOb
     `${limitText} for ${provider} during ${observation.periodKey}.`,
     `Try again on ${observation.retryAfter}.`
   ].join(' ');
+}
+
+function memberQuotaBlockedText(observation: AssistantQuotaObservation, translate?: TranslateFn | undefined): string {
+  const limitText = memberQuotaLimitText(observation, translate);
+  return translate
+    ? translate('official.nl-assistant.quotaBlocked.member', {
+        limitText,
+        retryAfter: observation.retryAfter
+      })
+    : `Assistant request limit reached. ${limitText} Try again on ${observation.retryAfter}.`;
+}
+
+function memberQuotaLimitText(observation: AssistantQuotaObservation, translate?: TranslateFn | undefined): string {
+  const suffix = observation.limit === 0 ? 'zero' : 'limit';
+  const key = `official.nl-assistant.quotaBlocked.member.${memberQuotaKeySegment(observation.kind)}.${suffix}`;
+  if (translate) {
+    return translate(key, {
+      limit: observation.limit,
+      periodKey: observation.periodKey
+    });
+  }
+  switch (observation.kind) {
+    case 'account-day':
+      return observation.limit === 0
+        ? 'Your personal daily limit is not allowing new assistant requests right now.'
+        : `Your personal daily limit has been reached (${observation.limit} per day).`;
+    case 'account-month':
+      return observation.limit === 0
+        ? 'Your personal monthly limit is not allowing new assistant requests right now.'
+        : `Your personal monthly limit has been reached (${observation.limit} per month).`;
+    case 'scope-day':
+      return observation.limit === 0
+        ? "This group's shared daily limit is not allowing new assistant requests right now."
+        : `This group's shared daily limit has been reached (${observation.limit} per day).`;
+  }
+}
+
+function memberQuotaKeySegment(kind: AssistantQuotaDimensionKind): string {
+  switch (kind) {
+    case 'account-day':
+      return 'accountDay';
+    case 'account-month':
+      return 'accountMonth';
+    case 'scope-day':
+      return 'scopeDay';
+  }
 }
 
 function quotaAuditRecord(

@@ -152,8 +152,9 @@ export async function buildAssistantContext(input: {
   summarizePluginConfig?: AssistantPluginConfigSummarizer | undefined;
 }): Promise<AssistantContext> {
   const manifests = input.catalog?.listManifests() ?? [];
+  const plane = input.plane ?? (input.groupWid ? 'managed_group' : 'platform_admin');
   return {
-    plane: input.plane ?? (input.groupWid ? 'managed_group' : 'platform_admin'),
+    plane,
     scope: {
       scopeId: input.scopeId,
       ...(input.groupId ? { groupId: input.groupId } : {}),

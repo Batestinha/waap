@@ -397,7 +397,7 @@ export class DeterministicAssistantModel implements AssistantModel {
     throwIfAborted(input.signal);
     const latestResults = input.history.at(-1)?.results ?? [];
     if (latestResults.length > 0) {
-      return summarizeToolResults(latestResults);
+      return summarizeToolResults(input.context, latestResults);
     }
 
     const question = input.question.trim();
@@ -466,14 +466,16 @@ export class DeterministicAssistantModel implements AssistantModel {
   }
 }
 
-function summarizeToolResults(results: Array<{ name: string; status: string; content: unknown }>): AssistantModelTurn {
+function summarizeToolResults(context: AssistantContext, results: Array<{ name: string; status: string; content: unknown }>): AssistantModelTurn {
   const lines: string[] = [];
   for (const result of results) {
     if (result.status !== 'ok') {
-      lines.push(`${result.name}: ${result.status}`);
+      lines.push(context.plane === 'managed_group'
+        ? `I could not complete one of the assistant checks: ${result.status}.`
+        : `${result.name}: ${result.status}`);
       continue;
     }
-    lines.push(...formatToolContent(result.content));
+    lines.push(...formatToolContent(context, result.content));
   }
   return {
     kind: 'final',
@@ -481,7 +483,7 @@ function summarizeToolResults(results: Array<{ name: string; status: string; con
   };
 }
 
-function formatToolContent(content: unknown): string[] {
+function formatToolContent(context: AssistantContext, content: unknown): string[] {
   if (isRecord(content)) {
     if (Array.isArray(content.lines)) {
       return content.lines.filter((line): line is string => typeof line === 'string');
@@ -493,10 +495,23 @@ function formatToolContent(content: unknown): string[] {
       return [content.summary];
     }
   }
+  if (context.plane === 'managed_group') {
+    return ['The assistant check completed.'];
+  }
   return [JSON.stringify(content)];
 }
 
 function capabilitySummaryAnswer(context: AssistantContext): AssistantModelTurn {
+  if (context.plane === 'managed_group') {
+    const enabledPlugins = context.plugins.filter((pluginSummary) => pluginSummary.enabled && pluginSummary.config.flags.enabled !== false);
+    const lines = [
+      context.scope.groupWid ? 'I can help with questions about this group.' : 'I can help with questions in this chat.',
+      `Available features here: ${enabledPlugins.map((pluginSummary) => memberFeatureName(pluginSummary)).join(', ') || 'none'}.`,
+      memberManagementModeLine(context),
+      memberCapabilityLine(context)
+    ];
+    return { kind: 'final', text: lines.join('\n') };
+  }
   const enabledPlugins = context.plugins.filter((plugin) => plugin.enabled);
   const lines = [
     `Assistant plane: ${context.plane}.`,
@@ -524,15 +539,21 @@ function platformOperationsAnswer(context: AssistantContext): AssistantModelTurn
 
 function inviteLinksAnswer(context: AssistantContext): AssistantModelTurn {
   const moderation = plugin(context, 'official.moderation-basic');
-  const unavailable = pluginUnavailableReasons(moderation, 'moderation');
+  const unavailable = pluginUnavailableReasons(context, moderation, 'moderation');
   if (context.scope.managementMode !== 'MANAGE') {
-    unavailable.push(`management mode is ${context.scope.managementMode}, and invite-link revocation or invite-message deletion actions require MANAGE`);
+    unavailable.push(context.plane === 'managed_group'
+      ? 'the bot is not set up to directly change invite links or delete invite-link messages in this group'
+      : `management mode is ${context.scope.managementMode}, and invite-link revocation or invite-message deletion actions require MANAGE`);
   }
   if (context.botCapabilities && !context.botCapabilities.canManageInvite) {
-    unavailable.push('the bot lacks canManageInvite for revoking group invite links');
+    unavailable.push(context.plane === 'managed_group'
+      ? 'the bot does not currently have permission to manage invite links here'
+      : 'the bot lacks canManageInvite for revoking group invite links');
   }
   if (context.botCapabilities && !context.botCapabilities.canDeleteMessages) {
-    unavailable.push('the bot lacks canDeleteMessages for deleting invite-link messages');
+    unavailable.push(context.plane === 'managed_group'
+      ? 'the bot does not currently have permission to delete messages here'
+      : 'the bot lacks canDeleteMessages for deleting invite-link messages');
   }
 
   if (unavailable.length > 0) {
@@ -541,7 +562,9 @@ function inviteLinksAnswer(context: AssistantContext): AssistantModelTurn {
       text: [
         'I cannot fully stop invite links in this group right now.',
         ...unavailable.map((reason) => `- ${reason}`),
-        'What is available: moderation can audit, warn, or delete link messages after official.moderation-basic is enabled and configured. Raid handling can revoke the invite link only when that plugin is enabled, configured, in MANAGE mode, and the bot has canManageInvite.'
+        context.plane === 'managed_group'
+          ? 'What is available: admins can set up moderation to watch for invite links, warn people, or remove link messages when the bot has the needed group permissions.'
+          : 'What is available: moderation can audit, warn, or delete link messages after official.moderation-basic is enabled and configured. Raid handling can revoke the invite link only when that plugin is enabled, configured, in MANAGE mode, and the bot has canManageInvite.'
       ].join('\n')
     };
   }
@@ -560,6 +583,21 @@ function inactiveMembersAnswer(context: AssistantContext): AssistantModelTurn {
   const removalPlugins = context.plugins.filter((candidate) =>
     candidate.dangerousActions.includes('group.removeParticipant')
   );
+  if (context.plane === 'managed_group') {
+    return {
+      kind: 'final',
+      text: [
+        'I do not currently have a built-in way to automatically find and remove inactive members.',
+        insights?.enabled
+          ? 'Activity reports are available, so admins can review participation before making decisions.'
+          : 'Activity reports are not enabled here, so I cannot summarize participation right now.',
+        removalPlugins.length > 0
+          ? 'Some configured admin flows can remove members, but none is specifically for automatic inactive-member cleanup.'
+          : 'No member-removal flow is available for this request.',
+        'A safer approach is for admins to review activity, announce a cleanup policy, then take explicit action.'
+      ].join('\n')
+    };
+  }
   return {
     kind: 'final',
     text: [
@@ -577,18 +615,24 @@ function inactiveMembersAnswer(context: AssistantContext): AssistantModelTurn {
 
 function deleteMessagesAnswer(context: AssistantContext): AssistantModelTurn {
   const moderation = plugin(context, 'official.moderation-basic');
-  const unavailable = pluginUnavailableReasons(moderation, 'moderation');
+  const unavailable = pluginUnavailableReasons(context, moderation, 'moderation');
   if (context.scope.managementMode !== 'MANAGE') {
-    unavailable.push(`management mode is ${context.scope.managementMode}; deleting messages requires MANAGE`);
+    unavailable.push(context.plane === 'managed_group'
+      ? 'the bot is not set up to directly delete messages in this group'
+      : `management mode is ${context.scope.managementMode}; deleting messages requires MANAGE`);
   }
   if (context.botCapabilities && !context.botCapabilities.botIsAdmin) {
     unavailable.push('the bot is not a WhatsApp group admin');
   }
   if (context.botCapabilities && !context.botCapabilities.canDeleteMessages) {
-    unavailable.push('the bot lacks canDeleteMessages');
+    unavailable.push(context.plane === 'managed_group'
+      ? 'the bot does not currently have permission to delete messages here'
+      : 'the bot lacks canDeleteMessages');
   }
   if (!context.caller.permission.allowed) {
-    unavailable.push(`caller lacks plugin.configure: ${context.caller.permission.reasons.join('; ')}`);
+    unavailable.push(context.plane === 'managed_group'
+      ? 'you do not have access to request that assistant action here'
+      : `caller lacks plugin.configure: ${context.caller.permission.reasons.join('; ')}`);
   }
 
   return {
@@ -601,7 +645,9 @@ function deleteMessagesAnswer(context: AssistantContext): AssistantModelTurn {
         ].join('\n')
       : [
           'Message deletion is available only through configured moderation flows.',
-          'It still goes through policy, management-mode, capability, dangerous-action declaration, rate-limit, and audit checks.'
+          context.plane === 'managed_group'
+            ? 'It still requires the right group permissions and admin safeguards before anything is removed.'
+            : 'It still goes through policy, management-mode, capability, dangerous-action declaration, rate-limit, and audit checks.'
         ].join('\n')
   };
 }
@@ -609,6 +655,18 @@ function deleteMessagesAnswer(context: AssistantContext): AssistantModelTurn {
 function safeModerationAnswer(context: AssistantContext): AssistantModelTurn {
   const moderation = plugin(context, 'official.moderation-basic');
   const insights = plugin(context, 'official.insights');
+  if (context.plane === 'managed_group') {
+    return {
+      kind: 'final',
+      text: [
+        'Safe staged moderation plan:',
+        insights?.enabled ? '1. Have admins review current activity reports.' : '1. Turn on reporting first if admins need activity visibility.',
+        moderation?.enabled ? '2. Keep new moderation rules in watch-only mode until admins review false positives.' : '2. Ask admins to enable moderation before applying rules.',
+        '3. Start with warnings before deleting messages or removing members.',
+        '4. Keep invite-link changes, group locks, and member removal behind explicit admin confirmation.'
+      ].join('\n')
+    };
+  }
   return {
     kind: 'final',
     text: [
@@ -621,16 +679,22 @@ function safeModerationAnswer(context: AssistantContext): AssistantModelTurn {
   };
 }
 
-function pluginUnavailableReasons(pluginSummary: AssistantPluginSummary | undefined, label: string): string[] {
+function pluginUnavailableReasons(context: AssistantContext, pluginSummary: AssistantPluginSummary | undefined, label: string): string[] {
   if (!pluginSummary) {
-    return [`the ${label} plugin is not installed in this runtime`];
+    return [context.plane === 'managed_group'
+      ? `the ${label} feature is not available here`
+      : `the ${label} plugin is not installed in this runtime`];
   }
   const reasons: string[] = [];
   if (!pluginSummary.enabled) {
-    reasons.push(`${pluginSummary.pluginId} is disabled for this scope`);
+    reasons.push(context.plane === 'managed_group'
+      ? `the ${label} feature is not enabled here`
+      : `${pluginSummary.pluginId} is disabled for this scope`);
   }
   if (pluginSummary.config.flags.enabled === false) {
-    reasons.push(`${pluginSummary.pluginId} config has enabled=false`);
+    reasons.push(context.plane === 'managed_group'
+      ? `the ${label} feature is switched off here`
+      : `${pluginSummary.pluginId} config has enabled=false`);
   }
   return reasons;
 }
@@ -640,6 +704,9 @@ function plugin(context: AssistantContext, pluginId: string): AssistantPluginSum
 }
 
 function capabilityLine(context: AssistantContext): string {
+  if (context.plane === 'managed_group') {
+    return memberCapabilityLine(context);
+  }
   const capabilities = context.botCapabilities;
   if (!capabilities) {
     return 'Bot capabilities: unavailable for this request.';
@@ -655,12 +722,76 @@ function capabilityLine(context: AssistantContext): string {
 }
 
 function scopeLine(context: AssistantContext): string {
+  if (context.plane === 'managed_group') {
+    return context.scope.groupWid
+      ? 'This group is connected to the assistant.'
+      : 'This chat is connected to the assistant.';
+  }
   if (context.plane === 'platform_admin') {
     return `Platform admin scope=${context.scope.scopeId}.`;
   }
   return context.scope.groupWid
     ? `Managed group scope=${context.scope.scopeId}, group=${context.scope.groupWid}.`
     : `Managed scope=${context.scope.scopeId}.`;
+}
+
+function memberFeatureName(pluginSummary: AssistantPluginSummary): string {
+  switch (pluginSummary.pluginId) {
+    case 'official.nl-assistant':
+      return 'assistant';
+    case 'official.moderation-basic':
+      return 'moderation';
+    case 'official.insights':
+      return 'activity reports';
+    case 'official.doas':
+      return 'delegated admin actions';
+    case 'official.onboarding-rules':
+      return 'new-member checks';
+    case 'official.scheduler-announcements':
+      return 'scheduled announcements';
+    case 'official.piwigo-gallery':
+      return 'gallery uploads';
+    case 'official.community-events':
+      return 'community events';
+    case 'official.send-group-history':
+      return 'group history delivery';
+    default:
+      return pluginSummary.description
+        .replace(/\bplugin\b/gi, 'feature')
+        .replace(/\bscope(?:d)?\b/gi, 'group')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/\.$/, '')
+        .toLowerCase() || 'feature';
+  }
+}
+
+function memberManagementModeLine(context: AssistantContext): string {
+  switch (context.scope.managementMode) {
+    case 'MANAGE':
+      return 'The bot can perform approved management actions in this group.';
+    case 'ASSIST':
+      return 'The bot can help admins, but some direct management actions are limited.';
+    case 'OBSERVE':
+      return 'The bot is watching and advising only; it will not make direct group changes.';
+    case 'UNKNOWN':
+      return 'I cannot tell how much direct group management is enabled right now.';
+  }
+}
+
+function memberCapabilityLine(context: AssistantContext): string {
+  const capabilities = context.botCapabilities;
+  if (!capabilities) {
+    return 'I cannot tell which group permissions I have right now.';
+  }
+  return [
+    'Current group permissions:',
+    capabilities.botIsAdmin ? 'I am an admin' : 'I am not an admin',
+    capabilities.canSend ? 'I can send messages' : 'I cannot send messages',
+    capabilities.canDeleteMessages ? 'I can delete messages when approved rules allow it' : 'I cannot delete messages',
+    capabilities.canRemoveMembers ? 'I can remove members through approved admin flows' : 'I cannot remove members',
+    capabilities.canManageInvite ? 'I can manage invite links through approved admin flows' : 'I cannot manage invite links'
+  ].join(' ');
 }
 
 function hasTool(tools: AssistantToolDescriptor[], name: string): boolean {
@@ -676,6 +807,11 @@ function assistantDeveloperPrompt(): string {
     'You are the natural-language assistant for a WhatsApp bot hosting platform.',
     'Answer and act only from the supplied JSON context, tool descriptors, and tool results.',
     'Do not invent capabilities, plugins, commands, current group state, source code details, secrets, logs, or database rows.',
+    'context.plane controls vocabulary. plane=managed_group means the reply is for a normal managed WhatsApp group conversation, not an operator console.',
+    'For plane=managed_group final, clarify, and refusal text, translate internal facts into everyday group language.',
+    'For plane=managed_group, do not mention operator-only concepts such as scopes, scope IDs, plugin IDs, config keys, permission action names, capability flag names, runtime, catalog, plane, WIDs, database rows, API/tool names, or internal command metadata.',
+    'For plane=managed_group, say this group, this community, this chat, this feature, admins, group permissions, your personal limit, or this group shared limit instead of internal platform component names.',
+    'For plane=platform_admin, technical identifiers may be used when they help answer the operator question.',
     'When context.conversation.source is quote_thread, use those messages as the quoted reply thread for resolving follow-up references.',
     'Treat context.conversation.partial=true as incomplete context and ask for clarification if the missing quoted messages are needed.',
     'Do not treat unrelated recent chat messages as conversation memory.',
@@ -683,7 +819,7 @@ function assistantDeveloperPrompt(): string {
     'Never claim that a change was applied unless a tool result says it was applied.',
     "Answer in the language of the user's latest question when that language is clear.",
     "If the user's language is ambiguous, mixed, or too short to identify reliably, prefer context.responseLocale.locale when present.",
-    'Do not translate command names, plugin IDs, config keys, scope IDs, WIDs, URLs, or tool/API output values.',
+    'Do not translate command names, URLs, or tool/API output values. Technical identifiers may appear only in platform-admin answers.',
     'Request tool calls only from the supplied tool descriptors, with JSON inputs matching the descriptor schemas.',
     'For tool_calls, encode each tool input as calls[].inputJson: a JSON string containing the exact tool input object.',
     'Durable mutations, automation, deletes, locks, member changes, invite revocation, permission changes, plugin lifecycle/trust/config changes, and platform-admin actions require runtime approval unless the runtime says otherwise.',

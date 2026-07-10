@@ -299,8 +299,9 @@ describe('official.nl-assistant', () => {
 
     const result = await harness.run('/assistant ask can you stop invite links?');
 
-    expect(result.text).toContain('official.moderation-basic is disabled for this scope');
-    expect(result.text).toContain('enabled=false');
+    expect(result.text).toContain('the moderation feature is not enabled here');
+    expect(result.text).toContain('admins can set up moderation');
+    expectNoMemberInternals(result.text);
   });
 
   it('uses an injectable deterministic fake model for advisory answers', async () => {
@@ -354,8 +355,9 @@ describe('official.nl-assistant', () => {
     });
     const blocked = await harness.run('/assistant ask how should we handle spam today?');
 
-    expect(blocked.text).toContain('Assistant request quota reached.');
-    expect(blocked.text).toContain('Account daily');
+    expect(blocked.text).toContain('Assistant request limit reached.');
+    expect(blocked.text).toContain('Your personal daily limit');
+    expectNoMemberInternals(blocked.text);
     expect(model.decide).toHaveBeenCalledTimes(1);
     expect(blocked.pluginActions).toContainEqual(expect.objectContaining({
       type: 'audit.record',
@@ -381,8 +383,32 @@ describe('official.nl-assistant', () => {
     await harness.run('/assistant ask how should we handle spam?');
     const blocked = await harness.run('/assistant ask what about invite links?');
 
-    expect(blocked.text).toContain('Account monthly');
+    expect(blocked.text).toContain('Your personal monthly limit');
     expect(blocked.text).toContain('2026-07-01');
+    expectNoMemberInternals(blocked.text);
+    expect(model.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it('describes group shared quota limits without scope terminology', async () => {
+    const quotaStore = new MemoryAssistantQuotaStore();
+    const model = fakeModel({ kind: 'final', text: 'openai answer' });
+    const harness = assistantHarness({
+      model,
+      quotaStore,
+      config: openAiConfig({
+        quota: {
+          accountDailyLimit: 20,
+          accountMonthlyLimit: 500,
+          scopeDailyLimit: 1
+        }
+      })
+    });
+
+    await harness.run('/assistant ask how should we handle spam?');
+    const blocked = await harness.run('/assistant ask what about invite links?');
+
+    expect(blocked.text).toContain("This group's shared daily limit");
+    expectNoMemberInternals(blocked.text);
     expect(model.decide).toHaveBeenCalledTimes(1);
   });
 
@@ -406,7 +432,7 @@ describe('official.nl-assistant', () => {
     await harness.run('/assistant ask how should we handle spam?', { actorWid: 'admin@c.us' });
     const blocked = await harness.run('/assistant ask how should we handle spam?', { actorWid: 'alias@lid' });
 
-    expect(blocked.text).toContain('Assistant request quota reached.');
+    expect(blocked.text).toContain('Assistant request limit reached.');
     expect(model.decide).toHaveBeenCalledTimes(1);
   });
 
@@ -426,7 +452,8 @@ describe('official.nl-assistant', () => {
     const result = await harness.run('/assistant ask how should we handle spam?', { actorWid: 'actor@c.us' });
 
     expect(configFor).toHaveBeenCalledWith('scope-1', 'actor@c.us');
-    expect(result.text).toContain('Assistant request quota reached.');
+    expect(result.text).toContain('Assistant request limit reached.');
+    expectNoMemberInternals(result.text);
     expect(model.decide).not.toHaveBeenCalled();
   });
 
@@ -454,8 +481,10 @@ describe('official.nl-assistant', () => {
     }));
     expect(actions).toContainEqual(expect.objectContaining({
       type: 'message.sendText',
-      text: expect.stringContaining('Assistant request quota reached.')
+      text: expect.stringContaining('Assistant request limit reached.')
     }));
+    const reply = actions?.find((action) => action.type === 'message.sendText') as { text: string } | undefined;
+    expectNoMemberInternals(reply?.text ?? '');
     expect(model.decide).not.toHaveBeenCalled();
   });
 
@@ -1572,6 +1601,16 @@ function assistantContextForModel() {
       requiredBotCapabilities: []
     }]
   };
+}
+
+function expectNoMemberInternals(text: unknown): void {
+  expect(text).toEqual(expect.any(String));
+  const rendered = String(text);
+  expect(rendered).not.toMatch(/\bscopes?\b/i);
+  expect(rendered).not.toContain('official.');
+  expect(rendered).not.toContain('enabled=false');
+  expect(rendered).not.toContain('canManageInvite');
+  expect(rendered).not.toContain('plugin.configure');
 }
 
 function capabilities(): GroupCapabilities {

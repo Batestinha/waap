@@ -222,6 +222,8 @@ async function askAssistantWithSignal(
     actorWid: input.actor.wid,
     scopeId: input.scopeId,
     source: input.source,
+    plane: input.plane,
+    ...(translate ? { translate } : {}),
     ...(input.quotaStore ? { store: input.quotaStore } : {}),
     now: input.now ?? input.message.timestamp
   });

@@ -49,6 +49,14 @@ function pluginsDescribeTool(): AssistantTool<z.infer<typeof queryInputSchema>, 
     outputSchema: linesOutputSchema,
     run(ctx) {
       throwIfAborted(ctx.signal);
+      if (ctx.context.plane === 'managed_group') {
+        const lines = ctx.context.plugins.map((plugin) => {
+          const active = plugin.enabled && plugin.config.flags.enabled !== false;
+          const status = active ? 'available here' : 'not enabled here';
+          return `${featureName(plugin.pluginId, plugin.description)}: ${status}. ${memberFeatureSummary(plugin.description)}`;
+        });
+        return { content: { lines: lines.length > 0 ? lines : ['No assistant-visible features are available here.'] } };
+      }
       const lines = ctx.context.plugins.flatMap((plugin) => [
         `${plugin.pluginId}: ${plugin.enabled ? 'enabled' : 'disabled'} - ${plugin.description}`,
         ...(plugin.assistant?.summary ? [`  ${plugin.assistant.summary}`] : []),
@@ -77,6 +85,15 @@ function commandsExplainTool(): AssistantTool<z.infer<typeof queryInputSchema>, 
     outputSchema: linesOutputSchema,
     run(ctx) {
       throwIfAborted(ctx.signal);
+      if (ctx.context.plane === 'managed_group') {
+        const lines = ctx.context.commands.map((command) => {
+          const risk = command.dangerous || command.mutation !== 'none'
+            ? 'may require admin confirmation'
+            : 'read-only';
+          return `${command.usage}: ${risk}.`;
+        });
+        return { content: { lines: lines.length > 0 ? lines : ['No assistant commands are available here for this request.'] } };
+      }
       const lines = ctx.context.commands.map((command) => [
         command.usage,
         command.pluginId ? `plugin=${command.pluginId}` : undefined,
@@ -108,6 +125,23 @@ function scopeStatusTool(): AssistantTool<Record<string, never>, z.infer<typeof 
     outputSchema: linesOutputSchema,
     run(ctx) {
       throwIfAborted(ctx.signal);
+      if (ctx.context.plane === 'managed_group') {
+        const management = memberManagementMode(ctx.context.scope.managementMode);
+        return {
+          content: {
+            lines: [
+              ctx.context.scope.groupWid ? 'This WhatsApp group is connected to the assistant.' : 'This chat is connected to the assistant.',
+              management,
+              ctx.context.caller.permission.allowed
+                ? 'You can ask for assistant guidance here.'
+                : 'You may not have access to every assistant action here.',
+              ctx.context.assistant.config.allowCommandExecution
+                ? 'Some admin actions may require confirmation before anything changes.'
+                : 'I can answer questions, but command execution is not available here.'
+            ]
+          }
+        };
+      }
       return {
         content: {
           lines: [
@@ -143,7 +177,20 @@ function capabilitiesInspectTool(): AssistantTool<Record<string, never>, z.infer
       throwIfAborted(ctx.signal);
       const capabilities = ctx.context.botCapabilities;
       if (!capabilities) {
-        return { content: { lines: ['Bot capabilities are unavailable for this request.'] } };
+        return { content: { lines: [ctx.context.plane === 'managed_group' ? 'I cannot tell which group permissions I have right now.' : 'Bot capabilities are unavailable for this request.'] } };
+      }
+      if (ctx.context.plane === 'managed_group') {
+        return {
+          content: {
+            lines: [
+              capabilities.botIsAdmin ? 'I am an admin in this group.' : 'I am not an admin in this group.',
+              capabilities.canSend ? 'I can send messages here.' : 'I cannot send messages here right now.',
+              capabilities.canDeleteMessages ? 'I can delete messages when a configured rule allows it.' : 'I cannot delete messages here right now.',
+              capabilities.canRemoveMembers ? 'I can remove members only through approved admin flows.' : 'I cannot remove members here right now.',
+              capabilities.canManageInvite ? 'I can manage invite links when a configured rule allows it.' : 'I cannot manage invite links here right now.'
+            ]
+          }
+        };
       }
       return {
         content: {
@@ -172,6 +219,19 @@ function messageInspectTool(): AssistantTool<Record<string, never>, z.infer<type
       const message = ctx.context.message;
       if (!message) {
         return { content: { lines: ['Current message metadata is unavailable.'] } };
+      }
+      if (ctx.context.plane === 'managed_group') {
+        return {
+          content: {
+            lines: [
+              message.context === 'group' ? 'This is a group message.' : 'This is a private message.',
+              message.hasMedia ? `It includes media${message.mediaMimeType ? ` (${message.mediaMimeType})` : ''}.` : 'It does not include media.',
+              message.mentionedBot ? 'It mentions me.' : 'It does not mention me directly.',
+              message.isQuoteReplyToBot ? 'It replies to one of my messages.' : 'It is not a reply to one of my messages.',
+              `Links found: ${message.linkHostnames.join(', ') || 'none'}.`
+            ]
+          }
+        };
       }
       return {
         content: {
@@ -265,6 +325,53 @@ function commandExecuteTool(): AssistantTool<z.infer<typeof commandExecuteInputS
       };
     }
   };
+}
+
+function featureName(pluginId: string, description: string): string {
+  switch (pluginId) {
+    case 'official.nl-assistant':
+      return 'Assistant';
+    case 'official.moderation-basic':
+      return 'Moderation';
+    case 'official.insights':
+      return 'Activity reports';
+    case 'official.doas':
+      return 'Delegated admin actions';
+    case 'official.onboarding-rules':
+      return 'New-member checks';
+    case 'official.scheduler-announcements':
+      return 'Scheduled announcements';
+    case 'official.piwigo-gallery':
+      return 'Gallery uploads';
+    case 'official.community-events':
+      return 'Community events';
+    case 'official.send-group-history':
+      return 'Group history delivery';
+    default:
+      return memberFeatureSummary(description).replace(/\.$/, '') || 'Feature';
+  }
+}
+
+function memberFeatureSummary(description: string): string {
+  return description
+    .replace(/\bplugin\b/gi, 'feature')
+    .replace(/\bscope(?:d)?\b/gi, 'group')
+    .replace(/\bruntime\b/gi, 'bot')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function memberManagementMode(mode: AssistantToolContext['context']['scope']['managementMode']): string {
+  switch (mode) {
+    case 'MANAGE':
+      return 'The bot can perform approved management actions in this group.';
+    case 'ASSIST':
+      return 'The bot can help admins, but some direct management actions are limited.';
+    case 'OBSERVE':
+      return 'The bot is watching and advising only; it will not make direct group changes.';
+    case 'UNKNOWN':
+      return 'I cannot tell how much direct group management is enabled right now.';
+  }
 }
 
 function commandExecutionRejection(ctx: AssistantToolContext, command: string): string | undefined {
