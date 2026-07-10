@@ -402,6 +402,68 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
+  it('prepares chat history by syncing and processing native history bundles', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.syncHistoryResult = true;
+    const historyBundle = {
+      id: { remote: { _serialized: 'group@g.us' } },
+      groupHistoryBundleMessageKey: { _serialized: 'bundle-msg-1' },
+      groupHistoryBundleMetadata: { historyReceivers: ['owner@c.us'] }
+    };
+    const processMessageHistoryBundle = vi.fn(async () => undefined);
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+
+    await withPageGlobals({
+      require: (moduleName: string) => {
+        switch (moduleName) {
+          case 'WAWebWidFactory':
+            return { createWid: (wid: string) => ({ _serialized: wid }) };
+          case 'WAWebCollections':
+            return {
+              Chat: {
+                get: vi.fn(() => ({
+                  id: 'group@g.us',
+                  msgs: { getModelsArray: () => [historyBundle] }
+                }))
+              }
+            };
+          case 'WAWebMsgGetters':
+            return {
+              getIsMdHistoryMsg: (message: any) => message.isMdHistoryMsg,
+              getGroupHistoryBundleMessageKey: (message: any) => message.groupHistoryBundleMessageKey,
+              getGroupHistoryBundleMetadata: (message: any) => message.groupHistoryBundleMetadata,
+              getGroupHistoryIndividualMessageInfo: (message: any) => message.groupHistoryIndividualMessageInfo
+            };
+          case 'WAWebGroupHistoryUtils':
+            return { isValidHistoryBundleToProcess: (_message: any, bundleKey: any) => Boolean(bundleKey) };
+          case 'WAWebGroupHistoryBundleProcessor':
+            return { processMessageHistoryBundle };
+          default:
+            throw new Error(`missing ${moduleName}`);
+        }
+      }
+    }, async () => {
+      await adapter.start({});
+      await expect(adapter.prepareChatHistoryForArchive('group@g.us', { syncWaitMs: 0 })).resolves.toMatchObject({
+        chatId: 'group@g.us',
+        historySync: { requested: true, started: true },
+        historyBundles: {
+          scanned: 1,
+          validBundleMessages: 1,
+          processedBundleMessages: 1,
+          failedBundleMessages: 0
+        }
+      });
+    });
+
+    expect(fake.client.syncHistoryCalls).toEqual(['group@g.us']);
+    expect(processMessageHistoryBundle).toHaveBeenCalledWith(
+      historyBundle,
+      historyBundle.groupHistoryBundleMessageKey,
+      historyBundle.groupHistoryBundleMetadata
+    );
+  });
+
   it('treats failed contact lookups as not known contacts', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.getContactByIdResult = new Error('lookup failed');

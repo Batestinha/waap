@@ -31,6 +31,31 @@ export interface ChatHistorySyncResult {
   error?: string | undefined;
 }
 
+export interface ChatHistoryBundleInspectResult {
+  chatId: string;
+  scanned: number;
+  validBundleMessages: number;
+  invalidBundleMessages: number;
+  importedHistoryMessages: number;
+}
+
+export interface ChatHistoryBundleProcessResult extends ChatHistoryBundleInspectResult {
+  processedBundleMessages: number;
+  failedBundleMessages: number;
+  errors: string[];
+}
+
+export interface ChatHistoryPreparationOptions {
+  syncHistory?: boolean | undefined;
+  syncWaitMs?: number | undefined;
+}
+
+export interface ChatHistoryPreparationResult {
+  chatId: string;
+  historySync?: ChatHistorySyncResult | undefined;
+  historyBundles?: ChatHistoryBundleProcessResult | undefined;
+}
+
 export interface SendPollConfig {
   allowMultipleAnswers?: boolean;
   messageSecret?: Uint8Array;
@@ -263,6 +288,10 @@ export interface NormalizedMessage {
   media?: NormalizedMessageMediaMetadata | undefined;
   links: NormalizedMessageLink[];
   isForwarded?: boolean | undefined;
+  isHistoryMessage?: boolean | undefined;
+  historyBundleMessageId?: string | undefined;
+  historyBundleSenderWid?: string | undefined;
+  isEditedAfterReceivedAsHistory?: boolean | undefined;
   mediaMimeType?: string | undefined;
   quotedMsgId?: string | undefined;
   mentionedWids: string[];
@@ -323,6 +352,7 @@ export interface TransportAdapter {
   getPrivateProbeStatuses?(): Promise<TransportPrivateProbeHealthReport>;
   getPollVotes(pollWaMsgId: string): Promise<PollVoteUpdate[]>;
   syncChatHistory?(chatId: string): Promise<boolean>;
+  prepareChatHistoryForArchive(chatId: string, options?: ChatHistoryPreparationOptions): Promise<ChatHistoryPreparationResult>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions): Promise<NormalizedMessage[]>;
   getQuotedMessageChain?(message: NormalizedMessage, options?: QuotedMessageChainOptions): Promise<NormalizedMessage[]>;
   sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult>;
@@ -462,6 +492,26 @@ export class MockTransportAdapter implements TransportAdapter {
 
   async syncChatHistory(): Promise<boolean> {
     return false;
+  }
+
+  async prepareChatHistoryForArchive(chatId: string): Promise<ChatHistoryPreparationResult> {
+    return {
+      chatId,
+      historySync: {
+        requested: true,
+        started: false
+      },
+      historyBundles: {
+        chatId,
+        scanned: 0,
+        validBundleMessages: 0,
+        invalidBundleMessages: 0,
+        importedHistoryMessages: 0,
+        processedBundleMessages: 0,
+        failedBundleMessages: 0,
+        errors: []
+      }
+    };
   }
 
   seedChatMessages(chatId: string, messages: NormalizedMessage[]): void {
@@ -795,6 +845,8 @@ function mockPrivateProbeIds(): string[] {
     'community.group.unlink',
     'group.invite.reset',
     'group.historyBundle.check',
+    'group.historyBundle.inspect',
+    'group.historyBundle.process',
     'group.historyBundle.send',
     'group.property.set'
   ];

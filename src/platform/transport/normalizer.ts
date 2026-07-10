@@ -19,6 +19,10 @@ type RawMessageLike = {
   vCards?: string[];
   pollName?: string;
   pollOptions?: unknown[];
+  isMdHistoryMsg?: boolean;
+  groupHistoryBundleMessageKey?: unknown;
+  groupHistoryBundleMetadata?: unknown;
+  groupHistoryIndividualMessageInfo?: unknown;
   location?: {
     latitude?: number;
     longitude?: number;
@@ -58,6 +62,10 @@ type RawMessageLike = {
     eventStartTime?: number;
     eventEndTime?: number;
     eventLocation?: string;
+    isMdHistoryMsg?: boolean;
+    groupHistoryBundleMessageKey?: unknown;
+    groupHistoryBundleMetadata?: unknown;
+    groupHistoryIndividualMessageInfo?: unknown;
   };
 };
 
@@ -86,7 +94,8 @@ export function normalizeWhatsAppMessage(
   const mediaMimeType = raw.mimetype ?? raw._data?.mimetype;
   const type = raw.type ?? 'unknown';
   const media = mediaMetadata(raw, mediaMimeType);
-  const payload = messagePayload(raw, type, body, media);
+  const history = messageHistoryMetadata(raw);
+  const payload = messagePayload(raw, type, body, media, history);
   const displayText = displayTextForMessage(type, body, payload, media);
 
   return {
@@ -105,6 +114,10 @@ export function normalizeWhatsAppMessage(
     ...(media ? { media } : {}),
     links: extractMessageLinks(body),
     ...(isForwarded !== undefined ? { isForwarded } : {}),
+    ...(history.isHistoryMessage ? { isHistoryMessage: true } : {}),
+    ...(history.historyBundleMessageId ? { historyBundleMessageId: history.historyBundleMessageId } : {}),
+    ...(history.historyBundleSenderWid ? { historyBundleSenderWid: history.historyBundleSenderWid } : {}),
+    ...(history.isEditedAfterReceivedAsHistory !== undefined ? { isEditedAfterReceivedAsHistory: history.isEditedAfterReceivedAsHistory } : {}),
     ...(mediaMimeType ? { mediaMimeType } : {}),
     quotedMsgId: raw._data?.quotedStanzaID ?? raw._data?.quotedMsgId,
     mentionedWids: normalizeMentionedWids(raw.mentionedIds),
@@ -182,6 +195,22 @@ function jidString(value: unknown): string | undefined {
   return user && server ? `${user}@${server}` : undefined;
 }
 
+function serializedMessageId(value: unknown): string | undefined {
+  const direct = stringValue(value);
+  if (direct) {
+    return direct;
+  }
+  const object = objectValue(value);
+  if (!object) {
+    return undefined;
+  }
+  const serialized = stringValue(object._serialized);
+  if (serialized) {
+    return serialized;
+  }
+  return stringValue(object.id);
+}
+
 function mediaMetadata(raw: RawMessageLike, mimeType: string | undefined): NormalizedMessageMediaMetadata | undefined {
   if (!raw.hasMedia && !mimeType) {
     return undefined;
@@ -203,14 +232,19 @@ function messagePayload(
   raw: RawMessageLike,
   type: string,
   body: string,
-  media: NormalizedMessageMediaMetadata | undefined
+  media: NormalizedMessageMediaMetadata | undefined,
+  history: MessageHistoryMetadata
 ): JsonValue | undefined {
   const normalizedType = type.toLowerCase();
-  if (normalizedType === 'chat' && !media) {
+  if (normalizedType === 'chat' && !media && !historyPayload(history)) {
     return undefined;
   }
 
   const base: Record<string, unknown> = { kind: normalizedType };
+  const normalizedHistory = historyPayload(history);
+  if (normalizedHistory) {
+    base.history = normalizedHistory;
+  }
   if (media) {
     base.media = media;
     const caption = cleanDisplayName(raw._data?.caption) ?? cleanDisplayName(body);
@@ -232,6 +266,42 @@ function messagePayload(
   }
 
   return pruneJsonValue(base);
+}
+
+type MessageHistoryMetadata = {
+  isHistoryMessage?: boolean | undefined;
+  historyBundleMessageId?: string | undefined;
+  historyBundleSenderWid?: string | undefined;
+  isEditedAfterReceivedAsHistory?: boolean | undefined;
+};
+
+function messageHistoryMetadata(raw: RawMessageLike): MessageHistoryMetadata {
+  const individualInfo = objectValue(raw.groupHistoryIndividualMessageInfo) ??
+    objectValue(raw._data?.groupHistoryIndividualMessageInfo);
+  const bundleMessageKey = raw.groupHistoryBundleMessageKey ??
+    raw._data?.groupHistoryBundleMessageKey ??
+    individualInfo?.bundleMessageKey;
+  const bundleSender = individualInfo?.bundleSender;
+  const editedAfterReceived = individualInfo?.isEditedAfterReceivedAsHistory;
+  return {
+    ...(raw.isMdHistoryMsg === true || raw._data?.isMdHistoryMsg === true ? { isHistoryMessage: true } : {}),
+    ...(serializedMessageId(bundleMessageKey) ? { historyBundleMessageId: serializedMessageId(bundleMessageKey) } : {}),
+    ...(jidString(bundleSender) ? { historyBundleSenderWid: jidString(bundleSender) } : {}),
+    ...(typeof editedAfterReceived === 'boolean' ? { isEditedAfterReceivedAsHistory: editedAfterReceived } : {})
+  };
+}
+
+function historyPayload(history: MessageHistoryMetadata): Record<string, unknown> | undefined {
+  if (!history.isHistoryMessage && !history.historyBundleMessageId && !history.historyBundleSenderWid && history.isEditedAfterReceivedAsHistory === undefined) {
+    return undefined;
+  }
+  return {
+    source: 'whatsapp-native-history',
+    ...(history.isHistoryMessage ? { imported: true } : {}),
+    ...(history.historyBundleMessageId ? { bundleMessageId: history.historyBundleMessageId } : {}),
+    ...(history.historyBundleSenderWid ? { bundleSenderWid: history.historyBundleSenderWid } : {}),
+    ...(history.isEditedAfterReceivedAsHistory !== undefined ? { editedAfterReceived: history.isEditedAfterReceivedAsHistory } : {})
+  };
 }
 
 function displayTextForMessage(

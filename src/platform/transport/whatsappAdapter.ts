@@ -21,6 +21,9 @@ import type {
   AddParticipantWithHistoryResult,
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
+  ChatHistoryBundleProcessResult,
+  ChatHistoryPreparationOptions,
+  ChatHistoryPreparationResult,
   ChatMessageFetchOptions,
   CommunityLinkedGroup,
   CreateCommunityOptions,
@@ -80,6 +83,8 @@ type WhatsappClientLike = {
 };
 
 const DEFAULT_MESSAGE_CACHE_LIMIT = 500;
+const DEFAULT_HISTORY_PREPARATION_WAIT_MS = 4_000;
+const MAX_HISTORY_PREPARATION_WAIT_MS = 30_000;
 
 interface WhatsappWebJsAdapterOptions {
   messageCacheLimit?: number | undefined;
@@ -409,6 +414,53 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         logger.debug({ error, chatId }, 'Unable to request WhatsApp peer history sync');
         return false;
       });
+  }
+
+  async prepareChatHistoryForArchive(
+    chatId: string,
+    options: ChatHistoryPreparationOptions = {}
+  ): Promise<ChatHistoryPreparationResult> {
+    let historySync: ChatHistoryPreparationResult['historySync'];
+    if (options.syncHistory !== false) {
+      try {
+        const started = await this.syncChatHistory(chatId);
+        historySync = { requested: true, started };
+        if (started) {
+          await sleep(normalizeHistoryPreparationWaitMs(options.syncWaitMs));
+        }
+      } catch (error) {
+        historySync = {
+          requested: true,
+          started: false,
+          error: errorMessage(error)
+        };
+      }
+    }
+
+    let historyBundles: ChatHistoryBundleProcessResult | undefined;
+    try {
+      historyBundles = await this.executePrivateProbe<ChatHistoryBundleProcessResult>('group.historyBundle.process', {
+        chatId
+      });
+    } catch (error) {
+      logger.debug({ error, chatId }, 'Unable to process WhatsApp group-history bundles before archive replay');
+      historyBundles = {
+        chatId,
+        scanned: 0,
+        validBundleMessages: 0,
+        invalidBundleMessages: 0,
+        importedHistoryMessages: 0,
+        processedBundleMessages: 0,
+        failedBundleMessages: 1,
+        errors: [errorMessage(error)]
+      };
+    }
+
+    return {
+      chatId,
+      ...(historySync ? { historySync } : {}),
+      historyBundles
+    };
   }
 
   async sendDocument(chatId: string, file: TransportFile, options?: SendTextOptions): Promise<OutboundSendResult> {
@@ -1662,6 +1714,14 @@ function normalizeMessageCacheLimit(value: number | undefined): number {
     return DEFAULT_MESSAGE_CACHE_LIMIT;
   }
   return Math.floor(requested);
+}
+
+function normalizeHistoryPreparationWaitMs(value: number | undefined): number {
+  const requested = value ?? DEFAULT_HISTORY_PREPARATION_WAIT_MS;
+  if (!Number.isFinite(requested) || requested < 0) {
+    return DEFAULT_HISTORY_PREPARATION_WAIT_MS;
+  }
+  return Math.min(MAX_HISTORY_PREPARATION_WAIT_MS, Math.floor(requested));
 }
 
 function pairingCodeCooldownMs(value: number | undefined): number {

@@ -104,4 +104,37 @@ describe('normalizeWhatsAppMessage', () => {
       }
     });
   });
+
+  it('preserves native history provenance on imported messages', () => {
+    const message = normalizeWhatsAppMessage({
+      id: { _serialized: 'history-msg-1' },
+      from: 'group@g.us',
+      author: 'user@c.us',
+      type: 'chat',
+      body: 'imported history',
+      isMdHistoryMsg: true,
+      groupHistoryIndividualMessageInfo: {
+        bundleMessageKey: { _serialized: 'bundle-msg-1' },
+        bundleSender: { _serialized: 'sender@c.us' },
+        isEditedAfterReceivedAsHistory: false
+      }
+    });
+
+    expect(message).toMatchObject({
+      isHistoryMessage: true,
+      historyBundleMessageId: 'bundle-msg-1',
+      historyBundleSenderWid: 'sender@c.us',
+      isEditedAfterReceivedAsHistory: false,
+      payload: {
+        kind: 'chat',
+        history: {
+          source: 'whatsapp-native-history',
+          imported: true,
+          bundleMessageId: 'bundle-msg-1',
+          bundleSenderWid: 'sender@c.us',
+          editedAfterReceived: false
+        }
+      }
+    });
+  });
 });

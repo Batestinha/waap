@@ -89,7 +89,66 @@ describe('WhatsApp private probes', () => {
       await expect(detectPrivateProbe(fakePage(), 'group.historyBundle.send')).resolves.toMatchObject({
         status: 'available'
       });
+      await expect(detectPrivateProbe(fakePage(), 'group.historyBundle.inspect')).resolves.toMatchObject({
+        status: 'available'
+      });
+      await expect(detectPrivateProbe(fakePage(), 'group.historyBundle.process')).resolves.toMatchObject({
+        status: 'available'
+      });
     });
+  });
+
+  it('inspects native group history bundles without exposing message contents', async () => {
+    const validBundle = historyBundleMessage('valid-bundle');
+    const invalidBundle = historyBundleMessage('invalid-bundle');
+    const importedHistory = { type: 'chat', isMdHistoryMsg: true };
+    await withPageGlobals({
+      require: historyBundleRequire({
+        messages: [validBundle, invalidBundle, importedHistory],
+        isValidHistoryBundleToProcess: (_message, bundleKey) => bundleKey?._serialized === 'valid-bundle'
+      })
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'group.historyBundle.inspect', {
+        chatId: 'group@g.us'
+      })).resolves.toMatchObject({
+        chatId: 'group@g.us',
+        scanned: 3,
+        validBundleMessages: 1,
+        invalidBundleMessages: 1,
+        importedHistoryMessages: 1
+      });
+    });
+  });
+
+  it('processes only valid native group history bundles', async () => {
+    const validBundle = historyBundleMessage('valid-bundle');
+    const invalidBundle = historyBundleMessage('invalid-bundle');
+    const processMessageHistoryBundle = vi.fn(async () => undefined);
+    await withPageGlobals({
+      require: historyBundleRequire({
+        messages: [validBundle, invalidBundle],
+        processMessageHistoryBundle,
+        isValidHistoryBundleToProcess: (_message, bundleKey) => bundleKey?._serialized === 'valid-bundle'
+      })
+    }, async () => {
+      await expect(executePrivateProbe(fakePage(), 'group.historyBundle.process', {
+        chatId: 'group@g.us'
+      })).resolves.toMatchObject({
+        chatId: 'group@g.us',
+        scanned: 2,
+        validBundleMessages: 1,
+        invalidBundleMessages: 1,
+        processedBundleMessages: 1,
+        failedBundleMessages: 0,
+        errors: []
+      });
+    });
+
+    expect(processMessageHistoryBundle).toHaveBeenCalledWith(
+      validBundle,
+      validBundle.groupHistoryBundleMessageKey,
+      validBundle.groupHistoryBundleMetadata
+    );
   });
 
   it('checks whether group history sending is enabled for a target', async () => {
@@ -193,6 +252,9 @@ function fakePage(): PrivateProbePage {
 function historyBundleRequire(overrides: {
   sendHistoryBundleAction?: ReturnType<typeof vi.fn> | undefined;
   isGroupHistorySenderEnabled?: ((groupWid: unknown) => boolean) | undefined;
+  messages?: unknown[] | undefined;
+  processMessageHistoryBundle?: ReturnType<typeof vi.fn> | undefined;
+  isValidHistoryBundleToProcess?: ((message: any, bundleKey: any) => boolean) | undefined;
 } = {}) {
   return (moduleName: string) => {
     switch (moduleName) {
@@ -220,8 +282,60 @@ function historyBundleRequire(overrides: {
         return {
           sendHistoryBundleAction: overrides.sendHistoryBundleAction ?? vi.fn(async () => undefined)
         };
+      case 'WAWebCollections':
+        return {
+          Chat: {
+            get: vi.fn(() => ({
+              id: 'group@g.us',
+              msgs: {
+                getModelsArray: () => overrides.messages ?? []
+              }
+            })),
+            find: vi.fn(async () => ({
+              id: 'group@g.us',
+              msgs: {
+                getModelsArray: () => overrides.messages ?? []
+              }
+            }))
+          },
+          Msg: {
+            _models: overrides.messages ?? []
+          }
+        };
+      case 'WAWebMsgGetters':
+        return {
+          getIsMdHistoryMsg: (message: any) => message.isMdHistoryMsg,
+          getGroupHistoryBundleMessageKey: (message: any) => message.groupHistoryBundleMessageKey ?? message.groupHistoryIndividualMessageInfo?.bundleMessageKey,
+          getGroupHistoryBundleMetadata: (message: any) => message.groupHistoryBundleMetadata,
+          getGroupHistoryIndividualMessageInfo: (message: any) => message.groupHistoryIndividualMessageInfo
+        };
+      case 'WAWebGroupHistoryUtils':
+        return {
+          isValidHistoryBundleToProcess: overrides.isValidHistoryBundleToProcess ?? ((_message: any, bundleKey: any) => Boolean(bundleKey))
+        };
+      case 'WAWebGroupHistoryBundleProcessor':
+        return {
+          processMessageHistoryBundle: overrides.processMessageHistoryBundle ?? vi.fn(async () => undefined)
+        };
       default:
         throw new Error(`missing ${moduleName}`);
+    }
+  };
+}
+
+function historyBundleMessage(bundleId: string) {
+  return {
+    type: 'protocol',
+    id: {
+      fromMe: false,
+      remote: {
+        _serialized: 'group@g.us',
+        isGroup: () => true
+      }
+    },
+    groupHistoryBundleMessageKey: { _serialized: bundleId },
+    groupHistoryBundleMetadata: {
+      historyReceivers: ['bot@c.us']
     }
   };
 }

@@ -380,9 +380,10 @@ describe('ChatArchiveService', () => {
       message({ id: 'command-msg', body: '/skip', timestamp: new Date('2026-06-12T09:45:00.000Z') }),
       message({ id: 'other-chat-msg', chatId: 'other@g.us', body: 'other', timestamp: new Date('2026-06-12T09:50:00.000Z') })
     ]);
+    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: 'group@g.us' }));
 
     await expect(service.replayChatHistoryIfEligible(
-      { getChatMessages } as never,
+      { prepareChatHistoryForArchive, getChatMessages } as never,
       'group@g.us',
       { scopeIds: ['scope-1'] },
       {
@@ -398,11 +399,15 @@ describe('ChatArchiveService', () => {
       skipped: 1,
       skippedReasons: { 'command-message': 1 }
     });
+    expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
+      syncHistory: undefined,
+      syncWaitMs: undefined
+    });
     expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
   });
 
-  it('requests WhatsApp history sync before replaying fetched messages', async () => {
+  it('prepares WhatsApp history before replaying fetched messages', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({
       groupRegistry: {
@@ -417,9 +422,22 @@ describe('ChatArchiveService', () => {
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot');
     const calls: string[] = [];
-    const syncChatHistory = vi.fn(async () => {
-      calls.push('sync');
-      return true;
+    const prepareChatHistoryForArchive = vi.fn(async () => {
+      calls.push('prepare');
+      return {
+        chatId: 'group@g.us',
+        historySync: { requested: true, started: true },
+        historyBundles: {
+          chatId: 'group@g.us',
+          scanned: 2,
+          validBundleMessages: 1,
+          invalidBundleMessages: 0,
+          importedHistoryMessages: 1,
+          processedBundleMessages: 1,
+          failedBundleMessages: 0,
+          errors: []
+        }
+      };
     });
     const getChatMessages = vi.fn(async () => {
       calls.push('fetch');
@@ -429,7 +447,7 @@ describe('ChatArchiveService', () => {
     });
 
     await expect(service.replayChatHistoryIfEligible(
-      { syncChatHistory, getChatMessages } as never,
+      { prepareChatHistoryForArchive, getChatMessages } as never,
       'group@g.us',
       { scopeIds: ['scope-1'] },
       { limit: 25, syncWaitMs: 1 }
@@ -440,11 +458,15 @@ describe('ChatArchiveService', () => {
       considered: 1,
       archived: 1
     });
-    expect(calls).toEqual(['sync', 'fetch']);
+    expect(calls).toEqual(['prepare', 'fetch']);
+    expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
+      syncHistory: undefined,
+      syncWaitMs: 1
+    });
     expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
   });
 
-  it('still replays available fetched messages when WhatsApp history sync fails', async () => {
+  it('still replays available fetched messages when WhatsApp preparation reports sync failure', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({
       groupRegistry: {
@@ -458,15 +480,16 @@ describe('ChatArchiveService', () => {
       },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot');
-    const syncChatHistory = vi.fn(async () => {
-      throw new Error('sync unavailable');
-    });
+    const prepareChatHistoryForArchive = vi.fn(async () => ({
+      chatId: 'group@g.us',
+      historySync: { requested: true, started: false, error: 'sync unavailable' }
+    }));
     const getChatMessages = vi.fn(async () => [
       message({ id: 'available-msg', body: 'available archive message' })
     ]);
 
     await expect(service.replayChatHistoryIfEligible(
-      { syncChatHistory, getChatMessages } as never,
+      { prepareChatHistoryForArchive, getChatMessages } as never,
       'group@g.us',
       { scopeIds: ['scope-1'] },
       { limit: 25 }

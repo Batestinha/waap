@@ -1,4 +1,6 @@
 import type {
+  ChatHistoryBundleInspectResult,
+  ChatHistoryBundleProcessResult,
   PollCharacterLimits,
   TransportPrivateProbeHealthReport,
   TransportPrivateProbeRisk,
@@ -18,6 +20,8 @@ export type PrivateProbeId =
   | 'community.group.unlink'
   | 'group.invite.reset'
   | 'group.historyBundle.check'
+  | 'group.historyBundle.inspect'
+  | 'group.historyBundle.process'
   | 'group.historyBundle.send'
   | 'group.property.set';
 
@@ -163,6 +167,29 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
       'WAWebGroupHistoryGating'
     ],
     fallback: 'Unsupported when WhatsApp Web group-history sender gating modules are unavailable.'
+  },
+  {
+    id: 'group.historyBundle.inspect',
+    risk: 'read-only',
+    modules: [
+      'WAWebWidFactory',
+      'WAWebCollections',
+      'WAWebMsgGetters',
+      'WAWebGroupHistoryUtils'
+    ],
+    fallback: 'Use already-imported WhatsApp Web messages when group-history bundle inspection is unavailable.'
+  },
+  {
+    id: 'group.historyBundle.process',
+    risk: 'mutation',
+    modules: [
+      'WAWebWidFactory',
+      'WAWebCollections',
+      'WAWebMsgGetters',
+      'WAWebGroupHistoryUtils',
+      'WAWebGroupHistoryBundleProcessor'
+    ],
+    fallback: 'Use already-imported WhatsApp Web messages when group-history bundle processing is unavailable.'
   },
   {
     id: 'group.historyBundle.send',
@@ -400,6 +427,10 @@ export async function runPrivateProbeInPage(
           ['WAWebWidFactory', ['createWid', 'asGroupWidOrThrow']],
           ['WAWebGroupHistoryGating', ['isGroupHistorySenderEnabled']]
         ]);
+      case 'group.historyBundle.inspect':
+        return requireGroupHistoryReceiverMethods(false);
+      case 'group.historyBundle.process':
+        return requireGroupHistoryReceiverMethods(true);
       case 'group.historyBundle.send':
         return requireMethods([
           ['WAWebWidFactory', ['createWid', 'asGroupWidOrThrow']],
@@ -447,6 +478,10 @@ export async function runPrivateProbeInPage(
         return resetGroupInvite(input);
       case 'group.historyBundle.check':
         return checkGroupHistoryBundle(input);
+      case 'group.historyBundle.inspect':
+        return inspectGroupHistoryBundles(input);
+      case 'group.historyBundle.process':
+        return processGroupHistoryBundles(input);
       case 'group.historyBundle.send':
         return sendGroupHistoryBundle(input);
       case 'group.property.set':
@@ -523,6 +558,26 @@ export async function runPrivateProbeInPage(
       missing.push(`${moduleName}.${methodNames.join('|')}`);
     }
     return { status: 'unsupported', detail: `No compatible module/method found: ${missing.join(', ')}.` };
+  }
+
+  function requireGroupHistoryReceiverMethods(requireProcessor: boolean): PrivateProbeDetection {
+    const base = requireMethods([
+      ['WAWebWidFactory', ['createWid']],
+      ['WAWebCollections', []],
+      ['WAWebMsgGetters', [
+        'getIsMdHistoryMsg',
+        'getGroupHistoryBundleMessageKey',
+        'getGroupHistoryBundleMetadata',
+        'getGroupHistoryIndividualMessageInfo'
+      ]],
+      ['WAWebGroupHistoryUtils', ['isValidHistoryBundleToProcess']]
+    ]);
+    if (base.status !== 'available' || !requireProcessor) {
+      return base;
+    }
+    return requireMethods([
+      ['WAWebGroupHistoryBundleProcessor', ['processMessageHistoryBundle']]
+    ]);
   }
 
   function readWhatsAppWebBuild(): string | null {
@@ -900,6 +955,218 @@ export async function runPrivateProbeInPage(
     }
     const groupWid = widFactory.asGroupWidOrThrow(widFactory.createWid(groupId));
     return { enabled: gating.isGroupHistorySenderEnabled(groupWid) === true };
+  }
+
+  async function inspectGroupHistoryBundles(input: unknown): Promise<ChatHistoryBundleInspectResult> {
+    const context = await groupHistoryReceiverContext(input);
+    return summarizeGroupHistoryBundles(context.chatId, context.messages, context.getters, context.utils);
+  }
+
+  async function processGroupHistoryBundles(input: unknown): Promise<ChatHistoryBundleProcessResult> {
+    const context = await groupHistoryReceiverContext(input);
+    const processor = context.requireModule('WAWebGroupHistoryBundleProcessor');
+    if (typeof processor?.processMessageHistoryBundle !== 'function') {
+      throw new Error('WhatsApp group-history bundle processor is unavailable.');
+    }
+
+    const before = summarizeGroupHistoryBundles(context.chatId, context.messages, context.getters, context.utils);
+    let processedBundleMessages = 0;
+    let failedBundleMessages = 0;
+    const errors: string[] = [];
+
+    for (const message of context.messages) {
+      const candidate = groupHistoryBundleCandidate(message, context.getters, context.utils);
+      if (!candidate.valid || !candidate.bundleMessageKey) {
+        continue;
+      }
+      try {
+        await processor.processMessageHistoryBundle(message, candidate.bundleMessageKey, candidate.bundleMetadata);
+        processedBundleMessages += 1;
+      } catch (error) {
+        failedBundleMessages += 1;
+        if (errors.length < 5) {
+          errors.push(error instanceof Error ? error.message : String(error));
+        }
+      }
+    }
+
+    const refreshed = await groupHistoryReceiverContext(input);
+    const after = summarizeGroupHistoryBundles(refreshed.chatId, refreshed.messages, refreshed.getters, refreshed.utils);
+    return {
+      ...after,
+      validBundleMessages: before.validBundleMessages,
+      invalidBundleMessages: before.invalidBundleMessages,
+      processedBundleMessages,
+      failedBundleMessages,
+      errors
+    };
+  }
+
+  async function groupHistoryReceiverContext(input: unknown): Promise<{
+    chatId: string;
+    requireModule: (moduleName: string) => any;
+    messages: any[];
+    getters: any;
+    utils: any;
+  }> {
+    const record = isRecord(input) ? input : {};
+    const chatId = String(record.chatId ?? record.groupId ?? '');
+    if (!chatId) {
+      throw new Error('group.historyBundle requires chatId.');
+    }
+    const requireModule = getRequire();
+    if (!requireModule) {
+      throw new Error('WhatsApp runtime module loader is unavailable.');
+    }
+    const widFactory = requireModule('WAWebWidFactory');
+    const collections = requireModule('WAWebCollections');
+    const getters = requireModule('WAWebMsgGetters');
+    const utils = requireModule('WAWebGroupHistoryUtils');
+    if (
+      typeof widFactory?.createWid !== 'function' ||
+      !collections ||
+      typeof getters?.getIsMdHistoryMsg !== 'function' ||
+      typeof getters?.getGroupHistoryBundleMessageKey !== 'function' ||
+      typeof getters?.getGroupHistoryBundleMetadata !== 'function' ||
+      typeof getters?.getGroupHistoryIndividualMessageInfo !== 'function' ||
+      typeof utils?.isValidHistoryBundleToProcess !== 'function'
+    ) {
+      throw new Error('WhatsApp group-history receiver modules are unavailable.');
+    }
+
+    const chatWid = widFactory.createWid(chatId);
+    const chat = collections?.Chat?.get?.(chatWid) ??
+      collections?.Chat?.get?.(chatId) ??
+      await collections?.Chat?.find?.(chatWid);
+    return {
+      chatId,
+      requireModule,
+      messages: chatMessagesForHistoryInspection(chat, collections, chatId),
+      getters,
+      utils
+    };
+  }
+
+  function summarizeGroupHistoryBundles(
+    chatId: string,
+    messages: any[],
+    getters: any,
+    utils: any
+  ): ChatHistoryBundleInspectResult {
+    let validBundleMessages = 0;
+    let invalidBundleMessages = 0;
+    let importedHistoryMessages = 0;
+
+    for (const message of messages) {
+      if (safeBooleanGetter(getters.getIsMdHistoryMsg, message)) {
+        importedHistoryMessages += 1;
+      }
+      const candidate = groupHistoryBundleCandidate(message, getters, utils);
+      if (!candidate.candidate) {
+        continue;
+      }
+      if (candidate.valid) {
+        validBundleMessages += 1;
+      } else {
+        invalidBundleMessages += 1;
+      }
+    }
+
+    return {
+      chatId,
+      scanned: messages.length,
+      validBundleMessages,
+      invalidBundleMessages,
+      importedHistoryMessages
+    };
+  }
+
+  function groupHistoryBundleCandidate(message: any, getters: any, utils: any): {
+    candidate: boolean;
+    valid: boolean;
+    bundleMessageKey: any;
+    bundleMetadata: any;
+  } {
+    const bundleMessageKey = safeGetter(getters.getGroupHistoryBundleMessageKey, message);
+    const bundleMetadata = safeGetter(getters.getGroupHistoryBundleMetadata, message);
+    const individualInfo = safeGetter(getters.getGroupHistoryIndividualMessageInfo, message);
+    const candidate = Boolean(bundleMessageKey || bundleMetadata || individualInfo);
+    if (!candidate) {
+      return {
+        candidate: false,
+        valid: false,
+        bundleMessageKey,
+        bundleMetadata
+      };
+    }
+    let valid = false;
+    try {
+      valid = Boolean(utils.isValidHistoryBundleToProcess(message, bundleMessageKey));
+    } catch {
+      valid = false;
+    }
+    return {
+      candidate,
+      valid,
+      bundleMessageKey,
+      bundleMetadata
+    };
+  }
+
+  function chatMessagesForHistoryInspection(chat: any, collections: any, chatId: string): any[] {
+    const chatMessages = getModelsArray(chat?.msgs);
+    if (chatMessages.length > 0) {
+      return chatMessages;
+    }
+    const collectionMessages = getModelsArray(collections?.Msg);
+    return collectionMessages.filter((message) => messageChatId(message) === chatId);
+  }
+
+  function getModelsArray(value: any): any[] {
+    if (!value) {
+      return [];
+    }
+    if (typeof value.getModelsArray === 'function') {
+      const models = value.getModelsArray();
+      return Array.isArray(models) ? models : [];
+    }
+    if (Array.isArray(value.models)) {
+      return value.models;
+    }
+    if (Array.isArray(value._models)) {
+      return value._models;
+    }
+    if (typeof value.toArray === 'function') {
+      const models = value.toArray();
+      return Array.isArray(models) ? models : [];
+    }
+    return [];
+  }
+
+  function messageChatId(message: any): string {
+    const remote = message?.id?.remote;
+    if (typeof remote === 'string') {
+      return remote;
+    }
+    if (typeof remote?._serialized === 'string') {
+      return remote._serialized;
+    }
+    return '';
+  }
+
+  function safeGetter(getter: unknown, message: any): any {
+    if (typeof getter !== 'function') {
+      return undefined;
+    }
+    try {
+      return getter(message);
+    } catch {
+      return undefined;
+    }
+  }
+
+  function safeBooleanGetter(getter: unknown, message: any): boolean {
+    return Boolean(safeGetter(getter, message));
   }
 
   async function requestChatHistorySync(input: unknown): Promise<boolean> {
