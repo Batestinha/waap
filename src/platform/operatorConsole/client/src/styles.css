@@ -131,6 +131,15 @@ select {
   width: 100%;
 }
 
+.string-list-option {
+  max-width: 100%;
+}
+
+.string-list-option .ant-typography {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
 .page-stack {
   display: flex;
   flex-direction: column;
@@ -139,6 +148,11 @@ select {
 
 .send-history-group-select {
   min-width: min(420px, 100%);
+}
+
+.archive-history-backfill-select {
+  flex: 1 1 360px;
+  min-width: min(520px, 100%);
 }
 
 .page-grid.two-column {
@@ -900,53 +914,6 @@ select {
   gap: 8px;
 }
 
-.archive-history-group-list {
-  display: grid;
-  gap: 14px;
-}
-
-.archive-history-group-section {
-  display: grid;
-  gap: 10px;
-}
-
-.archive-history-group-section-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-
-.archive-history-group-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 10px;
-}
-
-.archive-history-group-row {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  align-items: start;
-  gap: 10px;
-  min-width: 0;
-  min-height: 92px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 6px;
-  padding: 10px;
-  background: rgba(255, 255, 255, 0.02);
-}
-
-.archive-history-group-row-main {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.archive-history-group-row-main .ant-typography {
-  overflow-wrap: anywhere;
-}
-
 .archive-chat-section {
   display: grid;
   gap: 10px;
@@ -1116,7 +1083,6 @@ select {
   .ant-table-thead > tr > th,
   .ant-table-tbody > tr > td,
   .resource-list-item,
-  .archive-history-group-row,
   .archive-chat-card,
   .guided-builder-card,
   .guided-template-builder,

@@ -1,10 +1,11 @@
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { App, Alert, Button, Card, Descriptions, Select, Space, Tag, Typography } from 'antd';
+import { App, Alert, Button, Card, Descriptions, Space, Tag, Typography } from 'antd';
 import { Play, RefreshCw, ShieldAlert, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
+import { StringListInput } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { OperatorConsoleActionDescriptor, RuntimeContextState } from '../../types';
@@ -97,7 +98,7 @@ function BotLifecycleCard(props: {
   return (
     <Card title="Bot Lifecycle">
       <Space direction="vertical" size="middle" className="full-width">
-        <Select
+        <StringListInput
           mode="multiple"
           allowClear
           maxTagCount="responsive"

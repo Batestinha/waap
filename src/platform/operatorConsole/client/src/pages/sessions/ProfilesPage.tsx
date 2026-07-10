@@ -6,6 +6,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
+import { StringListInput } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
 import { asRecord, stringValue } from '../../components/value';
@@ -994,10 +995,9 @@ function CreateProfileTemplateDrawer(props: {
         <Form.Item name="botProfileDisplayName" label="Preset display name"><Input /></Form.Item>
         <SharedProfileSettingsFields />
         <Form.Item name="sessionIds" label="Attach existing WhatsApp accounts">
-          <Select
+          <StringListInput
             mode="multiple"
             allowClear
-            showSearch
             placeholder="Optionally attach accounts now"
             options={props.sessions.map((session) => ({
               value: session.whatsAppSessionId,

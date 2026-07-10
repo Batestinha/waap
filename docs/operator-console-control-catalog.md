@@ -53,6 +53,8 @@ Each action descriptor must include schema-backed input metadata. Dangerous dura
 
 Operator-console controls should auto-save by default, including non-dangerous secret fields. Use explicit save/apply buttons only when the control is dangerous or otherwise requires a deliberate confirmation step. Dangerous controls should still prompt and save as soon as the field loses focus or changes, with the explicit button kept as a fallback. Auto-save should not reload the whole page or move the user's scroll position; update inline status and leave the user where they are.
 
+Multi-value string selectors should render through the shared `StringListInput` / `SchemaValueInput` string-list path. Direct Ant Design `<Select mode="multiple">` or `<Select mode="tags">` usage is reserved for documented exceptions where the control is not a plain editable string list, such as sentinel options, custom non-string selection semantics, grouped hierarchical selection, or very-large virtualized lists. Exception sites must include a nearby `StringListInput exception:` comment so reviews and static checks can distinguish deliberate custom selectors from incidental divergence.
+
 ## Config Ownership
 
 `.env.docker.example` is bootstrap/recovery only. It covers DB/Redis reachability, Compose infrastructure mode, selected WhatsApp session and bot profile, HTTP bridge/bind values, secret-provider bootstrap, log level, and operator-console bind/auth bootstrap.

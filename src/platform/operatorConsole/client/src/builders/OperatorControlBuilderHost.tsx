@@ -6,7 +6,7 @@ import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
 import { BuilderItemCard, BuilderItemList, BuilderSection, BuilderTokenTemplateInput, GuidedBuilder, type BuilderTemplateVariable } from '../components/GuidedBuilder';
-import { SchemaForm } from '../components/SchemaForm';
+import { SchemaForm, StringListInput } from '../components/SchemaForm';
 import { StatusTag } from '../components/StatusTag';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
@@ -744,10 +744,6 @@ function SendGroupHistoryPreparePanel(props: {
   const groups = useMemo(() => asArray(state.data?.groups).map(asRecord), [state.data]);
   const exemptGroupOptions = useMemo(() => sendGroupHistoryGroupOptions(groups, exemptGroupChatIds), [groups, exemptGroupChatIds]);
   const historySelectionOptions = useMemo(() => sendGroupHistoryGroupOptions(groups, selectedChatIds), [groups, selectedChatIds]);
-  const historySelectOptions = useMemo(
-    () => historySelectionOptions.map((option) => ({ value: option.value, label: option.label })),
-    [historySelectionOptions]
-  );
   const introTextPreview = renderSendGroupHistoryIntroPreview(introText, groups);
 
   useEffect(() => {
@@ -890,31 +886,18 @@ function SendGroupHistoryPreparePanel(props: {
                 <div className="page-grid two-column">
                   <label className="events-field">
                     <span>Exempt groups</span>
-                    <Select
+                    <StringListInput
                       mode="multiple"
                       allowClear
-                      showSearch
                       className="full-width"
                       disabled={savingSettings || !exemptGroupOptions.length}
                       placeholder="Select managed groups"
                       value={exemptGroupChatIds}
                       options={exemptGroupOptions}
-                      optionLabelProp="label"
                       optionFilterProp="searchText"
                       popupMatchSelectWidth={360}
                       maxTagCount="responsive"
                       onChange={saveExemptGroups}
-                      optionRender={(option) => {
-                        const data = option.data as SendGroupHistoryGroupOption;
-                        return (
-                          <Space direction="vertical" size={0} className="event-permission-option">
-                            <Typography.Text>{data.label}</Typography.Text>
-                            {data.reference && data.reference !== data.label ? (
-                              <Typography.Text type="secondary">{data.reference}</Typography.Text>
-                            ) : null}
-                          </Space>
-                        );
-                      }}
                     />
                   </label>
                   <label className="events-field">
@@ -946,17 +929,15 @@ function SendGroupHistoryPreparePanel(props: {
               <Space wrap className="operator-toolbar">
                 <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh</Button>
                 <Button size="small" icon={<Settings size={15} />} loading={ensuring} onClick={() => void ensurePolicy()}>Ensure archive policy</Button>
-                <Select
+                <StringListInput
                   mode="multiple"
                   allowClear
-                  showSearch
                   className="send-history-group-select"
                   disabled={!historySelectionOptions.length}
                   placeholder="Select groups to fetch"
                   value={selectedChatIds}
-                  options={historySelectOptions}
-                  optionLabelProp="label"
-                  optionFilterProp="label"
+                  options={historySelectionOptions}
+                  optionFilterProp="searchText"
                   popupMatchSelectWidth={360}
                   maxTagCount="responsive"
                   onChange={saveSelectedHistoryGroups}
@@ -1518,6 +1499,7 @@ function EventsProfilePermissionAssignment(props: {
           const changed = pendingChanges.grants.length > 0 || pendingChanges.clears.length > 0;
           return (
             <>
+              {/* StringListInput exception: this selector has an "All members" sentinel that toggles scoped permission grants and clears instead of editing a plain string list. */}
               <Select
                 mode="multiple"
                 allowClear

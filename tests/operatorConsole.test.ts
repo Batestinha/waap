@@ -2092,7 +2092,9 @@ describe('operator console', () => {
     expect(app).toContain("actionId: 'chatArchive.replayNow'");
     expect(app).toContain("builderEndpoint(props.control, 'replay')");
     expect(app).toContain('selectedHistoryChatIds');
-    expect(app).toContain('historyGroupSections');
+    expect(app).toContain('archiveHistoryGroupOptions');
+    expect(app).toContain('archive-history-backfill-select');
+    expect(app).toContain('<StringListInput');
     expect(app).toContain('archiveChatSections(groupTree.data, chats)');
     expect(app).toContain('archiveChatSelectOptions(sections)');
     expect(app).toContain('Retired Children Groups');
@@ -2117,7 +2119,9 @@ describe('operator console', () => {
     expect(app).not.toContain('function chatArchiveManagedGroupsBody');
     expect(app).not.toContain('data-chat-archive-managed-group');
     expect(app).not.toContain('data-chat-archive-select-all');
-    expect(css).toContain('.archive-history-group-row');
+    expect(app).not.toContain('historyGroupSections');
+    expect(css).toContain('.archive-history-backfill-select');
+    expect(css).not.toContain('.archive-history-group-row');
     expect(css).toContain('.archive-chat-card');
     expect(css).toContain('.archive-replay-summary');
     expect(css).not.toContain('.archive-managed-group-row');

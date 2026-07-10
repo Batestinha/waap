@@ -9,7 +9,7 @@ import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceView } from '../../components/ResourceView';
 import { EntityRail, EntityWorkspace, WorkbenchLayout, WorkspaceStack } from '../../components/WorkbenchLayout';
 import type { JsonRecord } from '../../components/value';
-import { SchemaValueInput } from '../../components/SchemaForm';
+import { SchemaValueInput, StringListInput } from '../../components/SchemaForm';
 import type { ControlSchemaMetadata, ControlUiHint } from '../../types';
 import { memberDisplayName, memberOptionPathsForNativeControl, memberOptionsForNativeControl, type WidSelectOption } from './memberOptions';
 
@@ -479,7 +479,9 @@ function BulkNativeControlsCard(props: {
   const selectedControl = controls.find((control) => control.id === controlId);
   const groupOptions = props.groups.map((group) => ({
     value: group.chatId,
-    label: `${group.displayName || group.chatId} / ${group.chatId}`
+    label: group.displayName || group.chatId,
+    reference: group.chatId,
+    searchText: `${group.displayName || ''} ${group.chatId}`.trim()
   }));
 
   useEffect(() => {
@@ -570,12 +572,11 @@ function BulkNativeControlsCard(props: {
   return (
     <Card title="Bulk Native Controls">
       <Space direction="vertical" size="middle" className="full-width">
-        <Select
+        <StringListInput
           className="full-width"
           mode="multiple"
           allowClear
-          showSearch
-          optionFilterProp="label"
+          optionFilterProp="searchText"
           placeholder="Select groups or communities"
           value={targetChatIds}
           options={groupOptions}
@@ -1597,7 +1598,7 @@ function CreateGroupDrawer(props: {
         }}
       >
         <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
-        <Form.Item name="participantWids" label="Initial members"><Select mode="tags" tokenSeparators={[',', ' ']} placeholder="Known contact, phone, or WID" /></Form.Item>
+        <Form.Item name="participantWids" label="Initial members"><StringListInput tokenSeparators={[',', ' ']} placeholder="Known contact, phone, or WID" /></Form.Item>
         <Form.Item name="parentCommunityChatId" label="Parent community">
           <Select allowClear showSearch optionFilterProp="label" options={props.communities.map((community) => ({ value: community.chatId, label: community.displayName || community.chatId }))} />
         </Form.Item>

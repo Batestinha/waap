@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import type { SelectProps } from 'antd';
 import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, Typography } from 'antd';
 import { Plus, Trash2 } from 'lucide-react';
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueResponse } from '../types';
@@ -260,39 +261,80 @@ export function SchemaValueInput(props: {
   );
 }
 
+export interface StringListInputOption {
+  value: string;
+  label: ReactNode;
+  reference?: string;
+  searchText?: string;
+  disabled?: boolean;
+}
+
 export function StringListInput(props: {
-  value: string[];
+  value?: string[] | undefined;
   disabled?: boolean | undefined;
   placeholder?: string | undefined;
-  options?: Array<{ value: string; label: string }> | undefined;
+  options?: StringListInputOption[] | undefined;
   mode?: 'multiple' | 'tags' | undefined;
+  allowClear?: boolean | undefined;
+  loading?: boolean | undefined;
+  className?: string | undefined;
   maxCount?: number | undefined;
+  maxTagCount?: SelectProps<string[]>['maxTagCount'] | undefined;
+  optionFilterProp?: string | undefined;
+  optionLabelProp?: string | undefined;
+  popupMatchSelectWidth?: boolean | number | undefined;
+  tokenSeparators?: string[] | undefined;
+  optionRender?: SelectProps<string[]>['optionRender'] | undefined;
   autoCommit?: boolean | undefined;
-  onChange: (value: string[]) => void;
-  onCommit: (value: string[]) => void;
+  onChange?: ((value: string[]) => void) | undefined;
+  onCommit?: ((value: string[]) => void) | undefined;
 }): ReactElement {
+  const mode = props.mode ?? 'tags';
+  const className = ['full-width', props.className].filter(Boolean).join(' ');
+  const optionFilterProp = props.optionFilterProp ?? (props.options?.some((option) => option.searchText) ? 'searchText' : 'label');
   return (
     <Select
-      mode={props.mode ?? 'tags'}
+      mode={mode}
       disabled={Boolean(props.disabled)}
-      value={props.value}
+      value={props.value ?? []}
+      {...(props.allowClear !== undefined ? { allowClear: props.allowClear } : {})}
+      {...(props.loading !== undefined ? { loading: props.loading } : {})}
       {...(props.options ? { options: props.options } : {})}
       {...(props.maxCount !== undefined ? { maxCount: props.maxCount } : {})}
+      {...(props.maxTagCount !== undefined ? { maxTagCount: props.maxTagCount } : {})}
       showSearch
-      optionFilterProp="label"
-      {...((props.mode ?? 'tags') === 'tags' ? { tokenSeparators: [',', '\n'] } : {})}
+      optionFilterProp={optionFilterProp}
+      optionLabelProp={props.optionLabelProp ?? 'label'}
+      {...(props.popupMatchSelectWidth !== undefined ? { popupMatchSelectWidth: props.popupMatchSelectWidth } : {})}
+      {...(mode === 'tags' ? { tokenSeparators: props.tokenSeparators ?? [',', '\n'] } : {})}
       placeholder={props.placeholder ?? 'Add values'}
-      className="full-width"
+      className={className}
+      optionRender={props.optionRender ?? defaultStringListOptionRender}
       onChange={(value) => {
         const next = value.map((item) => item.trim()).filter(Boolean);
-        props.onChange(next);
+        props.onChange?.(next);
         if (props.autoCommit !== false) {
-          props.onCommit(next);
+          props.onCommit?.(next);
         }
       }}
     />
   );
 }
+
+const defaultStringListOptionRender: NonNullable<SelectProps<string[]>['optionRender']> = (option) => {
+  const data = option.data as Partial<StringListInputOption> | undefined;
+  const label = data?.label ?? option.label;
+  const reference = data?.reference?.trim();
+  if (!reference || reference === label) {
+    return label;
+  }
+  return (
+    <Space direction="vertical" size={0} className="string-list-option">
+      <Typography.Text>{label}</Typography.Text>
+      <Typography.Text type="secondary">{reference}</Typography.Text>
+    </Space>
+  );
+};
 
 function ArrayInput(props: {
   schema: ControlSchemaMetadata;

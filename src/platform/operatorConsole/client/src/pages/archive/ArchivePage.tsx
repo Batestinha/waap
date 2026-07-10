@@ -1,13 +1,14 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
-import { Download, Eye, FileJson, FileText, History, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Select, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
+import { CheckSquare, Download, Eye, FileJson, FileText, History, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { ResourceView } from '../../components/ResourceView';
+import { StringListInput, type StringListInputOption } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, formatCell, stringValue } from '../../components/value';
 import type { ChatArchiveState } from '../../types';
@@ -201,9 +202,7 @@ function ArchiveHistoryBackfillCard(props: {
   onReplay: () => void;
 }): ReactElement {
   const allChatIds = props.groups.map((group) => group.chatId);
-  const selected = new Set(props.selectedChatIds);
-  const allSelected = allChatIds.length > 0 && allChatIds.every((chatId) => selected.has(chatId));
-  const sectionRows = historyGroupSections(props.groups);
+  const groupOptions = archiveHistoryGroupOptions(props.groups);
   const updateOptions = (patch: Partial<HistoryReplayOptions>) => props.onOptionsChange({ ...props.options, ...patch });
 
   return (
@@ -214,14 +213,36 @@ function ArchiveHistoryBackfillCard(props: {
       <Space direction="vertical" size="middle" className="full-width">
         {props.error ? <Alert type="error" showIcon message={props.error} /> : null}
         <Space wrap className="operator-toolbar">
-          <Checkbox
-            checked={allSelected}
-            indeterminate={props.selectedChatIds.length > 0 && !allSelected}
+          <StringListInput
+            mode="multiple"
+            allowClear
+            className="archive-history-backfill-select"
+            disabled={!groupOptions.length}
+            placeholder="Select managed groups"
+            value={props.selectedChatIds}
+            options={groupOptions}
+            optionFilterProp="searchText"
+            popupMatchSelectWidth={420}
+            maxTagCount="responsive"
+            onChange={props.onSelectionChange}
+          />
+          <Button
+            size="small"
+            icon={<CheckSquare size={15} />}
             disabled={!allChatIds.length}
-            onChange={(event) => props.onSelectionChange(event.target.checked ? allChatIds : [])}
+            onClick={() => props.onSelectionChange(allChatIds)}
           >
             Select all
-          </Checkbox>
+          </Button>
+          <Button
+            size="small"
+            icon={<X size={15} />}
+            disabled={!props.selectedChatIds.length}
+            onClick={() => props.onSelectionChange([])}
+          >
+            Clear
+          </Button>
+          <Typography.Text type="secondary">{props.selectedChatIds.length}/{allChatIds.length} selected</Typography.Text>
           <InputNumber
             min={1}
             max={5000}
@@ -253,96 +274,9 @@ function ArchiveHistoryBackfillCard(props: {
         {!props.loading && !props.groups.length ? (
           <Typography.Text type="secondary">No enrolled managed groups found.</Typography.Text>
         ) : null}
-        {sectionRows.length ? (
-          <div className="archive-history-group-list">
-            {sectionRows.map((section) => (
-              <ArchiveHistoryGroupSection
-                key={section.title}
-                title={section.title}
-                groups={section.groups}
-                selected={selected}
-                onSelectionChange={props.onSelectionChange}
-              />
-            ))}
-          </div>
-        ) : null}
         <ArchiveReplaySummary result={props.replayResult} />
       </Space>
     </Card>
-  );
-}
-
-function ArchiveHistoryGroupSection(props: {
-  title: string;
-  groups: ManagedArchiveGroup[];
-  selected: Set<string>;
-  onSelectionChange: (chatIds: string[]) => void;
-}): ReactElement {
-  const sectionChatIds = props.groups.map((group) => group.chatId);
-  const selectedCount = sectionChatIds.filter((chatId) => props.selected.has(chatId)).length;
-  const toggleSection = (checked: boolean) => {
-    const next = new Set(props.selected);
-    for (const chatId of sectionChatIds) {
-      if (checked) {
-        next.add(chatId);
-      } else {
-        next.delete(chatId);
-      }
-    }
-    props.onSelectionChange([...next]);
-  };
-
-  return (
-    <section className="archive-history-group-section">
-      <div className="archive-history-group-section-heading">
-        <Checkbox
-          checked={selectedCount === sectionChatIds.length}
-          indeterminate={selectedCount > 0 && selectedCount < sectionChatIds.length}
-          onChange={(event) => toggleSection(event.target.checked)}
-        >
-          {props.title}
-        </Checkbox>
-        <Tag>{selectedCount}/{sectionChatIds.length}</Tag>
-      </div>
-      <div className="archive-history-group-grid">
-        {props.groups.map((group) => (
-          <ArchiveHistoryGroupRow
-            key={group.chatId}
-            group={group}
-            checked={props.selected.has(group.chatId)}
-            onChange={(checked) => {
-              const next = new Set(props.selected);
-              if (checked) {
-                next.add(group.chatId);
-              } else {
-                next.delete(group.chatId);
-              }
-              props.onSelectionChange([...next]);
-            }}
-          />
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function ArchiveHistoryGroupRow(props: {
-  group: ManagedArchiveGroup;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}): ReactElement {
-  return (
-    <div className="archive-history-group-row">
-      <Checkbox checked={props.checked} onChange={(event) => props.onChange(event.target.checked)} />
-      <div className="archive-history-group-row-main">
-        <Typography.Text strong>{props.group.displayName}</Typography.Text>
-        <Typography.Text type="secondary">{props.group.chatId}</Typography.Text>
-        <Space size={[6, 6]} wrap>
-          <Tag>{props.group.kind}</Tag>
-          {props.group.scopes.map((scope) => <Tag key={scope}>{scope}</Tag>)}
-        </Space>
-      </div>
-    </div>
   );
 }
 
@@ -433,12 +367,16 @@ function replayRequestBody(chatIds: string[], options: HistoryReplayOptions): Re
   };
 }
 
-function historyGroupSections(groups: ManagedArchiveGroup[]): Array<{ title: string; groups: ManagedArchiveGroup[] }> {
-  const sections = new Map<string, ManagedArchiveGroup[]>();
-  for (const group of groups) {
-    sections.set(group.section, [...(sections.get(group.section) ?? []), group]);
-  }
-  return [...sections.entries()].map(([title, sectionGroups]) => ({ title, groups: sectionGroups }));
+function archiveHistoryGroupOptions(groups: ManagedArchiveGroup[]): StringListInputOption[] {
+  return groups.map((group) => {
+    const context = [group.section, group.kind, ...group.scopes].filter(Boolean).join(' / ');
+    return {
+      value: group.chatId,
+      label: group.displayName,
+      reference: context ? `${group.chatId} / ${context}` : group.chatId,
+      searchText: `${group.displayName} ${group.chatId} ${context}`.trim()
+    };
+  });
 }
 
 function asArchiveReplayResult(value: unknown): ArchiveReplayResult | null {
@@ -705,7 +643,7 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
         >
           <InputNumber min={1} max={3650} addonAfter="days" />
         </Form.Item>
-        <Form.Item name="scopeIds" label="Manual scope IDs"><Select mode="tags" tokenSeparators={[',', '\n']} /></Form.Item>
+        <Form.Item name="scopeIds" label="Manual scope IDs"><StringListInput tokenSeparators={[',', '\n']} /></Form.Item>
       </Form>
     </Card>
   );
