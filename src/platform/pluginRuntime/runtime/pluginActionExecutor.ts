@@ -6,6 +6,7 @@ import { enqueueJob, enqueuePluginJob } from '../../jobs/queue';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
 import type { GroupCapabilities, TransportAdapter } from '../../transport/transportTypes';
 import { decommissionManagedGroup, type DecommissionManagedGroupResult } from '../../governance/groups/groupLifecycle';
+import type { GroupManager } from '../../governance/groups/groupManager';
 import type { PluginManifest } from '../manifest';
 import type { PluginGroupDecommissionSource } from '../types';
 import { isAssistantCancellation, throwIfAborted } from '../../nlAssistant/cancellation';
@@ -20,6 +21,7 @@ export interface PluginActionExecutorDeps {
   queue: BotJobQueue;
   audit: AuditLogger;
   outbox?: OutboxService | undefined;
+  groups: Pick<GroupManager, 'registerLinkedCommunityChild'>;
   afterGroupDecommission?: ((result: DecommissionManagedGroupResult, source: PluginGroupDecommissionSource) => Promise<void>) | undefined;
 }
 
@@ -383,25 +385,45 @@ export class PluginActionExecutor {
       case 'group.leave':
         await this.deps.transport.leaveGroup(action.groupWid);
         return;
-      case 'group.create':
-        await this.deps.transport.createGroup(action.title, action.participantWids, {
+      case 'group.create': {
+        const created = await this.deps.transport.createGroup(action.title, action.participantWids, {
           ...(action.parentGroupWid ? { parentGroupId: action.parentGroupWid } : {}),
           ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
           isRestrict: true
         });
+        if (action.parentGroupWid) {
+          await this.deps.groups.registerLinkedCommunityChild({
+            childChatId: created.chatId,
+            parentCommunityChatId: action.parentGroupWid,
+            displayName: created.title,
+            scopeId: input.scopeId,
+            metadataSource: 'plugin.action.group.create',
+            transport: this.deps.transport
+          });
+        }
         return;
+      }
       case 'community.create':
         await this.deps.transport.createCommunity(action.title, {
           ...(action.description ? { description: action.description } : {})
         });
         return;
-      case 'community.createChildGroup':
-        await this.deps.transport.createGroup(action.title, action.participantWids, {
+      case 'community.createChildGroup': {
+        const created = await this.deps.transport.createGroup(action.title, action.participantWids, {
           parentGroupId: action.parentCommunityWid,
           ...(action.autoSendInviteV4 !== undefined ? { autoSendInviteV4: action.autoSendInviteV4 } : {}),
           isRestrict: true
         });
+        await this.deps.groups.registerLinkedCommunityChild({
+          childChatId: created.chatId,
+          parentCommunityChatId: action.parentCommunityWid,
+          displayName: created.title,
+          scopeId: input.scopeId,
+          metadataSource: 'plugin.action.community.createChildGroup',
+          transport: this.deps.transport
+        });
         return;
+      }
       case 'community.setGroupAddEveryoneAllowed':
         await this.deps.transport.setCommunityGroupAddEveryoneAllowed(action.communityWid, action.enabled);
         return;

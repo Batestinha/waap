@@ -34,6 +34,9 @@ describe('PluginCommunityOperations', () => {
       })
     };
     const groups = {
+      registerLinkedCommunityChild: vi.fn(async () => {
+        calls.push('register');
+      }),
       syncGroupCommunityMetadata: vi.fn(async () => {
         calls.push('metadata');
       }),
@@ -80,19 +83,27 @@ describe('PluginCommunityOperations', () => {
       isRestrict: true,
       isAnnounce: false
     });
-    expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
+      childChatId: 'child@g.us',
+      parentCommunityChatId: 'community@g.us',
+      displayName: 'Launch Crew',
+      scopeId: 'scope-1',
+      metadataSource: 'plugin.communitySubgroup.create',
+      transport
+    });
+    expect(groups.syncGroupCommunityMetadata).not.toHaveBeenCalled();
+    expect(groups.attach).not.toHaveBeenCalled();
     expect(calls).toEqual([
       'parent-group-add:community@g.us:false',
       'member-add:community@g.us:false',
       'create',
+      'register',
       'description:child@g.us:Coordination',
       'disappearing:child@g.us:0',
       'info:child@g.us:true',
       'messages:child@g.us:false',
       'member-add:child@g.us:false',
       'approval:child@g.us:false',
-      'metadata',
-      'attach',
       'participants'
     ]);
   });
@@ -134,6 +145,9 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
+        registerLinkedCommunityChild: vi.fn(async () => {
+          calls.push('register');
+        }),
         syncGroupCommunityMetadata: vi.fn(async () => undefined),
         attach: vi.fn(async () => undefined),
         syncCurrentGroupMembers: vi.fn(async () => undefined)
@@ -173,6 +187,7 @@ describe('PluginCommunityOperations', () => {
       'parent-group-add:community@g.us:true',
       'member-add:community@g.us:true',
       'create',
+      'register',
       'disappearing:child@g.us:604800',
       'info:child@g.us:false',
       'messages:child@g.us:true',

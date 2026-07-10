@@ -200,6 +200,7 @@ async function main(): Promise<void> {
     queue,
     audit: new PrismaAuditLogger(prisma),
     outbox,
+    groups: groupManager,
     afterGroupDecommission: finalizeGroupDecommission
   });
   const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
@@ -1509,10 +1510,22 @@ function createRuntimeAdminActions(input: {
             ...(parsed.parentCommunityChatId ? { parentGroupId: parsed.parentCommunityChatId } : {}),
             ...(parsed.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.autoSendInviteV4 } : {})
           });
-          await input.groups.syncGroupCommunityMetadata(created.chatId, input.transport, created.title);
-          const group = parsed.scopeId
-            ? (await input.groups.attach(parsed.scopeId, created.chatId, created.title), await input.groups.getGroupStatus(created.chatId))
-            : await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
+          let group;
+          if (parsed.parentCommunityChatId) {
+            group = await input.groups.registerLinkedCommunityChild({
+              childChatId: created.chatId,
+              parentCommunityChatId: parsed.parentCommunityChatId,
+              displayName: created.title,
+              ...(parsed.scopeId ? { scopeId: parsed.scopeId } : { enroll: true }),
+              metadataSource: 'runtime.group.create.child',
+              transport: input.transport
+            });
+          } else {
+            await input.groups.syncGroupCommunityMetadata(created.chatId, input.transport, created.title);
+            group = parsed.scopeId
+              ? (await input.groups.attach(parsed.scopeId, created.chatId, created.title), await input.groups.getGroupStatus(created.chatId))
+              : await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
+          }
           const participantCount = await input.groups.syncCurrentGroupMembers(created.chatId, input.transport).catch(() => undefined);
           return { created, group, participantCount };
         }
@@ -1852,8 +1865,14 @@ async function executeNativeControlMutation(
         parentGroupId: parsed.chatId,
         autoSendInviteV4: input.autoSendInviteV4 === true
       });
-      await deps.groups.syncGroupCommunityMetadata(created.chatId, deps.transport, created.title);
-      const group = await deps.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
+      const group = await deps.groups.registerLinkedCommunityChild({
+        childChatId: created.chatId,
+        parentCommunityChatId: parsed.chatId,
+        displayName: created.title,
+        enroll: true,
+        metadataSource: 'native.community.childGroup.create',
+        transport: deps.transport
+      });
       return { chatId: parsed.chatId, controlId: descriptor.id, created, group };
     }
     case 'native.community.group.unlink': {

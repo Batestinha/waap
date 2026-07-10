@@ -206,6 +206,14 @@ export function createPluginCommunityOperations(
         isRestrict: infoAdminsOnly,
         isAnnounce: messagesAdminsOnly
       });
+      await deps.groups.registerLinkedCommunityChild({
+        childChatId: created.chatId,
+        parentCommunityChatId: input.parentCommunityWid,
+        displayName: created.title,
+        scopeId: input.scopeId,
+        metadataSource: 'plugin.communitySubgroup.create',
+        transport: deps.transport
+      });
 
       const description = input.description?.trim();
       if (description) {
@@ -217,8 +225,6 @@ export function createPluginCommunityOperations(
       await deps.transport.setGroupAddMembersAdminsOnly(created.chatId, memberAddAdminsOnly);
       await deps.transport.setGroupMembershipApprovalMode(created.chatId, policy.joinApproval);
 
-      await deps.groups.syncGroupCommunityMetadata(created.chatId, deps.transport, created.title);
-      await deps.groups.attach(input.scopeId, created.chatId, created.title);
       const participantCount = await deps.groups.syncCurrentGroupMembers(created.chatId, deps.transport).catch(() => undefined);
       return {
         created,

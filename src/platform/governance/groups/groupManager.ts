@@ -129,6 +129,16 @@ export interface GroupCommunityTreeNode {
   childGroups: GroupInspectionSummary[];
 }
 
+export interface LinkedCommunityChildRegistrationInput {
+  childChatId: string;
+  parentCommunityChatId: string;
+  displayName?: string | undefined;
+  scopeId?: string | undefined;
+  enroll?: boolean | undefined;
+  metadataSource?: string | undefined;
+  transport?: TransportAdapter | undefined;
+}
+
 export interface GroupCapabilityRefreshResult {
   groupCount: number;
   snapshotCount: number;
@@ -745,6 +755,76 @@ export class GroupManager {
     return this.syncGroupCommunityMetadataByGroupId(group.id, chatId, transport);
   }
 
+  async registerLinkedCommunityChild(input: LinkedCommunityChildRegistrationInput): Promise<GroupInspectionSummary> {
+    const childChatId = input.childChatId.trim();
+    const parentCommunityChatId = input.parentCommunityChatId.trim();
+    if (!childChatId) {
+      throw new Error('Child group chat ID is required.');
+    }
+    if (!parentCommunityChatId) {
+      throw new Error('Parent community chat ID is required.');
+    }
+    if (childChatId === parentCommunityChatId) {
+      throw new Error('Child group chat ID cannot match parent community chat ID.');
+    }
+
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.botProfileId);
+    await this.clearDiscoverySuppression(childChatId);
+    if (input.transport) {
+      await this.ensureParentCommunityGroup(parentCommunityChatId, childChatId, input.transport);
+    }
+
+    const displayName = cleanGroupDisplayName(childChatId, input.displayName) ?? childChatId;
+    const enrollGroup = input.enroll === true || Boolean(input.scopeId);
+    const group = await this.db.groupRegistry.upsert({
+      where: this.groupChatWhere(childChatId),
+      create: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: childChatId,
+        displayName,
+        enrollmentStatus: enrollGroup ? EnrollmentStatus.ENROLLED : EnrollmentStatus.DISCOVERED
+      },
+      update: {
+        displayName,
+        ...(enrollGroup ? { enrollmentStatus: EnrollmentStatus.ENROLLED } : {})
+      },
+      select: groupCommunityMetadataUpsertSelect
+    });
+
+    const metadata = await this.db.groupCommunityMetadata.upsert({
+      where: { groupId: group.id },
+      create: linkedCommunityChildRegistrationMetadataData(
+        group.id,
+        parentCommunityChatId,
+        childChatId,
+        displayName,
+        input.metadataSource ?? 'platform.communityChild.create'
+      ),
+      update: linkedCommunityChildRegistrationMetadataData(
+        group.id,
+        parentCommunityChatId,
+        childChatId,
+        displayName,
+        input.metadataSource ?? 'platform.communityChild.create'
+      ),
+      select: groupCommunityMetadataSelect
+    });
+
+    await this.autoEnrollInheritedCommunityGroup(group.id, childChatId, metadata);
+    if (input.scopeId) {
+      await this.attach(input.scopeId, childChatId, displayName);
+    }
+    if (input.transport) {
+      await this.refreshLinkedCommunityChildMetadata(group.id, childChatId, parentCommunityChatId, input.transport);
+    }
+
+    const status = await this.getGroupStatus(childChatId);
+    if (!status) {
+      throw new Error(`Registered community child group ${childChatId}, but no group status was found.`);
+    }
+    return status;
+  }
+
   async newScope(actorWid: string, kind: ScopeKind, name: string): Promise<string> {
     await ensureBotProfile(this.db, this.botProfileId);
     const actor = await this.identities.ensureIdentity(actorWid);
@@ -966,6 +1046,34 @@ export class GroupManager {
     } catch (error) {
       logger.debug({ error, chatId }, 'Unable to sync group community metadata');
       return null;
+    }
+  }
+
+  private async refreshLinkedCommunityChildMetadata(
+    groupId: string,
+    childChatId: string,
+    parentCommunityChatId: string,
+    transport: TransportAdapter
+  ): Promise<void> {
+    try {
+      const snapshot = await transport.getGroupMetadataSnapshot(childChatId);
+      await this.backfillGroupDisplayName(groupId, childChatId, snapshot.displayName);
+      if (snapshot.linkedParent !== parentCommunityChatId) {
+        logger.debug(
+          { chatId: childChatId, parentCommunityChatId, linkedParent: snapshot.linkedParent },
+          'Skipping community child metadata refresh because live metadata did not confirm the expected parent'
+        );
+        return;
+      }
+      const metadata = await this.db.groupCommunityMetadata.upsert({
+        where: { groupId },
+        create: groupCommunityMetadataData(groupId, snapshot),
+        update: groupCommunityMetadataData(groupId, snapshot),
+        select: groupCommunityMetadataSelect
+      });
+      await this.autoEnrollInheritedCommunityGroup(groupId, childChatId, metadata);
+    } catch (error) {
+      logger.debug({ error, chatId: childChatId }, 'Unable to refresh registered community child metadata');
     }
   }
 
@@ -1592,6 +1700,29 @@ function linkedCommunityMetadataData(
       ...(linkedGroup.isCommunityAnnounce !== undefined ? { isCommunityAnnounce: linkedGroup.isCommunityAnnounce } : {}),
       ...(linkedGroup.isDefaultSubgroup !== undefined ? { isDefaultSubgroup: linkedGroup.isDefaultSubgroup } : {}),
       ...(linkedGroup.isGeneralSubgroup !== undefined ? { isGeneralSubgroup: linkedGroup.isGeneralSubgroup } : {})
+    },
+    observedAt: new Date()
+  };
+}
+
+function linkedCommunityChildRegistrationMetadataData(
+  groupId: string,
+  linkedParentChatId: string,
+  childChatId: string,
+  displayName: string | undefined,
+  metadataSource: string
+): Prisma.GroupCommunityMetadataUncheckedCreateInput {
+  return {
+    groupId,
+    linkedParentChatId,
+    isCommunity: false,
+    isCommunityAnnounce: false,
+    metadataSource,
+    metadataKeysJson: ['createdGroupChatId', 'parentCommunityChatId'],
+    rawJson: {
+      createdGroupChatId: childChatId,
+      parentCommunityChatId: linkedParentChatId,
+      ...(displayName ? { displayName } : {})
     },
     observedAt: new Date()
   };

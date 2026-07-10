@@ -121,7 +121,8 @@ async function main(): Promise<void> {
       transport,
       queue,
       audit: new PrismaAuditLogger(prisma),
-      outbox
+      outbox,
+      groups: groupManager
     }),
     scopeResolver: new PluginScopeResolver(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID),
     logger,

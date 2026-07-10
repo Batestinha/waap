@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { EnrollmentStatus, ManagementMode } from '@prisma/client';
 import { AssistantCancelledError } from '../../../src/platform/nlAssistant/cancellation';
 import { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
@@ -325,7 +326,8 @@ describe('PluginActionExecutor', () => {
   it('executes expanded group and community admin action mappings', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
-    const executor = executorFor({ transport, audit });
+    const groups = groupsMock();
+    const executor = executorFor({ transport, audit, groups });
     const dangerousActions = [
       'group.addParticipantsWithHistory',
       'group.setAddMembersAdminsOnly',
@@ -409,6 +411,14 @@ describe('PluginActionExecutor', () => {
         })
       })
     ]));
+    expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith({
+      childChatId: 'mock-created-group-3@g.us',
+      parentCommunityChatId: 'community@g.us',
+      displayName: 'Child Crew',
+      scopeId: 'scope-1',
+      metadataSource: 'plugin.action.community.createChildGroup',
+      transport
+    });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
@@ -656,14 +666,31 @@ function executorFor(input: {
   queue?: { add: ReturnType<typeof vi.fn> } | undefined;
   outbox?: { enqueue: ReturnType<typeof vi.fn> } | undefined;
   afterGroupDecommission?: ReturnType<typeof vi.fn> | undefined;
+  groups?: ReturnType<typeof groupsMock> | undefined;
 }): PluginActionExecutor {
   return new PluginActionExecutor({
     transport: input.transport ?? new MockTransportAdapter(),
     audit: input.audit,
     queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,
     ...(input.outbox ? { outbox: input.outbox as never } : {}),
+    groups: input.groups ?? groupsMock(),
     ...(input.afterGroupDecommission ? { afterGroupDecommission: input.afterGroupDecommission } : {})
   });
+}
+
+function groupsMock() {
+  return {
+    registerLinkedCommunityChild: vi.fn(async () => ({
+      id: 'child-group',
+      chatId: 'child@g.us',
+      displayName: 'Child Crew',
+      enrollmentStatus: EnrollmentStatus.ENROLLED,
+      managementMode: ManagementMode.MANAGE,
+      scopes: [],
+      createdAt: new Date('2026-07-10T00:00:00.000Z'),
+      updatedAt: new Date('2026-07-10T00:00:00.000Z')
+    }))
+  };
 }
 
 function baseInput(dangerousActions: string[], backgroundJobs: string[] = []) {
