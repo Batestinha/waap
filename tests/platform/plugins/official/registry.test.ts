@@ -121,9 +121,24 @@ describe('official plugin registry', () => {
   });
 
   it('selects installed official catalog plugins for runtime loading', async () => {
+    let runtimeSelectionQueried = false;
+    const emptyModel = {
+      findMany: async () => [],
+      findFirst: async () => null,
+      update: async () => {
+        throw new Error('Unexpected update');
+      },
+      delete: async () => {
+        throw new Error('Unexpected delete');
+      }
+    };
     const db = {
       pluginInstallation: {
-        findMany: async (input: { where: { status: string; pluginId: { in: string[] } }; select: { pluginId: true } }) => {
+        findMany: async (input: { where: { status: string; pluginId: string | { in: string[] } }; select?: { pluginId: true } }) => {
+          if (!input.select) {
+            return [];
+          }
+          runtimeSelectionQueried = true;
           expect(input).toMatchObject({
             where: {
               status: PluginInstallationStatus.INSTALLED,
@@ -136,14 +151,25 @@ describe('official plugin registry', () => {
             { pluginId: 'vendor.other' },
             { pluginId: 'official.piwigo-gallery' }
           ];
+        },
+        findFirst: async () => null,
+        update: async () => {
+          throw new Error('Unexpected update');
         }
-      }
+      },
+      pluginDefinition: emptyModel,
+      pluginInstance: emptyModel,
+      pluginIdentityConfig: emptyModel,
+      pluginDataRecord: emptyModel,
+      pluginDataMigration: emptyModel,
+      pluginQuotaUsage: emptyModel
     };
 
     await expect(installedOfficialCatalogPlugins(db as never)).resolves.toEqual([
       expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'official.community-events' }) }),
       expect.objectContaining({ manifest: expect.objectContaining({ pluginId: 'official.piwigo-gallery' }) })
     ]);
+    expect(runtimeSelectionQueried).toBe(true);
   });
 
   it('does not import transport or old plugin paths from official plugins', () => {

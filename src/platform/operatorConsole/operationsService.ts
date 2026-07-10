@@ -90,6 +90,7 @@ import { parseEventsConfig } from '../../plugins/official/community-events/confi
 import { writeScopeCalendar } from '../../plugins/official/community-events/ics';
 import { eventsDatabase, listCalendarEvents } from '../../plugins/official/community-events/store';
 import { parseSendGroupHistoryConfig } from '../../plugins/official/send-group-history/config';
+import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 
 const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'GroupRegistry',
@@ -1009,6 +1010,7 @@ export class OperatorConsoleOperationsService {
     if (!database.ok) {
       return [];
     }
+    await this.migrateOfficialPluginIdsForRuntime(context);
     return this.scopeManagerForRuntime(context).dumpScopes(parsed.scopeId) ?? [];
   }
 
@@ -1687,6 +1689,14 @@ export class OperatorConsoleOperationsService {
       WHATSAPP_SESSION_ID: context.whatsAppSessionId,
       ...(context.envFile ? { BOT_ENV_FILE: context.envFile } : {})
     };
+  }
+
+  private async migrateOfficialPluginIdsForRuntime(context: SelectedRuntimeContext): Promise<void> {
+    const config = this.configForRuntime(context);
+    await migrateOfficialPluginIds(this.db, {
+      pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
+      botProfileId: context.botProfileId
+    });
   }
 
   private groupManagerForRuntime(context: SelectedRuntimeContext): GroupManager {

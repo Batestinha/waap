@@ -34,6 +34,7 @@ import {
   pluginManagerOptionsFromConfig
 } from '../pluginRuntime/manager/pluginConfig';
 import { isTrustLevelLoadable, parseTrustedPublicKeys } from '../pluginRuntime/manager/pluginTrust';
+import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 
 type RegistrySourceType = 'official' | 'bootstrap' | 'custom';
 type SourceSummary = 'bundled' | 'registry' | 'installed-only' | 'mixed';
@@ -134,6 +135,7 @@ export class PluginStoreService {
   }
 
   async getStore(context?: PluginStoreRuntimeContext | undefined): Promise<PluginStoreResponse> {
+    await this.migrateOfficialPluginIds(context);
     await this.syncBundledDefinitions();
     const [registries, installations, instances, runtime] = await Promise.all([
       this.loadRegistryIndexes(),
@@ -370,6 +372,7 @@ export class PluginStoreService {
   }
 
   async createPluginManager(context?: PluginStoreRuntimeContext | undefined): Promise<PluginManager> {
+    await this.migrateOfficialPluginIds(context);
     const runtime = await this.loadRuntimeCatalog(context);
     return new PluginManager(
       this.db,
@@ -389,6 +392,14 @@ export class PluginStoreService {
     const pluginManager = manager ?? await this.createPluginManager();
     await pluginManager.syncDefinitions();
     this.bundledDefinitionsSynced = true;
+  }
+
+  private async migrateOfficialPluginIds(context?: PluginStoreRuntimeContext | undefined): Promise<void> {
+    const config = this.configForContext(context);
+    await migrateOfficialPluginIds(this.db, {
+      pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
+      botProfileId: config.BOT_PROFILE_ID
+    });
   }
 
   private async bundledInstallation(pluginId: string, version?: string | undefined): Promise<PluginInstallation | undefined> {

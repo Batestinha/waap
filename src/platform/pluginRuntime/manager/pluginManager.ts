@@ -61,6 +61,7 @@ import {
 } from './pluginTrust';
 import { resolveRuntimeBindingId, resolveBotProfileId } from '../../tenancy/botProfileTenant';
 import type { PluginDatabaseManifest } from '../manifest';
+import { migrateOfficialPluginIds } from './officialPluginIdMigration';
 
 type ScopeConfigEntry = {
   scopeId: string;
@@ -183,6 +184,10 @@ export class PluginManager {
   }
 
   async syncDefinitions(): Promise<void> {
+    await migrateOfficialPluginIds(this.db, {
+      pluginDatabaseDir: this.pluginDatabaseDir,
+      botProfileId: this.botProfileId
+    });
     for (const manifest of this.manifests) {
       validatePluginManifest(manifest);
       await this.db.pluginDefinition.upsert({

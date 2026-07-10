@@ -49,6 +49,7 @@ import { BUNDLED_PLUGIN_SOURCES } from '../../platform/pluginRuntime/registry';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../../platform/pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { installedOfficialCatalogPluginSources } from '../../platform/pluginRuntime/manager/officialCatalogRuntime';
+import { migrateOfficialPluginIds } from '../../platform/pluginRuntime/manager/officialPluginIdMigration';
 import type { PluginAction } from '../../platform/pluginRuntime/runtime/pluginActionTypes';
 import { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
 import { nativeControlById, nativeControlByRuntimeActionId, nativeControlStates, nativeControlTargetKind, parseNativeControlValue } from '../../platform/whatsappControls/nativeControls';
@@ -130,6 +131,10 @@ async function main(): Promise<void> {
   });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
+  await migrateOfficialPluginIds(prisma, {
+    pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
+    botProfileId: config.BOT_PROFILE_ID
+  });
   await i18n.refreshSourceBackedLanguagePacks();
   await i18n.loadInstalledLanguagePacks();
   const officialCatalogPlugins = await installedOfficialCatalogPluginSources(prisma);

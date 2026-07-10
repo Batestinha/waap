@@ -1,0 +1,231 @@
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { PluginInstallationStatus } from '@prisma/client';
+import { describe, expect, it } from 'vitest';
+import { migrateOfficialPluginIds } from '../src/platform/pluginRuntime/manager/officialPluginIdMigration';
+import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
+
+describe('official plugin id migration', () => {
+  it('renames persisted old official plugin ids and moves plugin database files', async () => {
+    const pluginDatabaseDir = await mkdtemp(path.join(os.tmpdir(), 'official-plugin-id-migration-'));
+    try {
+      const oldEventsDbDir = pluginDatabaseDirectory(pluginDatabaseDir, 'profile-1', 'official.events');
+      await mkdir(oldEventsDbDir, { recursive: true });
+      await writeFile(path.join(oldEventsDbDir, 'events.sqlite'), 'sqlite-data');
+
+      const state = migrationState();
+      const result = await migrateOfficialPluginIds(fakeDb(state), {
+        pluginDatabaseDir,
+        botProfileId: 'profile-1'
+      });
+
+      expect(result.find((entry) => entry.pluginId === 'official.community-events')).toMatchObject({
+        previousPluginId: 'official.events',
+        pluginInstancesMerged: 1,
+        pluginInstallationsPromoted: 1,
+        pluginDatabaseDirectoriesMoved: 1
+      });
+      expect(result.find((entry) => entry.pluginId === 'official.send-group-history')).toMatchObject({
+        previousPluginId: 'official.archive-history-on-join',
+        pluginInstancesRenamed: 1,
+        pluginInstallationsPromoted: 1
+      });
+
+      expect(state.pluginInstances).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: 'events-new',
+          pluginId: 'official.community-events',
+          scopeId: 'scope-1',
+          enabled: true,
+          configJson: {
+            enabled: true,
+            timezone: 'Europe/Lisbon'
+          }
+        }),
+        expect.objectContaining({
+          id: 'history-old',
+          pluginId: 'official.send-group-history',
+          scopeId: 'scope-2',
+          enabled: true,
+          configJson: { introText: 'Welcome.' }
+        })
+      ]));
+      expect(state.pluginInstances.some((row) => row.pluginId === 'official.events')).toBe(false);
+      expect(state.pluginInstances.some((row) => row.pluginId === 'official.archive-history-on-join')).toBe(false);
+
+      expect(state.pluginInstallations).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: 'events-install',
+          pluginId: 'official.community-events',
+          status: PluginInstallationStatus.INSTALLED,
+          packageManifestJson: expect.objectContaining({
+            pluginId: 'official.community-events',
+            name: 'Community Events'
+          })
+        }),
+        expect.objectContaining({
+          id: 'history-install',
+          pluginId: 'official.send-group-history',
+          status: PluginInstallationStatus.INSTALLED,
+          packageManifestJson: expect.objectContaining({
+            pluginId: 'official.send-group-history',
+            name: 'Send Group History'
+          })
+        })
+      ]));
+      expect(state.pluginDefinitions.some((row) => row.pluginId === 'official.events')).toBe(false);
+      expect(state.pluginDataRecords[0]?.pluginId).toBe('official.community-events');
+      expect(state.pluginDataMigrations[0]?.pluginId).toBe('official.community-events');
+      expect(state.pluginQuotaUsages[0]?.pluginId).toBe('official.community-events');
+
+      await expect(access(path.join(
+        pluginDatabaseDirectory(pluginDatabaseDir, 'profile-1', 'official.community-events'),
+        'events.sqlite'
+      ))).resolves.toBeUndefined();
+      await expect(access(oldEventsDbDir)).rejects.toThrow();
+    } finally {
+      await rm(pluginDatabaseDir, { recursive: true, force: true });
+    }
+  });
+});
+
+function migrationState() {
+  const installedAt = new Date('2026-07-10T00:00:00.000Z');
+  return {
+    pluginInstances: [
+      {
+        id: 'events-old',
+        pluginId: 'official.events',
+        scopeId: 'scope-1',
+        enabled: true,
+        configJson: { enabled: true, timezone: 'UTC' }
+      },
+      {
+        id: 'events-new',
+        pluginId: 'official.community-events',
+        scopeId: 'scope-1',
+        enabled: false,
+        configJson: { timezone: 'Europe/Lisbon' }
+      },
+      {
+        id: 'history-old',
+        pluginId: 'official.archive-history-on-join',
+        scopeId: 'scope-2',
+        enabled: true,
+        configJson: { introText: 'Welcome.' }
+      }
+    ],
+    pluginInstallations: [
+      {
+        id: 'events-install',
+        pluginId: 'official.events',
+        version: '0.1.0',
+        status: PluginInstallationStatus.INSTALLED,
+        installedAt,
+        packageManifestJson: { pluginId: 'official.events' },
+        compatibilityJson: {},
+        dependencyJson: []
+      },
+      {
+        id: 'history-install',
+        pluginId: 'official.archive-history-on-join',
+        version: '0.1.0',
+        status: PluginInstallationStatus.INSTALLED,
+        installedAt,
+        packageManifestJson: { pluginId: 'official.archive-history-on-join' },
+        compatibilityJson: {},
+        dependencyJson: []
+      }
+    ],
+    pluginDefinitions: [
+      {
+        id: 'events-definition',
+        pluginId: 'official.events',
+        version: '0.1.0',
+        name: 'Events',
+        description: 'Old events definition.'
+      }
+    ],
+    pluginIdentityConfigs: [
+      {
+        id: 'identity-old',
+        botProfileId: 'profile-1',
+        pluginId: 'official.events',
+        identityId: 'identity-1',
+        scopeId: 'scope-1',
+        configJson: { enabled: true }
+      }
+    ],
+    pluginDataRecords: [
+      {
+        id: 'data-old',
+        pluginId: 'official.events',
+        scopeId: null,
+        key: 'state',
+        valueJson: { ok: true }
+      }
+    ],
+    pluginDataMigrations: [
+      {
+        id: 'migration-old',
+        pluginId: 'official.events',
+        toDataVersion: '1'
+      }
+    ],
+    pluginQuotaUsages: [
+      {
+        id: 'quota-old',
+        runtimeBindingId: 'runtime-1',
+        pluginId: 'official.events',
+        identityId: 'identity-1',
+        scopeKey: 'scope-1',
+        provider: 'provider',
+        periodKind: 'day',
+        periodKey: '2026-07-10',
+        requestCount: 2
+      }
+    ]
+  };
+}
+
+function fakeDb(state: ReturnType<typeof migrationState>) {
+  return {
+    pluginInstance: model(state.pluginInstances),
+    pluginInstallation: model(state.pluginInstallations),
+    pluginDefinition: model(state.pluginDefinitions),
+    pluginIdentityConfig: model(state.pluginIdentityConfigs),
+    pluginDataRecord: model(state.pluginDataRecords),
+    pluginDataMigration: model(state.pluginDataMigrations),
+    pluginQuotaUsage: model(state.pluginQuotaUsages)
+  } as never;
+}
+
+function model<T extends { id: string }>(rows: T[]) {
+  return {
+    findMany: async (input?: { where?: Partial<T> }) => rows.filter((row) => matchesWhere(row, input?.where)),
+    findFirst: async (input?: { where?: Partial<T> }) => rows.find((row) => matchesWhere(row, input?.where)) ?? null,
+    update: async (input: { where: { id: string }; data: Partial<T> }) => {
+      const row = rows.find((candidate) => candidate.id === input.where.id);
+      if (!row) {
+        throw new Error(`Unknown row ${input.where.id}`);
+      }
+      Object.assign(row, input.data);
+      return row;
+    },
+    delete: async (input: { where: { id: string } }) => {
+      const index = rows.findIndex((candidate) => candidate.id === input.where.id);
+      if (index === -1) {
+        throw new Error(`Unknown row ${input.where.id}`);
+      }
+      return rows.splice(index, 1)[0];
+    }
+  };
+}
+
+function matchesWhere<T extends Record<string, unknown>>(row: T, where: Partial<T> | undefined): boolean {
+  if (!where) {
+    return true;
+  }
+  return Object.entries(where).every(([key, value]) => row[key] === value);
+}

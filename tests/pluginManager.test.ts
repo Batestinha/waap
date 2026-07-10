@@ -32,20 +32,13 @@ const TEST_PLUGIN_MANIFESTS = [
 
 describe('PluginManager', () => {
   it('seeds manifest-required permissions during definition sync', async () => {
-    const permissionUpsert = vi.fn(async () => ({}));
-    const db = {
-      pluginDefinition: {
-        upsert: vi.fn(async () => ({}))
-      },
-      permission: {
-        upsert: permissionUpsert
-      }
-    };
+    const store = createPluginDb();
+    const permissionUpsert = (store.db as any).permission.upsert;
     const manifest = validatePluginManifest({
       ...TEST_PLUGIN_MANIFESTS[0]!,
       requiredPermissions: ['example.plugin.publish']
     });
-    const manager = new PluginManager(db as never, [manifest]);
+    const manager = new PluginManager(store.db, [manifest]);
 
     await manager.syncDefinitions();
 

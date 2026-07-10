@@ -10,8 +10,10 @@ export interface TestPluginDb {
   pluginInstallations: Array<Record<string, any>>;
   pluginDefinitions: Array<Record<string, any>>;
   pluginInstances: Array<{ pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> }>;
+  pluginIdentityConfigs: Array<Record<string, any>>;
   pluginDataMigrations: Array<Record<string, any>>;
   pluginDataRecords: Array<Record<string, any>>;
+  pluginQuotaUsages: Array<Record<string, any>>;
   permissions: Array<Record<string, any>>;
   db: PrismaClient;
 }
@@ -21,8 +23,10 @@ export function createPluginDb(): TestPluginDb {
     pluginInstallations: [],
     pluginDefinitions: [],
     pluginInstances: [],
+    pluginIdentityConfigs: [],
     pluginDataMigrations: [],
     pluginDataRecords: [],
+    pluginQuotaUsages: [],
     permissions: []
   };
   const db = {
@@ -63,6 +67,12 @@ export function createPluginDb(): TestPluginDb {
       })
     },
     pluginDefinition: {
+      findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginDefinitions.filter((row) => matchesWhere(row, where ?? {}))
+      ),
+      findFirst: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginDefinitions.find((row) => matchesWhere(row, where ?? {})) ?? null
+      ),
       upsert: vi.fn(async ({ where, create, update }: { where: { pluginId_version: { pluginId: string; version: string } }; create: Record<string, any>; update: Record<string, any> }) => {
         const key = where.pluginId_version;
         const row = state.pluginDefinitions.find((candidate) => candidate.pluginId === key.pluginId && candidate.version === key.version);
@@ -73,7 +83,41 @@ export function createPluginDb(): TestPluginDb {
         const next = { id: `definition-${state.pluginDefinitions.length + 1}`, ...create };
         state.pluginDefinitions.push(next);
         return next;
-      })
+      }),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, any> }) => {
+        const row = rowById(state.pluginDefinitions, where.id, 'definition');
+        Object.assign(row, data);
+        return row;
+      }),
+      delete: vi.fn(async ({ where }: { where: { id: string } }) => deleteById(state.pluginDefinitions, where.id, 'definition'))
+    },
+    pluginIdentityConfig: {
+      findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginIdentityConfigs.filter((row) => matchesWhere(row, where ?? {}))
+      ),
+      findFirst: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginIdentityConfigs.find((row) => matchesWhere(row, where ?? {})) ?? null
+      ),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, any> }) => {
+        const row = rowById(state.pluginIdentityConfigs, where.id, 'plugin identity config');
+        Object.assign(row, data);
+        return row;
+      }),
+      delete: vi.fn(async ({ where }: { where: { id: string } }) => deleteById(state.pluginIdentityConfigs, where.id, 'plugin identity config'))
+    },
+    pluginQuotaUsage: {
+      findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginQuotaUsages.filter((row) => matchesWhere(row, where ?? {}))
+      ),
+      findFirst: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginQuotaUsages.find((row) => matchesWhere(row, where ?? {})) ?? null
+      ),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, any> }) => {
+        const row = rowById(state.pluginQuotaUsages, where.id, 'plugin quota usage');
+        Object.assign(row, data);
+        return row;
+      }),
+      delete: vi.fn(async ({ where }: { where: { id: string } }) => deleteById(state.pluginQuotaUsages, where.id, 'plugin quota usage'))
     },
     pluginInstance: {
       findUnique: vi.fn(async ({ where }: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } } }) => {
@@ -82,6 +126,17 @@ export function createPluginDb(): TestPluginDb {
       }),
       findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
         state.pluginInstances.filter((row) => matchesWhere(row, where ?? {}))
+      ),
+      findFirst: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginInstances.find((row) => matchesWhere(row, where ?? {})) ?? null
+      ),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, any> }) => {
+        const row = rowById(state.pluginInstances as Array<Record<string, any>>, where.id, 'plugin instance');
+        Object.assign(row, data);
+        return row;
+      }),
+      delete: vi.fn(async ({ where }: { where: { id: string } }) =>
+        deleteById(state.pluginInstances as Array<Record<string, any>>, where.id, 'plugin instance')
       ),
       updateMany: vi.fn(async ({ where, data }: { where: Record<string, any>; data: Record<string, any> }) => {
         const rows = state.pluginInstances.filter((row) => matchesWhere(row, where));
@@ -97,8 +152,9 @@ export function createPluginDb(): TestPluginDb {
           Object.assign(row, update);
           return row;
         }
-        state.pluginInstances.push(create);
-        return create;
+        const next = { id: `plugin-instance-${state.pluginInstances.length + 1}`, ...create };
+        state.pluginInstances.push(next);
+        return next;
       })
     },
     pluginDataMigration: {
@@ -117,17 +173,29 @@ export function createPluginDb(): TestPluginDb {
         state.pluginDataMigrations.push(next);
         return next;
       }),
-      update: vi.fn(async ({ where, data }: { where: { pluginId_toDataVersion: { pluginId: string; toDataVersion: string } }; data: any }) => {
+      findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginDataMigrations.filter((row) => matchesWhere(row, where ?? {}))
+      ),
+      findFirst: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginDataMigrations.find((row) => matchesWhere(row, where ?? {})) ?? null
+      ),
+      update: vi.fn(async ({ where, data }: { where: { id?: string; pluginId_toDataVersion?: { pluginId: string; toDataVersion: string } }; data: any }) => {
         const key = where.pluginId_toDataVersion;
-        const row = state.pluginDataMigrations.find((candidate) => candidate.pluginId === key.pluginId && candidate.toDataVersion === key.toDataVersion);
+        const row = where.id
+          ? state.pluginDataMigrations.find((candidate) => candidate.id === where.id)
+          : state.pluginDataMigrations.find((candidate) => candidate.pluginId === key?.pluginId && candidate.toDataVersion === key?.toDataVersion);
         if (!row) {
           throw new Error('missing migration');
         }
         Object.assign(row, data);
         return row;
-      })
+      }),
+      delete: vi.fn(async ({ where }: { where: { id: string } }) => deleteById(state.pluginDataMigrations, where.id, 'migration'))
     },
     pluginDataRecord: {
+      findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
+        state.pluginDataRecords.filter((row) => matchesWhere(row, where ?? {}))
+      ),
       findFirst: vi.fn(async ({ where }: { where: Record<string, any> }) =>
         state.pluginDataRecords.find((row) => matchesWhere(row, where)) ?? null
       ),
@@ -144,6 +212,7 @@ export function createPluginDb(): TestPluginDb {
         Object.assign(row, data);
         return row;
       }),
+      delete: vi.fn(async ({ where }: { where: { id: string } }) => deleteById(state.pluginDataRecords, where.id, 'data record')),
       deleteMany: vi.fn(async ({ where }: { where: any }) => {
         const before = state.pluginDataRecords.length;
         state.pluginDataRecords = state.pluginDataRecords.filter((row) => !matchesWhere(row, where));
@@ -322,6 +391,23 @@ function tarHeader(name: string, type: TarEntry['type'], size: number): Buffer {
 
 function writeTarString(header: Buffer, offset: number, length: number, value: string): void {
   header.write(value.slice(0, length), offset, length, 'utf8');
+}
+
+function rowById(rows: Array<Record<string, any>>, id: string, label: string): Record<string, any> {
+  const row = rows.find((candidate) => candidate.id === id);
+  if (!row) {
+    throw new Error(`missing ${label} ${id}`);
+  }
+  return row;
+}
+
+function deleteById(rows: Array<Record<string, any>>, id: string, label: string): Record<string, any> {
+  const index = rows.findIndex((candidate) => candidate.id === id);
+  if (index < 0) {
+    throw new Error(`missing ${label} ${id}`);
+  }
+  const [row] = rows.splice(index, 1);
+  return row!;
 }
 
 function matchesWhere(row: Record<string, any>, where: Record<string, any>): boolean {

@@ -9,6 +9,7 @@ import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
 import { installedOfficialCatalogPluginSources } from '../pluginRuntime/manager/officialCatalogRuntime';
+import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 import { BUNDLED_PLUGIN_SOURCES } from '../pluginRuntime/registry';
 import { PluginActionExecutor } from '../pluginRuntime/runtime/pluginActionExecutor';
 import { createPluginCommunityOperations } from '../pluginRuntime/runtime/pluginCommunityOperations';
@@ -43,6 +44,10 @@ async function main(): Promise<void> {
   const ownerManager = new OwnerManager(config);
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.BOT_PROFILE_ID, config.RUNTIME_BINDING_ID);
   const i18n = new I18nService({ db: prisma, botProfileId: config.BOT_PROFILE_ID });
+  await migrateOfficialPluginIds(prisma, {
+    pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
+    botProfileId: config.BOT_PROFILE_ID
+  });
   await i18n.refreshSourceBackedLanguagePacks();
   await i18n.loadInstalledLanguagePacks();
   const officialCatalogPlugins = await installedOfficialCatalogPluginSources(prisma);
